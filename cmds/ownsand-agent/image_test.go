@@ -148,6 +148,10 @@ func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows image build support to reach the store")
 	}
+	// The build checks the owner of the existing state directory before it
+	// reports the pending removal or the busy enrollment lock; on Windows a
+	// state directory that a standard user owns fails that check first.
+	requireTrustedStatusFixture(t)
 	for _, held := range []bool{false, true} {
 		name, want := "pending", store.ErrRemovalPending
 		if held {

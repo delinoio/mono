@@ -38,6 +38,9 @@ func assertEntriesGone(t *testing.T, dir string, names ...string) {
 // rejects, and exits 0 when the clean-up succeeds. A second reset on the
 // emptied directory also exits 0. Both resets skip host cleanup.
 func TestResetDamagedLayoutDeletesEverything(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	dir := damagedStateDir(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
 	calls := stubCleanupHost(t, errors.New("unexpected host cleanup during process reset"))
@@ -53,6 +56,9 @@ func TestResetDamagedLayoutDeletesEverything(t *testing.T) {
 // A failed host clean-up still lets the local deletion run on a damaged
 // layout, and the reset exits 1.
 func TestResetDamagedLayoutHostFailureStillDeletesLocalData(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	dir := damagedStateDir(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "firecracker")
 	calls := stubCleanupHost(t, errors.New("nft: operation not permitted"))
