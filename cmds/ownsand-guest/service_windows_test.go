@@ -479,20 +479,34 @@ func TestServiceStartupFailureReturnsItsExitCodeWithoutRunning(t *testing.T) {
 	}
 }
 
-func TestServiceStopDuringStartupEndsTheStartup(t *testing.T) {
+// TestServiceInjectedStopDuringStartupEndsTheStartup injects a stop request
+// straight into the handler's request channel while the startup is held. A
+// real Service Control Manager can reject a stop request in StartPending
+// because the service accepts no controls then (see
+// TestServiceHeldStartupDoesNotReportRunning), so this checks only that a
+// request that already reached the handler cancels the startup and ends the
+// service cleanly.
+func TestServiceInjectedStopDuringStartupEndsTheStartup(t *testing.T) {
+	cancelled := make(chan struct{})
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
+		close(cancelled)
 		return 0
 	})
-	if s := f.next(t); s.State != svc.StartPending {
-		t.Fatalf("first status %+v, want StartPending", s)
+	if s := f.next(t); s.State != svc.StartPending || s.Accepts != 0 {
+		t.Fatalf("first status %+v, want StartPending with no accepted controls", s)
 	}
 	f.send(t, svc.ChangeRequest{Cmd: svc.Stop})
 	if s := f.next(t); s.State != svc.StopPending {
-		t.Fatalf("status after stop %+v, want StopPending", s)
+		t.Fatalf("status after the injected stop %+v, want StopPending", s)
 	}
 	if r := f.finish(t); r.specific || r.code != 0 {
 		t.Fatalf("Execute = %+v, want a plain exit", r)
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("the injected stop did not cancel the helper's context")
 	}
 }
 
