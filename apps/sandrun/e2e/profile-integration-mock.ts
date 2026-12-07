@@ -83,6 +83,10 @@ import {
   REQUEST_CANCELLATION_FIXTURE,
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
+import {
+  REQUEST_HISTORY_ORDER_FIXTURE,
+  requestHistoryOrderFixtures,
+} from "./request-history-order-fixture.ts";
 import { observeDisplayNameWrites } from "./display-name-fixture.ts";
 import {
   OWN_SAND_CAPACITY_FIXTURE,
@@ -417,6 +421,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
+  if (sessionStorage.getItem(REQUEST_HISTORY_ORDER_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      workFixtures: requestHistoryOrderFixtures(),
+    });
+  }
+
   const requestPagination = sessionStorage.getItem(
     "sandrun.request-pagination",
   );
@@ -427,6 +438,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     const base = createSettingsMock(options);
     const continuation = "opaque-queue-boundary";
     const afterOverlap = "opaque-after-overlap";
+    const TERMINAL_REPLACEMENT_NUMBER = 25;
     const request = (number: number) => ({
       requestId: `fixture-${number}`,
       sourceKey: `request-${number}`,
@@ -460,7 +472,9 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
               return {
                 requests: [
                   {
-                    ...request(PAGE_SIZE),
+                    // An interior row, so moving the terminal copy to the end
+                    // of the list is observable.
+                    ...request(TERMINAL_REPLACEMENT_NUMBER),
                     state: RequestState.EXPIRED,
                     endReason: RequestEndReason.MAX_QUEUE_WAIT,
                     queuedAt: timestampFromMs(queuedAt),

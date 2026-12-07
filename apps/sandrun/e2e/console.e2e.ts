@@ -63,6 +63,10 @@ import {
 } from "./profile-deletion-fixture.ts";
 import { PROFILE_SAVE_FIXTURE } from "./profile-integration-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
+import {
+  NEWER_ENDED_REQUEST_SOURCE,
+  REQUEST_HISTORY_ORDER_FIXTURE,
+} from "./request-history-order-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
 import {
@@ -3633,8 +3637,8 @@ describe("requests", () => {
     const queued = table.getByRole("row").filter({
       has: screen.getByText("request-49", { exact: true }),
     });
-    const boundary = table.getByRole("row").filter({
-      has: screen.getByText("request-50", { exact: true }),
+    const terminal = table.getByRole("row").filter({
+      has: screen.getByText("request-25", { exact: true }),
     });
     const sources = () =>
       browser.evaluate(() =>
@@ -3647,20 +3651,20 @@ describe("requests", () => {
       );
     const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
 
-    await expect(boundary.getByRole("button", "Cancel")).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeVisible();
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await showMore.tap();
 
     await expect(
-      boundary.getByRole("cell", "Expired", { exact: true }),
+      terminal.getByRole("cell", "Expired", { exact: true }),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "Maximum queue wait reached"),
+      terminal.getByRole("cell", "Maximum queue wait reached"),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "2 min", { exact: true }),
+      terminal.getByRole("cell", "2 min", { exact: true }),
     ).toBeVisible();
-    await expect(boundary.getByRole("button", "Cancel")).toBeHidden();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
     expect(await sources()).toEqual(firstPage);
 
@@ -3668,11 +3672,16 @@ describe("requests", () => {
     await expect(table.getByText("request-51", { exact: true })).toBeVisible();
     await expect(showMore).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("cell", "Expired", { exact: true }),
+    ).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     expect(await sources()).toEqual([...firstPage, "request-51"]);
   });
 
   test("shows only requests that match the selected kind and state", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -3680,17 +3689,35 @@ describe("requests", () => {
     await app.open(`/orgs/${ACME}/requests`);
 
     const requests = screen.getByRole("table", "Requests");
+    const requestIds = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:first-child code[title]',
+          ),
+          (code) => code.getAttribute("title"),
+        ),
+      );
     await expect(requests).toContainText("sess_codex_4711");
     await expect(requests).toContainText("build (ubuntu)");
+    await expect
+      .poll(requestIds)
+      .toEqual([
+        MOCK_IDS.runningJob,
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedAgent,
+        MOCK_IDS.queuedDev,
+      ]);
 
     await screen.getByRole("combobox", "Kind").tap();
     await screen.getByRole("option", "GitHub job").tap();
+    await expect
+      .poll(requestIds)
+      .toEqual([MOCK_IDS.runningJob, MOCK_IDS.queuedJob]);
+
     await screen.getByRole("combobox", "State").tap();
     await screen.getByRole("option", "Queued").tap();
-
-    await expect(requests).toContainText("test (ubuntu)");
-    await expect(requests).not.toContainText("sess_codex_4711");
-    await expect(requests).not.toContainText("build (ubuntu)");
+    await expect.poll(requestIds).toEqual([MOCK_IDS.queuedJob]);
   });
 
   test("shows active requests in queue order before ended requests", async ({
@@ -3701,6 +3728,10 @@ describe("requests", () => {
     await browser.setViewport({ width: 1280, height: 900 });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, REQUEST_HISTORY_ORDER_FIXTURE);
     await app.open(`/orgs/${ACME}/requests`);
 
     await expect(
@@ -3712,6 +3743,9 @@ describe("requests", () => {
 
     const table = screen.getByRole("table", "Requests");
     const endedRequest = screen.getByText("acme-robotics/site · deploy", {
+      exact: true,
+    });
+    const newerEndedRequest = screen.getByText(NEWER_ENDED_REQUEST_SOURCE, {
       exact: true,
     });
     const sources = () =>
@@ -3731,6 +3765,7 @@ describe("requests", () => {
     ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
     expect(await sources()).toEqual(activeSources);
     await app.screenshot("requests-active-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
@@ -3740,6 +3775,7 @@ describe("requests", () => {
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     await expect(queuedJob.getByRole("button", "Cancel")).toBeVisible();
     await expect(endedRequest).toBeVisible();
+    await expect(newerEndedRequest).toBeVisible();
     const runningJob = table.getByRole("row").filter({
       hasText: "acme-robotics/firmware · build (ubuntu)",
     });
@@ -3752,12 +3788,15 @@ describe("requests", () => {
     ).toBeVisible();
     expect(await sources()).toEqual([
       ...activeSources,
+      NEWER_ENDED_REQUEST_SOURCE,
       "acme-robotics/site · deploy",
     ]);
     await app.screenshot("requests-active-and-ended-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
+    expect(await sources()).toEqual(activeSources);
   });
 });
 
