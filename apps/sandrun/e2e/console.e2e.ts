@@ -3447,7 +3447,7 @@ describe("keyboard scrolling in tables", () => {
   for (const scenario of [
     { path: "", tableName: "Waiting requests", lastColumn: "Waiting" },
     { path: "", tableName: "Devices", lastColumn: "SandRun runners" },
-    { path: "/audit", tableName: "Audit events", lastColumn: "Subject" },
+    { path: "/audit", tableName: "Audit events", lastColumn: "Affected user" },
     ...workTables.map((table) => ({ ...table, lastColumn: "Actions" })),
   ]) {
     const { path, tableName, lastColumn } = scenario;
@@ -6464,6 +6464,25 @@ describe("runner profiles", () => {
       "aria-invalid",
       "true",
     );
+
+    // Exponents on either side of the former exponent cutoff still hide a
+    // fraction of a millisecond from Number, so each field must reject them.
+    for (const label of [
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ]) {
+      for (const draft of ["1.5e-1000", "1.5e-1001"]) {
+        await setDuration(label, draft);
+        await dialog.getByRole("button", "Create profile").tap();
+        await expect(message).toBeVisible();
+        await expect(dialog.getByLabel(label)).toHaveAttribute(
+          "aria-invalid",
+          "true",
+        );
+      }
+      await setDuration(label, "1");
+    }
 
     await setDuration("Idle TTL (minutes)", "0.005");
     await setDuration("Maximum TTL (hours)", "0.0002");

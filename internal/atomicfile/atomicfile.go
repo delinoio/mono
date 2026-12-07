@@ -27,37 +27,98 @@ import (
 )
 
 // ErrTempPathBusy is returned by WriteFile when another WriteFile call in the
-// same process currently owns Options.TempPath.
+// same process currently owns the staging file of Options.TempPath. A call
+// owns it by name and directory identity, so a different spelling of the same
+// file (for example through a symbolic link to the directory) is busy too.
 var ErrTempPathBusy = errors.New("atomicfile: temporary path is in use by another write")
 
-// tempOwners holds the fixed temporary paths that a running WriteFile owns.
-// It protects only against overlapping writers in one process. A staged file
-// left by an interrupted process has no owner here, so the next writer still
-// reuses it.
+// tempOwner is the claim of one running WriteFile on a fixed staging file.
+type tempOwner struct {
+	// spelling is the cleaned absolute path as the caller wrote it.
+	spelling string
+	// base is the exact file name. It is never case-folded: whether two
+	// names are one file depends on the file system, and the identity checks
+	// below decide that instead of an assumption.
+	base string
+	// dir is the identity of the directory of the staging file, or nil when
+	// the directory could not be inspected (then only spelling can match).
+	dir os.FileInfo
+	// file is the identity of the open staging file, set by the owner after it
+	// created the file and guarded by tempOwnersMu.
+	file os.FileInfo
+}
+
+// tempOwners holds the fixed staging files that a running WriteFile owns. It
+// protects only against overlapping writers in one process. A staged file left
+// by an interrupted process has no owner here, so the next writer still reuses
+// it.
 var (
 	tempOwnersMu sync.Mutex
-	tempOwners   = map[string]struct{}{}
+	tempOwners   = map[*tempOwner]struct{}{}
 )
 
-// acquireTempPath claims tempPath for the caller and returns the function that
-// releases it. It fails at once, without touching the file, when another
-// WriteFile owns the path.
-func acquireTempPath(tempPath string) (release func(), err error) {
-	key := filepath.Clean(tempPath)
-	if abs, absErr := filepath.Abs(key); absErr == nil {
-		key = abs
+// sameStage reports whether o and other claim the same staging file. staged
+// is the identity of the file at the path of other, when it exists. The claims
+// match by identical spelling, by the same name in the same directory
+// (os.SameFile on the directories, which sees through symbolic links and
+// other aliases of a directory), or by the same open staging file (which also
+// sees through a hard link or a symbolic link to the file itself). The caller
+// holds tempOwnersMu.
+func (o *tempOwner) sameStage(other *tempOwner, staged os.FileInfo) bool {
+	if o.spelling == other.spelling {
+		return true
+	}
+	if o.base == other.base && o.dir != nil && other.dir != nil && os.SameFile(o.dir, other.dir) {
+		return true
+	}
+	return staged != nil && o.file != nil && os.SameFile(o.file, staged)
+}
+
+// acquireTempPath claims tempPath for the caller and returns the claim. It
+// fails at once, without opening or altering the file, when another WriteFile
+// owns the same staging file. The inspection of the directory and of an
+// existing file only reads metadata.
+func acquireTempPath(tempPath string) (*tempOwner, error) {
+	spelling := filepath.Clean(tempPath)
+	if abs, absErr := filepath.Abs(spelling); absErr == nil {
+		spelling = abs
+	}
+	me := &tempOwner{spelling: spelling, base: filepath.Base(spelling)}
+	if info, err := os.Stat(filepath.Dir(spelling)); err == nil && info.IsDir() {
+		me.dir = info
+	}
+	var staged os.FileInfo
+	if info, err := os.Stat(spelling); err == nil {
+		staged = info
 	}
 	tempOwnersMu.Lock()
 	defer tempOwnersMu.Unlock()
-	if _, busy := tempOwners[key]; busy {
-		return nil, fmt.Errorf("%w: %s", ErrTempPathBusy, tempPath)
+	for o := range tempOwners {
+		if o.sameStage(me, staged) {
+			return nil, fmt.Errorf("%w: %s", ErrTempPathBusy, tempPath)
+		}
 	}
-	tempOwners[key] = struct{}{}
-	return func() {
-		tempOwnersMu.Lock()
-		delete(tempOwners, key)
-		tempOwnersMu.Unlock()
-	}, nil
+	tempOwners[me] = struct{}{}
+	return me, nil
+}
+
+// release gives the claim up.
+func (o *tempOwner) release() {
+	tempOwnersMu.Lock()
+	delete(tempOwners, o)
+	tempOwnersMu.Unlock()
+}
+
+// recordFile stores the identity of the open staging file, so that a later
+// contender that reaches the file by another path is recognized.
+func (o *tempOwner) recordFile(f *os.File) {
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	tempOwnersMu.Lock()
+	o.file = info
+	tempOwnersMu.Unlock()
 }
 
 // Options controls WriteFile.
@@ -80,7 +141,13 @@ type Options struct {
 	// random one in the destination directory. It must be in the directory of
 	// the destination and differ from the destination. The file is created
 	// with mode 0600 and truncated if it exists. A reader that settles
-	// leftovers of a crashed write by name needs a fixed name.
+	// leftovers of a crashed write by name needs a fixed name. A running
+	// WriteFile owns the staging file in its process: another WriteFile that
+	// names the same file, by the same name in the same directory (also
+	// through a symbolic link to the directory) or by another path to the
+	// open file, fails with ErrTempPathBusy before it opens the file. Names
+	// that differ only in case are different names unless the file system
+	// reports them as the same open file.
 	TempPath string
 
 	// ReplaceRetryTimeout bounds the retries of the final rename on Windows
@@ -129,20 +196,25 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 	if err := checkTempPath(path, dir, opts.TempPath); err != nil {
 		return err
 	}
+	var owner *tempOwner
 	if opts.TempPath != "" {
-		// Own the fixed name until the write has finished or failed, so an
-		// overlapping writer cannot share the staging inode: after the owner
-		// renames it over path, a shared descriptor would write into the
-		// published file. A contender fails here and touches nothing.
-		release, err := acquireTempPath(opts.TempPath)
+		// Own the fixed staging file until the write has finished or failed,
+		// so an overlapping writer cannot share the staging inode: after the
+		// owner renames it over path, a shared descriptor would write into
+		// the published file. A contender fails here and touches nothing.
+		var err error
+		owner, err = acquireTempPath(opts.TempPath)
 		if err != nil {
 			return err
 		}
-		defer release()
+		defer owner.release()
 	}
 	tmp, err := createTemp(path, dir, opts.TempPath)
 	if err != nil {
 		return err
+	}
+	if owner != nil {
+		owner.recordFile(tmp)
 	}
 	name := tmp.Name()
 	closed := false

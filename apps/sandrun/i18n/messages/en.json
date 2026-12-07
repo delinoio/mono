@@ -234,7 +234,7 @@
   "audit.column.action": "Action",
   "audit.column.actor": "Actor",
   "audit.column.target": "Target",
-  "audit.column.subject": "Subject",
+  "audit.column.subject": "Affected user",
   "audit.withApiKey": "with API key {key}",
   "apiKeys.title": "Personal API keys",
   "apiKeys.description": "A personal API key lets a coding agent or another program use dev sessions as you, for example with {command}. It works only for dev sessions, and only you see your keys.",

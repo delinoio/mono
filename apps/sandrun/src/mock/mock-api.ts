@@ -3011,7 +3011,9 @@ export function createMockTransport(
               ? req.states.includes(s.state)
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
-        const p = page(items, req);
+        // Page by the last returned ID, as the production API does, so deleting
+        // a listed session cannot skip a surviving one on the next page.
+        const p = idCursorPage(items, req, (s) => s.devSessionId);
         return {
           devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
           nextPageToken: p.nextPageToken,

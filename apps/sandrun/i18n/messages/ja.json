@@ -234,7 +234,7 @@
   "audit.column.action": "操作",
   "audit.column.actor": "実行者",
   "audit.column.target": "対象",
-  "audit.column.subject": "関連項目",
+  "audit.column.subject": "影響を受けるユーザー",
   "audit.withApiKey": "API キー {key} を使用",
   "apiKeys.title": "個人用 API キー",
   "apiKeys.description": "個人用 API キーを使うと、コーディングエージェントやその他のプログラムが、たとえば {command} を使って、あなたとして開発セッションを利用できます。キーは開発セッション専用で、本人にしか表示されません。",
