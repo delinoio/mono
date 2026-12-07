@@ -20,6 +20,7 @@ import { SandRunConfigError } from "./errors.ts";
 import {
   type ExecCaller,
   type ExecEvent,
+  type ExecInput,
   type ExecOutcome,
   ExecEventKind,
   execDevSession,
@@ -1828,6 +1829,74 @@ describe("exec helper", () => {
     terminal.resolve();
     await expect(result).rejects.toBe(reason);
     expect(closed).toBe(true);
+  });
+
+  // The collector must report the abort of the signal it followed, even when
+  // the caller clears or replaces `input.signal` while the exec runs.
+  describe("collector abort reason after the input signal changes", () => {
+    type Mutation = (input: ExecInput, other: AbortSignal) => void;
+    const mutations: { name: string; mutate: Mutation }[] = [
+      { name: "unmutated", mutate: () => {} },
+      {
+        name: "cleared",
+        mutate: (input) => {
+          input.signal = undefined;
+        },
+      },
+      {
+        name: "replaced by an unaborted signal",
+        mutate: (input, other) => {
+          input.signal = other;
+        },
+      },
+      {
+        name: "replaced by an aborted signal",
+        mutate: (input, other) => {
+          input.signal = other;
+        },
+      },
+    ];
+
+    test.each(mutations)(
+      "rejects with the original reason when the signal is $name",
+      async ({ mutate }) => {
+        const abort = new AbortController();
+        const other = AbortSignal.abort(new Error("replacement reason"));
+        const reason = new Error("exec canceled");
+        const reading = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const caller = execCaller(async function* () {
+          yield response(started);
+          reading.resolve();
+          await release.promise;
+        });
+        const input: ExecInput = { ...execInput, signal: abort.signal };
+        const result = runDevSessionExec(caller, input);
+        await reading.promise;
+        mutate(input, other);
+        abort.abort(reason);
+        release.resolve();
+        await expect(result).rejects.toBe(reason);
+      },
+    );
+
+    // The iterator retries until a terminal event or an abort, so the generic
+    // "ended without a result" error is only a defensive path. Completion
+    // without an abort must stay unaffected by a changed `input.signal`.
+    test("returns the result when the signal is cleared and the exec completes", async () => {
+      const abort = new AbortController();
+      const caller = execCaller(async function* () {
+        yield response(started);
+        yield response(exited(0));
+      });
+      const input: ExecInput = { ...execInput, signal: abort.signal };
+      const result = runDevSessionExec(caller, input);
+      input.signal = undefined;
+      expect((await result).outcome).toMatchObject({
+        kind: ExecEventKind.Exited,
+        exitCode: 0n,
+      });
+    });
   });
 
   test("keeps the terminal result when cancellation occurs during stream cleanup", async () => {
