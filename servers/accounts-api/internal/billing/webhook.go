@@ -11,10 +11,12 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
@@ -733,9 +735,8 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	// deletes the pending row of the incoming adjustment when it has one, and
 	// credit_refunds and credit_reversals keep the incoming adjustment from
 	// applying twice below.
-	var wasPending bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)`,
-		adj.ID).Scan(&wasPending); err != nil {
+	wasPending, err := pendingAdjustmentStored(ctx, tx, adj.ID)
+	if err != nil {
 		return out, err
 	}
 	if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
@@ -744,10 +745,11 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	// The drain applied the incoming adjustment when its pending row is gone.
 	var drained bool
 	if wasPending {
-		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)`,
-			adj.ID).Scan(&drained); err != nil {
+		stored, err := pendingAdjustmentStored(ctx, tx, adj.ID)
+		if err != nil {
 			return out, err
 		}
+		drained = !stored
 	}
 	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.TransactionID, Action: adj.Action, Amount: amount}
 	if reversal {
@@ -789,9 +791,23 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 // The adjustment ID keeps the row unique, so a repeated delivery stores one
 // row.
 func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment, now time.Time) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
-			action, amount_usd_micros, create_time) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Action, adj.Amount, now)
+	var tag pgconn.CommandTag
+	var err error
+	if adj.Action == paddle.AdjustmentActionChargebackReverse {
+		// A reversal never waits in pending_credit_adjustments, which the
+		// release before the reversal support drains as debits. A legacy row
+		// of the same adjustment (stored by the release that predates
+		// pending_credit_reversals) counts as the stored row.
+		tag, err = tx.Exec(ctx, `INSERT INTO pending_credit_reversals (paddle_adjustment_id, paddle_transaction_id,
+				amount_usd_micros, create_time)
+			SELECT $1, $2, $3, $4
+			WHERE NOT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)
+			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Amount, now)
+	} else {
+		tag, err = tx.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
+				action, amount_usd_micros, create_time) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (paddle_adjustment_id) DO NOTHING`, adj.ID, adj.TransactionID, adj.Action, adj.Amount, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -949,13 +965,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 // while the grant has nothing to restore. The caller holds the purchase lock
 // and the lock of acct.
 func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, now time.Time) error {
-	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, action, amount_usd_micros
-		FROM pending_credit_adjustments WHERE paddle_transaction_id = $1
-		ORDER BY (action = 'chargeback_reverse'), create_time, paddle_adjustment_id FOR UPDATE`, transactionID)
-	if err != nil {
-		return err
-	}
-	pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingAdjustment])
+	pending, err := pendingAdjustmentsOf(ctx, tx, transactionID)
 	if err != nil {
 		return err
 	}
@@ -971,11 +981,89 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 		} else if _, err := s.applyAdjustment(ctx, tx, observations, acct, grantID, adj, true, now); err != nil {
 			return err
 		}
+		// A reversal can have a row in both tables (a redelivery during the
+		// overlap with the release that stores reversals in the legacy
+		// table), so delete the adjustment ID from the tables of its kind.
+		if adj.Action == paddle.AdjustmentActionChargebackReverse {
+			if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// pendingAdjustmentStored reports whether a pending row of the adjustment
+// exists in either pending table.
+func pendingAdjustmentStored(ctx context.Context, tx pgx.Tx, adjustmentID string) (bool, error) {
+	var stored bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)
+		OR EXISTS (SELECT 1 FROM pending_credit_reversals WHERE paddle_adjustment_id = $1)`, adjustmentID).Scan(&stored)
+	return stored, err
+}
+
+// pendingAdjustmentsOf locks and returns the pending adjustments of a
+// purchase in application order: refunds and chargebacks first, then
+// reversals, each oldest first. Reversals come from pending_credit_reversals
+// and, for a purchase that the release before pending_credit_reversals
+// stored, from pending_credit_adjustments rows with the action
+// `chargeback_reverse`; a reversal with a row in both tables appears once.
+func pendingAdjustmentsOf(ctx context.Context, tx pgx.Tx, transactionID string) ([]pendingAdjustment, error) {
+	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, action, amount_usd_micros
+		FROM pending_credit_adjustments WHERE paddle_transaction_id = $1 AND action <> 'chargeback_reverse'
+		ORDER BY create_time, paddle_adjustment_id FOR UPDATE`, transactionID)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingAdjustment])
+	if err != nil {
+		return nil, err
+	}
+	type pendingReversal struct {
+		pendingAdjustment
+		CreateTime time.Time
+	}
+	// Each table is read with its own row lock; the purchase lock that the
+	// caller holds already serializes every writer of these rows.
+	var found []pendingReversal
+	for _, query := range []string{
+		`SELECT paddle_adjustment_id, paddle_transaction_id, 'chargeback_reverse', amount_usd_micros, create_time
+			FROM pending_credit_reversals WHERE paddle_transaction_id = $1 FOR UPDATE`,
+		`SELECT paddle_adjustment_id, paddle_transaction_id, action, amount_usd_micros, create_time
+			FROM pending_credit_adjustments WHERE paddle_transaction_id = $1 AND action = 'chargeback_reverse' FOR UPDATE`,
+	} {
+		rows, err := tx.Query(ctx, query, transactionID)
+		if err != nil {
+			return nil, err
+		}
+		part, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingReversal, error) {
+			var r pendingReversal
+			err := row.Scan(&r.ID, &r.TransactionID, &r.Action, &r.Amount, &r.CreateTime)
+			return r, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, part...)
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		if !found[i].CreateTime.Equal(found[j].CreateTime) {
+			return found[i].CreateTime.Before(found[j].CreateTime)
+		}
+		return found[i].ID < found[j].ID
+	})
+	seen := make(map[string]bool, len(found))
+	for _, r := range found {
+		if seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		pending = append(pending, r.pendingAdjustment)
+	}
+	return pending, nil
 }
 
 // reconcilePendingBatch bounds the purchases attempted in one run.
@@ -1039,12 +1127,29 @@ func (s *Service) ReconcilePendingAdjustments(ctx context.Context) error {
 	return nil
 }
 
+// pendingAdjustmentRowsSQL lists every pending adjustment of both pending
+// tables with a flag for reversals. A reversal that has a row in both tables
+// (a redelivery during the overlap with the release that stores reversals in
+// pending_credit_adjustments) counts once.
+const pendingAdjustmentRowsSQL = `
+	SELECT paddle_adjustment_id, paddle_transaction_id, false AS reversal
+		FROM pending_credit_adjustments WHERE action <> 'chargeback_reverse'
+	UNION
+	SELECT paddle_adjustment_id, paddle_transaction_id, true AS reversal
+		FROM pending_credit_adjustments WHERE action = 'chargeback_reverse'
+	UNION
+	SELECT paddle_adjustment_id, paddle_transaction_id, true AS reversal
+		FROM pending_credit_reversals`
+
 func (s *Service) pendingAdjustmentPurchases(ctx context.Context, cursor *string, wrap bool, limit int) ([]string, error) {
-	query := `SELECT DISTINCT p.paddle_transaction_id FROM pending_credit_adjustments p
+	// A reversal is a row of pending_credit_reversals or, from the release
+	// before that table, a pending_credit_adjustments row with the action
+	// `chargeback_reverse`.
+	query := `SELECT DISTINCT p.paddle_transaction_id FROM (` + pendingAdjustmentRowsSQL + `) p
 		JOIN credit_grants g ON g.paddle_transaction_id = p.paddle_transaction_id
 		JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
 		WHERE a.delete_time IS NULL
-		AND (p.action <> 'chargeback_reverse' OR g.refunded_usd_micros > 0)`
+		AND (NOT p.reversal OR g.refunded_usd_micros > 0)`
 	args := []any{limit}
 	if cursor != nil {
 		if wrap {
@@ -1087,9 +1192,9 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		// A reversal that finds no refunded credit stays pending and does not
 		// count, like it does not select the purchase.
 		var pending int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pending_credit_adjustments p
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM (`+pendingAdjustmentRowsSQL+`) p
 			WHERE p.paddle_transaction_id = $1
-			AND (p.action <> 'chargeback_reverse'
+			AND (NOT p.reversal
 				OR EXISTS (SELECT 1 FROM credit_grants g WHERE g.credit_grant_id = $2::uuid AND g.refunded_usd_micros > 0))`,
 			transactionID, grantID).Scan(&pending); err != nil {
 			return err
