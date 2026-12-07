@@ -48,7 +48,7 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 	if hasSearchPath && program != "" && !hasProgramPath(program) {
 		// CommandContext uses the host PATH for bare names. Resolve the name
 		// first so each request can supply its own search path.
-		program, err = lookupRequestProgram(program, searchPath, pathExt)
+		program, err = lookupRequestProgram(program, searchPath, pathExt, noCurrentDirectoryLookup(env))
 	}
 	cmd := exec.CommandContext(ctx, program, args[1:]...)
 	cmd.Args[0] = args[0]
@@ -66,12 +66,37 @@ func hasProgramPath(name string) bool {
 	return strings.ContainsRune(name, '/')
 }
 
-func lookupRequestProgram(name, searchPath, pathExt string) (string, error) {
+// noCurrentDirectoryEnvKey is the Windows environment variable that disables
+// the implicit current-directory lookup, as in the OwnSand guest and
+// NeedCurrentDirectoryForExePath. Any value, including an empty one, disables
+// the lookup.
+const noCurrentDirectoryEnvKey = "NoDefaultCurrentDirectoryInExePath"
+
+// noCurrentDirectoryLookup reports whether the effective child environment
+// (the process environment followed by the request entries, in KEY=VALUE form)
+// contains noCurrentDirectoryEnvKey. Windows environment names are
+// case-insensitive.
+func noCurrentDirectoryLookup(env []string) bool {
+	for _, entry := range env {
+		if key, _, found := strings.Cut(entry, "="); found && strings.EqualFold(key, noCurrentDirectoryEnvKey) {
+			return true
+		}
+	}
+	return false
+}
+
+// lookupRequestProgram resolves a bare name against searchPath. On Windows the
+// guest checks the current directory before PATH unless noCurrentDir is set;
+// other platforms ignore noCurrentDir.
+func lookupRequestProgram(name, searchPath, pathExt string, noCurrentDir bool) (string, error) {
 	dirs := filepath.SplitList(searchPath)
 	var extensions []string
 	if runtime.GOOS == "windows" {
-		// The Windows guest checks the current directory before PATH.
-		dirs = append([]string{"."}, dirs...)
+		if !noCurrentDir {
+			// The Windows guest checks the current directory before PATH
+			// unless NoDefaultCurrentDirectoryInExePath is present.
+			dirs = append([]string{"."}, dirs...)
+		}
 		if pathExt == "" {
 			pathExt = ".com;.exe;.bat;.cmd"
 		}
