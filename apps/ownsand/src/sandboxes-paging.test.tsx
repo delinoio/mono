@@ -290,6 +290,8 @@ test(
       deviceId: MOCK_IDS.buildBox,
       includeEnded: true,
     });
+    // Showing ended sandboxes must not clear the confirmed missing-device status.
+    expect(screen.getByText(missing).getAttribute("role")).toBe("status");
 
     restoreDevice = true;
     await act(async () =>
