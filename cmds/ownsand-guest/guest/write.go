@@ -138,6 +138,12 @@ type writeManager struct {
 	// call for an existing write found the entry lock held by another call and
 	// is about to block on it.
 	entryContended func(writeID string)
+	// publishHook is nil in production. A test sets it before it admits a
+	// write to replace the publication step of this manager only, so the test
+	// need not replace the package-level publishStaging that other servers in
+	// the process read. Set it before the first write is admitted: the
+	// manager reads it without a lock.
+	publishHook func(e *writeEntry, identity fileIdentity) error
 }
 
 // newWriteManager returns a manager that keeps its write records in stateDir and
@@ -604,7 +610,11 @@ func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish
 		}
 		e.publication = true
 	}
-	if err := publishStaging(e, identity); err != nil {
+	publish := publishStaging
+	if m.publishHook != nil {
+		publish = m.publishHook
+	}
+	if err := publish(e, identity); err != nil {
 		if errors.Is(err, errUnverifiedStaging) {
 			e.closeModeFile()
 			return e.retire()
