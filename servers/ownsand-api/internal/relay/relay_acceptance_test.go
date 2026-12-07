@@ -204,14 +204,22 @@ type fatalfer interface {
 // It reads with an already-canceled context: Stream.Next returns a queued frame
 // before it consults the context, and returns the context error when the queue
 // is empty. A missing notice therefore fails locally instead of blocking until
-// the package timeout.
+// the package timeout. It reads once and reports that read: the read error when
+// Next fails, or the kind of the frame at the head of the queue when it is not
+// the expected notice. A different head frame is consumed, but the frames
+// behind it stay queued.
 func requireQueuedNotice(t fatalfer, s *Stream, want *ownsandv1.DataFrame) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	got, err := s.Next(ctx, nil)
-	if err != nil || got != want {
-		t.Fatalf("Next = %v, %v, want the queued acceptance notice (the notice was never queued)", got, err)
+	if err != nil {
+		t.Fatalf("Next returned error %v, want the queued acceptance notice (no frame was queued)", err)
+		return
+	}
+	if got != want {
+		t.Fatalf("Next returned a %v frame at the head of the queue, want the queued acceptance notice (a %v frame)",
+			datapath.PayloadKind(got), datapath.PayloadKind(want))
 	}
 }
 
@@ -231,8 +239,57 @@ func TestAcceptanceDeadlineMissingNoticeFailsLocally(t *testing.T) {
 	s := openStream(t, c)
 	rec := &recordingFatalfer{}
 	requireQueuedNotice(rec, s, acceptedFrame(s))
-	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "never queued") {
-		t.Fatalf("diagnostics = %q, want one missing-notice diagnostic", rec.messages)
+	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "context canceled") {
+		t.Fatalf("diagnostics = %q, want one missing-notice diagnostic naming the read error", rec.messages)
+	}
+}
+
+func TestRequireQueuedNoticeReportsHeadFrame(t *testing.T) {
+	t.Parallel()
+	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
+	s := openStream(t, c)
+	notice := acceptedFrame(s)
+	output := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("out")}},
+	})
+	if err := c.dispatch(output); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(notice); err != nil {
+		t.Fatal(err)
+	}
+	rec := &recordingFatalfer{}
+	requireQueuedNotice(rec, s, notice)
+	want := datapath.PayloadKind(output).String()
+	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], want) {
+		t.Fatalf("diagnostics = %q, want one diagnostic naming the %s head frame", rec.messages, want)
+	}
+	// The helper read once, so the notice behind the unexpected frame is
+	// still queued.
+	requireQueuedNotice(t, s, notice)
+}
+
+func TestRequireQueuedNoticeAcceptsExactNotice(t *testing.T) {
+	t.Parallel()
+	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
+	s := openStream(t, c)
+	notice := acceptedFrame(s)
+	output := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("out")}},
+	})
+	for _, f := range []*ownsandv1.DataFrame{notice, output} {
+		if err := c.dispatch(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &recordingFatalfer{}
+	requireQueuedNotice(rec, s, notice)
+	if len(rec.messages) != 0 {
+		t.Fatalf("exact notice reported %q", rec.messages)
+	}
+	got, err := s.Next(context.Background(), nil)
+	if err != nil || got != output {
+		t.Fatalf("Next after the notice = %v, %v, want the stdout frame", got, err)
 	}
 }
 
