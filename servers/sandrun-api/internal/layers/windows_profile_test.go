@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
@@ -99,14 +101,47 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	ctx := context.Background()
 	admin := w.env.User(w.org.Admin).Profile
 	member := w.env.User(w.org.Member)
+	// Record every create attempt with its profile label, base image and
+	// network mode before any request is queued, so the whole test window is
+	// covered: before the rewrite, after the terminal failure and during the
+	// observation windows.
 	var mu sync.Mutex
-	var modes []ownsandv1.NetworkMode
+	var attempts []createAttempt
 	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
 		mu.Lock()
 		defer mu.Unlock()
-		modes = append(modes, req.GetNetwork().GetMode())
+		attempts = append(attempts, createAttempt{
+			profileID: req.GetLabels()[ownsandclient.LabelRunnerProfileID],
+			baseImage: req.GetSource().GetBaseImage(),
+			mode:      req.GetNetwork().GetMode(),
+		})
 		return nil
 	})
+	attemptsOf := func(profileID string) []createAttempt {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.DeleteFunc(slices.Clone(attempts), func(a createAttempt) bool { return a.profileID != profileID })
+	}
+	// windowsAttempts returns the create attempts that ask for the WINDOWS base
+	// image for one of the rewritten profiles. Linux attempts, such as the one
+	// before the rewrite, do not count.
+	var rewritten []string
+	windowsAttempts := func() []createAttempt {
+		var windows []createAttempt
+		for _, id := range rewritten {
+			windows = append(windows, slices.DeleteFunc(attemptsOf(id), func(a createAttempt) bool {
+				return a.baseImage != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS
+			})...)
+		}
+		return windows
+	}
+	noWindowsAttempt := func() bool { return len(windowsAttempts()) == 0 }
+	requireNoWindowsAttempt := func(when string) {
+		t.Helper()
+		if got := windowsAttempts(); len(got) != 0 {
+			t.Fatalf("%s: OwnSand create attempts for a rewritten WINDOWS profile = %+v, want none", when, got)
+		}
+	}
 
 	// Queue a session while OwnSand reports no free capacity, so the request
 	// stays QUEUED on a profile that a later step rewrites to WINDOWS.
@@ -114,8 +149,9 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no free capacity"))
 	})
 	profileID := w.createProfile(t, devProfileProto("legacy-windows", 0, 0))
+	rewritten = append(rewritten, profileID)
 	queued := w.createSession(t, member, profileID)
-	eventually(t, "the dispatcher tries the Linux profile", func() bool { return w.fake.Calls("CreateSandbox") > 0 })
+	eventually(t, "the dispatcher tries the Linux profile", func() bool { return len(attemptsOf(profileID)) > 0 })
 	if got := w.session(t, queued.GetDevSessionId()); got.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		t.Fatalf("session before the rewrite: %v", got)
 	}
@@ -141,9 +177,9 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	eventually(t, "the "+unsupportedDiagnostic+" record of request "+queued.GetDevSessionId(), func() bool {
 		return len(decodedLogRecords(t, w.env.Logs.String(), unsupportedDiagnostic, "request_id", queued.GetDevSessionId())) > 0
 	})
+	requireNoWindowsAttempt("after the queued request failed")
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
-	creates := w.fake.Calls("CreateSandbox")
-	stays(t, "no OwnSand create for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+	stays(t, "no OwnSand create with the WINDOWS base image for the legacy Windows profile", noWindowsAttempt)
 
 	// A dev session cannot choose it.
 	_, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
@@ -162,8 +198,9 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 		t.Fatalf("legacy profile is not visible: %v (%v)", got, err)
 	}
 	warmID := w.createProfile(t, devProfileProto("legacy-warm", 0, 0))
+	rewritten = append(rewritten, warmID)
 	makeLegacyWindows(warmID, 1)
-	stays(t, "no warm runner for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+	stays(t, "no warm runner create for the legacy Windows profile", func() bool { return len(attemptsOf(warmID)) == 0 && noWindowsAttempt() })
 
 	// Changing only another field keeps the rejection, because the saved
 	// profile would still be WINDOWS.
@@ -183,18 +220,29 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	if err != nil || repaired.Msg.GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX {
 		t.Fatalf("repair legacy Windows profile: %v (%v)", repaired, err)
 	}
-	eventually(t, "the repaired profile keeps a warm runner", func() bool { return w.fake.Calls("CreateSandbox") == creates+1 })
+	eventually(t, "the repaired profile keeps a warm runner", func() bool { return len(attemptsOf(warmID)) == 1 })
+	if got := attemptsOf(warmID)[0].baseImage; got != ownsandv1.BaseImage_BASE_IMAGE_LINUX {
+		t.Fatalf("warm runner of the repaired profile used base image %v, want LINUX", got)
+	}
 	if _, err := admin.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
 		t.Fatalf("delete legacy Windows profile: %v", err)
 	}
+	requireNoWindowsAttempt("at the end of the test")
 	// Linux profiles keep sending OUTBOUND sandbox requests.
 	mu.Lock()
 	defer mu.Unlock()
-	for _, mode := range modes {
-		if mode != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-			t.Fatalf("create network modes = %v, want only OUTBOUND", modes)
+	for _, a := range attempts {
+		if a.mode != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+			t.Fatalf("create attempts = %+v, want only OUTBOUND network modes", attempts)
 		}
 	}
+}
+
+// createAttempt is one CreateSandbox request as the OwnSand fake received it.
+type createAttempt struct {
+	profileID string
+	baseImage ownsandv1.BaseImage
+	mode      ownsandv1.NetworkMode
 }
 
 // Agent admission skips a saved WINDOWS profile: with no other profile the
