@@ -75,6 +75,24 @@ type env struct {
 	st *store.Store
 }
 
+// pause pauses the sandbox and requires the returned entry to be PAUSED.
+func (e *env) pause(op, sandboxID string) {
+	e.t.Helper()
+	entry, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID})
+	if err := checkLifecycleEntry(op, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, entry, err); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// resume resumes the sandbox and requires the returned entry to be RUNNING.
+func (e *env) resume(op, sandboxID string) {
+	e.t.Helper()
+	entry, err := e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID})
+	if err := checkLifecycleEntry(op, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, entry, err); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // cancelAtGuestReadiness ends the create when waitGuest derives its timeout.
 // Create has already resumed the restored VM when it reaches this point.
 type cancelAtGuestReadiness struct {
@@ -406,12 +424,8 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if strings.Contains(out, "eth0") {
 		t.Fatalf("NONE sandbox has a network device: %q", out)
 	}
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
+	e.pause("pause", sb.GetSandboxId())
+	e.resume("resume", sb.GetSandboxId())
 	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
 		t.Fatalf("after resume %q", out)
 	}
@@ -530,9 +544,7 @@ func TestVirtualizationIntegration(t *testing.T) {
 	}
 
 	// Delete a paused guest as well as the guests that are still running.
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
+	e.pause("final pause", sb.GetSandboxId())
 	for _, id := range ids {
 		if en, err := m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: id}); err != nil || en.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 			t.Fatalf("delete %v %v", en, err)

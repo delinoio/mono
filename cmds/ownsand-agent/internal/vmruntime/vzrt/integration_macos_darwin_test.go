@@ -183,12 +183,8 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if err := checkMacOSNoneInterfaces(out, ex, vzrt.MacOSGuestMAC.String()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: sb.GetSandboxId()}); err != nil {
-		t.Fatal(err)
-	}
+	e.pause("pause", sb.GetSandboxId())
+	e.resume("resume", sb.GetSandboxId())
 	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/var/root/marker"); out != "state\n" {
 		t.Fatalf("after resume %q", out)
 	}
