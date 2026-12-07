@@ -257,8 +257,8 @@ func TestIdleRoutineSessionEndKeepsDirectSetupAvailable(t *testing.T) {
 			s := cp.handle(t, cp.client(t, TransportAuto))
 			sess := openIdleSession(t, cp, s)
 			endIdle(t, cp, sess, tc)
-			if cp.openSessionCount() != 1 || len(cp.authRequests()) != 0 {
-				t.Fatal("routine session end started setup before the next operation")
+			if ice, open, auth := cp.iceCallCount(), cp.openSessionCount(), len(cp.authRequests()); ice != 1 || open != 1 || auth != 0 {
+				t.Fatalf("routine session end started setup before the next operation: ice %d, open %d, relay authorizations %d, want 1, 1 and 0", ice, open, auth)
 			}
 
 			if _, err := execOnce(t, s); err != nil {
