@@ -225,8 +225,9 @@ type system struct {
 	// to the native wait. They are nil in production.
 	pauseFn  func(deadline time.Time) error
 	resumeFn func(deadline time.Time) error
-	// propertiesFn replaces the HCS property query in tests.
-	propertiesFn func() (systemProperties, error)
+	// propertiesFn replaces the HCS property query in tests. It receives the
+	// deadline that properties passes to the native wait.
+	propertiesFn func(deadline time.Time) (systemProperties, error)
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -399,11 +400,14 @@ func (s *system) terminate() error {
 	return err
 }
 
-func (s *system) properties() (systemProperties, error) {
+// properties reads the compute system properties. A non-zero deadline bounds
+// the native wait as in pause, so a caller with a time budget is not held for
+// the default hcsOperationTimeout; a zero deadline keeps that default.
+func (s *system) properties(deadline time.Time) (systemProperties, error) {
 	if s.propertiesFn != nil {
-		return s.propertiesFn()
+		return s.propertiesFn(deadline)
 	}
-	doc, err := s.call("HcsGetComputeSystemProperties", procHcsGetComputeSystemProperties, "")
+	doc, err := s.callWithin("HcsGetComputeSystemProperties", procHcsGetComputeSystemProperties, "", deadline)
 	if err != nil {
 		return systemProperties{}, err
 	}
