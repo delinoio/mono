@@ -99,15 +99,25 @@ func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
 	// A handler that answers only when its request context ends, with a long
 	// safety release so a regression fails the assertions instead of hanging.
 	const safetyRelease = 20 * time.Second
-	blocking := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		// Read the body first: the server notices a client disconnect, and
-		// ends the request context, only after the body is consumed.
-		_, _ = io.Copy(io.Discard, r.Body)
-		select {
-		case <-r.Context().Done():
-		case <-time.After(safetyRelease):
-		}
-	})
+	// blockingHandler returns a handler that signals ready, when it is not
+	// nil, once it consumed the request body and before it waits.
+	blockingHandler := func(ready chan<- struct{}) http.Handler {
+		return http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			// Read the body first: the server notices a client disconnect, and
+			// ends the request context, only after the body is consumed.
+			_, _ = io.Copy(io.Discard, r.Body)
+			if ready != nil {
+				// The channel is buffered for every request this handler can
+				// receive, so the signal never blocks the handler.
+				ready <- struct{}{}
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(safetyRelease):
+			}
+		})
+	}
+	blocking := blockingHandler(nil)
 
 	t.Run("deadline", func(t *testing.T) {
 		t.Parallel()
@@ -127,12 +137,16 @@ func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
 	t.Run("teardown", func(t *testing.T) {
 		t.Parallel()
 
+		// handlerReadyTimeout bounds the wait for the request to reach the
+		// handler, so a delayed or failed start fails the test promptly.
+		const handlerReadyTimeout = 5 * time.Second
 		result := make(chan error, 1)
+		ready := make(chan struct{}, 1)
 		start := time.Now()
 		t.Run("fixture", func(t *testing.T) {
 			// The server cleanup waits for active handlers, as the
 			// fixture's does; it is registered first so it runs last.
-			srv := httptest.NewServer(blocking)
+			srv := httptest.NewServer(blockingHandler(ready))
 			t.Cleanup(srv.Close)
 			// The default timeout is far longer than the safety release, so
 			// only the test context can end this delivery.
@@ -141,9 +155,15 @@ func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
 				_, err := env.PostWebhookStatus([]byte("{}"), "")
 				result <- err
 			}()
-			// Let the request reach the handler, then abandon it by
-			// returning so that the cleanup runs with it in flight.
-			time.Sleep(100 * time.Millisecond)
+			// Return only after the handler consumed the request body, then
+			// abandon the delivery so that the cleanup runs with it in flight.
+			select {
+			case <-ready:
+			case err := <-result:
+				t.Fatalf("delivery ended before the handler was ready: %v", err)
+			case <-time.After(handlerReadyTimeout):
+				t.Fatalf("handler was not ready within %v", handlerReadyTimeout)
+			}
 		})
 		// The subtest returned, so its cleanup, including srv.Close, finished.
 		select {
