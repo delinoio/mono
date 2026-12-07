@@ -2737,18 +2737,56 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
 // fixtures, and it does not repeat the workspace package tests that the
 // workspace-packages and workspace-servers jobs run.
 test("CI workflow runs the fixtures in the quality job", () => {
-  const jobs = workflowJobs();
+  assertQualityRunsFixtures(
+    readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
+  );
+});
+
+// The quality job has other fixtures-gated steps (for example the pending
+// changeset validation), so the `if` condition must belong to the step that
+// runs `pnpm test:tooling`, not merely appear somewhere in the job.
+function assertQualityRunsFixtures(workflowText) {
+  const jobs = workflowJobs(workflowText);
   assert.match(
     jobs.get("changes"),
     /^ {6}fixtures: \$\{\{ steps\.plan\.outputs\.fixtures \}\}$/m,
   );
   const qualityJob = jobs.get("quality");
+  const steps = qualityJob
+    .split(/^(?= {6}- )/m)
+    .filter((step) => /^(?: {6}- | {8})run: pnpm test:tooling$/m.test(step));
+  assert.equal(steps.length, 1, "quality has not exactly one tooling step");
   assert.match(
-    qualityJob,
-    /^\s+if: needs\.changes\.outputs\.fixtures == 'true'$/m,
+    steps[0],
+    /^(?: {6}- | {8})if: needs\.changes\.outputs\.fixtures == 'true'$/m,
   );
-  assert.match(qualityJob, /run: pnpm test:tooling$/m);
   assert.doesNotMatch(qualityJob, /run: pnpm test$/m);
+}
+
+test("CI fixtures guard rejects a tooling step gated on another output", () => {
+  const text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  const toolingStep =
+    "        if: needs.changes.outputs.fixtures == 'true'\n        run: pnpm test:tooling\n";
+  assert.ok(text.includes(toolingStep));
+  // The changeset step keeps its fixtures condition, so only the tooling step
+  // condition differs from the checked-in workflow.
+  const mutated = text.replace(
+    toolingStep,
+    toolingStep.replace("outputs.fixtures", "outputs.format"),
+  );
+  assert.notEqual(mutated, text);
+  assert.match(
+    mutated,
+    /if: needs\.changes\.outputs\.fixtures == 'true'\n {8}run: scripts\/ci\/validate-changesets\.sh/,
+  );
+  assert.throws(() => assertQualityRunsFixtures(mutated), {
+    code: "ERR_ASSERTION",
+  });
+  // A condition that only a following step carries is not enough either.
+  const ungated = text.replace(toolingStep, "        run: pnpm test:tooling\n");
+  assert.throws(() => assertQualityRunsFixtures(ungated), {
+    code: "ERR_ASSERTION",
+  });
 });
 
 // Read-only text check: the workspace-packages and workspace-servers filters
