@@ -291,6 +291,20 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // submit in the same tick, before React renders the disabled button.
   const saving = useRef(false);
   const pending = update.isPending;
+  // A form that became read-only (the role lost the permission or the device
+  // was removed) shows the saved limits, never an unsaved edit. Discard the
+  // edit, like the removal confirmation above, so regaining edit access starts
+  // from the saved limits. A save in flight settles its own edit first. A full
+  // error shows no form, and a refresh during a permitted edit keeps the draft.
+  if (
+    !admin &&
+    !showError &&
+    !pending &&
+    (fieldError !== null || Object.values(draft).some((v) => v !== undefined))
+  ) {
+    setDraft({});
+    setFieldError(null);
+  }
 
   if (query.isPending) return <Loading label={t("device.loading")} />;
   if (showError)
@@ -298,16 +312,18 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
     );
   const d = device!;
-  // The shown value of each field is its edit, else the cached limit.
-  // Memory and disk are the digits of the stored int64 limits: a number
-  // cannot hold a value above 2^53 exactly, so saving another limit would
-  // otherwise round them.
+  // The shown value of each field is its edit, else the cached limit. A
+  // read-only form has no edit to show, also in the render that precedes the
+  // discard above. Memory and disk are the digits of the stored int64 limits:
+  // a number cannot hold a value above 2^53 exactly, so saving another limit
+  // would otherwise round them.
+  const edits: DeviceLimitsDraft = admin ? draft : {};
   const vcpu =
-    draft.vcpu !== undefined ? draft.vcpu : (d.limits?.vcpuCount ?? null);
-  const memory = draft.memory ?? (d.limits ? String(d.limits.memoryMib) : "");
-  const disk = draft.disk ?? (d.limits ? String(d.limits.diskGib) : "");
+    edits.vcpu !== undefined ? edits.vcpu : (d.limits?.vcpuCount ?? null);
+  const memory = edits.memory ?? (d.limits ? String(d.limits.memoryMib) : "");
+  const disk = edits.disk ?? (d.limits ? String(d.limits.diskGib) : "");
   const overcommit =
-    draft.overcommit ??
+    edits.overcommit ??
     (d.limits ? String(d.limits.vcpuOvercommitPercent || 100) : "100");
   const effective = effectiveVcpuLimit(vcpu ?? 0, Number(overcommit));
 
@@ -420,6 +436,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         <form className="form" onSubmit={save}>
           <div className="field-row">
             <NumberInput
+              // The input keeps its own text. A new key for the read-only
+              // form and for the editable form drops text that never
+              // reached the draft, such as a blank or out-of-range vCPU.
+              key={admin ? "editable" : "read-only"}
               label={t("device.limits.vcpu")}
               decrementLabel={t("common.decrease")}
               incrementLabel={t("common.increase")}
