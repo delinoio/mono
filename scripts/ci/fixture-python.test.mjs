@@ -36,3 +36,20 @@ test("keeps the missing interpreter message", () => {
     "python3-that-does-not-exist is not installed",
   );
 });
+
+test(
+  "skips with a readable reason when the interpreter stalls",
+  { skip },
+  (t) => {
+    // `exec` replaces the shell, so killing the process also ends the sleep.
+    const started = Date.now();
+    const reason = pythonSkipReason(fakePython(t, "exec sleep 30"), {
+      probeTimeoutMs: 200,
+    });
+    assert.match(reason, /python3 did not answer within 0\.2s$/);
+    assert.ok(
+      Date.now() - started < 10_000,
+      "the stalled probe must return near its deadline",
+    );
+  },
+);
