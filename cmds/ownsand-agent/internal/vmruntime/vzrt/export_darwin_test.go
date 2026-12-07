@@ -19,3 +19,9 @@ func (r *Runtime) CreateWithRestoreClockForTest(ctx context.Context, spec vmrunt
 	}
 	return r.createVM(ctx, spec, ops)
 }
+
+// MemoryStateSupportedForTest reports whether this build of the runtime saves
+// the machine state of a VM (Apple silicon). The integration tests combine it
+// with the host's macOS version to decide whether a snapshot must hold memory
+// state.
+const MemoryStateSupportedForTest = memoryStateSupported

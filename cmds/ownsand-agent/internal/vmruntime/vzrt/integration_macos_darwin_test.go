@@ -198,7 +198,8 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if len(snap.GetMacosHardwareModel()) == 0 {
 		t.Fatal("macOS snapshot has no hardware model")
 	}
-	if snap.GetHasMemoryState() {
+	memoryExpected := requireMemoryCapture(t, snapID, snap)
+	if memoryExpected {
 		e.requireCanceledSnapshot(sb.GetSandboxId(), "vm.state", images.MacOSDisk)
 	}
 	e.requireCanceledSnapshot(sb.GetSandboxId(), images.MacOSDisk, images.MacOSAuxStorage)
@@ -232,7 +233,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	// identifier.
 	coldPath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
 	eligiblePath := coldPath
-	if snap.GetHasMemoryState() {
+	if memoryExpected {
 		eligiblePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE
 	}
 	checkRestore := func(memoryRestore bool, want ownsandv1.SandboxRestorePath) {
@@ -319,7 +320,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	}
 	t.Log("invalid snapshot VM configuration rejected by Virtualization.framework")
 
-	if snap.GetHasMemoryState() {
+	if memoryExpected {
 		t.Log("restore after invalidating memory state")
 		e.invalidateMemoryState(snapID)
 		checkRestore(true, coldPath)

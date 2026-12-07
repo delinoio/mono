@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -75,6 +76,34 @@ type env struct {
 	st *store.Store
 }
 
+// hostMacOSVersion returns the product version of the macOS host, for
+// example "14.5".
+func hostMacOSVersion() (string, error) {
+	return unix.Sysctl("kern.osproductversion")
+}
+
+// requireMemoryCapture decides from the host whether the memory-specific
+// checks apply to the snapshot and reports it. On a host that saves machine
+// state it stops the test at once when the snapshot has none, before any
+// cancellation check, because a disk-only snapshot there is a fixture failure
+// and not a reason to skip memory coverage. On other hosts it logs why the
+// memory-specific coverage is skipped; the disk checks continue.
+func requireMemoryCapture(t testing.TB, snapshotID string, snapshot *ownsandv1.SnapshotStateEntry) bool {
+	t.Helper()
+	version, err := hostMacOSVersion()
+	if err != nil {
+		t.Fatalf("read the macOS host version to decide memory-state eligibility: %v", err)
+	}
+	capture, err := expectMemoryCapture(vzrt.MemoryStateSupportedForTest, version, snapshotID, snapshot.GetHasMemoryState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !capture.Expected {
+		t.Logf("skipping memory-state coverage: %s", capture.Reason)
+	}
+	return capture.Expected
+}
+
 // pause pauses the sandbox and requires the returned entry to be PAUSED.
 func (e *env) pause(op, sandboxID string) {
 	e.t.Helper()
@@ -113,8 +142,8 @@ func (e *env) requireCanceledRestore(t *testing.T, snapshotID string, guestOS ow
 	if !ok {
 		t.Fatal("snapshot content missing")
 	}
-	if !snapshot.GetHasMemoryState() {
-		t.Skip("snapshot has no memory state")
+	if !requireMemoryCapture(t, snapshotID, snapshot) {
+		t.Skip("memory-state restore needs a host that saves machine state")
 	}
 	var fallback atomic.Bool
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
@@ -462,7 +491,8 @@ func TestVirtualizationIntegration(t *testing.T) {
 		t.Fatalf("snapshot %v %v", snap, err)
 	}
 	t.Logf("snapshot has memory state: %v", snap.GetHasMemoryState())
-	if snap.GetHasMemoryState() {
+	memoryExpected := requireMemoryCapture(t, snapID, snap)
+	if memoryExpected {
 		e.requireCanceledSnapshot(sb.GetSandboxId(), "vm.state", "disk.img")
 	}
 	e.requireCanceledSnapshot(sb.GetSandboxId(), "disk.img", "")
@@ -472,7 +502,7 @@ func TestVirtualizationIntegration(t *testing.T) {
 	start = time.Now()
 	restored := e.create(snapID, 512, ownsandv1.NetworkMode_NETWORK_MODE_NONE, true)
 	t.Logf("restore from snapshot took %v (%v)", time.Since(start), restored.GetRestorePath())
-	if snap.GetHasMemoryState() && restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
+	if memoryExpected && restored.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
 		t.Fatalf("restore path %v", restored.GetRestorePath())
 	}
 	if out, _ := e.exec(restored.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
@@ -496,7 +526,7 @@ func TestVirtualizationIntegration(t *testing.T) {
 	t.Run("restored-clock", func(t *testing.T) {
 		e.checkRestoreClock(t, snapID, ownsandv1.GuestOs_GUEST_OS_LINUX)
 	})
-	if snap.GetHasMemoryState() {
+	if memoryExpected {
 		e.invalidateMemoryState(snapID)
 		fallback := e.create(snapID, 512, ownsandv1.NetworkMode_NETWORK_MODE_NONE, true)
 		if fallback.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT {
