@@ -4,10 +4,17 @@ import {
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  DeviceService,
+  type ListDevicesResponse,
+} from "@delino/ownsand-protos/v1/device_pb";
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
-import { showsFullError } from "./components/ui.tsx";
+import { isTerminalError, showsFullError } from "./components/ui.tsx";
 import {
   boundaryOf,
   FOLLOW_ALL_PAGES_OPTIONS,
@@ -51,4 +58,35 @@ export function useDevices(organizationId: string) {
   const isComplete =
     query.isSuccess && query.fetchStatus === "idle" && !pages.isIncomplete;
   return { devices, boundary, pages, isComplete };
+}
+
+/**
+ * Whether the cached device inventory shows that `deviceId` cannot take a new
+ * placement now. A submit handler calls it for the live cache, because the
+ * closure of the last render can miss an inventory update that landed in the
+ * same batch as the user's click. The inventory blocks a placement when:
+ * - the list has no data, or its last refresh failed with a terminal error
+ *   (the pickers hide the rows then, see `useDevices`), or
+ * - a complete read (no continuation token left) does not list the device.
+ * A partial read or a transient refresh error cannot show absence, so they
+ * leave the device selectable, as the picker does.
+ */
+export function isDeviceUnavailableInCache(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  deviceId: string,
+): boolean {
+  const state = queryClient.getQueryState<InfiniteData<ListDevicesResponse>>(
+    deviceListOptions(transport, organizationId).queryKey,
+  );
+  const pages = state?.data?.pages;
+  if (!pages || pages.length === 0 || isTerminalError(state?.error)) {
+    return true;
+  }
+  const complete = pages[pages.length - 1]!.nextPageToken === "";
+  return (
+    complete &&
+    !pages.some((page) => page.devices.some((d) => d.deviceId === deviceId))
+  );
 }
