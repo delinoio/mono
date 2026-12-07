@@ -2234,6 +2234,140 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
   );
 });
 
+test("replacing or deleting a credential removes its organization index entry", async () => {
+  let index: ReadonlyMap<string, string> | undefined;
+  const client = createClient(
+    CredentialService,
+    createMockTransport({
+      credentialIndexFixture: (credentialIndex) => {
+        index = credentialIndex;
+      },
+    }),
+  );
+  if (index === undefined) throw new Error("Expected the credential index");
+  const liveIndex = index;
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const save = (scope: CredentialScope, text = '{"tokens":{}}') =>
+    client.setVendorCredential({
+      organizationId,
+      scope,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode(text),
+    });
+  const idOf = (response: Awaited<ReturnType<typeof save>>) => {
+    const id = response.credential?.vendorCredentialId;
+    if (id === undefined) throw new Error("Expected a saved credential");
+    return id;
+  };
+  const listedIds = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials
+      .filter((c) => c.vendor === AgentVendor.OPENAI_CODEX)
+      .map((c) => c.vendorCredentialId);
+  const seededSize = liveIndex.size;
+
+  // Another scope in the same organization must stay untouched by the user
+  // credential below.
+  const organizationCredential = idOf(await save(CredentialScope.ORGANIZATION));
+  expect(liveIndex.size).toBe(seededSize + 1);
+
+  const first = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // A rejected replacement keeps the saved row and its index entry.
+  await expect(
+    client.setVendorCredential({
+      organizationId,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode("[]"),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // Each replacement retires the old ID instead of leaving it behind.
+  const second = idOf(await save(CredentialScope.USER, '{"tokens":{"a":1}}'));
+  const third = idOf(await save(CredentialScope.USER, '{"tokens":{"a":2}}'));
+  expect(liveIndex.has(first)).toBe(false);
+  expect(liveIndex.has(second)).toBe(false);
+  expect(liveIndex.get(third)).toBe(organizationId);
+  expect(liveIndex.get(organizationCredential)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, third].sort(),
+  );
+
+  // Deleting removes the entry too, and a recreated row gets a fresh one.
+  await client.deleteVendorCredential({
+    organizationId,
+    vendorCredentialId: third,
+  });
+  expect(liveIndex.has(third)).toBe(false);
+  expect(liveIndex.size).toBe(seededSize + 1);
+  await expect(
+    client.deleteVendorCredential({
+      organizationId,
+      vendorCredentialId: third,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+  expect(liveIndex.size).toBe(seededSize + 1);
+  const recreated = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(recreated)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, recreated].sort(),
+  );
+});
+
+test("registerPushSubscription accepts 100 and rejects 101 code points in the label", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const register = (endpoint: string, label: string) =>
+    client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${endpoint}`,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+      label,
+    });
+  // An emoji is one code point and two UTF-16 units, so the limit is not the
+  // string length.
+  const labels = {
+    ascii: "a".repeat(100),
+    emoji: "\u{1F600}".repeat(100),
+  };
+  const accepted = [];
+  for (const [name, label] of Object.entries(labels)) {
+    const { subscription } = await register(name, label);
+    expect(subscription?.label).toBe(label);
+    accepted.push(subscription);
+  }
+  expect([...labels.emoji]).toHaveLength(100);
+  expect(labels.emoji.length).toBe(200);
+
+  const tooLong = {
+    ascii: `${labels.ascii}a`,
+    emoji: `${labels.emoji}\u{1F600}`,
+    // The label of a new endpoint and the label of an endpoint that is
+    // already registered both fail.
+    replay: `${labels.ascii}a`,
+  };
+  for (const [name, label] of Object.entries(tooLong)) {
+    await expect(
+      register(name === "replay" ? "ascii" : `${name}-new`, label),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual(
+    accepted,
+  );
+
+  // A valid replay still returns the stored row.
+  const { subscription: replayed } = await register("ascii", labels.ascii);
+  expect(replayed).toEqual(accepted[0]);
+});
+
 /** Reads the transcript as short labels, so a test can assert event order. */
 async function transcriptKinds(
   client: ReturnType<typeof createClient<typeof SessionService>>,
