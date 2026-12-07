@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -190,6 +191,91 @@ func TestCopyTreeContextStopsWhenCanceledAfterWalk(t *testing.T) {
 	}
 }
 
+// checkStoppedInsideFile reports why dst is not the state of a copy that
+// stopped inside the file name: dst holds exactly one regular file name that
+// is shorter than its source of fullSize bytes. An error that wraps an
+// inspection failure (the destination or the file cannot be read) is
+// different from the error of a wrong state, so a test cannot take a failed
+// inspection for the cancellation at the intended entry.
+func checkStoppedInsideFile(dst, name string, fullSize int64) error {
+	entries, err := os.ReadDir(dst)
+	if err != nil {
+		return fmt.Errorf("inspect destination: %w", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != name {
+		got := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			got = append(got, entry.Name())
+		}
+		return fmt.Errorf("destination holds %v; want only the partial %q", got, name)
+	}
+	info, err := os.Stat(filepath.Join(dst, name))
+	if err != nil {
+		return fmt.Errorf("inspect %q: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%q is %v; want a regular file", name, info.Mode().Type())
+	}
+	if info.Size() >= fullSize {
+		return fmt.Errorf("%q has %d bytes of %d; the copy finished the file", name, info.Size(), fullSize)
+	}
+	return nil
+}
+
+func TestCheckStoppedInsideFile(t *testing.T) {
+	t.Parallel()
+	const full = 5
+	dstWith := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		dst := t.TempDir()
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(dst, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dst
+	}
+	t.Run("accepts an empty and a partial file", func(t *testing.T) {
+		t.Parallel()
+		for _, content := range []string{"", "al"} {
+			if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": content}), "a", full); err != nil {
+				t.Errorf("content %q: %v", content, err)
+			}
+		}
+	})
+	t.Run("rejects an empty destination", func(t *testing.T) {
+		t.Parallel()
+		if err := checkStoppedInsideFile(t.TempDir(), "a", full); err == nil {
+			t.Fatal("accepted an empty destination")
+		}
+	})
+	t.Run("rejects another or an extra entry", func(t *testing.T) {
+		t.Parallel()
+		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"b": ""}), "a", full); err == nil {
+			t.Error("accepted a destination without a")
+		}
+		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": "", "b": ""}), "a", full); err == nil {
+			t.Error("accepted a destination with b after a")
+		}
+	})
+	t.Run("rejects a finished file", func(t *testing.T) {
+		t.Parallel()
+		if err := checkStoppedInsideFile(dstWith(t, map[string]string{"a": "alpha"}), "a", full); err == nil {
+			t.Fatal("accepted a completely copied file")
+		}
+	})
+	t.Run("reports a missing destination as an inspection failure", func(t *testing.T) {
+		t.Parallel()
+		err := checkStoppedInsideFile(filepath.Join(t.TempDir(), "missing"), "a", full)
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("error = %v; want one that wraps fs.ErrNotExist", err)
+		}
+		if errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v; an inspection failure must not look like a cancellation", err)
+		}
+	})
+}
+
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	const content = "alpha"
 	const perm = 0o640
@@ -246,14 +332,11 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
 		}
-		entries, err := os.ReadDir(dst)
-		if err != nil {
-			t.Fatalf("read %s: %v", dst, err)
-		}
-		for _, entry := range entries {
-			if entry.Name() != "a" {
-				t.Fatalf("copied %q after the cancellation inside a", entry.Name())
-			}
+		// copyFile creates "a" before its first read, so the stop leaves a
+		// partial "a" and nothing else. An empty or missing destination
+		// would mean that the copy stopped at another entry.
+		if err := checkStoppedInsideFile(dst, "a", int64(len(content))); err != nil {
+			t.Fatal(err)
 		}
 	})
 
@@ -268,7 +351,11 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	if err := CopyTreeContext(context.Background(), src, full); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := TreeSize(full); n != 4*int64(len(content)) {
+	n, err := TreeSize(full)
+	if err != nil {
+		t.Fatalf("TreeSize(%s): %v", full, err)
+	}
+	if n != 4*int64(len(content)) {
 		t.Fatalf("size %d; want %d", n, 4*len(content))
 	}
 	assertEntries(t, full, "a", "b", "c", "d")
