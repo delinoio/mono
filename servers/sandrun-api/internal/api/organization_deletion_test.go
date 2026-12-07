@@ -613,6 +613,15 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 // finalCommitHooks counts which finishing step of the deletion hooks runs.
 type finalCommitHooks struct {
 	prepared, afterCommit, aborted atomic.Int32
+	// markerTable, when set, names a table in the test database. The InTx hook
+	// inserts one row into it through the final transaction before it returns,
+	// so a test can tell a rolled back transaction from a committed one. The
+	// test creates the table before it deletes the organization.
+	markerTable string
+	// markerInserts counts the rows that the InTx hook inserted, and
+	// markerInsertErr holds the first failure of that insert.
+	markerInserts   atomic.Int32
+	markerInsertErr atomic.Pointer[error]
 }
 
 func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
@@ -622,7 +631,16 @@ func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
 			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 				h.prepared.Add(1)
 				return api.OrganizationDeletionSteps{
-					InTx: func(context.Context, pgx.Tx) error {
+					InTx: func(ctx context.Context, tx pgx.Tx) error {
+						if h.markerTable != "" {
+							tag, err := tx.Exec(ctx, "INSERT INTO "+h.markerTable+" DEFAULT VALUES")
+							switch {
+							case err != nil:
+								h.markerInsertErr.CompareAndSwap(nil, &err)
+							case tag.RowsAffected() == 1:
+								h.markerInserts.Add(1)
+							}
+						}
 						if failInTx {
 							return errors.New("injected final transaction failure")
 						}
@@ -687,10 +705,28 @@ func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
 // A failure inside the final transaction rolls it back. The fresh read finds
 // the organization, so the abort hooks run and the RPC fails.
 func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
-	hooks := &finalCommitHooks{}
+	hooks := &finalCommitHooks{markerTable: "final_rollback_marker"}
 	env := testenv.New(t, hooks.extension(true))
 	org := env.NewOrg("alice")
+	if _, err := env.DB.Pool.Exec(t.Context(), "CREATE TABLE "+hooks.markerTable+" (marker_id bigserial PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
 	wantCode(t, "failed final transaction", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	// The hook must have written through the final transaction, or the
+	// rollback check below proves nothing.
+	if errp := hooks.markerInsertErr.Load(); errp != nil {
+		t.Fatalf("insert the rollback marker in the final transaction: %v", *errp)
+	}
+	if n := hooks.markerInserts.Load(); n != 1 {
+		t.Fatalf("rollback markers inserted by the failing hook = %d, want 1", n)
+	}
+	var markers int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM "+hooks.markerTable).Scan(&markers); err != nil {
+		t.Fatalf("count rollback markers after the RPC: %v", err)
+	}
+	if markers != 0 {
+		t.Fatalf("rollback markers after the failed final transaction = %d, want 0 (the write survived the rollback)", markers)
+	}
 	present, attempt := organizationRow(t, env, org)
 	if !present {
 		t.Fatal("organization deleted by a rolled back transaction")
