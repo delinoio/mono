@@ -2684,6 +2684,64 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (expected a <plist> root element)`,
     },
     {
+      name: "valid single-quoted attribute and scalar forms",
+      content: `<?xml version="1.0" encoding="UTF-8"?>\n<plist version='1.0'><dict>${key}<true/><key>n</key><integer>+4</integer><key>r</key><real>-1.5e3</real><key>d</key><date>2026-12-07T10:20:30Z</date><key>b</key><data>\n  AAEC\n  Aw==\n</data><key>e</key><data/><key>s</key><string/></dict></plist>\n`,
+    },
+    {
+      name: "unquoted attribute",
+      content: `<plist version=1.0><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version=1.0>)`,
+    },
+    {
+      name: "attribute without value",
+      content: `<plist version><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version>)`,
+    },
+    {
+      name: "repeated attribute",
+      content: `<plist version="1.0" version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version="1.0" version="1.0">)`,
+    },
+    {
+      name: "attribute on a closing tag",
+      content: `<plist version="1.0"><dict>${key}<true/></dict foo="1"></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag </dict foo="1">)`,
+    },
+    {
+      name: "junk after the tag name",
+      content: `<plist version="1.0"><dict>${key}<true$x/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <true$x/>)`,
+    },
+    {
+      name: "invalid integer with the entitlement set",
+      content: wrap(
+        `<dict>${key}<true/><key>n</key><integer>four</integer></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <integer> value "four")`,
+    },
+    {
+      name: "empty integer",
+      content: wrap(`<dict>${key}<true/><key>n</key><integer/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <integer> value "")`,
+    },
+    {
+      name: "invalid real",
+      content: wrap(`<dict>${key}<true/><key>r</key><real>1.2.3</real></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <real> value "1.2.3")`,
+    },
+    {
+      name: "invalid date",
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>2026-02-30T00:00:00Z</date></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <date> value "2026-02-30T00:00:00Z")`,
+    },
+    {
+      name: "invalid data",
+      content: wrap(`<dict>${key}<true/><key>b</key><data>AAE</data></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <data> value "AAE")`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,
