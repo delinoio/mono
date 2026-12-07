@@ -407,7 +407,11 @@ export function RequestsPage() {
               setShowCancellationRejection(true);
               setCanceling(undefined);
             }
-            await invalidateServices(queryClient, WorkService);
+            await invalidateServices(
+              queryClient,
+              WorkService,
+              DevSessionService,
+            );
           }
         }}
       />

@@ -41,19 +41,13 @@ func TestWarmBindingQueueDeadline(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var warm *sandrunv1.Runner
-			eventually(t, "an idle warm runner", func() bool {
-				resp, err := w.env.User(w.org.Owner).Work.ListRunners(context.Background(), connect.NewRequest(&sandrunv1.ListRunnersRequest{
-					OrganizationId: w.org.ID,
-					States:         []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_WARM},
-				}))
-				if err != nil {
-					t.Fatal(err)
+			eventuallyCtx(t, "an idle warm runner", func(ctx context.Context) (bool, error) {
+				runners, err := listRunners(ctx, w.env.User(w.org.Owner).Work, w.org.ID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+				if err != nil || len(runners) != 1 {
+					return false, err
 				}
-				if len(resp.Msg.GetRunners()) != 1 {
-					return false
-				}
-				warm = resp.Msg.GetRunners()[0]
-				return true
+				warm = runners[0]
+				return true, nil
 			})
 
 			// The holder runs outside the application pool so that a pool capped at
@@ -136,9 +130,9 @@ func TestWarmBindingSamePass(t *testing.T) {
 		{name: "stale_runner_with_alternate", first: starting, second: queued, staleRunner: true, alternateWarm: true, createCalls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newWorkWorld(t, devsession.Timing{})
 			warmCount := int32(1)
 			if tc.alternateWarm {
 				warmCount = 2
@@ -183,6 +177,10 @@ func TestWarmBindingSamePass(t *testing.T) {
 			w.env = w.env.NewReplica(t, testenv.WithLayers(w.fake, &replica), func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = g
+				// The manual pass holds its connection at the gate while the
+				// canceled case cancels the request through this replica, so a
+				// one-connection URL must not apply to the traced replica.
+				cfg.MaxConns = max(cfg.MaxConns, 2)
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
 				if err != nil {
 					t.Fatal(err)
@@ -294,9 +292,9 @@ func TestWarmAssignmentRollback(t *testing.T) {
 		{name: "commit_ack_lost", dropCommitAck: true, first: starting, second: queued, runnerLocks: 1, createCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newWorkWorld(t, devsession.Timing{})
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var runnerID string

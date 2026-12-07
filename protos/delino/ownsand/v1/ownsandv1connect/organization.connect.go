@@ -62,7 +62,10 @@ type OrganizationServiceClient interface {
 	ListOrganizations(context.Context, *connect.Request[v1.ListOrganizationsRequest]) (*connect.Response[v1.ListOrganizationsResponse], error)
 	// Delete the organization and start its clean-up.
 	DeleteOrganization(context.Context, *connect.Request[v1.DeleteOrganizationRequest]) (*connect.Response[v1.DeleteOrganizationResponse], error)
-	// Make another member the owner. The previous owner becomes admin.
+	// Make another member the owner. The previous owner becomes admin. A
+	// successful transfer removes the billing link of the organization. The new
+	// owner must link a billing account (BillingService.LinkAccount) to resume
+	// billing-gated operations.
 	TransferOwnership(context.Context, *connect.Request[v1.TransferOwnershipRequest]) (*connect.Response[v1.TransferOwnershipResponse], error)
 }
 
@@ -155,7 +158,10 @@ type OrganizationServiceHandler interface {
 	ListOrganizations(context.Context, *connect.Request[v1.ListOrganizationsRequest]) (*connect.Response[v1.ListOrganizationsResponse], error)
 	// Delete the organization and start its clean-up.
 	DeleteOrganization(context.Context, *connect.Request[v1.DeleteOrganizationRequest]) (*connect.Response[v1.DeleteOrganizationResponse], error)
-	// Make another member the owner. The previous owner becomes admin.
+	// Make another member the owner. The previous owner becomes admin. A
+	// successful transfer removes the billing link of the organization. The new
+	// owner must link a billing account (BillingService.LinkAccount) to resume
+	// billing-gated operations.
 	TransferOwnership(context.Context, *connect.Request[v1.TransferOwnershipRequest]) (*connect.Response[v1.TransferOwnershipResponse], error)
 }
 

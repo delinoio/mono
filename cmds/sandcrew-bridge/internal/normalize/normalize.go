@@ -163,19 +163,27 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: *block.Text}}, nil
 	case "resource_link":
 		var block struct {
-			URI         string `json:"uri"`
-			Name        string `json:"name"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			MimeType    string `json:"mimeType"`
-			Size        *int64 `json:"size"`
+			URI         *string `json:"uri"`
+			Name        *string `json:"name"`
+			Title       string  `json:"title"`
+			Description string  `json:"description"`
+			MimeType    string  `json:"mimeType"`
+			Size        *int64  `json:"size"`
 		}
 		if err := json.Unmarshal(raw, &block); err != nil {
 			return nil, fmt.Errorf("content block: %w", err)
 		}
+		// ACP requires uri and name on a resource link: a missing or null
+		// field is a protocol error, not an empty value.
+		if block.URI == nil {
+			return nil, errors.New("resource_link content block without uri")
+		}
+		if block.Name == nil {
+			return nil, errors.New("resource_link content block without name")
+		}
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_ResourceLink{ResourceLink: &sandcrewv1.ResourceLink{
-			Uri:         block.URI,
-			Name:        block.Name,
+			Uri:         *block.URI,
+			Name:        *block.Name,
 			Title:       block.Title,
 			Description: block.Description,
 			MimeType:    block.MimeType,
@@ -375,16 +383,25 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 	if !present(raw) {
 		return nil, nil
 	}
-	var items []struct {
-		Path string  `json:"path"`
+	// Pointers let a JSON null entry, and a missing or null path, decode to
+	// nil so that they can be rejected instead of becoming an empty path.
+	var items []*struct {
+		Path *string `json:"path"`
 		Line *uint32 `json:"line"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("normalize: tool call locations: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallLocation, 0, len(items))
-	for _, item := range items {
-		out = append(out, &sandcrewv1.ToolCallLocation{Path: item.Path, Line: item.Line})
+	for i, item := range items {
+		if item == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d must be an object", i)
+		}
+		// ACP requires the path of a location; the line stays optional.
+		if item.Path == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d requires path", i)
+		}
+		out = append(out, &sandcrewv1.ToolCallLocation{Path: *item.Path, Line: item.Line})
 	}
 	return out, nil
 }

@@ -85,7 +85,7 @@ func TestJobLifecycle(t *testing.T) {
 		t.Fatalf("runner %v", r)
 	}
 	reg, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId())
-	if !ok || reg.RunnerGroupID != 1 || !strings.Contains(strings.Join(reg.Labels, ","), "sandrun-linux") || reg.Org != "acme" {
+	if !ok || reg.RunnerGroupID != 1 || !slices.Contains(reg.Labels, "sandrun-linux") || reg.Org != "acme" {
 		t.Fatalf("registration %+v", reg)
 	}
 	jit, ok := w.os.File(w.osOrg, r.GetOwnsandSandboxId(), github.JITFilePath(sandrunv1.GuestOs_GUEST_OS_LINUX))
@@ -324,9 +324,16 @@ func TestJobSandboxCreateRejected(t *testing.T) {
 	}
 }
 
+// heldCreateTimeout is the CreateSandbox budget of the fixtures that hold the
+// fake create call open. It exceeds each fixture's own deadline, so the held
+// call ends only when the test releases it or the fixture context ends.
+const heldCreateTimeout = time.Minute
+
 func TestJobCanceledDuringNoEligibleDeviceCreate(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// The held create outlasts the engine's default one-second CreateSandbox
+	// budget, so the configured rejection, not the call deadline, ends it.
+	w := newGHWorld(t, worldOpts{manualDispatch: true, createTimeout: heldCreateTimeout})
 	w.link(t, 501, "acme")
 	// Keep the in-flight runner through the completion webhook's surplus check.
 	w.createProfile(t, ghProfile("linux", 1))
@@ -367,6 +374,11 @@ func TestJobCanceledDuringNoEligibleDeviceCreate(t *testing.T) {
 		t.Fatalf("job after completion webhook: %v", canceled)
 	}
 	w.env.Clock.Advance(time.Minute)
+	select {
+	case <-passed:
+		t.Fatal("dispatcher pass ended before the test released the held create")
+	default:
+	}
 	close(release)
 	<-passed
 	if req := w.requestOfJob(t, 9001); req.GetState() != canceled.GetState() || req.GetEndReason() != canceled.GetEndReason() ||
@@ -752,7 +764,9 @@ func TestJobSponsorLeavesQueueBeforeReservation(t *testing.T) {
 func TestJobSponsorCancellationWaitsForReservation(t *testing.T) {
 	t.Parallel()
 	gate := newPoolReservationGate(t, func(sql string) bool { return strings.HasPrefix(sql, "INSERT INTO runners") })
-	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.option(t))
+	// The first create stays held through the surplus check; the engine's
+	// default one-second CreateSandbox budget must not end it first.
+	w := newGHWorld(t, worldOpts{manualDispatch: true, createTimeout: heldCreateTimeout}, gate.option(t))
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
@@ -812,6 +826,11 @@ func TestJobSponsorCancellationWaitsForReservation(t *testing.T) {
 	if got := pendingSurplusGeneration(t, w); got != "" {
 		t.Fatalf("surplus check did not clear generation %q", got)
 	}
+	select {
+	case <-done:
+		t.Fatal("dispatch pass ended before the test released the first create")
+	default:
+	}
 	unblock()
 	awaitUnlinkStep(t, "dispatch completion", done)
 	if got := calls.Load(); got != 1 {
@@ -837,9 +856,16 @@ func newPoolReservationGate(t *testing.T, match func(string) bool) *poolReservat
 	return gate
 }
 
+// poolReservationGateConns is the application pool capacity that the gate
+// fixtures need. The paused dispatch pass keeps one connection while the
+// completion webhook and the surplus check each need another one, and the
+// test URL can set pool_max_conns=1.
+const poolReservationGateConns = 3
+
 func (g *poolReservationGate) option(t *testing.T) testenv.Option {
 	return func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
+		cfg.MaxConns = max(cfg.MaxConns, poolReservationGateConns)
 		cfg.ConnConfig.Tracer = g
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
@@ -1204,7 +1230,7 @@ func TestRenamedProfile(t *testing.T) {
 	eventually(t, "runners with the new label", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 2 })
 	for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
 		reg, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId())
-		if !ok || !strings.Contains(strings.Join(reg.Labels, ","), "sandrun-linux2") {
+		if !ok || !slices.Contains(reg.Labels, "sandrun-linux2") {
 			t.Fatalf("registration %+v", reg)
 		}
 	}
@@ -1544,10 +1570,9 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	observer := newGitHubLockObserver(t, ctx, w)
-	tx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The barrier runs on its own connection, so a pool_max_conns=1 test URL
+	// leaves the only application connection to the delivery under test.
+	tx := beginGitHubTestBarrier(t, ctx, w, "installation barrier")
 	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
@@ -1591,10 +1616,7 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			observer := newGitHubLockObserver(t, ctx, w)
-			tx, err := w.env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := beginGitHubTestBarrier(t, ctx, w, "profile barrier")
 			defer rollbackGitHubTestBarrier(t, tx)
 			if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
 				t.Fatal(err)
@@ -1662,11 +1684,10 @@ func TestQueuedJobsShareProfileLock(t *testing.T) {
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 0))
 	ctx := t.Context()
-	tx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	// Hold the shared lock on a dedicated connection: both deliveries need the
+	// application pool, which can have a single connection.
+	tx := beginGitHubTestBarrier(t, ctx, w, "profile share barrier")
+	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR SHARE", profileID); err != nil {
 		t.Fatal(err)
 	}
@@ -1823,7 +1844,9 @@ func TestWebhookSignature(t *testing.T) {
 	if status := w.gh.SendRaw(headers, body); status != http.StatusNoContent || len(w.requests(t)) != 1 {
 		t.Fatalf("signed delivery: %d", status)
 	}
-	big := bytes.Repeat([]byte(" "), webhook.MaxBodyBytes+1)
+	// One byte over the documented 1 MiB limit; a literal, so that a change of
+	// webhook.MaxBodyBytes fails this test instead of moving the fixture.
+	big := bytes.Repeat([]byte(" "), 1048576+1)
 	if status := w.gh.SendRaw(w.gh.Headers("workflow_job", "guid-2", big), big); status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("large body: %d", status)
 	}
@@ -2306,11 +2329,10 @@ func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 	waiting := w.installState(t, w.org.Admin)
 	hash := sha256.Sum256([]byte(waiting))
 	observer := newGitHubLockObserver(t, ctx, w)
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	// The row lock runs on a dedicated connection, so the waiting link keeps
+	// the only application connection when the test URL sets pool_max_conns=1.
+	tx := beginGitHubTestBarrier(t, ctx, w, "install state barrier")
+	defer rollbackGitHubTestBarrier(t, tx)
 	var blocker int32
 	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM github_install_states WHERE state_hash = $1 FOR UPDATE", hash[:]).Scan(&blocker); err != nil {
 		t.Fatal(err)
@@ -2345,7 +2367,9 @@ func TestLinkGitHubInstallationContention(t *testing.T) {
 		{name: "winning link removed", remove: true, message: "the installation was linked by a concurrent request; start the installation again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			// Both links wait at INSERT at the same time, and each holds an
+			// application connection while it waits.
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			pool := w.env.DB.Pool
@@ -2907,8 +2931,17 @@ func TestOrganizationDeletion(t *testing.T) {
 	if err := w.env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM github_installations").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d links left, %v", n, err)
 	}
-	// Deliveries of the installation are ignored now.
+	// Deliveries of the installation are ignored now: the delivery is recorded
+	// as ignored, not processed.
+	before := w.webhookCounts(t)
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	after := w.webhookCounts(t)
+	if got := after[string(webhook.ResultIgnored)] - before[string(webhook.ResultIgnored)]; got != 1 {
+		t.Fatalf("ignored deliveries grew by %d after the organization was deleted, want 1", got)
+	}
+	if got := after[string(webhook.ResultProcessed)] - before[string(webhook.ResultProcessed)]; got != 0 {
+		t.Fatalf("processed deliveries grew by %d after the organization was deleted, want 0", got)
+	}
 }
 
 // TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock: a repeated

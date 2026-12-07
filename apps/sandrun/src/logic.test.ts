@@ -33,6 +33,7 @@ import {
   MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
+  parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
   type ProfileFormValues,
   localizeProfileErrors,
@@ -75,7 +76,7 @@ function profileErrors(
 ) {
   return localizeProfileErrors(
     profileErrorDescriptors(values, vendor),
-    sourceLocalizer.t,
+    sourceLocalizer,
   );
 }
 
@@ -424,6 +425,53 @@ describe("runner profile form", () => {
   );
 
   test.each([
+    // Saved values whose displayed minutes or hours have no terminating decimal.
+    [1, 60_000],
+    [1000, 60_000],
+    [1, 3_600_000],
+    [1000, 3_600_000],
+    [1500, 3_600_000],
+  ])(
+    "restores the displayed text of a saved %i ms duration in %i ms units",
+    (savedMs, unitMs) => {
+      const saved = savedMs / unitMs;
+      const draft = String(saved);
+      // Without the saved value the draft is a fractional millisecond.
+      expect(
+        Number.isInteger(parseProfileDurationDraft(draft, unitMs)! * unitMs),
+      ).toBe(false);
+      expect(parseProfileDurationFieldDraft(draft, unitMs, saved)).toBe(saved);
+      expect(
+        profileUpdateMask(
+          { ...emptyProfileForm(), idleTtlMinutes: saved },
+          {
+            ...emptyProfileForm(),
+            idleTtlMinutes: parseProfileDurationFieldDraft(
+              draft,
+              unitMs,
+              saved,
+            ),
+          },
+        ).paths,
+      ).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["", 60_000, 1 / 60_000],
+    ["1", 60_000, null],
+    ["1", 60_000, 2],
+    ["0.0000166", 60_000, 1 / 60_000],
+  ])(
+    "parses the changed duration draft %j like a new draft",
+    (draft, unitMs, saved) => {
+      expect(parseProfileDurationFieldDraft(draft, unitMs, saved)).toBe(
+        parseProfileDurationDraft(draft, unitMs),
+      );
+    },
+  );
+
+  test.each([
     ["1.0010000000000001", 60_000],
     ["1.00000000000000000001", 60_000],
     ["1.0000000000000001", 3_600_000],
@@ -449,27 +497,60 @@ describe("runner profile form", () => {
     });
   });
 
+  test("formats the resource maxima for the selected language", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      vcpuCount: 1025,
+      memoryMib: 16_777_217,
+      diskGib: 1_048_577,
+    };
+    const errors = profileErrorDescriptors(form, undefined);
+    // Echo the interpolated values so that only the formatting is observed.
+    const t = (_key: string, values?: Record<string, string | number>) =>
+      String(values?.max);
+    expect(
+      localizeProfileErrors(errors, { lang: "de", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1.024",
+      memoryMib: "16.777.216",
+      diskGib: "1.048.576",
+    });
+    expect(
+      localizeProfileErrors(errors, { lang: "en", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1,024",
+      memoryMib: "16,777,216",
+      diskGib: "1,048,576",
+    });
+    // The stored validation results keep the numbers.
+    expect(errors.vcpuCount).toEqual([
+      "profiles.form.vcpuRange",
+      { max: 1024 },
+    ]);
+  });
+
   test.each([
     {
       field: "vcpuCount",
       max: 1024,
       oversized: 3_000_000_000,
       requiredMessage: "Enter at least 1 vCPU.",
-      rangeMessage: "Enter a whole number of vCPUs from 1 to 1024.",
+      rangeMessage: "Enter a whole number of vCPUs from 1 to 1,024.",
     },
     {
       field: "memoryMib",
       max: 16_777_216,
       oversized: 1e19,
       requiredMessage: "Enter the memory in MiB.",
-      rangeMessage: "Enter a whole number of MiB from 1 to 16777216.",
+      rangeMessage: "Enter a whole number of MiB from 1 to 16,777,216.",
     },
     {
       field: "diskGib",
       max: 1_048_576,
       oversized: 1e19,
       requiredMessage: "Enter the disk size in GiB.",
-      rangeMessage: "Enter a whole number of GiB from 1 to 1048576.",
+      rangeMessage: "Enter a whole number of GiB from 1 to 1,048,576.",
     },
   ] as const)(
     "validates whole numbers and limits for $field",
@@ -1443,7 +1524,18 @@ describe("configured durations", () => {
     [500, "500 ms"],
     [999, "999 ms"],
     [1000, "1 s"],
+    [1500, "1.5 s"],
+    [1001, "1.001 s"],
+    [59_999, "59.999 s"],
+    [60_000, "1 min"],
+    [60_060, "1 min 0.06 s"],
+    [90_000, "1 min 30 s"],
     [300_000, "5 min"],
+    [3_600_000, "1 h"],
+    [3_690_000, "1 h 1 min 30 s"],
+    [3_900_000, "1 h 5 min"],
+    [3_901_500, "1 h 5 min 1.5 s"],
+    [86_400_000, "24 h"],
   ] as const)("formats %s milliseconds as %s", (ms, expected) => {
     const duration = ms === undefined ? undefined : durationFromMs(ms);
     expect(formatDuration(duration, sourceLocalizer)).toBe(expected);

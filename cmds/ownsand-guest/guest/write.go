@@ -130,6 +130,14 @@ type writeManager struct {
 	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
 	removeFile func(string) error
+	// removeRecord removes a write record at the end of a cleanup; tests
+	// replace it to hold the cleanup at that step. Production uses
+	// removeWriteRecord.
+	removeRecord func(string) error
+	// entryContended is nil in production. Tests set it to observe that a
+	// call for an existing write found the entry lock held by another call and
+	// is about to block on it.
+	entryContended func(writeID string)
 }
 
 // newWriteManager returns a manager that keeps its write records in stateDir and
@@ -144,6 +152,7 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		logger:            logger,
 		unreadableRecords: make(map[string]struct{}),
 		removeFile:        os.Remove,
+		removeRecord:      removeWriteRecord,
 	}
 	if stateDir != "" {
 		statePath, err := filepath.Abs(stateDir)
@@ -265,6 +274,18 @@ func (m *writeManager) initialize(e *writeEntry, path string) error {
 	return nil
 }
 
+// lockEntry locks the entry of an existing write. A test probe observes a call
+// that has to wait for another call on the entry.
+func (m *writeManager) lockEntry(e *writeEntry) {
+	if m.entryContended != nil {
+		if e.mu.TryLock() {
+			return
+		}
+		m.entryContended(e.id)
+	}
+	e.mu.Lock()
+}
+
 // apply handles one WriteFile call.
 func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
 	if len(req.GetData()) > datapath.MaxFileChunkSize {
@@ -278,7 +299,7 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 		return nil, err
 	}
 	if !initialize {
-		e.mu.Lock()
+		m.lockEntry(e)
 	}
 	defer e.mu.Unlock()
 	if initialize {
@@ -304,6 +325,16 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	if e.recovered {
 		// The earlier helper process lost the written ranges and open file.
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write was lost in a helper restart")
+	}
+	// Enforce the retention deadline at admission. The sweep only runs
+	// periodically, so a continuation or an identical finish replay can reach
+	// an entry that is already past its deadline but not yet swept. Such a call
+	// must not write, refresh lastChunk or return the cached receipt. Marking
+	// the entry gone keeps later calls on the same answer; the next sweep
+	// cleans up the staging files and the entry (expire handles gone entries).
+	if m.pastRetention(e) {
+		e.gone = true
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
 	if req.GetPath() != "" && nativePath(req.GetPath()) != e.path {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write_id is bound to another path")
@@ -354,6 +385,17 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	e.result = resp
 	m.logger.Info("write finished", "write_id", req.GetWriteId(), "size_bytes", finish.GetSizeBytes())
 	return resp, nil
+}
+
+// pastRetention reports whether the write reached its retention deadline: the
+// retention time since the last accepted chunk, or since the finish for a
+// finished write. It runs with e locked.
+func (m *writeManager) pastRetention(e *writeEntry) bool {
+	now := m.now()
+	if e.finished {
+		return now.Sub(e.finishedAt) >= m.retention
+	}
+	return now.Sub(e.lastChunk) >= m.retention
 }
 
 func fieldsOf(req *ownsandv1.WriteFileRequest) finishFields {
@@ -618,6 +660,15 @@ func (m *writeManager) sweep(now time.Time) {
 // expire runs with e locked. No other goroutine can retire or replace this
 // entry between the identity check and eviction.
 func (m *writeManager) expire(e *writeEntry, now time.Time) {
+	if !e.gone && e.finished && !e.stagingCleaned && now.Sub(e.finishedAt) < m.retention {
+		// The finish succeeded but its staging cleanup failed. The receipt
+		// stays live for the retention time, so retry the cleanup on this
+		// sweep and keep the entry, its files and its fence unchanged.
+		if err := m.cleanStaging(e); err != nil {
+			m.logger.Warn("clean up finished write failed", "write_id", e.id, "error", sanitizedError(err))
+		}
+		return
+	}
 	if !e.gone && ((!e.finished && now.Sub(e.lastChunk) < m.retention) ||
 		(e.finished && now.Sub(e.finishedAt) < m.retention)) {
 		return

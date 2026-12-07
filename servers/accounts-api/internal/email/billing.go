@@ -75,7 +75,7 @@ var noticeHTML = template.Must(template.New("html").Parse(`<!doctype html>
 var subjects = map[Kind]string{
 	KindPaymentFailed:         "A Delino payment failed",
 	KindAutoTopUpDisabled:     "Delino turned off automatic top-up",
-	KindLowBalance:            "Your Delino credit balance is low",
+	KindLowBalance:            "Your Delino credit balance fell below its alert threshold",
 	KindCreditExpiry:          "Your Delino credit expires soon",
 	KindOrganizationBlocked:   "A linked organization was blocked for non-payment",
 	KindOrganizationSuspended: "A linked organization was suspended for non-payment",

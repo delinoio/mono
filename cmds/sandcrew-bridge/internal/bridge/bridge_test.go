@@ -1091,6 +1091,46 @@ func TestPlanUpdatesRejectMalformedEntries(t *testing.T) {
 	h.checkLog()
 }
 
+func TestToolCallUpdatesRejectMalformedLocations(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit",
+		"locations": []any{map[string]any{"path": "/w/a.go", "line": 3}},
+	})
+	initial := h.waitKind(idle+1, "tool_call")
+
+	h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t2", "locations": []any{nil}})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call_update", "toolCallId": "t1",
+		"locations": []any{map[string]any{"path": "/w/b.go"}, nil},
+	})
+	h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "locations": []any{map[string]any{"line": 4}}})
+	h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "locations": []any{map[string]any{"path": nil}}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+	last := h.waitFor(initial+1, "message after malformed locations", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "after"
+	})
+
+	events := h.events()[initial : last+1]
+	wantKinds := []string{"tool_call", "bridge_error", "bridge_error", "bridge_error", "bridge_error", "agent_message_chunk"}
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("tool call location events %v, want %v", got, wantKinds)
+	}
+	if locations := events[0].GetToolCall().GetLocations(); len(locations) != 1 || locations[0].GetPath() != "/w/a.go" || locations[0].GetLine() != 3 {
+		t.Fatalf("tool call locations %v, want /w/a.go:3 kept", locations)
+	}
+	for _, event := range events[1:5] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	h.checkLog()
+}
+
 func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	t.Parallel()
 
@@ -1116,6 +1156,41 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 		t.Fatalf("chunk update events %v, want %v", got, wantKinds)
 	}
 	for _, event := range events[:4] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	h.checkLog()
+}
+
+func TestResourceLinkUpdatesRejectMissingURIAndName(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "t1",
+		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "kept"}}},
+	})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "t1",
+		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "resource_link", "name": "no uri"}}},
+	})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "resource_link", "uri": "file:///w/a.go", "name": nil}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+	last := h.waitFor(idle+1, "text control", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "after"
+	})
+
+	events := h.events()[idle+1 : last+1]
+	wantKinds := []string{"tool_call", "bridge_error", "bridge_error", "agent_message_chunk"}
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("resource link update events %v, want %v", got, wantKinds)
+	}
+	for _, event := range events[1:3] {
 		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
 		}

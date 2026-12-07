@@ -2425,6 +2425,12 @@ describe("NumberInput", () => {
     { text: "0", outside: 0, displayed: "0" },
     { text: "169", outside: 169, displayed: "169" },
     { text: "168.5", outside: null, displayed: "168" },
+    { text: "9".repeat(309), outside: Infinity, displayed: "9".repeat(309) },
+    {
+      text: "-" + "9".repeat(309),
+      outside: -Infinity,
+      displayed: "-" + "9".repeat(309),
+    },
   ])(
     "reads $text as $outside and displays $displayed after Enter and blur",
     async ({ text, outside, displayed }) => {

@@ -1512,20 +1512,31 @@ func TestListDeliveriesPagination(t *testing.T) {
 
 // blockingBodyTransport answers 200 at once and then serves a partial JSON
 // body that blocks until the request context ends, like a stalled response.
-type blockingBodyTransport struct{}
+// stalled receives one value once a body Read drained the partial data and
+// began waiting on a context that was still live, so a test can tell that the
+// stalled Read was reached before the context ended.
+type blockingBodyTransport struct {
+	stalled chan struct{}
+	once    sync.Once
+}
 
-func (blockingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func newBlockingBodyTransport() *blockingBodyTransport {
+	return &blockingBodyTransport{stalled: make(chan struct{}, 1)}
+}
+
+func (t *blockingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{},
-		Body:       &blockingBody{ctx: req.Context(), data: []byte(`{"id":1,"account":{"login":"ac`)},
+		Body:       &blockingBody{ctx: req.Context(), data: []byte(`{"id":1,"account":{"login":"ac`), transport: t},
 		Request:    req,
 	}, nil
 }
 
 type blockingBody struct {
-	ctx  context.Context
-	data []byte
+	ctx       context.Context
+	data      []byte
+	transport *blockingBodyTransport
 }
 
 func (b *blockingBody) Read(p []byte) (int, error) {
@@ -1533,6 +1544,11 @@ func (b *blockingBody) Read(p []byte) (int, error) {
 		n := copy(p, b.data)
 		b.data = b.data[n:]
 		return n, nil
+	}
+	// Signal only when the context is still live, so an early context end
+	// leaves the signal unset and the test fails instead of passing.
+	if b.ctx.Err() == nil {
+		b.transport.once.Do(func() { b.transport.stalled <- struct{}{} })
 	}
 	<-b.ctx.Done()
 	return 0, b.ctx.Err()
@@ -1542,10 +1558,23 @@ func (*blockingBody) Close() error { return nil }
 
 func TestResponseBodyReadReturnsContextError(t *testing.T) {
 	_, f, _ := newClient(t)
-	c := githubapi.New(f.Config(), &http.Client{Transport: blockingBodyTransport{}}, slog.New(slog.DiscardHandler), nil)
+	// stalledWait bounds how long a test waits for the body Read to stall.
+	const stalledWait = 5 * time.Second
 	t.Run("canceled", func(t *testing.T) {
+		transport := newBlockingBodyTransport()
+		c := githubapi.New(f.Config(), &http.Client{Transport: transport}, slog.New(slog.DiscardHandler), nil)
 		ctx, cancel := context.WithCancel(t.Context())
-		time.AfterFunc(20*time.Millisecond, cancel)
+		defer cancel()
+		// Cancel only after the body Read reached the stalled wait, so the
+		// error cannot come from a context that ended before the Read.
+		go func() {
+			select {
+			case <-transport.stalled:
+			case <-time.After(stalledWait):
+				t.Error("body read did not reach the stalled Read before the wait elapsed")
+			}
+			cancel()
+		}()
 		state, err := c.InstallationState(ctx, 1)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("error = %v, want context.Canceled", err)
@@ -1555,7 +1584,11 @@ func TestResponseBodyReadReturnsContextError(t *testing.T) {
 		}
 	})
 	t.Run("deadline", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		transport := newBlockingBodyTransport()
+		c := githubapi.New(f.Config(), &http.Client{Transport: transport}, slog.New(slog.DiscardHandler), nil)
+		// The deadline is generous for an in-process call so the body Read
+		// reaches the stalled wait before the deadline ends the context.
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 		defer cancel()
 		state, err := c.InstallationState(ctx, 1)
 		if !errors.Is(err, context.DeadlineExceeded) {
@@ -1563,6 +1596,11 @@ func TestResponseBodyReadReturnsContextError(t *testing.T) {
 		}
 		if state != (githubapi.InstallationState{}) {
 			t.Fatalf("partial page returned: %+v", state)
+		}
+		select {
+		case <-transport.stalled:
+		default:
+			t.Fatal("context ended before the body read reached the stalled Read")
 		}
 	})
 }

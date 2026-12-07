@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,18 +123,28 @@ func TestSupervisorWithLease(t *testing.T) {
 	}
 }
 
-// lostGateHandler blocks the lease_lost record until release is closed, as a
-// slow diagnostics sink does.
+// lostGateHandler blocks the lease_lost record until it receives from release
+// or abort is closed, as a slow diagnostics sink does. Closing abort is the
+// fixture cleanup path that frees a blocked record when an assertion ends the
+// test early.
 type lostGateHandler struct {
 	slog.Handler
 	reached chan struct{}
 	release chan struct{}
+	abort   chan struct{}
 }
 
 func (h lostGateHandler) Handle(ctx context.Context, r slog.Record) error {
 	if r.Message == "lease_lost" {
-		h.reached <- struct{}{}
-		<-h.release
+		select {
+		case h.reached <- struct{}{}:
+		case <-h.abort:
+			return h.Handler.Handle(ctx, r)
+		}
+		select {
+		case <-h.release:
+		case <-h.abort:
+		}
 	}
 	return h.Handler.Handle(ctx, r)
 }
@@ -149,6 +160,7 @@ func TestLeaseLossCancelsComponentsBeforeLostLog(t *testing.T) {
 		Handler: slog.NewTextHandler(io.Discard, nil),
 		reached: make(chan struct{}, 1),
 		release: make(chan struct{}),
+		abort:   make(chan struct{}),
 	}
 	logger := slog.New(h)
 	s := &Supervisor{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -166,6 +178,29 @@ func TestLeaseLossCancelsComponentsBeforeLostLog(t *testing.T) {
 		OnLose:      func() { s.Stop(); loses.Add(1) },
 	}
 	l.init()
+	// If an assertion ends the test while a period is outstanding, the blocked
+	// lease_lost log, the expiry goroutine and the component supervisor must
+	// not outlive it. Cleanup releases the gate (idempotently), joins the
+	// expiry goroutine with a bounded wait and stops the supervisor.
+	var pending chan struct{}
+	abortGate := sync.OnceFunc(func() { close(h.abort) })
+	t.Cleanup(func() {
+		abortGate()
+		if pending != nil {
+			select {
+			case <-pending:
+			case <-time.After(5 * time.Second):
+				t.Error("timed out joining the lease expiry goroutine after releasing the lease_lost gate")
+			}
+		}
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); s.Stop() }()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Error("timed out stopping the component supervisor")
+		}
+	})
 	for period := int32(1); period <= 2; period++ {
 		epoch, _, _ := l.snapshot()
 		l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(time.Second))
@@ -177,6 +212,7 @@ func TestLeaseLossCancelsComponentsBeforeLostLog(t *testing.T) {
 		}
 		clock.Advance(2 * time.Second)
 		done := make(chan struct{})
+		pending = done
 		go func() { defer close(done); l.expireIfDue(nil) }()
 		select {
 		case <-h.reached:

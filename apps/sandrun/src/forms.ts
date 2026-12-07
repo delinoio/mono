@@ -288,6 +288,24 @@ export function parseProfileDurationDraft(
   return (Number(numerator / divisor) + 0.5) / unitMs;
 }
 
+/**
+ * Converts a native number field draft of a profile duration like
+ * parseProfileDurationDraft, except that a draft which reads back as the saved
+ * value returns the saved value itself. The form shows a saved duration in
+ * minutes or hours (see formFromProfile), and a millisecond count such as 1 ms
+ * has no terminating decimal in minutes, so retyping the displayed text would
+ * otherwise become a fractional millisecond draft and change the update mask.
+ * `saved` is null when the field has no saved value (create, or unset).
+ */
+export function parseProfileDurationFieldDraft(
+  draft: string,
+  unitMs: number,
+  saved: number | null,
+): number | null {
+  if (saved !== null && draft !== "" && Number(draft) === saved) return saved;
+  return parseProfileDurationDraft(draft, unitMs);
+}
+
 function normalizedDurationMs(value: number, unitMs: number): number {
   const ms = value * unitMs;
   const nearest = Math.round(ms);
@@ -425,18 +443,36 @@ export function profileErrors(
   return errors;
 }
 
-/** Translates the errors of a runner profile form into the language of `t`. */
+/**
+ * Translates the errors of a runner profile form into the selected language.
+ * The catalog interpolation does not format numbers, so this formats the
+ * numeric limits (for example the resource maxima) for the selected language.
+ */
 export function localizeProfileErrors(
   errors: ProfileErrors,
-  t: Translate,
+  { lang, t }: Localizer,
 ): Partial<Record<ProfileField, string>> {
+  const numberFormat = new Intl.NumberFormat(lang);
   const text: Partial<Record<ProfileField, string>> = {};
   for (const [field, error] of Object.entries(errors) as [
     ProfileField,
     ProfileError | undefined,
   ][]) {
     // The form clears an error by setting its field to undefined.
-    if (error !== undefined) text[field] = t(...error);
+    if (error === undefined) continue;
+    const [key, values] = error;
+    text[field] =
+      values === undefined
+        ? t(key)
+        : t(
+            key,
+            Object.fromEntries(
+              Object.entries(values).map(([name, value]) => [
+                name,
+                typeof value === "number" ? numberFormat.format(value) : value,
+              ]),
+            ),
+          );
   }
   return text;
 }

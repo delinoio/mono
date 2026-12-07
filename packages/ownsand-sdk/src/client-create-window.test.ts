@@ -129,17 +129,92 @@ describe("the 60-second create retry window after a late back-off wake", () => {
     expect(h.api.callsOf("CreateSandbox")).toHaveLength(2);
   });
 
+  test("accepts a retry reply that arrives 0.5 ms before the window end", async () => {
+    const h = setup();
+    let reply: ((value: never) => void) | undefined;
+    h.api.unary(SandboxService, "CreateSandbox", (_req, call) => {
+      if (call.index === 0) throw firstFailure();
+      return new Promise<never>((resolve) => {
+        reply = resolve;
+      });
+    });
+    const outcome = h.client
+      .createSandbox(validCreate)
+      .then((sandbox) => ({ sandbox }))
+      .catch((error: unknown) => ({ error }));
+
+    await h.clock.advance(FIRST_BACKOFF_MS);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(2);
+    // The window ends at 60,000 ms; the reply comes at 59,999.5 ms.
+    await h.clock.advance(WINDOW_MS - FIRST_BACKOFF_MS - 0.5);
+    expect(h.clock.now()).toBe(WINDOW_MS - 0.5);
+    reply?.(created as never);
+    const result = await outcome;
+    expect("sandbox" in result && result.sandbox.sandboxId).toBe(SANDBOX);
+    const calls = h.api.callsOf("CreateSandbox");
+    expect(calls).toHaveLength(2);
+    expect((calls[1]!.request as any).idempotencyKey).toBe(
+      (calls[0]!.request as any).idempotencyKey,
+    );
+  });
+
+  test("returns the first failure for a retry reply at the window end", async () => {
+    const h = setup();
+    let reply: ((value: never) => void) | undefined;
+    h.api.unary(SandboxService, "CreateSandbox", (_req, call) => {
+      if (call.index === 0) throw firstFailure();
+      return new Promise<never>((resolve) => {
+        reply = resolve;
+      });
+    });
+    const outcome = h.client
+      .createSandbox(validCreate)
+      .then((sandbox) => ({ sandbox }))
+      .catch((error: unknown) => ({ error }));
+
+    await h.clock.advance(FIRST_BACKOFF_MS);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(2);
+    await h.clock.advance(WINDOW_MS - FIRST_BACKOFF_MS);
+    expect(h.clock.now()).toBe(WINDOW_MS);
+    reply?.(created as never);
+    const result = await outcome;
+    expect("error" in result).toBe(true);
+    expectFirstFailure("error" in result ? result.error : undefined);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(2);
+  });
+
+  test("retries with the same key when 0.5 ms remains in the window", async () => {
+    const { h } = lateSetup(lateFor(0.5));
+    const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
+    expect(sandbox.sandboxId).toBe(SANDBOX);
+    const calls = h.api.callsOf("CreateSandbox");
+    expect(calls).toHaveLength(2);
+    expect((calls[1]!.request as any).idempotencyKey).toBe(
+      (calls[0]!.request as any).idempotencyKey,
+    );
+  });
+
   test("a caller abort during the back-off rejects with the caller's reason after one call", async () => {
     const { h } = lateSetup(lateFor(0));
     const abort = new AbortController();
     const reason = new Error("caller gave up");
+    let settled = false;
     const outcome = h.client
       .createSandbox({ ...validCreate, signal: abort.signal })
-      .catch((e) => e);
+      .catch((e) => e)
+      .then((result) => {
+        settled = true;
+        return result;
+      });
     await h.clock.advance(FIRST_BACKOFF_MS / 5);
+    expect(settled).toBe(false);
+    // The abort must end the call at once, with no virtual time passing.
     abort.abort(reason);
-    await h.clock.advance(WINDOW_MS);
+    await h.clock.settle();
+    expect(settled).toBe(true);
     expect(await outcome).toBe(reason);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+    await h.clock.advance(WINDOW_MS);
     expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
   });
 });

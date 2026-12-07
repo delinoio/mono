@@ -10,3 +10,5 @@ package store
 func (s *Store) SyncPendingIdentityDirectories() error { return nil }
 
 func (s *Store) syncSandboxCleanupDirectory() error { return nil }
+
+func (s *Store) syncSnapshotDirectory(dir string) error { return nil }

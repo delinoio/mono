@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,21 +99,39 @@ func TestWarmNoDeviceRejectionFromOldRevision(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newWorkWorld(t, devsession.Timing{})
+			// The held create must outlive the whole subtest. The default
+			// create timeout is one second, and a create whose context expires
+			// before the release is an uncertain create, not the rejection
+			// this test is about: the old revision would then fail for the
+			// wrong reason and the assertions below could pass or fail by
+			// timing alone.
+			timing := testenv.FastWorkTiming()
+			timing.CreateTimeout = 15 * time.Second
+			w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
 			profileID := w.createProfile(t, devProfileProto("warm", 0, 0))
-			started, release := make(chan struct{}), make(chan struct{})
+			started, releaseCreate := make(chan struct{}), make(chan struct{})
+			// release lets the held create return its rejection. It is
+			// idempotent and registered as cleanup, so a test that exits early
+			// never leaves the held create blocked.
+			release := sync.OnceFunc(func() { close(releaseCreate) })
+			t.Cleanup(release)
+			// firstResult receives what the held first create call returned.
+			firstResult := make(chan error, 1)
 			var first atomic.Bool
 			w.fake.SetCreateHook(func(ctx context.Context) error {
 				if !first.CompareAndSwap(false, true) {
 					return nil
 				}
 				close(started)
+				var err error
 				select {
-				case <-release:
-					return connect.NewWireError(connect.CodeFailedPrecondition, errors.New("old revision has no eligible device"))
+				case <-releaseCreate:
+					err = connect.NewWireError(connect.CodeFailedPrecondition, errors.New("old revision has no eligible device"))
 				case <-ctx.Done():
-					return ctx.Err()
+					err = ctx.Err()
 				}
+				firstResult <- err
+				return err
 			})
 			enableWarmProfiles(t, w, profileID)
 			select {
@@ -121,7 +140,18 @@ func TestWarmNoDeviceRejectionFromOldRevision(t *testing.T) {
 				t.Fatal("warm create did not start")
 			}
 			tc.change(t, w, profileID)
-			close(release)
+			release()
+			// The test only covers a late rejection of the old revision when
+			// the original create call returned the wire FailedPrecondition.
+			// A deadline or cancellation means the fixture failed.
+			select {
+			case err := <-firstResult:
+				if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("the original create call returned %v, want the FailedPrecondition wire error (a deadline or cancellation is a fixture failure)", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the original create call did not return after the release")
+			}
 			eventually(t, "the new revision warms without advancing the clock", func() bool {
 				return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
 			})

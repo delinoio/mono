@@ -92,6 +92,9 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	checkoutTime = processTime("evt_zero_checkout")
 	env.Clock.Advance(time.Minute)
 	renewalID := env.Paddle.NewID("txn")
+	// The webhook does not create the transaction in the fake Paddle API,
+	// which gives an invoice link only for an eligible transaction.
+	env.Paddle.SetTransaction(paddletest.InvoiceableTransaction(renewalID))
 	renewal := paddletest.Transaction(paddletest.TransactionData{
 		ID: renewalID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
 		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, DiscountCents: 1000,
@@ -225,11 +228,25 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	_, err = lookup(f.Admin.ID, f.AccountID)
 	wantCode(t, err, connect.CodeUnavailable)
+	// A request timeout is transient, so it is unavailable and not a missing invoice.
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusRequestTimeout, Code: "request_timeout"})
+	_, err = lookup(f.Owner.ID, f.AccountID)
+	wantCode(t, err, connect.CodeUnavailable)
 	requests := env.Paddle.Requests()[before:]
-	if len(requests) != 4 || slices.ContainsFunc(requests, func(r paddletest.Request) bool {
+	if len(requests) != 5 || slices.ContainsFunc(requests, func(r paddletest.Request) bool {
 		return r.Method != http.MethodGet || r.Path != path
 	}) {
-		t.Fatal("expected four requests to the Paddle invoice endpoint")
+		t.Fatal("expected five requests to the Paddle invoice endpoint")
+	}
+
+	// A transaction that is not yet completed has no invoice.
+	env.Paddle.Fail("GET "+path, nil)
+	env.Paddle.SetTransactionStatus(renewalID, paddle.TransactionStatusBilled)
+	_, err = lookup(f.Owner.ID, f.AccountID)
+	wantCode(t, err, connect.CodeFailedPrecondition)
+	env.Paddle.SetTransactionStatus(renewalID, paddle.TransactionStatusCompleted)
+	if link, err := lookup(f.Owner.ID, f.AccountID); err != nil || !strings.Contains(link, renewalID) {
+		t.Fatalf("invoice lookup after completion = %q, %v", link, err)
 	}
 
 	// A paid representation of the same transaction takes precedence.

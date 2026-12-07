@@ -905,8 +905,12 @@ export const GetInvoiceUrlResponseSchema: GenMessage<GetInvoiceUrlResponse> = /*
   messageDesc(file_delino_accounts_v1_credit, 31);
 
 /**
- * Status of the Paddle subscription of a billing account. Only ACTIVE counts
- * as an active subscription for the billing status of linked organizations.
+ * Stored status of the Paddle subscription of a billing account. Only ACTIVE
+ * can count as an active subscription for the billing status of linked
+ * organizations. A confirmed cancellation at the end of the paid period makes
+ * the subscription inactive for billing once current_period_end is reached,
+ * even while the stored status is still ACTIVE because the server has yet to
+ * record the cancellation.
  *
  * @generated from enum delino.accounts.v1.SubscriptionStatus
  */
@@ -936,8 +940,10 @@ export enum SubscriptionStatus {
    * The server considers the subscription active. A verified
    * subscription.created can activate a checkout before the server posts
    * its credit grant. A completed checkout with no eligible credit also has
-   * no grant. A scheduled cancellation keeps the subscription ACTIVE until
-   * current_period_end.
+   * no grant. A scheduled cancellation keeps the stored status ACTIVE until
+   * current_period_end. After that time the subscription no longer counts as
+   * active for billing, and the stored status can stay ACTIVE until the
+   * server records the cancellation.
    *
    * @generated from enum value: SUBSCRIPTION_STATUS_ACTIVE = 3;
    */
@@ -1059,7 +1065,11 @@ export const CreditService: GenService<{
     output: typeof GetBalanceResponseSchema;
   },
   /**
-   * List ledger entries, newest first. Every member may call it.
+   * List ledger entries, newest first. Fresh traversals and time-bearing
+   * continuations order by create_time descending, then ledger entry ID
+   * descending. An ID-only page token, issued before this order, continues in
+   * descending ledger entry ID order to the end of its traversal. Every
+   * member may call it.
    *
    * @generated from rpc delino.accounts.v1.CreditService.ListLedgerEntries
    */

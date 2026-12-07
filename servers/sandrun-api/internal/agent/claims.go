@@ -337,7 +337,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 		return err
 	}
 	defer unlock()
-	switch h.reconcileAdmission(vendorKey) {
+	switch h.reconcileAdmissionWithin(ctx, vendorKey) {
 	case admissionUnresolved, admissionReleasePending:
 		return nil
 	}
@@ -416,7 +416,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 		admission.transactionID = transactionID
 	}
 	h.recordPendingAdmission(vendorKey, admission)
-	switch h.reconcileAdmission(vendorKey) {
+	switch h.reconcileAdmissionWithin(ctx, vendorKey) {
 	case admissionCommitted:
 		return nil
 	case admissionUnresolved:
@@ -712,6 +712,16 @@ func (h *Hub) reconcileAdmissions(ctx context.Context) {
 // reconcileAdmission runs under the vendor request lock. The poller retries
 // unresolved outcomes and incomplete releases even without vendor events.
 func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
+	return h.reconcileAdmissionWithin(context.Background(), key)
+}
+
+// reconcileAdmissionWithin reconciles like reconcileAdmission and also stops
+// when bound ends. The inline call in admit passes its stream context, so a
+// slow probe or vendor release cannot hold the watch callback past the
+// stream's rotation. The wait for the callback delays the next list. An
+// outcome that the bound cut short stays in the pending entry, and the
+// poller settles it later under the lease alone.
+func (h *Hub) reconcileAdmissionWithin(bound context.Context, key vendorRequestKey) admissionOutcome {
 	h.claimLocksMu.Lock()
 	p, found := h.pendingAdmissions[key]
 	h.claimLocksMu.Unlock()
@@ -722,26 +732,28 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 	// This path knows the original call succeeded. After lease loss,
 	// keep the durable marker for recovery with a fresh vendor lookup.
 	if p.lease.Err() == nil {
+		ctx, stop := boundedLease(p.lease, bound)
+		defer stop()
 		outcome = admissionAborted
 		if p.transactionID != "" {
-			outcome = h.probeAdmission(p.lease, p)
+			outcome = h.probeAdmission(ctx, p)
 		}
 		switch outcome {
 		case admissionUnresolved:
 			return outcome
 		case admissionCommitted:
-			h.admissionCommitted(p.lease, p)
+			h.admissionCommitted(ctx, p)
 		case admissionExpired:
 			// A missing claim never proves rollback, so nothing is released
 			// here. Dropping the local entry lets recoverAdmission handle the
 			// durable pending row under its lease and worker-binding checks.
-			h.log.WarnContext(p.lease, "agent_admission_status_expired", slog.String("organization_id", p.claim.OrganizationID),
+			h.log.WarnContext(ctx, "agent_admission_status_expired", slog.String("organization_id", p.claim.OrganizationID),
 				slog.String("vendor", VendorLabel(p.claim.Vendor)), slog.String("request_id", p.claim.RequestID))
 		case admissionAborted:
 			p.transactionID = ""
-			done, err := h.releasePendingAdmission(p.lease, &p)
+			done, err := h.releasePendingAdmission(ctx, &p)
 			if err != nil {
-				h.log.WarnContext(p.lease, "agent_pending_claim_cleanup_failed", slog.String("request_id", p.claim.RequestID), slog.Any("error", err))
+				h.log.WarnContext(ctx, "agent_pending_claim_cleanup_failed", slog.String("request_id", p.claim.RequestID), slog.Any("error", err))
 			}
 			if err != nil || !done {
 				h.recordPendingAdmission(key, p)
@@ -753,6 +765,17 @@ func (h *Hub) reconcileAdmission(key vendorRequestKey) admissionOutcome {
 	delete(h.pendingAdmissions, key)
 	h.claimLocksMu.Unlock()
 	return outcome
+}
+
+// boundedLease returns a context that ends with lease or bound, whichever
+// ends first, and keeps the values of lease.
+func boundedLease(lease, bound context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(lease)
+	stopAfter := context.AfterFunc(bound, cancel)
+	return ctx, func() {
+		stopAfter()
+		cancel()
+	}
 }
 
 func (h *Hub) probeAdmission(ctx context.Context, p pendingAdmission) admissionOutcome {

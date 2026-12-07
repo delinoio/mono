@@ -190,6 +190,7 @@ export function createMockQueryClient() {
     MEMBER_REMOVAL_FIXTURE,
     DEV_SESSION_REFRESH_FIXTURE,
     PROFILE_DELETION_FIXTURE,
+    OWNSAND_REMOVAL_FIXTURE,
   ].some((key) => sessionStorage.getItem(key) !== null);
   return controlsFreshness ? createQueryClient(Infinity) : createQueryClient();
 }

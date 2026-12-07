@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,32 +47,106 @@ func TestIsTransientDBError(t *testing.T) {
 	}
 }
 
-// connectTimeoutError returns the error that pgx reports when a server
-// accepts the TCP connection but never answers the startup message and the
-// connect timeout ends the attempt. It is built by a real connection attempt
-// so the test covers how pgx wraps the timeout.
-func connectTimeoutError(t *testing.T) error {
+// silentServer accepts TCP connections and never answers.
+type silentServer struct {
+	ln net.Listener
+
+	mu     sync.Mutex
+	closed bool
+	conns  []net.Conn
+}
+
+// newSilentServer starts the server and closes it when the test ends.
+// afterAccept, when it is not nil, runs in the accept goroutine after each
+// accepted connection and before the server registers it, so a test can hold
+// that window open.
+func newSilentServer(t *testing.T, afterAccept func()) *silentServer {
 	t.Helper()
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() { _ = ln.Close() })
-	accepted := make(chan net.Conn, 1)
+	s := &silentServer{ln: ln}
 	go func() {
-		conn, err := ln.Accept()
-		if err == nil {
-			accepted <- conn
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if afterAccept != nil {
+				afterAccept()
+			}
+			// A connection accepted while close runs is not in conns yet, so
+			// close would miss it. The closed flag makes the loop close it.
+			s.mu.Lock()
+			if s.closed {
+				s.mu.Unlock()
+				_ = conn.Close()
+				return
+			}
+			s.conns = append(s.conns, conn)
+			s.mu.Unlock()
 		}
 	}()
-	t.Cleanup(func() {
-		select {
-		case conn := <-accepted:
-			_ = conn.Close()
-		default:
-		}
+	t.Cleanup(s.close)
+	return s
+}
+
+// close stops the listener and closes every registered connection. It does
+// not wait for the accept goroutine, which closes a late connection itself.
+func (s *silentServer) close() {
+	_ = s.ln.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, conn := range s.conns {
+		_ = conn.Close()
+	}
+	s.conns = nil
+}
+
+// A connection that is accepted but not registered yet when the server closes
+// must still be closed.
+func TestSilentServerClosesConnectionAcceptedDuringClose(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	s := newSilentServer(t, func() {
+		close(entered)
+		<-release
 	})
+	client, err := net.Dial("tcp", s.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not accept the connection")
+	}
+
+	s.close()
+	close(release)
+
+	if err := client.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Read(make([]byte, 1))
+	var netErr net.Error
+	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("read after close = %v, want the server to have closed the connection", err)
+	}
+}
+
+// connectTimeoutError returns the error that pgx reports when a server
+// accepts the TCP connection but never answers the startup message and the
+// connect timeout ends the attempt. It is built by a real connection attempt
+// so the test covers how pgx wraps the timeout.
+func connectTimeoutError(t *testing.T) error {
+	t.Helper()
+	ln := newSilentServer(t, nil).ln
 	cfg, err := pgconn.ParseConfig("postgres://u:p@" + ln.Addr().String() + "/db?sslmode=disable&connect_timeout=1")
 	if err != nil {
 		t.Fatalf("parse config: %v", err)

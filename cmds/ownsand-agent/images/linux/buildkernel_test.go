@@ -119,6 +119,14 @@ type kernelBuild struct {
 	goCache string
 }
 
+// goCachePath returns the directory that `go env GOCACHE` printed. The command
+// prints the exact path followed by one line feed, so only that terminator is
+// removed: a space at the end of the path belongs to the directory name, and
+// the build script must receive it unchanged.
+func goCachePath(out []byte) string {
+	return strings.TrimSuffix(string(out), "\n")
+}
+
 func newKernelBuild(t *testing.T) *kernelBuild {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -143,7 +151,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 		logs:    filepath.Join(dir, "logs"),
 		work:    filepath.Join(dir, "work"),
 		home:    filepath.Join(dir, "home"),
-		goCache: strings.TrimSpace(string(cache)),
+		goCache: goCachePath(cache),
 	}
 	for _, d := range []string{b.stub, b.logs, b.work, b.home} {
 		if err := os.Mkdir(d, 0o755); err != nil {
@@ -465,6 +473,41 @@ func TestBuildKernelCacheAcceptsHyphenPrefixedNames(t *testing.T) {
 			}
 			b.wantCacheMount(filepath.Join(realPath(t, b.work), c.cache))
 		})
+	}
+}
+
+// The fixture passes the host Go build cache to the child by its exact path,
+// including whitespace that ends the directory name.
+func TestGoCachePathKeepsTrailingSpace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, out, want string }{
+		{"trailing space", "/home/u/cache \n", "/home/u/cache "},
+		{"no trailing whitespace", "/home/u/cache\n", "/home/u/cache"},
+		{"without terminator", "/home/u/cache", "/home/u/cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := goCachePath([]byte(tc.out)); got != tc.want {
+				t.Fatalf("goCachePath(%q) = %q, want %q", tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+// The child of the fixture receives the exact GOCACHE of the host, also when
+// the directory name ends in a space.
+func TestBuildKernelFixtureKeepsTrailingSpaceInGoCache(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
+	cache := filepath.Join(t.TempDir(), "cache ")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOCACHE", cache)
+	b := newKernelBuild(t)
+	if b.goCache != cache {
+		t.Fatalf("fixture GOCACHE = %q, want %q", b.goCache, cache)
+	}
+	if !slices.Contains(b.command(t.Context(), "./vmlinux", nil).Env, "GOCACHE="+cache) {
+		t.Fatalf("the child environment does not carry GOCACHE=%q", cache)
 	}
 }
 

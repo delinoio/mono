@@ -1012,6 +1012,111 @@ func TestTakeoverUsesDatabaseTime(t *testing.T) {
 	}
 }
 
+// TestTakeoverAfterExpiryDuringLockWait checks that the takeover decision and
+// the written expire_time are measured after the acquisition holds the
+// advisory lock. The contender starts its transaction while the incumbent is
+// still valid and then waits for the lock; the incumbent expires during that
+// wait. The contender must take the lease on that attempt, and the stored
+// expire_time must be the TTL after the statement, which is after the old
+// expiry, not the TTL after the start of the transaction.
+func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
+	database := dbtest.New(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	incumbent := &Lease{DB: database, InstanceID: "incumbent", Logger: logger}
+	contender := &Lease{DB: database, InstanceID: "contender", Logger: logger}
+	if held, err := incumbent.TryAcquire(ctx); err != nil || !held {
+		t.Fatalf("the incumbent could not acquire: %v %v", held, err)
+	}
+	// The incumbent is valid when the contender begins its transaction.
+	setRowExpiry(t, database, time.Second)
+	var oldExpiry time.Time
+	if err := database.Pool.QueryRow(ctx, "SELECT expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&oldExpiry); err != nil {
+		t.Fatal(err)
+	}
+
+	// The blocker holds the ordering lock, as an acquisition or a release in
+	// flight does.
+	tx, err := database.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := false
+	t.Cleanup(func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	})
+	if err := lockLeaseName(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		held bool
+		err  error
+	}
+	done := make(chan struct{})
+	results := make(chan result, 1)
+	go func() {
+		defer close(done)
+		held, err := contender.TryAcquire(ctx)
+		results <- result{held, err}
+	}()
+	// The contender is queued behind the lock with its transaction already
+	// started.
+	waitForReleaseLockWait(ctx, t, tx, done)
+
+	// Wait, in database time, until the incumbent has expired during the wait.
+	deadline := time.Now().Add(leaseLockWaitObservation)
+	for {
+		var expired bool
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp() > expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&expired); err != nil {
+			t.Fatal(err)
+		}
+		if expired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the incumbent did not expire in database time")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	committed = true
+
+	select {
+	case r := <-results:
+		if r.err != nil || !r.held {
+			t.Fatalf("the contender did not take the lease that expired during the lock wait on the first attempt: %v %v", r.held, r.err)
+		}
+	case <-time.After(releaseTimeout):
+		t.Fatal("the contender did not finish after the lock was released")
+	}
+	var holder string
+	var newExpiry time.Time
+	if err := database.Pool.QueryRow(ctx, "SELECT holder, expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder, &newExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if holder != contender.InstanceID {
+		t.Fatalf("holder = %q, want %q", holder, contender.InstanceID)
+	}
+	// The statement ran after the old expiry, so the new expiry is more than
+	// one TTL after it. A transaction-start time would put it before.
+	if newExpiry.Before(oldExpiry.Add(TTL)) {
+		t.Fatalf("expire_time %v is before the old expiry plus the TTL (%v): it was measured before the lock wait", newExpiry, oldExpiry.Add(TTL))
+	}
+	// The incumbent no longer holds a valid lease, and the contender's lease
+	// is valid for a contender and renews for its holder.
+	if held, err := incumbent.TryAcquire(ctx); err != nil || held {
+		t.Fatalf("the previous holder took a valid lease: %v %v", held, err)
+	}
+	if held, err := contender.TryAcquire(ctx); err != nil || !held {
+		t.Fatalf("the holder could not renew: %v %v", held, err)
+	}
+}
+
 // TestLeaseReleaseDrain checks that releasing the lease still gives it up at
 // once: OnLose runs once, the row is deleted and another instance takes it
 // without waiting for the TTL.

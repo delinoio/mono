@@ -78,7 +78,7 @@ The server reads these environment variables without a service prefix, with the 
 
 | Action                                                                                                      | `owner`       | `admin`       | `member`      |
 | ----------------------------------------------------------------------------------------------------------- | ------------- | ------------- | ------------- |
-| Read and change the SandCrew organization settings; set and delete organization vendor credentials          | yes           | yes           | no            |
+| Change the SandCrew organization settings; set and delete organization vendor credentials                   | yes           | yes           | no            |
 | Read the organization settings, list runner profiles, list organization credentials (without values)        | yes           | yes           | yes           |
 | Set, list and delete the caller's own vendor credentials and session secrets                                | yes           | yes           | yes           |
 | Create a session; list sessions and read the metadata of every session of the organization                  | yes           | yes           | yes           |

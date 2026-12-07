@@ -205,7 +205,8 @@ func (d *DB) ConnectSession(ctx context.Context) (*pgx.Conn, error) {
 
 // Close closes the pool. It aborts connection attempts that are still in
 // progress, such as the initial preconnects of a positive pool minimum, so a
-// stalled database endpoint cannot delay Close until the connect timeout.
+// stalled database endpoint cannot delay Close until the connect timeout. The
+// attempts include host lookups and dials that have not returned a socket yet.
 func (d *DB) Close() {
 	d.dials.abort()
 	d.Pool.Close()
@@ -216,32 +217,78 @@ func (d *DB) Close() {
 // and pgxpool starts its initial preconnects (pool_min_conns and
 // pool_min_idle_conns) with a context that the caller cannot cancel, so a
 // stalled endpoint would hold Close for the connect timeout. abort closes
-// those connections and refuses new dials; established connections are not
-// touched, so graceful shutdown of in-use connections is unchanged.
+// those connections, cancels the host lookups and dials that have not
+// returned a socket yet, and refuses new ones; established connections are
+// not touched, so graceful shutdown of in-use connections is unchanged.
 type dialTracker struct {
 	mu      sync.Mutex
 	aborted bool
 	pending map[*trackedConn]struct{}
+	// abortCtx is canceled by abort. Lookups and dials derive their context
+	// from the caller's context and from abortCtx, so they keep the values
+	// and deadline of the caller and also stop when the pool closes.
+	abortCtx    context.Context
+	cancelAbort context.CancelFunc
 }
 
 var errDialAborted = errors.New("database pool closed while connecting")
 
-// trackPoolDials wraps the dial function and the AfterConnect hook of cfg.
+// withAbort returns a context that ends when ctx ends or when the tracker
+// aborts, whichever is first. The returned function releases it and must be
+// called when the lookup or dial returns.
+func (t *dialTracker) withAbort(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(t.abortCtx, func() { cancel(errDialAborted) })
+	return ctx, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
+func (t *dialTracker) isAborted() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.aborted
+}
+
+// trackPoolDials wraps the lookup function, the dial function and the
+// AfterConnect hook of cfg. The pool configuration is changed in place; copies
+// of cfg.ConnConfig made before the call, such as the session configuration,
+// stay untracked.
 func trackPoolDials(cfg *pgxpool.Config) *dialTracker {
 	t := &dialTracker{pending: make(map[*trackedConn]struct{})}
+	t.abortCtx, t.cancelAbort = context.WithCancel(context.Background())
+	lookup := cfg.ConnConfig.LookupFunc
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupHost
+	}
+	cfg.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+		if t.isAborted() {
+			return nil, errDialAborted
+		}
+		ctx, release := t.withAbort(ctx)
+		defer release()
+		addrs, err := lookup(ctx, host)
+		if err != nil && t.isAborted() {
+			return nil, errDialAborted
+		}
+		return addrs, err
+	}
 	dial := cfg.ConnConfig.DialFunc
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		t.mu.Lock()
-		aborted := t.aborted
-		t.mu.Unlock()
-		if aborted {
+		if t.isAborted() {
 			return nil, errDialAborted
 		}
-		conn, err := dial(ctx, network, addr)
+		dialCtx, release := t.withAbort(ctx)
+		defer release()
+		conn, err := dial(dialCtx, network, addr)
 		if err != nil {
+			if t.isAborted() {
+				return nil, errDialAborted
+			}
 			return nil, err
 		}
 		tc := &trackedConn{Conn: conn, tracker: t}
@@ -292,6 +339,7 @@ func (t *dialTracker) abort() {
 	}
 	t.mu.Lock()
 	t.aborted = true
+	t.cancelAbort()
 	pending := t.pending
 	t.pending = make(map[*trackedConn]struct{})
 	t.mu.Unlock()

@@ -47,7 +47,9 @@ const (
 // runEnv returns the configuration that lets run start without external
 // services. The database pool opens lazily and RUN_MIGRATIONS=false skips the
 // migrations. Empty OpenTelemetry settings keep resource detection and export
-// independent of the test process environment.
+// independent of the test process environment. Empty values for the optional
+// settings that the fixtures do not need keep config.Load on their defaults;
+// Load treats an empty value as unset.
 func runEnv(metricsAddr string) map[string]string {
 	return map[string]string{
 		"DATABASE_URL":                 "postgres://accounts@127.0.0.1:1/accounts?connect_timeout=1",
@@ -66,6 +68,15 @@ func runEnv(metricsAddr string) map[string]string {
 		"PADDLE_WEBHOOK_SECRET":        "pdl_ntfset_run_test",
 		"PADDLE_SUBSCRIPTION_PRICE_ID": "pri_01aaaaaaaaaaaaaaaaaaaaaaaa",
 		"PADDLE_TOP_UP_PRODUCT_ID":     "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
+
+		// Optional settings that a caller's environment could set to a value
+		// that fails validation before run binds the metrics listener.
+		config.EnvDirectDatabaseURL:       "",
+		config.EnvLogtoAudience:           "",
+		config.EnvLogtoManagementResource: "",
+		config.EnvCORSOrigins:             "",
+		config.EnvWebOrigin:               "",
+		config.EnvUsageServiceClients:     "",
 
 		otelResourceAttributes:           "",
 		otelServiceName:                  "",
@@ -250,6 +261,39 @@ func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
 				t.Errorf("after %s, %s = %q; want %q", tt.name, name, got, want)
 			}
 		}
+	}
+}
+
+// TestRunMetricsBindIgnoresInheritedOptionalSettings verifies that an inherited
+// optional setting that fails validation does not replace the metrics listen
+// error that the fixtures expect, and that the caller's value is restored once
+// the fixture's cleanup has run.
+func TestRunMetricsBindIgnoresInheritedOptionalSettings(t *testing.T) {
+	held := newTestListener(t)
+	malformed := map[string]string{
+		config.EnvDirectDatabaseURL:       "::bad::",
+		config.EnvLogtoAudience:           "bad value",
+		config.EnvLogtoManagementResource: "not a url",
+		config.EnvCORSOrigins:             "https://example.com/path",
+		config.EnvWebOrigin:               "https://example.com/path",
+		config.EnvUsageServiceClients:     "bad",
+	}
+	for name, value := range malformed {
+		t.Run(name, func(t *testing.T) {
+			// Set the inherited value in the subtest, before the fixture, so
+			// the fixture's t.Setenv cleanup restores it.
+			t.Setenv(name, value)
+			t.Run("fixture", func(t *testing.T) {
+				setRunEnv(t, held.Addr().String())
+				if got := os.Getenv(name); got != "" {
+					t.Errorf("%s = %q inside the fixture; want empty", name, got)
+				}
+				assertRunMetricsBindError(t)
+			})
+			if got := os.Getenv(name); got != value {
+				t.Errorf("%s = %q after the fixture; want %q", name, got, value)
+			}
+		})
 	}
 }
 

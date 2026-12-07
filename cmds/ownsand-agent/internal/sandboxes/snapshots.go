@@ -308,6 +308,12 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
 	}
+	// A sandbox at its maximum expiry takes no new capture, whether or not
+	// Tick has started its end.
+	if m.pastMaxDeadlineLocked(sb) {
+		m.mu.Unlock()
+		return nil, m.maxTTLSnapshotError(id)
+	}
 	pending := m.pending[id]
 	if pending == nil || pending.capturing {
 		m.mu.Unlock()
@@ -406,6 +412,15 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
 		return nil, m.canceledSnapshotError(id, err)
+	}
+	// A capture that finishes at or after the maximum expiry is not
+	// published, even when Tick has not yet canceled it or the sandbox
+	// already began its idle teardown. A capture that finishes after only
+	// the idle expiry still publishes. The record stays staged and the
+	// unpublished cleanup removes it.
+	if m.pastMaxDeadlineLocked(sb) {
+		m.mu.Unlock()
+		return nil, m.maxTTLSnapshotError(id)
 	}
 	if saveErr == nil {
 		saveErr = m.st.PublishSnapshot(ctx, id)
@@ -572,6 +587,17 @@ func (m *Manager) removeUnpublishedSnapshot(claim *SnapshotCreateClaim) {
 func (m *Manager) canceledSnapshotError(id string, cause error) error {
 	m.logger.Info("snapshot create aborted by a canceled command", "snapshot_id", id, "error", cause)
 	return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "snapshot create was canceled")
+}
+
+// pastMaxDeadlineLocked reports whether sb reached its maximum expiry. The
+// caller holds m.mu. A zero deadline never expires.
+func (m *Manager) pastMaxDeadlineLocked(sb *sandbox) bool {
+	return !sb.rec.MaxDeadline.IsZero() && !m.now().Before(sb.rec.MaxDeadline)
+}
+
+func (m *Manager) maxTTLSnapshotError(id string) error {
+	m.logger.Info("snapshot create aborted by the sandbox maximum expiry", "snapshot_id", id)
+	return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "snapshot create was aborted by the sandbox maximum expiry")
 }
 
 func (m *Manager) abortedSnapshotError(id string) error {

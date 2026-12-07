@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package auth_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
+	"github.com/delinoio/mono/servers/accounts-api/internal/auth/authtest"
+)
+
+const testProcedure = "/" + accountsv1connect.UsageServiceName + "/Probe"
+
+// lockedBuffer is a log sink that the interceptor and the test share.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// heldKeySet serves the key set of an issuer only after release is closed,
+// so that callers with an uncached key wait for the shared fetch.
+type heldKeySet struct {
+	url     string
+	started chan struct{}
+	release chan struct{}
+}
+
+func newHeldKeySet(t *testing.T, iss *authtest.Issuer) *heldKeySet {
+	t.Helper()
+	held := &heldKeySet{started: make(chan struct{}, 16), release: make(chan struct{})}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		held.started <- struct{}{}
+		select {
+		case <-held.release:
+		case <-r.Context().Done():
+			return
+		}
+		resp, err := http.Get(iss.JWKSURL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(server.Close)
+	held.url = server.URL
+	return held
+}
+
+// outcomes records the error that the authentication interceptor returned
+// for each request, keyed by the X-Case header.
+//
+// The Go HTTP server does not always notice a closed client connection while
+// a handler waits, so a test ends the request context of a case itself through
+// the context hook of the case; the interceptor under test sees that context
+// as the context of the caller.
+type outcomes struct {
+	mu      sync.Mutex
+	results map[string]error
+	done    map[string]chan struct{}
+	hooks   map[string]func(context.Context) context.Context
+}
+
+func newOutcomes(cases ...string) *outcomes {
+	o := &outcomes{results: map[string]error{}, done: map[string]chan struct{}{}, hooks: map[string]func(context.Context) context.Context{}}
+	for _, c := range cases {
+		o.done[c] = make(chan struct{})
+	}
+	return o
+}
+
+func (o *outcomes) Interceptor() connect.Interceptor {
+	return connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			name := req.Header().Get("X-Case")
+			if hook := o.hooks[name]; hook != nil {
+				ctx = hook(ctx)
+			}
+			resp, err := next(ctx, req)
+			o.mu.Lock()
+			o.results[name] = err
+			o.mu.Unlock()
+			close(o.done[name])
+			return resp, err
+		}
+	})
+}
+
+func (o *outcomes) wait(t *testing.T, name string) error {
+	t.Helper()
+	select {
+	case <-o.done[name]:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("interceptor did not return for %q", name)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.results[name]
+}
+
+func newProbeClient(t *testing.T, validator auth.Validator, logger *slog.Logger, o *outcomes) *connect.Client[emptypb.Empty, emptypb.Empty] {
+	t.Helper()
+	interceptor := auth.NewInterceptor(validator, auth.DefaultPolicy, authtest.Audience, logger)
+	handler := connect.NewUnaryHandler(testProcedure,
+		func(context.Context, *connect.Request[emptypb.Empty]) (*connect.Response[emptypb.Empty], error) {
+			return connect.NewResponse(&emptypb.Empty{}), nil
+		},
+		// The recorder is outermost so that it sees the interceptor's error.
+		connect.WithInterceptors(o.Interceptor(), interceptor))
+	mux := http.NewServeMux()
+	mux.Handle(testProcedure, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return connect.NewClient[emptypb.Empty, emptypb.Empty](server.Client(), server.URL+testProcedure)
+}
+
+func probeRequest(name, token string) *connect.Request[emptypb.Empty] {
+	req := connect.NewRequest(&emptypb.Empty{})
+	req.Header().Set("X-Case", name)
+	req.Header().Set("Authorization", "Bearer "+token)
+	return req
+}
+
+// mergeCancel returns a context that ends when ctx or other ends.
+func mergeCancel(ctx, other context.Context) context.Context {
+	merged, cancel := context.WithCancelCause(ctx)
+	context.AfterFunc(other, func() { cancel(other.Err()) })
+	return merged
+}
+
+func codeOf(t *testing.T, err error) connect.Code {
+	t.Helper()
+	if err == nil {
+		t.Fatal("error = nil, want a Connect error")
+	}
+	return connect.CodeOf(err)
+}
+
+func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
+	t.Parallel()
+	iss := authtest.NewIssuer(t)
+	held := newHeldKeySet(t, iss)
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	validator := auth.NewLogtoValidator(auth.LogtoConfig{
+		Issuer: iss.URL, Audience: authtest.Audience, JWKSURL: held.url,
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	o := newOutcomes("canceled", "deadline", "survivor")
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hookReady := make(chan struct{}, 2)
+	o.hooks["canceled"] = func(ctx context.Context) context.Context {
+		hookReady <- struct{}{}
+		return mergeCancel(ctx, canceledCtx)
+	}
+	o.hooks["deadline"] = func(ctx context.Context) context.Context {
+		hookReady <- struct{}{}
+		ctx, cancelDeadline := context.WithTimeout(ctx, 300*time.Millisecond)
+		t.Cleanup(cancelDeadline)
+		return ctx
+	}
+	client := newProbeClient(t, validator, logger, o)
+	token := iss.MachineToken(t, "app-1", auth.ScopeReportUsage)
+
+	// The survivor starts the shared fetch and keeps waiting for it.
+	survivorErr := make(chan error, 1)
+	go func() {
+		_, err := client.CallUnary(context.Background(), probeRequest("survivor", token))
+		survivorErr <- err
+	}()
+	select {
+	case <-held.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key set fetch did not start")
+	}
+
+	// Both waiters reach the wait; then one caller cancels and the other one's
+	// deadline expires. The survivor keeps waiting.
+	canceledErr := make(chan error, 1)
+	go func() {
+		_, err := client.CallUnary(context.Background(), probeRequest("canceled", token))
+		canceledErr <- err
+	}()
+	deadlineErr := make(chan error, 1)
+	go func() {
+		_, err := client.CallUnary(context.Background(), probeRequest("deadline", token))
+		deadlineErr <- err
+	}()
+	<-hookReady
+	<-hookReady
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if got := codeOf(t, o.wait(t, "canceled")); got != connect.CodeCanceled {
+		t.Errorf("canceled waiter code = %v, want %v", got, connect.CodeCanceled)
+	}
+	if got := codeOf(t, o.wait(t, "deadline")); got != connect.CodeDeadlineExceeded {
+		t.Errorf("deadline waiter code = %v, want %v", got, connect.CodeDeadlineExceeded)
+	}
+	<-canceledErr
+	<-deadlineErr
+	if strings.Contains(logs.String(), "auth_rejected") {
+		t.Errorf("logs contain auth_rejected for a waiter that left:\n%s", logs.String())
+	}
+
+	// The shared refresh continues: the remaining waiter completes.
+	close(held.release)
+	if err := o.wait(t, "survivor"); err != nil {
+		t.Fatalf("survivor interceptor error = %v", err)
+	}
+	if err := <-survivorErr; err != nil {
+		t.Fatalf("survivor call error = %v", err)
+	}
+	if strings.Contains(logs.String(), "auth_rejected") {
+		t.Errorf("logs contain auth_rejected:\n%s", logs.String())
+	}
+}
+
+func TestInterceptorRejectsInvalidTokensWithUnauthenticated(t *testing.T) {
+	t.Parallel()
+	iss := authtest.NewIssuer(t)
+	other := authtest.NewIssuer(t)
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	o := newOutcomes("garbage", "other-key")
+	client := newProbeClient(t, newValidator(iss), logger, o)
+
+	_, err := client.CallUnary(context.Background(), probeRequest("garbage", "not-a-jwt"))
+	if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+		t.Fatalf("garbage code = %v, want %v", got, connect.CodeUnauthenticated)
+	}
+	_, err = client.CallUnary(context.Background(), probeRequest("other-key", other.MachineToken(t, "app-1", auth.ScopeReportUsage)))
+	if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+		t.Fatalf("other key code = %v, want %v", got, connect.CodeUnauthenticated)
+	}
+	if got := strings.Count(logs.String(), "auth_rejected"); got != 2 {
+		t.Errorf("auth_rejected records = %d, want 2:\n%s", got, logs.String())
+	}
+}
+
+func TestInterceptorKeepsUnauthenticatedWhenFetchTimesOut(t *testing.T) {
+	t.Parallel()
+	iss := authtest.NewIssuer(t)
+	held := newHeldKeySet(t, iss)
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	// The HTTP client gives up before the caller does, so the validator error
+	// wraps a deadline that is not the caller's.
+	validator := auth.NewLogtoValidator(auth.LogtoConfig{
+		Issuer: iss.URL, Audience: authtest.Audience, JWKSURL: held.url,
+		Client: &http.Client{Timeout: 50 * time.Millisecond},
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	o := newOutcomes("fetch-timeout")
+	client := newProbeClient(t, validator, logger, o)
+
+	_, err := client.CallUnary(context.Background(), probeRequest("fetch-timeout", iss.MachineToken(t, "app-1", auth.ScopeReportUsage)))
+	if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+		t.Fatalf("code = %v, want %v", got, connect.CodeUnauthenticated)
+	}
+	if !strings.Contains(logs.String(), "auth_rejected") {
+		t.Errorf("logs lack auth_rejected:\n%s", logs.String())
+	}
+}

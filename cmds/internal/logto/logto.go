@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -435,7 +436,9 @@ func (da *DeviceAuthorization) lifetime() (time.Duration, error) {
 // a request that is still in flight at the deadline and returns ErrExpired.
 // It checks for cancellation and expiry again after processing each response.
 // A cancellation or deadline of ctx ends the polling earlier and is returned
-// as ctx.Err(), so callers can tell it from the expiry. A code that has
+// as ctx.Err() (context.DeadlineExceeded when the deadline of ctx is due but
+// not yet published, and not later than the expiry), so callers can tell it
+// from the expiry. A code that has
 // already expired when PollToken starts returns ErrExpired without any
 // request. The deadline applies
 // only to the device grant: the returned token does not depend on it, and ctx
@@ -469,7 +472,15 @@ func (c Config) PollToken(ctx context.Context, da *DeviceAuthorization, minInter
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		if pollCtx.Err() != nil || !time.Now().Before(deadline) {
+		now := time.Now()
+		// The notification of a context deadline can lag behind the clock
+		// (ctx.Err() is still nil although the deadline is due), so compare
+		// the declared deadline with the clock instead of waiting for it. At
+		// equal deadlines the caller's deadline wins, like a published one.
+		if d, ok := ctx.Deadline(); ok && !now.Before(d) && !d.After(deadline) {
+			return context.DeadlineExceeded
+		}
+		if pollCtx.Err() != nil || !now.Before(deadline) {
 			return ErrExpired
 		}
 		return err
@@ -539,9 +550,24 @@ const maxPollInterval = time.Duration(math.MaxInt64 / 4)
 // body (Op "read" or the client timeout after the connection was made) is
 // not one. The caller must check the caller and device-grant contexts first:
 // a dial that ends at their deadline also reports a timeout.
+//
+// When the request goes through a proxy, net/http wraps a failed dial of the
+// proxy in an outer *net.OpError with Op "proxyconnect", so the dial error
+// is searched in the whole chain and not only in its first *net.OpError.
 func isDialTimeout(err error) bool {
-	var oe *net.OpError
-	return errors.As(err, &oe) && oe.Op == "dial" && oe.Timeout()
+	if err == nil {
+		return false
+	}
+	if oe, ok := err.(*net.OpError); ok && oe.Op == "dial" && oe.Timeout() {
+		return true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return isDialTimeout(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isDialTimeout)
+	}
+	return false
 }
 
 var errInvalidTokenLifetime = errors.New("logto: invalid token response: expires_in must be an integer in the supported duration range")

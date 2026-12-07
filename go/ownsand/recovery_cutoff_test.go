@@ -88,3 +88,56 @@ func TestRecoveryStreamCutoff(t *testing.T) {
 		}
 	})
 }
+
+// A continuation that the agent accepted and that then ended without data
+// resumes the same window: the time used before acceptance stays used, the
+// time of the accepted stream does not count, and the next attempt ends at
+// the resumed deadline. The attempt neither gets a shortened budget nor a
+// fresh full window.
+func TestRecoveryResumedContinuationEndsAtResumedDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			window   = 2 * time.Second
+			consumed = time.Second
+			accepted = 2200 * time.Millisecond // longer than the whole window
+		)
+		rec := newRecovery(window)
+		rec.fail(errors.New(firstRelayFailure))
+		// The first continuation waits for acceptance, then the agent accepts
+		// it and the clock pauses.
+		time.Sleep(consumed)
+		if err := rec.checkStreamFrame(t.Context(), true); err != nil {
+			t.Fatalf("timely acceptance returned %v", err)
+		}
+		// The accepted stream stays open without progress, then it is lost.
+		time.Sleep(accepted)
+		rec.fail(errors.New("accepted continuation lost"))
+		resumed := time.Now()
+		cutoff, expired := rec.streamCutoff()
+		if expired {
+			t.Fatal("the resumed window already ended")
+		}
+		if want := resumed.Add(window - consumed); !cutoff.Equal(want) {
+			t.Fatalf("resumed cutoff = %v, want %v", cutoff.Sub(resumed), want.Sub(resumed))
+		}
+
+		c := &Client{timing: defaultTiming()}
+		actx, _, stop := c.stallContext(t.Context(), rec, cutoff)
+		defer stop()
+
+		time.Sleep(window - consumed - time.Nanosecond)
+		synctest.Wait()
+		if cause := context.Cause(actx); cause != nil {
+			t.Fatalf("continuation canceled %v before the resumed deadline: %v", time.Since(resumed), cause)
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if cause := context.Cause(actx); !errors.Is(cause, errRecoveryDeadline) {
+			t.Fatalf("cause at the resumed deadline = %v, want %v", cause, errRecoveryDeadline)
+		}
+		if got := time.Since(resumed); got != window-consumed {
+			t.Fatalf("continuation ended after %v, want %v", got, window-consumed)
+		}
+	})
+}

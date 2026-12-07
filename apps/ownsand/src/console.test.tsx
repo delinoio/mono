@@ -85,6 +85,7 @@ import {
   fullListRefresh,
   type HeldCall,
   holdingTransport as holdMockTransport,
+  usageTableName,
 } from "./test-support.tsx";
 import {
   FIRST_KEY_ID,
@@ -3722,7 +3723,7 @@ describe("billing settings", () => {
           return;
         }
         await within(section!).findByRole("table", {
-          name: "Usage this month",
+          name: usageTableName(),
         });
         const rows = within(section!)
           .getAllByRole("row")

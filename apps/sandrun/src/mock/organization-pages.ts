@@ -15,7 +15,7 @@ import {
   OrganizationSchema,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
-import { createMockTransport } from "./mock-api.ts";
+import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
 
 /** Gives the console a full first page and a configurable terminal page. */
 export async function organizationPages({
@@ -29,8 +29,19 @@ export async function organizationPages({
 }) {
   const mock = createMockTransport();
   const client = createClient(OrganizationService, mock);
-  const [acme, northwind, globex] = (await client.listOrganizations({}))
-    .organizations;
+  // The mock lists organizations in ascending ID order, so look the seeded
+  // organizations up by ID instead of by position.
+  const seeded = (await client.listOrganizations({})).organizations;
+  const byId = (organizationId: string) => {
+    const found = seeded.find((o) => o.organizationId === organizationId);
+    if (found === undefined) {
+      throw new Error(`seeded organization ${organizationId} is missing`);
+    }
+    return found;
+  };
+  const acme = byId(MOCK_IDS.acme);
+  const northwind = byId(MOCK_IDS.northwind);
+  const globex = byId(MOCK_IDS.globex);
   const firstPage = [
     { ...acme, callerRole: firstRole },
     northwind,

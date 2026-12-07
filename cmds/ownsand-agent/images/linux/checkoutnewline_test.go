@@ -13,17 +13,17 @@ import (
 	"testing"
 )
 
-// stubGoRecordsCwd answers the host platform queries, which the scripts run
-// in the caller's directory, records the working directory of every other call
-// and then fails the build. Each record ends in a NUL byte, which a path cannot
-// contain, so a trailing newline or a period in the directory name is part of
-// the observation and never splits a record.
+// stubGoRecordsCwd records the working directory of every call, including the
+// host platform queries, answers those queries and then fails the build. Each
+// record ends in a NUL byte, which a path cannot contain, so a trailing newline
+// or a period in the directory name is part of the observation and never
+// splits a record.
 const stubGoRecordsCwd = `#!/usr/bin/env bash
+printf '%s\0' "$PWD" >>"$STUB_LOG_DIR/go.cwd"
 case "$*" in
   "env GOHOSTOS") echo linux; exit 0 ;;
   "env GOHOSTARCH") echo amd64; exit 0 ;;
 esac
-printf '%s\0' "$PWD" >>"$STUB_LOG_DIR/go.cwd"
 if [ "${1:-}" = env ]; then
   echo amd64
   exit 0

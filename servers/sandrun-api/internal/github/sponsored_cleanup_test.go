@@ -154,6 +154,9 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			barrierPID := int32(barrier.Conn().PgConn().PID())
+			// The backend of the cleanup that the retried create starts, which
+			// the reconcile case must see finish before it stops the reconciler.
+			var retryCleanupPID int32
 			if tc.cleanupFirst {
 				close(rejectCreate)
 				cleanupPID, _ := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{barrierPID}, "%FROM requests WHERE request_id =% FOR UPDATE")
@@ -166,8 +169,9 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 				// Without the profile lock, cleanup waits for the sponsor while
 				// holding the runner. Release the barrier in either case so
 				// PostgreSQL can surface the resulting deadlock.
-				_, query := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{deletePID, barrierPID},
+				cleanupPID, query := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{deletePID, barrierPID},
 					"SELECT 1 FROM runner_profiles WHERE % FOR SHARE", "%FROM requests WHERE request_id =% FOR UPDATE")
+				retryCleanupPID = cleanupPID
 				if !strings.HasSuffix(query, "FOR SHARE") {
 					t.Error("cleanup waited for the sponsor before taking the profile lock")
 				}
@@ -189,6 +193,11 @@ func TestSponsoredNoDeviceDuringProfileDeletion(t *testing.T) {
 				t.Fatal("dispatch did not finish")
 			}
 			if tc.reconcile {
+				// The retried create's cleanup waited for the profile lock that
+				// the deletion held. Stopping the reconciler while that cleanup is
+				// still running cancels its transaction and logs a failed cleanup,
+				// which the log check below reports as a product failure.
+				waitForGitHubTestBackendIdle(t, ctx, observer, retryCleanupPID)
 				cancel()
 				workers.Wait()
 			}
@@ -387,6 +396,28 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 func waitForSponsoredCleanupLock(t *testing.T, ctx context.Context, w *ghWorld, blockers []int32, patterns ...string) (int32, string) {
 	t.Helper()
 	return waitForGitHubTestLockMatchingSQL(t, ctx, w.env.DB.Pool, blockers, patterns...)
+}
+
+// waitForGitHubTestBackendIdle waits until the PostgreSQL backend has finished
+// the transaction that it ran. A backend that waited for a lock stays active
+// until it gets the lock and idles again after its transaction ends.
+func waitForGitHubTestBackendIdle(t *testing.T, ctx context.Context, conn db.Querier, pid int32) {
+	t.Helper()
+	for {
+		var state string
+		if err := conn.QueryRow(ctx, "SELECT COALESCE((SELECT state FROM pg_stat_activity WHERE pid = $1), 'idle')", pid).Scan(&state); err != nil {
+			t.Fatalf("observe PostgreSQL backend %d: %v", pid, err)
+		}
+		if state == "idle" {
+			t.Logf("PostgreSQL backend %d finished its transaction", pid)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("PostgreSQL backend %d did not finish its transaction (state %s)", pid, state)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 func waitForGitHubTestLockMatchingSQL(t *testing.T, ctx context.Context, conn db.Querier, blockers []int32, patterns ...string) (int32, string) {

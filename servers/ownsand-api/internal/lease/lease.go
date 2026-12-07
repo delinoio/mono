@@ -267,9 +267,14 @@ func (l *Lease) Wait(ctx context.Context) error {
 // TryAcquire takes or renews the lease once and reports whether this
 // instance holds it. It does not change the local ownership state; Run does.
 //
-// The statement uses the database clock (now() is the time of the statement's
-// transaction) for the written expire_time and for the expiry check, never an
-// application clock. A wall-clock step of one instance therefore cannot let it
+// The statement uses the database clock (statement_timestamp() is the time at
+// which the client sent the statement) for the written expire_time and for the
+// expiry check, never an application clock. now() would be the start of the
+// transaction, which is before the wait for the advisory lock: an incumbent
+// that expired during that wait would still look valid, and the contender
+// would write an expire_time that is shorter than the TTL after its
+// acquisition. The statement runs after the lock, so both read the time at
+// which the acquisition holds the lock. A wall-clock step of one instance therefore cannot let it
 // take a lease that another instance renewed, or delay its takeover of an
 // abandoned one, and the local ownership deadline (a monotonic reading before
 // the call) stays no later than the expire_time that the database wrote.
@@ -279,9 +284,9 @@ func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 		if err := lockLeaseName(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, now() + make_interval(secs => $3))
+		return tx.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, statement_timestamp() + make_interval(secs => $3))
 		ON CONFLICT (lease_name) DO UPDATE SET holder = EXCLUDED.holder, expire_time = EXCLUDED.expire_time
-		WHERE instance_leases.holder = EXCLUDED.holder OR instance_leases.expire_time <= now()
+		WHERE instance_leases.holder = EXCLUDED.holder OR instance_leases.expire_time <= statement_timestamp()
 		RETURNING holder`, Name, l.InstanceID, TTL.Seconds()).Scan(&holder)
 	})
 	if err != nil {

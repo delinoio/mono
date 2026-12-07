@@ -165,6 +165,49 @@ func TestExecJSONDecoderRequiresOutputOffset(t *testing.T) {
 	}
 }
 
+// decodeRunningSessionID decodes the JSON output of a session create that
+// waited for the session and returns its ID. It reports invalid JSON, a state
+// other than running, and a dev_session_id that is missing, null, not a string
+// or empty, instead of panicking on a type assertion.
+func decodeRunningSessionID(stdout string) (string, error) {
+	var session map[string]any
+	if err := json.Unmarshal([]byte(stdout), &session); err != nil {
+		return "", fmt.Errorf("decode session create output: %w", err)
+	}
+	if state := session["state"]; state != sandrunv1.RequestState_REQUEST_STATE_RUNNING.String() {
+		return "", fmt.Errorf("session state = %v, want %s", state, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	}
+	id, ok := session["dev_session_id"].(string)
+	if !ok || id == "" {
+		return "", fmt.Errorf("dev_session_id = %#v, want a non-empty string", session["dev_session_id"])
+	}
+	return id, nil
+}
+
+func TestDecodeRunningSessionID(t *testing.T) {
+	const running = `"state":"REQUEST_STATE_RUNNING"`
+	id, err := decodeRunningSessionID(`{` + running + `,"dev_session_id":"dev-1"}`)
+	if err != nil || id != "dev-1" {
+		t.Fatalf("valid output decoded as %q, err %v", id, err)
+	}
+	for _, tc := range []struct{ name, stdout string }{
+		{"invalid JSON", `{`},
+		{"not an object", `[]`},
+		{"missing state", `{"dev_session_id":"dev-1"}`},
+		{"queued state", `{"state":"REQUEST_STATE_QUEUED","dev_session_id":"dev-1"}`},
+		{"missing id", `{` + running + `}`},
+		{"null id", `{` + running + `,"dev_session_id":null}`},
+		{"numeric id", `{` + running + `,"dev_session_id":42}`},
+		{"empty id", `{` + running + `,"dev_session_id":""}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := decodeRunningSessionID(tc.stdout); err == nil {
+				t.Fatalf("decoder accepted %s as %q", tc.stdout, id)
+			}
+		})
+	}
+}
+
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer
@@ -687,6 +730,66 @@ func (f *fixture) ok(stdin string, args ...string) result {
 	return r
 }
 
+func TestOwnSandLinkAPIKeyInputSize(t *testing.T) {
+	const limit = 1 << 20
+	setLink := sandrunv1connect.OwnSandLinkServiceSetOwnSandLinkProcedure
+	atLimit := strings.Repeat("k", limit)
+	for _, tc := range []struct {
+		name         string
+		stdin        string
+		file         string
+		wantCode     int
+		wantRequests int
+		wantKey      string
+	}{
+		{name: "oversized stdin", stdin: atLimit + "Z", wantCode: ExitUsage},
+		{name: "exact limit stdin", stdin: atLimit, wantRequests: 1, wantKey: atLimit},
+		{name: "short stdin with CRLF", stdin: "short-key\r\n", wantRequests: 1, wantKey: "short-key"},
+		{name: "oversized file", file: atLimit + "Z", wantRequests: 1, wantKey: atLimit + "Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			var mu sync.Mutex
+			requests := 0
+			f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(r.URL.Path, setLink) {
+					mu.Lock()
+					requests++
+					mu.Unlock()
+				}
+				return http.DefaultTransport.RoundTrip(r)
+			})}
+			args := []string{"--org", f.org, "ownsand", "link", "--ownsand-org", "os-org"}
+			if tc.file != "" {
+				path := filepath.Join(t.TempDir(), "key")
+				if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--api-key-file", path)
+			}
+			r := f.run(tc.stdin, args...)
+			if r.code != tc.wantCode {
+				t.Fatalf("exit code = %d, want %d: %.200s", r.code, tc.wantCode, r.stderr)
+			}
+			if tc.wantCode == ExitUsage && !strings.Contains(r.stderr, "exceeds the 1 MiB limit") {
+				t.Fatalf("stderr = %.200s, want the limit diagnostic", r.stderr)
+			}
+			if strings.Contains(r.stdout+r.stderr, "kkkkkkkk") {
+				t.Fatal("the credential was printed")
+			}
+			mu.Lock()
+			got := requests
+			mu.Unlock()
+			if got != tc.wantRequests {
+				t.Fatalf("SetOwnSandLink requests = %d, want %d", got, tc.wantRequests)
+			}
+			if _, key := f.srv.OwnSandLink(f.org); key != tc.wantKey {
+				t.Fatalf("stored key has %d bytes, want %d", len(key), len(tc.wantKey))
+			}
+		})
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	f := newFixture(t)
 	for _, args := range [][]string{
@@ -1160,9 +1263,8 @@ func TestOutputFormats(t *testing.T) {
 		t.Fatalf("secret output: stdout %q stderr %q", r.stdout, r.stderr)
 	}
 	r = f.ok("", "--org", f.org, "--output", "json", "api-key", "create", "--name", "agent2")
-	var key map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &key); err != nil || !strings.HasPrefix(key["secret"].(string), "sandrun_") || key["name"] != "agent2" {
-		t.Fatalf("json secret = %s", r.stdout)
+	if err := checkAPIKeyCreateJSON(r.stdout, "agent2"); err != nil {
+		t.Fatalf("api-key create --output json: %v (stdout %q)", err, r.stdout)
 	}
 	r = f.ok("", "--org", f.org, "api-key", "list")
 	if strings.Contains(r.stdout, secret) {
@@ -1176,6 +1278,54 @@ func TestOutputFormats(t *testing.T) {
 	}
 	if r := f.run("", "--no-color", "nope"); strings.Contains(r.stderr, "\x1b[") {
 		t.Fatalf("color with --no-color: %q", r.stderr)
+	}
+}
+
+// checkAPIKeyCreateJSON validates the JSON that `api-key create --output json`
+// prints. It reports a malformed document, or a missing, null or non-string
+// secret, as an error instead of panicking on an unchecked type assertion.
+func checkAPIKeyCreateJSON(stdout, wantName string) error {
+	var key map[string]any
+	if err := json.Unmarshal([]byte(stdout), &key); err != nil {
+		return fmt.Errorf("stdout is not a JSON object: %w", err)
+	}
+	secret, ok := key["secret"].(string)
+	if !ok {
+		return fmt.Errorf("secret = %#v, want a string", key["secret"])
+	}
+	if !strings.HasPrefix(secret, "sandrun_") {
+		return errors.New("secret does not start with the sandrun_ prefix")
+	}
+	if key["name"] != wantName {
+		return fmt.Errorf("name = %#v, want %q", key["name"], wantName)
+	}
+	return nil
+}
+
+func TestCheckAPIKeyCreateJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stdout  string
+		wantErr string
+	}{
+		{name: "valid", stdout: `{"secret":"sandrun_abc","name":"agent2"}`},
+		{name: "not json", stdout: "sandrun_abc", wantErr: "not a JSON object"},
+		{name: "not an object", stdout: `["sandrun_abc"]`, wantErr: "not a JSON object"},
+		{name: "missing secret", stdout: `{"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "null secret", stdout: `{"secret":null,"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "non-string secret", stdout: `{"secret":7,"name":"agent2"}`, wantErr: "secret = 7, want a string"},
+		{name: "wrong prefix", stdout: `{"secret":"other_abc","name":"agent2"}`, wantErr: "sandrun_ prefix"},
+		{name: "wrong name", stdout: `{"secret":"sandrun_abc","name":"other"}`, wantErr: `name = "other", want "agent2"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkAPIKeyCreateJSON(tc.stdout, "agent2")
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("err = %v, want nil", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -1446,8 +1596,11 @@ func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("settings mode = %v, %v; want 0600", info.Mode().Perm(), err)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("settings mode = %v, want 0600", got)
 		}
 	}
 	entries, err := os.ReadDir(f.cfg)
@@ -1805,7 +1958,7 @@ func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 
 	const progress = "download: preparing\ndownload: downloading\ndownload: applying\n"
 	rejected := f.run("", "session", "download", id, "rejected", "rejected-output")
-	want := progress + "error: sandrun: the archive entry " + escaped + " is a symbolic link that points outside the destination\n"
+	want := progress + "error: sandrun: the archive entry " + escaped + " is a symbolic link that resolves outside the destination\n"
 	if rejected.code != ExitError || rejected.stderr != want {
 		t.Fatalf("rejected exit = %d, stderr = %q, want exit %d and %q", rejected.code, rejected.stderr, ExitError, want)
 	}
@@ -1906,11 +2059,10 @@ func TestSessionCommands(t *testing.T) {
 	f.srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	f.srv.PromoteAfterGets = 2
 	r = f.ok("", "--output", "json", "session", "create", "linux", "--label", "ci", "--wait", "30s")
-	var ds map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &ds); err != nil || ds["state"] != "REQUEST_STATE_RUNNING" {
-		t.Fatalf("create --wait = %s", r.stdout)
+	id, err := decodeRunningSessionID(r.stdout)
+	if err != nil {
+		t.Fatalf("create --wait = %s: %v", r.stdout, err)
 	}
-	id := ds["dev_session_id"].(string)
 	if r := f.run("", "session", "create", "missing"); r.code != ExitError || !strings.Contains(r.stderr, "not_found") {
 		t.Fatalf("unknown profile = %d %s", r.code, r.stderr)
 	}

@@ -96,14 +96,25 @@ const (
 	vmStateResumed vmAPIState = "Resumed"
 )
 
-// waitReady polls the API until it answers.
+// waitReady polls the API until it answers. When the wait ends without an
+// answer, the error keeps the last failed probe, so a startup failure shows why
+// the API never became ready. A probe that fails only because ctx ended is not
+// kept: it carries no information beyond the context error.
 func (c *apiClient) waitReady(ctx context.Context, exited <-chan struct{}) error {
+	var lastProbe error
 	for {
-		if err := c.call(ctx, http.MethodGet, "/", nil); err == nil {
+		err := c.call(ctx, http.MethodGet, "/", nil)
+		if err == nil {
 			return nil
+		}
+		if ctx.Err() == nil {
+			lastProbe = err
 		}
 		select {
 		case <-ctx.Done():
+			if lastProbe != nil {
+				return fmt.Errorf("fcrt: API socket not ready: %w (last probe: %w)", ctx.Err(), lastProbe)
+			}
 			return fmt.Errorf("fcrt: API socket not ready: %w", ctx.Err())
 		case <-exited:
 			return fmt.Errorf("fcrt: firecracker exited during start")

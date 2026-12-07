@@ -14,6 +14,7 @@ import (
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 )
 
 // CreditHandler implements CreditService. The billing package owns the
@@ -35,11 +36,17 @@ func (h *CreditHandler) read(ctx context.Context, rawID string, p Permission) (s
 	if err != nil {
 		return "", err
 	}
-	account, err := loadAccess(ctx, h.db.Pool, accountID, userID, lockNone)
+	return accountID, h.requireAccess(ctx, h.db.Pool, accountID, userID, p)
+}
+
+// requireAccess loads the caller's access to the billing account through q
+// and checks that the role allows p.
+func (h *CreditHandler) requireAccess(ctx context.Context, q db.Querier, accountID, userID string, p Permission) error {
+	account, err := loadAccess(ctx, q, accountID, userID, lockNone)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return accountID, require(account, p)
+	return require(account, p)
 }
 
 // change runs fn in a transaction after the membership and owner-or-admin
@@ -76,13 +83,34 @@ func (h *CreditHandler) change(ctx context.Context, op, rawID string, fn func(tx
 }
 
 // GetBalance reads the balance and the usable grants. Every member may call
-// it.
+// it. The membership and deletion check, the balance and the grants come from
+// one read-only Repeatable Read snapshot: DeleteBillingAccount forfeits the
+// credit and marks the account deleted in one transaction, so separate
+// statements could grant access through the live account and then return the
+// balance of the deleted one. A request whose snapshot starts after the
+// deletion gets not_found; a request that overlaps the deletion gets either
+// the whole pre-deletion state or not_found.
 func (h *CreditHandler) GetBalance(ctx context.Context, req *connect.Request[accountsv1.GetBalanceRequest]) (*connect.Response[accountsv1.GetBalanceResponse], error) {
-	accountID, err := h.read(ctx, req.Msg.GetBillingAccountId(), PermissionRead)
+	userID, err := callerUserID(ctx)
 	if err != nil {
 		return nil, h.internal(ctx, "get_balance", err)
 	}
-	balance, grants, err := billing.Balance(ctx, h.db.Pool, accountID, h.timestamp())
+	accountID, err := normalizeID("billing_account_id", req.Msg.GetBillingAccountId())
+	if err != nil {
+		return nil, h.internal(ctx, "get_balance", err)
+	}
+	var (
+		balance int64
+		grants  []billing.CreditGrant
+	)
+	err = h.db.InReadSnapshot(ctx, func(tx pgx.Tx) error {
+		if err := h.requireAccess(ctx, tx, accountID, userID, PermissionRead); err != nil {
+			return err
+		}
+		var err error
+		balance, grants, err = billing.Balance(ctx, tx, accountID, h.timestamp())
+		return err
+	})
 	if err != nil {
 		return nil, h.internal(ctx, "get_balance", err)
 	}

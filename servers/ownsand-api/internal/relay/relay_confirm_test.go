@@ -353,3 +353,185 @@ func TestSendConfirmedSucceedsWhenBookkeepingWaitsPastTheDeadline(t *testing.T) 
 		t.Fatalf("acceptance window = %v, want %v after the bookkeeping finished", window, testAcceptanceWindow)
 	}
 }
+
+// queuedConfirmFixture queues a confirmed frame behind a frame whose transport
+// write is blocked, so the confirmed frame waits in the outbound queue.
+type queuedConfirmFixture struct {
+	conn     *Conn
+	frame    *ownsandv1.DataFrame
+	marker   *ownsandv1.DataFrame
+	release  func()
+	sentMu   sync.Mutex
+	sent     []*ownsandv1.DataFrame
+	markerAt chan struct{}
+	written  chan []WireWrite
+	returned chan struct{}
+	result   error // Read only after returned is closed.
+}
+
+func startQueuedConfirmedSend(t *testing.T, ctx context.Context) *queuedConfirmFixture {
+	t.Helper()
+	limits := testLimits
+	limits.Keepalive = time.Hour
+	limits.IdleTimeout = time.Hour
+	c := NewConn(context.Background(), "device", 1, limits)
+	gate := make(chan struct{})
+	blocker := datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{})
+	f := &queuedConfirmFixture{
+		conn:     c,
+		frame:    datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}),
+		marker:   datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}),
+		release:  sync.OnceFunc(func() { close(gate) }),
+		markerAt: make(chan struct{}),
+		written:  make(chan []WireWrite, 1),
+		returned: make(chan struct{}),
+	}
+	entered := make(chan struct{})
+	runDone := runConn(c, blockingRecv(c), func(sent *ownsandv1.DataFrame) error {
+		switch sent {
+		case blocker:
+			close(entered)
+			<-gate
+		case f.marker:
+			close(f.markerAt)
+		}
+		f.sentMu.Lock()
+		f.sent = append(f.sent, sent)
+		f.sentMu.Unlock()
+		return nil
+	})
+	t.Cleanup(func() {
+		c.Close(ErrConnClosed)
+		f.release()
+		waitRun(t, runDone, confirmTimeout)
+	})
+	s, err := c.Open(t.Context(), "grant", "sandbox")
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	if err := c.enqueue(t.Context(), blocker); err != nil {
+		t.Fatalf("queue blocker: %v", err)
+	}
+	awaitConfirmSignal(t, entered, "blocked transport write")
+	go func() {
+		defer close(f.returned)
+		f.result = s.SendConfirmed(ctx, f.frame, func(w []WireWrite) { f.written <- w }, testAcceptanceWindow)
+	}()
+	synctest.Wait()
+	return f
+}
+
+// finish releases the blocked writer and waits until it has passed the frame
+// that was queued behind the blocker, using a marker queued after it.
+func (f *queuedConfirmFixture) finish(t *testing.T) {
+	t.Helper()
+	f.release()
+	if err := f.conn.enqueue(t.Context(), f.marker); err != nil {
+		t.Fatalf("queue marker: %v", err)
+	}
+	awaitConfirmSignal(t, f.markerAt, "marker transport write")
+	awaitConfirmSignal(t, f.returned, "SendConfirmed result")
+}
+
+func (f *queuedConfirmFixture) wasSent() bool {
+	f.sentMu.Lock()
+	defer f.sentMu.Unlock()
+	return slices.Contains(f.sent, f.frame)
+}
+
+// A confirmed frame whose deadline passed or whose context ended while it was
+// queued is never handed to the transport, is not accounted, and leaves the
+// connection healthy for the frames behind it.
+func TestSendConfirmedSkipsAFrameThatExpiredInTheQueue(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		expire func(cancel context.CancelFunc)
+		want   error
+	}{
+		{name: "deadline", expire: func(context.CancelFunc) { time.Sleep(2 * time.Second) }, want: context.DeadlineExceeded},
+		{name: "cancel", expire: func(cancel context.CancelFunc) { cancel() }, want: context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				f := startQueuedConfirmedSend(t, ctx)
+				tt.expire(cancel)
+				// The caller returns with the context error while the frame is queued.
+				awaitConfirmSignal(t, f.returned, "SendConfirmed result")
+				f.finish(t)
+				if !errors.Is(f.result, tt.want) {
+					t.Fatalf("SendConfirmed = %v, want %v", f.result, tt.want)
+				}
+				if f.wasSent() {
+					t.Error("the expired frame reached the transport")
+				}
+				select {
+				case w := <-f.written:
+					t.Errorf("onWritten ran with %v for a frame that was not sent", w)
+				default:
+				}
+				if err := f.conn.ctx.Err(); err != nil {
+					t.Errorf("connection closed with %v after skipping an expired frame", err)
+				}
+			})
+		})
+	}
+}
+
+// A frame that the writer reaches before expiry is sent and accounted as before.
+func TestSendConfirmedSendsAQueuedFrameThatIsStillTimely(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		f := startQueuedConfirmedSend(t, ctx)
+		f.finish(t)
+		if f.result != nil {
+			t.Fatalf("SendConfirmed = %v, want success", f.result)
+		}
+		if !f.wasSent() {
+			t.Error("the timely frame did not reach the transport")
+		}
+		select {
+		case <-f.written:
+		default:
+			t.Error("onWritten did not run for the sent frame")
+		}
+	})
+}
+
+// sendMeasured discards an expired frame before the transport send, publishes
+// the context error to the waiter and skips accounting.
+func TestSendMeasuredSkipsAnExpiredFrame(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, testLimits)
+	s := openStream(t, c)
+	frame := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+	deadline := time.Now().Add(time.Hour)
+	w := &confirmedWrite{stream: s, deadline: deadline, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+	c.writeWaiters.Store(frame, w)
+	defer c.writeWaiters.Delete(frame)
+	c.SetWireWriteMeter(func(send func() error, _ func([]WireWrite)) error {
+		t.Error("the wire write meter ran for an expired frame")
+		return send()
+	})
+	expiry := errors.New("expired")
+	err := c.sendMeasured(outFrame{
+		frame:     frame,
+		onWritten: func([]WireWrite) { t.Error("onWritten ran for an expired frame") },
+		expired:   func() error { return expiry },
+	}, func(*ownsandv1.DataFrame) error {
+		t.Error("the transport send ran for an expired frame")
+		return nil
+	})
+	if !errors.Is(err, errSendSkipped) {
+		t.Fatalf("sendMeasured = %v, want errSendSkipped", err)
+	}
+	result := mustTakeSendResult(t, w.done)
+	if err := result.requestError(deadline); !errors.Is(err, expiry) {
+		t.Errorf("published result = %v, want %v", err, expiry)
+	}
+	if s.acceptance.window != 0 {
+		t.Error("an expired frame started the acceptance window")
+	}
+}

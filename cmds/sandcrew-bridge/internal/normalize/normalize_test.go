@@ -114,6 +114,47 @@ func TestContentBlockRequiresType(t *testing.T) {
 	}
 }
 
+func TestResourceLinkRequiresURIAndName(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{
+		`{"type":"resource_link","name":"a.go"}`,
+		`{"type":"resource_link","uri":null,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":null}`,
+		`{"type":"resource_link","uri":5,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":5}`,
+		`{"type":"resource_link"}`,
+	} {
+		for _, update := range []string{
+			`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"agent_thought_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"user_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+		} {
+			if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+				t.Fatalf("SessionUpdate(%s) = %v, want error", update, got)
+			}
+		}
+	}
+
+	// Explicit empty strings are present, and the optional fields stay optional.
+	for link, want := range map[string]struct{ uri, name string }{
+		`{"type":"resource_link","uri":"","name":""}`:                                                                                  {"", ""},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go"}`:                                                                {"file:///w/a.go", "a.go"},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go","title":"A","description":"d","mimeType":"text/x-go","size":12}`: {"file:///w/a.go", "a.go"},
+	} {
+		update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`))
+		if err != nil {
+			t.Fatalf("SessionUpdate(%s): %v", link, err)
+		}
+		got := update.Event.GetAgentMessageChunk().GetContent().GetResourceLink()
+		if got == nil || got.GetUri() != want.uri || got.GetName() != want.name {
+			t.Fatalf("SessionUpdate(%s) link = %v, want uri %q name %q", link, got, want.uri, want.name)
+		}
+	}
+}
+
 func TestToolCallTerminalRequiresTerminalID(t *testing.T) {
 	t.Parallel()
 	for _, terminal := range []string{
@@ -187,6 +228,52 @@ func TestPlanRequiresEveryEntryField(t *testing.T) {
 	entry := plan.GetEntries()[0]
 	if entry.GetContent() != "" || entry.GetPriority() != sandcrewv1.PlanEntryPriority_PLAN_ENTRY_PRIORITY_UNSPECIFIED || entry.GetStatus() != sandcrewv1.PlanEntryStatus_PLAN_ENTRY_STATUS_UNSPECIFIED {
 		t.Fatalf("Plan(unknown enums) entry = %v, want empty content and unspecified enums", entry)
+	}
+}
+
+func TestToolCallLocationsRequireObjectWithPath(t *testing.T) {
+	t.Parallel()
+	const complete = `{"path":"/w/a.go","line":3}`
+	for _, location := range []string{
+		`null`,
+		`{}`,
+		`{"line":3}`,
+		`{"path":null,"line":3}`,
+		`{"path":7}`,
+	} {
+		for name, locations := range map[string]string{
+			"alone":  `[` + location + `]`,
+			"after":  `[` + complete + `,` + location + `]`,
+			"before": `[` + location + `,` + complete + `]`,
+		} {
+			call := json.RawMessage(`{"toolCallId":"c1","locations":` + locations + `}`)
+			if got, err := ToolCall(call); err == nil {
+				t.Fatalf("ToolCall(%s) %s = %v, want error", call, name, got)
+			}
+			if got, err := ToolCallUpdate(call); err == nil {
+				t.Fatalf("ToolCallUpdate(%s) %s = %v, want error", call, name, got)
+			}
+		}
+	}
+
+	// A missing, null or empty collection, an omitted or null line and an
+	// empty path string are well-formed and keep their previous behavior.
+	for _, locations := range []string{``, `,"locations":null`, `,"locations":[]`} {
+		call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1"` + locations + `}`))
+		if err != nil || len(call.GetLocations()) != 0 {
+			t.Fatalf("ToolCall(locations%q) = %v, %v, want no locations and no error", locations, call, err)
+		}
+	}
+	update, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"c1","locations":[]}`))
+	if err != nil || update.GetLocations() == nil || len(update.GetLocations().GetItems()) != 0 {
+		t.Fatalf("ToolCallUpdate(empty locations) = %v, %v, want an empty list that replaces the previous one", update, err)
+	}
+	call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1","locations":[{"path":"/w/a.go"},{"path":"","line":null},{"path":"/w/b.go","line":9}]}`))
+	if err != nil || len(call.GetLocations()) != 3 {
+		t.Fatalf("ToolCall(locations) = %v, %v, want three locations", call, err)
+	}
+	if got := call.GetLocations(); got[0].GetPath() != "/w/a.go" || got[0].Line != nil || got[1].GetPath() != "" || got[1].Line != nil || got[2].GetPath() != "/w/b.go" || got[2].GetLine() != 9 {
+		t.Fatalf("ToolCall(locations) = %v, want paths with optional lines kept", got)
 	}
 }
 

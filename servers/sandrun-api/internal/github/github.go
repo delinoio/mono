@@ -95,6 +95,9 @@ type Layer struct {
 	secret   []byte
 	timing   Timing
 
+	// surplusDeferred orders the surplus checks that a pass left queued.
+	surplusDeferred surplusDeferrals
+
 	// bg tracks the callbacks that run after a webhook answer.
 	bg sync.WaitGroup
 }

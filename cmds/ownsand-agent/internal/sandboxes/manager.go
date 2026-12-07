@@ -1803,7 +1803,12 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 			}
 		}
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED:
-		if sb.vm != nil && !sb.stopped {
+		if sb.stopped {
+			// The runtime already removed the VM and only the terminal
+			// record save failed, so Tick can commit it without a TTL.
+			return sb.rec.EndReason
+		}
+		if sb.vm != nil {
 			// The VM exited while the failed create's end owned the sandbox,
 			// so the watcher did not record it. A running VM keeps waiting
 			// for a TTL deadline, a delete or its own exit.

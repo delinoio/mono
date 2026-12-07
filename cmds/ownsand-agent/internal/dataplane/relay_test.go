@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -538,7 +539,7 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 		return resp.Body
 	}
 	retiredBody := open(retired)
-	read := func(gate *gatedBody, body io.Reader) func() {
+	read := func(gate *gatedBody, body io.Reader) (func(), <-chan struct{}) {
 		done := make(chan struct{})
 		release := sync.OnceFunc(func() { close(gate.release) })
 		releaseAndWait := func() {
@@ -556,12 +557,27 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 				t.Errorf("read: %v", err)
 			}
 		}()
-		return releaseAndWait
+		return releaseAndWait, done
+	}
+	// awaitStarted waits until the reader entered the gated body read. A
+	// reader that returns before the gate, or a gate that never starts, fails
+	// within the deadline and names the response instead of hanging the test.
+	awaitStarted := func(name string, gate *gatedBody, done <-chan struct{}) {
+		t.Helper()
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-gate.started:
+		case <-done:
+			t.Fatalf("the reader of the %s response returned before its body read started", name)
+		case <-timer.C:
+			t.Fatalf("timed out waiting for the reader of the %s response to start its body read", name)
+		}
 	}
 	// The retired response has a read in flight while the loop installs the
 	// replacement connection.
-	finishRetiredRead := read(bodies[retired], retiredBody)
-	<-bodies[retired].started
+	finishRetiredRead, retiredDone := read(bodies[retired], retiredBody)
+	awaitStarted("retired", bodies[retired], retiredDone)
 	r.mu.Lock()
 	r.conn = active
 	r.mu.Unlock()
@@ -580,8 +596,8 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 
 	// A partial frame of the active response refreshes the active clock
 	// before any frame is decoded.
-	finishActiveRead := read(bodies[active], activeBody)
-	<-bodies[active].started
+	finishActiveRead, activeDone := read(bodies[active], activeBody)
+	awaitStarted("active", bodies[active], activeDone)
 	if active.lastRecv.Load() != old {
 		t.Fatal("the receive clock moved before any byte arrived")
 	}
@@ -1002,22 +1018,48 @@ func TestRelayChannelLossAndNewCredential(t *testing.T) {
 
 func TestRelayExpiryAndDeadline(t *testing.T) {
 	t.Parallel()
-	e := newRelayEnv(t, Timing{AdmissionTolerance: 100 * time.Millisecond}, RelayLimits{})
+	// Every lifetime is long and no step sleeps, so a slow or stalled setup
+	// cannot move a grant past its expiry or deadline on its own. The test
+	// moves the grant past that point itself, at the step that needs it.
+	const tolerance = 100 * time.Millisecond
+	e := newRelayEnv(t, Timing{AdmissionTolerance: tolerance}, RelayLimits{})
 	req := e.execReq("/bin/sh", "-c", "sleep 30")
-	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), 300*time.Millisecond, time.Hour, "")
+	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	rc := e.conn()
-	// Open within the expiry, but the first request after expiry plus
-	// tolerance.
+	// Open within the expiry: the first window arrives because the grant is
+	// still admittable.
 	e.openOK(rc, 1, expired.GetGrantId())
-	time.Sleep(500 * time.Millisecond)
+	// Make the held grant past its expiry plus the tolerance, so the first
+	// request arrives after the grant stopped admitting requests.
+	e.dp.relay.mu.Lock()
+	held := e.dp.relay.grants[expired.GetGrantId()]
+	if held == nil {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the grant is not installed")
+	}
+	held.expiresIn = -tolerance - time.Second
+	if held.admittable(e.dp.relay.now(), tolerance) {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the adjusted grant is still admittable")
+	}
+	e.dp.relay.mu.Unlock()
 	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
 	if f := rc.nextOn(1); f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
 		t.Fatalf("request after expiry %v", f)
 	}
 	// The stream deadline ends an admitted stream.
-	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 1500*time.Millisecond, "")
+	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	e.openOK(rc, 2, g.GetGrantId())
 	rc.send(datapath.MustNewFrame(2, e.sandbox, req))
+	for accepted := false; !accepted; {
+		f := rc.nextOn(2)
+		if f.GetSessionEnd() != nil {
+			t.Fatalf("stream ended before the deadline %v", f)
+		}
+		accepted = f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED
+	}
+	// Reach the stream deadline of the held grant without waiting for it.
+	e.dp.relay.sweep(e.grantReceived(g).Add(2 * time.Hour))
 	for {
 		f := rc.nextOn(2)
 		if f.GetSessionEnd() != nil {
@@ -2595,10 +2637,11 @@ func TestRelayExpiredGrantAdmitsStreamWithinToleranceInRealTime(t *testing.T) {
 		t.Fatalf("the request is about to be sent %v before grant expiry", expiry.Sub(sent))
 	}
 	rc.send(request)
+	// The admission decision is made when the agent handles the request, not
+	// when this test reads the reply, so the read time is not asserted: the
+	// buffered REQUEST_ACCEPTED may be read late on a loaded machine. A missing
+	// frame still fails through the bounded nextOn read.
 	f := rc.nextOn(1)
-	if elapsed := time.Since(expiry); elapsed > tolerance {
-		t.Fatalf("the request response arrived %v after grant expiry, beyond the %v admission tolerance", elapsed, tolerance)
-	}
 	if f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("a request within the admission tolerance got %v", f)
 	}
@@ -2686,22 +2729,70 @@ func TestRelayCloseAfterFlushIsBoundedWhenWriterNeverReachesMarker(t *testing.T)
 	}
 }
 
+// observeFlushTimerAfterNormalClose runs the shutdown timer that arm installs
+// in a synctest bubble and reports how often the timer canceled the
+// connection after a simulated normal close. The writer's receipt of the nil
+// flush marker and the close that follows it happen at the same fake instant,
+// before the deadline, and the fake clock then passes the deadline, so the
+// result does not depend on wall-clock time or on a detached writer.
+func observeFlushTimerAfterNormalClose(t *testing.T, arm func(c *rconn, lostAt time.Time)) (timerCancels int) {
+	t.Helper()
+	const deadline = 200 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		_, c := newManualConn(t, Timing{}, 4)
+		c.flushDeadline = deadline
+		canceled := make(chan struct{}, 2)
+		inner := c.cancel
+		c.cancel = func() { canceled <- struct{}{}; inner() }
+		arm(c, time.Now())
+		c.closeAfterFlush()
+		// The writer's step: the queue holds the nil marker, so the receive
+		// does not wait; a missing marker fails here instead of blocking.
+		select {
+		case frame := <-c.out:
+			if frame != nil {
+				t.Fatalf("the writer dequeued %v, want the nil flush marker", frame)
+			}
+		default:
+			t.Fatal("closeAfterFlush did not queue the flush marker")
+		}
+		if len(canceled) != 0 || c.ctx.Err() != nil {
+			t.Fatal("the deadline canceled the connection before the simulated normal close")
+		}
+		// The simulated normal close ends the connection without the timer.
+		inner()
+		synctest.Wait()
+		if c.ctx.Err() == nil {
+			t.Fatal("the simulated normal close did not end the connection")
+		}
+		time.Sleep(3 * deadline)
+		synctest.Wait()
+		timerCancels = len(canceled)
+	})
+	return timerCancels
+}
+
 // TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds checks that a
 // connection that ends before the deadline is not canceled again: the timer
 // stops with the connection's context.
 func TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds(t *testing.T) {
 	t.Parallel()
-	_, c := newManualConn(t, Timing{}, 4)
-	c.flushDeadline = 200 * time.Millisecond
-	canceled := make(chan struct{}, 2)
-	inner := c.cancel
-	c.cancel = func() { canceled <- struct{}{}; inner() }
-	go func() { <-c.out; inner() }()
-	c.armFlushDeadline(time.Now())
-	c.closeAfterFlush()
-	time.Sleep(600 * time.Millisecond)
-	if len(canceled) != 0 {
-		t.Fatal("the shutdown timer canceled a connection that had ended")
+	if got := observeFlushTimerAfterNormalClose(t, (*rconn).armFlushDeadline); got != 0 {
+		t.Fatalf("the shutdown timer canceled a connection that had ended %d time(s)", got)
+	}
+}
+
+// TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop is the
+// counterfactual of the test above: a timer that does not stop with the
+// connection's context must make the same observation report a cancel at the
+// deadline. The arm function copies armFlushDeadline without its stop hook.
+func TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop(t *testing.T) {
+	t.Parallel()
+	armWithoutStop := func(c *rconn, lostAt time.Time) {
+		time.AfterFunc(time.Until(lostAt.Add(c.flushDeadline)), c.cancel)
+	}
+	if got := observeFlushTimerAfterNormalClose(t, armWithoutStop); got != 1 {
+		t.Fatalf("a timer without the stop hook canceled the ended connection %d time(s), want 1", got)
 	}
 }
 
