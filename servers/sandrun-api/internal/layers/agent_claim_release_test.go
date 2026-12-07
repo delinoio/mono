@@ -117,25 +117,28 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 			}
 			// pgx sends cancellation asynchronously. Keep the lock held
 			// until PostgreSQL stops waiting, so the update cannot run.
-			ctx := t.Context()
-			eventually(t, "PostgreSQL to stop waiting for the claim lock", func() bool {
+			// A failed observation ends the test with the holder still open, and
+			// its rollback cleanup releases the lock.
+			eventuallyCtx(t, "PostgreSQL to stop waiting for the claim lock", func(ctx context.Context) (bool, error) {
 				var blocked bool
 				err := w.env.DB.Pool.QueryRow(ctx, "SELECT $1 = ANY(pg_blocking_pids($2))", holder.pid, waiterPID).Scan(&blocked)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return !blocked
+				return !blocked, err
 			})
 			holder.commit()
 
+			ctx := t.Context()
 			claim, err := w.l.Agents.Claim(ctx, requestID)
 			if err != nil || claim.State != agent.ClaimHeld {
 				t.Fatalf("claim after lease shutdown = %+v, %v, want held", claim, err)
 			}
 			successor := w.startSuccessor(t)
-			eventually(t, "the next lease to release the claim", func() bool {
-				claim, err := w.l.Agents.Claim(ctx, requestID)
-				return successor.App.Lease.Held() && err == nil && claim.State == agent.ClaimReleased
+			eventuallyCtx(t, "the next lease to release the claim", func(ctx context.Context) (bool, error) {
+				if !successor.App.Lease.Held() {
+					return false, nil
+				}
+				return claimObservation(w.l.Agents, requestID, func(claim *agent.Claim) bool {
+					return claim.State == agent.ClaimReleased
+				})(ctx)
 			})
 			response, err := successor.User(w.org.Owner).Work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{
 				OrganizationId: w.org.ID, RequestId: requestID,

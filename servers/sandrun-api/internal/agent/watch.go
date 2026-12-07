@@ -366,8 +366,17 @@ func (h *Hub) runPoller(ctx context.Context) error {
 }
 
 // Poll runs one full round of the claim poller for tests: it returns after the
-// release of ended claims has finished too.
-func (h *Hub) Poll(ctx context.Context) { <-h.poll(ctx) }
+// release of ended claims has finished too. When ctx ends first, Poll returns
+// without waiting for that release round. A round that the background poller
+// started keeps its own context, so a test that stops waiting at its deadline
+// does not cancel it; a round that this call started ends with ctx.
+func (h *Hub) Poll(ctx context.Context) {
+	releases := h.poll(ctx)
+	select {
+	case <-releases:
+	case <-ctx.Done():
+	}
+}
 
 // poll runs one poller round. The startup checks complete before it returns;
 // the returned channel closes when the release round of ended claims ends. At
