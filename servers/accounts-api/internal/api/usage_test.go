@@ -2051,8 +2051,9 @@ func ledgerEntryCount(t *testing.T, env *testenv.Env, accountID string) int {
 // TestReportUsageBalanceLowerBound covers the lower bound of the balance: a
 // report whose exact result is math.MinInt64 succeeds, one micro-USD below
 // fails with failed_precondition and the report index, the rejection is
-// atomic, earlier reports of the request stay applied, and the original
-// report is deducted exactly once after credit raises the balance.
+// atomic, earlier reports of the request stay applied, later reports of the
+// request are not applied, and the rejected and later reports are deducted
+// exactly once after credit raises the balance.
 func TestReportUsageBalanceLowerBound(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -2060,7 +2061,8 @@ func TestReportUsageBalanceLowerBound(t *testing.T) {
 	subscribe(t, env, f)
 	org := newOrg(t)
 	link(t, env, f.AccountID, org, f.Owner.ID, "Acme")
-	env.Clock.Advance(15 * time.Minute)
+	// Advance far enough that all four windows used below overlap the link.
+	env.Clock.Advance(30 * time.Minute)
 	w := window(env.Clock.Now()).Add(-billing.WindowLength)
 	at := func(i int) time.Time { return w.Add(-time.Duration(i) * billing.WindowLength) }
 
@@ -2079,10 +2081,13 @@ func TestReportUsageBalanceLowerBound(t *testing.T) {
 	setBalance(t, env, f.AccountID, math.MinInt64+6)
 	before := usageReportCount(t, env)
 	entriesBefore := ledgerEntryCount(t, env, f.AccountID)
+	// The report after the rejected one would fit on its own: a handler that
+	// kept applying later reports after the rejection would apply it.
 	fits := report(org, meterEgress, at(1), 2, 1)
 	rejected := report(org, meterEgress, at(2), 3, 7)
+	after := report(org, meterEgress, at(3), 4, 1)
 	_, err := env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{
-		Reports: []*accountsv1.UsageReport{fits, rejected},
+		Reports: []*accountsv1.UsageReport{fits, rejected, after},
 	}))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("ReportUsage below the lower bound = %v, want failed_precondition", err)
@@ -2100,7 +2105,8 @@ func TestReportUsageBalanceLowerBound(t *testing.T) {
 		detail.GetReason() != accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM {
 		t.Fatalf("detail = %v, want balance_below_minimum at index 1", msg)
 	}
-	// The rejected report left no row and no entry; the earlier report stays.
+	// The rejected and the later report left no row and no entry; the earlier
+	// report stays.
 	if n := usageReportCount(t, env); n != before+1 {
 		t.Fatalf("usage_reports rows = %d, want %d (only the earlier report)", n, before+1)
 	}
@@ -2117,30 +2123,55 @@ func TestReportUsageBalanceLowerBound(t *testing.T) {
 	// The same request fails again at the same index; the earlier report is
 	// a duplicate and deducts nothing again.
 	_, err = env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{
-		Reports: []*accountsv1.UsageReport{fits, rejected},
+		Reports: []*accountsv1.UsageReport{fits, rejected, after},
 	}))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("repeated ReportUsage = %v, want failed_precondition", err)
+	}
+	if !errors.As(err, &ce) || len(ce.Details()) != 1 {
+		t.Fatalf("repeated error details = %v, want one detail", err)
+	}
+	if msg, err = ce.Details()[0].Value(); err != nil {
+		t.Fatal(err)
+	}
+	if detail, ok = msg.(*accountsv1.UsageReportRejection); !ok || detail.GetReportIndex() != 1 ||
+		detail.GetReason() != accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM {
+		t.Fatalf("repeated detail = %v, want balance_below_minimum at index 1", msg)
+	}
+	if n := usageReportCount(t, env); n != before+1 {
+		t.Fatalf("usage_reports rows = %d after the repeat, want %d (only the earlier report)", n, before+1)
+	}
+	if n := ledgerEntryCount(t, env, f.AccountID); n != entriesBefore+1 {
+		t.Fatalf("ledger entries = %d after the repeat, want %d", n, entriesBefore+1)
 	}
 	if b := storedBalance(t, env, f.AccountID); b != math.MinInt64+5 {
 		t.Fatalf("balance %d after the repeat, want %d", b, int64(math.MinInt64)+5)
 	}
 
-	// Credit raises the balance: the retry with the original key succeeds,
-	// the earlier report is a duplicate, and the rejected one deducts once.
+	// Credit raises the balance: the retry with the original keys succeeds,
+	// the earlier report is a duplicate, and the rejected and the later
+	// reports deduct once each.
 	setBalance(t, env, f.AccountID, 10)
-	retry := reportUsage(t, env.Service(), fits, rejected).GetResults()
-	if !retry[0].GetDuplicate() || retry[1].GetDuplicate() || retry[1].GetLedgerEntryId() == "" {
+	retry := reportUsage(t, env.Service(), fits, rejected, after).GetResults()
+	if len(retry) != 3 || !retry[0].GetDuplicate() || retry[1].GetDuplicate() || retry[1].GetLedgerEntryId() == "" ||
+		retry[2].GetDuplicate() || retry[2].GetLedgerEntryId() == "" {
 		t.Fatalf("retry results = %v", retry)
 	}
-	if b := storedBalance(t, env, f.AccountID); b != 3 {
-		t.Fatalf("balance %d after the retry, want 3", b)
+	if b := storedBalance(t, env, f.AccountID); b != 2 {
+		t.Fatalf("balance %d after the retry, want 2", b)
 	}
 	again := reportUsage(t, env.Service(), rejected).GetResults()[0]
 	if !again.GetDuplicate() || again.GetLedgerEntryId() != retry[1].GetLedgerEntryId() {
 		t.Fatalf("second retry result = %v", again)
 	}
-	if b := storedBalance(t, env, f.AccountID); b != 3 {
-		t.Fatalf("balance %d after the second retry, want 3 (deducted once)", b)
+	if b := storedBalance(t, env, f.AccountID); b != 2 {
+		t.Fatalf("balance %d after the second retry, want 2 (deducted once)", b)
+	}
+	againAfter := reportUsage(t, env.Service(), after).GetResults()[0]
+	if !againAfter.GetDuplicate() || againAfter.GetLedgerEntryId() != retry[2].GetLedgerEntryId() {
+		t.Fatalf("later report retry result = %v", againAfter)
+	}
+	if b := storedBalance(t, env, f.AccountID); b != 2 {
+		t.Fatalf("balance %d after the later report retry, want 2 (deducted once)", b)
 	}
 }
