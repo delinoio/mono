@@ -669,7 +669,7 @@ func (m *Metering) sendBatch(ctx context.Context, rows []outboxRow) (int, error)
 	}
 	for _, ack := range acknowledged {
 		i := ack.ReportNumber - 1
-		r, res := rows[i], resp.Msg.GetResults()[i]
+		res := resp.Msg.GetResults()[i]
 		result := resultCharged
 		switch {
 		case res.GetDuplicate():
@@ -677,14 +677,22 @@ func (m *Metering) sendBatch(ctx context.Context, rows []outboxRow) (int, error)
 		case res.GetUnattributed():
 			result = resultUnattributed
 		}
-		add(m.metrics.reports, attribute.String("result", result))
-		m.logger.Info("billing_usage_reported", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
-			slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
-			slog.String("result", result), slog.String("billing_account_id", res.GetBillingAccountId()), slog.Int("attempt", ack.Attempt))
+		m.recordAcknowledged(rows[i], result, res.GetBillingAccountId(), ack.Attempt)
 	}
 	m.statuses.ApplyReportStatuses(ctx, resp.Msg.GetStatuses())
 	_ = m.RefreshMetrics(ctx)
 	return -1, nil
+}
+
+// recordAcknowledged emits the success telemetry of one row that this attempt
+// acknowledged: one count of reports_total and one billing_usage_reported
+// event. billingAccountID is empty when accounts-api supplied no result for
+// the row.
+func (m *Metering) recordAcknowledged(r outboxRow, result, billingAccountID string, attempt int) {
+	add(m.metrics.reports, attribute.String("result", result))
+	m.logger.Info("billing_usage_reported", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
+		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
+		slog.String("result", result), slog.String("billing_account_id", billingAccountID), slog.Int("attempt", attempt))
 }
 
 // acknowledgement is the position of an acknowledged row in the request
@@ -711,12 +719,14 @@ func (m *Metering) markReported(ctx context.Context, rows []outboxRow, now time.
 }
 
 // rejectedIndex returns the zero-based index of the report that accounts-api
-// rejected with failed_precondition and a UsageReportRejection detail
-// (the deduction would take the balance of the billing account below its
-// minimum). accounts-api applied the reports before that index and none
-// after it, and the rejected report left no trace, so only that report needs
-// a later retry. ok is false for every other error, and for an index outside
-// the request.
+// rejected with failed_precondition and a UsageReportRejection detail whose
+// reason is BALANCE_BELOW_MINIMUM (the deduction would take the balance of
+// the billing account below its minimum). For that reason only, accounts-api
+// applied the reports before that index and none after it, and the rejected
+// report left no trace, so only that report needs a later retry. ok is false
+// for every other error, for an unspecified or unrecognized reason (the
+// contract does not name the applied reports, so none may be acknowledged)
+// and for an index outside the request.
 func rejectedIndex(err error, reports int) (int, bool) {
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition {
@@ -728,6 +738,9 @@ func rejectedIndex(err error, reports int) (int, bool) {
 			continue
 		}
 		if rejection, ok := value.(*accountsv1.UsageReportRejection); ok {
+			if rejection.GetReason() != accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM {
+				return 0, false
+			}
 			index := int(rejection.GetReportIndex())
 			return index, index >= 0 && index < reports
 		}
@@ -737,22 +750,32 @@ func rejectedIndex(err error, reports int) (int, bool) {
 
 // deferRejected handles a report that accounts-api rejected for the balance
 // lower bound: it acknowledges the rows before it, which accounts-api
-// committed, and records a failure with the bounded back-off only for the
-// rejected row. The row keeps its key, quantity and amount and is never
+// committed, counts and logs each row that this update acknowledged with the
+// unavailable result (the rejection carries no per-row Accounts result), and
+// records a failure with the bounded back-off only for the rejected row. The row keeps its key, quantity and amount and is never
 // deleted unreported, so it is sent again after the back-off, and accounts-api
 // accepts it once credit restores headroom.
 func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index int, cause error) error {
+	acknowledged := 0
 	if index > 0 {
-		if _, err := m.markReported(ctx, rows[:index], m.now()); err != nil {
+		acks, err := m.markReported(ctx, rows[:index], m.now())
+		if err != nil {
 			// The next attempt returns those reports as duplicates.
 			m.logger.Warn("billing_usage_report_mark_failed", slog.Int("reports", index), slog.Any("error", err))
 			return err
+		}
+		// Count only the rows that this update acknowledged. A row that
+		// another lease holder acknowledged first is not in acks. The
+		// rejection carries no per-row Accounts result for these rows.
+		acknowledged = len(acks)
+		for _, ack := range acks {
+			m.recordAcknowledged(rows[ack.ReportNumber-1], resultUnavailable, "", ack.Attempt)
 		}
 	}
 	r := rows[index]
 	m.logger.Warn("billing_usage_report_rejected", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
 		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
-		slog.Int("report_index", index), slog.Int("acknowledged_before", index))
+		slog.Int("report_index", index), slog.Int("acknowledged_before", acknowledged))
 	m.recordFailure(ctx, rows[index:index+1], cause)
 	_ = m.RefreshMetrics(ctx)
 	return nil

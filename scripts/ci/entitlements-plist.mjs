@@ -25,6 +25,67 @@ function decodeText(text) {
   });
 }
 
+// Accepts the attributes of an opening tag only as `name="value"` or
+// `name='value'` pairs, each separated by whitespace, with no repeated name.
+// The XML rules require the quotes, and a parser that reads the plist, such as
+// `plutil` or Python's `plistlib`, rejects an unquoted or repeated attribute.
+function validAttributes(text) {
+  if (text.trim() === "") return true;
+  const pair = /\s+([A-Za-z_:][A-Za-z0-9_:.-]*)\s*=\s*(?:"[^"]*"|'[^']*')/y;
+  const names = new Set();
+  let index = 0;
+  while (index < text.length && /\S/.test(text.slice(index))) {
+    pair.lastIndex = index;
+    const match = pair.exec(text);
+    if (!match || names.has(match[1])) return false;
+    names.add(match[1]);
+    index = pair.lastIndex;
+  }
+  return true;
+}
+
+// Checks the text of a scalar element against the form that `plistlib`
+// accepts, so a value that a property list parser rejects fails the check. A
+// `string` takes any text. Returns false for a value that breaks the rule.
+function validScalar(tag, text) {
+  const value = text.trim();
+  switch (tag) {
+    case "integer":
+      return /^[+-]?\d+$/.test(value);
+    case "real":
+      return (
+        /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ||
+        /^[+-]?(?:inf|infinity|nan)$/i.test(value)
+      );
+    case "date": {
+      const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(
+        value,
+      );
+      if (!match) return false;
+      const [year, month, day, hour, minute, second] = match
+        .slice(1)
+        .map(Number);
+      const date = new Date(
+        Date.UTC(year, month - 1, day, hour, minute, second),
+      );
+      return (
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day &&
+        hour < 24 &&
+        minute < 60 &&
+        second < 60
+      );
+    }
+    case "data": {
+      const base64 = value.replace(/\s+/g, "");
+      return base64.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(base64);
+    }
+    default:
+      return true;
+  }
+}
+
 // Splits the document into tags and text, dropping the XML declaration, the
 // doctype and comments. Throws on an unterminated construct.
 function tokenize(source) {
@@ -55,12 +116,13 @@ function tokenize(source) {
       const end = source.indexOf(">", i + 1);
       if (end === -1) throw new Error("unterminated tag");
       const raw = source.slice(i + 1, end);
-      const match = /^(\/?)([A-Za-z][A-Za-z0-9]*)(?:\s[^<>]*?)?(\/?)$/.exec(
-        raw,
-      );
+      const match = /^(\/?)([A-Za-z][A-Za-z0-9]*)([^<>]*?)(\/?)$/.exec(raw);
       if (!match) throw new Error(`invalid tag <${raw}>`);
-      const [, closing, name, selfClosing] = match;
+      const [, closing, name, attributes, selfClosing] = match;
       if (closing && selfClosing) throw new Error(`invalid tag <${raw}>`);
+      if (closing ? attributes.trim() !== "" : !validAttributes(attributes)) {
+        throw new Error(`invalid attributes in tag <${raw}>`);
+      }
       tokens.push({
         tag: name,
         kind: closing ? "close" : selfClosing ? "empty" : "open",
@@ -88,12 +150,25 @@ function parseValue(state) {
     return { type: "boolean", value: tag === "true" };
   }
   if (scalarTags.has(tag)) {
-    if (kind === "empty") return { type: tag };
-    if (kind !== "open") throw new Error(`unexpected </${tag}>`);
+    if (kind !== "open" && kind !== "empty") {
+      throw new Error(`unexpected </${tag}>`);
+    }
+    if (kind === "empty") {
+      // An empty element has no text; `<string/>` and `<data/>` are valid
+      // empty values, but an empty number or date is not.
+      if (!validScalar(tag, "")) {
+        throw new Error(`invalid <${tag}> value ""`);
+      }
+      return { type: tag };
+    }
     let text = "";
     while (state.peek()?.text !== undefined) text += state.next().text;
     expectClose(state, tag, "open");
-    return { type: tag, value: decodeText(text) };
+    const value = decodeText(text);
+    if (!validScalar(tag, value)) {
+      throw new Error(`invalid <${tag}> value ${JSON.stringify(value.trim())}`);
+    }
+    return { type: tag, value };
   }
   if (tag === "array") {
     if (kind === "empty") return { type: "array" };
