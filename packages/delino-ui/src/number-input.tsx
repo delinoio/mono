@@ -26,6 +26,7 @@ import {
   useRef,
 } from "react";
 import type * as React from "react";
+import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
 
@@ -418,7 +419,7 @@ export function NumberInput({
             autoFocus={forwardedAutoFocus}
             aria-describedby={ariaDescribedBy}
             aria-label={ariaLabel}
-            aria-labelledby={ariaLabelledBy}
+            aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
             data-autofocus={marker}
             // The UI SDK snaps typed text before the form submits on Enter or
             // after blur. Skip those SDK handlers while the draft is invalid.
