@@ -38,11 +38,16 @@ type fullQueueFixture struct {
 	incoming      chan *ownsandv1.DataFrame
 	sent          chan *ownsandv1.DataFrame
 	writerBlocked chan struct{}
-	done          chan error
-	finished      chan struct{}
-	releaseOnce   sync.Once
-	sends         atomic.Int32 // in-flight send callbacks
-	release       chan struct{}
+	// captureReached closes when the send callback has passed the setup gate
+	// and is about to send on the capture channel. It closes only once, so it
+	// marks the first send that reaches the capture channel.
+	captureReached chan struct{}
+	captureOnce    sync.Once
+	done           chan error
+	finished       chan struct{}
+	releaseOnce    sync.Once
+	sends          atomic.Int32 // in-flight send callbacks
+	release        chan struct{}
 }
 
 func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
@@ -51,15 +56,16 @@ func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
 	t.Cleanup(cancel)
 	clk := newStepClock()
 	f := &fullQueueFixture{
-		ctx:           ctx,
-		c:             NewConnWithClock(ctx, "device", 1, stepLimits, clk),
-		clk:           clk,
-		incoming:      make(chan *ownsandv1.DataFrame, 5),
-		sent:          make(chan *ownsandv1.DataFrame, sentCapacity),
-		writerBlocked: make(chan struct{}),
-		done:          make(chan error, 1),
-		finished:      make(chan struct{}),
-		release:       make(chan struct{}),
+		ctx:            ctx,
+		c:              NewConnWithClock(ctx, "device", 1, stepLimits, clk),
+		clk:            clk,
+		incoming:       make(chan *ownsandv1.DataFrame, 5),
+		sent:           make(chan *ownsandv1.DataFrame, sentCapacity),
+		writerBlocked:  make(chan struct{}),
+		captureReached: make(chan struct{}),
+		done:           make(chan error, 1),
+		finished:       make(chan struct{}),
+		release:        make(chan struct{}),
 	}
 	c := f.c
 	recv := func() (*ownsandv1.DataFrame, error) {
@@ -81,6 +87,7 @@ func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
 				return c.Err()
 			}
 		}
+		f.captureOnce.Do(func() { close(f.captureReached) })
 		// A full capture channel must not hold the writer past teardown.
 		select {
 		case f.sent <- fr:
@@ -210,29 +217,55 @@ func TestKeepaliveEchoRestartsOutboundIdleInterval(t *testing.T) {
 
 // TestKeepaliveFixtureJoinsRunAfterEarlyFailure covers a test that stops before
 // its regular join while the capture channel is full: the cleanup must still
-// release the writer and join Run.
+// release the writer and join Run. The subtest returns only after the writer
+// has passed the setup gate and is blocked on the full capture channel with
+// the connection still open, so the cleanup exercises that blocked send.
 func TestKeepaliveFixtureJoinsRunAfterEarlyFailure(t *testing.T) {
-	var fx *fullQueueFixture
+	var joined bool
 	// The subtest's cleanup runs when it returns, as for a test that failed
 	// early with Run and the writer still running.
 	t.Run("early exit", func(t *testing.T) {
-		fx = newFullQueueFixture(t, 1)
-		awaitSendEntry(t, fx.writerBlocked, fx.done)
-		// Fill the capture channel that nobody reads, so the writer blocks on
-		// its first frame after the release.
-		fx.sent <- echoRequest()
-		fx.releaseWriter()
-		deadline := time.Now().Add(sendEntryWait)
-		for len(fx.sent) < cap(fx.sent) || fx.sends.Load() == 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("the writer did not block on the full capture channel")
+		// The bubble makes "blocked" observable: synctest.Wait returns only
+		// when every goroutine, including the writer, is durably blocked.
+		synctest.Test(t, func(t *testing.T) {
+			var fx *fullQueueFixture
+			// Cleanups run last in, first out, so this one runs after the
+			// fixture's own cleanup. It records the result outside the bubble,
+			// because the fixture's channels cannot be read from there.
+			t.Cleanup(func() {
+				select {
+				case <-fx.finished:
+					joined = true
+				default:
+				}
+			})
+			fx = newFullQueueFixture(t, 1)
+			awaitSendEntry(t, fx.writerBlocked, fx.done)
+			// Fill the capture channel that nobody reads, so the writer blocks
+			// on its first frame after the release.
+			fx.sent <- echoRequest()
+			fx.releaseWriter()
+			// The writer reaches the capture send past the setup gate, and
+			// the channel is already full, so that send cannot complete.
+			awaitSendEntry(t, fx.captureReached, fx.done)
+			synctest.Wait()
+			if got := len(fx.sent); got != cap(fx.sent) {
+				t.Fatalf("capture channel holds %d frames, want it full at %d", got, cap(fx.sent))
 			}
-			time.Sleep(time.Millisecond)
-		}
+			if got := fx.sends.Load(); got != 1 {
+				t.Fatalf("in-flight sends = %d, want the writer blocked in one send", got)
+			}
+			if err := fx.c.Err(); err != nil {
+				t.Fatalf("connection closed with %v, want it open while the writer is blocked", err)
+			}
+			select {
+			case <-fx.finished:
+				t.Fatal("Run finished while the writer was blocked on the capture channel")
+			default:
+			}
+		})
 	})
-	select {
-	case <-fx.finished:
-	default:
+	if !joined {
 		t.Fatal("Run was still running after the fixture cleanup")
 	}
 }
