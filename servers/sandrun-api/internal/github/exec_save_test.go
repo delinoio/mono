@@ -54,6 +54,11 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 			})
 			s.assertOneLaunch(t)
 			if tc.progressWhen == waiting {
+				// The retry settles the reservation of the original exec ID in the
+				// same update that saves it, before any webhook can bind a request.
+				if pending := s.pendingID(t); pending != "" {
+					t.Fatalf("pending exec ID after the retry saved the original ID = %s, want NULL", pending)
+				}
 				s.progress(t)
 			}
 			s.assertAttached(t, s.execID)
