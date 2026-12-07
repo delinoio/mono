@@ -507,7 +507,7 @@ function ShowMore({
   list: ReturnType<typeof useSnapshots> | ReturnType<typeof useTemplates>;
 }) {
   const { t } = useI18n();
-  const { boundary, pages, hasNextPage, fetchNextPage } = list;
+  const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage } = list;
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
   if (!hasNextPage) return <MorePagesNotice noun={noun} pages={pages} />;
 
@@ -522,7 +522,11 @@ function ShowMore({
       <Button
         variant={ButtonVariant.Secondary}
         aria-label={t(SHOW_MORE_LABELS[noun])}
-        disabled={boundary.isFetching}
+        // A refresh that waits for the network (`fetchStatus: "paused"`) is
+        // not `isFetching`, and `fetchNextPage({ cancelRefetch: false })`
+        // would join it instead of requesting the current continuation token.
+        // The button stays disabled until the query is idle.
+        disabled={boundary.isFetching || isRefreshPaused}
         onClick={() => void fetchNextPage({ cancelRefetch: false })}
       >
         {t("common.showMore")}
