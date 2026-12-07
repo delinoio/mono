@@ -2587,6 +2587,7 @@ describe("NumberInput", () => {
 
       const element = container.querySelector(".dui-text-field-description");
       expect(element?.textContent).toBe(String(description));
+      expect(element?.hasAttribute("hidden")).toBe(false);
       expect(describedByIds(container)).toContain(element?.id);
       unmount();
     }
