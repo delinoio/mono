@@ -275,27 +275,39 @@ func closeLockObserver(observer *pgx.Conn) {
 	_ = observer.Close(ctx)
 }
 
+// lockQueryFunc runs one observation query and returns pgx.ErrNoRows when no waiter matches.
+// pollLockWaiter and checkUnobservedLock take it as a seam, so tests can script query outcomes
+// and deadlines without PostgreSQL.
+type lockQueryFunc func(ctx context.Context) (uint32, error)
+
 // pollLockWaiter queries until it finds a matching waiter or ctx ends. It also returns how
 // many queries completed with no matching row, so a caller that expects no match can tell a
 // real negative observation from a deadline that expired before any query finished.
 func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, int, error) {
+	return pollLockQuery(ctx, func(ctx context.Context) (uint32, error) {
+		return queryLockWaiter(ctx, observer, wait)
+	}, wait)
+}
+
+// pollLockQuery implements pollLockWaiter on a query function. It handles the outcome of each
+// query before it consults ctx, because a query that completed (with a waiter PID or with an
+// independent error) before the deadline must not be replaced by the deadline error when the
+// goroutine resumes after the deadline.
+func pollLockQuery(ctx context.Context, query lockQueryFunc, wait lockWait) (uint32, int, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	noMatchQueries := 0
 	for {
-		pid, err := queryLockWaiter(ctx, observer, wait)
-		if errors.Is(err, pgx.ErrNoRows) {
-			noMatchQueries++
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, noMatchQueries, wait.failure(ctxErr)
-		}
-		if err == nil {
+		pid, err := query(ctx)
+		switch {
+		case err == nil:
 			return pid, noMatchQueries, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		case !errors.Is(err, pgx.ErrNoRows):
+			// This includes a query that the context interrupted: its error wraps the
+			// context error and does not count as a completed no-match query.
 			return 0, noMatchQueries, wait.failure(err)
 		}
+		noMatchQueries++
 		select {
 		case <-ctx.Done():
 			return 0, noMatchQueries, wait.failure(ctx.Err())
@@ -308,6 +320,7 @@ func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uin
 func queryLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, error) {
 	var pid uint32
 	// Each query runs outside a transaction so it sees a fresh activity snapshot.
+	//
 	err := observer.QueryRow(ctx, `
 		SELECT pid FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock'
