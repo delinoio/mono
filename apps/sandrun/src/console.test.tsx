@@ -11535,6 +11535,16 @@ describe("failed query refreshes", () => {
             ? await work.listRequests(firstPage)
             : await work.listRunners(firstPage);
         nextPage = response.nextPageToken;
+      } else if (route === "dev-sessions") {
+        // Dev session tokens are the last returned session ID, not an offset.
+        const response = await createClient(
+          DevSessionService,
+          mock,
+        ).listDevSessions({
+          organizationId: MOCK_IDS.acme,
+          pageSize: 1,
+        });
+        nextPage = response.nextPageToken;
       }
       expect(nextPage).not.toBe("");
       const fixture = queryFixture(method, nextPage, mock);
