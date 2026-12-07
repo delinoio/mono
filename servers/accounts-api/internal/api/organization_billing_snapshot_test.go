@@ -15,7 +15,9 @@ import (
 
 func TestGetOrganizationBillingSerializesWithUsageReports(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// The usage read and the concurrent report each hold a pooled connection
+	// while they wait behind the table lock.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	pinMidMonth(env)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
