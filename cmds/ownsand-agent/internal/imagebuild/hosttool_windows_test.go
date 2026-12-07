@@ -100,3 +100,42 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 		}
 	}
 }
+
+func TestRunWindowsCommandReportsWhetherTheToolStarted(t *testing.T) {
+	t.Parallel()
+	system32 := filepath.Join(os.Getenv("SystemRoot"), "System32")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name        string
+		ctx         context.Context
+		exe         string
+		args        []string
+		wantStarted bool
+		wantErr     error
+	}{
+		{name: "success", ctx: t.Context(), exe: filepath.Join(system32, "cmd.exe"), args: []string{"/c", "exit 0"}, wantStarted: true},
+		{name: "exit failure", ctx: t.Context(), exe: filepath.Join(system32, "cmd.exe"), args: []string{"/c", "exit 23"}, wantStarted: true},
+		{name: "canceled before start", ctx: canceled, exe: filepath.Join(system32, "cmd.exe"), args: []string{"/c", "exit 0"}, wantErr: context.Canceled},
+		{name: "launch failure", ctx: t.Context(), exe: filepath.Join(t.TempDir(), "missing.exe")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := runWindowsCommand(tc.ctx, exec.CommandContext(tc.ctx, tc.exe, tc.args...))
+			if got := toolStarted(err); got != tc.wantStarted {
+				t.Fatalf("toolStarted(%v) = %v, want %v", err, got, tc.wantStarted)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want it to wrap %v", err, tc.wantErr)
+			}
+			if tc.name == "launch failure" && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("error = %v, want it to wrap the launch error", err)
+			}
+			if tc.name == "exit failure" {
+				if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+					t.Fatalf("error = %v, want an exit error", err)
+				}
+			}
+		})
+	}
+}

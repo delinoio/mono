@@ -176,6 +176,90 @@ func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
 	}
 }
 
+func TestPartitionSkipsShutdownWaitWhenDiskpartDoesNotStart(t *testing.T) {
+	setDiskpartShutdownInterval(t, time.Hour)
+	launchErr := errors.New("injected launch failure")
+	for _, tc := range []struct {
+		name string
+		run  func(ctx context.Context, cancel context.CancelFunc) (string, error)
+		want error
+	}{
+		{
+			name: "launch failure",
+			run: func(context.Context, context.CancelFunc) (string, error) {
+				return "", &toolNotStartedError{err: launchErr}
+			},
+			want: launchErr,
+		},
+		{
+			name: "canceled before start",
+			run: func(ctx context.Context, cancel context.CancelFunc) (string, error) {
+				cancel()
+				// The real runner: CommandContext refuses to start a process
+				// when the context has already ended.
+				return runTool(ctx, `WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", "exit 0")
+			},
+			want: context.Canceled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- (&attachedDisk{number: 5}).partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
+					func(ctx context.Context, _ string, _ ...string) (string, error) { return tc.run(ctx, cancel) })
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("partition error = %v, want %v", err, tc.want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("partition waited for DiskPart shutdown although DiskPart never started")
+			}
+			// The mutex is free again: a later build takes it at once.
+			again := make(chan error, 1)
+			go func() {
+				again <- (&attachedDisk{number: 6}).partitionWith(context.Background(), t.TempDir(), name,
+					func() (uint32, error) { return 0, errors.New("mask read reached") },
+					func(context.Context, string, ...string) (string, error) { return "", nil })
+			}()
+			select {
+			case err := <-again:
+				if err == nil || err.Error() != "mask read reached" {
+					t.Fatalf("second partition error = %v, want the mask read", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the drive-letter mutex stayed held after DiskPart did not start")
+			}
+		})
+	}
+}
+
+func TestPartitionKeepsShutdownWaitAfterStartedDiskpartIsCanceled(t *testing.T) {
+	const interval = 300 * time.Millisecond
+	setDiskpartShutdownInterval(t, interval)
+	name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var returned time.Time
+	err := (&attachedDisk{number: 7}).partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
+		func(context.Context, string, ...string) (string, error) {
+			// DiskPart started, then the context ended and killed it.
+			cancel()
+			returned = time.Now()
+			return "", context.Canceled
+		})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("partition error = %v, want canceled", err)
+	}
+	if wait := time.Since(returned); wait < interval {
+		t.Fatalf("partition returned %v after DiskPart, want at least %v", wait, interval)
+	}
+}
+
 func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 	setDiskpartShutdownInterval(t, time.Millisecond)
 	for _, tc := range []struct {

@@ -33,7 +33,7 @@ const (
 	driveLetterMutexWaitMS = 50
 
 	// defaultDiskpartShutdownInterval is how long the drive-letter mutex stays
-	// held after the DiskPart process returns.
+	// held after a DiskPart process that started returns.
 	defaultDiskpartShutdownInterval = 15 * time.Second
 )
 
@@ -207,8 +207,13 @@ func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName str
 		// DiskPart's virtual disk service can keep running after the process
 		// returns, so the next build must not start DiskPart or read the mask
 		// until it has shut down. The wait ignores ctx on purpose: it keeps the
-		// mutex held for the full interval, also after an error or cancellation.
-		time.Sleep(diskpartShutdownInterval)
+		// mutex held for the full interval, also after an error or cancellation
+		// of a DiskPart process that started. When DiskPart never started (the
+		// context ended first or the launch failed), there is no service to
+		// wait for, so the mutex is released at once.
+		if toolStarted(err) {
+			time.Sleep(diskpartShutdownInterval)
+		}
 		if err != nil {
 			return fmt.Errorf("imagebuild: partition the image disk: %w: %s", err, out)
 		}
