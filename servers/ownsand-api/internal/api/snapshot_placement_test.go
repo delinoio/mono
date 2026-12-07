@@ -5,6 +5,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,27 @@ func requirePlacementImport(t *testing.T, agent *testenv.FakeAgent, manifest []e
 		}
 	}
 	return command
+}
+
+// requireSingleStatementSnapshotRead fails unless the blocked backend runs
+// one statement that selects the export state and reads both the copy list
+// and the manifest. The accepted outcomes of the placement race cannot tell a
+// consistent read from separate reads of the export state and the manifest,
+// so the test checks the statement text of the backend that waits on the
+// lock.
+func requireSingleStatementSnapshotRead(t *testing.T, env *testenv.Env, pid uint32) {
+	t.Helper()
+	var query string
+	if err := env.DB.Pool.QueryRow(t.Context(),
+		"SELECT query FROM pg_catalog.pg_stat_activity WHERE pid = $1 AND datname = current_database()",
+		int32(pid)).Scan(&query); err != nil {
+		t.Fatalf("read the statement of backend %d: %v", pid, err)
+	}
+	for _, want := range []string{"export_state", "snapshot_copies", "snapshot_parts"} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("the blocked placement statement does not read %s, so the export state and the manifest may be read separately:\n%s", want, query)
+		}
+	}
 }
 
 func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
@@ -63,7 +85,8 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 		_, err := client.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(f.org.ID, f.snapID, racingDevice.ID)))
 		return err
 	})
-	waitForBlockedFixtureQuery(t, f.env, "SELECT %FROM snapshot_copies%", holder.Conn().PgConn().PID())
+	blockedPID := waitForBlockedFixtureQuery(t, f.env, "SELECT %FROM snapshot_copies%", holder.Conn().PgConn().PID())
+	requireSingleStatementSnapshotRead(t, f.env, blockedPID)
 	f.env.Objects.RemoveObject(f.part2)
 	// Make the export due without expiring the in-flight command.
 	f.env.Clock.StepWall(verifyDelay)
