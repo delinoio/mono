@@ -243,45 +243,87 @@ func TestRequestSizeLimitKeepsSmallRequests(t *testing.T) {
 	}
 }
 
+// maximumUsageOrganizationID returns the index-th of 500 distinct 128-byte
+// organization IDs made only of the printable ASCII characters that JSON must
+// escape, `"` and `\`, so that protojson writes every byte as two bytes. The
+// first nine bytes encode the index in binary (`"` is 0, `\` is 1; 2^9 = 512
+// covers 500 reports) and the rest repeat tail, which separates the IDs of
+// the binary and the protojson request: the usage window is keyed by
+// organization ID, so the two requests must not report the same IDs.
+func maximumUsageOrganizationID(index int, tail byte) string {
+	id := make([]byte, 128)
+	for i := range id {
+		id[i] = tail
+		if i < 9 {
+			id[i] = '"'
+			if index>>(8-i)&1 == 1 {
+				id[i] = '\\'
+			}
+		}
+	}
+	return string(id)
+}
+
 // TestReportUsageMaximumRequest checks that the largest valid ReportUsage
-// request (500 reports, 128-byte organization IDs, large int64 values) is
-// far under the limit and still succeeds over the binary and JSON encodings.
+// request (500 reports, 128-byte organization IDs that JSON escapes in full,
+// large int64 values) is far under the limit and still succeeds over the
+// binary and JSON encodings.
 func TestReportUsageMaximumRequest(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	token := env.Issuer.MachineToken(t, testenv.UsageClientID, auth.ScopeReportUsage)
 	start := window(env.Clock.Now()).Add(-billing.WindowLength)
-	build := func(prefix string) *accountsv1.ReportUsageRequest {
+	build := func(tail byte) *accountsv1.ReportUsageRequest {
 		reports := make([]*accountsv1.UsageReport, 500)
 		for i := range reports {
-			org := fmt.Sprintf("%s-%03d-", prefix, i)
-			org += strings.Repeat("o", 128-len(org))
-			reports[i] = report(org, meterEgress, start, math.MaxInt64-int64(i), math.MaxInt64-int64(i))
+			reports[i] = report(maximumUsageOrganizationID(i, tail), meterEgress, start, math.MaxInt64-int64(i), math.MaxInt64-int64(i))
 		}
 		return &accountsv1.ReportUsageRequest{Reports: reports}
 	}
-	// The largest request is about 81 KiB in binary and 163 KiB in protojson.
-	jsonBytes, err := protojson.Marshal(build("j"))
+	// The binary request keeps the IDs at 128 bytes: about 77 KiB (79,000
+	// bytes). In protojson every `"` and `\` takes two bytes, so each ID takes
+	// 256 bytes plus its quotes: about 207 KiB (212,012 bytes), which includes
+	// the 64,000 bytes that escaping adds to the 144 KiB of IDs without
+	// escapes. protojson may add a space after a separator (its output is not
+	// stable), so the guards below are ranges and not exact sizes.
+	binaryBuild, jsonBuild := build('"'), build('\\')
+	jsonBytes, err := protojson.Marshal(jsonBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, size := range map[string]int{"binary": proto.Size(build("b")), "protojson": len(jsonBytes)} {
+	seen := make(map[string]bool)
+	for _, req := range []*accountsv1.ReportUsageRequest{binaryBuild, jsonBuild} {
+		for _, r := range req.GetReports() {
+			id := r.GetOrganizationId()
+			if len(id) != 128 || strings.Trim(id, `"\\`) != "" || seen[id] {
+				t.Fatalf("test fixture: organization ID %q is not a distinct 128-byte ID of escaped characters", id)
+			}
+			seen[id] = true
+		}
+	}
+	// Without escaping the IDs the request has about 144 KiB, so more than
+	// 180 KiB shows that the measured request has every ID escaped.
+	if len(jsonBytes) <= 180<<10 {
+		t.Errorf("protojson request size = %d bytes, want over %d bytes with every ID escaped", len(jsonBytes), 180<<10)
+	}
+	for name, size := range map[string]int{"binary": proto.Size(binaryBuild), "protojson": len(jsonBytes)} {
 		if size < 64<<10 || size > requestLimit/4 {
 			t.Errorf("%s request size = %d bytes, want far under the %d byte limit", name, size, requestLimit)
 		}
 	}
 
 	for _, tc := range []struct {
-		name string
-		opts []connect.ClientOption
+		name  string
+		opts  []connect.ClientOption
+		build *accountsv1.ReportUsageRequest
 	}{
-		{"binary", nil},
-		{"protojson", []connect.ClientOption{connect.WithProtoJSON()}},
+		{"binary", nil, binaryBuild},
+		{"protojson", []connect.ClientOption{connect.WithProtoJSON()}, jsonBuild},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := accountsv1connect.NewUsageServiceClient(http.DefaultClient, env.URL, append(tc.opts,
 				connect.WithInterceptors(bearerInterceptor(token)))...)
-			resp, err := client.ReportUsage(ctx(), connect.NewRequest(build(tc.name)))
+			resp, err := client.ReportUsage(ctx(), connect.NewRequest(tc.build))
 			if err != nil {
 				t.Fatalf("ReportUsage with 500 reports: %v", err)
 			}
