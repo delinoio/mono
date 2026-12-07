@@ -1262,6 +1262,9 @@ func TestCreateGateControlOperationWait(t *testing.T) {
 }
 
 func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
+	// Skip in the parent: t.Run reports true for a subtest that newEnv skips,
+	// and the code after it would then use a gate that was never assigned.
+	requireTrustedProcess(t)
 	var gate *blockingGate
 	if !t.Run("failed delete", func(t *testing.T) {
 		e := newEnv(t)
