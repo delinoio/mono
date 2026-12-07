@@ -343,7 +343,10 @@ test.each(["snapshot-first", "watch-first", "creation-during-first-list"])(
       await rs.advanceTimersByTimeAsync(1);
       expect(settled).toMatchObject({ done: true });
       await expect(stream.next()).resolves.toMatchObject({ done: true });
-      expect(rs.getTimerCount()).toBe(0);
+      // Only the seeded session's 10-minute idle pause timer remains: the
+      // 350 ms deadline falls long before it, so the watch's own timers are
+      // gone while the seed's timer is still armed.
+      expect(rs.getTimerCount()).toBe(fixture.seededTimers);
       expect(pendingAbortListeners()).toBe(0);
       // The release listener is gone although the client never aborted.
       expect(releaseCalls(removed)).toHaveLength(releaseCalls(added).length);
