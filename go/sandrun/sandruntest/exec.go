@@ -4,6 +4,8 @@ package sandruntest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -12,6 +14,29 @@ import (
 	"slices"
 	"strings"
 )
+
+// execAnchorError reports that the fixture cannot start the helper that owns a
+// command's process group. It is a fixture setup failure on the test host, not
+// a failure of the requested program, so it deliberately does not unwrap to
+// exec.ErrNotFound, fs.ErrNotExist or fs.ErrPermission: the exec fixture must
+// not report it as PROGRAM_NOT_FOUND or PERMISSION_DENIED.
+type execAnchorError struct {
+	anchor string
+	err    error
+}
+
+func (e *execAnchorError) Error() string {
+	return fmt.Sprintf("sandruntest: cannot start the process group anchor %q: %v", e.anchor, e.err)
+}
+
+// asExecAnchorError wraps err as an anchor failure unless it already is one.
+func asExecAnchorError(anchor string, err error) error {
+	var anchorErr *execAnchorError
+	if errors.As(err, &anchorErr) {
+		return err
+	}
+	return &execAnchorError{anchor: anchor, err: err}
+}
 
 func newExecCommand(ctx context.Context, args []string, requestEnv map[string]string) *exec.Cmd {
 	env := os.Environ()
@@ -48,7 +73,7 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 	if hasSearchPath && program != "" && !hasProgramPath(program) {
 		// CommandContext uses the host PATH for bare names. Resolve the name
 		// first so each request can supply its own search path.
-		program, err = lookupRequestProgram(program, searchPath, pathExt)
+		program, err = lookupRequestProgram(program, searchPath, pathExt, noCurrentDirectoryLookup(env))
 	}
 	cmd := exec.CommandContext(ctx, program, args[1:]...)
 	cmd.Args[0] = args[0]
@@ -66,12 +91,37 @@ func hasProgramPath(name string) bool {
 	return strings.ContainsRune(name, '/')
 }
 
-func lookupRequestProgram(name, searchPath, pathExt string) (string, error) {
+// noCurrentDirectoryEnvKey is the Windows environment variable that disables
+// the implicit current-directory lookup, as in the OwnSand guest and
+// NeedCurrentDirectoryForExePath. Any value, including an empty one, disables
+// the lookup.
+const noCurrentDirectoryEnvKey = "NoDefaultCurrentDirectoryInExePath"
+
+// noCurrentDirectoryLookup reports whether the effective child environment
+// (the process environment followed by the request entries, in KEY=VALUE form)
+// contains noCurrentDirectoryEnvKey. Windows environment names are
+// case-insensitive.
+func noCurrentDirectoryLookup(env []string) bool {
+	for _, entry := range env {
+		if key, _, found := strings.Cut(entry, "="); found && strings.EqualFold(key, noCurrentDirectoryEnvKey) {
+			return true
+		}
+	}
+	return false
+}
+
+// lookupRequestProgram resolves a bare name against searchPath. On Windows the
+// guest checks the current directory before PATH unless noCurrentDir is set;
+// other platforms ignore noCurrentDir.
+func lookupRequestProgram(name, searchPath, pathExt string, noCurrentDir bool) (string, error) {
 	dirs := filepath.SplitList(searchPath)
 	var extensions []string
 	if runtime.GOOS == "windows" {
-		// The Windows guest checks the current directory before PATH.
-		dirs = append([]string{"."}, dirs...)
+		if !noCurrentDir {
+			// The Windows guest checks the current directory before PATH
+			// unless NoDefaultCurrentDirectoryInExePath is present.
+			dirs = append([]string{"."}, dirs...)
+		}
 		if pathExt == "" {
 			pathExt = ".com;.exe;.bat;.cmd"
 		}

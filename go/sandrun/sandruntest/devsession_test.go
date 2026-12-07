@@ -1331,7 +1331,27 @@ func TestExecRequestPath(t *testing.T) {
 				t.Errorf("child PATHEXT = %q, want %q", childPathExt, wantPathExt)
 			}
 		})
+		// failsWithErrDot asserts that the fake rejects the lookup as exec.ErrDot,
+		// which it reports as an OTHER failure without child output.
+		failsWithErrDot := func(t *testing.T, env map[string]string) {
+			t.Helper()
+			events := execEvents(t, tool, env)
+			want := sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER
+			if len(events) != 2 || events[0].GetStarted() == nil || events[1].GetFailed().GetReason() != want {
+				t.Fatalf("got %v, want Started and Failed (%s) without child output", events, want)
+			}
+		}
+		// unsetNoCurrentDir makes the opt-out absent from the inherited
+		// environment whatever the host sets; t.Setenv restores it afterwards.
+		unsetNoCurrentDir := func(t *testing.T) {
+			t.Helper()
+			t.Setenv(noCurrentDirectoryEnvKey, "")
+			if err := os.Unsetenv(noCurrentDirectoryEnvKey); err != nil {
+				t.Fatal(err)
+			}
+		}
 		t.Run("implicit current directory", func(t *testing.T) {
+			unsetNoCurrentDir(t)
 			t.Chdir(requestDir)
 			t.Run("same absolute executable", func(t *testing.T) {
 				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": ".EXE"}, requestTool)
@@ -1349,21 +1369,93 @@ func TestExecRequestPath(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					const pathExt = ".EXE"
-					if path, err := lookupRequestProgram(tool, tc.path, pathExt); !errors.Is(err, exec.ErrDot) {
+					if path, err := lookupRequestProgram(tool, tc.path, pathExt, false); !errors.Is(err, exec.ErrDot) {
 						t.Fatalf("lookup returned (%q, %v), want exec.ErrDot", path, err)
 					}
-					events := execEvents(t, tool, map[string]string{"Path": tc.path, "PATHEXT": pathExt})
-					want := sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER
-					if len(events) != 2 || events[0].GetStarted() == nil || events[1].GetFailed().GetReason() != want {
-						t.Fatalf("got %v, want Started and Failed (%s) without child output", events, want)
-					}
+					failsWithErrDot(t, map[string]string{"Path": tc.path, "PATHEXT": pathExt})
 				})
 			}
+		})
+		t.Run("current directory opt-out", func(t *testing.T) {
+			// The process directory holds a different file than the request
+			// PATH, so only the opt-out decides which one a bare name selects.
+			processDir := t.TempDir()
+			install(processDir, tool+suffix)
+			t.Chdir(processDir)
+			const pathExt = ".EXE"
+			t.Run("absent setting keeps ErrDot", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				if path, err := lookupRequestProgram(tool, requestDir, pathExt, false); !errors.Is(err, exec.ErrDot) {
+					t.Fatalf("lookup returned (%q, %v), want exec.ErrDot", path, err)
+				}
+				failsWithErrDot(t, map[string]string{"Path": requestDir, "PATHEXT": pathExt})
+			})
+			t.Run("lookup skips the process directory", func(t *testing.T) {
+				path, err := lookupRequestProgram(tool, requestDir, pathExt, true)
+				if err != nil || path != filepath.Join(requestDir, tool+suffix) {
+					t.Fatalf("lookup returned (%q, %v), want the request PATH match", path, err)
+				}
+			})
+			t.Run("request setting with a value", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": pathExt, "NoDefaultCurrentDirectoryInExePath": "1"}, requestTool)
+			})
+			t.Run("request setting with an empty value", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": pathExt, "NoDefaultCurrentDirectoryInExePath": ""}, requestTool)
+			})
+			t.Run("request setting name is case-insensitive", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": pathExt, "nodefaultcurrentdirectoryinexepath": ""}, requestTool)
+			})
+			t.Run("inherited setting", func(t *testing.T) {
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": pathExt}, requestTool)
+			})
+			t.Run("inherited setting with PATHEXT only", func(t *testing.T) {
+				// The inherited process PATH is searched with the request PATHEXT.
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"PathExt": pathExt}, inheritedTool)
+			})
+			t.Run("PATHEXT only without the setting keeps ErrDot", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				failsWithErrDot(t, map[string]string{"PathExt": pathExt})
+			})
+			t.Run("explicit relative entry keeps relative match", func(t *testing.T) {
+				// The setting only disables the implicit probe. An explicit
+				// "." entry still selects the process directory file, which
+				// differs from the later absolute match.
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				failsWithErrDot(t, map[string]string{"Path": ".;" + requestDir, "PATHEXT": pathExt})
+			})
 		})
 	} else {
 		t.Run("PATH is case-sensitive", func(t *testing.T) {
 			run(t, tool, map[string]string{"PATH": requestDir, "Path": inheritedDir}, requestTool)
 			run(t, tool, map[string]string{"Path": requestDir}, inheritedTool)
+		})
+	}
+}
+
+func TestNoCurrentDirectoryLookup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want bool
+	}{
+		{name: "empty environment"},
+		{name: "other variables", env: []string{"PATH=x", "=C:=C:\\", "NoDefaultCurrentDirectoryInExePathX=1"}},
+		{name: "exact name", env: []string{"PATH=x", "NoDefaultCurrentDirectoryInExePath=1"}, want: true},
+		{name: "empty value", env: []string{"NoDefaultCurrentDirectoryInExePath="}, want: true},
+		{name: "folded name", env: []string{"nodefaultcurrentdirectoryinexepath=1"}, want: true},
+		{name: "name without value separator", env: []string{"NoDefaultCurrentDirectoryInExePath"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := noCurrentDirectoryLookup(tc.env); got != tc.want {
+				t.Errorf("noCurrentDirectoryLookup(%q) = %t, want %t", tc.env, got, tc.want)
+			}
 		})
 	}
 }
