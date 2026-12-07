@@ -183,7 +183,7 @@ func (c *Client) writeCreatedRecord(ctx context.Context, s *sandrunv1.DevSession
 		return localError(connect.CodeFailedPrecondition, fmt.Errorf("sync created-file record exceeds the size limit of %d bytes", limit))
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, createdFilesSuffix), 0o644, bytes.NewReader(record.encode()), nil); err != nil {
-		return fmt.Errorf("write sync created-file record: %w", err)
+		return fmt.Errorf("write sync created-file record: %w", markUnconfirmedWrite(ctx, err))
 	}
 	return nil
 }
@@ -344,12 +344,24 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 
 	hash := slices.Sorted(maps.Keys(retained))
+	// A candidate that spells a retained path differently can name the same
+	// guest entry on a case-insensitive or normalizing volume. Hash it too, so
+	// that the sync can compare it with the retained file below.
+	retainedKeys := make(map[string]bool, len(retained))
+	for rel := range retained {
+		retainedKeys[key(rel)] = true
+	}
+	for _, f := range out.candidates {
+		if retainedKeys[key(f.rel)] {
+			hash = append(hash, f.rel)
+		}
+	}
 	results, sent, err := c.inspectGuest(ctx, s, syncID, hash, nil, cleanupEnv, limit)
 	plan.res.BytesSent += sent
 	if err != nil {
 		return nil, err
 	}
-	for _, rel := range hash {
+	for _, rel := range slices.Sorted(maps.Keys(retained)) {
 		got := results[rel]
 		f, isSelected := selected[rel]
 		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
@@ -397,7 +409,42 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		}
 	}
 	sort.Strings(out.recovered)
+	out.recordReplacedAliases(key, results)
 	return out, nil
+}
+
+// recordReplacedAliases records the incoming digest of each candidate that
+// replaces a recovered file through another spelling of the same path.
+//
+// The candidate's existence check cannot journal it, because on a
+// case-insensitive or normalizing guest volume the path resolves to the file
+// that this sync deletes before apply creates the incoming file; skipping it
+// would leave a second failed publication with evidence for the old content
+// only. The sync records the digest when the guest holds, at the candidate
+// path, a regular file with the digest of the recovered file that the record
+// owns. Content that the record does not own, such as a replacement or a
+// distinct entry on a case-sensitive volume, never matches, so the existing
+// existence check applies to it. The earlier evidence stays in the record.
+func (p *createdPlan) recordReplacedAliases(key func(string) string, results map[string]inspectedPath) {
+	if len(p.candidates) == 0 || len(p.recovered) == 0 {
+		return
+	}
+	recovered := make(map[string]string, len(p.recovered))
+	for _, rel := range p.recovered {
+		recovered[key(rel)] = rel
+	}
+	kept := p.candidates[:0]
+	for _, f := range p.candidates {
+		if rel, ok := recovered[key(f.rel)]; ok {
+			deleted, incoming := results[rel], results[f.rel]
+			if incoming.state == inspectFile && incoming.digest != "" && incoming.digest == deleted.digest {
+				p.record.add(f.rel, f.entry.SHA256)
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	p.candidates = kept
 }
 
 // unresolvedOutside returns the unresolved evidence for paths that the
