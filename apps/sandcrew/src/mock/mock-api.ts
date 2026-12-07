@@ -1749,6 +1749,16 @@ export function createMockTransport(
         Code.InvalidArgument,
       );
     }
+    // Like the control plane, reject a vendor that SandCrew does not support
+    // (unspecified or a value outside the enum) before the credential lookup,
+    // so that it never ends in the "add a vendor credential" failure and never
+    // creates a session. The unspecified vendor has an empty kind list.
+    if ((VENDOR_CREDENTIAL_KINDS[init.vendor]?.length ?? 0) === 0) {
+      throw new ConnectError(
+        "vendor is unspecified or unknown",
+        Code.InvalidArgument,
+      );
+    }
     const hasCredential = credentials.some(
       (c) =>
         credentialOrg.get(c.vendorCredentialId) === organizationId &&
@@ -3064,13 +3074,25 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // Parse before any state change so a malformed endpoint is an
+        // InvalidArgument error, not an internal error. The message omits the
+        // submitted value because the endpoint is a capability URL.
+        let endpointOrigin: string;
+        try {
+          endpointOrigin = new URL(req.endpoint).origin;
+        } catch {
+          throw new ConnectError(
+            "endpoint must be a valid URL",
+            Code.InvalidArgument,
+          );
+        }
         const existing = pushSubscriptions.get(req.endpoint);
         if (existing !== undefined) return { subscription: existing };
 
         const subscription = create(PushSubscriptionSchema, {
           pushSubscriptionId: uuidV7(),
           label: req.label,
-          endpointOrigin: new URL(req.endpoint).origin,
+          endpointOrigin,
           createdAt: timestampFromMs(now()),
         });
         pushSubscriptions.set(req.endpoint, subscription);
