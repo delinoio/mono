@@ -203,6 +203,11 @@ type vm struct {
 	memMiB        int64
 	mu            sync.Mutex
 	paused        bool
+	// stateUncertain is set when a native pause or resume succeeded but the
+	// state poll did not confirm the target (vmruntime.ErrStateUncertain), so
+	// paused may not match the VM. reconcileState clears it after it reads a
+	// settled native state. It is guarded by mu.
+	stateUncertain bool
 	// console is the bounded writer of console.log. Create opens it once, so
 	// the memory-restore attempt and the cold-boot fallback share one file and
 	// one byte counter. Delete and the failed-create cleanup close it after the
@@ -855,6 +860,20 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
+	machine, _, err := v.current()
+	if err != nil {
+		return err
+	}
+	live, read, err := v.reconcileState(v.nativeOps(machine).state)
+	if err != nil {
+		return err
+	}
+	if read && live == vz.VirtualMachineStatePaused {
+		// An earlier pause took effect although its poll saw no Paused state.
+		// The guest is stopped, so neither a flush nor a native call can run.
+		r.logger.Info("VM already paused", "sandbox_id", v.id)
+		return nil
+	}
 	r.flushForPause(ctx, v)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -882,15 +901,68 @@ func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
 		return fmt.Errorf("vzrt: pause: %w", err)
 	}
 	if err := confirmTransition(ctx, ops.state, vz.VirtualMachineStatePaused); err != nil {
+		v.recordTransitionError(err)
 		return err
 	}
-	v.mu.Lock()
-	v.paused = true
-	v.mu.Unlock()
+	v.recordTransition(true)
 	return nil
 }
 
+// recordTransition records the confirmed outcome of a pause or resume.
+func (v *vm) recordTransition(paused bool) {
+	v.mu.Lock()
+	v.paused, v.stateUncertain = paused, false
+	v.mu.Unlock()
+}
+
+// recordTransitionError remembers that a pause or resume whose native call
+// succeeded may still reach its target state. A definite outcome leaves the
+// record as it is. The cached paused flag stays as it was, but stateUncertain
+// stops every later command from trusting it.
+func (v *vm) recordTransitionError(err error) {
+	if !errors.Is(err, vmruntime.ErrStateUncertain) {
+		return
+	}
+	v.mu.Lock()
+	v.stateUncertain = true
+	v.mu.Unlock()
+}
+
+// reconcileState replaces the paused flag with the native state while an
+// earlier pause or resume is unconfirmed. It returns the native state it read
+// and true, or false when the flag is trusted because nothing was unconfirmed.
+//
+// A native Paused or Running state is a confirmed outcome and clears the
+// uncertainty. A terminal state returns errVMTerminalState, the same error as
+// a terminal observation during a transition, so the exit watcher reconciles
+// the VM. A transitional state (Pausing, Resuming and so on) leaves the VM
+// uncertain and returns an error that wraps vmruntime.ErrStateUncertain: the
+// transition that the timed-out command started has not settled, and the
+// manager sends the command again.
+func (v *vm) reconcileState(state func() vz.VirtualMachineState) (vz.VirtualMachineState, bool, error) {
+	v.mu.Lock()
+	uncertain := v.stateUncertain
+	v.mu.Unlock()
+	if !uncertain {
+		return 0, false, nil
+	}
+	live := state()
+	switch {
+	case live == vz.VirtualMachineStatePaused:
+		v.recordTransition(true)
+	case live == vz.VirtualMachineStateRunning:
+		v.recordTransition(false)
+	case terminalState(live):
+		return live, true, fmt.Errorf("vzrt: VM state %v after an unconfirmed pause or resume: %w", live, errVMTerminalState)
+	default:
+		return live, true, fmt.Errorf("%w: VM state %v after an unconfirmed pause or resume", vmruntime.ErrStateUncertain, live)
+	}
+	return live, true, nil
+}
+
 // Resume continues the vCPUs. It starts no native call once ctx has ended.
+// When an earlier pause or resume is unconfirmed, it first reads the native
+// state: a VM that is already running needs no native call, which would fail.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -904,15 +976,23 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	ops := v.nativeOps(machine)
+	live, read, err := v.reconcileState(ops.state)
+	if err != nil {
+		return err
+	}
+	if read && live == vz.VirtualMachineStateRunning {
+		// An earlier resume took effect although its poll saw no Running state.
+		r.logger.Info("VM already running", "sandbox_id", v.id)
+		return nil
+	}
 	if err := ops.resume(); err != nil {
 		return fmt.Errorf("vzrt: resume: %w", err)
 	}
 	if err := confirmTransition(ctx, ops.state, vz.VirtualMachineStateRunning); err != nil {
+		v.recordTransitionError(err)
 		return err
 	}
-	v.mu.Lock()
-	v.paused = false
-	v.mu.Unlock()
+	v.recordTransition(false)
 	return nil
 }
 
@@ -930,6 +1010,16 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
+	}
+	// An unconfirmed pause or resume can leave the paused flag stale, and a
+	// stale flag would copy the disk of a running VM without a pause or flush,
+	// or skip the resume of a source that was paused before the snapshot.
+	if machine, _, cerr := v.current(); cerr == nil {
+		if _, _, rerr := v.reconcileState(v.nativeOps(machine).state); rerr != nil {
+			// No capture runs. A terminal VM claims no state (the exit watcher
+			// reconciles it); an unsettled one stays uncertain for the manager.
+			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
+		}
 	}
 	v.mu.Lock()
 	wasPaused := v.paused
