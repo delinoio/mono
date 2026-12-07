@@ -58,11 +58,12 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 	}
 }
 
-// auditActions returns the actions of the organization's audit events,
-// newest first.
+// auditActions returns the actions of the organization's audit events, newest
+// first. It orders like the audit API: later create_time first, then the larger
+// audit_event_id.
 func auditActions(t *testing.T, env *testenv.Env, orgID string) []sandrunv1.AuditAction {
 	t.Helper()
-	rows, err := env.DB.Pool.Query(context.Background(), "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY audit_event_id DESC", orgID)
+	rows, err := env.DB.Pool.Query(context.Background(), "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
 	if err != nil {
 		t.Fatalf("read audit actions: %v", err)
 	}
@@ -154,6 +155,54 @@ func TestCollectAuditActions(t *testing.T) {
 				t.Fatalf("collectAuditActions = %v, %v, want %v, %v", got, err, tc.want, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestAuditActionsOrdersByCreationTime seeds events whose ID order and
+// creation-time order disagree, so a query that sorts by audit_event_id alone
+// returns a, c, b instead of c, b, a.
+func TestAuditActionsOrdersByCreationTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+
+	// The UUIDs share a millisecond prefix. Event a has the earliest creation
+	// time but the largest UUID; b and c share a creation time.
+	const (
+		a = "01900000-0000-77ff-8000-000000000001"
+		b = "01900000-0000-7000-8000-000000000002"
+		c = "01900000-0000-7001-8000-000000000003"
+	)
+	if _, err := env.DB.Pool.Exec(ctx, "DELETE FROM audit_events WHERE organization_id = $1", org.ID); err != nil {
+		t.Fatal(err)
+	}
+	// PostgreSQL timestamps keep microseconds, so seed exact microsecond values.
+	early := env.Clock.Now().Add(100 * time.Microsecond).Truncate(time.Microsecond)
+	late := env.Clock.Now().Add(900 * time.Microsecond).Truncate(time.Microsecond)
+	for _, event := range []struct {
+		id         string
+		action     sandrunv1.AuditAction
+		createTime time.Time
+	}{
+		{a, sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED, early},
+		{b, sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED, late},
+		{c, sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED, late},
+	} {
+		if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
+			VALUES ($1, $2, $3, $4, $5, $2::uuid::text, '', '', $6)`,
+			event.id, org.ID, int16(event.action), org.Owner, int16(sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION), event.createTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []sandrunv1.AuditAction{
+		sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED,
+		sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED,
+		sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED,
+	}
+	if got := auditActions(t, env, org.ID); !slices.Equal(got, want) {
+		t.Fatalf("auditActions = %v, want %v (later create_time first, then larger audit_event_id)", got, want)
 	}
 }
 
