@@ -4,6 +4,7 @@ package update
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -122,30 +125,60 @@ func TestNewSurvivesUpdateDirListingError(t *testing.T) {
 	}
 }
 
-// newStartupRetryUpdater builds an updater through New with injected seams,
-// so the first startup scan or removal fails.
+// newStartupRetryUpdater builds an updater through the constructor that New
+// shares, with seams injected before the startup scan, so the first startup
+// scan or removal fails inside the constructor like it would at startup.
 func newStartupRetryUpdater(t *testing.T, st *store.Store, readDirErr error, removeErr error) *Updater {
 	t.Helper()
 	failRead := readDirErr != nil
 	failRemove := removeErr != nil
-	opts := Options{Store: st, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))}
-	u := &Updater{opts: opts, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
-	u.readUpdateDir = func(dir string) ([]os.DirEntry, error) {
+	// The queue never installs here: only cleanup retries are under test.
+	opts := Options{
+		Store:  st,
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Busy:   func() bool { return true },
+	}
+	u, err := newWithFileSeams(opts, func(dir string) ([]os.DirEntry, error) {
 		if failRead {
 			failRead = false
 			return nil, readDirErr
 		}
 		return os.ReadDir(dir)
-	}
-	u.removeArtifact = func(path string) error {
+	}, func(path string) error {
 		if failRemove {
 			failRemove = false
 			return removeErr
 		}
 		return os.Remove(path)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	u.removeAbandonedArtifactsLocked()
 	return u
+}
+
+// runStartupRetryTick runs Updater.Run in a synctest bubble for one 10 second
+// tick, so the retry under test is the one that the periodic loop performs.
+func runStartupRetryTick(t *testing.T, u *Updater) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		// The fake clock advances once the loop blocks on channels created
+		// inside the bubble.
+		u.wake = make(chan struct{}, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			u.Run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		synctest.Wait()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+	})
 }
 
 func TestStartupListingFailureIsRetried(t *testing.T) {
@@ -161,8 +194,8 @@ func TestStartupListingFailureIsRetried(t *testing.T) {
 	if !u.startupScanPending {
 		t.Fatal("listing failure is not tracked for retry")
 	}
+	runStartupRetryTick(t, u)
 	u.mu.Lock()
-	u.retryArtifactCleanupLocked(false)
 	pending := u.startupScanPending
 	u.mu.Unlock()
 	if pending {
@@ -182,12 +215,13 @@ func TestStartupRemovalFailureIsRetried(t *testing.T) {
 	if len(u.artifactCleanup) != 1 || !u.artifactCleanup[0].startup {
 		t.Fatalf("cleanup list = %+v, want one startup entry", u.artifactCleanup)
 	}
-	u.mu.Lock()
-	u.retryArtifactCleanupLocked(false)
-	u.mu.Unlock()
+	runStartupRetryTick(t, u)
 	requireUpdateEntries(t, st)
-	if len(u.artifactCleanup) != 0 {
-		t.Fatalf("cleanup list after retry = %+v", u.artifactCleanup)
+	u.mu.Lock()
+	left := slices.Clone(u.artifactCleanup)
+	u.mu.Unlock()
+	if len(left) != 0 {
+		t.Fatalf("cleanup list after retry = %+v", left)
 	}
 }
 
@@ -215,7 +249,9 @@ func TestStartupRetryKeepsActiveArtifactWithReusedName(t *testing.T) {
 				u.artifact = path
 			}
 			u.trackStartupArtifactLocked(path)
-			u.retryArtifactCleanupLocked(false)
+			u.mu.Unlock()
+			runStartupRetryTick(t, u)
+			u.mu.Lock()
 			left := len(u.artifactCleanup)
 			u.mu.Unlock()
 			requireUpdateEntries(t, st, reused)
