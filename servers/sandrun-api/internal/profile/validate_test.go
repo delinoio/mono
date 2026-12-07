@@ -147,34 +147,54 @@ func TestValidateRejects(t *testing.T) {
 }
 
 func TestAgentGuestOSes(t *testing.T) {
+	const (
+		codexNoGuestOS = "invalid_argument: invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
+		// Codex profiles accept at most five minutes of queue wait. The
+		// shared dev profile waits ten minutes, so a Codex row that kept it
+		// could fail on the queue wait instead of the guest OS.
+		codexQueueWait = 5 * time.Minute
+	)
 	for _, tc := range []struct {
 		vendor sandrunv1.AgentVendor
 		guest  sandrunv1.GuestOs
 		ok     bool
+		// wantErr is the exact error of a rejected row.
+		wantErr string
 	}{
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false, "invalid_argument: invalid guest_os: " + sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE.String() + " does not support " + windows.String()},
 		// Cursor and Devin support Linux, macOS and Windows workers.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true, ""},
 		// Interim rule: no guest OS is verified for Codex yet, although the
 		// adapter has scripts for the candidates.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false, codexNoGuestOS},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false, codexNoGuestOS},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false, codexNoGuestOS},
 	} {
 		p := agentProfile(tc.guest)
 		p.BaseImage, p.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
+		if tc.vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
+			p.MaxQueueWait = codexQueueWait
+		}
 		// The vendor table lists the guest OSes of the adapters. The
 		// production rules also reject WINDOWS (see TestWindowsGuestRejected).
-		err := Rules{WindowsGuests: true}.Validate(p, tc.vendor)
-		if (err == nil) != tc.ok {
-			t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
+		// The Codex rows use an empty verified set, so the guest OS is the
+		// only defect that can reject them.
+		err := Rules{WindowsGuests: true, CodexGuestOSes: nil}.Validate(p, tc.vendor)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
+			}
+			continue
+		}
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || err.Error() != tc.wantErr {
+			t.Errorf("%v on %v: %v, want %s", tc.vendor, tc.guest, err, tc.wantErr)
 		}
 	}
 }
