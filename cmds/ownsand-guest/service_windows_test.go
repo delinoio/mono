@@ -170,7 +170,17 @@ type executeFixture struct {
 	status   chan svc.Status
 	hooks    chan runHooks
 	result   chan executeResult
+	// wait bounds the delivery of a control and the start of the helper.
+	wait time.Duration
+	// abort ends the stand-in helper when the test ends, so that a failed
+	// assertion does not leave it waiting for a stop that never comes.
+	abort chan struct{}
 }
+
+// fixtureWait is the default bound of every wait of the execute fixture, so
+// that a regression fails with a diagnostic instead of hanging until the
+// test timeout.
+const fixtureWait = 10 * time.Second
 
 type executeResult struct {
 	specific bool
@@ -178,7 +188,8 @@ type executeResult struct {
 }
 
 // startExecute starts Execute with serve as its helper. serve receives the
-// context and the hooks of the helper.
+// context and the hooks of the helper. The context also ends when the test
+// ends.
 func startExecute(t *testing.T, serve func(context.Context, runHooks) int) *executeFixture {
 	t.Helper()
 	return startExecuteWith(t, make(chan svc.ChangeRequest), make(chan svc.Status, 64), serve)
@@ -194,11 +205,23 @@ func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan
 		status:   status,
 		hooks:    make(chan runHooks, 1),
 		result:   make(chan executeResult, 1),
+		wait:     fixtureWait,
+		abort:    make(chan struct{}),
 	}
+	t.Cleanup(func() { close(f.abort) })
 	h := &serviceHandler{
 		reportStartupError: func(string) error { return nil },
 		serve: func(ctx context.Context, _ []string, _ func(string) (logOutput, error), hooks runHooks) int {
 			f.hooks <- hooks
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go func() {
+				select {
+				case <-f.abort:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
 			return serve(ctx, hooks)
 		},
 	}
@@ -209,12 +232,82 @@ func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan
 	return f
 }
 
+// controlName names a control request for a diagnostic.
+func controlName(cmd svc.Cmd) string {
+	switch cmd {
+	case svc.Stop:
+		return "Stop"
+	case svc.Shutdown:
+		return "Shutdown"
+	case svc.Interrogate:
+		return "Interrogate"
+	case svc.Pause:
+		return "Pause"
+	case svc.Continue:
+		return "Continue"
+	}
+	return fmt.Sprintf("Cmd(%d)", uint32(cmd))
+}
+
+// trySend hands req to Execute over the unbuffered request channel, as the
+// service control manager does. It returns an error that names the control
+// when Execute returned first or does not take the control within f.wait.
+// An early result stays queued for finish.
+func (f *executeFixture) trySend(req svc.ChangeRequest) error {
+	timer := time.NewTimer(f.wait)
+	defer timer.Stop()
+	select {
+	case f.requests <- req:
+		return nil
+	case r := <-f.result:
+		f.result <- r
+		return fmt.Errorf("the service handler returned (service-specific %t, code %d) before it took the %s control", r.specific, r.code, controlName(req.Cmd))
+	case <-timer.C:
+		return fmt.Errorf("the service handler did not take the %s control within %v", controlName(req.Cmd), f.wait)
+	}
+}
+
+// send is trySend that fails the test on an error.
+func (f *executeFixture) send(t *testing.T, req svc.ChangeRequest) {
+	t.Helper()
+	if err := f.trySend(req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tryStartedHooks waits for the hooks of the helper. It returns an error
+// when Execute returned without starting the helper or does not start it
+// within f.wait. An early result stays queued for finish.
+func (f *executeFixture) tryStartedHooks() (runHooks, error) {
+	timer := time.NewTimer(f.wait)
+	defer timer.Stop()
+	select {
+	case hooks := <-f.hooks:
+		return hooks, nil
+	case r := <-f.result:
+		f.result <- r
+		return runHooks{}, fmt.Errorf("the service handler returned (service-specific %t, code %d) before it started the helper", r.specific, r.code)
+	case <-timer.C:
+		return runHooks{}, fmt.Errorf("the service handler did not start the helper within %v", f.wait)
+	}
+}
+
+// startedHooks is tryStartedHooks that fails the test on an error.
+func (f *executeFixture) startedHooks(t *testing.T) runHooks {
+	t.Helper()
+	hooks, err := f.tryStartedHooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hooks
+}
+
 func (f *executeFixture) next(t *testing.T) svc.Status {
 	t.Helper()
 	select {
 	case s := <-f.status:
 		return s
-	case <-time.After(10 * time.Second):
+	case <-time.After(f.wait):
 		t.Fatal("no status report")
 		return svc.Status{}
 	}
@@ -225,7 +318,7 @@ func (f *executeFixture) finish(t *testing.T) executeResult {
 	select {
 	case r := <-f.result:
 		return r
-	case <-time.After(10 * time.Second):
+	case <-time.After(f.wait):
 		t.Fatal("Execute did not return")
 		return executeResult{}
 	}
@@ -241,6 +334,108 @@ func (f *executeFixture) noStatus(t *testing.T, d time.Duration) {
 	}
 }
 
+// newIdleFixture returns a fixture without a running Execute, with the
+// bound of a negative control.
+func newIdleFixture(wait time.Duration) *executeFixture {
+	return &executeFixture{
+		requests: make(chan svc.ChangeRequest),
+		status:   make(chan svc.Status, 1),
+		hooks:    make(chan runHooks, 1),
+		result:   make(chan executeResult, 1),
+		wait:     wait,
+		abort:    make(chan struct{}),
+	}
+}
+
+// TestExecuteFixtureReportsAControlThatExecuteDoesNotTake covers the
+// failure reports of the fixture: a control that nobody takes and a service
+// handler that returned early fail within the bound and name the control.
+func TestExecuteFixtureReportsAControlThatExecuteDoesNotTake(t *testing.T) {
+	t.Parallel()
+	t.Run("missed control", func(t *testing.T) {
+		t.Parallel()
+		f := newIdleFixture(50 * time.Millisecond)
+		start := time.Now()
+		err := f.trySend(svc.ChangeRequest{Cmd: svc.Shutdown})
+		if err == nil || !strings.Contains(err.Error(), "Shutdown") || !strings.Contains(err.Error(), "did not take") {
+			t.Fatalf("trySend = %v, want a timeout that names the Shutdown control", err)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("trySend took %v, want the fixture bound", elapsed)
+		}
+	})
+	t.Run("early exit", func(t *testing.T) {
+		t.Parallel()
+		// A long bound shows that the early exit ends the wait, not the bound.
+		f := newIdleFixture(time.Minute)
+		f.result <- executeResult{specific: true, code: 3}
+		err := f.trySend(svc.ChangeRequest{Cmd: svc.Stop})
+		if err == nil || !strings.Contains(err.Error(), "Stop") || !strings.Contains(err.Error(), "code 3") {
+			t.Fatalf("trySend = %v, want the early exit that names the Stop control", err)
+		}
+		if r := f.finish(t); !r.specific || r.code != 3 {
+			t.Fatalf("finish = %+v, want the early result", r)
+		}
+	})
+	t.Run("delivered", func(t *testing.T) {
+		t.Parallel()
+		f := newIdleFixture(time.Minute)
+		got := make(chan svc.Cmd, 1)
+		go func() { got <- (<-f.requests).Cmd }()
+		if err := f.trySend(svc.ChangeRequest{Cmd: svc.Interrogate}); err != nil {
+			t.Fatal(err)
+		}
+		if cmd := <-got; cmd != svc.Interrogate {
+			t.Fatalf("Execute took %v, want Interrogate", cmd)
+		}
+	})
+	t.Run("helper not started", func(t *testing.T) {
+		t.Parallel()
+		f := newIdleFixture(50 * time.Millisecond)
+		if _, err := f.tryStartedHooks(); err == nil || !strings.Contains(err.Error(), "did not start the helper") {
+			t.Fatalf("tryStartedHooks = %v, want a timeout", err)
+		}
+	})
+	t.Run("early exit before the helper", func(t *testing.T) {
+		t.Parallel()
+		f := newIdleFixture(time.Minute)
+		f.result <- executeResult{specific: true, code: 2}
+		if _, err := f.tryStartedHooks(); err == nil || !strings.Contains(err.Error(), "code 2") {
+			t.Fatalf("tryStartedHooks = %v, want the early exit", err)
+		}
+	})
+	t.Run("helper started", func(t *testing.T) {
+		t.Parallel()
+		f := newIdleFixture(time.Minute)
+		f.hooks <- runHooks{}
+		if _, err := f.tryStartedHooks(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestExecuteFixtureReleasesTheHelperWhenTheTestEnds checks that the
+// cleanup of the fixture ends a helper that waits for a stop which a failed
+// test never sends.
+func TestExecuteFixtureReleasesTheHelperWhenTheTestEnds(t *testing.T) {
+	t.Parallel()
+	returned := make(chan struct{})
+	t.Run("abandoned helper", func(t *testing.T) {
+		f := startExecute(t, func(ctx context.Context, _ runHooks) int {
+			defer close(returned)
+			<-ctx.Done()
+			return 0
+		})
+		f.startedHooks(t)
+		// The subtest ends without a stop request.
+	})
+	select {
+	case <-returned:
+	case <-time.After(fixtureWait):
+		t.Fatal("the helper still runs after the test that started it ended")
+	}
+}
+
 func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
@@ -250,7 +445,7 @@ func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
 	if pending.State != svc.StartPending || pending.Accepts != 0 || pending.WaitHint == 0 {
 		t.Fatalf("first status %+v, want StartPending with a wait hint and no accepted controls", pending)
 	}
-	hooks := <-f.hooks
+	hooks := f.startedHooks(t)
 	// The helper has not signalled readiness: the service stays pending.
 	f.noStatus(t, 300*time.Millisecond)
 	hooks.ready()
@@ -261,7 +456,7 @@ func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
 	// A second signal changes nothing.
 	hooks.ready()
 	f.noStatus(t, 100*time.Millisecond)
-	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	f.send(t, svc.ChangeRequest{Cmd: svc.Stop})
 	if s := f.next(t); s.State != svc.StopPending {
 		t.Fatalf("status after stop %+v, want StopPending", s)
 	}
@@ -292,7 +487,7 @@ func TestServiceStopDuringStartupEndsTheStartup(t *testing.T) {
 	if s := f.next(t); s.State != svc.StartPending {
 		t.Fatalf("first status %+v, want StartPending", s)
 	}
-	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	f.send(t, svc.ChangeRequest{Cmd: svc.Stop})
 	if s := f.next(t); s.State != svc.StopPending {
 		t.Fatalf("status after stop %+v, want StopPending", s)
 	}
@@ -315,7 +510,7 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 	if s := f.next(t); s.State != svc.Running {
 		t.Fatalf("status %+v, want Running", s)
 	}
-	f.requests <- svc.ChangeRequest{Cmd: svc.Shutdown}
+	f.send(t, svc.ChangeRequest{Cmd: svc.Shutdown})
 	if s := f.next(t); s.State != svc.StopPending {
 		t.Fatalf("status after shutdown %+v, want StopPending", s)
 	}
@@ -507,6 +702,10 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 
 func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHelper := func() { releaseOnce.Do(func() { close(release) }) }
+	// Release the helper when an assertion fails before the happy path does.
+	t.Cleanup(releaseHelper)
 	f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), make(chan svc.Status, 64), func(_ context.Context, hooks runHooks) int {
 		hooks.ready()
 		<-release
@@ -521,7 +720,7 @@ func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
 	if s := f.next(t); s.State != svc.Running {
 		t.Fatalf("interrogate echo %+v, want Running", s)
 	}
-	close(release)
+	releaseHelper()
 	if r := f.finish(t); !r.specific || r.code != 3 {
 		t.Fatalf("Execute = %+v, want service-specific code 3", r)
 	}
@@ -569,11 +768,11 @@ func TestServiceInterrogateEchoesTheCurrentStatus(t *testing.T) {
 	})
 	f.next(t)
 	want := svc.Status{State: svc.StartPending, CheckPoint: 7}
-	f.requests <- svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: want}
+	f.send(t, svc.ChangeRequest{Cmd: svc.Interrogate, CurrentStatus: want})
 	if got := f.next(t); got != want {
 		t.Fatalf("status after interrogate %+v, want %+v", got, want)
 	}
-	f.requests <- svc.ChangeRequest{Cmd: svc.Stop}
+	f.send(t, svc.ChangeRequest{Cmd: svc.Stop})
 	f.next(t)
 	f.finish(t)
 }
