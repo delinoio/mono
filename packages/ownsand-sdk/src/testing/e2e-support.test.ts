@@ -1409,6 +1409,37 @@ describe("createSandboxWithinBudget", () => {
     expect(String(t.reported[0])).not.toContain("allocation unresolved");
   });
 
+  test("reports a delete that ignores its abort and settles late and keeps the create error", async () => {
+    const t = setup();
+    t.lookup.mockImplementation(async (_request, signal) => {
+      await t.clock.sleep(5_000, signal);
+      return { sandboxId: "sb-1" };
+    });
+    let removeSignal: AbortSignal | undefined;
+    t.remove.mockImplementation(async (_id, signal) => {
+      removeSignal = signal;
+      // Ignores the abort and ends at 20 s, after the 15 s delete budget.
+      await t.clock.sleep(20_000);
+    });
+    const lost = new Error("response lost");
+    const start = t.clock.now();
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(removeSignal?.aborted).toBe(true);
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain(
+      `cleanup step timed out after ${CLEANUP_STEP_TIMEOUT_MS} ms`,
+    );
+    // 5 s lookup, then the delete window of 15 s.
+    expect(t.clock.now() - start).toBe(20_000);
+  });
+
   test("runs no recovery when no request was sent or the server rejected it", async () => {
     const t = setup();
     const invalid = new Error("invalid ttl");
