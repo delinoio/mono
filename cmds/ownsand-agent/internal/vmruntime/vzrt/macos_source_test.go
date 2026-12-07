@@ -5,6 +5,7 @@ package vzrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,6 +68,67 @@ func copyMacOSMarker(ctx context.Context, src, dst string) error {
 		return err
 	}
 	return os.WriteFile(dst, marker, 0o600)
+}
+
+// Bounds for the source files that a native copy helper receives from
+// boundedMacOSCopy. The fixtures extend the disk to 1 or 2 GiB with
+// os.Truncate; a helper that streams such a sparse file writes every hole.
+const (
+	// macOSCopyStandInBytes is the number of leading disk bytes that the
+	// stand-in file keeps. It covers the generation marker and its role suffix.
+	macOSCopyStandInBytes = 4096
+	// macOSCopyMaxSourceBytes is the largest source a native copy helper may
+	// receive in these tests.
+	macOSCopyMaxSourceBytes = 1 << 20
+)
+
+// boundedMacOSCopy returns a copy callback for prepareMacOSSource that gives
+// nativeCopy only small regular files, so its clone and stream paths never
+// write the sparse extent of a fixture disk (a stream copy would write every
+// hole and could exhaust the temporary volume).
+//
+// For the disk it copies a stand-in that holds the first bytes of the source
+// (the marker) through nativeCopy, then extends the destination to the logical
+// length of the source with os.Truncate. Other sources, such as the auxiliary
+// storage, go to nativeCopy directly. A source that is not a small regular
+// file fails the copy without calling nativeCopy.
+func boundedMacOSCopy(t *testing.T, nativeCopy func(context.Context, string, string) error) func(context.Context, string, string) error {
+	t.Helper()
+	return func(ctx context.Context, src, dst string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := os.Lstat(src)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("copy source %s is not a regular file: %v", src, info.Mode())
+		}
+		if filepath.Base(src) != images.MacOSDisk {
+			if info.Size() > macOSCopyMaxSourceBytes {
+				return fmt.Errorf("copy source %s has %d bytes, want at most %d", src, info.Size(), macOSCopyMaxSourceBytes)
+			}
+			return nativeCopy(ctx, src, dst)
+		}
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		standIn := filepath.Join(t.TempDir(), images.MacOSDisk)
+		head := make([]byte, min(info.Size(), macOSCopyStandInBytes))
+		if _, err := io.ReadFull(in, head); err != nil {
+			return err
+		}
+		if err := os.WriteFile(standIn, head, 0o600); err != nil {
+			return err
+		}
+		if err := nativeCopy(ctx, standIn, dst); err != nil {
+			return err
+		}
+		return os.Truncate(dst, info.Size())
+	}
 }
 
 func checkMacOSGeneration(t *testing.T, spec vmruntime.Spec, model []byte, want string) {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -20,25 +21,99 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-func TestMacOSBaseImageGenerationWithNativeCopies(t *testing.T) {
-	testMacOSBaseImageGeneration(t, copyFile)
+// macOSCloneFunc is the clone callback of copyFileWithClone.
+type macOSCloneFunc = func(src, dst string, flags int) error
+
+// nativeMacOSClone clones with clonefile(2) and logs each result.
+func nativeMacOSClone(t *testing.T) macOSCloneFunc {
+	return func(src, dst string, flags int) error {
+		err := unix.Clonefile(src, dst, flags)
+		t.Logf("clonefile %s: %v", filepath.Base(src), err)
+		return err
+	}
 }
 
-func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
-	testMacOSBaseImageRejectsLinkedStorage(t, func(ctx context.Context, src, dst string) error {
-		clone := func(src, dst string, flags int) error {
-			err := unix.Clonefile(src, dst, flags)
-			t.Logf("clonefile %s: %v", filepath.Base(src), err)
-			return err
-		}
-		if err := copyFileWithClone(ctx, src, dst, clone); err != nil {
+// unsupportedMacOSClone returns ENOTSUP before it makes a destination, as a
+// volume without clone support does, so copyFileWithClone streams the file. It
+// counts the calls, which proves that the stream path ran.
+func unsupportedMacOSClone(calls *atomic.Int32) macOSCloneFunc {
+	return func(string, string, int) error {
+		calls.Add(1)
+		return unix.ENOTSUP
+	}
+}
+
+// boundedNativeMacOSCopy copies through copyFileWithClone with clone. The
+// native helper receives only the small regular files that boundedMacOSCopy
+// passes, so the stream path never writes the sparse extent of a fixture disk.
+// After each disk copy the helper checks that the destination keeps the
+// source's logical length and allocates little storage.
+func boundedNativeMacOSCopy(t *testing.T, clone macOSCloneFunc) func(context.Context, string, string) error {
+	copySource := boundedMacOSCopy(t, func(ctx context.Context, src, dst string) error {
+		return copyFileWithClone(ctx, src, dst, clone)
+	})
+	return func(ctx context.Context, src, dst string) error {
+		if err := copySource(ctx, src, dst); err != nil {
 			return err
 		}
 		if filepath.Base(dst) == diskFile {
-			return growFile(dst, 2<<30)
+			info, err := os.Lstat(src)
+			if err != nil {
+				return err
+			}
+			checkBoundedDisk(t, dst, info.Size())
+		}
+		return nil
+	}
+}
+
+func TestMacOSBaseImageGenerationWithNativeCopies(t *testing.T) {
+	testMacOSBaseImageGeneration(t, boundedNativeMacOSCopy(t, nativeMacOSClone(t)))
+}
+
+// TestMacOSBaseImageGenerationWithUnsupportedClone runs the generation test on
+// a volume that cannot clone, so every copy takes the stream path.
+func TestMacOSBaseImageGenerationWithUnsupportedClone(t *testing.T) {
+	var calls atomic.Int32
+	testMacOSBaseImageGeneration(t, boundedNativeMacOSCopy(t, unsupportedMacOSClone(&calls)))
+	if calls.Load() == 0 {
+		t.Fatal("the generation test never reached the clone callback")
+	}
+}
+
+// recoverLinkedStorageWithNativeCopies runs the linked-storage recovery test
+// with a native copy that grows the sandbox disk to 2 GiB, as a create does
+// for a larger request.
+func recoverLinkedStorageWithNativeCopies(t *testing.T, clone macOSCloneFunc) {
+	t.Helper()
+	copySource := boundedNativeMacOSCopy(t, clone)
+	testMacOSBaseImageRejectsLinkedStorage(t, func(ctx context.Context, src, dst string) error {
+		if err := copySource(ctx, src, dst); err != nil {
+			return err
+		}
+		if filepath.Base(dst) == diskFile {
+			if err := growFile(dst, 2<<30); err != nil {
+				return err
+			}
+			checkBoundedDisk(t, dst, 2<<30)
 		}
 		return nil
 	})
+}
+
+func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
+	recoverLinkedStorageWithNativeCopies(t, nativeMacOSClone(t))
+}
+
+// TestMacOSBaseImageRecoversLinkedStorageWithUnsupportedClone runs the
+// recovery test on a volume that cannot clone, so every copy takes the stream
+// path.
+func TestMacOSBaseImageRecoversLinkedStorageWithUnsupportedClone(t *testing.T) {
+	var calls atomic.Int32
+	recoverLinkedStorageWithNativeCopies(t, unsupportedMacOSClone(&calls))
+	if calls.Load() == 0 {
+		t.Fatal("the recovery test never reached the clone callback")
+	}
 }
 
 func TestMacOSRuntimeRejectsLinkedBaseStorage(t *testing.T) {
