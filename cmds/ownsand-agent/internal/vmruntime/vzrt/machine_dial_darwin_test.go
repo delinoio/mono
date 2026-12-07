@@ -76,6 +76,44 @@ func TestDialGuestWithClosesConnectionWhenContextEndsWithResult(t *testing.T) {
 	waitClosed(t, tracker)
 }
 
+// closeCounter is a net.Conn that counts Close calls.
+type closeCounter struct {
+	net.Conn
+	closes atomic.Int32
+}
+
+func (c *closeCounter) Close() error {
+	c.closes.Add(1)
+	return nil
+}
+
+func TestDialGuestWithDiscardsConnectionWhenVMExitedBeforeResult(t *testing.T) {
+	t.Parallel()
+	// Both the result and the exit signal are ready when the dial selects;
+	// run it repeatedly so that every select outcome is exercised.
+	for range 200 {
+		exited := make(chan struct{})
+		counter := &closeCounter{}
+		// connect publishes the VM exit and then returns a connection.
+		conn, err := dialGuestWith(context.Background(), func(uint32) (net.Conn, error) {
+			close(exited)
+			return counter, nil
+		}, 1024, exited, time.Minute)
+		if conn != nil || err == nil || errors.Is(err, context.Canceled) {
+			t.Fatalf("got (%v, %v), want a failure for the exited VM", conn, err)
+		}
+		// The rejected connection is closed once, whichever path rejected it.
+		deadline := time.Now().Add(5 * time.Second)
+		for counter.closes.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(time.Millisecond)
+		if n := counter.closes.Load(); n != 1 {
+			t.Fatalf("connection closed %d times, want 1", n)
+		}
+	}
+}
+
 func TestDialGuestWithClosesLateConnection(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
