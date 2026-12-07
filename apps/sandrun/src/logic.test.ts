@@ -497,6 +497,101 @@ describe("runner profile form", () => {
     });
   });
 
+  describe.each([60_000, 3_600_000])(
+    "the duration draft exponent cutoff in %i ms units",
+    (unitMs) => {
+      const zeros = (count: number) => "0".repeat(count);
+
+      test.each([
+        // Fractions of a millisecond on either side of the former cutoff.
+        ["1.5e-999"],
+        ["1.5e-1000"],
+        ["1.5e-1001"],
+        ["1e-1001"],
+        ["1e-99999999999"],
+        ["1e-" + "9".repeat(400)],
+        [`0.${zeros(1000)}1`],
+        [`0.${zeros(1100)}1`],
+        // A long fraction part that moves the exponent across the cutoff.
+        [`1.${zeros(1100)}1`],
+        [`1.${zeros(1100)}1e-1001`],
+        // Ten fraction digits are never a whole number of milliseconds here.
+        ["1.0000000001e-1001"],
+        ["12345.6789e-1000"],
+      ])("marks the fractional millisecond draft %#", (draft) => {
+        const value = parseProfileDurationDraft(draft, unitMs)!;
+        expect(Number.isFinite(value)).toBe(true);
+        expect(Number.isInteger(value * unitMs)).toBe(false);
+        expect(value).toBeGreaterThan(0);
+      });
+
+      test.each([["1e-1001"], ["1.5e-1001"]])(
+        "marks %j as half a millisecond, not as zero",
+        (draft) => {
+          expect(
+            parseProfileDurationDraft(draft, unitMs)! * unitMs,
+          ).toBeCloseTo(0.5, 6);
+        },
+      );
+
+      test.each([
+        // Whole milliseconds, with and without trailing zeros, beyond the
+        // former cutoff.
+        [`1${zeros(1001)}e-1001`, 1],
+        [`1${zeros(1001)}.${zeros(1001)}e-1001`, 1],
+        [`0.${zeros(1100)}e1001`, 0],
+        [`0${zeros(1100)}`, 0],
+        [`0e-1001`, 0],
+        [`5${zeros(1500)}e-1500`, 5],
+        // A value that overflows Number stays Infinity for the range check.
+        ["1e1001", Infinity],
+        [`1.${zeros(1100)}1e1001`, Infinity],
+        ["0e-99999999999", 0],
+      ])("keeps the whole millisecond draft %#", (draft, expected) => {
+        expect(parseProfileDurationDraft(draft, unitMs)).toBe(expected);
+      });
+    },
+  );
+
+  test.each([
+    // One minute is 60000 = 2^5 * 3 * 5^4 ms and one hour is
+    // 3600000 = 2^7 * 3^2 * 5^5 ms, so the digits decide the exact scale.
+    ["1.0001", 60_000, true], // 60006 ms
+    ["1.00001", 60_000, false], // 60000.6 ms
+    ["0.00001", 60_000, false], // 0.6 ms
+    ["0.0016", 60_000, true], // 96 ms
+    ["0.0000166", 60_000, false],
+    ["1.00001e-1000", 60_000, false],
+    ["1e-1000", 3_600_000, false],
+    ["0.00001", 3_600_000, true], // 36 ms
+    ["0.00032", 3_600_000, true], // 1152 ms
+    ["0.000001", 3_600_000, false], // 3.6 ms
+    ["0.000008", 3_600_000, false], // 28.8 ms
+    [`1${"0".repeat(1002)}e-1002`, 60_000, true],
+  ])(
+    "decides whether the draft %j in %i ms units is whole",
+    (draft, unitMs, whole) => {
+      const value = parseProfileDurationDraft(draft, unitMs)!;
+      expect(Number.isInteger(value * unitMs)).toBe(whole);
+      if (whole) expect(value).toBe(Number(draft));
+    },
+  );
+
+  test("checks a long duration draft in linear time", () => {
+    const length = 200_000;
+    const started = performance.now();
+    expect(
+      parseProfileDurationDraft(`1.${"0".repeat(length)}1`, 60_000),
+    ).not.toBe(1);
+    expect(parseProfileDurationDraft(`1.${"0".repeat(length)}`, 60_000)).toBe(
+      1,
+    );
+    expect(
+      parseProfileDurationDraft(`${"0".repeat(length)}1e-${length}`, 60_000),
+    ).not.toBe(Number(`1e-${length}`));
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   test("formats the resource maxima for the selected language", () => {
     const form = {
       ...emptyProfileForm(),

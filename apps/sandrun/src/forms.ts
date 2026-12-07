@@ -256,15 +256,30 @@ export function parseProfileResourceDraft(draft: string): number | null {
 }
 
 const DURATION_DRAFT = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
-const MAX_DURATION_DRAFT_EXPONENT = 1000;
+
+/** Returns how often `factor` divides the positive integer `n`. */
+function multiplicity(n: number, factor: number): number {
+  let count = 0;
+  for (let rest = n; rest % factor === 0; rest /= factor) count += 1;
+  return count;
+}
 
 /**
  * Converts a native number field draft of a profile duration, in minutes or
  * hours (`unitMs` milliseconds). The draft is checked as an exact decimal, so
  * that Number cannot round a genuine fraction of a millisecond to a whole
- * value. A draft that is not a whole number of milliseconds returns a number
- * whose millisecond value is fractional, which sends it to the whole
- * millisecond field error. Other drafts follow Number.
+ * value, however large or small its exponent is. A draft that is not a whole
+ * number of milliseconds returns a number whose millisecond value is
+ * fractional, which sends it to the whole millisecond field error. Other
+ * drafts follow Number.
+ *
+ * The check takes time proportional to the length of the draft. With the
+ * digits `D` of the draft and the decimal places `scale` that remain after
+ * the exponent, the millisecond value is `D * unitMs / 10^scale`. Without the
+ * trailing zeros of `D`, `D` is not divisible by 10, so `D * unitMs` can only
+ * be divisible by `10^scale` when `scale` does not exceed the larger of the
+ * 2-adic and 5-adic valuations of `unitMs`. Within that limit, only the last
+ * `scale` digits of `D` decide the divisibility.
  */
 export function parseProfileDurationDraft(
   draft: string,
@@ -275,17 +290,35 @@ export function parseProfileDurationDraft(
   const value = Number(draft);
   if (match === null || !Number.isFinite(value)) return value;
   const [, whole = "", fraction = "", exponentText = "0"] = match;
-  const exponent = Number(exponentText);
-  if (Math.abs(exponent) > MAX_DURATION_DRAFT_EXPONENT) return value;
-  const scale = fraction.length - exponent;
+  const digits = whole + fraction;
+  let significantLength = digits.length;
+  // Scan by hand: a regular expression for trailing zeros can take quadratic
+  // time on a long draft.
+  while (significantLength > 0 && digits[significantLength - 1] === "0") {
+    significantLength -= 1;
+  }
+  // The draft is zero.
+  if (significantLength === 0) return value;
+  const scale =
+    fraction.length -
+    Number(exponentText) -
+    (digits.length - significantLength);
   if (scale <= 0) return value;
-  // value * unitMs = digits * unitMs / 10^scale
-  const numerator = BigInt(whole + fraction || "0") * BigInt(unitMs);
-  const divisor = 10n ** BigInt(scale);
-  if (numerator % divisor === 0n) return value;
+  if (
+    scale <= Math.max(multiplicity(unitMs, 2), multiplicity(unitMs, 5)) &&
+    (BigInt(
+      digits.slice(Math.max(0, significantLength - scale), significantLength),
+    ) *
+      BigInt(unitMs)) %
+      10n ** BigInt(scale) ===
+      0n
+  ) {
+    return value;
+  }
   // A half millisecond is far from any whole value for the roundoff
-  // tolerance of normalizedDurationMs.
-  return (Number(numerator / divisor) + 0.5) / unitMs;
+  // tolerance of normalizedDurationMs. Number may round the exact value of
+  // the draft, but not by a whole millisecond within the profile limits.
+  return (Math.floor(value * unitMs) + 0.5) / unitMs;
 }
 
 /**

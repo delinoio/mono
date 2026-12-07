@@ -6503,9 +6503,13 @@ describe("runner profiles", () => {
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
       });
+      // The exponents -1000 and -1001 are on either side of the exponent
+      // cutoff that the draft parser once used to skip the exactness check.
       const fractions = [
         "1.0010000000000001",
         "1.00000000000000000001",
+        "1.5e-1000",
+        "1.5e-1001",
       ] as const;
       for (const label of [
         "Idle TTL (minutes)",
