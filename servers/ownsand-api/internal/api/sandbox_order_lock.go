@@ -55,6 +55,15 @@ type sandboxOrderSlots struct {
 	// contended counts the attempts that found the lock held by another
 	// holder. Tests read it to know that a request is waiting.
 	contended atomic.Int64
+
+	// callerGateDecision, when set, is told the outcome of the first attempt
+	// of every caller request on the caller slots: false when the request
+	// got a caller slot at once (called after it took the slot), true when
+	// none was free and the request is about to wait for one. It exists for
+	// tests that must tell that a caller waits at the gate, and it does not
+	// change admission. Set it before the first request; it is read without
+	// a lock.
+	callerGateDecision func(blocked bool)
 }
 
 // sandboxOrderSlotLimit returns the bound of sandboxOrderSlots for a session
@@ -119,8 +128,14 @@ func (b *sandboxOrderSlots) acquire(ctx context.Context, caller bool) error {
 	if caller {
 		select {
 		case b.callers <- struct{}{}:
-		case <-ctx.Done():
-			return ctx.Err()
+			b.observeCallerGate(false)
+		default:
+			b.observeCallerGate(true)
+			select {
+			case b.callers <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 	select {
@@ -131,6 +146,12 @@ func (b *sandboxOrderSlots) acquire(ctx context.Context, caller bool) error {
 			<-b.callers
 		}
 		return ctx.Err()
+	}
+}
+
+func (b *sandboxOrderSlots) observeCallerGate(blocked bool) {
+	if b.callerGateDecision != nil {
+		b.callerGateDecision(blocked)
 	}
 }
 

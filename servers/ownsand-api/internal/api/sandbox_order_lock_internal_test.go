@@ -294,21 +294,49 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	f := newOrderFixture(t, "8") // slot limit 4, caller slots 3
 	gate := newCallbackGate(t, 8)
 	ctx := requestContext(t)
-	// Four organizations fill the caller slots; the fourth waits for one.
+	// The fixture observes the first decision of every caller on the caller
+	// slots, so it does not infer the wait of the fourth caller from a sleep.
+	decisions := make(chan bool, 8)
+	f.s.orderSlots.callerGateDecision = func(blocked bool) { decisions <- blocked }
 	results := make(chan error, 4)
-	for _, org := range []string{"org-a", "org-b", "org-c", "org-d"} {
+	startCaller := func(org string) {
 		go func() { results <- f.s.withSandboxOrderCaller(ctx, org, "sandbox-"+org, gate.block) }()
+	}
+
+	// Three callers of distinct organizations take the caller slots and hold
+	// them. Their decisions precede their callbacks.
+	for _, org := range []string{"org-a", "org-b", "org-c"} {
+		startCaller(org)
 	}
 	for i := range 3 {
 		gate.waitEntered(t, "caller "+strconv.Itoa(i+1)+" of 3")
 	}
-	time.Sleep(200 * time.Millisecond)
-	select {
-	case <-gate.entered:
-		t.Fatal("a fourth caller took a slot that the enforcer reserves")
-	default:
+	for i := range 3 {
+		select {
+		case blocked := <-decisions:
+			if blocked {
+				t.Fatalf("caller %d of 3 had to wait for a caller slot, want a free slot", i+1)
+			}
+		default:
+			t.Fatalf("no caller slot decision of caller %d of 3 was observed", i+1)
+		}
 	}
 
+	// The fourth caller is the only one left to decide. It must find no
+	// caller slot, which the observation shows before it waits.
+	startCaller("org-d")
+	select {
+	case blocked := <-decisions:
+		if !blocked {
+			t.Fatal("a fourth caller took a caller slot that the enforcer reserves")
+		}
+	case <-gate.entered:
+		t.Fatal("a fourth caller took a slot that the enforcer reserves")
+	case <-time.After(orderFixtureBudget):
+		t.Fatalf("the fourth caller did not reach the caller slot gate within %s", orderFixtureBudget)
+	}
+
+	// The enforcer completes while the three callers stay held.
 	enforcer := make(chan error, 1)
 	go func() {
 		enforcer <- f.s.withSandboxOrder(ctx, "sandbox-suspended", func(*pgx.Conn) error { return nil })
@@ -316,6 +344,18 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	if err := expectDone(t, enforcer, 5*time.Second, "enforcer request"); err != nil {
 		t.Fatalf("enforcer: %v", err)
 	}
+	select {
+	case <-gate.entered:
+		t.Fatal("the fourth caller ran while the three callers were held")
+	default:
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("a caller returned while the three callers were held: %v", err)
+	default:
+	}
+
+	// After the release the fourth caller gets a slot and every caller ends.
 	gate.release()
 	for range 4 {
 		if err := expectDone(t, results, 10*time.Second, "caller"); err != nil {
