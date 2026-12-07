@@ -1082,10 +1082,21 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
   );
 });
 
+// The guard prints retry warnings that carry the API detail before its
+// terminal `::error::Could not read <label>: <detail>` line. Check the
+// terminal line itself so a warning cannot supply the detail that the
+// terminal error lacks.
+function assertTerminalLookupError(stdout, label, error) {
+  const terminal = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::error::Could not read"));
+  assert.deepEqual(terminal, [`::error::Could not read ${label}: ${error}`]);
+}
+
 test("guard reports lookup errors from either tree", { skip }, (t) => {
-  for (const [path, lookup] of [
-    [rootTree, /Could not read the root tree on main/],
-    [changesetTree, /Could not read the \.changeset tree on main/],
+  for (const [path, label] of [
+    [rootTree, "the root tree on main"],
+    [changesetTree, `the .changeset tree on main (${treeSha})`],
   ]) {
     for (const [error, attempts] of [
       ["gh: Forbidden (HTTP 403)", 3],
@@ -1102,11 +1113,30 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       );
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.stdout, /plan is stale/);
-      assert.match(result.stdout, lookup);
-      assert.ok(result.stdout.includes(error));
+      assertTerminalLookupError(result.stdout, label, error);
       assert.equal(result.calls[path], attempts);
     }
   }
+});
+
+test("lookup error check requires the detail on the terminal error", () => {
+  const error = "gh: Forbidden (HTTP 403)";
+  const label = "the root tree on main";
+  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
+  assertTerminalLookupError(
+    `${warning}\n::error::Could not read ${label}: ${error}\n`,
+    label,
+    error,
+  );
+  // A detailed retry warning does not satisfy a generic terminal error.
+  assert.throws(() =>
+    assertTerminalLookupError(
+      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
+      label,
+      error,
+    ),
+  );
+  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
