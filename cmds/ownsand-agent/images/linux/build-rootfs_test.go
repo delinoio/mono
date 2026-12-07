@@ -107,6 +107,11 @@ func newRootfsBuild(t *testing.T) *rootfsBuild {
 			"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 			"BUSYBOX=" + busybox,
 			"GUEST_BINARY=" + guest,
+			// An empty value makes the script use the checkout license, so a
+			// GUEST_LICENSE override that the caller exported does not reach
+			// the default-license tests. A test of an override appends its own
+			// value, and the later entry wins.
+			"GUEST_LICENSE=",
 			"GOARCH=amd64",
 			"TMPDIR=" + tmp,
 		},
