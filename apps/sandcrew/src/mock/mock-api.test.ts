@@ -2285,6 +2285,51 @@ test("replacing or deleting a credential removes its organization index entry", 
   );
 });
 
+test("registerPushSubscription accepts 100 and rejects 101 code points in the label", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const register = (endpoint: string, label: string) =>
+    client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${endpoint}`,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+      label,
+    });
+  // An emoji is one code point and two UTF-16 units, so the limit is not the
+  // string length.
+  const labels = {
+    ascii: "a".repeat(100),
+    emoji: "\u{1F600}".repeat(100),
+  };
+  const accepted = [];
+  for (const [name, label] of Object.entries(labels)) {
+    const { subscription } = await register(name, label);
+    expect(subscription?.label).toBe(label);
+    accepted.push(subscription);
+  }
+  expect([...labels.emoji]).toHaveLength(100);
+  expect(labels.emoji.length).toBe(200);
+
+  const tooLong = {
+    ascii: `${labels.ascii}a`,
+    emoji: `${labels.emoji}\u{1F600}`,
+    // The label of a new endpoint and the label of an endpoint that is
+    // already registered both fail.
+    replay: `${labels.ascii}a`,
+  };
+  for (const [name, label] of Object.entries(tooLong)) {
+    await expect(
+      register(name === "replay" ? "ascii" : `${name}-new`, label),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual(
+    accepted,
+  );
+
+  // A valid replay still returns the stored row.
+  const { subscription: replayed } = await register("ascii", labels.ascii);
+  expect(replayed).toEqual(accepted[0]);
+});
+
 /** Reads the transcript as short labels, so a test can assert event order. */
 async function transcriptKinds(
   client: ReturnType<typeof createClient<typeof SessionService>>,

@@ -3071,6 +3071,14 @@ export function createMockTransport(
       },
       async registerPushSubscription(req) {
         await respond();
+        // The limit counts code points like the proto contract. Check it before
+        // the replay lookup so that a replay cannot bypass it.
+        if ([...req.label].length > 100) {
+          throw new ConnectError(
+            "label is longer than 100 characters",
+            Code.InvalidArgument,
+          );
+        }
         if (req.endpoint === "" || req.p256dhKey === "" || req.authKey === "") {
           throw new ConnectError(
             "the subscription is incomplete",
