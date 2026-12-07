@@ -460,7 +460,11 @@ export async function runDevSessionExec(
   input: ExecInput,
   options: ExecHelperOptions = {},
 ): Promise<ExecResult> {
-  input.signal?.throwIfAborted();
+  // Capture the signal once: the caller can clear or replace `input.signal`
+  // while the exec runs, and the end-of-stream check must report the abort of
+  // the signal that the iterator follows.
+  const signal = input.signal;
+  signal?.throwIfAborted();
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? new UuidV7Generator(() => clock.now());
   const execId = input.execId ?? ids.next();
@@ -470,7 +474,7 @@ export async function runDevSessionExec(
   let outcome: ExecOutcome | undefined;
   for await (const event of execDevSession(
     devSessions,
-    { ...input, execId },
+    { ...input, execId, signal },
     { clock, ids },
   )) {
     switch (event.kind) {
@@ -493,7 +497,7 @@ export async function runDevSessionExec(
     }
   }
   if (outcome === undefined) {
-    input.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     throw new SandRunError("the exec ended without a result");
   }
   return {
