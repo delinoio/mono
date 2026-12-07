@@ -5,6 +5,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,27 @@ func requirePlacementImport(t *testing.T, agent *testenv.FakeAgent, manifest []e
 	return command
 }
 
+// requireSingleStatementSnapshotRead fails unless the blocked backend runs
+// one statement that selects the export state and reads both the copy list
+// and the manifest. The accepted outcomes of the placement race cannot tell a
+// consistent read from separate reads of the export state and the manifest,
+// so the test checks the statement text of the backend that waits on the
+// lock.
+func requireSingleStatementSnapshotRead(t *testing.T, env *testenv.Env, pid uint32) {
+	t.Helper()
+	var query string
+	if err := env.DB.Pool.QueryRow(t.Context(),
+		"SELECT query FROM pg_catalog.pg_stat_activity WHERE pid = $1 AND datname = current_database()",
+		int32(pid)).Scan(&query); err != nil {
+		t.Fatalf("read the statement of backend %d: %v", pid, err)
+	}
+	for _, want := range []string{"export_state", "snapshot_copies", "snapshot_parts"} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("the blocked placement statement does not read %s, so the export state and the manifest may be read separately:\n%s", want, query)
+		}
+	}
+}
+
 func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 	t.Parallel()
 	f := newExportVerifyFixture(t, func(o *app.Options) {
@@ -40,6 +62,13 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 	})
 	ctx := t.Context()
 	client := f.org.OwnerClient
+	// Both imports stay unanswered for most of the test. Replace the
+	// Timing.ImportWait deadline of the import flow with a context that
+	// nothing expires, so a slow run cannot fail the first import through the
+	// timeout path: that path ends in the same FAILED/CREATE_FAILED state as
+	// the error result that the test injects below. The sandbox ID callback
+	// only serves CreateSendWaiting, which this test does not observe.
+	f.env.App.Service.UseManualImportExpiryForTest(func() string { return "" })
 	manifest := f.manifest(t)
 	if len(manifest) != 2 {
 		t.Fatalf("fixture exported %d parts, want 2", len(manifest))
@@ -63,7 +92,8 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 		_, err := client.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(f.org.ID, f.snapID, racingDevice.ID)))
 		return err
 	})
-	waitForBlockedFixtureQuery(t, f.env, "SELECT %FROM snapshot_copies%", holder.Conn().PgConn().PID())
+	blockedPID := waitForBlockedFixtureQuery(t, f.env, "SELECT %FROM snapshot_copies%", holder.Conn().PgConn().PID())
+	requireSingleStatementSnapshotRead(t, f.env, blockedPID)
 	f.env.Objects.RemoveObject(f.part2)
 	// Make the export due without expiring the in-flight command.
 	f.env.Clock.StepWall(verifyDelay)
@@ -100,10 +130,15 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 
 	grant := requestDownloadURLs(startedAgent, f.snapID, "invalidated-export")
 	requireDenied(t, grant)
+	sandboxID := started.Msg.GetSandbox().GetSandboxId()
+	// The import must still be pending here, so the failure below comes only
+	// from the error result of the agent.
+	if pending := getSandbox(t, client, f.org.ID, sandboxID); pending.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("in-flight import is %v before the agent result, want CREATING", pending.GetState())
+	}
 	startedAgent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
 		CommandId: startedCommand.GetCommandId(), Error: grant.GetError(),
 	}}})
-	sandboxID := started.Msg.GetSandbox().GetSandboxId()
 	failed := waitState(t, client, f.org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if failed.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("in-flight import ended with %v, want CREATE_FAILED", failed.GetEndReason())

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -107,12 +108,96 @@ func (f *exportVerifyFixture) wantExported(t *testing.T, verified bool) {
 	}
 }
 
+// wantLog asserts that the logs carry every part. One part is a plain substring
+// lookup over the whole log. Several parts must all match the same log record,
+// so fragments of different records cannot satisfy one assertion together.
 func (f *exportVerifyFixture) wantLog(t *testing.T, parts ...string) {
 	t.Helper()
 	logs := f.env.Logs.String()
-	for _, p := range parts {
-		if !strings.Contains(logs, p) {
-			t.Fatalf("logs lack %s", p)
+	if len(parts) == 1 {
+		if !strings.Contains(logs, parts[0]) {
+			t.Fatalf("logs lack %s", parts[0])
+		}
+		return
+	}
+	for line := range strings.SplitSeq(logs, "\n") {
+		if logRecordHasParts(line, parts) {
+			return
+		}
+	}
+	t.Fatalf("no single log record has all of %s in logs:\n%s", strings.Join(parts, ", "), logs)
+}
+
+// logRecordHasParts reports whether one JSON log line carries every part. A part
+// written as a key/value fragment such as `"reason":"x"` must equal the
+// top-level field of the decoded record, so a nested value or a longer value
+// cannot match it. Any other part is a substring of the line.
+func logRecordHasParts(line string, parts []string) bool {
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &record); err != nil {
+		record = nil
+	}
+	for _, part := range parts {
+		var field map[string]json.RawMessage
+		if err := json.Unmarshal([]byte("{"+part+"}"), &field); err != nil || len(field) != 1 {
+			if !strings.Contains(line, part) {
+				return false
+			}
+			continue
+		}
+		for key, want := range field {
+			got, ok := record[key]
+			if !ok || !jsonEqual(got, want) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// jsonEqual reports whether two JSON values are equal after compaction.
+func jsonEqual(a, b json.RawMessage) bool {
+	var ca, cb bytes.Buffer
+	if json.Compact(&ca, a) != nil || json.Compact(&cb, b) != nil {
+		return false
+	}
+	return bytes.Equal(ca.Bytes(), cb.Bytes())
+}
+
+// TestLogRecordHasParts checks the one-record log matcher without a database.
+func TestLogRecordHasParts(t *testing.T) {
+	t.Parallel()
+	record := `{"time":"2026-01-01T00:00:00Z","level":"WARN","msg":"export_verification_failed","reason":"missing_part","snapshot_id":"s1","parts":2}`
+	other := `{"level":"INFO","msg":"export_verified","snapshot_id":"s1"}`
+	tests := []struct {
+		name  string
+		line  string
+		parts []string
+		want  bool
+	}{
+		{"all fields on one record", record, []string{`"msg":"export_verification_failed"`, `"reason":"missing_part"`, `"snapshot_id":"s1"`}, true},
+		{"number field", record, []string{`"msg":"export_verification_failed"`, `"parts":2`}, true},
+		{"reason on another record", other, []string{`"msg":"export_verified"`, `"reason":"missing_part"`}, false},
+		{"msg on another record", record, []string{`"msg":"export_verified"`, `"reason":"missing_part"`}, false},
+		{"value prefix is not equal", record, []string{`"reason":"missing"`}, false},
+		{"single fragment", record, []string{`"reason":"missing_part"`}, true},
+		{"plain text part is a substring", `{"msg":"x","error":"test: removal commit rejected"}`, []string{`"msg":"x"`, "removal commit rejected"}, true},
+		{"line that is not JSON", `plain "msg":"x" "reason":"y"`, []string{`"msg":"x"`, `"reason":"y"`}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := logRecordHasParts(tc.line, tc.parts); got != tc.want {
+				t.Fatalf("logRecordHasParts(%q, %q) = %v, want %v", tc.line, tc.parts, got, tc.want)
+			}
+		})
+	}
+	// Split-record input: no single line has both fragments.
+	logs := record + "\n" + other + "\n"
+	parts := []string{`"msg":"export_verified"`, `"reason":"missing_part"`}
+	for line := range strings.SplitSeq(logs, "\n") {
+		if logRecordHasParts(line, parts) {
+			t.Fatalf("split-record logs matched on line %q", line)
 		}
 	}
 }
@@ -943,7 +1028,8 @@ func TestExportVerificationApplyCommitFailure(t *testing.T) {
 				f.wantLogCount(t, "export_verified", 0)
 			} else {
 				f.wantExported(t, true)
-				f.wantLogCount(t, "export_verified", 1, `"level":"INFO"`, snapshotField, commandField, `"parts":2`)
+				f.wantLogCount(t, "export_verified", 1, `"level":"INFO"`, snapshotField, commandField)
+				f.wantLogIntField(t, "export_verified", "parts", 2)
 				f.wantLogCount(t, "export_verification_failed", 0)
 			}
 		})

@@ -93,15 +93,46 @@ func buildGuestHelper(ctx context.Context, goCommand, output string, timeout tim
 	return nil
 }
 
+// fakeGoProbeEnv makes a fake go command exit at once. waitExecutable sets it.
+const fakeGoProbeEnv = "OWNSAND_FAKE_GO_PROBE"
+
 // writeFakeGo writes an executable shell script that stands in for the go
-// command and returns its path.
+// command and returns its path. It returns only after the kernel accepts the
+// script for execution.
 func writeFakeGo(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	body := "#!/bin/sh\n[ -n \"$" + fakeGoProbeEnv + "\" ] && exit 0\n" + script + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	waitExecutable(t, path)
 	return path
+}
+
+// waitExecutable waits until the kernel executes the file at path. Another
+// test of the package can fork a process between the creation of the file
+// and its close. That child keeps the descriptor, which is open for writing,
+// until it calls exec, and the kernel refuses to execute a file that has a
+// writer with "text file busy" (ETXTBSY; golang/go#22315). The refusal ends
+// when the last such child has called exec, and no new child can inherit the
+// descriptor after the close, so one successful run proves that the file
+// stays executable.
+func waitExecutable(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		cmd := exec.Command(path)
+		cmd.Env = append(os.Environ(), fakeGoProbeEnv+"=1")
+		err := cmd.Run()
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
+			t.Fatalf("run the fake go command %s: %v", path, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestBuildGuestHelperTimeout(t *testing.T) {

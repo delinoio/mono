@@ -1592,11 +1592,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 	}
 	if !pause {
-		clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := guest.SetClock(clockCtx, m.now()); err != nil {
-			m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)
-		}
-		cancel()
+		m.setGuestClockAfterResume(ctx, id, guest)
 	}
 	// A resumed VM can exit after the runtime reported the resume, while the
 	// exit watcher still waits for the command lock that this command holds.
@@ -1643,6 +1639,24 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	return updated, err
 }
 
+// setGuestClockAfterResume sets the guest clock from the host clock after the
+// runtime resumed the VM of a sandbox. The guest clock stands still while the
+// VM is paused, so every successful resume must follow with this call: the
+// explicit resume and both recoveries that resume a VM after a failed pause.
+// It samples the host time after the resume, bounds the call with its own
+// timeout under parent and never holds m.mu. The update is best effort: a
+// failure only logs a warning, because the VM is already running.
+func (m *Manager) setGuestClockAfterResume(parent context.Context, id string, guest *guestclient.Client) {
+	if guest == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	if err := guest.SetClock(ctx, m.now()); err != nil {
+		m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)
+	}
+}
+
 // pauseResumeAdmissionLocked checks the queued command with m.mu held.
 func (m *Manager) pauseResumeAdmissionLocked(ctx context.Context, sb *sandbox) error {
 	if err := ctx.Err(); err != nil {
@@ -1687,13 +1701,14 @@ func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
 //
 // The undo calls the runtime directly and uses a fresh bounded context: the
 // request context can already be canceled, and the undo must not depend on it.
+// An undo that resumes the VM also sets the guest clock, like an explicit resume.
 func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.SandboxState, updateErr error) error {
 	m.mu.Lock()
 	if sb.rec.State != from {
 		m.mu.Unlock()
 		return updateErr
 	}
-	vm := sb.vm
+	vm, guest := sb.vm, sb.guest
 	sb.runtimeStateUncertain = true
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1713,6 +1728,11 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 	sb.runtimeStateUncertain = false
 	m.mu.Unlock()
 	m.logger.Warn("undid the runtime move after a failed record update", "sandbox_id", id, "state", from.String(), "error", updateErr)
+	if from == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		// The undo resumed the VM: the guest clock stood still while it was
+		// paused. A failed clock update never changes the returned error.
+		m.setGuestClockAfterResume(context.WithoutCancel(ctx), id, guest)
+	}
 	return updateErr
 }
 
@@ -1731,7 +1751,7 @@ func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 		m.mu.Unlock()
 		return
 	}
-	id, vm, state := sb.rec.SandboxID, sb.vm, sb.rec.State
+	id, vm, guest, state := sb.rec.SandboxID, sb.vm, sb.guest, sb.rec.State
 	m.mu.Unlock()
 	var move func(context.Context, vmruntime.VM) error
 	switch state {
@@ -1755,6 +1775,12 @@ func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 	}
 	m.mu.Unlock()
 	m.logger.Info("restored the recorded sandbox state", "sandbox_id", id, "state", state.String())
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		// The move resumed the VM: the guest clock stood still while it was
+		// paused. The update runs outside m.mu on its own bounded context and
+		// leaves the record, its revision and the idle deadline unchanged.
+		m.setGuestClockAfterResume(context.WithoutCancel(ctx), id, guest)
+	}
 }
 
 // endReasonAt applies paused TTL rules even while the confirmed pause waits

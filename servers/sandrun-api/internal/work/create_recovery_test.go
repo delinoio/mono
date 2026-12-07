@@ -147,7 +147,7 @@ func TestCreateBillingBackoff(t *testing.T) {
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	e := &Engine{svc: &api.Service{Now: func() time.Time { return now }}, timing: Timing{PassInterval: 15 * time.Second}}
 	for failures, want := range map[int16]time.Duration{
-		1: 15 * time.Second, 2: 30 * time.Second, 3: time.Minute, 5: 4 * time.Minute, 6: maxCreateBillingBackoff, 63: maxCreateBillingBackoff,
+		1: 15 * time.Second, 2: 30 * time.Second, 3: time.Minute, 5: 4 * time.Minute, 6: 5 * time.Minute, 63: 5 * time.Minute,
 	} {
 		if got := e.createBillingBackoff(failures); got != want {
 			t.Errorf("backoff after %d rejections = %v, want %v", failures, got, want)

@@ -55,6 +55,15 @@ type sandboxOrderSlots struct {
 	// contended counts the attempts that found the lock held by another
 	// holder. Tests read it to know that a request is waiting.
 	contended atomic.Int64
+
+	// callerGateDecision, when set, is told the outcome of the first attempt
+	// of every caller request on the caller slots: false when the request
+	// got a caller slot at once (called after it took the slot), true when
+	// none was free and the request is about to wait for one. It exists for
+	// tests that must tell that a caller waits at the gate, and it does not
+	// change admission. Set it before the first request; it is read without
+	// a lock.
+	callerGateDecision func(blocked bool)
 }
 
 // sandboxOrderSlotLimit returns the bound of sandboxOrderSlots for a session
@@ -119,8 +128,14 @@ func (b *sandboxOrderSlots) acquire(ctx context.Context, caller bool) error {
 	if caller {
 		select {
 		case b.callers <- struct{}{}:
-		case <-ctx.Done():
-			return ctx.Err()
+			b.observeCallerGate(false)
+		default:
+			b.observeCallerGate(true)
+			select {
+			case b.callers <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 	select {
@@ -131,6 +146,12 @@ func (b *sandboxOrderSlots) acquire(ctx context.Context, caller bool) error {
 			<-b.callers
 		}
 		return ctx.Err()
+	}
+}
+
+func (b *sandboxOrderSlots) observeCallerGate(blocked bool) {
+	if b.callerGateDecision != nil {
+		b.callerGateDecision(blocked)
 	}
 }
 
@@ -150,11 +171,20 @@ const (
 // sandboxOrderPollWait returns the wait before attempt n (0 for the first
 // wait): 25 ms, doubling up to 500 ms, plus up to 25% random jitter.
 func sandboxOrderPollWait(n int) time.Duration {
+	return sandboxOrderPollWaitWith(n, func(bound time.Duration) time.Duration { return rand.N(bound) })
+}
+
+// sandboxOrderPollWaitWith is sandboxOrderPollWait with the jitter source
+// injected, so a test can supply the endpoints of the jitter range without
+// randomness. draw receives the exclusive upper bound of the jitter (a
+// quarter of the base wait plus one nanosecond) and returns a duration in
+// [0, bound).
+func sandboxOrderPollWaitWith(n int, draw func(bound time.Duration) time.Duration) time.Duration {
 	d := sandboxOrderPollMax
 	if n < 5 {
 		d = min(sandboxOrderPollMin<<n, sandboxOrderPollMax)
 	}
-	return d + rand.N(d/sandboxOrderPollJitter+1)
+	return d + draw(d/sandboxOrderPollJitter+1)
 }
 
 // orderLockError reports that withSandboxOrder could not take the lock, so fn

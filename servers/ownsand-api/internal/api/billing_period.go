@@ -71,7 +71,11 @@ func (s *Service) withBillingWrite(ctx context.Context, conn billingWriteConn, p
 
 // sendBillingCommand checks the period after waiting for queue space. The
 // ownership lock orders publication against lease loss and is held only for
-// the nonblocking publish.
+// the nonblocking publish. WhileHeld checks the confirmed expiry before the
+// publish waits for the hub lock, and that wait can cross the expiry while the
+// ownership lock delays the loss transition. The guard therefore checks the
+// period and its confirmed expiry again under the hub lock, immediately
+// before the envelope is queued. It does not take the ownership lock again.
 func (s *Service) sendBillingCommand(ctx context.Context, conn *hub.Conn, period *lease.Period, info commandInfo, cmd *ownsandv1.AgentCommand) (string, error) {
 	if period == nil {
 		return s.sendCommand(ctx, conn, info, cmd)
@@ -80,11 +84,16 @@ func (s *Service) sendBillingCommand(ctx context.Context, conn *hub.Conn, period
 		return "", err
 	}
 	return s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
-		return s.Hub.SendWithAdmission(ctx, conn, env, func(publish func() error) error {
+		return s.Hub.SendWithGuardedAdmission(ctx, conn, env, func(publish func(guard func() error) error) error {
 			err := errBillingLeaseEnded
 			s.Lease.WhileHeld(func(held *lease.Period) {
 				if held == period {
-					err = publish()
+					err = publish(func() error {
+						if !period.StillHeld() {
+							return errBillingLeaseEnded
+						}
+						return nil
+					})
 				}
 			})
 			return err
