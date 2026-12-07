@@ -160,6 +160,10 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 	}
 }
 
+// preconnectWarmup bounds how long the responsive preconnect test waits for the
+// pool to establish its minimum connections.
+const preconnectWarmup = 10 * time.Second
+
 // minPreconnectConns is the pool minimum that the responsive preconnect test
 // configures and then waits for.
 const minPreconnectConns = 2
@@ -202,17 +206,34 @@ func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 			if got := database.Pool.Config().MaxConns; got < minPreconnectConns {
 				t.Fatalf("pool maximum = %d, want room for the configured minimum %d", got, minPreconnectConns)
 			}
-			deadline := time.Now().Add(10 * time.Second)
-			for database.Pool.Stat().TotalConns() < 2 {
+			// TotalConns also counts connections that are still under
+			// construction, so wait for established idle connections.
+			var stat *pgxpool.Stat
+			deadline := time.Now().Add(preconnectWarmup)
+			for {
+				stat = database.Pool.Stat()
+				if stat.IdleConns() >= minPreconnectConns {
+					break
+				}
 				if time.Now().After(deadline) {
-					t.Fatalf("total connections = %d, want the configured minimum 2", database.Pool.Stat().TotalConns())
+					t.Fatalf("idle connections = %d, constructing = %d, want %d established idle connections",
+						stat.IdleConns(), stat.ConstructingConns(), minPreconnectConns)
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			// Established connections stay usable until Close.
-			var one int
-			if err := database.Pool.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
-				t.Fatalf("query = %d, %v", one, err)
+			// Hold two separate connections at once, so one connection
+			// cannot serve both queries. Both are released before the
+			// deferred Close.
+			for i := range minPreconnectConns {
+				conn, err := database.Pool.Acquire(ctx)
+				if err != nil {
+					t.Fatalf("acquire connection %d: %v", i+1, err)
+				}
+				defer conn.Release()
+				var one int
+				if err := conn.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
+					t.Fatalf("query on connection %d = %d, %v", i+1, one, err)
+				}
 			}
 		})
 	}
