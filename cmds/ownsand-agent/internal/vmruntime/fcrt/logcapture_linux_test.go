@@ -5,6 +5,7 @@ package fcrt
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -34,17 +35,49 @@ func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *captureHandler) WithGroup(string) slog.Handler      { return h }
 
-// count returns how many records have the level and the message.
-func (h *captureHandler) count(level slog.Level, msg string) int {
+// matching returns the records that have the level and the message.
+func (h *captureHandler) matching(level slog.Level, msg string) []slog.Record {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	n := 0
+	var out []slog.Record
 	for _, r := range h.records {
 		if r.Level == level && r.Message == msg {
-			n++
+			out = append(out, r)
 		}
 	}
-	return n
+	return out
+}
+
+// count returns how many records have the level and the message.
+func (h *captureHandler) count(level slog.Level, msg string) int {
+	return len(h.matching(level, msg))
+}
+
+// attr returns the value of the attribute with the key and whether the record
+// has it.
+func attr(r slog.Record, key string) (slog.Value, bool) {
+	var (
+		value slog.Value
+		found bool
+	)
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == key {
+			value, found = a.Value, true
+		}
+		return !found
+	})
+	return value, found
+}
+
+// attrError returns the error attribute of the record, or nil when the
+// attribute is missing or does not hold an error.
+func attrError(r slog.Record) error {
+	value, ok := attr(r, "error")
+	if !ok {
+		return nil
+	}
+	err, _ := value.Any().(error)
+	return err
 }
 
 // newCapturingRuntime returns a runtime that logs into the returned handler.
@@ -72,16 +105,60 @@ func newFlushCheckedRuntime(t *testing.T) *Runtime {
 	return r
 }
 
-// A guest that answers the flush without an exit status makes the runtime log
-// the sync warning; this proves the capture in the other tests can fail.
+// guestSyncMissingStatusError is the error the guest sync reports when the
+// guest ends the flush without an exit status.
+const guestSyncMissingStatusError = "the command exited without a status"
+
+// The guest sync warning names the cause of the failure. A guest that ends the
+// flush without an exit status logs the missing-status error once, a stream that
+// ends before any exit event logs a different error, and a zero exit logs no
+// warning. In every case the runtime flushes before it sends the pause.
 func TestPauseLogsGuestSyncWithoutExitStatus(t *testing.T) {
-	r, h := newCapturingRuntime(t)
-	rec := &recorder{omitExitStatus: true}
-	v := startFakeVM(t, r, "s6", rec)
-	if err := r.Pause(context.Background(), v); err != nil {
-		t.Fatal(err)
-	}
-	if n := h.count(slog.LevelWarn, guestSyncFailedMessage); n != 1 {
-		t.Fatalf("%d %q warnings, want 1", n, guestSyncFailedMessage)
+	for _, tc := range []struct {
+		name string
+		// omitExitStatus and endStreamEarly configure the fake guest.
+		omitExitStatus bool
+		endStreamEarly bool
+		// wantWarning is whether the runtime logs the generic sync warning.
+		wantWarning bool
+		// wantMissingStatus is whether that warning carries the missing-status
+		// error.
+		wantMissingStatus bool
+	}{
+		{name: "no exit status", omitExitStatus: true, wantWarning: true, wantMissingStatus: true},
+		{name: "stream ends before an exit event", endStreamEarly: true, wantWarning: true},
+		{name: "zero exit code"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, h := newCapturingRuntime(t)
+			rec := &recorder{omitExitStatus: tc.omitExitStatus, endStreamEarly: tc.endStreamEarly}
+			v := startFakeVM(t, r, "s6", rec)
+			if err := r.Pause(context.Background(), v); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`}; !slices.Equal(rec.list(), want) {
+				t.Fatalf("pause events %q, want %q", rec.list(), want)
+			}
+			warnings := h.matching(slog.LevelWarn, guestSyncFailedMessage)
+			if !tc.wantWarning {
+				if len(warnings) != 0 {
+					t.Fatalf("%d %q warnings, want none: %v", len(warnings), guestSyncFailedMessage, attrError(warnings[0]))
+				}
+				return
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("%d %q warnings, want 1", len(warnings), guestSyncFailedMessage)
+			}
+			if id, _ := attr(warnings[0], "sandbox_id"); id.String() != "s6" {
+				t.Fatalf("warning sandbox_id %q, want s6", id.String())
+			}
+			err := attrError(warnings[0])
+			if err == nil {
+				t.Fatal("the sync warning has no error attribute")
+			}
+			if got := err.Error() == guestSyncMissingStatusError; got != tc.wantMissingStatus {
+				t.Fatalf("warning error %q matches the missing-status error = %v, want %v", err, got, tc.wantMissingStatus)
+			}
+		})
 	}
 }

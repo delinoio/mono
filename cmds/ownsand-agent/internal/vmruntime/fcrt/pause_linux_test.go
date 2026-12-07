@@ -38,6 +38,9 @@ type recorder struct {
 	rejectResume bool
 	// omitExitStatus makes the fake guest end an exec without an exit status.
 	omitExitStatus bool
+	// endStreamEarly makes the fake guest end the stream of an exec without
+	// any exit event.
+	endStreamEarly bool
 	// syncGate, when set, holds the result of every guest `sync` exec until
 	// the test releases it.
 	syncGate *syncGate
@@ -161,6 +164,9 @@ func (g *fakeGuest) Serve(ctx context.Context, s *connect.BidiStream[ownsandv1.S
 		g.rec.add("exec " + strings.Join(exec.GetCommand(), " "))
 		if g.rec.syncGate != nil && slices.Equal(exec.GetCommand(), []string{"sync"}) {
 			g.rec.syncGate.hold(ctx)
+		}
+		if g.rec.endStreamEarly {
+			return nil
 		}
 		exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
 		if g.rec.omitExitStatus {
