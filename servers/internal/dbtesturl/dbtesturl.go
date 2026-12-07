@@ -5,12 +5,18 @@ package dbtesturl
 
 import (
 	"errors"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-var errInvalidURL = errors.New("invalid PostgreSQL test database URL")
+var (
+	errInvalidURL = errors.New("invalid PostgreSQL test database URL")
+	// errPassfile never names the password, the user or the host.
+	errPassfile = errors.New("cannot keep the test database authentication through a passfile")
+)
 
 // Child returns the admin URL retargeted to the generated database name.
 // pgx lets the final dbname override the path and any earlier dbname or
@@ -39,6 +45,104 @@ func Child(admin, name string) (string, error) {
 		return "", errInvalidURL
 	}
 	return child, nil
+}
+
+// ChildWithPassfile is Child for a caller that connects with the child URL. It
+// keeps the password that authenticates the admin URL.
+//
+// pgx can resolve the password from a passfile ("passfile" setting or
+// PGPASSFILE) with the host, port, database and user of the connection. A
+// passfile line scoped to the admin database does not match the generated
+// database, so the child URL would resolve no password or the password of a
+// wildcard line. When the child URL does not resolve the admin password,
+// ChildWithPassfile writes a private (0600) passfile in dir whose only line
+// names the admin password for the child database, and appends a "passfile"
+// parameter, which overrides any earlier one, so the host, port, user, TLS and
+// fallback settings of the admin URL stay unchanged and the password appears
+// in neither the URL nor the process arguments. The file lives in dir; the
+// caller removes it with dir, for example through testing.TB.TempDir. An
+// explicit password in the URL, or PGPASSWORD, is already shared by the child
+// URL, so no file is written. The errors omit the URL and the credentials.
+func ChildWithPassfile(admin, name, dir string) (string, error) {
+	child, err := Child(admin, name)
+	if err != nil {
+		return "", err
+	}
+	adminCfg, err := pgconn.ParseConfig(admin)
+	if err != nil {
+		return "", errInvalidURL
+	}
+	childCfg, err := pgconn.ParseConfig(child)
+	if err != nil {
+		return "", errInvalidURL
+	}
+	if childCfg.Password == adminCfg.Password {
+		return child, nil
+	}
+	if strings.ContainsAny(adminCfg.Password, "\r\n") {
+		return "", errPassfile
+	}
+
+	// pgx reads the passfile for the first host only; fallback hosts reuse
+	// that password. A Unix socket matches the host name "localhost".
+	host := adminCfg.Host
+	if network, _ := pgconn.NetworkAddress(adminCfg.Host, adminCfg.Port); network == "unix" {
+		host = "localhost"
+	}
+	line := strings.Join([]string{
+		passfileField(host),
+		strconv.Itoa(int(adminCfg.Port)),
+		passfileField(name),
+		passfileField(adminCfg.User),
+		passfileField(adminCfg.Password),
+	}, ":") + "\n"
+
+	file, err := os.CreateTemp(dir, "pgpass-*")
+	if err != nil {
+		return "", errPassfile
+	}
+	path := file.Name()
+	_, writeErr := file.WriteString(line)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil || os.Chmod(path, 0o600) != nil {
+		_ = os.Remove(path)
+		return "", errPassfile
+	}
+
+	withFile := AppendParams(child, "passfile="+escapeQueryValue(path))
+	// Fail closed: the child URL must resolve the admin password now.
+	cfg, err := pgconn.ParseConfig(withFile)
+	if err != nil || cfg.Password != adminCfg.Password {
+		_ = os.Remove(path)
+		return "", errPassfile
+	}
+	return withFile, nil
+}
+
+// passfileField escapes a passfile field: the field separator and the escape
+// character carry a backslash.
+func passfileField(value string) string {
+	return strings.NewReplacer(`\`, `\\`, ":", `\:`).Replace(value)
+}
+
+// escapeQueryValue percent-encodes every byte of a URI query value except the
+// unreserved characters and '/'.
+func escapeQueryValue(value string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '-', c == '.', c == '_', c == '~', c == '/':
+			b.WriteByte(c)
+		default:
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+		}
+	}
+	return b.String()
 }
 
 // authorityEnd returns the byte offset in rawURL where the authority ends: the
