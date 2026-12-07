@@ -20,8 +20,11 @@ func TestHelperProcessesOfFindsALongPathProcessAtNarrowWidth(t *testing.T) {
 			t.Setenv("COLUMNS", columns)
 			dir := longSandboxDir(t)
 			// The directory is an argument of the shell, so it ends the
-			// command line, beyond column 80.
-			cmd := exec.Command("sh", "-c", "sleep 300", "sh", "--state-dir="+dir)
+			// command line, beyond column 80. The shell loops instead of
+			// running a single command: a shell that ends in one command
+			// may exec it (macOS does) and replace its own argv, which would
+			// drop the directory from the process listing.
+			cmd := exec.Command("sh", "-c", "while :; do sleep 1; done", "sh", "--state-dir="+dir)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
