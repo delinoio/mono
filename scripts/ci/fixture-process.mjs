@@ -1,18 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
-import { fork, spawn } from "node:child_process";
-import { closeSync } from "node:fs";
+import { execFileSync, fork, spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+
+// A descendant can leave the owner's group. GNU timeout does so with setpgid,
+// and its group keeps the captured pipes open after the group kill. Kill those
+// descendants and their groups first; the owner's own group is killed after.
+function killForeignDescendants() {
+  let table;
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    });
+  } catch {
+    // Without a process table the owner group kill is the only teardown.
+    return;
+  }
+
+  const children = new Map();
+  const groups = new Map();
+  for (const line of table.split("\n")) {
+    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    groups.set(pid, pgid);
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+
+  const ownGroup = groups.get(process.pid);
+  const descendants = [];
+  for (const queue = [process.pid]; queue.length > 0;) {
+    for (const child of children.get(queue.shift()) ?? []) {
+      descendants.push(child);
+      queue.push(child);
+    }
+  }
+
+  const foreignGroups = new Set(
+    descendants
+      .map((pid) => groups.get(pid))
+      .filter((pgid) => pgid > 1 && pgid !== ownGroup),
+  );
+  const targets = [...[...foreignGroups].map((pgid) => -pgid), ...descendants];
+  for (const target of targets) {
+    try {
+      process.kill(target, "SIGKILL");
+    } catch {
+      // The target exited after the snapshot.
+    }
+  }
+}
 
 function ownProcessGroup() {
   let command;
   const report = (message) => {
     if (process.connected) process.send(message, () => {});
   };
-  const stop = () => process.kill(0, "SIGKILL");
+  const stop = () => {
+    killForeignDescendants();
+    process.kill(0, "SIGKILL");
+  };
 
   // A terminal-style signal must reach the command and its descendants while
   // the owner stays in the group to handle teardown.
@@ -47,6 +99,10 @@ function ownProcessGroup() {
           // Only the command and its descendants should hold the fixture
           // pipes open. They inherited the descriptors before we close ours.
           for (const fd of [0, 1, 2]) closeSync(fd);
+          // Node aborts when it spawns a process while descriptors 0-2 are
+          // closed, which the teardown process listing does. Reoccupy them
+          // with a null device that holds no fixture pipe.
+          for (let fd = 0; fd < 3; fd += 1) openSync("/dev/null", "r+");
         }
         break;
       }
