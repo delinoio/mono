@@ -228,13 +228,16 @@ func TestStateReportOmittedCopyLosesRow(t *testing.T) {
 
 // TestStateReportCreatesNoCopyRow checks the cases in which a listed copy
 // is not recovered: a snapshot of another organization, a removed device,
-// an incompatible host, and a snapshot that is not exported.
+// a host with another operating system, a host with another architecture,
+// and a snapshot that is not exported.
 func TestStateReportCreatesNoCopyRow(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
-	_, _ = setupAgent(t, env, org, nil)
+	// The original device holds a running sandbox for each of the subtests that
+	// exports its own snapshot, so it needs more capacity than the default.
+	_, _ = setupAgent(t, env, org, &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 400, VcpuOvercommitPercent: 100})
 	snapID := exportedSnapshot(t, org)
 
 	t.Run("foreign organization", func(t *testing.T) {
@@ -249,20 +252,35 @@ func TestStateReportCreatesNoCopyRow(t *testing.T) {
 		}
 	})
 
-	t.Run("incompatible host", func(t *testing.T) {
-		// The device and the agent report setup failures on this subtest.
-		dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
-		mac := env.NewFakeAgentT(t, dev)
-		mac.HostOS, mac.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
-		mac.AddSnapshot(readySnapshotEntry(snapID))
-		mac.Connect()
-		if n := reportAndWait(t, env, mac); n != 0 {
-			t.Fatalf("recovered_copies = %d", n)
-		}
-		if got := copyDevices(t, env, snapID); len(got) != 0 {
-			t.Fatalf("copy rows = %v", got)
-		}
-	})
+	// Each case differs from the exported snapshot's device (Linux/amd64) in
+	// one field only, so dropping either the host OS or the architecture
+	// comparison makes exactly one case recover a copy. Every case exports its
+	// own snapshot, so a copy that a regression recovers in one case cannot
+	// fail the other cases or the later subtests.
+	for _, tc := range []struct {
+		name   string
+		hostOS ownsandv1.HostOs
+		arch   ownsandv1.Arch
+	}{
+		{"incompatible host OS", ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_AMD64},
+		{"incompatible architecture", ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_ARM64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The device and the agent report setup failures on this subtest.
+			dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, tc.hostOS, tc.arch)
+			other := env.NewFakeAgentT(t, dev)
+			other.HostOS, other.Arch = tc.hostOS, tc.arch
+			exported := exportedSnapshot(t, org)
+			other.AddSnapshot(readySnapshotEntry(exported))
+			other.Connect()
+			if n := reportAndWait(t, env, other); n != 0 {
+				t.Fatalf("recovered_copies = %d", n)
+			}
+			if got := copyDevices(t, env, exported); len(got) != 0 {
+				t.Fatalf("copy rows = %v", got)
+			}
+		})
+	}
 
 	t.Run("removed device", func(t *testing.T) {
 		dev, removed := setupAgent(t, env, org, nil)
