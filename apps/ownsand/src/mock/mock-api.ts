@@ -189,6 +189,15 @@ export interface MockBillingAccount {
   subscriptionActive: boolean;
 }
 
+/** Whether an account has an active subscription and a positive balance. */
+function isPaying(account: MockBillingAccount | undefined): boolean {
+  return (
+    account !== undefined &&
+    account.subscriptionActive &&
+    account.balanceUsdMicros > 0n
+  );
+}
+
 /** The billing accounts of the mock user. */
 export const MOCK_BILLING_ACCOUNTS: readonly MockBillingAccount[] = [
   {
@@ -1438,6 +1447,22 @@ export function createMockTransportFactory(
     ),
   );
 
+  // An organization whose billing account is not paying but that carries no
+  // block start (a linked-allowed seed whose account a test overrode to a zero
+  // balance or an inactive subscription) would otherwise take "now" as its
+  // block start on every read, so its deadline would move forward forever and
+  // it would never be suspended. Anchor the block once, when the transport is
+  // created; explicitly seeded block starts are kept.
+  for (const org of orgs.values()) {
+    const { billingAccountId, blockedSinceMs } = org.billing;
+    if (blockedSinceMs !== undefined) continue;
+    const account =
+      billingAccountId === undefined
+        ? undefined
+        : billingAccounts.get(billingAccountId);
+    if (!isPaying(account)) org.billing.blockedSinceMs = now();
+  }
+
   return (userId = defaultUserId) =>
     createMockTransportFor(userId, {
       orgs,
@@ -1472,11 +1497,7 @@ function createMockTransportFor(
         ? undefined
         : billingAccounts.get(billingAccountId);
     const linked = account !== undefined;
-    const paying =
-      account !== undefined &&
-      account.subscriptionActive &&
-      account.balanceUsdMicros > 0n;
-    if (paying) {
+    if (isPaying(account)) {
       return create(OrganizationBillingSchema, {
         phase: BillingPhase.ALLOWED,
         reason: BillingReason.UNSPECIFIED,
