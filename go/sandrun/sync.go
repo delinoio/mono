@@ -427,6 +427,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	if len(pending) > previousCount {
 		if err := c.writePendingUpdates(ctx, s, pending, metadataLimit); err != nil {
+			cleanupOnError = c.cleanupAfterJournalWriteFailure(ctx, s, err, "pending update list")
 			return nil, err
 		}
 	}
@@ -438,6 +439,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	writtenCreated := false
 	if created.record.extends(storedCreated) {
 		if err := c.writeCreatedRecord(ctx, s, created.record, metadataLimit); err != nil {
+			cleanupOnError = c.cleanupAfterJournalWriteFailure(ctx, s, err, "created-file record")
 			return nil, err
 		}
 		writtenCreated = true
@@ -495,7 +497,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, manifestSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		if manifestWriteOutcomeUnknown(ctx, err) {
+		if finalWriteOutcomeUnknown(ctx, err) {
 			// The guest may still apply the admitted write after this sync
 			// returns. Releasing the lock would let a later sync publish its
 			// manifest first and the late write replace it, so keep the lock
@@ -614,14 +616,38 @@ func (c *Client) syncLockAcquired(ctx context.Context, s *sandrunv1.DevSession, 
 		(*result.ExitCode == 0 || *result.ExitCode == exitWorkspaceMissing)
 }
 
-// manifestWriteOutcomeUnknown reports whether the guest may still apply the
-// final manifest write after writeGuestFile returned err. A definitive
+// cleanupAfterJournalWriteFailure reports whether the deferred cleanup of a
+// failed sync still runs after a recovery journal write failed with err. The pending
+// update list and the created-file record are shared by every sync of the
+// workspace. When the guest may still publish the failed write, releasing the
+// lock would let a later sync save its own journal first and the late write
+// replace it, so the sync keeps the lock and the records until the caller
+// forces a new sync. A local rejection, such as a size limit, and a definitive
+// server rejection before admission leave the journal as it was.
+func (c *Client) cleanupAfterJournalWriteFailure(ctx context.Context, s *sandrunv1.DevSession, err error, journal string) bool {
+	var unconfirmed *unconfirmedWriteError
+	if !errors.As(err, &unconfirmed) {
+		return true
+	}
+	c.logger.DebugContext(ctx, "sandrun sync kept the lock and inputs after an unconfirmed journal write",
+		"dev_session_id", s.GetDevSessionId(), "journal", journal, "code", codeText(err))
+	return false
+}
+
+// finalWriteOutcomeUnknown reports whether the guest may still publish the
+// final chunk of a write after writeGuestFile returned err. A definitive
 // rejection by the server (a wire error that the server returns before it
-// admits the write) leaves the previous manifest in place. A canceled or
-// expired caller, an exhausted retry budget, a transport failure without a
-// server status, an acknowledgement that does not match the request and the
-// server statuses that can follow admission leave the outcome unknown.
-func manifestWriteOutcomeUnknown(ctx context.Context, err error) bool {
+// admits the write) leaves the destination as it was, unless an earlier
+// attempt of the same chunk may have been admitted: writeGuestChunk marks
+// that case with unconfirmedWriteError. A canceled or expired caller, an
+// exhausted retry budget, a transport failure without a server status, an
+// acknowledgement that does not match the request and the server statuses
+// that can follow admission leave the outcome unknown.
+func finalWriteOutcomeUnknown(ctx context.Context, err error) bool {
+	var unconfirmed *unconfirmedWriteError
+	if errors.As(err, &unconfirmed) {
+		return true
+	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTransferBudget) {
 		return true
 	}
@@ -712,7 +738,7 @@ func (c *Client) writePendingUpdates(ctx context.Context, s *sandrunv1.DevSessio
 	}
 	body := pathList(slices.Sorted(maps.Keys(pending)), false)
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, pendingUpdatesSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		return fmt.Errorf("write sync pending updates: %w", err)
+		return fmt.Errorf("write sync pending updates: %w", markUnconfirmedWrite(ctx, err))
 	}
 	return nil
 }
