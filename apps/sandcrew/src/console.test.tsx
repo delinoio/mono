@@ -36,6 +36,7 @@ import {
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
+  ListSessionEventsResponseSchema,
   SessionSchema,
   SessionService,
   TranscriptEventSchema,
@@ -88,7 +89,7 @@ import {
   readSelectedOrganization,
   writeSelectedOrganization,
 } from "./storage.ts";
-import { usePageVisible } from "./streams.ts";
+import { STREAM_IDLE_TIMEOUT_MS, usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -1402,6 +1403,57 @@ describe("session list", () => {
     }
   });
 
+  test("reconnects a change stream that stops delivering frames", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let watches = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, ...rest) {
+        const response = await base.stream(method, signal, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        if (++watches > 1) return response;
+        // The first stream confirms the subscription and then goes silent.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              await new Promise<void>((resolve) =>
+                signal?.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+              return;
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(100);
+      expect(watches).toBe(1);
+      expect(screen.queryByText("Reconnecting to live updates…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS - 100);
+      expect(screen.getByText("Reconnecting to live updates…")).toBeTruthy();
+      expect(watches).toBe(1);
+
+      await advance(1_000);
+      expect(watches).toBe(2);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("shows a stopped change stream with the sign-in action", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
@@ -2371,6 +2423,84 @@ describe("chat view", () => {
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   });
 
+  test("reconnects a chat stream that stops delivering frames and resumes after the last sequence", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const requested: bigint[] = [];
+    let stalledEvents = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, timeout, header, input, contextValues) {
+        // The request is the first item of the input stream.
+        const seen = (async function* () {
+          for await (const request of input) {
+            if (method.name === "WatchSession") {
+              requested.push(
+                (request as { afterSequence: bigint }).afterSequence,
+              );
+            }
+            yield request;
+          }
+        })();
+        const response = await base.stream(
+          method,
+          signal,
+          timeout,
+          header,
+          seen as typeof input,
+          contextValues,
+        );
+        if (method.name !== "WatchSession") return response;
+        if (requested.length > 1) return response;
+        // The first stream catches up and then goes silent without ending.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                stalledEvents++;
+                await new Promise<void>((resolve) =>
+                  signal?.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return;
+              }
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await advance(100);
+      expect(stalledEvents).toBe(1);
+      expect(requested).toHaveLength(1);
+      expect(screen.queryByText("Reconnecting to the session…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS);
+      expect(screen.getByText("Reconnecting to the session…")).toBeTruthy();
+      expect(requested).toHaveLength(1);
+
+      await advance(1_000);
+      expect(requested).toHaveLength(2);
+      // The loaded transcript sets the cursor. The new stream resumes there
+      // and does not replay the transcript from the start.
+      expect(requested[0]).toBeGreaterThan(0n);
+      expect(requested[1]).toBe(requested[0]);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("reloads the session after the first stream catches up", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const { transport: recorded, calls } = recording(base);
@@ -3217,6 +3347,125 @@ describe("chat view", () => {
     const mode = await within(dialog).findByRole("combobox", { name: "Mode" });
     await waitFor(() => expect(mode.textContent).toContain("Mode review"));
   });
+
+  test.each([
+    { name: "a page read that fails", outcome: "failed" as const },
+    { name: "a page read that is still pending", outcome: "pending" as const },
+  ])(
+    "keeps the session metadata options while the history has $name",
+    async ({ outcome }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const secondPage = holdResponse();
+      // The sequences lie beyond the seeded transcript, so the live watch
+      // replays nothing over them. The first page ends with older snapshots than the session metadata:
+      // other modes and options, and the other permission mode.
+      const staleEvents = [
+        create(TranscriptEventSchema, {
+          sequence: 100_000n,
+          event: {
+            case: "modeChanged",
+            value: {
+              currentModeId: "stale",
+              availableModes: [{ modeId: "stale", name: "Stale mode" }],
+              permissionMode: PermissionMode.AUTO_APPROVE,
+            },
+          },
+        }),
+        create(TranscriptEventSchema, {
+          sequence: 100_001n,
+          event: {
+            case: "configOptions",
+            value: {
+              options: [
+                {
+                  configOptionId: "stale",
+                  name: "Stale option",
+                  currentValueId: "a",
+                  values: [{ valueId: "a", name: "A" }],
+                },
+              ],
+            },
+          },
+        }),
+      ];
+      let pages = 0;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessionEvents") {
+            return base.unary(method, ...rest);
+          }
+          pages++;
+          if (pages === 1) {
+            const response = await base.unary(method, ...rest);
+            return {
+              ...response,
+              message: create(ListSessionEventsResponseSchema, {
+                events: staleEvents,
+                nextSequence: 100_001n,
+              }),
+            } as never;
+          }
+          await secondPage.promise;
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events: [],
+              nextSequence: 0n,
+            }),
+          } as never;
+        },
+      };
+      renderConsole(chatPath, { transport });
+      await click(
+        await screen.findByRole("button", { name: "Mode and model" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Mode and model",
+      });
+      await waitFor(() => expect(pages).toBe(2));
+      if (outcome === "failed") {
+        secondPage.reject(new ConnectError("unavailable", Code.Unavailable));
+      }
+      if (outcome === "failed") {
+        await screen.findByRole("button", { name: "Try again" });
+      }
+      // The metadata supplies the controls, and the prefix does not.
+      const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+      expect(mode.textContent).not.toContain("Stale mode");
+      expect(
+        within(dialog).getByRole("combobox", { name: "Model" }),
+      ).toBeTruthy();
+      expect(
+        within(dialog).queryByRole("combobox", { name: "Stale option" }),
+      ).toBeNull();
+      expect(
+        within(dialog).getByRole("combobox", { name: "Permissions" })
+          .textContent,
+      ).toContain("Ask before tools run");
+
+      if (outcome === "pending") {
+        // A complete history makes the transcript snapshots current.
+        await act(async () => secondPage.resolve());
+        await waitFor(() =>
+          expect(
+            within(dialog).getByRole("combobox", { name: "Stale option" }),
+          ).toBeTruthy(),
+        );
+        expect(
+          within(dialog).queryByRole("combobox", { name: "Model" }),
+        ).toBeNull();
+        expect(
+          within(dialog).getByRole("combobox", { name: "Mode" }).textContent,
+        ).toContain("Stale mode");
+        expect(
+          within(dialog).getByRole("combobox", { name: "Permissions" })
+            .textContent,
+        ).toContain("Auto-approve");
+      }
+    },
+  );
 
   test("offers Resume again after a resume waited too long", async () => {
     const { transport, calls } = recording(
