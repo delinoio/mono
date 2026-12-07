@@ -671,15 +671,17 @@ func (f *fakeSandboxes) ResumeSandbox(_ context.Context, req *connect.Request[ow
 }
 
 func (f *fakeSandboxes) DeleteSandbox(_ context.Context, req *connect.Request[ownsandv1.DeleteSandboxRequest]) (*connect.Response[ownsandv1.DeleteSandboxResponse], error) {
+	// The delete always takes effect, so an unknown ID still fails and a valid
+	// one leaves a DELETED record; emptyDelete changes only the reply shape.
+	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	if err != nil {
+		return nil, err
+	}
 	f.cp.mu.Lock()
 	empty := f.cp.emptyDelete
 	f.cp.mu.Unlock()
 	if empty {
 		return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{}), nil
-	}
-	sb, err := f.transition(req.Msg.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	if err != nil {
-		return nil, err
 	}
 	return connect.NewResponse(&ownsandv1.DeleteSandboxResponse{Sandbox: sb}), nil
 }
