@@ -33,9 +33,12 @@ import (
 )
 
 // setupAgent enrolls a Linux device with limits and connects a fake agent.
+// It reports every setup failure, and registers the agent cleanup, on t, so a
+// subtest that calls it with its own handle fails alone and does not abort the
+// parent test or skip its sibling subtests.
 func setupAgent(t *testing.T, env *testenv.Env, org *testenv.Org, limits *ownsandv1.DeviceLimits) (*testenv.Device, *testenv.FakeAgent) {
 	t.Helper()
-	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	if limits == nil {
 		limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100}
 	}
@@ -44,7 +47,7 @@ func setupAgent(t *testing.T, env *testenv.Env, org *testenv.Org, limits *ownsan
 	})); err != nil {
 		t.Fatal(err)
 	}
-	agent := env.NewFakeAgent(dev)
+	agent := env.NewFakeAgentT(t, dev)
 	agent.Connect()
 	return dev, agent
 }
