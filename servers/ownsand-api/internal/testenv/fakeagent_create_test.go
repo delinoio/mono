@@ -375,17 +375,33 @@ func TestFakeAgentSnapshotCapturesGuestOS(t *testing.T) {
 	}
 }
 
+// TestFakeAgentSnapshotsOfOneHostKeepTheirOwnGuestOS creates every sandbox
+// before the first snapshot, so a single device-wide "latest guest OS" slot
+// would hold the last create's OS and fail the snapshot of the earlier one.
 func TestFakeAgentSnapshotsOfOneHostKeepTheirOwnGuestOS(t *testing.T) {
 	t.Parallel()
 
+	// A slice, not a map, so that the create and snapshot order is fixed:
+	// the macOS sandbox is created last, which is what a latest-slot
+	// mutation would leave behind for the Linux sandbox's snapshot.
+	sandboxes := []struct {
+		id string
+		os ownsandv1.GuestOs
+	}{
+		{id: "linux-sandbox", os: ownsandv1.GuestOs_GUEST_OS_LINUX},
+		{id: "macos-sandbox", os: ownsandv1.GuestOs_GUEST_OS_MACOS},
+	}
+
 	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
-	for id, os := range map[string]ownsandv1.GuestOs{"linux-sandbox": ownsandv1.GuestOs_GUEST_OS_LINUX, "macos-sandbox": ownsandv1.GuestOs_GUEST_OS_MACOS} {
-		a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxCommand{SandboxId: id, GuestOs: os}}})
+	for _, sb := range sandboxes {
+		a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxCommand{SandboxId: sb.id, GuestOs: sb.os}}})
+	}
+	for _, sb := range sandboxes {
 		res := a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSnapshot{CreateSnapshot: &ownsandv1.CreateSnapshotCommand{
-			SandboxId: id, SnapshotId: id + "-snapshot",
+			SandboxId: sb.id, SnapshotId: sb.id + "-snapshot",
 		}}})
-		if got := res.GetCreateSnapshot().GetSnapshot().GetGuestOs(); got != os {
-			t.Errorf("snapshot of %s has guest OS %v, want %v", id, got, os)
+		if got := res.GetCreateSnapshot().GetSnapshot().GetGuestOs(); got != sb.os {
+			t.Errorf("snapshot of %s has guest OS %v, want %v", sb.id, got, sb.os)
 		}
 	}
 }

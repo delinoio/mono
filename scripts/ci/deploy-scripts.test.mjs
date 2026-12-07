@@ -313,6 +313,17 @@ const changesetTrees = (entries) => ({
   [changesetTree]: [treeResponse(treeSha, entries)],
 });
 const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
+// The guard must not compare the planned commit with main or read the root
+// tree or the `.changeset` subtree before it knows that the run history is
+// complete. Returns the requests of the args log that do so.
+const forbiddenPlanLookups = (args) =>
+  args
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("repos/owner/repo/compare/") ||
+        line.startsWith(`${trees}/`),
+    );
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -528,10 +539,26 @@ test(
       assert.match(result.stdout, runHistoryLimitError);
       assert.match(result.stdout, /Ignoring run #9/);
       assert.match(result.stdout, /Ignoring run #8/);
-      assert.doesNotMatch(result.args, /\/compare\/|\/contents\/\.changeset/);
+      assert.deepEqual(forbiddenPlanLookups(result.args), []);
     }
   },
 );
+
+test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
+  const runsRequest =
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
+  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
+  for (const lookup of [
+    `${comparePath()}?per_page=100`,
+    rootTree,
+    changesetTree,
+  ]) {
+    assert.deepEqual(
+      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
+      [lookup],
+    );
+  }
+});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
@@ -3913,8 +3940,27 @@ esac`,
   };
 }
 
+// Two sites in a plan order that is not alphabetical, so a script that sorts
+// the sites by name no longer matches the order that the plan lists.
+const nonalphabeticalSites = JSON.stringify([
+  {
+    name: "site",
+    version: "1.0.0",
+    project: "site",
+    output: "apps/site/dist",
+  },
+  {
+    name: "docs",
+    version: "1.0.0",
+    project: "docs",
+    output: "apps/docs/dist",
+  },
+]);
+
 test("targets check the plan before each site upload", { skip }, (t) => {
-  const result = runTargets(t, "static-sites");
+  const result = runTargets(t, "static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const docsOutput = join(result.dir, "wrangler-docs.ndjson");
   const siteOutput = join(result.dir, "wrangler-site.ndjson");
@@ -3925,13 +3971,13 @@ test("targets check the plan before each site upload", { skip }, (t) => {
   );
   assert.deepEqual(order, [
     "guard",
-    "pnpm exec wrangler docs",
-    `provider pages-id ${docsOutput}`,
-    "provider wait-pages docs pages-docs",
-    "guard",
     "pnpm exec wrangler site",
     `provider pages-id ${siteOutput}`,
     "provider wait-pages site pages-site",
+    "guard",
+    "pnpm exec wrangler docs",
+    `provider pages-id ${docsOutput}`,
+    "provider wait-pages docs pages-docs",
   ]);
   for (const [output, id] of [
     [docsOutput, "pages-docs"],
@@ -4219,11 +4265,15 @@ test(
 );
 
 test("targets build sites without uploading them", { skip }, (t) => {
-  const result = runTargets(t, "build-static-sites");
+  // The plan order (site, docs) differs from the alphabetical order, so the
+  // exact call list also proves that the build follows the plan.
+  const result = runTargets(t, "build-static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=docs",
     "pnpm exec turbo run build --filter=site",
+    "pnpm exec turbo run build --filter=docs",
   ]);
 });
 
@@ -4339,7 +4389,15 @@ test(
   "targets reject BUILD_VARIABLES that is not an object of strings",
   { skip },
   (t) => {
-    for (const variables of ["[]", "not json", '{"A":1}']) {
+    // `{} {}` and `false {}` are several JSON values: a check that looks only
+    // at the last value would accept them.
+    for (const variables of [
+      "[]",
+      "not json",
+      '{"A":1}',
+      "{} {}",
+      "false {}",
+    ]) {
       const result = runTargets(t, "build-static-sites", {
         env: { BUILD_VARIABLES: variables },
       });
