@@ -28,6 +28,25 @@ const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
 
 type Fixtures = Pick<TestFixtures & WebFixtures, "app" | "screen">;
 
+/**
+ * Waits until every running CSS transition and animation has finished, so a
+ * visibility check does not pass while a layer that was just closed is still
+ * leaving the page.
+ */
+async function settleTransitions(browser: WebFixtures["browser"]) {
+  await browser.evaluate(async () => {
+    await Promise.all(
+      document.getAnimations().map((animation) =>
+        animation.finished.then(
+          () => undefined,
+          () => undefined,
+        ),
+      ),
+    );
+    return null;
+  });
+}
+
 /** Signs in with the mock user and opens a path. */
 async function signInAndOpen({ app, screen }: Fixtures, path: string) {
   await app.open("/");
@@ -314,7 +333,7 @@ describe("organization picker", () => {
         "You no longer have access to that organization. Select another one.",
       ),
     ).toBeVisible();
-    await expect(browser).toHaveURL(/\/$/);
+    expect(new URL(await browser.url()).pathname).toBe("/");
     await expect(
       screen.getByRole("list", "Organizations").getByRole("link").first(),
     ).toContainText(/Northwind Labs.*Last used/);
@@ -378,7 +397,7 @@ describe("organization picker", () => {
         "You no longer have access to that organization. Select another one.",
       ),
     ).toBeVisible();
-    await expect(browser).toHaveURL(/\/$/);
+    expect(new URL(await browser.url()).pathname).toBe("/");
     await expect(
       await browser.evaluate(() =>
         window.localStorage.getItem("sandcrew.selected-organization"),
@@ -706,7 +725,7 @@ describe("session list", () => {
           "You no longer have access to that organization. Select another one.",
         ),
       ).toBeVisible();
-      await expect(browser).toHaveURL(/\/$/);
+      expect(new URL(await browser.url()).pathname).toBe("/");
       await expect(list).toBeHidden();
       expect(
         await browser.evaluate(() =>
@@ -2034,6 +2053,12 @@ describe("chat view", () => {
     const dialog = screen.getByRole("dialog", "Mode and model");
     await dialog.getByRole("combobox", "Permissions").tap();
     await screen.getByRole("option", "Auto-approve").tap();
+    // The selection closes its listbox, not the dialog: Escape is the only
+    // dismissal under test. A dialog that the selection closes stays in the
+    // accessibility tree through its exit transition, so let the listbox exit
+    // finish before the visibility check.
+    await settleTransitions(browser);
+    await expect(dialog).toBeVisible();
     await browser.keyboard.press("Escape");
 
     await expect(dialog).toBeHidden();
@@ -2074,6 +2099,9 @@ describe("chat view", () => {
     await screen.getByRole("option", "Ask before tools run").tap();
     await dialog.getByRole("combobox", "Permissions").tap();
     await screen.getByRole("option", "Auto-approve").tap();
+    // Same guard as above: Escape is the only dismissal under test.
+    await settleTransitions(browser);
+    await expect(dialog).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(
