@@ -4140,11 +4140,15 @@ test(
 );
 
 test("targets build sites without uploading them", { skip }, (t) => {
-  const result = runTargets(t, "build-static-sites");
+  // The plan order (site, docs) differs from the alphabetical order, so the
+  // exact call list also proves that the build follows the plan.
+  const result = runTargets(t, "build-static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=docs",
     "pnpm exec turbo run build --filter=site",
+    "pnpm exec turbo run build --filter=docs",
   ]);
 });
 
