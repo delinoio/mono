@@ -104,6 +104,7 @@ import {
 import {
   type InfiniteData,
   isCancelledError,
+  onlineManager,
   QueryClient,
 } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
@@ -1960,6 +1961,101 @@ describe("direct action failures", () => {
       }
     },
   );
+
+  describe("when the language changes while the action is pending", () => {
+    const koreanUnavailable =
+      "현재 SandRun을 사용할 수 없습니다. 잠시 후 다시 시도하세요.";
+    const koreanSessionEnded = "세션이 종료되었습니다. 다시 로그인하세요.";
+
+    async function startPendingAction(index: number) {
+      const { method, path, list, run } = actions[index]!;
+      const initial = await loadInitialLanguage(["en-US"]);
+      let i18n: I18nState | undefined;
+      const { transport, calls } = gatedTransport(
+        method,
+        await mockForAction(method),
+      );
+      renderConsole(path, {
+        transport,
+        i18n: { initial, onState: (state) => (i18n = state) },
+      });
+      await screen.findByRole("list", { name: list });
+      await run();
+      expect(calls).toHaveLength(1);
+      return {
+        calls,
+        async switchToKorean() {
+          await act(async () => {
+            await i18n!.setLanguage("ko");
+          });
+          await settle();
+        },
+      };
+    }
+
+    test.each([
+      ["a role change", 0],
+      ["an invitation revoke", 1],
+    ])(
+      "translates a message-less Unavailable failure of %s with the new catalog",
+      async (_name, index) => {
+        const notify = rs
+          .spyOn(toast, "error")
+          .mockReturnValue("fixture-toast");
+        try {
+          const { calls, switchToKorean } = await startPendingAction(index);
+          await switchToKorean();
+          await act(async () => {
+            calls[0].settle(new ConnectError("", Code.Unavailable));
+          });
+          await waitFor(() => {
+            expect(notify).toHaveBeenCalledExactlyOnceWith(koreanUnavailable);
+          });
+        } finally {
+          notify.mockRestore();
+        }
+      },
+    );
+
+    test("keeps a supplied server message", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Quota reached.", Code.ResourceExhausted),
+          );
+        });
+        await waitFor(() => {
+          expect(notify).toHaveBeenCalledExactlyOnceWith("Quota reached.");
+        });
+      } finally {
+        notify.mockRestore();
+      }
+    });
+
+    test("still offers sign-in after an Unauthenticated failure", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Request failed", Code.Unauthenticated),
+          );
+        });
+        expect(
+          await screen.findByText(koreanSessionEnded, {
+            selector: '[role="alert"]',
+          }),
+        ).toBeTruthy();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        notify.mockRestore();
+      }
+    });
+  });
 
   test("discards a delayed role change failure after switching organizations", async () => {
     const { transport, calls } = gatedTransport("UpdateMemberRole");
@@ -7251,6 +7347,19 @@ describe("runner profiles", () => {
         ),
       ).toBeTruthy();
       await selectProfileOption(dialog, "Guest OS", "macOS");
+      // The message described the Windows draft, so the Guest OS change
+      // clears it at once and leaves the draft path as it was.
+      expect(
+        form.queryByText(/^Replace reserved Windows device names/),
+      ).toBeNull();
+      expect(path.getAttribute("aria-invalid")).not.toBe("true");
+      expect(path.value).toBe(invalid);
+      // The next save checks the draft against the selected Guest OS.
+      await click(save);
+      expect(form.getByText(/^Enter an absolute path/)).toBeTruthy();
+      expect(path.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(updates).toHaveLength(0);
       await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -8766,8 +8875,29 @@ describe("work", () => {
   });
 
   test("reflects the selected state in Show ended requests", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    // The mock derives its rows from the states, so only the recorded
+    // request shows which includeEnded value the page sent.
+    const mock = createMockTransport();
+    const firstPages: ListRequestsRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === WorkService.method.listRequests.name) {
+            const input = args[3] as ListRequestsRequest;
+            if (input.pageToken === "") firstPages.push(input);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
     await screen.findByRole("table", { name: "Requests" });
+    const expectSent = (states: RequestState[], includeEnded: boolean) =>
+      waitFor(() => {
+        const sent = firstPages.at(-1);
+        expect(sent?.states).toEqual(states);
+        expect(sent?.includeEnded).toBe(includeEnded);
+      });
     const showEnded = () =>
       screen.getByRole<HTMLInputElement>("checkbox", {
         name: "Show ended requests",
@@ -8795,11 +8925,13 @@ describe("work", () => {
     // unchecked preference.
     await chooseState("Ended");
     await expectHistory(true, true);
+    await expectSent([RequestState.ENDED], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
     );
     await chooseState("All states");
     await expectHistory(false, false);
+    await expectSent([], false);
     await waitFor(async () =>
       expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
     );
@@ -8810,11 +8942,13 @@ describe("work", () => {
     await expectHistory(true, false);
     await chooseState("Running");
     await expectHistory(false, true);
+    await expectSent([RequestState.RUNNING], false);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
     );
     await chooseState("All states");
     await expectHistory(true, false);
+    await expectSent([], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual(
         expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
@@ -9172,7 +9306,7 @@ describe("work", () => {
           : {
               requests: [
                 {
-                  ...request(50),
+                  ...request(25),
                   state: RequestState.EXPIRED,
                   endReason: RequestEndReason.MAX_QUEUE_WAIT,
                   queuedAt: timestampFromMs(queuedAt),
@@ -9190,15 +9324,15 @@ describe("work", () => {
       await click(await screen.findByRole("button", { name: "Show more" }));
 
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
-      const boundary = within(
-        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      const terminal = within(
+        screen.getByRole("row", { name: /\brequest-25\b/ }),
       );
-      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(terminal.getByRole("cell", { name: "Expired" })).toBeTruthy();
       expect(
-        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+        terminal.getByRole("cell", { name: "Maximum queue wait reached" }),
       ).toBeTruthy();
-      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
-      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(terminal.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(terminal.queryByRole("button", { name: "Cancel" })).toBeNull();
       const queued = within(
         screen.getByRole("row", { name: /\brequest-49\b/ }),
       );
@@ -9281,6 +9415,119 @@ describe("work", () => {
         "100",
         "100",
       ]);
+    });
+
+    test("keeps a failed continuation and its retry when the tab regains focus", async () => {
+      let failContinuation = true;
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        if (token === "50") {
+          if (failContinuation) {
+            failContinuation = false;
+            throw new ConnectError("Temporarily unavailable", Code.Unavailable);
+          }
+          return { requests: [request(51)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      const failed = sources();
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+
+      // The list is stale after the failure. Focus must not refresh page one,
+      // which would replace the loaded rows and the token of the retry.
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+      expect(sources()).toEqual(failed);
+      await click(screen.getByRole("button", { name: "Try again" }));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50", "50"]);
+      expect(sources().at(-1)).toBe("request-51");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    test("refreshes a stale successful list when the tab regains focus", async () => {
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      await screen.findByRole("button", { name: "Show more" });
+      expect(sources()[0]).toBe("request-1");
+
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+      expect(sources()[0]).toBe("refreshed");
+    });
+
+    test("disables Show more during a paused refresh and then continues with the current token", async () => {
+      let pageOne = firstPage;
+      let token = "50";
+      const { transport, calls } = requestPages((pageToken) => {
+        if (pageToken === "") {
+          return { requests: pageOne, nextPageToken: token };
+        }
+        if (pageToken === "60") return { requests: [request(61)] };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      const showMore = await screen.findByRole<HTMLButtonElement>("button", {
+        name: "Show more",
+      });
+      expect(showMore.disabled).toBe(false);
+      const loaded = sources();
+
+      try {
+        // The refresh waits for the network, so React Query reports it as
+        // paused with isFetching false. A click would only join that refresh.
+        await act(async () => {
+          onlineManager.setOnline(false);
+        });
+        pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+        token = "60";
+        await act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+        });
+        await settle();
+
+        const paused = screen.getByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(paused.disabled).toBe(true);
+        await click(paused);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual([""]);
+        expect(sources()).toEqual(loaded);
+
+        await act(async () => {
+          onlineManager.setOnline(true);
+        });
+        await waitFor(() => expect(sources()[0]).toBe("refreshed"));
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+        const resumed = await screen.findByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(resumed.disabled).toBe(false);
+
+        await click(resumed);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "", "60"]);
+        expect(sources().at(-1)).toBe("request-61");
+      } finally {
+        onlineManager.setOnline(true);
+      }
     });
   });
 
@@ -11615,6 +11862,76 @@ describe("failed query refreshes", () => {
     expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     await click(await screen.findByRole("button", { name: "Show more" }));
     expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
+  });
+
+  test("keeps Start over after an invalid page token on focus, remount and reconnect", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    const audit = `/orgs/${MOCK_IDS.acme}/audit`;
+    const queryClient = renderConsole(audit, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("button", { name: "Start over" });
+    const rowCount = within(table).getAllByRole("row").length;
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+
+    // Focus and reconnect would refresh page one and clear the failure.
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await settle();
+    // Leaving and returning mounts the audit list again.
+    await act(async () => {
+      window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/members`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("list", { name: "Members" });
+    await act(async () => {
+      window.history.pushState(null, "", audit);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("table", { name: "Audit events" });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+    expect(screen.getByRole("button", { name: "Start over" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Audit events" })).getAllByRole(
+        "row",
+      ),
+    ).toHaveLength(rowCount);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(queryClient.isFetching()).toBe(0);
+  });
+
+  test("refreshes a stale successful audit list when the tab regains focus", async () => {
+    const fixture = queryFixture("ListAuditEvents", "50");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(fixture.pageTokens).toEqual([""]);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", ""]);
   });
 });
 

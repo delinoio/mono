@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
+import type { FetchStatus } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -61,6 +62,13 @@ export function toastError(error: unknown, t: Translate): void {
 export function useActionSignInNotice() {
   const { t } = useI18n();
   const { isCurrentVisit } = useRouter();
+  // An action can fail after the language changed. The fallback message of
+  // that failure must use the catalog that is current when it is reported,
+  // not the one of the render that started the action.
+  const translateOnFailure = useRef(t);
+  useLayoutEffect(() => {
+    translateOnFailure.current = t;
+  }, [t]);
   const actionSequence = useRef(0);
   const [result, setResult] = useState<{
     visit: typeof isCurrentVisit;
@@ -89,7 +97,7 @@ export function useActionSignInNotice() {
         ) {
           reportResult(error);
         } else {
-          toastError(error, t);
+          toastError(error, translateOnFailure.current);
         }
       },
     };
@@ -195,9 +203,19 @@ interface BoundaryQuery<T> {
   error: unknown;
   isPending: boolean;
   isFetching: boolean;
+  /** `paused` marks a refresh that waits for the network to return. */
+  fetchStatus: FetchStatus;
   isFetchNextPageError?: boolean;
   refetch: () => unknown;
   retryNextPage?: () => void;
+}
+
+/**
+ * A refresh is in flight or paused offline. A paused refresh reports
+ * `isFetching: false`, but a continuation request would only join it.
+ */
+function isRefreshing(query: Pick<BoundaryQuery<unknown>, "fetchStatus">) {
+  return query.fetchStatus !== "idle";
 }
 
 type QueryData<T> = Pick<BoundaryQuery<T>, "data" | "error">;
@@ -300,7 +318,8 @@ export function ListPagination({
   if (!query.hasNextPage || showsFullError(query)) return null;
 
   const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
-  if (query.isFetchNextPageError && !query.isFetching) {
+  const busy = isRefreshing(query);
+  if (query.isFetchNextPageError && !busy) {
     if (
       onRestart &&
       query.error instanceof ConnectError &&
@@ -319,7 +338,7 @@ export function ListPagination({
   return (
     <Button
       variant={ButtonVariant.Secondary}
-      disabled={query.isFetching}
+      disabled={busy}
       onClick={loadMore}
     >
       {t("common.showMore")}
