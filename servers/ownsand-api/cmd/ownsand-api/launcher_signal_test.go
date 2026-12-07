@@ -1018,28 +1018,29 @@ func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int
 type processProbe struct {
 	// signal sends sig to pid, like syscall.Kill.
 	signal func(pid int, sig syscall.Signal) error
-	// state returns the output of `ps -o stat= -p pid`. It must stop when ctx
-	// ends.
-	state func(ctx context.Context, pid int) ([]byte, error)
+	// state returns the stdout and the stderr of `ps -o stat= -p pid`. It must
+	// stop when ctx ends. The stderr is separate from the error so that
+	// processAliveWith can tell a silent status 1 from a failure with a
+	// diagnostic.
+	state func(ctx context.Context, pid int) (stdout, stderr []byte, err error)
 }
 
 var systemProcessProbe = processProbe{
 	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
-	state: func(ctx context.Context, pid int) ([]byte, error) {
+	state: func(ctx context.Context, pid int) ([]byte, []byte, error) {
 		var stderr bytes.Buffer
 		out, err := runProbe(ctx, &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
-		if err != nil && stderr.Len() > 0 {
-			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		return out, err
+		return out, stderr.Bytes(), err
 	},
 }
 
 // processAliveWith reports whether pid is a live process. A zombie that nobody
 // has reaped yet counts as gone: it holds no pipe and cannot run. Only a
 // confirmed exit counts as gone: ESRCH from the signal probe, or ps exiting
-// with status 1 and no output. Any other probe failure returns an error, so a
-// broken probe cannot pass for a process that exited. The state probe stops
+// with status 1 and no output on either stdout or stderr. Any other probe
+// failure, including status 1 with a stderr diagnostic, returns an error that
+// carries the diagnostic, so a broken probe cannot pass for a process that
+// exited. The state probe stops
 // when ctx ends.
 func processAliveWith(ctx context.Context, probe processProbe, pid int) (bool, error) {
 	if err := probe.signal(pid, 0); err != nil {
@@ -1048,11 +1049,15 @@ func processAliveWith(ctx context.Context, probe processProbe, pid int) (bool, e
 		}
 		return false, fmt.Errorf("signal probe for pid %d: %w", pid, err)
 	}
-	out, err := probe.state(ctx, pid)
+	out, stderr, err := probe.state(ctx, pid)
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+		diagnostic := strings.TrimSpace(string(stderr))
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && diagnostic == "" {
 			return false, nil
+		}
+		if diagnostic != "" {
+			return false, fmt.Errorf("ps probe for pid %d: %w: %s", pid, err, diagnostic)
 		}
 		return false, fmt.Errorf("ps probe for pid %d: %w", pid, err)
 	}
@@ -1256,15 +1261,34 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 		name      string
 		signalErr error
 		out       string
+		stderr    string
 		stateErr  error
 		wantAlive bool
 		wantErr   bool
+		// wantErrText is a substring of the error, when one is expected.
+		wantErrText string
 	}{
 		{name: "running", out: "S\n", wantAlive: true},
 		{name: "zombie", out: "Z+\n"},
 		{name: "ESRCH", signalErr: syscall.ESRCH},
 		{name: "ps status 1 and no output", stateErr: exit1},
 		{name: "ps status 1 with output", out: "x", stateErr: exit1, wantErr: true},
+		{
+			name:        "ps status 1 with a stderr diagnostic only",
+			stderr:      "ps: cannot read the process table\n",
+			stateErr:    exit1,
+			wantErr:     true,
+			wantErrText: "ps: cannot read the process table",
+		},
+		{
+			name:        "ps status 1 with output and a stderr diagnostic",
+			out:         "x",
+			stderr:      "ps: warning\n",
+			stateErr:    exit1,
+			wantErr:     true,
+			wantErrText: "ps: warning",
+		},
+		{name: "ps status 1 with whitespace-only stderr", stderr: " \n", stateErr: exit1},
 		{name: "ps status 2", stateErr: exit2, wantErr: true},
 		{name: "ps cannot start", stateErr: errPS, wantErr: true},
 		{name: "signal EPERM", signalErr: syscall.EPERM, wantErr: true},
@@ -1274,7 +1298,9 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 			t.Parallel()
 			probe := processProbe{
 				signal: func(int, syscall.Signal) error { return tc.signalErr },
-				state:  func(context.Context, int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
+				state: func(context.Context, int) ([]byte, []byte, error) {
+					return []byte(tc.out), []byte(tc.stderr), tc.stateErr
+				},
 			}
 			alive, err := processAliveWith(context.Background(), probe, 4242)
 			if (err != nil) != tc.wantErr {
@@ -1282,6 +1308,50 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 			}
 			if alive != tc.wantAlive {
 				t.Fatalf("alive = %t, want %t", alive, tc.wantAlive)
+			}
+			if tc.wantErrText != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErrText)) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErrText)
+			}
+		})
+	}
+}
+
+// TestLauncherDescendantStaysPendingOnProbeDiagnostic checks that a state
+// probe that exits with status 1 and only a stderr diagnostic leaves the
+// descendant pending in the exit wait, while a silent status 1 counts as
+// exited.
+func TestLauncherDescendantStaysPendingOnProbeDiagnostic(t *testing.T) {
+	t.Parallel()
+
+	exit1 := exec.Command("sh", "-c", "exit 1").Run()
+	if exit1 == nil {
+		t.Fatal("the fixture command did not fail")
+	}
+	id := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
+	lookup := func(context.Context, int) (procIdentity, bool, error) { return id, true, nil }
+	tests := []struct {
+		name        string
+		stderr      string
+		wantPending bool
+	}{
+		{name: "stderr diagnostic", stderr: "ps: cannot read the process table", wantPending: true},
+		{name: "silent status 1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			probe := processProbe{
+				signal: func(int, syscall.Signal) error { return nil },
+				state: func(context.Context, int) ([]byte, []byte, error) {
+					return nil, []byte(tc.stderr), exit1
+				},
+			}
+			alive := func(ctx context.Context, id procIdentity) (bool, error) {
+				return identityAliveWith(ctx, id, lookup, probe)
+			}
+			got := waitForDescendantExit([]procIdentity{id}, alive, 200*time.Millisecond, 20*time.Millisecond)
+			if pending := len(got) > 0; pending != tc.wantPending {
+				t.Fatalf("pending = %v, want pending: %t", got, tc.wantPending)
 			}
 		})
 	}
@@ -1655,8 +1725,8 @@ func TestLauncherWaitForDescendantExitSharesOneBudget(t *testing.T) {
 			}
 			probe := processProbe{
 				signal: func(int, syscall.Signal) error { return nil },
-				state: func(ctx context.Context, _ int) ([]byte, error) {
-					return nil, stallingProbe(ctx, perProbe)
+				state: func(ctx context.Context, _ int) ([]byte, []byte, error) {
+					return nil, nil, stallingProbe(ctx, perProbe)
 				},
 			}
 			alive := func(ctx context.Context, id procIdentity) (bool, error) {
@@ -1711,7 +1781,7 @@ func TestLauncherIdentityAliveWith(t *testing.T) {
 	id := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
 	running := processProbe{
 		signal: func(int, syscall.Signal) error { return nil },
-		state:  func(context.Context, int) ([]byte, error) { return []byte("S\n"), nil },
+		state:  func(context.Context, int) ([]byte, []byte, error) { return []byte("S\n"), nil, nil },
 	}
 	lookupErr := errors.New("ps: fork failed")
 	tests := []struct {
