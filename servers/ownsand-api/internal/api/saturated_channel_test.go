@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,10 +99,18 @@ func exportErrorAfterClaim(t *testing.T, env *testenv.Env, c *testenv.Clients, o
 	})
 }
 
+// saturationSetupTimeout bounds the setup of saturate. The setup fails with
+// a diagnostic at this bound when the writer never stalls in the transport,
+// instead of waiting until the package timeout.
+const saturationSetupTimeout = 60 * time.Second
+
 // saturate stops the agent from reading its channel and fills the transport
 // and the outbound queue of its channel, so that the next Send waits for
 // room that never comes. The fill uses a caller deadline that is shorter
 // than the queue-full wait, so it does not close the channel itself.
+//
+// It returns only when the server writer is blocked in the transport behind a
+// full queue (see fillUntilWriterStalled), not merely when sends timed out.
 func saturate(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) {
 	t.Helper()
 	// The acknowledgement is the last envelope that the agent reads. The
@@ -116,39 +125,77 @@ func saturate(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) {
 	if conn == nil {
 		t.Fatal("the device has no channel")
 	}
+	if err := fillUntilWriterStalled(conn, agent, saturationSetupTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fillUntilWriterStalled fills the channel of a stalled agent and returns nil
+// only after it observed that the server writer cannot take an envelope from
+// the full outbound queue: the writer was inside one transport write for
+// the whole of saturationConfirmations consecutive fill sends that all
+// timed out, and the agent, which does not read, withholds the flow-control
+// credit that the write waits for. It returns an error when that state is not
+// reached within bound.
+//
+// A timed-out send alone does not prove the stall. The writer goroutine can
+// be descheduled while the queue is full and take one envelope later, so the
+// send of the test would then succeed. A write that is in flight cannot
+// finish before the transport grants credit, and the writer takes no envelope
+// while it is in that write. The write is identified by its call number, so a
+// writer that finished one write and started the next in between does not
+// count. A timeout while no write is in flight proves nothing and does not
+// count either: the writer is then before its next write, however long the
+// scheduler delays it.
+func fillUntilWriterStalled(conn *hub.Conn, agent *testenv.FakeAgent, bound time.Duration) error {
 	// Large envelopes fill the HTTP/2 flow-control window of the stalled
 	// stream, then the 256 envelope queue. The payload is random because
 	// Connect compresses the messages and a repeated byte would shrink to
 	// almost nothing.
 	payload := make([]byte, 32<<10)
 	if _, err := rand.Read(payload); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	big := &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
 		StunUrls: []string{hex.EncodeToString(payload)},
 	}}}
-	// One send that times out is not proof of a full queue: on a loaded
-	// machine the writer goroutine can be descheduled for longer than the
-	// send deadline while it still drains, and the room that it frees later
-	// would let the send of the test succeed. The channel counts as
-	// saturated after several consecutive timeouts.
-	timeouts := 0
-	for i := 0; ; i++ {
-		if i > 2000+saturationConfirmations {
-			t.Fatal("the stalled channel never filled")
+	deadline := time.Now().Add(bound)
+	accepted, timeouts := 0, 0
+	// stalledWrite is the write that was in flight when the current run of
+	// timed-out sends began.
+	var stalledWrite uint64
+	for {
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("the writer of the channel did not stall in the transport within %s (accepted fill sends: %d, consecutive confirmed timeouts: %d, write in flight: %d)",
+				bound, accepted, timeouts, agent.WriteInFlight())
+		}
+		if timeouts == 0 {
+			stalledWrite = agent.WriteInFlight()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), saturationQueueFullWait/4)
 		err := conn.Send(ctx, big)
 		cancel()
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
+			if stalledWrite == 0 {
+				continue
+			}
 			if timeouts++; timeouts >= saturationConfirmations {
-				return
+				if agent.WriteInFlight() == stalledWrite {
+					return nil
+				}
+				// The write that the run began with ended, so the writer was
+				// not stalled throughout. Start a new run.
+				timeouts = 0
 			}
 		case err != nil:
-			t.Fatalf("fill send %d: %v", i, err)
+			return fmt.Errorf("fill send %d: %w", accepted, err)
 		default:
+			accepted++
 			timeouts = 0
+			if accepted > 2000 {
+				return errors.New("the stalled channel never filled")
+			}
 		}
 	}
 }
