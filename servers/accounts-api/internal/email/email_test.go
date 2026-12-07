@@ -481,6 +481,26 @@ func TestResendErrorKind(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}
 	}
+	// stalled answers with status and a partial JSON body that never
+	// completes, so the client timeout fires while the body is read.
+	stalled := func(status int, partial string) func(chan struct{}) http.HandlerFunc {
+		return func(block chan struct{}) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Length", "256")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(partial))
+				w.(http.Flusher).Flush()
+				select {
+				case <-r.Context().Done():
+				case <-block:
+				}
+			}
+		}
+	}
+	liveCtx := func() (context.Context, func()) {
+		return context.WithTimeout(context.Background(), 30*time.Second)
+	}
 	tests := []struct {
 		name     string
 		want     string
@@ -496,9 +516,12 @@ func TestResendErrorKind(t *testing.T) {
 		closeServer bool
 		// cancelInFlight cancels the send after the HTTP handler starts.
 		cancelInFlight bool
-		// observeBodyRead requires that the client received a 200 response and
+		// observeBodyRead requires that the client received the bodyStatus response and
 		// entered a body Read before the client timeout aborted the send.
 		observeBodyRead bool
+		// bodyStatus is the response status that the recorder must see when
+		// observeBodyRead is set; zero means 200.
+		bodyStatus int
 	}{
 		{
 			name: "canceled before the send",
@@ -566,6 +589,59 @@ func TestResendErrorKind(t *testing.T) {
 			// bounds cleanup if the client timeout never fires.
 			ctx: func() (context.Context, func()) {
 				return context.WithTimeout(context.Background(), 30*time.Second)
+			},
+		},
+		{
+			name:            "client timeout while reading a 503 body",
+			want:            "network",
+			handler:         stalled(http.StatusServiceUnavailable, `{"statusCode":503,"name":"service_unav`),
+			timeout:         100 * time.Millisecond,
+			observeBodyRead: true,
+			bodyStatus:      http.StatusServiceUnavailable,
+			ctx:             liveCtx,
+		},
+		{
+			name:            "client timeout while reading a 422 body",
+			want:            "network",
+			rejected:        true,
+			handler:         stalled(http.StatusUnprocessableEntity, `{"statusCode":422,"name":"validation_er`),
+			timeout:         100 * time.Millisecond,
+			observeBodyRead: true,
+			bodyStatus:      http.StatusUnprocessableEntity,
+			ctx:             liveCtx,
+		},
+		{
+			name:            "client timeout while reading a 409 body",
+			want:            "network",
+			handler:         stalled(http.StatusConflict, `{"statusCode":409,"name":"concurrent_idemp`),
+			timeout:         100 * time.Millisecond,
+			observeBodyRead: true,
+			bodyStatus:      http.StatusConflict,
+			ctx:             liveCtx,
+		},
+		{
+			name:            "client timeout while reading a 429 body",
+			want:            "rate_limited",
+			rejected:        true,
+			handler:         stalled(http.StatusTooManyRequests, `{"statusCode":429,"name":"rate_limit_ex`),
+			timeout:         100 * time.Millisecond,
+			observeBodyRead: true,
+			bodyStatus:      http.StatusTooManyRequests,
+			ctx:             liveCtx,
+		},
+		{
+			name:    "caller deadline while reading a 503 body",
+			want:    "canceled",
+			handler: stalled(http.StatusServiceUnavailable, `{"statusCode":503,"name":"service_unav`),
+			ctx: func() (context.Context, func()) {
+				return context.WithTimeout(context.Background(), 100*time.Millisecond)
+			},
+		},
+		{
+			name: "complete 503 body",
+			want: "provider",
+			handler: func(chan struct{}) http.HandlerFunc {
+				return respond(http.StatusServiceUnavailable, `{"statusCode":503,"name":"service_unavailable","message":"Try later"}`, nil)
 			},
 		},
 		{
@@ -681,8 +757,12 @@ func TestResendErrorKind(t *testing.T) {
 			}
 			if recorder != nil {
 				status, readEntered, readErr := recorder.snapshot()
-				if status != http.StatusOK || !readEntered || readErr == nil {
-					t.Fatalf("response status = %d, body read entered = %t, body read error = %v; want a 200 response and a body read aborted by the client timeout", status, readEntered, readErr)
+				wantStatus := tc.bodyStatus
+				if wantStatus == 0 {
+					wantStatus = http.StatusOK
+				}
+				if status != wantStatus || !readEntered || readErr == nil {
+					t.Fatalf("response status = %d, body read entered = %t, body read error = %v; want a %d response and a body read aborted by the client timeout", status, readEntered, readErr, wantStatus)
 				}
 			}
 			if err == nil || errors.Is(err, email.ErrAcceptanceUnknown) == tc.rejected || strings.Contains(err.Error(), recipient) {
