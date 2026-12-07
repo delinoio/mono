@@ -473,9 +473,8 @@ describe("exec over the relay", () => {
       yield execMsg(ev.exited(0));
     });
     const handle = h.client.sandbox(SANDBOX).exec({ command: ["true"] });
-    const [events, result] = await h.clock.run(
-      Promise.all([collect(handle), handle.wait()]),
-    );
+    const events = await h.clock.run(collect(handle));
+    const result = await handle.wait();
     expect(events.length).toBeLessThanOrEqual(2);
     expect(result.kind).toBe(ExecResultKind.Exited);
     expect(await handle.wait()).toBe(result);
@@ -1329,6 +1328,44 @@ describe("exec over the relay", () => {
     // not count toward the 60-second window.
     expect(h.clock.now()).toBeGreaterThan(100_000);
     expect(result.kind).toBe(ExecResultKind.Exited);
+  });
+
+  test("fresh output from an accepted continuation resets the recovery window", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "Exec", async function* () {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started());
+      yield new Disconnect();
+    });
+    h.api.stream(RelayService, "AttachExec", async function* (_req, call) {
+      if (call.index === 0) {
+        // 30 seconds of the 60-second window pass before the first
+        // continuation is accepted. Then it delivers one fresh byte and drops.
+        yield new Sleep(30_000);
+        yield attachMsg(ev.accepted());
+        yield attachMsg(ev.stdout(0, "a"));
+        yield new Disconnect();
+        return;
+      }
+      // Without a reset, 30 + 40 seconds would exceed the window. The fresh
+      // byte of the first continuation starts a new window instead.
+      yield new Sleep(40_000);
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.exited(0));
+    });
+    const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+    const events = await h.clock.run(collect(handle));
+    const result = await handle.wait();
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+    const attach = h.api.callsOf("AttachExec");
+    expect(attach).toHaveLength(2);
+    expect((attach[0]!.request as any).stdoutOffset).toBe(0n);
+    expect((attach[1]!.request as any).stdoutOffset).toBe(1n);
+    expect(stdoutText(events)).toBe("a");
+    expect(result).toMatchObject({
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+    });
   });
 
   test("two accepted continuations that disconnect at the same offset end the operation within the window", async () => {
