@@ -235,3 +235,34 @@ func TestPollStopsWaitingForBackgroundReleaseRound(t *testing.T) {
 		return claim.State == agent.ClaimReleased
 	}))
 }
+
+// TestLegacyMarkerWaitFailsWhileMarkerRemains is the negative control of the
+// legacy marker waits: while the vendor lookup keeps failing, recovery keeps the
+// marker, and the bounded wait reports the missing removal.
+func TestLegacyMarkerWaitFailsWhileMarkerRemains(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-legacy-marker-wait"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
+	eventuallyCtx(t, "the original Devin stream", func(context.Context) (bool, error) { return fake.Streams() == 1, nil })
+	w.insertLegacyMarker(t, fake, sid)
+
+	fake.FailLookups(true)
+	var next layers.Layers
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	start := time.Now()
+	err := waitLegacyMarkerRemoved(2*time.Second, next.Agents, replica, w.org.ID)
+	requireBoundedTimeout(t, err, "legacy marker removal", start)
+	if got := pendingAdmissions(t, replica, w.org.ID); got != 1 {
+		t.Fatalf("pending admissions after the failed wait = %d, want the legacy marker", got)
+	}
+	fake.FailLookups(false)
+	if err := waitLegacyMarkerRemoved(observeBudget, next.Agents, replica, w.org.ID); err != nil {
+		t.Fatalf("wait after the lookup recovered: %v", err)
+	}
+}
