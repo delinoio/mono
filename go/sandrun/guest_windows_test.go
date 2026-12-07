@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -35,6 +36,19 @@ func holdWithoutDeleteSharing(t *testing.T, path string) *os.File {
 	file := os.NewFile(uintptr(handle), path)
 	t.Cleanup(func() { _ = file.Close() })
 	return file
+}
+
+// runFixture runs a fixture child under the shared deadline. A timeout fails
+// the test right away with the operation and the output captured so far, before
+// the caller checks the exit code. Fatal runs the registered cleanups, so a
+// handle that the test holds open is closed even when the child stalls.
+func runFixture(t *testing.T, operation string, build func(ctx context.Context) *exec.Cmd) fixtureResult {
+	t.Helper()
+	res := runFixtureCommand(t.Context(), fixtureCommandTimeout, fixtureCommandWaitDelay, build)
+	if res.TimedOut {
+		t.Fatal(fixtureTimeoutError(operation, fixtureCommandTimeout, res))
+	}
+	return res
 }
 
 func requireRemoved(t *testing.T, path string) {
@@ -72,10 +86,13 @@ func createWindowsJunction(t *testing.T, link, target string) {
 $parent = [System.IO.Path]::GetDirectoryName($env:SANDRUN_TEST_LINK)
 $name = [System.IO.Path]::GetFileName($env:SANDRUN_TEST_LINK)
 New-Item -ItemType Junction -Path $parent -Name $name -Value $env:SANDRUN_TEST_TARGET | Out-Null`
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script))
-	cmd.Env = append(os.Environ(), "SANDRUN_TEST_LINK="+link, "SANDRUN_TEST_TARGET="+target)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("create junction: %v: %s", err, out)
+	res := runFixture(t, "create junction "+link, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script))
+		cmd.Env = append(os.Environ(), "SANDRUN_TEST_LINK="+link, "SANDRUN_TEST_TARGET="+target)
+		return cmd
+	})
+	if res.Err != nil {
+		t.Fatalf("create junction: %v: %s", res.Err, res.Output)
 	}
 }
 
@@ -94,8 +111,12 @@ func TestWindowsGuestSyncDirectoryAliasReplacement(t *testing.T) {
 
 func enableWindowsCaseSensitiveLookup(t *testing.T, workspace string) {
 	t.Helper()
-	if out, err := exec.Command("fsutil.exe", "file", "setCaseSensitiveInfo", workspace, "enable").CombinedOutput(); err != nil {
-		t.Skipf("enable case-sensitive NTFS lookup: %v: %s", err, out)
+	// A timeout fails the test. Only an error from fsutil itself skips it.
+	res := runFixture(t, "enable case-sensitive lookup on "+workspace, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, "fsutil.exe", "file", "setCaseSensitiveInfo", workspace, "enable")
+	})
+	if res.Err != nil {
+		t.Skipf("enable case-sensitive NTFS lookup: %v: %s", res.Err, res.Output)
 	}
 	probeWindowsCaseLookup(t, workspace, true)
 }
@@ -380,8 +401,7 @@ func runWindowsSyncLists(t *testing.T, workspace string, lists map[string][]byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), guestEnvWorkspace+"="+workspace,
+	env := append(os.Environ(), guestEnvWorkspace+"="+workspace,
 		guestEnvStaleManifest+"=", guestEnvArchive+"=")
 	inputs := t.TempDir()
 	for _, key := range []string{guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks} {
@@ -392,9 +412,14 @@ func runWindowsSyncLists(t *testing.T, workspace string, lists map[string][]byte
 				t.Fatal(err)
 			}
 		}
-		cmd.Env = append(cmd.Env, key+"="+path)
+		env = append(env, key+"="+path)
 	}
-	return cmd.CombinedOutput()
+	res := runFixture(t, "apply sync lists in "+workspace, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Env = env
+		return cmd
+	})
+	return res.Output, res.Err
 }
 
 func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
@@ -448,14 +473,16 @@ func TestWindowsGuestCleanup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Env = os.Environ()
-		for k, v := range env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
-		out, err := cmd.CombinedOutput()
-		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
-			t.Fatalf("%v should exit %d, got %v: %s", op, wantCode, err, out)
+		res := runFixture(t, fmt.Sprintf("guest %v", op), func(ctx context.Context) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+			cmd.Env = os.Environ()
+			for k, v := range env {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+			return cmd
+		})
+		if res.ExitCode != wantCode {
+			t.Fatalf("%v should exit %d, got %v: %s", op, wantCode, res.Err, res.Output)
 		}
 	}
 
@@ -534,17 +561,19 @@ func TestWindowsGuestCleanupAbsentPendingRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Env = os.Environ()
-		for k, v := range env {
-			cmd.Env = append(cmd.Env, k+"="+v)
+		res := runFixture(t, "guest cleanup", func(ctx context.Context) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+			cmd.Env = os.Environ()
+			for k, v := range env {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+			return cmd
+		})
+		if res.ExitCode != wantCode {
+			t.Fatalf("cleanup should exit %d, got %v: %s", wantCode, res.Err, res.Output)
 		}
-		out, err := cmd.CombinedOutput()
-		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
-			t.Fatalf("cleanup should exit %d, got %v: %s", wantCode, err, out)
-		}
-		if wantCode == 0 && len(bytes.TrimSpace(out)) != 0 {
-			t.Errorf("cleanup should print no error, got %s", out)
+		if wantCode == 0 && len(bytes.TrimSpace(res.Output)) != 0 {
+			t.Errorf("cleanup should print no error, got %s", res.Output)
 		}
 	}
 
@@ -766,11 +795,14 @@ func TestWindowsGuestInspect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(),
-		guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("inspect command: %v: %s", err, out)
+	res := runFixture(t, "guest inspect", func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Env = append(os.Environ(),
+			guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
+		return cmd
+	})
+	if res.Err != nil {
+		t.Fatalf("inspect command: %v: %s", res.Err, res.Output)
 	}
 	body, err := os.ReadFile(result)
 	if err != nil {
@@ -834,20 +866,20 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
-		cmd.Env = append(os.Environ(), guestEnvPath+"="+path,
-			guestEnvDLArchive+"="+filepath.Join(t.TempDir(), "probe.tar"))
-		var stdout bytes.Buffer
-		cmd.Stdout = &stdout
-		err = cmd.Run()
+		archive := filepath.Join(t.TempDir(), "probe.tar")
+		res := runFixture(t, "guest probe "+path, func(ctx context.Context) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+			cmd.Env = append(os.Environ(), guestEnvPath+"="+path, guestEnvDLArchive+"="+archive)
+			return cmd
+		})
 		var exit *exec.ExitError
 		switch {
-		case err == nil:
-			return strings.TrimSpace(stdout.String()), 0
-		case errors.As(err, &exit):
-			return strings.TrimSpace(stdout.String()), exit.ExitCode()
+		case res.Err == nil:
+			return strings.TrimSpace(string(res.Stdout)), 0
+		case errors.As(res.Err, &exit):
+			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode()
 		default:
-			t.Fatal(err)
+			t.Fatal(res.Err)
 			return "", 0
 		}
 	}
