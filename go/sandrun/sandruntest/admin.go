@@ -346,6 +346,8 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
+	// AddMember treats a present entry as a known organization, so the entry must go too.
+	delete(s.members, orgID)
 	// The organization's API keys go with it, so a key that it issued stops
 	// authenticating and keys of other organizations stay.
 	s.apiKeys = slices.DeleteFunc(s.apiKeys, func(k *sandrunv1.ApiKey) bool {
