@@ -50,7 +50,7 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
 		retryDeadline = limit
 	}
-	return lockFileUntil(ctx, f, retryDeadline, tryLockFileFn)
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFor(s.Dir))
 }
 
 // tryLockFileFn is the lock attempt that lockUntil makes. It is a test seam:
