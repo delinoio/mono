@@ -135,6 +135,9 @@ next-env.d.ts
 dist
 .output
 
+# Transient build lock of the sandcrew-bridge default output directory
+/cmds/sandcrew-bridge/dist.lock/
+
 # Gatsby files
 .cache/
 # Comment in the public line in if your project uses Gatsby and not Next.js
