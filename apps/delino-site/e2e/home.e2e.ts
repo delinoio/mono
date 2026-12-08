@@ -2171,6 +2171,10 @@ describe("brand colors", () => {
         animating: link.getAnimations().length > 0,
         color: join(text),
         borderColor: join(border),
+        // A border keeps its computed color at zero width or with a `none`
+        // style, so the color alone cannot prove that a border is painted.
+        borderWidth: parseFloat(style.borderTopWidth),
+        borderStyle: style.borderTopStyle,
         brandDark: join(kit.resolve("--rp-c-brand-dark")),
         textRatio: kit.ratio(kit.over(text, background), background),
         borderRatio: kit.ratio(kit.over(border, background), background),
@@ -2188,13 +2192,24 @@ describe("brand colors", () => {
     return browser.evaluate(readNotFoundLink());
   };
 
+  // Expects the hovered 404 home link to paint a visible border, not only to
+  // carry a border color.
+  const expectNotFoundLinkBorderPainted = (link: {
+    borderWidth: number;
+    borderStyle: string;
+  }) => {
+    expect(link.borderWidth).toBeGreaterThan(0);
+    expect(["none", "hidden"]).not.toContain(link.borderStyle);
+  };
+
   const overrideNotFoundLink = (
     browser: WebFixtures["browser"],
     text: string,
     border: string,
+    borderWidth = "",
   ) =>
     browser.evaluate(
-      ({ text, border }) => {
+      ({ text, border, borderWidth }) => {
         const link = document.querySelector<HTMLElement>(
           ".rp-not-found__home-link",
         );
@@ -2203,9 +2218,10 @@ describe("brand colors", () => {
         }
         link.style.color = text;
         link.style.borderColor = border;
+        link.style.borderWidth = borderWidth;
         return true;
       },
-      { text, border },
+      { text, border, borderWidth },
     );
 
   test("keeps brand text at 4.5:1 or more on every dark surface", async ({
@@ -2428,18 +2444,30 @@ describe("brand colors", () => {
       const brand = mode === "dark" ? "163,180,255" : stock.brandDark;
       expect(stock.color).toBe(brand);
       expect(stock.borderColor).toBe(brand);
+      expectNotFoundLinkBorderPainted(stock);
       expect(stock.textRatio).toBeGreaterThanOrEqual(4.5);
       expect(stock.borderRatio).toBeGreaterThanOrEqual(3);
+
+      // A zero-width border keeps the stock border color and contrast, so the
+      // painted-border check must reject it. The later overrides reset the
+      // width, which restores the stock border.
+      await overrideNotFoundLink(browser, "", "", "0");
+      const zeroWidth = await readSettledNotFoundLink(browser);
+      expect(zeroWidth.borderColor).toBe(brand);
+      expect(zeroWidth.borderRatio).toBeGreaterThanOrEqual(3);
+      throws(() => expectNotFoundLinkBorderPainted(zeroWidth));
 
       const translucentBrand = `rgba(${brand}, 0.01)`;
       await overrideNotFoundLink(browser, translucentBrand, "");
       const textOverride = await readSettledNotFoundLink(browser);
+      expectNotFoundLinkBorderPainted(textOverride);
       expect(textOverride.color).toBe(brand);
       expect(textOverride.textRatio).toBeLessThan(4.5);
       expect(textOverride.borderRatio).toBeGreaterThanOrEqual(3);
 
       await overrideNotFoundLink(browser, "", translucentBrand);
       const borderOverride = await readSettledNotFoundLink(browser);
+      expectNotFoundLinkBorderPainted(borderOverride);
       expect(borderOverride.borderColor).toBe(brand);
       expect(borderOverride.borderRatio).toBeLessThan(3);
       expect(borderOverride.textRatio).toBeGreaterThanOrEqual(4.5);
