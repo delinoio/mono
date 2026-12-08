@@ -81,6 +81,33 @@ func int32Var(fs *flag.FlagSet, name string, def int32, usage string) *int32 {
 	return &v
 }
 
+// overcommitFlag is the flag.Value of --vcpu-overcommit. Unlike int32Flag it
+// accepts any well-formed integer, including one that does not fit an int32,
+// and clamps it to the int32 range. An overflowing value is therefore an
+// out-of-policy percentage that the limits validation rejects with the field
+// path and the allowed range, instead of a generic flag-parser range error
+// that names neither. Only text that is not an integer is a parse error.
+type overcommitFlag int32
+
+func (f *overcommitFlag) String() string {
+	if f == nil {
+		return "0"
+	}
+	return strconv.FormatInt(int64(*f), 10)
+}
+
+func (f *overcommitFlag) Set(s string) error {
+	// Base 0 matches the standard int flag (0x, 0o and 0b prefixes).
+	n, err := strconv.ParseInt(s, 0, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return errors.New("parse error")
+	}
+	// On a range error ParseInt returns the nearest bound of 64 bits, so the
+	// sign of n is the sign of the overflowing value and clamping keeps it.
+	*f = overcommitFlag(max(math.MinInt32, min(math.MaxInt32, n)))
+	return nil
+}
+
 type pageFlags struct {
 	size  int32
 	token string
@@ -578,7 +605,8 @@ func (a *app) deviceSetLimits(ctx context.Context, name string, args []string) e
 	vcpu := int32Var(fs, "vcpu", 0, "vCPU limit (required)")
 	memory := fs.Int64("memory", 0, "memory limit in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk limit in GiB (required)")
-	overcommit := int32Var(fs, "vcpu-overcommit", 0, "vCPU overcommit percentage, 100 to 400 in steps of 25 (default: the current value)")
+	var overcommit overcommitFlag
+	fs.Var(&overcommit, "vcpu-overcommit", "vCPU overcommit percentage, 100 to 400 in steps of 25 (default: the current value)")
 	rest, err := a.positional(fs, args, "device-id")
 	if err != nil {
 		return err
@@ -600,7 +628,7 @@ func (a *app) deviceSetLimits(ctx context.Context, name string, args []string) e
 		PreserveVcpuOvercommit: !seen["vcpu-overcommit"],
 	}
 	if !req.GetPreserveVcpuOvercommit() {
-		req.Limits.VcpuOvercommitPercent = proto.Int32(*overcommit)
+		req.Limits.VcpuOvercommitPercent = proto.Int32(int32(overcommit))
 	}
 	if _, err := validate.ReplaceDeviceLimitsInput(req); err != nil {
 		return deviceLimitsUsageErr(err)
