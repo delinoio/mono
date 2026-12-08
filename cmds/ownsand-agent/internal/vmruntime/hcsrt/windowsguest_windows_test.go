@@ -22,6 +22,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -262,6 +263,55 @@ func TestWindowsBaseImageGenerationCancellationAndSnapshot(t *testing.T) {
 	spec.Resources.MemoryMib = 2048
 	if _, err := r.createVM(ctx, spec, ops); !errors.Is(err, reachedHCS) {
 		t.Fatalf("restore while the base image is locked = %v, want compute system creation", err)
+	}
+}
+
+// TestWindowsDiskAboveVHDXLimit submits a disk above the VHDX limit for a base
+// image and a snapshot. The runtime rejects it as unsupported before it
+// creates the VM directory, copies a disk, grows a disk or creates a compute
+// system, and a request at exactly the limit still reaches the compute system.
+func TestWindowsDiskAboveVHDXLimit(t *testing.T) {
+	for _, source := range []string{"base image", "snapshot"} {
+		t.Run(source, func(t *testing.T) {
+			r, spec, ops, reachedHCS := windowsGenerationFixture(t)
+			if source == "snapshot" {
+				spec.Snapshot = &vmruntime.SnapshotSource{Dir: filepath.Join(r.opts.VMsDir, "snapshot")}
+				writeWindowsGeneration(t, spec.Snapshot.Dir, snapWindowsDisk, "A", 1, 2048)
+			} else {
+				writeWindowsGeneration(t, r.opts.WindowsImage, images.WindowsDisk, "A", 1, 2048)
+			}
+			var copies, grows, systems int
+			realCopy, realCreate := ops.copyFile, ops.createSystem
+			ops.copyFile = func(ctx context.Context, src, dst string) error {
+				copies++
+				return realCopy(ctx, src, dst)
+			}
+			ops.growVHDX = func(_ string, size int64) (int64, error) {
+				grows++
+				return size, nil
+			}
+			ops.createSystem = func(id string, cfg any) (*system, error) {
+				systems++
+				return realCreate(id, cfg)
+			}
+			for _, gib := range []int64{validate.MaxHyperVWindowsDiskGiB + 1, 70000} {
+				spec.Resources.DiskGib = gib
+				_, err := r.createVM(t.Context(), spec, ops)
+				if !errors.Is(err, vmruntime.ErrUnsupported) || !strings.Contains(err.Error(), "VHDX limit") {
+					t.Fatalf("create with %d GiB = %v, want unsupported by the VHDX limit", gib, err)
+				}
+				if copies != 0 || grows != 0 || systems != 0 {
+					t.Fatalf("create with %d GiB: %d copies, %d grows, %d compute systems, want none", gib, copies, grows, systems)
+				}
+				if _, err := os.Stat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("VM directory after the rejected create with %d GiB: %v", gib, err)
+				}
+			}
+			spec.Resources.DiskGib = validate.MaxHyperVWindowsDiskGiB
+			if _, err := r.createVM(t.Context(), spec, ops); !errors.Is(err, reachedHCS) || copies == 0 || grows != 1 {
+				t.Fatalf("create at the limit = %v, %d copies, %d grows, want compute system creation", err, copies, grows)
+			}
+		})
 	}
 }
 

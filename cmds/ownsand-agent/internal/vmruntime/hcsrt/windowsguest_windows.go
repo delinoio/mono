@@ -131,6 +131,11 @@ func checkWindowsResources(res *ownsandv1.Resources, m images.Metadata) error {
 // the local disk. The copy is a full VHDX, so the sandbox and its snapshots
 // can keep using it after a rebuild. The guest helper extends C: at boot.
 func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps, prepareDir func() error) (vmSpec, int64, error) {
+	// Defense in depth: Create already checks, but nothing may be copied or
+	// grown for an oversized disk, whatever the source is.
+	if err := checkVHDXDiskGiB(spec.Resources.GetDiskGib()); err != nil {
+		return vmSpec{}, 0, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
+	}
 	disk := filepath.Join(spec.Dir, windowsDiskFile)
 	var copyStarted time.Time
 	copySource := func(srcDir, diskName string) error {
