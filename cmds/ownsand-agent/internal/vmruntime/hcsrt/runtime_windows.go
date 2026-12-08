@@ -427,6 +427,13 @@ func removeAll(dir string) error {
 	}
 }
 
+// resetRemoveAllFunc removes the VM directory in resetVMDir. It is a variable
+// only so that a test can observe the first removal attempt and check that the
+// stop of a leftover compute system finished before it, without a Hyper-V
+// host; it does not change behavior. Remove it when the HCS calls sit behind
+// an interface and a fake system can hold the disk open.
+var resetRemoveAllFunc = removeAll
+
 // resetVMDir prepares an empty VM directory for a new create. A compute system
 // with the sandbox ID can be left from a failed earlier attempt and hold its
 // disk open, so the system is stopped before the directory is removed.
@@ -438,7 +445,7 @@ func (r *Runtime) resetVMDir(sandboxID, dir string) error {
 	if err := r.stopOrphan(sandboxID); err != nil {
 		r.logger.Warn("create goes on although the stop of a leftover compute system is not confirmed", "sandbox_id", sandboxID, "error", err)
 	}
-	if err := removeAll(dir); err != nil {
+	if err := resetRemoveAllFunc(dir); err != nil {
 		return err
 	}
 	return os.MkdirAll(dir, 0o700)

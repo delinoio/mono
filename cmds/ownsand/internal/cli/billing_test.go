@@ -369,6 +369,7 @@ func TestBillingStatus(t *testing.T) {
 				"status: blocked", "reason: account-required", "billing account: not linked",
 				"blocked since: 2026-11-02T03:04:05Z", "suspension time: 2026-11-05T03:04:05Z",
 				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
 			} {
 				if !strings.Contains(res.stdout, want) {
 					t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
@@ -417,8 +418,13 @@ func TestBillingStatus(t *testing.T) {
 			if out.Usage != nil {
 				t.Fatalf("an unlinked organization must see the status only, got usage %s", out.Usage)
 			}
-			if !strings.Contains(res.stderr, "organization settings page") || !strings.Contains(res.stderr, "https://accounts.delino.io") {
-				t.Fatalf("the JSON mode note goes to standard error: %+v", res)
+			for _, want := range []string{
+				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
+			} {
+				if !strings.Contains(res.stderr, want) {
+					t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, res)
+				}
 			}
 		})
 	}
@@ -534,7 +540,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 			r.f.reject = cliBillingErr(reason)
 
 			res := r.run("sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "512", "--disk", "5")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) || res.stdout != "" {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) || res.stdout != "" {
 				t.Fatalf("sandbox create: %+v", res)
 			}
 			if n := count(r, "CreateSandbox"); n != 1 {
@@ -546,12 +552,17 @@ func TestBillingRejectedCommands(t *testing.T) {
 				t.Fatalf("sandbox exec: %+v", res)
 			}
 			res = r.run("--format", "json", "sandbox", "exec", r.f.sb, "--", "echo", "hi")
-			if res.code != ExitDataPath || !strings.Contains(res.stdout, `"event":"data_path_error"`) || !strings.Contains(res.stdout, "https://accounts.delino.io") {
+			if res.code != ExitDataPath {
 				t.Fatalf("sandbox exec json: %+v", res)
+			}
+			events := decodeExecJSONEvents(t, res.stdout)
+			last := events[len(events)-1]
+			if last["event"] != "data_path_error" || last["message"] != "billing: "+billingMsg {
+				t.Fatalf("sandbox exec json: the final event is %v, want data_path_error with message %q", last, "billing: "+billingMsg)
 			}
 
 			res = r.run("file", "read", r.f.sb, "/etc/hosts")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) {
 				t.Fatalf("file read: %+v", res)
 			}
 			// One AuthorizeRelay for each of the three data path commands.

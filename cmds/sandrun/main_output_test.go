@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -269,6 +270,59 @@ func TestClosedOutputPipeRejectsEarlyFailure(t *testing.T) {
 	})
 }
 
+// lockedBuffer is a bytes.Buffer that is safe for the stderr copy goroutine of
+// os/exec to write while a test goroutine snapshots it. The MCP test reads the
+// captured stderr in its timeout diagnostic while the child may still run, so
+// an unsynchronized bytes.Buffer would be a data race.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestLockedBufferSnapshotsWhileWriting proves that a snapshot taken while a
+// writer is still active is race-free and holds only complete writes.
+func TestLockedBufferSnapshotsWhileWriting(t *testing.T) {
+	t.Parallel()
+	var buf lockedBuffer
+	const line = "stderr line\n"
+	const writes = 200
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < writes; i++ {
+			if _, err := buf.Write([]byte(line)); err != nil {
+				t.Errorf("write: %v", err)
+				return
+			}
+		}
+	}()
+	for finished := false; !finished; {
+		select {
+		case <-done:
+			finished = true
+		default:
+		}
+		if snapshot := buf.String(); len(snapshot)%len(line) != 0 {
+			t.Fatalf("snapshot has %d bytes, want a whole number of %d-byte lines", len(snapshot), len(line))
+		}
+	}
+	if got, want := buf.String(), strings.Repeat(line, writes); got != want {
+		t.Fatalf("final snapshot has %d bytes, want %d", len(got), len(want))
+	}
+}
+
 func TestClosedOutputPipeForMCP(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
@@ -287,7 +341,7 @@ func TestClosedOutputPipeForMCP(t *testing.T) {
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
+	var stderr lockedBuffer
 	cmd.Stdout, cmd.Stderr = writer, &stderr
 	ended := startSandRun(t, cmd)
 	if _, err := fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`); err != nil {

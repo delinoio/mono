@@ -1142,10 +1142,14 @@ export const CreditService: GenService<{
   /**
    * Buy credit with a one-time charge on the subscription's payment method
    * (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
-   * Owner and admin only. Fails with `failed_precondition` unless the
-   * subscription is ACTIVE. The credit arrives with the verified payment
-   * webhook as a MANUAL_TOP_UP ledger entry and credit grant, not with the
-   * response. A Paddle rejection fails with `failed_precondition` and a
+   * Owner and admin only. Starting a new charge fails with
+   * `failed_precondition` unless the subscription is ACTIVE. A retry that
+   * matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
+   * the recorded outcome without checking the current subscription status, so
+   * it also works after the subscription is canceled; an expired or
+   * mismatched key keeps its documented behavior. The credit arrives with the
+   * verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
+   * not with the response. A Paddle rejection fails with `failed_precondition` and a
    * message without payment data; Paddle unavailability fails with
    * `unavailable`.
    *
