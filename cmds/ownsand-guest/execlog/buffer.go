@@ -26,29 +26,57 @@ func NewBuffer(capacity int) *Buffer {
 	return &Buffer{capacity: capacity}
 }
 
+// minBackingCapacity is the smallest backing array Write allocates, so small
+// writes do not reallocate on every call while the buffer is still filling.
+const minBackingCapacity = 64
+
 // Write appends p to the stream and drops the oldest bytes beyond the
-// capacity.
+// capacity. The backing array never exceeds twice the capacity: Write grows it
+// explicitly instead of relying on append's growth, which can over-allocate
+// past that bound.
 func (b *Buffer) Write(p []byte) {
 	b.end += int64(len(p))
 	if len(p) >= b.capacity {
-		b.data = append(b.data[:0], p[len(p)-b.capacity:]...)
+		// Only the last capacity bytes can be kept; they replace everything.
+		p = p[len(p)-b.capacity:]
+		b.data = b.data[:0]
 		b.head = 0
-		b.start = b.end - int64(b.capacity)
-		return
 	}
+	b.reserve(len(p))
 	b.data = append(b.data, p...)
 	if kept := len(b.data) - b.head; kept > b.capacity {
 		drop := kept - b.capacity
 		b.head += drop
 		b.start += int64(drop)
 	}
-	// Compact once the dropped prefix is as large as the capacity, so the
-	// slice never grows beyond twice the capacity.
-	if b.head >= b.capacity {
-		n := copy(b.data, b.data[b.head:])
-		b.data = b.data[:n]
-		b.head = 0
+	b.start = max(b.start, b.end-int64(b.capacity))
+}
+
+// reserve makes room for n more bytes behind the kept bytes without letting
+// the backing array exceed twice the capacity. The kept bytes plus n never
+// exceed that bound: the kept bytes are at most the capacity before a write,
+// and n is below the capacity (or equal to it for a replacing write, which
+// leaves no kept bytes).
+func (b *Buffer) reserve(n int) {
+	if len(b.data)+n <= cap(b.data) {
+		return
 	}
+	kept := b.data[b.head:]
+	limit := 2 * b.capacity
+	if cap(b.data) >= limit {
+		// The array is already at its bound: reclaim the dropped prefix.
+		// Each compaction follows at least capacity bytes of writes.
+		m := copy(b.data, kept)
+		b.data = b.data[:m]
+		b.head = 0
+		return
+	}
+	need := len(kept) + n
+	newCap := min(max(need, 2*cap(b.data), minBackingCapacity), limit)
+	grown := make([]byte, len(kept), newCap)
+	copy(grown, kept)
+	b.data = grown
+	b.head = 0
 }
 
 // SkipTo records that the bytes before off are no longer available. When off
