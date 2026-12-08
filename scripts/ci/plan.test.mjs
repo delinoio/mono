@@ -1973,6 +1973,68 @@ for (const [path, operations, selected] of [
   }
 }
 
+const guestLicenseSources = [
+  "cmds/ownsand-guest/LICENSE",
+  "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
+];
+
+// `TestGuestLicenseCopyMatchesTheSource` reads both guest license files, so a
+// change to either file alone selects the Go checks; the planner diffs without
+// rename detection, which lists both sides of a rename. The controls show that
+// the license of another command and documentation stay unselected.
+for (const [path, operations, selected] of [
+  ...guestLicenseSources.map((path) => [
+    path,
+    ["edit", "delete", "rename"],
+    true,
+  ]),
+  ["cmds/ownsand-agent/LICENSE", ["edit"], false],
+  ["cmds/example/LICENSE", ["edit", "delete"], false],
+  ["docs/example.md", ["edit"], false],
+]) {
+  for (const operation of operations) {
+    test(`guest license Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      for (const source of new Set([...guestLicenseSources, path]))
+        f.write(source);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else if (operation === "rename") {
+        f.git("mv", path, `${path}.moved`);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const head = f.commit();
+      const logged = [];
+      t.mock.method(console, "log", (line) => logged.push(line));
+      for (const [event, ref] of [
+        ["pull_request", "refs/pull/1/merge"],
+        ["workflow_dispatch", MAIN_REF],
+      ]) {
+        const output = join(f.cwd, `output-${event}`);
+        main(
+          {
+            CI_BASE: base,
+            CI_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+            GITHUB_EVENT_NAME: event,
+            GITHUB_REF: ref,
+          },
+          f.cwd,
+        );
+        const outputs = readFileSync(output, "utf8").split("\n");
+        assert.ok(outputs.includes(`go=${selected}`), event);
+        assert.ok(outputs.includes(`goPlatforms=${selected}`), event);
+        const record = JSON.parse(logged.at(-1));
+        assert.equal(record.goReason, OutputReason.Diff, event);
+        assert.equal(record.goPlatformsReason, OutputReason.Diff, event);
+      }
+    });
+  }
+}
+
 test("fixture and e2e changes keep the diff reason on a main push", (t) => {
   const f = fixture(t);
   // lefthook.yml selects fixtures without selecting the Go checks.
