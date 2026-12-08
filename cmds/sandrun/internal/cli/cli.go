@@ -129,6 +129,20 @@ type app struct {
 	// Every caller in one invocation must use it: a second source would
 	// refresh with a refresh token that the first one already rotated.
 	tokens sandrun.TokenSource
+	// ctx is the context of the invocation that a.run received. Client
+	// setup is synchronous and has no context parameter, so it reads the
+	// invocation context here to keep the first credential read cancelable.
+	// It is nil until run sets it; invocationContext handles that case.
+	ctx context.Context
+}
+
+// invocationContext returns the context of the running invocation, or the
+// background context for an app that run has not started.
+func (a *app) invocationContext() context.Context {
+	if a.ctx == nil {
+		return context.Background()
+	}
+	return a.ctx
 }
 
 func (a *app) getenv(k string) string {
@@ -387,6 +401,7 @@ func (a *app) applyGlobals() error {
 }
 
 func (a *app) run(ctx context.Context, args []string) error {
+	a.ctx = ctx
 	a.g.output = "text"
 	root := a.newFlags(rootFlagSetName)
 	rest, terminated, err := a.parseUntil(root, args, 1)
