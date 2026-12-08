@@ -2080,10 +2080,18 @@ globalThis.fetch = async (url) =>
   writeFileSync(
     join(bin, "cargo"),
     `#!/usr/bin/env node
-import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS } = process.env;
+const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS, FIXTURE_CARGO_PIDS } = process.env;
+// Publish the fixture pids to a file before any readiness line, so a test
+// that never sees the line can still stop every fixture process.
+const record = (pids) => {
+  writeFileSync(FIXTURE_CARGO_PIDS + ".tmp", JSON.stringify(pids));
+  renameSync(FIXTURE_CARGO_PIDS + ".tmp", FIXTURE_CARGO_PIDS);
+};
+// Bound the fixture lifetime so a process that escapes teardown still exits.
+const hold = () => setTimeout(() => process.exit(1), 60000);
 const build = () => {
   const args = process.argv.slice(2);
   const target = args[args.indexOf("--target") + 1];
@@ -2094,12 +2102,17 @@ const build = () => {
   chmodSync(executable, 0o755);
   appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
 };
-if (FIXTURE_CARGO_MODE === "block") {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
     stdio: "ignore",
   });
-  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
-  setInterval(() => {}, 1000);
+  record({ cargoPid: process.pid, childPid: child.pid });
+  // The "stall" mode never reports readiness, like a build that hangs
+  // before it starts.
+  if (FIXTURE_CARGO_MODE === "block") {
+    console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
+  }
+  hold();
 } else if (FIXTURE_CARGO_MODE === "finish-on-signal") {
   // A Cargo that handles the forwarded signal by finishing its output and
   // exiting with status zero.
@@ -2109,8 +2122,9 @@ if (FIXTURE_CARGO_MODE === "block") {
       process.exit(0);
     });
   }
+  record({ cargoPid: process.pid });
   console.log(JSON.stringify({ cargoPid: process.pid }));
-  setInterval(() => {}, 1000);
+  hold();
 } else {
   build();
 }
@@ -2119,16 +2133,51 @@ if (FIXTURE_CARGO_MODE === "block") {
   );
 
   const cache = join(workspace, "cache");
+  const pidFile = join(workspace, "cargo-pids.json");
   const env = (mode) => ({
     PATH: `${bin}:${process.env.PATH}`,
     XDG_CACHE_HOME: cache,
     DELIDEV_TEST_CRATES: crateDir,
     FIXTURE_CARGO_MODE: mode,
     FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
+    FIXTURE_CARGO_PIDS: pidFile,
   });
   const cacheEntries = () =>
     existsSync(cache) ? readdirSync(cache, { recursive: true }) : [];
-  return { ...base, env, cacheEntries };
+  return { ...base, env, cacheEntries, pidFile };
+}
+
+// Read the pids that the Cargo stub recorded. A missing or half-written file
+// means the stub has not published its pids yet.
+function recordedPids(pidFile) {
+  try {
+    return Object.values(JSON.parse(readFileSync(pidFile, "utf8")));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+// Stop the wrapper and every fixture process even when the readiness line
+// never arrived. The Cargo group is detached from the wrapper and keeps the
+// wrapper's stdout pipe open, so killing only the wrapper group leaves
+// "close" pending. The recorded pids cover the Cargo group, and destroying
+// the pipe and bounding the wait keep a held pipe from hanging the test.
+async function reapColdCacheFixture(wrapper, closed, pidFile) {
+  wrapper.stdout.destroy();
+  try {
+    await reapFixture(wrapper, closed, recordedPids(pidFile));
+  } finally {
+    // A Cargo that started while the wrapper was dying records its pids late.
+    for (const pid of recordedPids(pidFile)) {
+      killFixtureGroups(pid);
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+  }
 }
 
 function isRunning(pid) {
@@ -2149,24 +2198,24 @@ for (const [signal, status] of [
     `cancels a cold-cache Linux CLI build on ${signal} and allows a retry`,
     { ...linuxOnly, timeout: 15000 },
     async (t) => {
-      const { staging, start, invoke, env, cacheEntries, workspace } =
+      const { staging, start, invoke, env, cacheEntries, workspace, pidFile } =
         coldCacheFixture(t);
       const wrapper = start(debianArgs("build"), env("block"));
       const closed = once(wrapper, "close");
-      let pids = {};
       let completed = false;
       t.after(async () => {
-        if (!completed) {
-          killFixtureGroups(pids.cargoPid, wrapper.pid);
-          if (pids.childPid) process.kill(pids.childPid, "SIGKILL");
-        }
-        await closed;
+        if (completed) await closed;
+        else await reapColdCacheFixture(wrapper, closed, pidFile);
       });
 
       const lines = createInterface({ input: wrapper.stdout })[
         Symbol.asyncIterator
       ]();
-      pids = JSON.parse((await lines.next()).value);
+      const pids = await nextLine(
+        lines,
+        READINESS_TIMEOUT_MS,
+        "cargoPid and childPid",
+      );
       assert.ok(isRunning(pids.cargoPid) && isRunning(pids.childPid));
       assert.ok(cacheEntries().some((entry) => /build-/.test(entry)));
       // A terminal Ctrl-C goes only to the foreground process group.
@@ -2204,6 +2253,43 @@ for (const [signal, status] of [
   );
 }
 
+test(
+  "stops a cold-cache build fixture that never reports readiness within the bounded timeouts",
+  { ...linuxOnly, timeout: 15000 },
+  async (t) => {
+    const { start, env, pidFile } = coldCacheFixture(t);
+    const wrapper = start(debianArgs("build"), env("stall"));
+    const closed = once(wrapper, "close");
+    const lines = createInterface({ input: wrapper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    // Wait until the stub is running, so the test proves that teardown reaches
+    // a Cargo group that the wrapper does not own.
+    const deadline = Date.now() + READINESS_TIMEOUT_MS;
+    while (recordedPids(pidFile).length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const pids = recordedPids(pidFile);
+    assert.equal(pids.length, 2, "the Cargo stub never recorded its pids");
+    assert.ok(pids.every(isRunning));
+
+    const started = Date.now();
+    await assert.rejects(
+      nextLine(lines, 200, "cargoPid and childPid"),
+      /Timed out waiting for cargoPid and childPid/,
+    );
+    await reapColdCacheFixture(wrapper, closed, pidFile);
+    assert.ok(
+      Date.now() - started < READINESS_TIMEOUT_MS + CLEANUP_TIMEOUT_MS,
+      "teardown exceeded the bounded timeouts",
+    );
+    for (const pid of [...pids, wrapper.pid]) {
+      await waitUntilDead(pid);
+      assert.equal(isRunning(pid), false, `${pid} survived teardown`);
+    }
+  },
+);
+
 for (const [signal, status] of [
   ["SIGTERM", 143],
   ["SIGINT", 130],
@@ -2212,21 +2298,20 @@ for (const [signal, status] of [
     `publishes no CLI when Cargo exits with status zero after ${signal}`,
     { ...linuxOnly, timeout: 15000 },
     async (t) => {
-      const { staging, start, invoke, env, cacheEntries, workspace } =
+      const { staging, start, invoke, env, cacheEntries, workspace, pidFile } =
         coldCacheFixture(t);
       const wrapper = start(debianArgs("build"), env("finish-on-signal"));
       const closed = once(wrapper, "close");
-      let cargoPid;
       let completed = false;
       t.after(async () => {
-        if (!completed) killFixtureGroups(cargoPid, wrapper.pid);
-        await closed;
+        if (completed) await closed;
+        else await reapColdCacheFixture(wrapper, closed, pidFile);
       });
 
       const lines = createInterface({ input: wrapper.stdout })[
         Symbol.asyncIterator
       ]();
-      ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
+      await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid");
       process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
       assert.deepEqual(await closed, [status, null]);
       // The stub finished its output and exited with status zero, so only the
