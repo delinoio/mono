@@ -98,7 +98,10 @@ message ListRequestsRequest {
   string runner_profile_id = 4;
   WorkloadKind kind = 5;
   repeated RequestState states = 6;
-  // Include terminal requests. Default: only QUEUED, STARTING and RUNNING.
+  // Include terminal requests. A nonempty states filter takes precedence: the
+  // server then returns exactly the requested states and ignores this field.
+  // When states is empty, true selects every state and false (the default)
+  // selects only QUEUED, STARTING and RUNNING.
   bool include_ended = 7;
 }
 
@@ -140,7 +143,11 @@ message ListRunnersRequest {
   string page_token = 3;
   string runner_profile_id = 4;
   repeated RunnerState states = 5;
-  // Include terminal runners. Default: only non-terminal runners.
+  // Include terminal runners. A nonempty states filter takes precedence: the
+  // server then returns exactly the requested states and ignores this field.
+  // When states is empty, true selects every state and false (the default)
+  // selects only the non-terminal states CREATING, PREPARING, WARM,
+  // WAITING_FOR_WORK, BUSY and DELETING.
   bool include_ended = 6;
 }
 

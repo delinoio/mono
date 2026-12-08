@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clone, create, type MessageInitShape } from "@bufbuild/protobuf";
+import {
+  clone,
+  create,
+  type MessageInitShape,
+  toJsonString,
+} from "@bufbuild/protobuf";
 import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   Code,
@@ -16,6 +21,7 @@ import {
   SessionModeSchema,
   AgentActivity,
   BridgeErrorKind,
+  BridgeInputSchema,
   ConfigOptionCategory,
   InputRejectionReason,
   PermissionOptionKind,
@@ -335,6 +341,50 @@ type Listener<T> = (value: T) => void;
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 3600_000;
+
+/**
+ * The bridge rejects an inbox file that is larger than this many bytes with
+ * `input_rejected` `MALFORMED` (`cmds/sandcrew-bridge/internal/inbox`). The
+ * control plane checks the limit before it accepts a prompt, so no accepted
+ * prompt can end in that rejection.
+ */
+export const MAX_BRIDGE_INPUT_BYTES = 1 << 20;
+
+/** The guest path of the previous transcript of a restarted session. */
+const PREVIOUS_TRANSCRIPT_PATH = ".sandcrew/previous-session.md";
+
+/**
+ * The first prompt of a restarted session: the control plane names the
+ * transcript file and then adds the message of the user. The wording belongs to
+ * the control plane contract; the mock uses it to measure the envelope of the
+ * restart prompt.
+ */
+export const restartPromptText = (message: string) =>
+  `The file ${PREVIOUS_TRANSCRIPT_PATH} holds the transcript of the previous session. The workspace is otherwise empty.\n\n${message}`;
+
+/**
+ * Returns the size in bytes of the inbox file of a prompt: the compact
+ * protobuf JSON of its `BridgeInput`, which is the file that the bridge limits.
+ * The measure includes the envelope (`input_id`, `create_time` and, for a
+ * restart, the attachment path), the JSON escaping of the text and the UTF-8
+ * length of multi-byte text. A binary protobuf size would under-count the
+ * escaping, so it cannot predict the rejection of the bridge.
+ */
+export const promptInputBytes = (
+  text: string,
+  createTimeMs: number,
+  attachmentPath?: string,
+): number =>
+  utf8.encode(
+    toJsonString(
+      BridgeInputSchema,
+      create(BridgeInputSchema, {
+        inputId: uuidV7(),
+        createTime: timestampFromMs(createTimeMs),
+        input: { case: "prompt", value: { text, attachmentPath } },
+      }),
+    ),
+  ).length;
 
 const CLAUDE_MODES: SessionMode[] = [
   create(SessionModeSchema, {
@@ -1427,6 +1477,22 @@ export function createMockTransport(
       throw new ConnectError(`${field} is empty`, Code.InvalidArgument);
     }
   };
+  /**
+   * Rejects a new prompt whose inbox file would exceed the bridge limit. It
+   * runs before the handler changes any state, so a rejected prompt leaves no
+   * session, pending input or replay entry. A replay of an accepted
+   * `client_message_id` returns the first result and never reaches it.
+   */
+  const requirePromptFits = (text: string, attachmentPath?: string) => {
+    if (
+      promptInputBytes(text, now(), attachmentPath) > MAX_BRIDGE_INPUT_BYTES
+    ) {
+      throw new ConnectError(
+        "the prompt is larger than the 1 MiB input limit",
+        Code.InvalidArgument,
+      );
+    }
+  };
 
   const startTurn = (record: SessionRecord): MockTurn => {
     const turn: MockTurn = {};
@@ -2429,6 +2495,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        requirePromptFits(req.firstMessage);
         const record = createSessionRecord(req.organizationId, {
           vendor: req.vendor,
           runnerProfileId: req.runnerProfileId,
@@ -2449,6 +2516,10 @@ export function createMockTransport(
             Code.FailedPrecondition,
           );
         }
+        requirePromptFits(
+          restartPromptText(req.firstMessage),
+          PREVIOUS_TRANSCRIPT_PATH,
+        );
         const record = createSessionRecord(req.organizationId, {
           vendor: previous.session.vendor,
           runnerProfileId: previous.session.runnerProfileId,
@@ -2617,6 +2688,7 @@ export function createMockTransport(
         const response = acceptInput(req, (record) => {
           requireText(req.text, "text");
           requireNotEnded(record);
+          requirePromptFits(req.text);
           // The turn starts at delivery, so a turn that runs later does not
           // replace the active turn of one that is still waiting.
           submitInput(record, () => deliverPrompt(record, req.text), true);

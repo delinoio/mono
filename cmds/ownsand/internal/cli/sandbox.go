@@ -373,7 +373,12 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	defer s.Close()
 
 	jsonMode := a.fmt == FormatJSON
-	jw := &execJSONWriter{a: a, binary: *binary}
+	// The first interrupt must end the command even while a consumer holds a
+	// full output pipe open without reading it, so every write of exec output
+	// stops waiting when ctx ends.
+	stdout := &cancelableWriter{ctx: ctx, w: a.env.Stdout}
+	stderr := &cancelableWriter{ctx: ctx, w: a.env.Stderr}
+	jw := &execJSONWriter{a: a, out: stdout, binary: *binary}
 	// started records that the guest confirmed the exec with a started
 	// event. An interrupt before that event leaves the exec unconfirmed: the
 	// request may never have been sent, or may be running without a reply.
@@ -384,18 +389,18 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		if jsonMode {
 			if err := jw.event(ev); err != nil {
-				return &localWriteError{err: err}
+				return execWriteError(err)
 			}
 			return nil
 		}
 		switch ev.Kind {
 		case ownsand.ExecEventStdout:
-			if _, err := a.env.Stdout.Write(ev.Data); err != nil {
-				return &localWriteError{err: err}
+			if _, err := stdout.Write(ev.Data); err != nil {
+				return execWriteError(err)
 			}
 		case ownsand.ExecEventStderr:
-			if _, err := a.env.Stderr.Write(ev.Data); err != nil {
-				return &localWriteError{err: err}
+			if _, err := stderr.Write(ev.Data); err != nil {
+				return execWriteError(err)
 			}
 		case ownsand.ExecEventOutputTruncated:
 			var parts []string
@@ -427,7 +432,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				// Write the held-back bytes of an incomplete character as
 				// replacement text, as at the end of any other output, so that
 				// an interrupt does not drop output already received.
-				if werr := jw.flushAll(); werr != nil {
+				// A write abandoned at the interrupt is not a write failure:
+				// the interrupt status below applies.
+				if werr := jw.flushAll(); werr != nil && !errors.Is(werr, errOutputAbandoned) {
 					return werr
 				}
 			}
@@ -445,10 +452,10 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		if jsonMode {
 			if werr := jw.flushAll(); werr != nil {
-				return werr
+				return execOutputInterrupted(werr)
 			}
-			if werr := writeJSON(a.env.Stdout, dataPathErrorEvent(err)); werr != nil {
-				return werr
+			if werr := writeJSON(stdout, dataPathErrorEvent(err)); werr != nil {
+				return execOutputInterrupted(werr)
 			}
 			return &exitError{code: ExitDataPath}
 		}
@@ -457,10 +464,10 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	a.logger.Debug("ownsand exec ended", "exec_id", res.ExecID, "result", res.Kind.String(), "transport", res.Transport.String())
 	if jsonMode {
 		if err := jw.flushAll(); err != nil {
-			return err
+			return execOutputInterrupted(err)
 		}
-		if err := writeJSON(a.env.Stdout, a.jsonResult(res)); err != nil {
-			return err
+		if err := writeJSON(stdout, a.jsonResult(res)); err != nil {
+			return execOutputInterrupted(err)
 		}
 		return &exitError{code: execJSONExit(res, nil)}
 	}
@@ -482,7 +489,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 
 // execJSONWriter writes the exec events of sandbox exec --format json.
 type execJSONWriter struct {
-	a      *app
+	a *app
+	// out receives the JSON lines.
+	out    io.Writer
 	binary bool
 	execID string
 	// stdout and stderr decode the text of each stream without --binary.
@@ -531,11 +540,11 @@ func (w *execJSONWriter) event(ev ownsand.ExecEvent) error {
 			}
 		}
 	}
-	return writeJSON(w.a.env.Stdout, w.a.jsonEvent(ev))
+	return writeJSON(w.out, w.a.jsonEvent(ev))
 }
 
 func (w *execJSONWriter) writeOutput(k ownsand.ExecEventKind, off int64, text, b64 *string) error {
-	return writeJSON(w.a.env.Stdout, execJSONEvent{Event: k.String(), ExecID: w.execID, Offset: &off, Data: text, DataBase64: b64})
+	return writeJSON(w.out, execJSONEvent{Event: k.String(), ExecID: w.execID, Offset: &off, Data: text, DataBase64: b64})
 }
 
 // flush ends the contiguous span and writes any remaining replacement text.
@@ -1011,6 +1020,25 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 		return writeJSON(a.env.Stdout, map[string]any{"sandbox_id": s.ID(), "size_bytes": n})
 	}
 	_, err = fmt.Fprintf(a.env.Stderr, "Wrote %d bytes.\n", n)
+	return err
+}
+
+// execWriteError classifies a failed write of exec output made by the event
+// callback. A write abandoned at the interrupt stays a plain error, so the
+// interrupt status applies; any other failure is a local write error.
+func execWriteError(err error) error {
+	if errors.Is(err, errOutputAbandoned) {
+		return err
+	}
+	return &localWriteError{err: err}
+}
+
+// execOutputInterrupted maps a write abandoned at the interrupt, after the exec
+// stream has ended, to the interrupt status. Any other error is returned as is.
+func execOutputInterrupted(err error) error {
+	if errors.Is(err, errOutputAbandoned) {
+		return &exitError{code: ExitInterrupted, msg: "interrupted; the output was not fully written"}
+	}
 	return err
 }
 

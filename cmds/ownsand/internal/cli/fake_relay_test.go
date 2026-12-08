@@ -3,12 +3,14 @@
 package cli
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -130,6 +132,59 @@ func TestFakeRelayWriteFile(t *testing.T) {
 			read("old")
 		})
 	}
+
+	t.Run("chunk size limit", func(t *testing.T) {
+		t.Run("exactly the maximum is accepted", func(t *testing.T) {
+			write, read, id := start(t)
+			data := bytes.Repeat([]byte("a"), datapath.MaxFileChunkSize)
+			got := write(&ownsandv1.WriteFileRequest{
+				WriteId: id,
+				Path:    path,
+				Data:    data,
+				Finish:  &ownsandv1.WriteFileFinish{SizeBytes: datapath.MaxFileChunkSize, Mode: 0o644},
+			}, 0)
+			if want := (&ownsandv1.WriteFileResponse{WriteId: id, Length: datapath.MaxFileChunkSize, Finished: true, SizeBytes: datapath.MaxFileChunkSize}); !proto.Equal(got, want) {
+				t.Fatalf("maximum chunk response = %v, want %v", got, want)
+			}
+			read(string(data))
+		})
+
+		for _, tc := range []struct {
+			name  string
+			final bool
+		}{
+			{name: "one byte over the maximum is rejected"},
+			{name: "one byte over the maximum is rejected on the finishing request", final: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				write, read, id := start(t)
+				write(&ownsandv1.WriteFileRequest{
+					WriteId: newID(t),
+					Path:    path,
+					Data:    []byte("old"),
+					Finish:  &ownsandv1.WriteFileFinish{SizeBytes: 3, Mode: 0o644},
+				}, 0)
+				over := &ownsandv1.WriteFileRequest{
+					WriteId: id,
+					Path:    path,
+					Data:    bytes.Repeat([]byte("a"), datapath.MaxFileChunkSize+1),
+				}
+				if tc.final {
+					over.Finish = &ownsandv1.WriteFileFinish{SizeBytes: datapath.MaxFileChunkSize + 1, Mode: 0o644}
+				}
+				write(over, connect.CodeInvalidArgument)
+				read("old")
+				// Nothing was staged, so a finish that declares the oversized
+				// size cannot publish the rejected bytes.
+				write(&ownsandv1.WriteFileRequest{
+					WriteId: id,
+					Path:    path,
+					Finish:  &ownsandv1.WriteFileFinish{SizeBytes: datapath.MaxFileChunkSize + 1, Mode: 0o644},
+				}, connect.CodeFailedPrecondition)
+				read("old")
+			})
+		}
+	})
 
 	t.Run("empty file", func(t *testing.T) {
 		write, read, id := start(t)
