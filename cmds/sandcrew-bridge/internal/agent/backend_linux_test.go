@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -189,5 +191,383 @@ func TestLinuxLeaderStaysReservedUntilTheGroupIsGone(t *testing.T) {
 	_ = output.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := bufio.NewReader(output).ReadString('\n'); err != nil {
 		t.Fatalf("read tool readiness: %v", err)
+	}
+}
+
+// procEntry is one entry of a scripted process table: what the process group
+// read and the stat read return for it.
+type procEntry struct {
+	pgid    int
+	pgidErr error
+	stat    string
+	statErr error
+}
+
+// aliveIn is a process in group pgrp with the given state letter.
+func aliveIn(pid int, state byte, pgrp int) procEntry {
+	return procEntry{pgid: pgrp, stat: statRecord(pid, state, pgrp)}
+}
+
+// ended is a process that ends before the read of its group.
+func ended() procEntry { return procEntry{pgidErr: syscall.ESRCH} }
+
+// endedMember is a process of group pgrp that ends after the read of its group
+// and before the read of its state.
+func endedMember(pgrp int) procEntry { return procEntry{pgid: pgrp, statErr: os.ErrNotExist} }
+
+// scriptedProc is a procReader whose table changes between listings. Each
+// list call starts the next pass, and a pass maps an entry name to its entry.
+type scriptedProc struct {
+	mu     sync.Mutex
+	passes func(n int) map[string]procEntry // n counts the list calls from 1
+	n      int
+	cur    map[string]procEntry
+}
+
+func (p *scriptedProc) list() ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.n++
+	p.cur = p.passes(p.n)
+	names := make([]string, 0, len(p.cur))
+	for name := range p.cur {
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func (p *scriptedProc) pgid(pid int) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry, ok := p.cur[strconv.Itoa(pid)]
+	if !ok {
+		return 0, syscall.ESRCH
+	}
+	return entry.pgid, entry.pgidErr
+}
+
+func (p *scriptedProc) stat(name string) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry := p.cur[name]
+	if entry.statErr != nil {
+		return nil, entry.statErr
+	}
+	return []byte(entry.stat), nil
+}
+
+func (p *scriptedProc) scans() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.n
+}
+
+// statRecord builds a /proc stat record of a process in process group pgrp.
+func statRecord(pid int, state byte, pgrp int) string {
+	return strconv.Itoa(pid) + " (tool) " + string(state) + " 1 " + strconv.Itoa(pgrp) + " 1 0 0"
+}
+
+const fakeLeader = 4000
+
+func fakeBackendOf(proc procReader) linuxBackend {
+	return linuxBackend{unixBackend: unixBackend{pid: fakeLeader}, proc: proc}
+}
+
+func table(entries map[int]procEntry) map[string]procEntry {
+	out := make(map[string]procEntry, len(entries))
+	for pid, entry := range entries {
+		out[strconv.Itoa(pid)] = entry
+	}
+	return out
+}
+
+func TestLinuxOthersAliveRescansWhenAMemberEndsDuringTheScan(t *testing.T) {
+	t.Parallel()
+	// Pass 1: the member that forks the tool ends before the read of its
+	// group, and the listing holds no child. Pass 2 lists the child, which now
+	// belongs to the group.
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n == 1 {
+			return table(map[int]procEntry{4100: ended(), 4200: aliveIn(4200, 'S', 1)})
+		}
+		return table(map[int]procEntry{4101: aliveIn(4101, 'S', fakeLeader), 4200: aliveIn(4200, 'S', 1)})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false although the child of the vanished member runs")
+	}
+	if got := proc.scans(); got != 2 {
+		t.Fatalf("scans = %d, want 2", got)
+	}
+}
+
+func TestLinuxOthersAliveRescansWhenAMemberEndsBeforeItsStateRead(t *testing.T) {
+	t.Parallel()
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n == 1 {
+			return table(map[int]procEntry{4100: endedMember(fakeLeader)})
+		}
+		return table(map[int]procEntry{4101: aliveIn(4101, 'S', fakeLeader)})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false although the child of the ended member runs")
+	}
+}
+
+func TestLinuxOthersAliveRescansWhenAZombieMemberAppearsDuringTheScan(t *testing.T) {
+	t.Parallel()
+	// The member exits after the listing: its read finds a zombie, while the
+	// listing missed the child that it forked before.
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n == 1 {
+			return table(map[int]procEntry{4100: aliveIn(4100, 'Z', fakeLeader)})
+		}
+		return table(map[int]procEntry{
+			4100: aliveIn(4100, 'Z', fakeLeader),
+			4101: aliveIn(4101, 'S', fakeLeader),
+		})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false although the zombie member left a running child")
+	}
+}
+
+func TestLinuxOthersAliveFinishesAfterAQuietRescan(t *testing.T) {
+	t.Parallel()
+	// An unrelated process ends during pass 1. Pass 2 sees no change and no
+	// live member, so the group is empty after exactly two scans.
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n == 1 {
+			return table(map[int]procEntry{4300: ended(), 4200: aliveIn(4200, 'S', 1)})
+		}
+		return table(map[int]procEntry{4200: aliveIn(4200, 'S', 1)})
+	}}
+	if fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = true for an empty group")
+	}
+	if got := proc.scans(); got != 2 {
+		t.Fatalf("scans = %d, want 2", got)
+	}
+}
+
+func TestLinuxOthersAliveEmptyAndZombieOnlyGroupsFinishQuickly(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		pass  map[int]procEntry
+		scans int
+	}{
+		{"empty", map[int]procEntry{4200: aliveIn(4200, 'S', 1)}, 1},
+		// A zombie that the previous pass already saw cannot fork anymore.
+		{"zombie only", map[int]procEntry{
+			4100: aliveIn(4100, 'Z', fakeLeader),
+			4101: aliveIn(4101, 'X', fakeLeader),
+			4200: aliveIn(4200, 'S', 1),
+		}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proc := &scriptedProc{passes: func(int) map[string]procEntry { return table(tc.pass) }}
+			if fakeBackendOf(proc).othersAlive() {
+				t.Fatal("othersAlive() = true")
+			}
+			if got := proc.scans(); got != tc.scans {
+				t.Fatalf("scans = %d, want %d", got, tc.scans)
+			}
+		})
+	}
+}
+
+func TestLinuxOthersAliveStaysTrueWhenEntriesKeepEndingBeyondTheBound(t *testing.T) {
+	t.Parallel()
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		// Every pass loses a process that no earlier pass saw.
+		return table(map[int]procEntry{4300 + n: ended()})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false although every scan lost an entry")
+	}
+	if got := proc.scans(); got != maxGroupScans {
+		t.Fatalf("scans = %d, want the bound %d", got, maxGroupScans)
+	}
+}
+
+func TestLinuxOthersAliveUnreadableMemberStateKeepsTheGroup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		entry procEntry
+	}{
+		{"unknown format", procEntry{pgid: fakeLeader, stat: "garbage"}},
+		{"read error", procEntry{pgid: fakeLeader, statErr: syscall.EACCES}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proc := &scriptedProc{passes: func(int) map[string]procEntry {
+				return table(map[int]procEntry{4100: tc.entry})
+			}}
+			if !fakeBackendOf(proc).othersAlive() {
+				t.Fatal("othersAlive() = false for a member whose state cannot be read")
+			}
+		})
+	}
+}
+
+func TestLinuxOthersAliveIgnoresAProcessWhoseGroupCannotBeRead(t *testing.T) {
+	t.Parallel()
+	proc := &scriptedProc{passes: func(int) map[string]procEntry {
+		return table(map[int]procEntry{4100: {pgidErr: syscall.EPERM}})
+	}}
+	if fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = true for a process with an unreadable group")
+	}
+}
+
+func TestLinuxOthersAliveIgnoresTheEndOfAProcessThatAnEarlierScanSettled(t *testing.T) {
+	t.Parallel()
+	// Pass 1 sees a zombie member (new, so the pass repeats) and an unrelated
+	// process. Neither can fork a member. Pass 2 finds both gone, which is not
+	// a change: the unrelated one ended, and init reaped the zombie.
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n == 1 {
+			return table(map[int]procEntry{
+				4100: aliveIn(4100, 'Z', fakeLeader),
+				4200: aliveIn(4200, 'S', 1),
+			})
+		}
+		return table(map[int]procEntry{4100: ended(), 4200: ended()})
+	}}
+	if fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = true for a group that holds only a reaped zombie")
+	}
+	if got := proc.scans(); got != 2 {
+		t.Fatalf("scans = %d, want 2", got)
+	}
+}
+
+func TestLinuxOthersAliveRescansWhenAnEntryEndsInALaterScanToo(t *testing.T) {
+	t.Parallel()
+	// A relay of members: each scan loses the member that it listed, and only
+	// the scan after it sees the successor.
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		if n <= 3 {
+			return table(map[int]procEntry{4100 + n: ended()})
+		}
+		return table(map[int]procEntry{4200: aliveIn(4200, 'S', fakeLeader)})
+	}}
+	if !fakeBackendOf(proc).othersAlive() {
+		t.Fatal("othersAlive() = false although the relay continues")
+	}
+	if got := proc.scans(); got != 4 {
+		t.Fatalf("scans = %d, want 4", got)
+	}
+}
+
+// recordingBackend records the signals that reach the real group.
+type recordingBackend struct {
+	linuxBackend
+	mu      sync.Mutex
+	signals []syscall.Signal
+	onTerm  func()
+}
+
+func (b *recordingBackend) signal(sig syscall.Signal) error {
+	b.mu.Lock()
+	b.signals = append(b.signals, sig)
+	onTerm := b.onTerm
+	b.mu.Unlock()
+	if sig == syscall.SIGTERM && onTerm != nil {
+		onTerm()
+	}
+	return b.linuxBackend.signal(sig)
+}
+
+func (b *recordingBackend) sent() []syscall.Signal {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]syscall.Signal(nil), b.signals...)
+}
+
+func newRecordingBackend(t *testing.T, proc procReader) *recordingBackend {
+	t.Helper()
+	// The leader exits at once; its zombie keeps the group alive for signals.
+	_, real, _ := startLinuxBackend(t, "exit 0")
+	real.proc = proc
+	return &recordingBackend{linuxBackend: real}
+}
+
+func waitStopped(t *testing.T, process *execProcess, what string) {
+	t.Helper()
+	select {
+	case <-process.Kill():
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the stop did not complete: %s", what)
+	}
+}
+
+func TestLinuxInitialCleanupCheckKeepsAMemberStartedDuringTheScan(t *testing.T) {
+	t.Parallel()
+	var pgrp atomic.Int64 // the real leader PID, which names the group
+	var terminated atomic.Bool
+	proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+		leader := int(pgrp.Load())
+		switch {
+		case terminated.Load():
+			return table(nil)
+		case n == 1:
+			// The forking member ends during the first scan of the cleanup.
+			return table(map[int]procEntry{leader + 10: ended()})
+		}
+		return table(map[int]procEntry{leader + 11: aliveIn(leader+11, 'S', leader)})
+	}}
+	backend := newRecordingBackend(t, proc)
+	pgrp.Store(int64(backend.pid))
+	backend.onTerm = func() { terminated.Store(true) }
+	process := newExecProcess(backend)
+	process.Wait()
+	waitStopped(t, process, "initial check")
+	if got := backend.sent(); len(got) == 0 || got[0] != syscall.SIGTERM {
+		t.Fatalf("signals = %v, want the cleanup to start with SIGTERM", got)
+	}
+}
+
+func TestLinuxPeriodicCleanupCheckKeepsAMemberStartedDuringTheScan(t *testing.T) {
+	t.Parallel()
+	var pgrp atomic.Int64
+	var gone atomic.Bool
+	var sigterm atomic.Int64 // scans at the SIGTERM
+	proc := &scriptedProc{}
+	proc.passes = func(n int) map[string]procEntry {
+		leader := int(pgrp.Load())
+		switch {
+		case gone.Load():
+			return table(nil)
+		case sigterm.Load() == 0:
+			// The initial check finds a member.
+			return table(map[int]procEntry{leader + 10: aliveIn(leader+10, 'S', leader)})
+		case n%2 == 1:
+			// Every periodic check loses the forking member and finds
+			// only its child in the following scan.
+			return table(map[int]procEntry{leader + 10: ended()})
+		}
+		return table(map[int]procEntry{leader + 11: aliveIn(leader+11, 'S', leader)})
+	}
+	backend := newRecordingBackend(t, proc)
+	pgrp.Store(int64(backend.pid))
+	backend.onTerm = func() { sigterm.Store(int64(proc.scans()) + 1) }
+	process := newExecProcess(backend)
+	process.Wait()
+	stopped := process.Kill()
+	// Several periodic checks pass; each one needs its rescan to see the
+	// child, so the cleanup must stay active.
+	select {
+	case <-stopped:
+		t.Fatalf("the cleanup completed with a live descendant (signals %v)", backend.sent())
+	case <-time.After(6 * groupPollInterval):
+	}
+	gone.Store(true)
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop did not complete after the descendant ended")
 	}
 }
