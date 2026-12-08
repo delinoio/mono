@@ -639,6 +639,7 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	var stdout strings.Builder
 	var result *event
+	started := false
 	lines := bufio.NewScanner(bytes.NewReader(output))
 	for line := 1; lines.Scan(); line++ {
 		var record event
@@ -648,8 +649,20 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 		if result != nil {
 			return fmt.Errorf("exec event %q on line %d follows the terminal result", record.Kind, line)
 		}
+		// The CLI prints exactly one started event before any output or
+		// result, so a stream without it or with it out of order is a defect.
+		if record.Kind == ownsand.ExecEventStarted.String() {
+			if started {
+				return fmt.Errorf("duplicate started event on line %d", line)
+			}
+			started = true
+			continue
+		}
+		if !started {
+			return fmt.Errorf("exec event %q on line %d precedes the started event", record.Kind, line)
+		}
 		switch record.Kind {
-		case ownsand.ExecEventStarted.String(), ownsand.ExecEventStderr.String():
+		case ownsand.ExecEventStderr.String():
 		case ownsand.ExecEventStdout.String():
 			if record.Data == nil {
 				return fmt.Errorf("stdout event on line %d has no data", line)
@@ -663,6 +676,9 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	if err := lines.Err(); err != nil {
 		return fmt.Errorf("read exec events: %w", err)
+	}
+	if !started {
+		return errors.New("missing started event")
 	}
 	if result == nil {
 		return errors.New("missing terminal exited event")
@@ -772,11 +788,22 @@ func TestCLIExecJSON(t *testing.T) {
 		exited = `{"event":"exited","exit_code":0,"transport":"relay"}` + "\n"
 	)
 	for _, tc := range []struct {
-		name    string
-		output  string
-		wantErr string
+		name string
+		// transport defaults to the relay.
+		transport   ownsand.Transport
+		output      string
+		emptyStdout bool // want no stdout instead of "json\n"
+		wantErr     string
 	}{
 		{name: "success", output: output + exited},
+		{name: "success on the peer-to-peer transport", transport: ownsand.TransportPeerToPeer, output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`},
+		{name: "started and exited without output", output: `{"event":"started"}` + "\n" + exited, emptyStdout: true},
+		{name: "empty output", output: "", wantErr: "missing started event"},
+		{name: "missing started", output: strings.TrimPrefix(output, `{"event":"started"}`+"\n") + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
+		{name: "exited without started", output: exited, wantErr: `exec event "exited" on line 1 precedes the started event`},
+		{name: "duplicate started", output: `{"event":"started"}` + "\n" + output + exited, wantErr: "duplicate started event on line 2"},
+		{name: "started after stdout", output: `{"event":"stdout","data":"json\n"}` + "\n" + `{"event":"started"}` + "\n" + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
+		{name: "stderr before started", output: `{"event":"stderr","data":"ignored"}` + "\n" + output + exited, wantErr: `exec event "stderr" on line 1 precedes the started event`},
 		{name: "malformed NDJSON", output: output + "{broken}\n" + exited, wantErr: "decode exec event on line 5"},
 		{name: "guest exits 7", output: output + `{"event":"exited","exit_code":7,"transport":"relay"}`, wantErr: "guest exit code = 7"},
 		{name: "missing terminal result", output: output, wantErr: "missing terminal exited event"},
@@ -789,11 +816,19 @@ func TestCLIExecJSON(t *testing.T) {
 		{name: "timed out false", output: output + `{"event":"exited","exit_code":0,"timed_out":false,"transport":"relay"}`},
 		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
 		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
-		{name: "missing stdout data", output: `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 1 has no data"},
-		{name: "wrong stdout", output: exited, wantErr: "exec stdout"},
+		{name: "missing stdout data", output: `{"event":"started"}` + "\n" + `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 2 has no data"},
+		{name: "wrong stdout", output: `{"event":"started"}` + "\n" + exited, wantErr: "exec stdout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkCLIExecJSON([]byte(tc.output), ownsand.TransportRelay, "json\n")
+			tr := tc.transport
+			if tr == ownsand.TransportAuto {
+				tr = ownsand.TransportRelay
+			}
+			wantStdout := "json\n"
+			if tc.emptyStdout {
+				wantStdout = ""
+			}
+			err := checkCLIExecJSON([]byte(tc.output), tr, wantStdout)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
