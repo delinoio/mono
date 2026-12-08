@@ -25,7 +25,11 @@ option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accounts
 // - A credit grant expires 12 months after its purchase. Usage consumes the
 //   grant that expires first. A new grant first pays off a negative balance
 //   (debt); only the rest stays in the grant.
-// - Usage is always deducted, also below zero.
+// - Usage is deducted also when the balance goes below zero, down to exactly
+//   -2^63 micro-USD (math.MinInt64). UsageService.ReportUsage rejects a usage
+//   report whose exact result would be below that floor with
+//   `failed_precondition`; the rejection is atomic, and the sender retries the
+//   report later with its original key, quantity and amount.
 
 // Stored status of the Paddle subscription of a billing account. Only ACTIVE
 // can count as an active subscription for the billing status of linked
@@ -126,10 +130,14 @@ service CreditService {
   rpc ResumeSubscription(ResumeSubscriptionRequest) returns (ResumeSubscriptionResponse);
   // Buy credit with a one-time charge on the subscription's payment method
   // (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
-  // Owner and admin only. Fails with `failed_precondition` unless the
-  // subscription is ACTIVE. The credit arrives with the verified payment
-  // webhook as a MANUAL_TOP_UP ledger entry and credit grant, not with the
-  // response. A Paddle rejection fails with `failed_precondition` and a
+  // Owner and admin only. Starting a new charge fails with
+  // `failed_precondition` unless the subscription is ACTIVE. A retry that
+  // matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
+  // the recorded outcome without checking the current subscription status, so
+  // it also works after the subscription is canceled; an expired or
+  // mismatched key keeps its documented behavior. The credit arrives with the
+  // verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
+  // not with the response. A Paddle rejection fails with `failed_precondition` and a
   // message without payment data; Paddle unavailability fails with
   // `unavailable`.
   rpc CreateTopUp(CreateTopUpRequest) returns (CreateTopUpResponse);

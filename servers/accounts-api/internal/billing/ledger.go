@@ -411,8 +411,9 @@ func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *Tx
 // the amount that the consuming service computed.
 type Deduction struct {
 	BillingAccountID string
-	// AmountUSDMicros is zero or positive. It is always deducted, also below
-	// zero.
+	// AmountUSDMicros is zero or positive. It is deducted also below zero,
+	// down to exactly math.MinInt64 micro-USD; a result below that fails with
+	// ErrBalanceBelowMinimum.
 	AmountUSDMicros int64
 	// Service, OrganizationID and Meter are the stable identifiers of the
 	// usage; WindowStart and Quantity describe the window.
