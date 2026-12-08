@@ -149,9 +149,32 @@ func TestSecondInterruptEndsBlockedCredentialReadWithInheritedIgnore(t *testing.
 	}
 }
 
+// A second interrupt that arrives after the cancellation and before the
+// handoff must end the command like one after the handoff. The test holds the
+// handoff closed while it delivers that interrupt.
+func TestSecondInterruptBeforeHandoffEndsBlockedCredentialRead(t *testing.T) {
+	for _, input := range []string{"fifo", "stdin"} {
+		t.Run(input, func(t *testing.T) {
+			testBlockedCredentialInterrupt(t, input, gateInterrupt, 5*time.Second)
+		})
+	}
+}
+
+func TestSecondInterruptBeforeHandoffEndsBlockedCredentialReadWithInheritedIgnore(t *testing.T) {
+	for _, input := range []string{"fifo", "stdin"} {
+		t.Run(input, func(t *testing.T) {
+			testBlockedCredentialInterrupt(t, input, gateIgnoredInterrupt, 5*time.Second)
+		})
+	}
+}
+
 func TestBlockedCredentialInterruptRejectsThirdSignal(t *testing.T) {
 	testBlockedCredentialInterrupt(t, "stdin", consumeSecondInterrupt, 250*time.Millisecond)
 }
+
+// gateSettle is the time that the child gets to receive the second interrupt
+// while the test holds the handoff closed.
+const gateSettle = 300 * time.Millisecond
 
 func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeout time.Duration) {
 	t.Helper()
@@ -198,7 +221,8 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 		stdin = r
 	}
 	cmd := sandRunCommand(t, srv.URL, args...)
-	if mode == acknowledgeIgnoredInterrupt {
+	gated := mode == gateInterrupt || mode == gateIgnoredInterrupt
+	if mode == acknowledgeIgnoredInterrupt || mode == gateIgnoredInterrupt {
 		// A shell trap with an empty command ignores SIGINT, and exec keeps the
 		// disposition. This starts the CLI the way a background job would.
 		wrapped := exec.Command("sh", append([]string{"-c", `trap "" INT; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)...)
@@ -215,6 +239,21 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 	defer ack.Close()
 	defer writer.Close()
 	cmd.ExtraFiles = []*os.File{writer}
+	var openGate func()
+	if gated {
+		gateReader, gateWriter, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gateReader.Close()
+		defer gateWriter.Close()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, gateReader)
+		openGate = func() {
+			if err := gateWriter.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	cmd.Env = append(cmd.Env, runSandRunMain+"="+mode)
 	if mode == consumeSecondInterrupt {
 		// startSandRun registers its cleanup after this assertion, so it reaps
@@ -274,12 +313,21 @@ func testBlockedCredentialInterrupt(t *testing.T, input, mode string, exitTimeou
 	sendInterrupt("first")
 	readAcknowledgment("first")
 	sendInterrupt("second")
+	if gated {
+		// The acknowledgment came from the child before the handoff. Give the
+		// signal time to reach the child's handler while the gate is closed.
+		// Opening early is still correct, since the handoff then restores the
+		// disposition before the signal arrives, but the delay is what makes
+		// the test cover the window.
+		time.Sleep(gateSettle)
+		openGate()
+	}
 	select {
 	case <-ended:
 		if mode == consumeSecondInterrupt {
 			t.Fatalf("control child exited after two interrupts: %v", cmd.ProcessState)
 		}
-		if mode == acknowledgeIgnoredInterrupt {
+		if mode == acknowledgeIgnoredInterrupt || mode == gateIgnoredInterrupt {
 			if code := cmd.ProcessState.ExitCode(); code != cli.ExitInterrupted {
 				t.Fatalf("SandRun ended with %v, want exit %d", cmd.ProcessState, cli.ExitInterrupted)
 			}

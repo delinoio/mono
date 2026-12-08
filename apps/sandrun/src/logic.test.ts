@@ -43,6 +43,7 @@ import {
   profileFromForm,
   profileUpdateMask,
   SourceKind,
+  workspacePathIssue,
 } from "./forms.ts";
 import {
   parseGitHubCallback,
@@ -924,7 +925,9 @@ describe("runner profile form", () => {
   );
 
   // 1,024 bytes in total, with a final segment of the largest allowed size
-  // and parent segments of at most 255 UTF-8 bytes.
+  // and parent segments of at most 255 UTF-8 bytes. The first parent holds
+  // 127 two-byte characters, so the path is 897 UTF-16 code units long and
+  // only a UTF-8 byte count reaches the total limit.
   const maxWorkspacePath =
     "/" +
     "é".repeat(127) +
@@ -936,14 +939,48 @@ describe("runner profile form", () => {
     "d".repeat(63) +
     "/" +
     "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES);
-  test("rejects oversized paths, control characters and unpaired surrogates", () => {
+  // One byte over the total limit, added to a parent segment that stays below
+  // 255 bytes, so the final segment still has exactly 191 bytes and only the
+  // total limit can reject the path.
+  const overTotalLimitWorkspacePath = maxWorkspacePath.replace(
+    "/" + "d".repeat(63) + "/",
+    "/" + "d".repeat(64) + "/",
+  );
+  test("limits a Linux workspace path to 1,024 UTF-8 bytes in total", () => {
+    const utf8Length = (path: string) => new TextEncoder().encode(path).length;
+    expect(utf8Length(maxWorkspacePath)).toBe(1024);
+    expect(maxWorkspacePath.length).toBeLessThan(1024);
+    expect(utf8Length(overTotalLimitWorkspacePath)).toBe(1025);
+    expect(overTotalLimitWorkspacePath.length).toBeLessThan(1024);
+    expect(overTotalLimitWorkspacePath.split("/").pop()).toHaveLength(
+      MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
+    );
+
+    expect(workspacePathIssue(GuestOs.LINUX, maxWorkspacePath)).toBeUndefined();
+    expect(
+      workspacePathIssue(GuestOs.LINUX, overTotalLimitWorkspacePath),
+    ).toEqual(["profiles.form.workspacePath.tooLong"]);
+  });
+
+  test("rejects a Linux final component over the limit below the total limit", () => {
+    expect(
+      workspacePathIssue(
+        GuestOs.LINUX,
+        "/work/" + "e".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
+      ),
+    ).toEqual([
+      "profiles.form.workspacePath.finalSegmentTooLong",
+      { limit: String(MAX_WORKSPACE_FINAL_SEGMENT_BYTES) },
+    ]);
+  });
+
+  test("rejects control characters and unpaired surrogates in a workspace path", () => {
     const form = {
       ...emptyProfileForm(),
       name: "linux-dev",
       workloadKind: WorkloadKind.DEV_SESSION,
     };
     for (const workspacePath of [
-      maxWorkspacePath + "b",
       "/work/\u001f",
       "/work/\u007f",
       "/work/\ud800",
