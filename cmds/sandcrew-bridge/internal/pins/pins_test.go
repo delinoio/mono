@@ -123,7 +123,9 @@ func TestNpmLockfilesMatchPins(t *testing.T) {
 		if got := lock.Packages["node_modules/"+vendor.Adapter.Name].Version; got != vendor.Adapter.Version {
 			t.Errorf("%s: lockfile has adapter %s, want %s", name, got, vendor.Adapter.Version)
 		}
-		if got, where := lock.resolvedVersion(vendor.Adapter.Name, vendor.Agent.Name); got != vendor.Agent.Version {
+		// An absent entry resolves to "" with no path, which must not pass
+		// as a match for an empty pinned version.
+		if got, where := lock.resolvedVersion(vendor.Adapter.Name, vendor.Agent.Name); where == "" || got != vendor.Agent.Version {
 			t.Errorf("%s: lockfile resolves agent to %q at %q, want %s", name, got, where, vendor.Agent.Version)
 		}
 		for path, pkg := range lock.Packages {
@@ -201,6 +203,53 @@ func TestNpmLockfileResolvesAgentLikeInstall(t *testing.T) {
 				t.Fatalf("version %q equals pin %s = %v, want %v", version, pinned, got, tc.wantMatch)
 			}
 		})
+	}
+}
+
+func TestParseRejectsIncompleteAgentPin(t *testing.T) {
+	t.Parallel()
+	const vendorName = "AGENT_VENDOR_CLAUDE_CODE"
+	tests := []struct {
+		name   string
+		mutate func(agent map[string]any, vendor map[string]any)
+	}{
+		{name: "omitted agent", mutate: func(_, vendor map[string]any) { delete(vendor, "agent") }},
+		{name: "empty name", mutate: func(agent, _ map[string]any) { agent["name"] = "" }},
+		{name: "empty version", mutate: func(agent, _ map[string]any) { agent["version"] = "" }},
+		{name: "omitted name", mutate: func(agent, _ map[string]any) { delete(agent, "name") }},
+		{name: "omitted version", mutate: func(agent, _ map[string]any) { delete(agent, "version") }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data, err := files.ReadFile("pins.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			vendor := doc["vendors"].(map[string]any)[vendorName].(map[string]any)
+			agent, _ := vendor["agent"].(map[string]any)
+			tc.mutate(agent, vendor)
+			mutated, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Parse(mutated)
+			if err == nil {
+				t.Fatal("Parse accepted an incomplete agent pin")
+			}
+			for _, want := range []string{vendorName, "incomplete agent pin"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+	if _, err := Load(); err != nil {
+		t.Fatalf("committed pins are rejected: %v", err)
 	}
 }
 
