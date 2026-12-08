@@ -157,7 +157,18 @@ func (f *rotationFixture) source() func(context.Context) (string, error) {
 // rotation and the writer that receives the debug log of the source.
 func (f *rotationFixture) sourceWith(wait, poll time.Duration, logs io.Writer) func(context.Context) (string, error) {
 	f.t.Helper()
-	a := &app{
+	ts, err := f.app(wait, poll, logs).tokenSource()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ts
+}
+
+// app returns the app of one process with the wait bounds and debug log
+// writer of sourceWith. The test sets app.ctx to run a client setup under an
+// invocation context.
+func (f *rotationFixture) app(wait, poll time.Duration, logs io.Writer) *app {
+	return &app{
 		env: Env{
 			LookupEnv:        func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 			HTTPClient:       f.client,
@@ -166,11 +177,6 @@ func (f *rotationFixture) sourceWith(wait, poll time.Duration, logs io.Writer) f
 		},
 		logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
-	ts, err := a.tokenSource()
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return ts
 }
 
 // rotationWait bounds every wait of a rotation test, so that a regression
