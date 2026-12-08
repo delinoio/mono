@@ -546,8 +546,13 @@ func TestBillingRejectedCommands(t *testing.T) {
 				t.Fatalf("sandbox exec: %+v", res)
 			}
 			res = r.run("--format", "json", "sandbox", "exec", r.f.sb, "--", "echo", "hi")
-			if res.code != ExitDataPath || !strings.Contains(res.stdout, `"event":"data_path_error"`) || !strings.Contains(res.stdout, "https://accounts.delino.io") {
+			if res.code != ExitDataPath {
 				t.Fatalf("sandbox exec json: %+v", res)
+			}
+			events := decodeExecJSONEvents(t, res.stdout)
+			last := events[len(events)-1]
+			if last["event"] != "data_path_error" || last["message"] != "billing: "+billingMsg {
+				t.Fatalf("sandbox exec json: the final event is %v, want data_path_error with message %q", last, "billing: "+billingMsg)
 			}
 
 			res = r.run("file", "read", r.f.sb, "/etc/hosts")
