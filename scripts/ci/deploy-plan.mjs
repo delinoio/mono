@@ -1055,7 +1055,7 @@ export function main({
       );
       lines.push("");
       lines.push(
-        `Versioned and tagged: ${result.releases.map((r) => `${r.name}@${r.version}`).join(", ") || "none"}`,
+        `Planned version bumps and tags: ${result.releases.map((r) => `${r.name}@${r.version}`).join(", ") || "none"}`,
       );
     }
     appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
