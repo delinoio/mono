@@ -188,6 +188,71 @@ test(
 );
 
 test(
+  "killing only the owner stops the running command in its group",
+  { skip, timeout: 10_000 },
+  async (t) => {
+    // The command reports its parent, which is the owner, then blocks on a
+    // timer. Closing its stdin must not end it, so only a group kill can.
+    const { child, done, reap } = startProcessGroup(process.execPath, [
+      "-e",
+      "process.stdout.write(String(process.ppid)); setInterval(() => {}, 1000)",
+    ]);
+    t.after(() => reap().catch(() => {}));
+
+    const [chunk] = await once(child.stdout, "data", { signal: t.signal });
+    const ownerPid = Number(chunk.toString());
+    assert.ok(ownerPid > 0);
+    await waitFor(() => child.pid > 0, "the command pid report");
+    const commandPid = child.pid;
+    assert.notEqual(commandPid, ownerPid);
+
+    // Signal only the owner, never its group: the owner cannot run teardown.
+    process.kill(ownerPid, "SIGKILL");
+
+    await assert.rejects(done, /Fixture process owner disconnected/);
+    await assert.rejects(reap(), /Fixture process owner disconnected/);
+    await waitFor(() => !alive(commandPid), "the orphaned command to exit");
+  },
+);
+
+test(
+  "sends no group signal when the owner is lost after the command exited",
+  { skip, timeout: 10_000 },
+  async (t) => {
+    const { child, done, reap } = startProcessGroup(process.execPath, [
+      "-e",
+      "process.stdout.write(String(process.ppid))",
+    ]);
+    t.after(() => reap().catch(() => {}));
+    const result = await done;
+    assert.equal(result.status, 0);
+    const ownerPid = Number(result.stdout);
+    assert.ok(ownerPid > 0);
+    assert.ok(child.pid > 0);
+
+    // The group may be empty now, and its ID may be reused by another group.
+    // Pass owner-only signals through and record any group (negative) target.
+    const originalKill = process.kill;
+    const groupCalls = [];
+    const mock = t.mock.method(process, "kill", (pid, signal) => {
+      if (pid < 0) {
+        groupCalls.push({ pid, signal });
+        return true;
+      }
+      return originalKill.call(process, pid, signal);
+    });
+    try {
+      originalKill.call(process, ownerPid, "SIGKILL");
+      await assert.rejects(reap(), /Fixture process owner/);
+      await reap().catch(() => {});
+      assert.deepEqual(groupCalls, []);
+    } finally {
+      mock.mock.restore();
+    }
+  },
+);
+
+test(
   "rejects an invalid working directory URL without keeping the caller alive",
   { skip },
   () => {
