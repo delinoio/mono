@@ -369,6 +369,7 @@ func TestBillingStatus(t *testing.T) {
 				"status: blocked", "reason: account-required", "billing account: not linked",
 				"blocked since: 2026-11-02T03:04:05Z", "suspension time: 2026-11-05T03:04:05Z",
 				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
 			} {
 				if !strings.Contains(res.stdout, want) {
 					t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
@@ -417,8 +418,13 @@ func TestBillingStatus(t *testing.T) {
 			if out.Usage != nil {
 				t.Fatalf("an unlinked organization must see the status only, got usage %s", out.Usage)
 			}
-			if !strings.Contains(res.stderr, "organization settings page") || !strings.Contains(res.stderr, "https://accounts.delino.io") {
-				t.Fatalf("the JSON mode note goes to standard error: %+v", res)
+			for _, want := range []string{
+				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
+			} {
+				if !strings.Contains(res.stderr, want) {
+					t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, res)
+				}
 			}
 		})
 	}
