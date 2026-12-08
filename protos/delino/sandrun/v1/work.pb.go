@@ -426,7 +426,10 @@ type ListRequestsRequest struct {
 	RunnerProfileId string         `protobuf:"bytes,4,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
 	Kind            WorkloadKind   `protobuf:"varint,5,opt,name=kind,proto3,enum=delino.sandrun.v1.WorkloadKind" json:"kind,omitempty"`
 	States          []RequestState `protobuf:"varint,6,rep,packed,name=states,proto3,enum=delino.sandrun.v1.RequestState" json:"states,omitempty"`
-	// Include terminal requests. Default: only QUEUED, STARTING and RUNNING.
+	// Include terminal requests. A nonempty states filter takes precedence: the
+	// server then returns exactly the requested states and ignores this field.
+	// When states is empty, true selects every state and false (the default)
+	// selects only QUEUED, STARTING and RUNNING.
 	IncludeEnded  bool `protobuf:"varint,7,opt,name=include_ended,json=includeEnded,proto3" json:"include_ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -778,7 +781,11 @@ type ListRunnersRequest struct {
 	PageToken       string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	RunnerProfileId string                 `protobuf:"bytes,4,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
 	States          []RunnerState          `protobuf:"varint,5,rep,packed,name=states,proto3,enum=delino.sandrun.v1.RunnerState" json:"states,omitempty"`
-	// Include terminal runners. Default: only non-terminal runners.
+	// Include terminal runners. A nonempty states filter takes precedence: the
+	// server then returns exactly the requested states and ignores this field.
+	// When states is empty, true selects every state and false (the default)
+	// selects only the non-terminal states CREATING, PREPARING, WARM,
+	// WAITING_FOR_WORK, BUSY and DELETING.
 	IncludeEnded  bool `protobuf:"varint,6,opt,name=include_ended,json=includeEnded,proto3" json:"include_ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
