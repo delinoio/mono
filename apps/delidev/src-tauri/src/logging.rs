@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -43,6 +43,12 @@ const LOG_FILE_NAME: &str = "delidev.log";
 /// Name of the lock file that serializes rotation between processes. It is
 /// not a rotation generation, and rotation never moves or deletes it.
 const LOCK_FILE_NAME: &str = "delidev.log.lock";
+/// Name of the lock file that marks the active sinks. Every running sink holds
+/// a shared lock on it for its whole lifetime, and a start rotates only when
+/// it can take the exclusive lock, which proves that no sink is active. Like
+/// the rotation lock file, it is not a rotation generation, and rotation never
+/// moves or deletes it.
+const SINK_LOCK_FILE_NAME: &str = "delidev.log.sink";
 /// Size at which the active log file rotates at the next start.
 const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of rotated files kept next to the active file
@@ -89,6 +95,16 @@ fn lock_rotation(dir: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
+/// Opens the sink lock file, which marks the sinks that are active in the log
+/// directory (see [`SINK_LOCK_FILE_NAME`]).
+fn open_sink_lock(dir: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(SINK_LOCK_FILE_NAME))
+}
+
 /// Shifts `delidev.log` to `delidev.log.1` (and so on) when it reached
 /// `max_bytes`. The oldest rotated file is dropped.
 ///
@@ -133,6 +149,28 @@ fn rotate_logs_with(
     Ok(())
 }
 
+/// The open active log file together with the shared sink lock that tells
+/// later starts that this sink is active.
+///
+/// The file is declared first, so the sink lock stays held until the file is
+/// closed. The operating system also releases the sink lock when the process
+/// exits, so a crashed process never keeps later starts from rotating.
+struct LogSink {
+    file: File,
+    // Held only for its lifetime; the lock is released when the handle drops.
+    _sink_lock: File,
+}
+
+impl Write for LogSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Creates the log directory, rotates old files and opens the active file for
 /// appending.
 ///
@@ -140,7 +178,16 @@ fn rotate_logs_with(
 /// `delidev.log.lock` in the log directory. The size check, the rotation and
 /// the creation of the active file run under that lock, so a second start
 /// sees the fresh active file of the first one and does not rotate again.
-fn open_log_file(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<File> {
+///
+/// A start rotates only when no other sink is active. Each running sink holds
+/// a shared lock on `delidev.log.sink`, and a start rotates only when it takes
+/// the exclusive lock on that file without waiting. Renaming the active file
+/// under a running sink would leave that process writing into
+/// `delidev.log.1` (Rust opens files with `FILE_SHARE_DELETE` on Windows), so
+/// a start that finds another sink appends to the existing file and leaves the
+/// archives intact. The returned sink keeps its own shared lock until it is
+/// dropped.
+fn open_log_file(dir: &Path, max_bytes: u64, keep: u32) -> io::Result<LogSink> {
     open_log_file_with(dir, max_bytes, keep, || {})
 }
 
@@ -150,21 +197,42 @@ fn open_log_file_with(
     max_bytes: u64,
     keep: u32,
     after_size_check: impl FnOnce(),
-) -> io::Result<File> {
+) -> io::Result<LogSink> {
     fs::create_dir_all(dir)?;
     // The lock is released when `_lock` is dropped after the active file is
     // open, including on the error paths.
     let _lock = lock_rotation(dir)?;
-    rotate_logs_with(dir, max_bytes, keep, after_size_check)?;
-    OpenOptions::new()
+    let sink_lock = open_sink_lock(dir)?;
+    match sink_lock.try_lock() {
+        Ok(()) => {
+            // No sink holds a shared lock, so no other process writes to the
+            // active file and the rotation cannot redirect a running sink.
+            // Other starts cannot probe the sink lock before this one
+            // releases the rotation lock, so replacing the exclusive lock
+            // with a shared one leaves no window for a competing probe.
+            rotate_logs_with(dir, max_bytes, keep, after_size_check)?;
+            sink_lock.unlock()?;
+        }
+        Err(TryLockError::WouldBlock) => {
+            // Another sink is active: append to its file and keep the
+            // archives. The next start after every sink closed rotates.
+        }
+        Err(TryLockError::Error(err)) => return Err(err),
+    }
+    sink_lock.lock_shared()?;
+    let file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log_file_path(dir, 0))
+        .open(log_file_path(dir, 0))?;
+    Ok(LogSink {
+        file,
+        _sink_lock: sink_lock,
+    })
 }
 
 /// Writer handle that locks the shared log file for each event.
 #[derive(Clone)]
-struct SharedFile(Arc<Mutex<File>>);
+struct SharedFile(Arc<Mutex<LogSink>>);
 
 impl Write for SharedFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -461,6 +529,201 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(log_file_path(&dir, 2)).unwrap(), "OLD-1");
         assert_eq!(fs::read_to_string(log_file_path(&dir, 0)).unwrap(), "");
+        assert!(!log_file_path(&dir, 3).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Serializes the child spawn of
+    /// [`start_with_a_sink_in_another_process_keeps_archives`] with the tests
+    /// that assert on the release of a sink lock. On Unix, `fork` copies every
+    /// open file descriptor of the test process into the child until the child
+    /// calls `exec`, and a `flock` lock lasts until every copy of its open file
+    /// description is closed. A sink dropped by another test thread during
+    /// that window would therefore still look active. Windows handles are not
+    /// inherited, and nothing outside tests forks while it holds a sink.
+    static SPAWN_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Seeds an oversized active file and two archives.
+    fn seed_oversized_log(dir: &Path) {
+        fs::write(log_file_path(dir, 0), "OLD-ACTIVE-0123456789").unwrap();
+        fs::write(log_file_path(dir, 1), "OLD-1").unwrap();
+        fs::write(log_file_path(dir, 2), "OLD-2").unwrap();
+    }
+
+    /// Asserts that rotation moved the seeded files by exactly one generation.
+    fn assert_rotated_once(dir: &Path) {
+        assert_eq!(
+            fs::read_to_string(log_file_path(dir, 1)).unwrap(),
+            "OLD-ACTIVE-0123456789"
+        );
+        assert_eq!(fs::read_to_string(log_file_path(dir, 2)).unwrap(), "OLD-1");
+        assert!(!log_file_path(dir, 3).exists());
+    }
+
+    /// Asserts that no start rotated: the seeded archives are unchanged.
+    fn assert_archives_intact(dir: &Path) {
+        assert_eq!(fs::read_to_string(log_file_path(dir, 1)).unwrap(), "OLD-1");
+        assert_eq!(fs::read_to_string(log_file_path(dir, 2)).unwrap(), "OLD-2");
+        assert!(!log_file_path(dir, 3).exists());
+    }
+
+    /// A start that finds an active sink must not rename the active file under
+    /// it: it appends and keeps the archives. Once every sink is closed, the
+    /// next start rotates the oversized file once.
+    #[test]
+    fn start_with_an_active_sink_appends_and_keeps_archives() {
+        let _spawn_guard = SPAWN_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = temp_dir("sink-active");
+        // The first sink is the only start that rotates the seeded files.
+        let mut first = open_log_file(&dir, 16, 2).unwrap();
+        first
+            .write_all(b"first sink line, past the limit\n")
+            .unwrap();
+        seed_archives(&dir);
+
+        // The active file is oversized now, but the first sink still writes
+        // to it, so the second start appends instead of rotating.
+        let mut second = open_log_file(&dir, 16, 2).unwrap();
+        second.write_all(b"second sink line\n").unwrap();
+        first.write_all(b"first sink again\n").unwrap();
+        assert_archives_intact(&dir);
+        assert_eq!(
+            fs::read_to_string(log_file_path(&dir, 0)).unwrap(),
+            "first sink line, past the limit\nsecond sink line\nfirst sink again\n"
+        );
+
+        // One closed sink is not enough: the other one still writes.
+        drop(first);
+        drop(open_log_file(&dir, 16, 2).unwrap());
+        assert_archives_intact(&dir);
+
+        // After every sink closed, the next start rotates once.
+        drop(second);
+        drop(open_log_file(&dir, 16, 2).unwrap());
+        assert_eq!(
+            fs::read_to_string(log_file_path(&dir, 1)).unwrap(),
+            "first sink line, past the limit\nsecond sink line\nfirst sink again\n"
+        );
+        assert_eq!(fs::read_to_string(log_file_path(&dir, 2)).unwrap(), "OLD-1");
+        assert!(!log_file_path(&dir, 3).exists());
+        assert_eq!(fs::read_to_string(log_file_path(&dir, 0)).unwrap(), "");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Replaces the archives with a known pair next to the current active
+    /// file.
+    fn seed_archives(dir: &Path) {
+        fs::write(log_file_path(dir, 1), "OLD-1").unwrap();
+        fs::write(log_file_path(dir, 2), "OLD-2").unwrap();
+    }
+
+    #[test]
+    fn rotation_without_an_active_sink_shifts_once() {
+        let dir = temp_dir("sink-idle");
+        seed_oversized_log(&dir);
+        drop(open_log_file(&dir, 16, 2).unwrap());
+        assert_rotated_once(&dir);
+        // The sink lock file is not a rotation generation.
+        assert!(dir.join(SINK_LOCK_FILE_NAME).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Closing a sink must not leave it marked as active.
+    #[test]
+    fn dropped_sink_releases_its_lock() {
+        let _spawn_guard = SPAWN_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = temp_dir("sink-release");
+        drop(open_log_file(&dir, 16, 2).unwrap());
+        let probe = open_sink_lock(&dir).unwrap();
+        assert!(
+            probe.try_lock().is_ok(),
+            "the dropped sink still holds a lock"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Environment variable that selects the log directory of the sink holder
+    /// child (see [`sink_holder_child`]).
+    const SINK_HOLDER_DIR_ENV: &str = "DELIDEV_TEST_SINK_HOLDER_DIR";
+
+    /// Child side of [`start_with_a_sink_in_another_process_keeps_archives`].
+    /// Without the environment variable it does nothing. With it, the test
+    /// binary acts as a second DeliDev process: it opens a sink, reports
+    /// readiness and holds the sink until its standard input closes.
+    #[test]
+    fn sink_holder_child() {
+        let Some(dir) = std::env::var_os(SINK_HOLDER_DIR_ENV) else {
+            return;
+        };
+        let mut sink = open_log_file(Path::new(&dir), 16, 2).unwrap();
+        sink.write_all(b"child line\n").unwrap();
+        println!("sink-ready");
+        io::stdout().flush().unwrap();
+        let mut rest = Vec::new();
+        io::Read::read_to_end(&mut io::stdin(), &mut rest).unwrap();
+    }
+
+    /// The issue scenario with a real second process: a relaunch while the
+    /// first process still logs keeps the archives, and the first start after
+    /// that process exits rotates once.
+    #[test]
+    fn start_with_a_sink_in_another_process_keeps_archives() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
+
+        let dir = temp_dir("sink-process");
+        let spawn_guard = SPAWN_GUARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "logging::tests::sink_holder_child",
+                "--nocapture",
+            ])
+            .env(SINK_HOLDER_DIR_ENV, &dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        drop(spawn_guard);
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        loop {
+            let line = lines
+                .next()
+                .expect("the child exited before it opened its sink")
+                .unwrap();
+            if line.trim() == "sink-ready" {
+                break;
+            }
+        }
+        seed_archives(&dir);
+        // Make the active file oversized while the child's sink is open.
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(log_file_path(&dir, 0))
+            .unwrap();
+        file.write_all(b"0123456789abcdef0123456789\n").unwrap();
+        drop(file);
+
+        let mut relaunch = open_log_file(&dir, 16, 2).unwrap();
+        relaunch.write_all(b"relaunch line\n").unwrap();
+        assert_archives_intact(&dir);
+        assert!(
+            fs::read_to_string(log_file_path(&dir, 0))
+                .unwrap()
+                .ends_with("relaunch line\n")
+        );
+        drop(relaunch);
+
+        // The child exits, which releases its sink lock.
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        drop(open_log_file(&dir, 16, 2).unwrap());
+        let rotated = fs::read_to_string(log_file_path(&dir, 1)).unwrap();
+        assert!(rotated.ends_with("relaunch line\n"), "{rotated:?}");
+        assert_eq!(fs::read_to_string(log_file_path(&dir, 2)).unwrap(), "OLD-1");
         assert!(!log_file_path(&dir, 3).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
