@@ -566,6 +566,11 @@ func (h *fakeRelay) writeFile(r *connect.Request[ownsandv1.WriteFileRequest]) (*
 	if offset < 0 || offset > math.MaxInt64-length {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid chunk offset"))
 	}
+	// Mirror the production validators: reject before any write state exists
+	// so an oversized chunk is neither staged nor published.
+	if length > datapath.MaxFileChunkSize {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("chunk exceeds the maximum file chunk size"))
+	}
 	write := h.f.fileWrites[id]
 	if write == nil {
 		if path == "" {
