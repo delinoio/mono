@@ -78,6 +78,8 @@ type fakeServer struct {
 	createEndReason ownsandv1.SandboxEndReason
 	// getSandboxIDs are the sandbox IDs of the GetSandbox requests, in order.
 	getSandboxIDs []string
+	// listSandboxRequests are the ListSandboxes requests, in order.
+	listSandboxRequests []*ownsandv1.ListSandboxesRequest
 	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
 	// in order.
 	listOrgPageSizes []int32
@@ -298,6 +300,9 @@ func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1
 }
 
 func (h *fakeSandbox) ListSandboxes(_ context.Context, r *connect.Request[ownsandv1.ListSandboxesRequest]) (*connect.Response[ownsandv1.ListSandboxesResponse], error) {
+	h.f.mu.Lock()
+	h.f.listSandboxRequests = append(h.f.listSandboxRequests, proto.Clone(r.Msg).(*ownsandv1.ListSandboxesRequest))
+	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListSandboxesResponse{
 		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
 		NextPageToken: cmp.Or(h.f.nextPageToken, "next"),

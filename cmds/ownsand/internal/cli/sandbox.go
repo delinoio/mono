@@ -247,20 +247,23 @@ func (a *app) sandboxList(ctx context.Context, name string, args []string) error
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
+	// Validate --state before the organization and credential setup, as
+	// device list does, so that a usage error never depends on sign-in.
+	var st *ownsandv1.SandboxState
+	if *state != "" {
+		parsed, err := parseSandboxState(*state)
+		if err != nil {
+			return err
+		}
+		st = &parsed
+	}
 	org, err := a.orgSetup()
 	if err != nil {
 		return err
 	}
-	req := &ownsandv1.ListSandboxesRequest{OrganizationId: org, PageSize: page.size, PageToken: page.token, IncludeEnded: *ended}
+	req := &ownsandv1.ListSandboxesRequest{OrganizationId: org, PageSize: page.size, PageToken: page.token, IncludeEnded: *ended, State: st}
 	if *device != "" {
 		req.DeviceId = device
-	}
-	if *state != "" {
-		st, err := parseSandboxState(*state)
-		if err != nil {
-			return err
-		}
-		req.State = &st
 	}
 	res, err := a.client.Sandboxes().List(ctx, req)
 	if err != nil {
