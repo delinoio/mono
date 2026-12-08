@@ -93,8 +93,17 @@ exports.run = (args) => {
   if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
+  // Like the real CLI, help and version flags before \`--\` print and exit
+  // without creating anything; flags after \`--\` are forwarded to the app.
   const [platform, subcommand] = args;
-  if (subcommand === "init" && !args.includes("--help")) {
+  const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  const printsOnly = own.some(
+    (arg) =>
+      arg === "--help" ||
+      arg === "--version" ||
+      /^-[dvhV]*[hV][dvhV]*$/.test(arg),
+  );
+  if (subcommand === "init" && !printsOnly) {
     const gen = join("src-tauri", "gen");
     const host = join(gen, platform === "ios" ? "apple" : "android");
     const icons =
@@ -2539,6 +2548,41 @@ for (const platform of ["android", "ios"]) {
       // No pending marker, host project or post-init icon work.
       assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
       assert.doesNotMatch(result.stderr, /Applied|Kept the icons/);
+    });
+  }
+}
+
+// A help or version flag after `init` only prints, so it must not leave the
+// pending marker that later lets a real init overwrite customized host icons.
+for (const platform of ["android", "ios"]) {
+  for (const flag of ["--help", "-h", "-hv", "--version", "-V", "-dV"]) {
+    test(`leaves no mobile state for ${platform} init ${flag}`, (t) => {
+      const { invoke, root } = mobileIconFixture(t);
+      const args = [platform, "init", flag];
+      const result = invoke(args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { cli: "stock", args });
+      assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
+      assert.doesNotMatch(result.stderr, /Applied|Kept the icons/);
+    });
+  }
+
+  // These are not help or version requests: `-ch` and `--config=--version`
+  // carry a config value, and a flag after `--` belongs to the app. The init
+  // still creates the host and installs the tracked icons.
+  for (const rest of [["-ch"], ["--config=--version"], ["--", "--version"]]) {
+    test(`still installs icons for ${platform} init ${rest.join(" ")}`, (t) => {
+      const { invoke, root } = mobileIconFixture(t);
+      const result = invoke([platform, "init", ...rest]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /Applied/);
+      assert.equal(existsSync(join(root, "src-tauri", "gen")), true);
+      assert.equal(
+        existsSync(
+          join(root, "src-tauri", "gen", `.delidev-pending-icons-${platform}`),
+        ),
+        false,
+      );
     });
   }
 }
