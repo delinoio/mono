@@ -38,7 +38,17 @@ const (
 	// acknowledgeIgnoredInterrupt runs the CLI with the SIGINT disposition the
 	// parent inherited as ignored, without normalising it first.
 	acknowledgeIgnoredInterrupt = "acknowledge-ignored-interrupt"
-	interruptAcknowledgmentFD   = 3
+	// gateInterrupt and gateIgnoredInterrupt stop the CLI between the
+	// cancellation by the first interrupt and the handoff to the restored
+	// disposition, so a test can deliver the second interrupt in that window.
+	// The child acknowledges the cancellation, then waits until the test closes
+	// the gate. The ignored variant keeps the inherited SIG_IGN.
+	gateInterrupt        = "gate-interrupt"
+	gateIgnoredInterrupt = "gate-ignored-interrupt"
+	// interruptAcknowledgmentFD receives the acknowledgments. interruptGateFD
+	// is the read end of the gate pipe.
+	interruptAcknowledgmentFD = 3
+	interruptGateFD           = 4
 )
 
 func TestMain(m *testing.M) {
@@ -46,12 +56,13 @@ func TestMain(m *testing.M) {
 	switch mode {
 	case "1":
 		main()
-	case acknowledgeInterrupt, consumeSecondInterrupt, acknowledgeIgnoredInterrupt:
-		if mode == acknowledgeIgnoredInterrupt && !signal.Ignored(os.Interrupt) {
+	case acknowledgeInterrupt, consumeSecondInterrupt, acknowledgeIgnoredInterrupt, gateInterrupt, gateIgnoredInterrupt:
+		ignoredMode := mode == acknowledgeIgnoredInterrupt || mode == gateIgnoredInterrupt
+		if ignoredMode && !signal.Ignored(os.Interrupt) {
 			fmt.Fprintln(os.Stderr, "SIGINT must be inherited as ignored")
 			os.Exit(1)
 		}
-		if mode != acknowledgeIgnoredInterrupt && signal.Ignored(os.Interrupt) {
+		if !ignoredMode && signal.Ignored(os.Interrupt) {
 			// Go restores an inherited ignore when notification stops. Catch
 			// SIGINT and re-exec so the kernel resets it to the default.
 			signal.Notify(make(chan os.Signal, 1), os.Interrupt)
@@ -60,7 +71,21 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		ack := os.NewFile(interruptAcknowledgmentFD, "interrupt acknowledgment")
-		os.Exit(runSandRun(func() {
+		if mode == gateInterrupt || mode == gateIgnoredInterrupt {
+			gate := os.NewFile(interruptGateFD, "interrupt gate")
+			os.Exit(runSandRun(func() {
+				writeInterruptAcknowledgment(ack)
+				// The test closes the write end to open the gate. The read
+				// returns at EOF; any other result is also a release.
+				_, _ = gate.Read(make([]byte, 1))
+			}, func() {
+				// Reaching the restoration means the second interrupt did not
+				// end the CLI. Acknowledge so the test sees that and fails.
+				defer ack.Close()
+				writeInterruptAcknowledgment(ack)
+			}))
+		}
+		os.Exit(runSandRun(nil, func() {
 			defer ack.Close()
 			if mode == consumeSecondInterrupt {
 				// Catch the second signal before acknowledging the first. Restore
