@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import yaml from "js-yaml";
 import {
   fingerprint,
   generate,
@@ -596,6 +597,100 @@ test("flow and block YAML frontmatter links are localized and validated", async 
     (await inspect(await loadProject(root))).issues.join("\n"),
     /Unknown document route in ko\/home\.md: \/missing/u,
   );
+});
+
+test("a doubled quote in a single-quoted YAML link is part of the validated route", async (t) => {
+  const { root } = await fixture(t);
+  const frontmatter = (link) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      "  actions:",
+      `    - { text: Start, link: ${link} }`,
+      "---",
+      "# Home",
+      "",
+    ].join("\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  const single = frontmatter("'/guide''s/'");
+  await writeFile(sourcePath, single);
+
+  // Only the route that the YAML scalar decodes to satisfies the link.
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/guide''s\//u,
+  );
+  await rm(join(root, "docs/en/guide.md"));
+  await writeFile(join(root, "docs/en/guide's.md"), "# Guide\n");
+  await loadProject(root);
+  // The double-quoted equivalent names the same route.
+  await writeFile(sourcePath, frontmatter('"/guide\'s/"'));
+  await loadProject(root);
+
+  // The rewrite keeps the escape, so the scalar still decodes to the route.
+  await writeFile(sourcePath, single);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/home.md"), "utf8");
+  assert.equal(localized, single.replace("'/guide''s/'", "'/ko/guide''s/'"));
+  const [, front] = localized.split("---\n");
+  assert.equal(yaml.load(front).hero.actions[0].link, "/ko/guide's/");
+
+  // A preserved route is compared as a whole, in decoded form.
+  const route = new Set(["/guide's"]);
+  assert.equal(localizeLinks(single, "ko", "en", route), single);
+  assert.equal(
+    localizeLinks(single, "ko", "en", new Set(["/guide"])),
+    single.replace("'/guide''s/'", "'/ko/guide''s/'"),
+  );
+});
+
+test("source-only validation reads Markdown escapes, character references and percent escapes", async (t) => {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.pages.push("a(b)c.md", "a&b.md", "pricing/100%.md");
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await mkdir(join(root, "docs/en/pricing"), { recursive: true });
+  await writeFile(join(root, "docs/en/a(b)c.md"), "# Parens\n");
+  await writeFile(join(root, "docs/en/a&b.md"), "# Ampersand\n");
+  await writeFile(join(root, "docs/en/pricing/100%.md"), "# Percent\n");
+  const body = (...links) => `# Home\n\n${links.join("\n")}\n`;
+  const sourcePath = join(root, "docs/en/home.md");
+  const known = body(
+    "[A](/a\\(b\\)c)",
+    "[B](/a&amp;b)",
+    "[C](</a&#38;b#top>)",
+    "[D](/pricing/100%)",
+    "[E](/pricing/100%25?q=1)",
+    "[F]: /a&#x26;b",
+  );
+  await writeFile(sourcePath, known);
+  await loadProject(root);
+
+  // The English-only routes keep their written spelling when the page is
+  // localized.
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(await readFile(join(root, "docs/ko/home.md"), "utf8"), known);
+
+  // Unknown routes are still rejected, in every spelling.
+  for (const unknown of [
+    "[X](/missing\\(b\\))",
+    "[X](/missing&amp;b)",
+    "[X](/pricing/200%)",
+    "[X](/a\\&amp;b)",
+  ]) {
+    await writeFile(sourcePath, body("[A](/a&amp;b)", unknown));
+    await assert.rejects(
+      loadProject(root),
+      new RegExp(
+        `Unknown document route in home\\.md: ${unknown
+          .slice(4, -1)
+          .replace(/[\\^$*+?.()|[\]{}]/gu, "\\$&")}`,
+        "u",
+      ),
+      unknown,
+    );
+  }
 });
 
 // A block `link:` key can take its scalar from the next indented line, after
