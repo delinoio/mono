@@ -212,7 +212,8 @@ function createSessionListOptions(
 
 /**
  * Invalidates the cached session lists that match `queryKey`. A list that is
- * loading a further page ("Show more") is not cancelled: the default
+ * loading a further page ("Show more"), or has that load paused while the
+ * browser is offline, is not cancelled: the default
  * invalidation would cancel that fetch and refetch only the cached pages, so
  * the user's click would append nothing. Such a list is invalidated without
  * cancelling and again once its continuation settles, which reloads it then.
@@ -223,13 +224,12 @@ async function reconcileSessionLists(
   predicate: (query: Query) => boolean = () => true,
 ): Promise<void> {
   const cache = queryClient.getQueryCache();
-  const continuing = cache
-    .findAll({ queryKey, predicate })
-    .filter(
-      (query) =>
-        query.state.fetchStatus === "fetching" &&
-        query.state.fetchMeta?.fetchMore !== undefined,
-    );
+  const continuing = cache.findAll({ queryKey, predicate }).filter(
+    (query) =>
+      // A fetch paused by a lost connection keeps its continuation too.
+      query.state.fetchStatus !== "idle" &&
+      query.state.fetchMeta?.fetchMore !== undefined,
+  );
   const rest = (query: Query) =>
     predicate(query) && !continuing.includes(query);
   const pending = [
@@ -255,7 +255,7 @@ async function reconcileSessionLists(
   await Promise.all(pending);
 }
 
-/** Resolves once `query` is no longer fetching. */
+/** Resolves once `query` is no longer fetching or paused. */
 function settled(cache: QueryCache, query: Query): Promise<void> {
   return new Promise((resolve) => {
     if (query.state.fetchStatus === "idle") return resolve();
