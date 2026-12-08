@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -67,6 +68,14 @@ func TestReadWorkerCannotCreateAfterClose(t *testing.T) { //nolint:paralleltest 
 	first := newCloseTestServer(t, dir)
 	hook, started, release := newReadPreparationGate(t)
 	first.reads.openHook = hook
+	// Count every snapshot create attempt without creating a file, so the
+	// test fails when the closed guard is skipped even if the create would
+	// have failed in the removed state directory.
+	var createAttempts atomic.Int32
+	first.reads.createFile = func(string, int, os.FileMode) (*os.File, error) {
+		createAttempts.Add(1)
+		return nil, errors.New("snapshot create attempted after close")
+	}
 	const readID = "read-close-create"
 	e, err := first.reads.begin(readID, src)
 	if err != nil {
@@ -86,6 +95,9 @@ func TestReadWorkerCannotCreateAfterClose(t *testing.T) { //nolint:paralleltest 
 	release()
 	waitClosed(t, e.ready)
 	first.reads.wg.Wait()
+	if n := createAttempts.Load(); n != 0 {
+		t.Fatalf("old worker attempted %d snapshot creates after close, want 0", n)
+	}
 	var op *opError
 	if !errors.As(e.err, &op) || op.code != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("snapshot error after close: %v, want unavailable", e.err)
