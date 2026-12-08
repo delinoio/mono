@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,4 +76,108 @@ func TestTokenSourceRefreshesWhenStoreLockReleasesInTime(t *testing.T) {
 	}
 	f.assertCalls("rt-0")
 	f.assertStored("rt-1", "jwt")
+}
+
+func TestSDKSetupReturnsCancellationWhileStoreLockHeld(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	a := f.app(io.Discard)
+	tr := &countingTransport{}
+	a.env.HTTPClient = &http.Client{Transport: tr}
+	holdStoreLock(t, f.store.Dir)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	time.AfterFunc(200*time.Millisecond, cancel)
+	a.ctx = ctx
+	start := time.Now()
+	c, err := a.sdk()
+	if !errors.Is(err, context.Canceled) || c != nil {
+		t.Fatalf("sdk() = %v, %v, want a nil client and the cancellation", c, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("returned after %v, want about the cancellation", elapsed)
+	}
+	tr.assertNoRequests(t)
+	f.assertCalls()
+}
+
+func TestSDKSetupReturnsDeadlineWhileStoreLockHeld(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	a := f.app(io.Discard)
+	tr := &countingTransport{}
+	a.env.HTTPClient = &http.Client{Transport: tr}
+	holdStoreLock(t, f.store.Dir)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	a.ctx = ctx
+	start := time.Now()
+	c, err := a.sdk()
+	if !errors.Is(err, context.DeadlineExceeded) || c != nil {
+		t.Fatalf("sdk() = %v, %v, want a nil client and the caller deadline", c, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("returned after %v, want about the caller deadline", elapsed)
+	}
+	tr.assertNoRequests(t)
+	f.assertCalls()
+}
+
+func TestSDKSetupAlreadyCanceledDoesNotWaitForStoreLock(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	a := f.app(io.Discard)
+	holdStoreLock(t, f.store.Dir)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	a.ctx = ctx
+	start := time.Now()
+	if _, err := a.sdk(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("sdk() error = %v, want the cancellation", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("returned after %v, want no wait for the lock", elapsed)
+	}
+	f.assertCalls()
+}
+
+func TestSDKSetupLoadsCredentialsWhenStoreLockReleasesInTime(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	a := f.app(io.Discard)
+	release := holdStoreLock(t, f.store.Dir)
+	time.AfterFunc(200*time.Millisecond, release)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	a.ctx = ctx
+	if c, err := a.sdk(); err != nil || c == nil {
+		t.Fatalf("sdk() = %v, %v, want a client after the lock releases", c, err)
+	}
+	if a.tokens == nil {
+		t.Fatal("the client has no Logto token source")
+	}
+}
+
+func TestSDKSetupWithAPIKeyIgnoresHeldStoreLock(t *testing.T) {
+	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
+	a := f.app(io.Discard)
+	lookup := a.env.LookupEnv
+	a.env.LookupEnv = func(k string) (string, bool) {
+		if k == EnvAPIKey {
+			return "sk-test", true
+		}
+		return lookup(k)
+	}
+	holdStoreLock(t, f.store.Dir)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	a.ctx = ctx
+	start := time.Now()
+	if c, err := a.sdk(); err != nil || c == nil {
+		t.Fatalf("sdk() = %v, %v, want a client without a credential read", c, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("returned after %v, want no wait for the lock", elapsed)
+	}
 }
