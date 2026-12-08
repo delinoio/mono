@@ -232,7 +232,11 @@ async function expectWrappedChatTitle({
     const lines = Array.from(text.getClientRects());
     return {
       viewportWidth: window.innerWidth,
-      documentWidth: document.documentElement.scrollWidth,
+      // Overflow beyond the content viewport; a classic scrollbar narrows
+      // `clientWidth` below `innerWidth`, so compare with `clientWidth`.
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
       lineCount: lines.length,
       fitsHeading: lines.every(
         (line) => line.left >= bounds.left && line.right <= bounds.right,
@@ -241,7 +245,7 @@ async function expectWrappedChatTitle({
   });
 
   expect(layout.viewportWidth).toBe(320);
-  expect(layout.documentWidth).toBe(320);
+  expect(layout.pageOverflow).toBe(0);
   expect(layout.lineCount).toBeGreaterThan(1);
   expect(layout.fitsHeading).toBe(true);
 }
@@ -533,8 +537,13 @@ describe("localized account navigation", () => {
         }
 
         expect(
-          await browser.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(320);
+          await browser.evaluate(() => ({
+            viewportWidth: window.innerWidth,
+            pageOverflow:
+              document.documentElement.scrollWidth -
+              document.documentElement.clientWidth,
+          })),
+        ).toEqual({ viewportWidth: 320, pageOverflow: 0 });
         await app.screenshot(`account-controls-${lang}-${page}`);
 
         await browser.keyboard.press("Tab"); // Brand link
@@ -563,6 +572,9 @@ describe("account navigation at intermediate widths", () => {
   /** Measures the top bar controls against the viewport. */
   const measureTopbar = () => {
     const viewport = window.innerWidth;
+    // Controls must stay inside the content viewport, which a classic
+    // scrollbar makes narrower than `innerWidth`.
+    const contentWidth = document.documentElement.clientWidth;
     const controls = Array.from(
       document.querySelectorAll<HTMLElement>(
         ".topbar .brand, .topbar .org-switcher, .topbar .language-select, .topbar-links a, .topbar-links button",
@@ -570,12 +582,14 @@ describe("account navigation at intermediate widths", () => {
     );
     return {
       viewport,
-      documentWidth: document.documentElement.scrollWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
       hasControls: controls.length >= 5,
       outside: controls
         .filter((control) => {
           const box = control.getBoundingClientRect();
-          return box.left < 0 || box.right > viewport;
+          return box.left < 0 || box.right > contentWidth;
         })
         .map((control) => control.className || control.tagName),
     };
@@ -603,7 +617,7 @@ describe("account navigation at intermediate widths", () => {
         const measured = await browser.evaluate(measureTopbar);
         expect(measured).toEqual({
           viewport: width,
-          documentWidth: width,
+          pageOverflow: 0,
           hasControls: true,
           outside: [],
         });
@@ -1591,7 +1605,10 @@ describe("chat view", () => {
       )!;
       const panel = article.querySelector(".disclosure-panel")!;
       return {
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         panelOverflow: panel.scrollWidth - panel.clientWidth,
         labels: Array.from(article.querySelectorAll(".resource-link"), (p) => ({
           overflow: p.scrollWidth - p.clientWidth,
@@ -1601,7 +1618,8 @@ describe("chat view", () => {
         })),
       };
     });
-    expect(fits.documentWidth).toBe(320);
+    expect(fits.viewportWidth).toBe(320);
+    expect(fits.pageOverflow).toBe(0);
     expect(fits.panelOverflow).toBeLessThanOrEqual(0);
     expect(fits.labels).toHaveLength(3);
     for (const label of fits.labels) {
@@ -2853,7 +2871,9 @@ describe("chat view", () => {
           fitsMessage:
             imageBounds.left >= messageBounds.left &&
             imageBounds.right <= messageBounds.right,
-          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          overflow:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
         };
       }, imageSelector);
 
@@ -2916,7 +2936,10 @@ describe("chat view", () => {
           ),
         codeScrolls: code.scrollWidth > code.clientWidth,
         codeFits: code.getBoundingClientRect().right <= card.right + 0.5,
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         nameLength: name.length,
       };
     }, longName);
@@ -2927,7 +2950,8 @@ describe("chat view", () => {
     expect(layout.captionFits).toBe(true);
     expect(layout.codeScrolls).toBe(true);
     expect(layout.codeFits).toBe(true);
-    expect(layout.documentWidth).toBe(320);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
 
     await tool.scrollIntoView();
     await app.screenshot("chat-tool-diff-caption-320px");
@@ -2979,7 +3003,10 @@ describe("chat view", () => {
         });
       }
       return {
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         tool: measureRows(".chat-tool-locations li"),
         plan: measureRows(".chat-plan li"),
       };
@@ -2994,7 +3021,8 @@ describe("chat view", () => {
       ).toBe(true);
       expect(rows.every((row) => row.lineCount > 0 && row.textFits)).toBe(true);
     }
-    expect(layout.documentWidth).toBe(320);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
 
     await tool.getByText(`${longPath}:12`, { exact: true }).scrollIntoView();
     await app.screenshot("chat-tool-locations-320px");
@@ -3032,8 +3060,11 @@ describe("chat view", () => {
       const lines = Array.from(range.getClientRects());
       const bounds = root.getBoundingClientRect();
       return {
-        documentWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
+        viewportWidth: window.innerWidth,
+        contentWidth: document.documentElement.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         panelOverflow: panel.scrollWidth - panel.clientWidth,
         rootOverflow: root.scrollWidth - root.clientWidth,
         lineCount: new Set(lines.map((line) => line.top)).size,
@@ -3048,8 +3079,9 @@ describe("chat view", () => {
     expect(layout.textFits).toBe(true);
     expect(layout.panelOverflow).toBeLessThanOrEqual(0);
     expect(layout.rootOverflow).toBeLessThanOrEqual(0);
-    expect(layout.right).toBeLessThanOrEqual(layout.innerWidth);
-    expect(layout.documentWidth).toBe(layout.innerWidth);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.right).toBeLessThanOrEqual(layout.contentWidth);
+    expect(layout.pageOverflow).toBe(0);
 
     await thought.scrollIntoView();
     await app.screenshot("chat-thought-320px");
@@ -3298,12 +3330,17 @@ describe("settings", () => {
           // The header box itself extending past the viewport.
           headerRight: header.getBoundingClientRect().right,
           // Page-level horizontal overflow.
-          page: document.documentElement.scrollWidth - window.innerWidth,
+          page:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
           viewport: window.innerWidth,
+          // The content viewport excludes a classic scrollbar.
+          contentWidth: document.documentElement.clientWidth,
         };
       });
       expect(overflow.inner).toBeLessThanOrEqual(0);
-      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.viewport);
+      expect(overflow.viewport).toBe(320);
+      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.contentWidth);
       expect(overflow.page).toBeLessThanOrEqual(0);
 
       await addSecret.tap();

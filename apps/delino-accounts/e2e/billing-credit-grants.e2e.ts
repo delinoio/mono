@@ -74,7 +74,8 @@ describe("credit grant amounts", () => {
             ),
             listClipped: list.scrollWidth > list.clientWidth,
             pageScrolls:
-              document.documentElement.scrollWidth > window.innerWidth,
+              document.documentElement.scrollWidth >
+              document.documentElement.clientWidth,
             amountCount: (message.textContent ?? "").split(amount).length - 1,
             wrapped: message.getBoundingClientRect().height > lineHeight * 1.5,
             probeWhiteSpace,
