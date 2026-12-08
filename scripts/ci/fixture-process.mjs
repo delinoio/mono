@@ -207,6 +207,26 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     commandExit.resolve(status);
   }
 
+  // When the owner dies on its own (for example SIGKILL or a crash), its
+  // teardown handlers never run and the command would keep running in the
+  // owner's group. Kill that group once, with no wait, so cleanup is bounded.
+  // A process group ID cannot be reused while any member of the group is
+  // alive, so signal it only while the command has not reported an exit. Once
+  // the command has exited, the group may be empty and its ID may belong to an
+  // unrelated group. Never signal from repeated reap() calls.
+  let ownerGroupKilled = false;
+  function killOrphanedGroup() {
+    if (ownerGroupKilled || commandExited || child.pid === undefined) return;
+    if (!Number.isInteger(owner.pid) || owner.pid <= 1) return;
+    ownerGroupKilled = true;
+    try {
+      // The owner is detached, so its process group ID equals its PID.
+      process.kill(-owner.pid, "SIGKILL");
+    } catch {
+      // The group already ended.
+    }
+  }
+
   function loseOwner(error) {
     if (ownerError) return;
     ownerError = error;
@@ -257,12 +277,15 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   owner.once("error", loseOwner);
   owner.once("disconnect", () => {
     // The owner can disappear while a descendant still holds a pipe.
-    if (!stopping) loseOwner(new Error("Fixture process owner disconnected"));
+    if (stopping) return;
+    killOrphanedGroup();
+    loseOwner(new Error("Fixture process owner disconnected"));
   });
   owner.once("close", (status, signal) => {
     if (stopping && signal === "SIGKILL") {
       if (!commandExited) recordExit(null, signal);
     } else if (!ownerError) {
+      killOrphanedGroup();
       loseOwner(
         new Error(`Fixture process owner exited with ${signal ?? status}`),
       );
