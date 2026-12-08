@@ -66,9 +66,16 @@ const PUBLICATION_VARIABLES = Object.freeze([
 ]);
 
 // Every Git call gets an empty standard input, so `hash-object --stdin` hashes
-// the empty tree and no call can wait for the runner's input.
+// the empty tree and no call can wait for the runner's input. Standard error is
+// piped, so the thrown error carries Git's diagnostic and the CLI prints one
+// error record instead of a bare `fatal:` line followed by the record.
 const git = (cwd, ...args) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", input: "" }).trim();
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    input: "",
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
 
 function commitSha(value, name) {
   if (!/^[0-9a-f]{40}$/u.test(value ?? "") || /^0+$/u.test(value)) {

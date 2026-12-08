@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup, startProcessGroup } from "./fixture-process.mjs";
 
 const skip =
@@ -215,6 +216,58 @@ test(
   },
 );
 
+// Run the helper in a subprocess so a leaked owner keeps that process alive
+// until the watchdog kills it, which the test reports as a failure.
+function runHelperScript(source) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { startProcessGroup } from ${JSON.stringify(helperUrl)};\n${source}`,
+    ],
+    { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL" },
+  );
+}
+
+test(
+  "passes non-string environment values to the command like native spawn",
+  { skip },
+  () => {
+    const result = runHelperScript(`
+      const run = startProcessGroup(
+        "/bin/sh",
+        ["-c", 'printf "%s|%s" "$BIG" "\${OMITTED-unset}"'],
+        { env: { ...process.env, BIG: 1n, OMITTED: undefined } },
+      );
+      const { status, stdout } = await run.done;
+      await run.reap();
+      process.stdout.write(\`\${status}:\${stdout}\`);
+    `);
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "0:1|unset");
+  },
+);
+
+test(
+  "rejects launch options that cannot be sent without keeping the caller alive",
+  { skip },
+  () => {
+    const result = runHelperScript(`
+      import assert from "node:assert/strict";
+      assert.throws(
+        () => startProcessGroup(process.execPath, [], { cwd: 1n }),
+        /serialize a BigInt/,
+      );
+    `);
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
 test(
   "runs and reaps a command with a file URL working directory",
   { skip },
@@ -246,6 +299,41 @@ test(
     } finally {
       await assert.rejects(reap(), { code: "ENOTDIR" });
     }
+  },
+);
+
+// GNU timeout moves itself and its command into a new process group, so the
+// owner's group kill cannot reach them. The command holds the captured pipes.
+test(
+  "teardown stops a command that GNU timeout moved to another process group",
+  { skip: skip || deadlineSkipReason(), timeout: 20_000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "fixture-process-timeout-"));
+    const pidFile = join(dir, "pid");
+    let pid;
+    t.after(() => {
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const run = startProcessGroup("timeout", [
+      "30",
+      "sh",
+      "-c",
+      'echo $$ > "$1.tmp" && mv "$1.tmp" "$1" && exec sleep 30',
+      "sh",
+      pidFile,
+    ]);
+
+    await waitFor(() => existsSync(pidFile), "the wrapped command");
+    pid = Number(readFileSync(pidFile, "utf8"));
+    const started = Date.now();
+    await run.reap();
+
+    assert.ok(
+      Date.now() - started < 10_000,
+      "teardown waited for the inner timeout",
+    );
+    await waitFor(() => !alive(pid), "the wrapped command to stop");
   },
 );
 
