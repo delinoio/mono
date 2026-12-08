@@ -237,6 +237,84 @@ func TestFirstInterruptEndsMCPWithBlockedStdout(t *testing.T) {
 	}
 }
 
+// TestInputEOFEndsMCPWithBlockedStdout closes the input of a server whose
+// response write is blocked on a full pipe that the client keeps open without
+// reading. The server must stop the blocked write, cancel the active transfer
+// and exit with status 0 without an interrupt.
+func TestInputEOFEndsMCPWithBlockedStdout(t *testing.T) {
+	started, canceled := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != sandrunv1connect.DevSessionServiceGetDevSessionProcedure {
+			http.NotFound(w, r)
+			return
+		}
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-t.Context().Done():
+		}
+	}))
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	cmd := sandRunCommand(t, srv.URL, "mcp", "--org", "fixture-org")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close() })
+	readEnd, writeEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = readEnd.Close() })
+	cmd.Stdout = writeEnd
+	ended := startSandRun(t, cmd)
+	// The child holds its own copy; only the read end stays open here.
+	_ = writeEnd.Close()
+
+	var requests strings.Builder
+	requests.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n")
+	requests.WriteString(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	requests.WriteString(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"download","arguments":{"session_id":"fixture-session","guest_path":"file","local_path":"fixture","wait_seconds":1}}}` + "\n")
+	// The tool list responses exceed any pipe buffer many times over.
+	for i := 3; i < 500; i++ {
+		fmt.Fprintf(&requests, `{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`+"\n", i)
+	}
+	// Write from a goroutine: the server stops reading while its writes block.
+	go func() {
+		_, _ = stdin.Write([]byte(requests.String()))
+		_ = stdin.Close()
+	}()
+	select {
+	case <-started:
+	case <-ended:
+		t.Fatalf("SandRun exited before starting the transfer: %v", cmd.ProcessState)
+	case <-time.After(10 * time.Second):
+		t.Fatal("SandRun did not start the transfer")
+	}
+	// The input is closed and nothing reads stdout. Without the fix the
+	// process stays alive until the test ends.
+	deadline, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	select {
+	case <-canceled:
+	case <-deadline.Done():
+		t.Fatal("the transfer RPC was not canceled after the input ended")
+	}
+	select {
+	case <-ended:
+		if !cmd.ProcessState.Success() {
+			t.Fatalf("SandRun exited with %v, want exit 0", cmd.ProcessState)
+		}
+	case <-deadline.Done():
+		t.Fatal("SandRun did not exit after its input ended with a blocked stdout")
+	}
+}
+
 func TestFirstInterruptPrintsExecAttachCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
