@@ -176,6 +176,10 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if d.HostOS == ownsandv1.HostOs_HOST_OS_WINDOWS && req.GuestOS == ownsandv1.GuestOs_GUEST_OS_LINUX && req.DiskGiB > validate.MaxHyperVLinuxDiskGiB {
 		return Permanent, "the request needs more disk than a Hyper-V Linux guest supports"
 	}
+	// Hyper-V prepares a Windows guest disk as a VHDX, which has a size limit.
+	if d.HostOS == ownsandv1.HostOs_HOST_OS_WINDOWS && req.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS && req.DiskGiB > validate.MaxHyperVWindowsDiskGiB {
+		return Permanent, "the request needs more disk than a Hyper-V Windows guest supports"
+	}
 	// Hyper-V rounds an odd memory up to an even number of MiB. The largest
 	// signed 64-bit value is odd, and its rounded value, 2^63, does not fit in
 	// a signed 64-bit integer, so the agent rejects it. EffectiveMemoryMiB

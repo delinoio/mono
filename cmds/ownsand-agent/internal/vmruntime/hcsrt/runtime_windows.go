@@ -480,6 +480,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		if err := checkWindowsGuestHost(); err != nil {
 			return nil, err
 		}
+		if err := checkVHDXDiskGiB(spec.Resources.GetDiskGib()); err != nil {
+			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
+		}
 		if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 			return nil, fmt.Errorf("%w: Windows sandboxes run only with network mode NONE in this version", vmruntime.ErrUnsupported)
 		}

@@ -45,9 +45,14 @@ const (
 	// MaxHyperVLinuxDiskGiB is the largest disk_gib of a Linux guest on a
 	// Windows (Hyper-V) host: Hyper-V attaches a fixed VHD of at most 2040
 	// GiB. The scheduler skips Windows hosts above it, and the Windows agent
-	// rejects the spec before it allocates a disk. Windows guests use VHDX
-	// and have no such limit.
+	// rejects the spec before it allocates a disk.
 	MaxHyperVLinuxDiskGiB int64 = 2040
+	// MaxHyperVWindowsDiskGiB is the largest disk_gib of a Windows guest on a
+	// Windows (Hyper-V) host: a VHDX virtual disk holds at most 64 TB
+	// (2^46 bytes, 65536 GiB; MS-VHDX section 2.6.2.2). The scheduler skips
+	// Windows hosts above it, and the Windows agent rejects the spec before it
+	// copies or grows a disk.
+	MaxHyperVWindowsDiskGiB int64 = 64 << 10
 	// MaxTTL is the largest max_ttl (exactly 7 days is valid).
 	MaxTTL = 7 * 24 * time.Hour
 	// DefaultPageSize and MaxPageSize apply to every list RPC.

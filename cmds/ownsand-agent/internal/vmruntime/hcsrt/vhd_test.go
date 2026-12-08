@@ -184,6 +184,21 @@ func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
 	}
 }
 
+func TestCheckVHDXDiskGiB(t *testing.T) {
+	t.Parallel()
+	if vhdxMaxSize>>30 != validate.MaxHyperVWindowsDiskGiB {
+		t.Fatalf("vhdxMaxSize is %d GiB, scheduler limit is %d GiB", vhdxMaxSize>>30, validate.MaxHyperVWindowsDiskGiB)
+	}
+	if err := checkVHDXDiskGiB(65536); err != nil {
+		t.Fatalf("65536 GiB rejected: %v", err)
+	}
+	for _, gib := range []int64{65537, 70000} {
+		if err := checkVHDXDiskGiB(gib); err == nil {
+			t.Fatalf("%d GiB accepted", gib)
+		}
+	}
+}
+
 func TestCheckFixedVHDDiskGiB(t *testing.T) {
 	t.Parallel()
 	if vhdMaxSize>>30 != validate.MaxHyperVLinuxDiskGiB {
