@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -885,6 +886,47 @@ func TestMacOSSnapshotUnknownModel(t *testing.T) {
 	dec, err = Place(macSnapshotRequest(noModel), []Device{unknown, reporting}, now)
 	if err != nil || dec.DeviceID != "a-unknown" {
 		t.Fatalf("snapshot without a model = %+v, %v", dec, err)
+	}
+}
+
+func TestHyperVWindowsDiskLimit(t *testing.T) {
+	t.Parallel()
+	const limit = validate.MaxHyperVWindowsDiskGiB
+	windows := linuxDevice("hyper-v")
+	windows.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
+	windows.Limits.DiskGib = 100000
+	windows.Capabilities.FreeDiskBytes = 100000 << 30
+	windows.Capabilities.GuestOses = append(windows.Capabilities.GuestOses, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	windows.Capabilities.BuiltBaseImages = append(windows.Capabilities.BuiltBaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+	winGuest := func(gib int64) Request {
+		r := linuxRequest()
+		r.DiskGiB = gib
+		r.GuestOS, r.BaseImage, r.NetworkMode = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, ownsandv1.NetworkMode_NETWORK_MODE_NONE
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		gib  int64
+		want Outcome
+	}{
+		{"at the limit", limit, Eligible},
+		{"one GiB above the limit", limit + 1, Permanent},
+		{"70000 GiB", 70000, Permanent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, reason := Evaluate(winGuest(tc.gib), windows, now); got != tc.want {
+				t.Fatalf("Evaluate = %v (%s), want %v", got, reason, tc.want)
+			}
+		})
+	}
+	if _, err := Place(winGuest(limit+1), []Device{windows}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("Place above the limit = %v, want a failed precondition", err)
+	}
+	// The Linux guest rule keeps its own, lower limit.
+	linuxGuest := linuxRequest()
+	linuxGuest.DiskGiB = validate.MaxHyperVLinuxDiskGiB + 1
+	if got, _ := Evaluate(linuxGuest, windows, now); got != Permanent {
+		t.Fatalf("Linux guest above its fixed VHD limit = %v, want Permanent", got)
 	}
 }
 
