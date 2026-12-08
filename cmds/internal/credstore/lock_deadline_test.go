@@ -139,3 +139,115 @@ func TestLockCallerDeadlineEqualToRetryDeadline(t *testing.T) {
 		}
 	}
 }
+
+// deadlineOnlyContext reports a deadline while Err stays nil. It models the
+// instant at which the clock has reached the caller deadline but the context's
+// own timer has not marked the context done yet.
+type deadlineOnlyContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlineOnlyContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// TestLockRetrySuccessClassifiesDeadline covers a retry that takes the lock at
+// or after the retry deadline. The attempt is discarded, and the error is the
+// caller deadline when the caller deadline has elapsed and ErrLockTimeout
+// when only the store deadline has elapsed.
+func TestLockRetrySuccessClassifiesDeadline(t *testing.T) {
+	t.Parallel()
+	const budget = lockPollInterval + 2*time.Millisecond
+	for _, tc := range []struct {
+		name string
+		// callerDeadline is the caller deadline after the start. Zero means
+		// that it equals the retry deadline.
+		callerDeadline time.Duration
+		retryDuration  time.Duration
+		wantDeadline   bool
+		wantTimeout    bool
+	}{
+		{
+			name:          "shared deadline reached by the retry",
+			retryDuration: 2 * time.Millisecond,
+			wantDeadline:  true,
+		},
+		{
+			name:          "shared deadline passed by the retry",
+			retryDuration: 3 * time.Millisecond,
+			wantDeadline:  true,
+		},
+		{
+			name:           "store deadline reached while the caller has time",
+			callerDeadline: time.Hour,
+			retryDuration:  2 * time.Millisecond,
+			wantTimeout:    true,
+		},
+		{
+			name:           "store deadline passed while the caller has time",
+			callerDeadline: time.Hour,
+			retryDuration:  3 * time.Millisecond,
+			wantTimeout:    true,
+		},
+		{
+			name:          "retry inside the shared budget",
+			retryDuration: time.Millisecond,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			f, err := openLockFile(filepath.Join(dir, LockFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.Close() })
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				callerDeadline := start.Add(budget)
+				if tc.callerDeadline != 0 {
+					callerDeadline = start.Add(tc.callerDeadline)
+				}
+				ctx := deadlineOnlyContext{Context: context.Background(), deadline: callerDeadline}
+				attempts := 0
+				release, err := lockFileUntil(ctx, f, start.Add(budget), func(f *os.File) (bool, error) {
+					attempts++
+					if attempts == 1 {
+						return false, nil
+					}
+					time.Sleep(tc.retryDuration)
+					return tryLockFile(f)
+				})
+				if release != nil {
+					defer release()
+				}
+				if attempts != 2 {
+					t.Errorf("made %d attempts, want 2", attempts)
+				}
+				if !tc.wantDeadline && !tc.wantTimeout {
+					if err != nil || release == nil {
+						t.Fatalf("lock did not succeed: %v", err)
+					}
+					if contenderAcquires(t, dir) {
+						t.Fatal("a contender acquired the lock while it was held")
+					}
+					return
+				}
+				if release != nil {
+					t.Fatal("got a release function with a deadline error")
+				}
+				if tc.wantDeadline && (!errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLockTimeout)) {
+					t.Fatalf("got error %v, want the caller deadline", err)
+				}
+				if tc.wantTimeout && (!errors.Is(err, ErrLockTimeout) || errors.Is(err, context.DeadlineExceeded)) {
+					t.Fatalf("got error %v, want ErrLockTimeout", err)
+				}
+				if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+					t.Fatalf("expected the lock handle to be closed, got Close error %v", err)
+				}
+				if !contenderAcquires(t, dir) {
+					t.Fatal("a later contender could not acquire the lock after the deadline")
+				}
+			})
+		})
+	}
+}
