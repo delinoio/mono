@@ -77,3 +77,77 @@ func TestAbandonableWriterReleasesBlockedWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestAbandonableWriterAbandonsStalledWriteAfterInputEnds(t *testing.T) {
+	t.Parallel()
+	bw := blockingWriter{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	// Let the abandoned goroutine finish after the test.
+	defer close(bw.release)
+	w := newAbandonableWriter(t.Context(), bw)
+	w.grace = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { _, err := w.Write([]byte("frame")); done <- err }()
+	<-bw.entered
+	// A write blocked while the input is still open stays blocked: the
+	// client may still read it.
+	select {
+	case err := <-done:
+		t.Fatalf("Write returned %v before the input ended", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	w.InputEnded()
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("Write error = %v, want %v", err, io.ErrClosedPipe)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled Write was not abandoned after the input ended")
+	}
+	if _, err := w.Write([]byte("later")); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("Write after abandonment = %v, want %v", err, io.ErrClosedPipe)
+	}
+}
+
+// slowReaderWriter accepts one chunk per delay, like a client that reads its
+// output slowly but steadily.
+type slowReaderWriter struct {
+	delay time.Duration
+	buf   bytes.Buffer
+}
+
+func (s *slowReaderWriter) Write(p []byte) (int, error) {
+	time.Sleep(s.delay)
+	return s.buf.Write(p)
+}
+
+func TestAbandonableWriterKeepsProgressingWriteAfterInputEnds(t *testing.T) {
+	t.Parallel()
+	sink := &slowReaderWriter{delay: 20 * time.Millisecond}
+	w := newAbandonableWriter(t.Context(), sink)
+	w.grace = 500 * time.Millisecond
+	w.InputEnded()
+	// Thirty chunks take about 600 ms, longer than the grace period, but each
+	// chunk completes within it.
+	frame := bytes.Repeat([]byte("x"), 30*writeChunkSize)
+	n, err := w.Write(frame)
+	if err != nil || n != len(frame) {
+		t.Fatalf("Write = %d, %v, want the whole frame", n, err)
+	}
+	if sink.buf.Len() != len(frame) {
+		t.Fatalf("sink received %d bytes, want %d", sink.buf.Len(), len(frame))
+	}
+}
+
+func TestInputEndReaderReportsEnd(t *testing.T) {
+	t.Parallel()
+	ended := 0
+	r := &inputEndReader{ReadCloser: io.NopCloser(bytes.NewReader([]byte("ab"))), onEnd: func() { ended++ }}
+	buf := make([]byte, 8)
+	if n, err := r.Read(buf); n != 2 || err != nil || ended != 0 {
+		t.Fatalf("Read = %d, %v with %d end reports, want 2, nil, 0", n, err, ended)
+	}
+	if _, err := r.Read(buf); err != io.EOF || ended != 1 {
+		t.Fatalf("Read = %v with %d end reports, want EOF, 1", err, ended)
+	}
+}

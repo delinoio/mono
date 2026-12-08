@@ -6,6 +6,19 @@ import (
 	"context"
 	"io"
 	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	// inputEndStallGrace is how long a response write may make no progress
+	// after the MCP input ended before the writer abandons it. A client that
+	// sent its requests and closed standard input, but still reads the
+	// responses, keeps making progress and is unaffected.
+	inputEndStallGrace = 2 * time.Second
+	// writeChunkSize bounds one write to the underlying writer, so that the
+	// writer observes the progress of a large frame that a slow reader drains.
+	writeChunkSize = 16 << 10
 )
 
 // abandonableWriter writes frames on a dedicated goroutine so that the end of
@@ -21,6 +34,13 @@ import (
 // until the process exits, which follows Run returning. Frames keep their
 // order because the SDK serializes calls to Write, and a failed write is
 // reported to the caller of that Write, as with a direct write.
+//
+// The end of the MCP input (InputEnded) does not release a write by itself,
+// because the SDK finishes in-flight replies after input EOF and a one-shot
+// client may still read them. It starts a stall check instead: a write that
+// makes no progress for the grace period after the input ended is abandoned
+// as if the writer were closed, so a client that closed its input and stopped
+// reading its output cannot keep the server running.
 type abandonableWriter struct {
 	ctx       context.Context
 	w         io.Writer
@@ -28,6 +48,14 @@ type abandonableWriter struct {
 	closed    chan struct{}
 	closeOnce sync.Once
 	startOnce sync.Once
+
+	inputEnded     chan struct{}
+	inputEndedOnce sync.Once
+	// grace is the stall time after the input ended that abandons a write.
+	grace time.Duration
+	// progress is the Unix time in nanoseconds when a write last started or
+	// completed a chunk.
+	progress atomic.Int64
 }
 
 type writeRequest struct {
@@ -46,14 +74,46 @@ func newAbandonableWriter(ctx context.Context, w io.Writer) *abandonableWriter {
 		w:        w,
 		requests: make(chan writeRequest),
 		closed:   make(chan struct{}),
+
+		inputEnded: make(chan struct{}),
+		grace:      inputEndStallGrace,
 	}
+}
+
+// InputEnded tells the writer that the MCP input reached EOF or failed. A
+// write that then stalls is abandoned after the grace period.
+func (a *abandonableWriter) InputEnded() {
+	a.inputEndedOnce.Do(func() { close(a.inputEnded) })
+}
+
+func (a *abandonableWriter) markProgress() { a.progress.Store(time.Now().UnixNano()) }
+
+// writeChunks writes data in bounded chunks and records progress after each.
+func (a *abandonableWriter) writeChunks(data []byte) (int, error) {
+	if len(data) == 0 {
+		return a.w.Write(data)
+	}
+	written := 0
+	for written < len(data) {
+		chunk := data[written:min(written+writeChunkSize, len(data))]
+		n, err := a.w.Write(chunk)
+		written += n
+		a.markProgress()
+		if err != nil {
+			return written, err
+		}
+		if n < len(chunk) {
+			return written, io.ErrShortWrite
+		}
+	}
+	return written, nil
 }
 
 func (a *abandonableWriter) loop() {
 	for {
 		select {
 		case req := <-a.requests:
-			n, err := a.w.Write(req.data)
+			n, err := a.writeChunks(req.data)
 			req.result <- writeResult{n, err}
 		case <-a.closed:
 			return
@@ -75,6 +135,7 @@ func (a *abandonableWriter) Write(p []byte) (int, error) {
 	a.startOnce.Do(func() { go a.loop() })
 	// The goroutine owns its copy: it can outlive an abandoned Write.
 	req := writeRequest{data: append([]byte(nil), p...), result: make(chan writeResult, 1)}
+	a.markProgress()
 	select {
 	case a.requests <- req:
 	case <-a.closed:
@@ -89,6 +150,33 @@ func (a *abandonableWriter) Write(p []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	case <-a.ctx.Done():
 		return 0, io.ErrClosedPipe
+	case <-a.inputEnded:
+	}
+	return a.awaitAfterInputEnd(req)
+}
+
+// awaitAfterInputEnd waits for a write that is in flight when the input ends,
+// and abandons it when it makes no progress for the grace period.
+func (a *abandonableWriter) awaitAfterInputEnd(req writeRequest) (int, error) {
+	timer := time.NewTimer(a.grace)
+	defer timer.Stop()
+	for {
+		select {
+		case res := <-req.result:
+			return res.n, res.err
+		case <-a.closed:
+			return 0, io.ErrClosedPipe
+		case <-a.ctx.Done():
+			return 0, io.ErrClosedPipe
+		case <-timer.C:
+			idle := time.Since(time.Unix(0, a.progress.Load()))
+			if idle >= a.grace {
+				// Fail the later frames at once instead of stalling again.
+				_ = a.Close()
+				return 0, io.ErrClosedPipe
+			}
+			timer.Reset(a.grace - idle)
+		}
 	}
 }
 
