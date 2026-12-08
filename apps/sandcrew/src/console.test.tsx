@@ -50,7 +50,11 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import {
   afterEach,
@@ -1348,6 +1352,79 @@ describe("session list", () => {
       );
     } finally {
       held.resolve();
+    }
+  });
+
+  test("keeps an offline-paused continuation when a change reconciles the list", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    const pageTokens: string[] = [];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) pageTokens.push(input.pageToken);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const listQuery = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false });
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(listQuery()?.state.fetchStatus).toBe("idle"));
+      expect(within(list).getAllByRole("link")).toHaveLength(1);
+
+      // The browser goes offline: the click pauses the continuation fetch.
+      await act(async () => onlineManager.setOnline(false));
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() =>
+        expect(listQuery()?.state.fetchStatus).toBe("paused"),
+      );
+      expect(pageTokens).toHaveLength(0);
+      // A new session is not in the cached pages, so the list reconciles.
+      await act(async () => {
+        await client.createSession({
+          organizationId: ACME,
+          runnerProfileId: MOCK_IDS.linuxProfile,
+          label: "Offline continuation",
+          firstMessage: "hello",
+          vendor: AgentVendor.CLAUDE_CODE,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The reconciliation did not cancel the paused continuation.
+      expect(listQuery()?.state.fetchStatus).toBe("paused");
+      expect(listQuery()?.state.fetchMeta).toMatchObject({
+        fetchMore: { direction: "forward" },
+      });
+
+      await act(async () => onlineManager.setOnline(true));
+      await waitFor(() => expect(listQuery()?.state.fetchStatus).toBe("idle"));
+      // The continuation used the held next token ...
+      expect(pageTokens.length).toBeGreaterThan(0);
+      // ... and the list was refreshed after the page settled.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).toContain("Offline continuation"),
+      );
+      expect(
+        within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+          "link",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      onlineManager.setOnline(true);
     }
   });
 
