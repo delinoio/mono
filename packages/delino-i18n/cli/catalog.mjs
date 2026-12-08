@@ -332,6 +332,17 @@ function markdownLinkRanges(text, scan) {
     .map(({ start, end }) => ({ start, end }));
 }
 
+// How a route candidate is written, which decides how its route identity is
+// read: a Markdown destination has backslash escapes and character
+// references, a single-quoted YAML scalar escapes its quote by doubling it,
+// and every other YAML spelling is taken as written (other YAML escape forms
+// are not decoded).
+const DestinationSyntax = Object.freeze({
+  Markdown: "markdown",
+  YamlSingleQuoted: "yaml-single-quoted",
+  YamlLiteral: "yaml-literal",
+});
+
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
 // angle-enclosed; the node scanner owns both boundaries. A definition that
@@ -350,7 +361,7 @@ function* inlineDocumentLinks(text, scan) {
         (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
-      yield { start, end, destination };
+      yield { start, end, destination, syntax: DestinationSyntax.Markdown };
   }
 }
 
@@ -489,12 +500,17 @@ function* frontmatterLinkValues(yamlText) {
       if (quote === '"' || quote === "'") {
         start++;
         end = start;
-        while (
-          end < yamlText.length &&
-          yamlText[end] !== quote &&
-          !/[\r\n]/u.test(yamlText[end])
-        )
+        while (end < yamlText.length && !/[\r\n]/u.test(yamlText[end])) {
+          if (yamlText[end] === quote) {
+            // A doubled quote is the escaped quote of a single-quoted scalar.
+            if (quote === "'" && yamlText[end + 1] === "'") {
+              end += 2;
+              continue;
+            }
+            break;
+          }
           end++;
+        }
         if (yamlText[end] !== quote) end = start;
       } else {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
@@ -512,7 +528,16 @@ function* frontmatterLinkValues(yamlText) {
         index = Math.max(valueCursor, index + key[0].length);
         continue;
       }
-      if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
+      if (/^\/(?!\/)/u.test(destination))
+        yield {
+          start,
+          end,
+          destination,
+          syntax:
+            quote === "'"
+              ? DestinationSyntax.YamlSingleQuoted
+              : DestinationSyntax.YamlLiteral,
+        };
       index = Math.max(end, index + key[0].length);
       continue;
     }
@@ -557,10 +582,12 @@ function documentRoutes(text, scan) {
   const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const { start, end, destination } of frontmatterLinkValues(
-      match[1] ?? "",
-    ))
-      routes.push({ start: start + offset, end: end + offset, destination });
+    for (const route of frontmatterLinkValues(match[1] ?? ""))
+      routes.push({
+        ...route,
+        start: route.start + offset,
+        end: route.end + offset,
+      });
   }
   routes.sort((left, right) => left.start - right.start);
   // A frontmatter value that is also a Markdown destination counts once.
@@ -882,10 +909,121 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
-function routeFromDestination(destination) {
-  return documentRoute(
-    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
+// Named character references that a destination can use for a character that
+// is allowed in a path (the HTML names of ASCII punctuation and no-break
+// space). A reference outside this table stays literal text, so a route that
+// it names is not matched; add names here when a documentation path needs
+// them.
+const NAMED_CHARACTER_REFERENCES = new Map(
+  Object.entries({
+    excl: "!",
+    quot: '"',
+    QUOT: '"',
+    num: "#",
+    dollar: "$",
+    percnt: "%",
+    amp: "&",
+    AMP: "&",
+    apos: "'",
+    lpar: "(",
+    rpar: ")",
+    ast: "*",
+    midast: "*",
+    plus: "+",
+    comma: ",",
+    period: ".",
+    sol: "/",
+    colon: ":",
+    semi: ";",
+    lt: "<",
+    LT: "<",
+    equals: "=",
+    gt: ">",
+    GT: ">",
+    quest: "?",
+    commat: "@",
+    lsqb: "[",
+    lbrack: "[",
+    bsol: "\\",
+    rsqb: "]",
+    rbrack: "]",
+    Hat: "^",
+    lowbar: "_",
+    UnderBar: "_",
+    grave: "`",
+    DiacriticalGrave: "`",
+    lcub: "{",
+    lbrace: "{",
+    verbar: "|",
+    vert: "|",
+    VerticalLine: "|",
+    rcub: "}",
+    rbrace: "}",
+    nbsp: "\u00a0",
+  }),
+);
+
+// A backslash escape of ASCII punctuation, a numeric character reference
+// (1-6 hex or 1-7 decimal digits) or a named character reference.
+const MARKDOWN_ESCAPE_OR_REFERENCE =
+  /\\([!-/:-@[-`{-~])|&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|([A-Za-z][A-Za-z0-9]*));/gu;
+
+// A numeric reference to a control, surrogate, noncharacter or out-of-range
+// code point reads as U+FFFD, as a CommonMark renderer reads it.
+function numericCharacterReference(codePoint) {
+  const lowBits = codePoint & 0xffff;
+  return codePoint < 9 ||
+    codePoint === 11 ||
+    (codePoint > 13 && codePoint < 32) ||
+    (codePoint > 126 && codePoint < 160) ||
+    (codePoint > 0xd7ff && codePoint < 0xe000) ||
+    (codePoint > 0xfdcf && codePoint < 0xfdf0) ||
+    lowBits === 0xffff ||
+    lowBits === 0xfffe ||
+    codePoint > 0x10ffff
+    ? "\ufffd"
+    : String.fromCodePoint(codePoint);
+}
+
+// The text that a Markdown renderer makes of a written destination. One pass
+// reads each escape and reference, so `\&amp;` stays the text `&amp;`.
+function markdownDestinationText(destination) {
+  return destination.replace(
+    MARKDOWN_ESCAPE_OR_REFERENCE,
+    (written, escaped, hex, decimal, name) => {
+      if (escaped !== undefined) return escaped;
+      if (hex !== undefined)
+        return numericCharacterReference(parseInt(hex, 16));
+      if (decimal !== undefined)
+        return numericCharacterReference(Number(decimal));
+      return NAMED_CHARACTER_REFERENCES.get(name) ?? written;
+    },
   );
+}
+
+// Decodes each run of valid percent escapes. A `%` without two hex digits
+// stays literal, so `100%` and `100%25` name the same path, as in a rendered
+// link. A run that is not valid UTF-8 also stays literal.
+function decodePercentEscapes(value) {
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+// The route that a written destination names. The identity comes from the
+// value that the destination stands for, while the output keeps the written
+// spelling.
+function routeFromDestination({ destination, syntax }) {
+  let value = destination;
+  if (syntax === DestinationSyntax.Markdown)
+    value = markdownDestinationText(value);
+  else if (syntax === DestinationSyntax.YamlSingleQuoted)
+    value = value.replaceAll("''", "'");
+  return documentRoute(decodePercentEscapes(value.split(/[?#]/u)[0]).slice(1));
 }
 
 export function localizeLinks(
@@ -897,23 +1035,25 @@ export function localizeLinks(
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
   // Keep explicit locale routes and unprefixed source-only routes.
-  const localizeDestination = (destination) =>
-    preservedRoutes.has(routeFromDestination(destination))
-      ? destination
-      : prefix + destination;
+  const localizeDestination = (route) =>
+    preservedRoutes.has(routeFromDestination(route))
+      ? route.destination
+      : prefix + route.destination;
   return editOutsideCode(text, (masked, scan) => {
     const routes = documentRoutes(masked, scan);
     return replaceRanges(text, routes, (index) =>
-      localizeDestination(routes[index].destination),
+      localizeDestination(routes[index]),
     );
   });
 }
 
 function validateDocumentLinks(text, routes, path) {
   editOutsideCode(text, (masked, scan) => {
-    for (const { destination } of documentRoutes(masked, scan)) {
-      if (!routes.has(routeFromDestination(destination)))
-        throw new Error(`Unknown document route in ${path}: ${destination}`);
+    for (const route of documentRoutes(masked, scan)) {
+      if (!routes.has(routeFromDestination(route)))
+        throw new Error(
+          `Unknown document route in ${path}: ${route.destination}`,
+        );
     }
   });
 }
