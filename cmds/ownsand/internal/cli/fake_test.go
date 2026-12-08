@@ -430,6 +430,20 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 		events = append(events, stdout(0, "a\xe2\x82"))
 	case "stall-complete":
 		events = append(events, stdout(0, "ab"))
+	case "big-stdout":
+		// More output than a pipe holds, then the exec ends.
+		events = append(events, stdout(0, "ok\n"))
+		events = append(events, bigStdoutEvents(3, "")...)
+		events = append(events, exited(0, false))
+	case "stall-big-stdout":
+		// The same output, and the exec then stalls.
+		events = append(events, stdout(0, "ok\n"))
+		events = append(events, bigStdoutEvents(3, "")...)
+	case "stall-big-stdout-pending":
+		// The first chunk ends in the middle of a character, and the chunk
+		// that completes it carries more output than a pipe holds.
+		events = append(events, stdout(0, "ok\xe2\x82"))
+		events = append(events, bigStdoutEvents(4, "\xac")...)
 	case "trunc":
 		events = append(events, stdout(0, "ab"),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_OutputTruncated{OutputTruncated: &ownsandv1.ExecOutputTruncated{StdoutOffset: 5}}},
@@ -453,6 +467,25 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 		return ctx.Err()
 	}
 	return nil
+}
+
+// fakeBigStdoutSize is larger than the pipe capacity of Linux (64 KiB) and
+// macOS (up to 64 KiB), so writing it to a pipe that nobody reads blocks.
+const fakeBigStdoutSize = 1 << 20
+
+// bigStdoutEvents returns stdout events from offset that carry prefix and
+// then fakeBigStdoutSize bytes of "x" in chunks. The prefix is part of the
+// first chunk.
+func bigStdoutEvents(offset int64, prefix string) []*ownsandv1.ExecEvent {
+	const chunk = 256 << 10
+	var events []*ownsandv1.ExecEvent
+	for sent := 0; sent < fakeBigStdoutSize; sent += chunk {
+		data := prefix + strings.Repeat("x", chunk)
+		prefix = ""
+		events = append(events, stdout(offset, data))
+		offset += int64(len(data))
+	}
+	return events
 }
 
 // fakeReadChunk is the offset and size of one FileChunk the relay fake sent.
