@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildPlan, parseArgs, targets } from "./build.mjs";
+import { acquireBuildLock, buildPlan, parseArgs, targets } from "./build.mjs";
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -195,3 +198,205 @@ test("the build runs through a symlink to the script and builds nothing on impor
   assert.equal(imported.stdout, "");
   assert.equal(imported.stderr, "");
 });
+
+test("a second lock of the same output directory is refused until release", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sandcrew-bridge-lock-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const out = join(root, "dist");
+
+  const release = acquireBuildLock(out);
+  assert.ok(existsSync(`${out}.lock`));
+  assert.throws(
+    () => acquireBuildLock(out),
+    (error) => {
+      assert.ok(
+        error.message.includes(`another build of ${out} is in progress`),
+      );
+      assert.ok(
+        error.message.includes(`pid ${process.pid} and is still running`),
+      );
+      assert.ok(error.message.includes(`delete ${out}.lock`));
+      return true;
+    },
+  );
+  // A different output directory has its own lock.
+  const releaseOther = acquireBuildLock(join(root, "other"));
+  releaseOther();
+
+  release();
+  assert.equal(existsSync(`${out}.lock`), false);
+  acquireBuildLock(out)();
+});
+
+// Builds a fixture package whose `go` is a fake that records the invocation,
+// writes the requested binary with the invocation id and waits for a release
+// file, so that tests control how builds overlap. The fake is a Node script
+// behind a shebang, which Windows cannot run as `go` through execFileSync; the
+// in-process lock test above covers the lock semantics on every platform.
+function overlapFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "sandcrew-bridge-overlap-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fixture = join(root, "cmds/sandcrew-bridge");
+  const script = join(fixture, "scripts/build.mjs");
+  const pinsDir = join(fixture, "internal/pins");
+  const bin = join(root, "bin");
+  const state = join(root, "state");
+  for (const dir of [dirname(script), pinsDir, bin, state]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  copyFileSync(join(packageDir, "scripts/build.mjs"), script);
+  copyFileSync(
+    join(packageDir, "internal/pins/pins.json"),
+    join(pinsDir, "pins.json"),
+  );
+  copyFileSync(join(packageDir, "../../.nvmrc"), join(root, ".nvmrc"));
+  // The fake go is an extensionless CommonJS script. Node picks its module
+  // type from the nearest package.json, which belongs to the repository
+  // ("type": "module") when TMPDIR is inside the checkout, so pin it here.
+  writeFileSync(join(bin, "package.json"), '{"type":"commonjs"}\n');
+  const fakeGo = join(bin, "go");
+  writeFileSync(
+    fakeGo,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const output = args[args.indexOf("-o") + 1];
+const id = process.env.FAKE_GO_ID;
+fs.mkdirSync(process.env.FAKE_GO_STATE, { recursive: true });
+fs.writeFileSync(path.join(process.env.FAKE_GO_STATE, "started-" + id), "");
+const deadline = Date.now() + 30000;
+while (!fs.existsSync(path.join(process.env.FAKE_GO_STATE, "release-" + id))) {
+  if (Date.now() > deadline) process.exit(3);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+fs.writeFileSync(output, id + " " + process.env.GOOS + "-" + process.env.GOARCH);
+`,
+  );
+  chmodSync(fakeGo, 0o755);
+  const run = (id, extraArgs) => {
+    const child = spawn(
+      process.execPath,
+      [script, "--commit", "abc", ...extraArgs],
+      {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+          FAKE_GO_ID: id,
+          FAKE_GO_STATE: state,
+        },
+      },
+    );
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.stdout.resume();
+    t.after(() => child.kill());
+    const exited = new Promise((done) =>
+      child.on("close", (status) => done({ status, stderr })),
+    );
+    return { exited };
+  };
+  const waitFor = async (file) => {
+    const deadline = Date.now() + 20000;
+    while (!existsSync(join(state, file))) {
+      assert.ok(Date.now() < deadline, `timed out waiting for ${file}`);
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  };
+  const release = (id) => writeFileSync(join(state, `release-${id}`), "");
+  return { fixture, run, waitFor, release };
+}
+
+function outputFiles(out) {
+  return targets.map(({ goos, goarch }) =>
+    join(
+      out,
+      `${goos}-${goarch}`,
+      goos === "windows" ? "sandcrew-bridge.exe" : "sandcrew-bridge",
+    ),
+  );
+}
+
+test(
+  "an overlapping default build is refused and leaves the output of the first",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { fixture, run, waitFor, release } = overlapFixture(t);
+    const dist = join(fixture, "dist");
+
+    const first = run("first", []);
+    await waitFor("started-first");
+
+    // The first build is inside its first target; the second must not delete
+    // or write dist.
+    const second = run("second", []);
+    const refused = await second.exited;
+    assert.equal(refused.status, 1);
+    assert.ok(refused.stderr.includes("another build of"));
+    assert.ok(refused.stderr.includes(`${dist}.lock`));
+    assert.equal(existsSync(join(dist, "linux-amd64")), true);
+
+    release("first");
+    assert.equal((await first.exited).status, 0);
+    for (const file of outputFiles(dist)) {
+      assert.ok(readFileSync(file, "utf8").startsWith("first "), file);
+    }
+    assert.equal(existsSync(`${dist}.lock`), false);
+
+    // The lock is released, so the next default build runs and replaces dist.
+    release("third");
+    assert.equal((await run("third", []).exited).status, 0);
+    for (const file of outputFiles(dist)) {
+      assert.ok(readFileSync(file, "utf8").startsWith("third "), file);
+    }
+    assert.deepEqual(readdirSync(fixture).sort(), [
+      "dist",
+      "internal",
+      "scripts",
+    ]);
+  },
+);
+
+test(
+  "builds of distinct output directories overlap and stay independent",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { fixture, run, waitFor, release } = overlapFixture(t);
+    const outA = join(fixture, "out-a");
+    const outB = join(fixture, "out-b");
+
+    const a = run("a", ["--out", outA]);
+    const b = run("b", ["--out", outB]);
+    await waitFor("started-a");
+    await waitFor("started-b");
+    release("a");
+    release("b");
+    assert.equal((await a.exited).status, 0);
+    assert.equal((await b.exited).status, 0);
+    for (const file of outputFiles(outA)) {
+      assert.ok(readFileSync(file, "utf8").startsWith("a "), file);
+    }
+    for (const file of outputFiles(outB)) {
+      assert.ok(readFileSync(file, "utf8").startsWith("b "), file);
+    }
+    assert.equal(existsSync(`${outA}.lock`), false);
+    assert.equal(existsSync(`${outB}.lock`), false);
+  },
+);
+
+test(
+  "a failed build releases its lock",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { fixture } = overlapFixture(t);
+    const dist = join(fixture, "dist");
+    // A PATH without go makes the first compilation fail.
+    const result = spawnSync(
+      process.execPath,
+      [join(fixture, "scripts/build.mjs"), "--commit", "abc"],
+      { encoding: "utf8", env: { ...process.env, PATH: fixture } },
+    );
+    assert.notEqual(result.status, 0);
+    assert.equal(existsSync(`${dist}.lock`), false);
+  },
+);

@@ -9,11 +9,23 @@
 // build` of the CI workspace jobs does not cross-compile release binaries that
 // no pull request check uses.
 //
+// A build holds an exclusive lock on its output directory (the sibling
+// directory <out>.lock) from before it touches the output until it finishes. A
+// second build of the same output directory fails at once with a diagnostic and
+// leaves the output untouched, so the output never mixes binaries of two
+// invocations. Builds of different output directories do not interact.
+//
 // Usage: node scripts/build.mjs [--out <dir>] [--version <v>] [--commit <sha>]
 // SANDCREW_BRIDGE_VERSION and SANDCREW_BRIDGE_COMMIT are the defaults of
 // --version and --commit.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -137,32 +149,89 @@ function requireEmptyOutputDirectory(out) {
   }
 }
 
+function lockOwner(lock) {
+  try {
+    const { pid } = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8"));
+    if (!Number.isInteger(pid)) return "";
+    try {
+      process.kill(pid, 0);
+      return ` The owning build has pid ${pid} and is still running.`;
+    } catch (error) {
+      // EPERM means that the process exists but belongs to another user.
+      if (error.code === "EPERM") {
+        return ` The owning build has pid ${pid} and is still running.`;
+      }
+      return ` The owning build has pid ${pid}, which is no longer running.`;
+    }
+  } catch {
+    // The owner file is written just after the lock directory is created.
+    return "";
+  }
+}
+
+// Takes the exclusive build lock of an output directory and returns a function
+// that releases it. mkdir without recursion is an atomic exclusive create on
+// Linux, macOS and Windows, so exactly one of several overlapping builds wins.
+// A lock left behind by a killed build is not removed automatically, because
+// deciding that an owner is dead cannot be made race free without an OS file
+// lock; the diagnostic names the directory to delete.
+export function acquireBuildLock(out) {
+  const lock = `${out}.lock`;
+  mkdirSync(dirname(lock), { recursive: true });
+  try {
+    mkdirSync(lock);
+  } catch (error) {
+    if (error.code === "EEXIST") {
+      throw new Error(
+        `build: another build of ${out} is in progress (lock ${lock}).${lockOwner(lock)} Wait for it to finish, or build into another directory with --out. If no build is running, delete ${lock} and retry.`,
+      );
+    }
+    throw error;
+  }
+  const release = () => rmSync(lock, { recursive: true, force: true });
+  try {
+    writeFileSync(
+      join(lock, "owner.json"),
+      JSON.stringify({ pid: process.pid }),
+    );
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2), process.env);
   requireMatchingNodeVersion();
   if (options.commit === "") options.commit = headCommit();
-  if (options.customOut) {
-    requireEmptyOutputDirectory(options.out);
-    mkdirSync(options.out, { recursive: true });
-  } else {
-    rmSync(options.out, { recursive: true, force: true });
-  }
-  for (const step of buildPlan(options)) {
-    // A concurrent custom build must not reuse a target directory.
-    mkdirSync(dirname(step.output), { recursive: !options.customOut });
-    console.log(
-      JSON.stringify({
-        event: "sandcrew_bridge_build",
-        target: step.target,
-        version: options.version,
-        commit: options.commit,
-      }),
-    );
-    execFileSync("go", step.args, {
-      cwd: packageDir,
-      env: { ...process.env, ...step.env },
-      stdio: "inherit",
-    });
+  const release = acquireBuildLock(options.out);
+  try {
+    if (options.customOut) {
+      requireEmptyOutputDirectory(options.out);
+      mkdirSync(options.out, { recursive: true });
+    } else {
+      rmSync(options.out, { recursive: true, force: true });
+    }
+    for (const step of buildPlan(options)) {
+      // A concurrent custom build must not reuse a target directory.
+      mkdirSync(dirname(step.output), { recursive: !options.customOut });
+      console.log(
+        JSON.stringify({
+          event: "sandcrew_bridge_build",
+          target: step.target,
+          version: options.version,
+          commit: options.commit,
+        }),
+      );
+      execFileSync("go", step.args, {
+        cwd: packageDir,
+        env: { ...process.env, ...step.env },
+        stdio: "inherit",
+      });
+    }
+  } finally {
+    release();
   }
 }
 
