@@ -14,7 +14,9 @@
 #   network Docker network that the container joins.
 #
 # With --check-routes-before-restart, check a running container against the
-# Caddyfile that it would read on restart. The caller holds the proxy lock.
+# Caddyfile that it would read on restart: compare the service routes, then run
+# `caddy validate` with the image of the running container, in the same
+# temporary container as a replacement check. The caller holds the proxy lock.
 #
 # Create Caddy with the pinned image and the `local` log driver. Recreate
 # an existing container if its image or log driver differs. Recreation
@@ -352,23 +354,37 @@ check_running_proxy() (
     return 1
   fi
   etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
-  if [[ "$action" == replace ]]; then
+  if [[ "$action" != reload ]]; then
     # `caddy adapt` only translates the Caddyfile. A Caddyfile can adapt and
     # keep every service route, yet stop Caddy from starting (for example a
-    # `tls` directive that names a missing file). Provision the same file with
-    # the replacement image before the only running proxy goes away. The
-    # container has no network and reads the same bind mount read-only.
+    # `tls` directive that names a missing file). Provision the same file
+    # before the only running proxy goes away: with the replacement image
+    # before a replacement, and with the image of the running container before
+    # a Docker restart, which restarts that container and makes it read the
+    # file again. The container has no network and reads the same bind mount
+    # read-only.
     # Provisioning can write to the storage directories (for example the
     # local CA of `tls internal`), so /data and /config are scratch tmpfs
     # mounts: validation neither fails on a read-only volume nor changes the
     # certificates and state of the running proxy. Caddy writes the diagnostic
     # to standard error; the script then exits and the old container keeps
     # running.
+    local validate_image failure
+    if [[ "$action" == restart ]]; then
+      # The container records the reference that it was created from (a digest
+      # reference in a provisioned deployment), and `docker restart` starts
+      # that image again. `--check-routes-before-restart` has no target image.
+      validate_image="$current_image"
+      failure="error: the running caddy container's image cannot start with the provisioning Caddyfile; Docker is not restarted. Fix the Caddyfile and rerun provisioning."
+    else
+      validate_image="$caddy_image"
+      failure="error: the replacement Caddy image cannot start with the provisioning Caddyfile; the running caddy container is unchanged. Fix the Caddyfile and rerun provisioning."
+    fi
     if ! run_check_container validate --network none \
       --volume "$root/caddy:/etc/caddy:ro" \
       --tmpfs /data --tmpfs /config \
-      "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null; then
-      echo "error: the replacement Caddy image cannot start with the provisioning Caddyfile; the running caddy container is unchanged. Fix the Caddyfile and rerun provisioning." >&2
+      "$validate_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null; then
+      echo "$failure" >&2
       return 1
     fi
   fi

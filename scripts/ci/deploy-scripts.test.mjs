@@ -9982,6 +9982,7 @@ function provisionFixture(
     useLogHelpers = false,
     activeState = "active",
     liveReadFails = false,
+    validateFails = false,
     chownFails = false,
     mvFails = false,
   } = {},
@@ -10065,6 +10066,13 @@ case "$1 $2" in
   'info --format') cat driver ;;
   'container ls') if [[ -f active-caddy.json ]]; then echo caddy-id; fi ;;
   'container inspect') echo 'fixture-image|true|local' ;;
+  'run --rm')
+    # The temporary container that provisions the Caddyfile (caddy validate).
+    if [[ "$PROVISION_VALIDATE_FAILS" == true ]]; then
+      echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
+      exit 1
+    fi
+    ;;
   'exec caddy-id')
     ${requireProxyLock}
     case "$3" in
@@ -10190,6 +10198,7 @@ touch "$2/caddy-started"
           PROVISION_DAEMON_DOWN: String(daemonDown),
           PROVISION_ACTIVE_STATE: activeState,
           PROVISION_LIVE_READ_FAILS: String(liveReadFails),
+          PROVISION_VALIDATE_FAILS: String(validateFails),
           PROVISION_CHOWN_FAILS: String(chownFails),
           PROVISION_MV_FAILS: String(mvFails),
           VPS_PROXY_LOCK_TIMEOUT: "0",
@@ -10446,6 +10455,10 @@ test(
       driver = "json-file",
       onDisk = "json-file",
       liveReadFails = false,
+      validateFails = false,
+      // Whether the guard reaches `caddy validate` (it needs a live restart
+      // that the route check lets through).
+      validated = false,
       diagnostic,
     } of [
       {
@@ -10465,8 +10478,17 @@ test(
         liveReadFails: true,
         diagnostic: /could not read the live Caddy configuration and tag/,
       },
-      { candidate: live },
-      { candidate: live, onDisk: "local" },
+      {
+        // The Caddyfile adapts and keeps every route, but Caddy cannot start
+        // with it, so the restart would take the only proxy down.
+        candidate: live,
+        validateFails: true,
+        validated: true,
+        diagnostic:
+          /running caddy container's image cannot start with the provisioning Caddyfile; Docker is not restarted/,
+      },
+      { candidate: live, validated: true },
+      { candidate: live, onDisk: "local", validated: true },
       {
         candidate: live,
         onDisk: "local",
@@ -10477,6 +10499,7 @@ test(
       const fixture = provisionFixture(t, {
         useLogHelpers: true,
         liveReadFails,
+        validateFails,
       });
       mkdirSync(dirname(fixture.route), { recursive: true });
       mkdirSync(dirname(fixture.lock), { recursive: true });
@@ -10522,6 +10545,23 @@ test(
         );
       }
       assert.equal(result.dockerCalls.includes(caddyRead), driver !== "local");
+      // The guard validates the Caddyfile with the image of the running
+      // container, in a temporary container without network or live volumes.
+      const validations = result.dockerCalls.filter((call) =>
+        call.includes(" caddy validate "),
+      );
+      if (validated) {
+        assert.equal(validations.length, 1, String(validations));
+        assert.equal(
+          validations[0].replace(
+            /caddy-check-validate-\d+/,
+            "caddy-check-validate-PID",
+          ),
+          `docker --host ${systemDockerHost} run --rm --name caddy-check-validate-PID --network none --volume ${fixture.dir}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config fixture-image caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`,
+        );
+      } else {
+        assert.deepEqual(validations, []);
+      }
       for (const [path, content] of recovery) {
         assert.equal(readFileSync(path, "utf8"), content);
       }
@@ -11590,6 +11630,70 @@ test(
       );
       assert.equal(result.container, `${settings} ${logDriver}`, label);
     }
+  },
+);
+
+// `configure-docker-logs.sh` runs this mode before it restarts Docker, which
+// restarts the container with the image it was created from.
+const caddyRestartGuard = ["--check-routes-before-restart", "/srv/delino"];
+const caddyRestartValidate = (image) =>
+  caddyReplacementValidate().replace(caddyImage, image);
+
+test(
+  "start-caddy validates the Caddyfile with the running image before a Docker restart",
+  caddyReloadFixture,
+  (t) => {
+    // An image other than the pinned one proves that the check uses the image
+    // of the running container, not a replacement target.
+    const result = runCaddy(t, {
+      inspect: `${oldCaddyImage} true`,
+      args: caddyRestartGuard,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+      caddyRestartValidate(oldCaddyImage),
+    ]);
+    // A stopped container or an absent one needs no check before a restart.
+    for (const inspect of [`${oldCaddyImage} false`, undefined]) {
+      const skipped = runCaddy(t, { inspect, args: caddyRestartGuard });
+      assert.equal(skipped.status, 0, skipped.stderr);
+      assert.ok(
+        !skipped.calls.some((call) => call.includes(" caddy validate ")),
+        String(inspect),
+      );
+    }
+  },
+);
+
+test(
+  "start-caddy fails the restart guard when the running image cannot validate the Caddyfile",
+  caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, {
+      inspect: `${oldCaddyImage} true`,
+      args: caddyRestartGuard,
+      env: { STUB_VALIDATE_FAIL: "1" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing\.pem: no such file/);
+    assert.match(
+      result.stderr,
+      /running caddy container's image cannot start with the provisioning Caddyfile; Docker is not restarted/,
+    );
+    // Only the temporary check container is removed; the proxy stays.
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+      caddyRestartValidate(oldCaddyImage),
+      caddyCheckRemove("validate"),
+    ]);
+    assert.equal(result.container, `${oldCaddyImage} true local`);
   },
 );
 
