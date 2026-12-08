@@ -378,14 +378,28 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Public build-time values (for example the Logto application IDs) come
+      # from repository variables, not secrets: they end up in the public
+      # bundle. The step writes all of them to a file because Linux limits one
+      # environment or argument string to 128 KiB, and GitHub allows more
+      # repository variables than that. The expression is part of the script
+      # text, which the runner stores in a file. The quoted heredoc delimiter
+      # cannot appear as a whole line of the output: `toJSON` prints each
+      # entry as an indented `"NAME": "value"` line and escapes line breaks in
+      # values, so the value of a variable cannot end the heredoc early.
+      - name: Write the repository variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/build-variables.json" <<'REPOSITORY_VARIABLES_END'
+          ${{ toJSON(vars) }}
+          REPOSITORY_VARIABLES_END
       - name: Build in dependency order
         env:
           SITES: ${{ needs.plan.outputs.static_sites }}
-          # Public build-time values (for example the Logto application IDs)
-          # come from repository variables, not secrets: they end up in the
-          # public bundle. Each site gets only the variables that its
-          # `deploy.buildEnv` maps.
-          BUILD_VARIABLES: ${{ toJSON(vars) }}
+          # Each site gets only the variables that its `deploy.buildEnv` maps.
+          BUILD_VARIABLES_FILE: ${{ runner.temp }}/build-variables.json
         run: scripts/ci/deploy-targets.sh build-static-sites
       - name: Pack the build output
         env:

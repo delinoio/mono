@@ -32,9 +32,14 @@
 #   DEPLOY_GUARD         stale-plan check command
 #                        (default scripts/ci/check-pending-changesets.sh).
 #   DEPLOY_PROVIDER      provider helper (default scripts/ci/deploy-provider.sh).
-#   BUILD_VARIABLES      JSON object of the GitHub repository variables
-#                        (`toJSON(vars)`) for `build-static-sites`. Each site
-#                        gets the variables that its `deploy.buildEnv` maps.
+#   BUILD_VARIABLES_FILE  file with the JSON object of the GitHub repository
+#                        variables (`toJSON(vars)`) for `build-static-sites`.
+#                        Each site gets the variables that its `deploy.buildEnv`
+#                        maps. The scripts read the file and never pass the
+#                        object as one environment or argument string, because
+#                        Linux limits such a string to 128 KiB and GitHub
+#                        allows more repository variables than that. A missing
+#                        or empty file means no variables.
 #   SITES_ROOT           directory that holds the site outputs for
 #                        `static-sites` (default: the working directory). The
 #                        workflow unpacks the build artifact outside the
@@ -172,9 +177,9 @@ deploy_servers() {
 # removes) counts as missing, because the consoles trim such a value and then
 # treat the setting as unconfigured. The value itself is passed on unchanged.
 site_build_env() {
-  local name="$1" variables="$2" missing
-  missing="$(jq -r --arg name "$name" --argjson vars "$variables" '
-    ($vars | with_entries(.key |= ascii_upcase)) as $v
+  local name="$1" variables_file="$2" missing
+  missing="$(jq -r --arg name "$name" --slurpfile vars "$variables_file" '
+    ($vars[0] | with_entries(.key |= ascii_upcase)) as $v
     | .[] | select(.name == $name) | (.buildEnv // {}) | to_entries[]
     | select(($v[.value | ascii_upcase] | type) != "string"
         or ($v[.value | ascii_upcase] | test("[^\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]") | not)
@@ -184,8 +189,8 @@ site_build_env() {
     echo "::error::The build of $name needs repository variables that are not set, are blank or contain NUL: ${missing//,/, }" >&2
     return 1
   fi
-  jq -j --arg name "$name" --argjson vars "$variables" '
-    ($vars | with_entries(.key |= ascii_upcase)) as $v
+  jq -j --arg name "$name" --slurpfile vars "$variables_file" '
+    ($vars[0] | with_entries(.key |= ascii_upcase)) as $v
     | .[] | select(.name == $name) | (.buildEnv // {}) | to_entries[]
     | "\(.key)=\($v[.value | ascii_upcase])\u0000"' <<< "$SITES"
 }
@@ -194,22 +199,29 @@ site_build_env() {
 # deploy secrets, because the build runs third-party plugins.
 build_static_sites() {
   require_targets SITES "${SITES:-}" name version project output
-  local variables="${BUILD_VARIABLES:-}"
-  [[ -n "$variables" ]] || variables='{}'
+  local name version project output build_env rows
+  # The repository variables come from a file, never from one environment or
+  # argument string (see BUILD_VARIABLES_FILE above). An unset variable or an
+  # empty file stands for no variables.
+  local variables_file="${BUILD_VARIABLES_FILE:-}" no_variables=""
+  if [[ -z "$variables_file" || ( -f "$variables_file" && ! -s "$variables_file" ) ]]; then
+    no_variables="$RUNNER_TEMP/build-variables-none"
+    echo '{}' > "$no_variables"
+    variables_file="$no_variables"
+  fi
   # Slurp the input: without `-s`, jq checks every JSON value but reports only
   # the last one, so `{} {}` or `false {}` would pass and then fail later in
   # `site_build_env` once the site loop has started.
-  if ! jq -e -s 'length == 1 and (.[0] | type == "object" and all(.[]; type == "string"))' <<< "$variables" > /dev/null 2>&1; then
-    echo "::error::BUILD_VARIABLES is not a JSON object of strings." >&2
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object" and all(.[]; type == "string"))' "$variables_file" > /dev/null 2>&1; then
+    echo "::error::BUILD_VARIABLES_FILE is not a readable file with a JSON object of strings." >&2
     exit 1
   fi
-  local name version project output build_env rows
   local -a env_args
   rows="$(plan_rows SITES "$SITES" '.[] | [.name, .version, .project, .output] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name version project output; do
     echo "::group::Build $name@$version"
     build_env="$RUNNER_TEMP/build-env-$name"
-    site_build_env "$name" "$variables" > "$build_env"
+    site_build_env "$name" "$variables_file" > "$build_env"
     mapfile -d '' -t env_args < "$build_env"
     rm -f -- "$build_env"
     if (( ${#env_args[@]} > 0 )); then
@@ -224,6 +236,7 @@ build_static_sites() {
     fi
     echo "::endgroup::"
   done 3<<< "$rows"
+  [[ -z "$no_variables" ]] || rm -f -- "$no_variables"
 }
 
 deploy_static_sites() {

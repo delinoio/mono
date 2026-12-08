@@ -56,7 +56,7 @@ const baseEnv = isolateGitEnvironment({ ...process.env });
 delete baseEnv.DEPLOY_POLL_ERRORS;
 delete baseEnv.DEPLOY_RELEASE_MAX_ATTEMPTS;
 const targetsEnv = { ...baseEnv };
-delete targetsEnv.BUILD_VARIABLES;
+delete targetsEnv.BUILD_VARIABLES_FILE;
 delete targetsEnv.SITES_ROOT;
 // `check-pending-changesets.sh` exits early when the host exports
 // `RUNS_ONLY=true`, and `deploy-targets.sh` runs the program in `VPS_DEPLOY`
@@ -3880,6 +3880,9 @@ function runTargets(
   command,
   {
     env = {},
+    // Content of the repository variables file (`BUILD_VARIABLES_FILE`); the
+    // file does not exist when it is undefined.
+    variables,
     pnpmBody = "",
     dockerBody = "",
     sshBody = "",
@@ -3957,6 +3960,9 @@ esac`,
   }
   const summary = join(dir, "summary.md");
   writeFileSync(summary, "");
+  if (variables !== undefined) {
+    writeFileSync(join(dir, "variables.json"), variables);
+  }
   const script =
     relativeCdpath === undefined ? targets : "scripts/ci/deploy-targets.sh";
   if (relativeCdpath !== undefined) {
@@ -4030,6 +4036,9 @@ esac`,
           output: "apps/site/dist",
         },
       ]),
+      ...(variables === undefined
+        ? {}
+        : { BUILD_VARIABLES_FILE: join(dir, "variables.json") }),
       ...env,
     },
   });
@@ -4408,17 +4417,14 @@ const pnpmEnvBody =
 
 test("targets build each site with its mapped variables", { skip }, (t) => {
   const result = runTargets(t, "build-static-sites", {
-    env: {
-      SITES: sitesWithBuildEnv,
-      PUBLIC_OTHER: "from runner",
-      BUILD_VARIABLES: JSON.stringify({
-        // GitHub variable names are case-insensitive.
-        logto_endpoint: "https://auth.example.com",
-        DOCS_LOGTO_APP_ID: "docs app\nwith a line feed",
-        SITE_LOGTO_APP_ID: "site-app",
-        UNUSED: "x",
-      }),
-    },
+    env: { SITES: sitesWithBuildEnv, PUBLIC_OTHER: "from runner" },
+    variables: JSON.stringify({
+      // GitHub variable names are case-insensitive.
+      logto_endpoint: "https://auth.example.com",
+      DOCS_LOGTO_APP_ID: "docs app\nwith a line feed",
+      SITE_LOGTO_APP_ID: "site-app",
+      UNUSED: "x",
+    }),
     pnpmBody: pnpmEnvBody,
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -4469,10 +4475,8 @@ test(
       }),
     ]) {
       const result = runTargets(t, "build-static-sites", {
-        env: {
-          SITES: sitesWithBuildEnv,
-          ...(variables === undefined ? {} : { BUILD_VARIABLES: variables }),
-        },
+        env: { SITES: sitesWithBuildEnv },
+        variables,
         pnpmBody: pnpmEnvBody,
       });
       assert.equal(result.status, 1, variables);
@@ -4487,7 +4491,7 @@ test(
 );
 
 test(
-  "targets reject BUILD_VARIABLES that is not an object of strings",
+  "targets reject a variables file that is not an object of strings",
   { skip },
   (t) => {
     // `{} {}` and `false {}` are several JSON values: a check that looks only
@@ -4499,12 +4503,138 @@ test(
       "{} {}",
       "false {}",
     ]) {
-      const result = runTargets(t, "build-static-sites", {
-        env: { BUILD_VARIABLES: variables },
-      });
+      const result = runTargets(t, "build-static-sites", { variables });
       assert.equal(result.status, 1, variables);
-      assert.match(result.stderr, /BUILD_VARIABLES is not a JSON object/);
+      assert.match(
+        result.stderr,
+        /BUILD_VARIABLES_FILE is not a readable file/,
+      );
       assert.deepEqual(result.calls, [""], variables);
+    }
+    // A path that names no readable file is an error, not "no variables".
+    const missing = runTargets(t, "build-static-sites", {
+      env: { BUILD_VARIABLES_FILE: "/nonexistent/variables.json" },
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /BUILD_VARIABLES_FILE is not a readable file/);
+    assert.deepEqual(missing.calls, [""]);
+  },
+);
+
+test(
+  "targets build with a variables file larger than one argument string allows",
+  { skip },
+  (t) => {
+    // Linux caps one environment or argument string at 128 KiB
+    // (MAX_ARG_STRLEN). GitHub allows up to 256 KB of repository variables,
+    // each value up to 48 KB, so the whole `toJSON(vars)` text can exceed it.
+    const unrelated = {};
+    for (let index = 0; index < 8; index++) {
+      unrelated[`UNRELATED_${index}`] = `${index}`.repeat(40_000);
+    }
+    const variables = JSON.stringify({
+      LOGTO_ENDPOINT: "https://auth.example.com",
+      DOCS_LOGTO_APP_ID: "docs-app",
+      SITE_LOGTO_APP_ID: "site-app",
+      ...unrelated,
+    });
+    assert.ok(Buffer.byteLength(variables) > 2 * 128 * 1024);
+    const result = runTargets(t, "build-static-sites", {
+      env: { SITES: sitesWithBuildEnv },
+      variables,
+      pnpmBody: pnpmEnvBody,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(
+      readFileSync(join(result.dir, "env.log"), "utf8"),
+      "https://auth.example.com|docs-app|unset\n" +
+        "https://auth.example.com|site-app|unset\n",
+    );
+    // Names only: neither the mapped nor the unrelated values are logged.
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /docs-app|site-app|0000/,
+    );
+    // The mapped variables are small, so an unmapped site gets none of them.
+    const unmapped = runTargets(t, "build-static-sites", { variables });
+    assert.equal(unmapped.status, 0, unmapped.stdout + unmapped.stderr);
+    assert.doesNotMatch(unmapped.stdout, /Build variables/);
+    // A missing mapped variable still fails with the large unrelated rest.
+    const missing = runTargets(t, "build-static-sites", {
+      env: { SITES: sitesWithBuildEnv },
+      variables: JSON.stringify({ LOGTO_ENDPOINT: "x", ...unrelated }),
+      pnpmBody: pnpmEnvBody,
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /DOCS_LOGTO_APP_ID/);
+    assert.doesNotMatch(missing.stderr, /0000/);
+  },
+);
+
+test(
+  "the workflow writes the repository variables to a file for the site build",
+  { skip },
+  (t) => {
+    const workflow = readYamlFixture(".github/workflows/deploy.yml");
+    const step = workflow.match(
+      /^ {6}- name: Write the repository variables\n((?: {8}.*\n)+)/m,
+    );
+    assert.ok(step, "build-static-sites has the variables step");
+    const run = step[1].match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m);
+    assert.ok(run, "the variables step has a run script");
+    // The runner replaces the expression with its value before it writes the
+    // script file; the block scalar indentation is already gone by then.
+    const expression = "${{ toJSON(vars) }}";
+    assert.equal(run[1].split(expression).length, 2);
+    const template = run[1].replace(/^ {10}/gm, "");
+    // The build step names only the file, never the object.
+    const build = workflow.match(
+      /^ {6}- name: Build in dependency order\n((?: {8}.*\n)+)/m,
+    );
+    assert.ok(build);
+    assert.match(
+      build[1],
+      /BUILD_VARIABLES_FILE: \$\{\{ runner\.temp \}\}\/build-variables\.json/,
+    );
+    assert.doesNotMatch(build[1], /toJSON\(vars\)/);
+    const endMarker = template.match(/<<'([A-Z_]+)'/)[1];
+    for (const [label, vars] of [
+      ["empty", {}],
+      [
+        "hostile values",
+        {
+          DELIMITER: endMarker,
+          QUOTES: 'it\'s "quoted" $(touch pwned) `touch pwned` ${HOME}\\n',
+          LINES: `first\n${endMarker}\ntouch pwned`,
+          // More than one environment or argument string can hold.
+          ...Object.fromEntries(
+            Array.from({ length: 8 }, (_, i) => [
+              `BIG_${i}`,
+              "x".repeat(40_000),
+            ]),
+          ),
+        },
+      ],
+    ]) {
+      const dir = scratch(t);
+      // `toJSON` pretty-prints with two spaces; a quoted heredoc keeps the
+      // text as it is.
+      const json = JSON.stringify(vars, null, 2);
+      const script = template.replace(expression, () => json);
+      // The runner also stores the script in a file: as an argument string
+      // it would exceed the 128 KiB limit that this step avoids.
+      const scriptFile = join(dir, "step.sh");
+      writeFileSync(scriptFile, script);
+      const result = spawnSync("bash", ["-e", scriptFile], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...baseEnv, RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 0, label + result.stderr);
+      const file = join(dir, "build-variables.json");
+      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), vars, label);
+      assert.equal(statSync(file).mode & 0o077, 0, label);
+      assert.ok(!existsSync(join(dir, "pwned")), label);
     }
   },
 );
