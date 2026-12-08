@@ -320,6 +320,40 @@ func TestSendConfirmedContextTakesPrecedenceOverStreamClose(t *testing.T) {
 	})
 }
 
+// The stream close is the only ready case when the wait wakes: the caller
+// context cancels from inside its Err method, which the wait calls only after
+// the select. The cancellation observed by that later check takes precedence
+// over ErrStreamClosed.
+func TestConfirmedWriteContextCanceledAfterStreamCloseWake(t *testing.T) {
+	t.Parallel()
+	conn := NewConn(t.Context(), "device", 1, testLimits)
+	s := openStream(t, conn)
+	w := &confirmedWrite{stream: s, deadline: time.Now().Add(time.Hour), acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+	s.Close(false)
+	select {
+	case <-s.closedCh:
+	default:
+		t.Fatal("stream close did not wake closedCh")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var errChecks int
+	request := openCommitContext{Context: ctx, beforeErr: func() {
+		errChecks++
+		cancel()
+	}}
+	if err := w.wait(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait after a stream close wake and caller cancellation = %v, want context.Canceled", err)
+	}
+	if errChecks == 0 {
+		t.Fatal("wait never checked the caller context after the stream close wake")
+	}
+	if err := conn.ctx.Err(); err != nil {
+		t.Fatalf("connection closed with %v, want it live", err)
+	}
+}
+
 // A confirmed send that completes before the forwarding deadline stays
 // successful when the connection lock delays the acceptance bookkeeping past
 // that deadline: the writer publishes the result before it takes the lock.
