@@ -534,7 +534,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 			r.f.reject = cliBillingErr(reason)
 
 			res := r.run("sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "512", "--disk", "5")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) || res.stdout != "" {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) || res.stdout != "" {
 				t.Fatalf("sandbox create: %+v", res)
 			}
 			if n := count(r, "CreateSandbox"); n != 1 {
@@ -551,7 +551,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 			}
 
 			res = r.run("file", "read", r.f.sb, "/etc/hosts")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) {
 				t.Fatalf("file read: %+v", res)
 			}
 			// One AuthorizeRelay for each of the three data path commands.
