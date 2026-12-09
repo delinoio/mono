@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import {
+  cargoWorkspaceMembers,
+  goImports,
+  LfsThresholdBytes,
+  main,
+  markdownAnchors,
+  RootInstructionBudgetBytes,
+  RuleKind,
+  verifyRepositoryRules,
+} from "./repository-rules.mjs";
+
+const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const gitEnv = isolateGitEnvironment({ ...process.env });
+
+// A fixture repository that passes every rule. `files` adds or replaces
+// tracked files; a `null` value removes one.
+const baseFiles = {
+  "AGENTS.md": "# Root\n\nSee [the catalog](docs/README.md#catalog).\n",
+  "docs/README.md": "# Docs\n\n## Catalog\n\n- [Demo](project-demo.md)\n",
+  "docs/project-demo.md": "# Demo\n\nOwns `apps/demo/` and `internal/util/`.\n",
+  "apps/demo/main.ts":
+    "// SPDX-License-Identifier: Apache-2.0\nexport const value = 1;\n",
+  "internal/util/util.go":
+    "// SPDX-License-Identifier: Apache-2.0\n\npackage util\n",
+  "go.mod": "module github.com/delinoio/mono\n",
+  ".agents/skills/demo/SKILL.md":
+    "---\nname: demo\ndisable-model-invocation: true\n---\nBody.\n",
+  ".agents/skills/demo/agents/openai.yaml":
+    "policy:\n  allow_implicit_invocation: false\n",
+  "skills-lock.json": '{"version":1,"skills":{}}\n',
+};
+
+function fixture(t, files = {}, { claudeLink = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "repository-rules-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const merged = { ...baseFiles, ...files };
+  for (const [path, content] of Object.entries(merged)) {
+    if (content === null) continue;
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  if (claudeLink) {
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    symlinkSync("../.agents/skills", join(root, ".claude/skills"));
+  }
+  execFileSync("git", ["init", "-q"], { cwd: root, env: gitEnv });
+  execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
+  return root;
+}
+
+function rulesOf(root) {
+  return verifyRepositoryRules(root).map(
+    (problem) => `${problem.rule} ${problem.path}`,
+  );
+}
+
+test("the fixture baseline passes every rule", (t) => {
+  assert.deepEqual(rulesOf(fixture(t)), []);
+});
+
+test("the repository passes every rule", () => {
+  assert.deepEqual(
+    verifyRepositoryRules(repositoryRoot).map(
+      (problem) => `${problem.rule} ${problem.path} ${problem.message}`,
+    ),
+    [],
+  );
+});
+
+test("CLAUDE.md files and a missing .claude/skills link are rejected", (t) => {
+  const root = fixture(
+    t,
+    { "apps/demo/CLAUDE.md": "x\n", "CLAUDE.local.md": "x\n" },
+    { claudeLink: false },
+  );
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.ClaudeInstructionFile} CLAUDE.local.md`,
+    `${RuleKind.ClaudeInstructionFile} apps/demo/CLAUDE.md`,
+    `${RuleKind.ClaudeSkillsLink} .claude/skills`,
+  ]);
+});
+
+test("tracked dist output, nested Go modules and secret files are rejected", (t) => {
+  const root = fixture(t, {
+    "apps/demo/dist/index.js": "// SPDX-License-Identifier: Apache-2.0\n",
+    "cmds/tool/go.mod": "module x\n",
+    "go.work": "go 1.25\n",
+    ".env.example": "A=\n",
+    "servers/api/.env": "A=1\n",
+    "servers/api/.env.example": "A=\n",
+    ".infisical.json": "{}\n",
+    ".dev-environment/state": "x\n",
+  });
+  const rules = rulesOf(root);
+  for (const expected of [
+    `${RuleKind.TrackedDist} apps/demo/dist/index.js`,
+    `${RuleKind.NestedGoModule} cmds/tool/go.mod`,
+    `${RuleKind.NestedGoModule} go.work`,
+    `${RuleKind.SecretConfigFile} .env.example`,
+    `${RuleKind.SecretConfigFile} servers/api/.env`,
+    `${RuleKind.SecretConfigFile} .infisical.json`,
+    `${RuleKind.SecretConfigFile} .dev-environment/state`,
+  ]) {
+    assert.ok(rules.includes(expected), `${expected} in ${rules.join(", ")}`);
+  }
+  assert.ok(
+    !rules.includes(`${RuleKind.SecretConfigFile} servers/api/.env.example`),
+  );
+});
+
+test("large files need a Git LFS attribute", (t) => {
+  const big = "x".repeat(LfsThresholdBytes);
+  assert.ok(
+    rulesOf(fixture(t, { "apps/demo/big.bin": big })).includes(
+      `${RuleKind.LargeFileWithoutLfs} apps/demo/big.bin`,
+    ),
+  );
+  const tracked = fixture(t, {
+    "apps/demo/big.bin": big,
+    ".gitattributes":
+      "/apps/demo/big.bin filter=lfs diff=lfs merge=lfs -text\n",
+  });
+  assert.ok(
+    !rulesOf(tracked).some((rule) =>
+      rule.startsWith(RuleKind.LargeFileWithoutLfs),
+    ),
+  );
+});
+
+test("Cargo crates must be explicit root workspace members", (t) => {
+  assert.deepEqual(
+    cargoWorkspaceMembers(
+      '[workspace]\nresolver = "3"\nmembers = ["a", "b/c"]\n\n[workspace.package]\n',
+    ),
+    ["a", "b/c"],
+  );
+  const root = fixture(t, {
+    "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/planned"]\n',
+    "crates/a/Cargo.toml": "[package]\nname = 'a'\n",
+    "crates/b/Cargo.toml": "[package]\nname = 'b'\n\n[workspace]\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `crates/a/`, `crates/b/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.CargoWorkspaceMember} Cargo.toml`,
+    `${RuleKind.CargoWorkspaceMember} crates/b/Cargo.toml`,
+    `${RuleKind.CargoWorkspaceMember} crates/b/Cargo.toml`,
+  ]);
+});
+
+test("docs must be catalogued, well named and register every component", (t) => {
+  const root = fixture(t, {
+    "docs/notes.md": "# Notes\n",
+    "apps/other/index.ts": "// SPDX-License-Identifier: Apache-2.0\n",
+    "apps/Bad_Name/index.ts": "// SPDX-License-Identifier: Apache-2.0\n",
+    "docs/project-demo.md":
+      "# Demo\n\nOwns `apps/demo/`, `apps/Bad_Name/` and `internal/util/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.ComponentName} apps/Bad_Name`,
+    `${RuleKind.DocsCatalog} docs/notes.md`,
+    `${RuleKind.DocsFileName} docs/notes.md`,
+    `${RuleKind.UnregisteredComponent} apps/other`,
+  ]);
+});
+
+test("Markdown links must resolve to a file and heading", (t) => {
+  assert.deepEqual(
+    [
+      ...markdownAnchors(
+        '# A `b` title\n## Same\n## Same\n<a name="custom"></a>\n```\n# not\n```\n',
+      ),
+    ],
+    ["a-b-title", "same", "same-1", "custom"],
+  );
+  const root = fixture(t, {
+    "AGENTS.md":
+      "[gone](docs/gone.md) [bad](docs/README.md#nope) [ok](docs/README.md#catalog) `[code](x.md)` [web](https://example.com)\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.MarkdownLink} AGENTS.md`,
+    `${RuleKind.MarkdownLink} AGENTS.md`,
+  ]);
+});
+
+test("issue and pull request references are rejected in owned agent text only", (t) => {
+  const root = fixture(t, {
+    "docs/project-demo.md":
+      "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in DELI-42.\n",
+    "apps/demo/AGENTS.md":
+      "See https://github.com/delinoio/mono/pull/12.\nUse `DELI-<number>`.\n",
+    ".agents/skills/imported/SKILL.md": "---\nname: imported\n---\nAI-7\n",
+    "skills-lock.json": '{"version":1,"skills":{"imported":{}}}\n',
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.IssueReference} apps/demo/AGENTS.md:1`,
+    `${RuleKind.IssueReference} docs/project-demo.md:3`,
+  ]);
+});
+
+test("explicit-only skills set both invocation policies", (t) => {
+  const root = fixture(t, {
+    ".agents/skills/demo/agents/openai.yaml":
+      "policy:\n  allow_implicit_invocation: true\n",
+    ".agents/skills/open/SKILL.md": "---\nname: open\n---\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.SkillInvocationPolicy} .agents/skills/demo`,
+  ]);
+});
+
+test("SPDX headers match the license zone", (t) => {
+  const root = fixture(t, {
+    "apps/demo/main.ts": "export const value = 1;\n",
+    "servers/api/main.go":
+      "// SPDX-License-Identifier: Apache-2.0\n\npackage main\n",
+    "servers/api/api.pb.go": "package api\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.SpdxHeader} apps/demo/main.ts`,
+    `${RuleKind.SpdxHeader} servers/api/main.go`,
+  ]);
+});
+
+test("FSL license copies equal servers/LICENSE", (t) => {
+  const root = fixture(t, {
+    "servers/LICENSE": "FSL text\n",
+    "cmds/ownsand-agent/LICENSE": "other\n",
+    "LICENSE-FSL": "SCOPE: servers\n\nFSL text\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-agent/`.\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.FslLicenseCopy} cmds/ownsand-agent/LICENSE`,
+  ]);
+});
+
+test("Go imports respect license, internal and release-signing boundaries", (t) => {
+  assert.deepEqual(
+    goImports(
+      'package x\n\n// import "c"\nimport "a"\nimport (\n\tb "b/x"\n\t_ "e.com/y" // z\n)\n\nfunc f() { _ = "nope" }\n',
+    ),
+    ["b/x", "e.com/y", "a"],
+  );
+  const header = (license) => `// SPDX-License-Identifier: ${license}\n\n`;
+  const root = fixture(t, {
+    "cmds/tool/main.go": `${header("Apache-2.0")}package main\n\nimport "github.com/delinoio/mono/servers/api"\n`,
+    "servers/api/api.go": `${header("FSL-1.1-ALv2")}package api\n\nimport "github.com/delinoio/mono/internal/util"\n`,
+    "internal/util/util.go": `${header("Apache-2.0")}package util\n\nimport "github.com/delinoio/mono/go/sdk"\n`,
+    "go/sdk/sdk.go": `${header("Apache-2.0")}package sdk\n`,
+    "cmds/ownsand-agent/release-manifest/main.go": `${header("FSL-1.1-ALv2")}package main\n\nimport (\n\t"fmt"\n\t"github.com/delinoio/mono/cmds/ownsand-agent/internal/helper"\n)\n`,
+    "cmds/ownsand-agent/internal/helper/helper.go": `${header("FSL-1.1-ALv2")}package helper\n\nimport "golang.org/x/sys/unix"\n`,
+    "cmds/ownsand-agent/release-manifest/main_test.go": `${header("FSL-1.1-ALv2")}package main\n\nimport "github.com/stretchr/testify/require"\n`,
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/tool/`, `servers/api/`, `go/sdk/`, `cmds/ownsand-agent/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.GoImportBoundary} cmds/ownsand-agent/internal/helper`,
+    `${RuleKind.GoImportBoundary} cmds/tool/main.go`,
+    `${RuleKind.GoImportBoundary} internal/util/util.go`,
+  ]);
+});
+
+test("comments are written in English, string literals may be localized", (t) => {
+  const root = fixture(t, {
+    "apps/demo/main.ts":
+      '// SPDX-License-Identifier: Apache-2.0\n// 설명\nconst s = "가이드"; // keeps `。` here\n/*\n * ガイド\n */\n',
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.NonEnglishComment} apps/demo/main.ts:2`,
+    `${RuleKind.NonEnglishComment} apps/demo/main.ts:5`,
+  ]);
+});
+
+test("money fields are int64 micro-USD", (t) => {
+  const root = fixture(t, {
+    "protos/delino/demo/v1/demo.proto":
+      "// SPDX-License-Identifier: Apache-2.0\nmessage M {\n  int64 amount_usd_micros = 1;\n  double price_usd = 2;\n  int32 cap_usd_micros = 3;\n}\n",
+    "servers/api/schema.sql":
+      "CREATE TABLE t (\n  amount_usd_micros bigint NOT NULL,\n  fee_usd numeric(10, 2),\n  CHECK (amount_usd_micros is not null)\n);\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/demo/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:4`,
+    `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:5`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+  ]);
+});
+
+test("instruction files stay within their byte budgets", (t) => {
+  const root = fixture(t, {
+    "AGENTS.md": `${"x".repeat(RootInstructionBudgetBytes)}\n`,
+    "apps/demo/AGENTS.md": "short\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.AgentInstructionBudget} AGENTS.md`,
+  ]);
+});
+
+test("the command reports problems and exits with 1", (t) => {
+  const root = fixture(t, { "CLAUDE.md": "x\n" });
+  let out = "";
+  let err = "";
+  const code = main(["--root", root], {
+    stdout: { write: (s) => (out += s) },
+    stderr: { write: (s) => (err += s) },
+  });
+  assert.equal(code, 1);
+  assert.match(
+    err,
+    /repository_rules_problem rule=claude-instruction-file path=CLAUDE\.md /,
+  );
+  assert.match(err, /repository_rules_failed problems=1/);
+  assert.equal(out, "");
+  const clean = fixture(t);
+  out = "";
+  assert.equal(
+    main(["--root", clean], {
+      stdout: { write: (s) => (out += s) },
+      stderr: { write: () => {} },
+    }),
+    0,
+  );
+  assert.match(out, /^repository_rules_ok rules=\d+\n$/);
+});
