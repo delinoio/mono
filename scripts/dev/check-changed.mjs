@@ -113,7 +113,7 @@ export function changedGoPackages(paths, hasGoFiles) {
 // packages; `paths` are the changed paths.
 export function selectSteps(
   selection,
-  { base, paths, goPackages, e2e = false },
+  { base, head, paths, goPackages, e2e = false },
 ) {
   const steps = [
     {
@@ -121,8 +121,14 @@ export function selectSteps(
       command: ["node", "scripts/ci/repository-rules.mjs"],
     },
   ];
-  if (selection.format)
-    steps.push({ step: Step.Format, command: ["pnpm", "format:check"] });
+  // Pass the comparison explicitly: without it the formatter resolves its own
+  // base from `origin/main`, which a clone without that remote lacks.
+  if (selection.format) {
+    steps.push({
+      step: Step.Format,
+      command: ["pnpm", "format:check", "--base", base, "--head", head],
+    });
+  }
   if (selection.fixtures)
     steps.push({ step: Step.Tooling, command: ["pnpm", "test:tooling"] });
   if (paths.some((path) => path.startsWith(".changeset/"))) {
@@ -242,6 +248,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
       .some((name) => name.endsWith(".go"));
   const steps = selectSteps(selection, {
     base,
+    head,
     paths,
     goPackages: changedGoPackages(paths, hasGoFiles),
     e2e: values.e2e ?? false,

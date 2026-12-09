@@ -42,6 +42,7 @@ test("repository rules always run, other steps follow the planner", () => {
   };
   const steps = selectSteps(all, {
     base: "b",
+    head: "h",
     paths: [".changeset/x.md", "protos/delino/x/v1/x.proto"],
     goPackages: ["./cmds/x"],
   });
@@ -64,6 +65,14 @@ test("repository rules always run, other steps follow the planner", () => {
       Step.Workflows,
     ],
   );
+  assert.deepEqual(steps.find((s) => s.step === Step.Format).command, [
+    "pnpm",
+    "format:check",
+    "--base",
+    "b",
+    "--head",
+    "h",
+  ]);
   assert.deepEqual(steps.find((s) => s.step === Step.GoTest).command, [
     "go",
     "test",
