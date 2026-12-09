@@ -3,7 +3,7 @@
 // Runs the CI validation that the current change selects, before a push.
 // Usage:
 //
-//   pnpm check:changed [--base <ref>] [--dry-run] [--e2e]
+//   pnpm check:changed [--base <ref>] [--dry-run] [--e2e] [--allow-untested]
 //
 // Why this command exists: the instruction files listed the commands of
 // every domain (Go, Rust, workspace packages, CI scripts, workflows), and
@@ -27,6 +27,7 @@ import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 // Stable identifiers of the validation steps.
 export const Step = Object.freeze({
   RepositoryRules: "repository-rules",
+  ChangeCoverage: "change-coverage",
   Format: "format",
   Tooling: "tooling",
   Changesets: "changesets",
@@ -113,12 +114,25 @@ export function changedGoPackages(paths, hasGoFiles) {
 // packages; `paths` are the changed paths.
 export function selectSteps(
   selection,
-  { base, head, paths, goPackages, e2e = false },
+  { base, head, paths, goPackages, e2e = false, allowUntested = false },
 ) {
   const steps = [
     {
       step: Step.RepositoryRules,
       command: ["node", "scripts/ci/repository-rules.mjs", "--untracked"],
+    },
+    {
+      // A deployed package's source change needs a changeset and a test.
+      step: Step.ChangeCoverage,
+      command: [
+        "node",
+        "scripts/ci/change-coverage.mjs",
+        "--base",
+        base,
+        "--head",
+        head,
+        ...(allowUntested ? ["--allow-untested"] : []),
+      ],
     },
   ];
   // Pass the comparison explicitly: without it the formatter resolves its own
@@ -233,6 +247,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
       base: { type: "string" },
       "dry-run": { type: "boolean" },
       e2e: { type: "boolean" },
+      "allow-untested": { type: "boolean" },
     },
   });
   const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
@@ -252,6 +267,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
     paths,
     goPackages: changedGoPackages(paths, hasGoFiles),
     e2e: values.e2e ?? false,
+    allowUntested: values["allow-untested"] ?? false,
   });
   stdout.write(
     `${JSON.stringify({ event: "check_changed_plan", base, head, changed: paths.length, selection, steps: steps.map((s) => s.step) })}\n`,

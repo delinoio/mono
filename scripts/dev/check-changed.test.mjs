@@ -29,7 +29,7 @@ test("repository rules always run, other steps follow the planner", () => {
     selectSteps(none, { base: "b", paths: [], goPackages: [] }).map(
       (s) => s.step,
     ),
-    [Step.RepositoryRules],
+    [Step.RepositoryRules, Step.ChangeCoverage],
   );
   const all = {
     format: true,
@@ -50,6 +50,7 @@ test("repository rules always run, other steps follow the planner", () => {
     steps.map((s) => s.step),
     [
       Step.RepositoryRules,
+      Step.ChangeCoverage,
       Step.Format,
       Step.Tooling,
       Step.Changesets,
@@ -98,7 +99,18 @@ test("Go steps without changed packages keep only the format check", () => {
   );
   assert.deepEqual(
     steps.map((s) => s.step),
-    [Step.RepositoryRules, Step.GoFormat],
+    [Step.RepositoryRules, Step.ChangeCoverage, Step.GoFormat],
+  );
+  const untested = selectSteps(none, {
+    base: "b",
+    head: "h",
+    paths: [],
+    goPackages: [],
+    allowUntested: true,
+  });
+  assert.deepEqual(
+    untested.find((s) => s.step === Step.ChangeCoverage).command.at(-1),
+    "--allow-untested",
   );
 });
 
