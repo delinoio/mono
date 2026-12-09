@@ -15,7 +15,7 @@ This contract defines where repository work is tracked and how pull requests ref
 
 These rules apply to issues in the `DELI` and `AI` teams.
 
-- Write Linear issue titles and explanatory body text in English. Preserve exact code, commands, paths, diagnostic messages, search queries, direct quotations and localized UI strings when their original text is required. Explain non-English evidence in English.
+- Write Linear issue titles and explanatory body text in English. Preserve exact code, commands, paths, diagnostic messages, search queries, direct quotations and localized UI strings when their original text is required. Explain non-English evidence in English. Translate existing non-English issue prose without changing requirements, evidence, references, attachments or issue state.
 - Use issue titles in the format `<domain>: <description>`. `<domain>` uses stable lowercase identifiers from project and domain contracts, such as `tooling` or `docs`. `<description>` is concise and specific, and starts with a lowercase verb phrase when possible.
 - Do not use bracket-style project prefixes such as `[project]`.
 - Use these Markdown sections in this order: `## Summary`, `## Evidence`, `## Current Gap`, `## Proposed Scope`, `## Acceptance Criteria`, `## Test Scenarios`, `## Out of Scope`. Append `## Additional Notes` only when needed.
@@ -32,4 +32,4 @@ Linear's GitHub integration links a pull request to a Linear issue when a magic 
 
 ## Traceability
 
-The documentation rule against issue and pull request identifiers in instruction files and documentation also applies to Linear identifiers. Record traceability, implementation status and validation results in pull requests, Linear issues and CI records.
+The documentation rule against issue and pull request identifiers in instruction files and documentation also applies to Linear identifiers. Record traceability, implementation status and validation results in pull requests, Linear issues and CI records. A validation record includes the source revision, the commands, the results and the checks that were not performed, and distinguishes fixtures, builds and packaging from actual native, account or platform acceptance. It excludes secrets, user state and raw native content. Preserve existing validation records. `scripts/ci/repository-rules.mjs` rejects issue and pull request references in `AGENTS.md`, `docs/` and repository-owned skills.

@@ -53,8 +53,8 @@ export const LfsThresholdBytes = 512 * 1024;
 // directory, so each byte costs context in every task. A rule that a program
 // can check belongs in this script, not in these files. Raise a budget only
 // with evidence that the added text changes agent results.
-export const RootInstructionBudgetBytes = 28 * 1024;
-export const ScopedInstructionBudgetBytes = 4608;
+export const RootInstructionBudgetBytes = 6 * 1024;
+export const ScopedInstructionBudgetBytes = 2 * 1024;
 
 // License zones. Source under these directories is FSL-1.1-ALv2; all other
 // repository source is Apache-2.0.
