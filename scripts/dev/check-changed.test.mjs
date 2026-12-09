@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import {
   changedPaths,
   selectSteps,
   snapshotCommit,
+  snapshotGoFiles,
   Step,
   workspaceFilter,
 } from "./check-changed.mjs";
@@ -168,6 +169,15 @@ test("shared workspace inputs run the tasks of every package", () => {
   }
 });
 
+test("the Go format check reads the snapshot file list on standard input", () => {
+  const step = selectSteps(
+    { ...none, go: true },
+    { base: "b", paths: [], goPackages: [], goFiles: ["a.go", "b/c.go"] },
+  ).find((s) => s.step === Step.GoFormat);
+  assert.equal(step.input, "a.go\0b/c.go");
+  assert.ok(!step.command.join(" ").includes("ls-files"));
+});
+
 test("the snapshot commit includes uncommitted and untracked files", (t) => {
   const root = mkdtempSync(join(tmpdir(), "check-changed-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -182,7 +192,8 @@ test("the snapshot commit includes uncommitted and untracked files", (t) => {
   const run = (args) =>
     execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
   writeFileSync(join(root, "a.txt"), "a\n");
-  writeFileSync(join(root, ".gitignore"), "ignored.txt\n");
+  writeFileSync(join(root, "gone.go"), "package a\n");
+  writeFileSync(join(root, ".gitignore"), "ignored.txt\nignored.go\n");
   run(["init", "-q"]);
   run(["add", "-A"]);
   run(["commit", "-qm", "init"]);
@@ -190,15 +201,23 @@ test("the snapshot commit includes uncommitted and untracked files", (t) => {
   writeFileSync(join(root, "a.txt"), "changed\n");
   writeFileSync(join(root, "new.txt"), "new\n");
   writeFileSync(join(root, "ignored.txt"), "x\n");
+  writeFileSync(join(root, "ignored.go"), "package a\n");
+  rmSync(join(root, "gone.go"));
+  mkdirSync(join(root, "b"));
+  writeFileSync(join(root, "b", "new.go"), "package b\n");
   const head = snapshotCommit(root, env);
   assert.deepEqual(changedPaths(root, base, head, env).sort(), [
     "a.txt",
+    "b/new.go",
+    "gone.go",
     "new.txt",
   ]);
+  // gofmt gets the untracked Go file and not the unstaged deletion.
+  assert.deepEqual(snapshotGoFiles(root, head, env), ["b/new.go"]);
   // The real index stays untouched: nothing is staged and new.txt stays untracked.
   assert.equal(run(["diff", "--cached", "--name-only"]), "");
   assert.equal(
     run(["ls-files", "--others", "--exclude-standard"]),
-    "new.txt\n",
+    "b/new.go\nnew.txt\n",
   );
 });

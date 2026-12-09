@@ -105,6 +105,20 @@ export function changedPaths(root, base, head, env = process.env) {
     .filter(Boolean);
 }
 
+// The Go source files of a snapshot commit: tracked files that still exist
+// and untracked files, without gitlinks and symbolic links.
+export function snapshotGoFiles(root, head, env = process.env) {
+  return git(root, ["ls-tree", "-r", "-z", head], env)
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => ({
+      mode: entry.slice(0, entry.indexOf(" ")),
+      path: entry.slice(entry.indexOf("\t") + 1),
+    }))
+    .filter(({ mode, path }) => mode.startsWith("100") && path.endsWith(".go"))
+    .map(({ path }) => path);
+}
+
 // The Go package patterns to vet, lint and test. A changed `.go` file selects
 // its package. Any other Go input (test data, migrations, embedded files,
 // `go.mod`, protobuf schemas) and a package whose last Go file was deleted
@@ -143,10 +157,19 @@ export function workspaceFilter(paths, base) {
 }
 
 // The steps for a planner selection. `goPackages` are the changed Go
-// packages; `paths` are the changed paths.
+// packages; `goFiles` are the Go files of the snapshot; `paths` are the
+// changed paths. A step with `input` receives it on standard input.
 export function selectSteps(
   selection,
-  { base, head, paths, goPackages, e2e = false, allowUntested = false },
+  {
+    base,
+    head,
+    paths,
+    goPackages,
+    goFiles = [],
+    e2e = false,
+    allowUntested = false,
+  },
 ) {
   const steps = [
     {
@@ -184,13 +207,16 @@ export function selectSteps(
     });
   }
   if (selection.go) {
+    // The file list comes from the snapshot, not from the index: an
+    // unstaged deletion must not reach gofmt, and an untracked file must.
     steps.push({
       step: Step.GoFormat,
       command: [
         "sh",
         "-c",
-        'out=$(git ls-files -z -- \'*.go\' | xargs -0 --no-run-if-empty gofmt -l) && test -z "$out" || { echo "$out"; exit 1; }',
+        'out=$(xargs -0 --no-run-if-empty gofmt -l) && test -z "$out" || { echo "$out"; exit 1; }',
       ],
+      input: goFiles.join("\0"),
     });
     if (goPackages.length > 0) {
       steps.push({ step: Step.GoVet, command: ["go", "vet", ...goPackages] });
@@ -298,6 +324,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
     head,
     paths,
     goPackages: changedGoPackages(paths, hasGoFiles),
+    goFiles: snapshotGoFiles(root, head),
     e2e: values.e2e ?? false,
     allowUntested: values["allow-untested"] ?? false,
   });
@@ -310,14 +337,15 @@ export function main(argv, { stdout = process.stdout } = {}) {
     );
   }
   const failed = [];
-  for (const { step, command } of steps) {
+  for (const { step, command, input } of steps) {
     stdout.write(
       `check_changed_step step=${step} command=${JSON.stringify(command.join(" "))}\n`,
     );
     if (values["dry-run"]) continue;
     const result = spawnSync(command[0], command.slice(1), {
       cwd: root,
-      stdio: "inherit",
+      input,
+      stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
     });
     if (result.status !== 0) failed.push(step);
   }
