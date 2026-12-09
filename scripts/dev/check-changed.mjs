@@ -118,7 +118,7 @@ export function selectSteps(
   const steps = [
     {
       step: Step.RepositoryRules,
-      command: ["node", "scripts/ci/repository-rules.mjs"],
+      command: ["node", "scripts/ci/repository-rules.mjs", "--untracked"],
     },
   ];
   // Pass the comparison explicitly: without it the formatter resolves its own

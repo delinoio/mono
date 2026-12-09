@@ -315,6 +315,21 @@ test("instruction files stay within their byte budgets", (t) => {
   ]);
 });
 
+test("untracked files are checked only with --untracked", (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, "apps/demo"), { recursive: true });
+  writeFileSync(join(root, "apps/demo/new.ts"), "export const x = 1;\n");
+  writeFileSync(join(root, ".gitignore"), "ignored.ts\n");
+  writeFileSync(join(root, "apps/demo/ignored.ts"), "export const y = 1;\n");
+  assert.deepEqual(rulesOf(root), []);
+  assert.deepEqual(
+    verifyRepositoryRules(root, { untracked: true }).map(
+      (problem) => `${problem.rule} ${problem.path}`,
+    ),
+    [`${RuleKind.SpdxHeader} apps/demo/new.ts`],
+  );
+});
+
 test("the command reports problems and exits with 1", (t) => {
   const root = fixture(t, { "CLAUDE.md": "x\n" });
   let out = "";

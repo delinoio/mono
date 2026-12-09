@@ -2,7 +2,7 @@
 //
 // Read-only check of the repository rules that a program can decide. Usage:
 //
-//   node scripts/ci/repository-rules.mjs [--root <dir>]
+//   node scripts/ci/repository-rules.mjs [--root <dir>] [--untracked]
 //
 // Why this check exists: these rules were prose in the `AGENTS.md` files,
 // and agents and people broke them without noticing. Each rule below is now a
@@ -10,7 +10,9 @@
 // instruction files. A rule that a program cannot decide stays in `AGENTS.md`.
 //
 // The check reads only tracked files (`git ls-files`), so untracked build
-// output and local configuration do not change the result. It prints one
+// output and local configuration do not change the result. `--untracked`
+// also reads new files that .gitignore does not exclude; `pnpm check:changed`
+// uses it so that files an agent has not committed yet are checked too. It prints one
 // `repository_rules_problem rule=<kind> path=<path> <message>` line for each
 // problem and exits with 1 when it finds one.
 import { execFileSync } from "node:child_process";
@@ -153,7 +155,10 @@ export function licenseZone(path) {
 
 // The repository view that the rules read. Tests build one over a fixture
 // repository with `loadRepository`.
-export function loadRepository(root) {
+// With `untracked`, files that Git does not track yet but does not ignore
+// count as repository files too, so a check before a commit sees new files.
+// Tracked files that were deleted from the working tree are left out.
+export function loadRepository(root, { untracked = false } = {}) {
   const run = (args, input) =>
     execFileSync("git", args, {
       cwd: root,
@@ -161,7 +166,12 @@ export function loadRepository(root) {
       input,
       maxBuffer: 256 * 1024 * 1024,
     });
-  const files = run(["ls-files", "-z"]).split("\0").filter(Boolean);
+  const listed = untracked
+    ? run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    : run(["ls-files", "-z"]);
+  const files = [...new Set(listed.split("\0").filter(Boolean))].filter(
+    (path) => !untracked || existsSync(join(root, path)),
+  );
   const tracked = new Set(files);
   const cache = new Map();
   const read = (path) => {
@@ -881,8 +891,8 @@ export const Rules = Object.freeze([
   checkAgentInstructionBudget,
 ]);
 
-export function verifyRepositoryRules(root) {
-  const repo = loadRepository(root);
+export function verifyRepositoryRules(root, options = {}) {
+  const repo = loadRepository(root, options);
   return Rules.flatMap((rule) => rule(repo));
 }
 
@@ -892,14 +902,16 @@ export function main(
 ) {
   const { values } = parseArgs({
     args: argv,
-    options: { root: { type: "string" } },
+    options: { root: { type: "string" }, untracked: { type: "boolean" } },
   });
   const root = values.root
     ? resolve(values.root)
     : execFileSync("git", ["rev-parse", "--show-toplevel"], {
         encoding: "utf8",
       }).trim();
-  const problems = verifyRepositoryRules(normalize(root));
+  const problems = verifyRepositoryRules(normalize(root), {
+    untracked: values.untracked ?? false,
+  });
   for (const { rule, path, message } of problems) {
     stderr.write(
       `repository_rules_problem rule=${rule} path=${path} ${message}\n`,
