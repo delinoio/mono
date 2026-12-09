@@ -167,7 +167,7 @@ Record each decision in the owning domain contract before the implementation tha
 - Update the SandRun contracts first when SandCrew needs a new SandRun capability, and keep that capability general. Update the OwnSand contracts first when that capability needs OwnSand.
 - Update [repository-auth-contract.md](repository-auth-contract.md) when the delegated scope, its operations or its consuming services change.
 - Update the [documentation catalog](README.md) when contracts are added, renamed or removed.
-- Update `apps/AGENTS.md`, `cmds/AGENTS.md`, `servers/AGENTS.md` and `protos/AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
 - Record implementation status, validation results and unresolved limits in pull requests, Linear issues and CI logs/artifacts. Distinguish fake-based tests from acceptance with real devices and real vendor accounts.
 
 ## References

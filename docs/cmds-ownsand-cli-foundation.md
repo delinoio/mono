@@ -121,7 +121,7 @@ The device agent has its own commands; the [agent contract](cmds-ownsand-agent-f
 
 - Update this contract when a public RPC in the [protos contract](protos-ownsand-api-contract.md) or the Go SDK surface changes the command set.
 - Update [project-ownsand.md](project-ownsand.md) when the binary name or the distribution changes.
-- Update `cmds/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

@@ -177,7 +177,7 @@ Root `pnpm test` and `pnpm typecheck` include the package. The package has no `b
 - Update the contracts of consuming apps when an export changes in a way that breaks them.
 - Update the consumer list in [Dependencies and Integrations](#dependencies-and-integrations) when an app adds or drops the `delino-ui` dependency.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the package enters CI.
-- Update `packages/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

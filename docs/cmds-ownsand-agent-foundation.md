@@ -533,7 +533,7 @@ When `Authenticate` reports that the device is unknown and the agent has no reco
 - Update the [control plane contract](servers-ownsand-api-foundation.md) when the agent channel, commands, TTL rules or clean-up rules change.
 - Update the [protos contract](protos-ownsand-api-contract.md) when `AgentService`, `GuestService` or `DataFrame` changes.
 - Update [project-ownsand.md](project-ownsand.md) when host requirements, the open decisions or the licensing boundary change.
-- Update `cmds/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

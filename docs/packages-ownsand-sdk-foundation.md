@@ -198,7 +198,7 @@ The SDKs log nothing by default. An optional logger receives RPC names, sandbox 
 - Update this contract with every public RPC change in the [protos contract](protos-ownsand-api-contract.md).
 - Update the [CLI contract](cmds-ownsand-cli-foundation.md) when the Go SDK surface that the CLI uses changes.
 - Update [project-ownsand.md](project-ownsand.md) when the package paths, the publication target or the data path changes.
-- Update `packages/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

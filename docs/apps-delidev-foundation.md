@@ -134,7 +134,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 - Update [project-delidev.md](project-delidev.md) when paths, component IDs, the runtime per target or the bundle identifier change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages or CI selection for this app change.
 - Update [repository-environment-contract.md](repository-environment-contract.md) when the development server port or host binding changes.
-- Update `apps/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

@@ -202,13 +202,13 @@ test("issue and pull request references are rejected in owned agent text only", 
   const root = fixture(t, {
     "docs/project-demo.md":
       "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in DELI-42.\n",
-    "apps/demo/AGENTS.md":
+    "AGENTS.md":
       "See https://github.com/delinoio/mono/pull/12.\nUse `DELI-<number>`.\n",
     ".agents/skills/imported/SKILL.md": "---\nname: imported\n---\nAI-7\n",
     "skills-lock.json": '{"version":1,"skills":{"imported":{}}}\n',
   });
   assert.deepEqual(rulesOf(root).sort(), [
-    `${RuleKind.IssueReference} apps/demo/AGENTS.md:1`,
+    `${RuleKind.IssueReference} AGENTS.md:1`,
     `${RuleKind.IssueReference} docs/project-demo.md:3`,
   ]);
 });
@@ -309,9 +309,14 @@ test("instruction files stay within their byte budgets", (t) => {
   const root = fixture(t, {
     "AGENTS.md": `${"x".repeat(RootInstructionBudgetBytes)}\n`,
     "apps/demo/AGENTS.md": "short\n",
+    // The AGENTS.md of an imported skill is upstream skill content.
+    ".agents/skills/imported/AGENTS.md": "upstream skill text\n",
+    ".agents/skills/imported/SKILL.md": "---\nname: imported\n---\n",
+    "skills-lock.json": '{"version":1,"skills":{"imported":{}}}\n',
   });
-  assert.deepEqual(rulesOf(root), [
+  assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.AgentInstructionBudget} AGENTS.md`,
+    `${RuleKind.AgentInstructionBudget} apps/demo/AGENTS.md`,
   ]);
 });
 

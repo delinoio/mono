@@ -381,7 +381,7 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 - Update the control plane, agent, CLI, console and SDK contracts when an RPC, message or enum that they use changes.
 - Update [project-ownsand.md](project-ownsand.md) when the package version, the transport rule or the data path changes.
 - Update the [Billing](#billing) classification, the [project index](project-ownsand.md#billing) and the [control plane contract](servers-ownsand-api-foundation.md#billing) with every new public RPC and every billing reason change.
-- Update `protos/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

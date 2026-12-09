@@ -51,12 +51,15 @@ export const GoModulePath = "github.com/delinoio/mono";
 export const LfsThresholdBytes = 512 * 1024;
 
 // Byte budgets of the agent instruction files. Every agent session loads the
-// root file, and an agent loads a scoped file when it works in that
-// directory, so each byte costs context in every task. A rule that a program
-// can check belongs in this script, not in these files. Raise a budget only
-// with evidence that the added text changes agent results.
+// root file, so each byte costs context in every task. A rule that a program
+// can check belongs in this script, not in the file. Scoped files in
+// subdirectories get no budget: in a blinded ablation on two real repository
+// tasks they did not change agent results, because agents that read code
+// through shell commands never load them. Put domain rules in the owning
+// docs/ contract. Raise a budget only with evidence that the added text
+// changes agent results.
 export const RootInstructionBudgetBytes = 6 * 1024;
-export const ScopedInstructionBudgetBytes = 2 * 1024;
+export const ScopedInstructionBudgetBytes = 0;
 
 // License zones. Source under these directories is FSL-1.1-ALv2; all other
 // repository source is Apache-2.0.
@@ -862,7 +865,9 @@ export function checkAgentInstructionBudget(repo) {
         problem(
           RuleKind.AgentInstructionBudget,
           path,
-          `${size} bytes is over the budget of ${budget}; turn checkable rules into code in scripts/ci/repository-rules.mjs and move reference material to docs/`,
+          path === "AGENTS.md"
+            ? `${size} bytes is over the budget of ${budget}; turn checkable rules into code in scripts/ci/repository-rules.mjs and move reference material to docs/`
+            : "scoped AGENTS.md files did not change agent results; put a checkable rule in scripts/ci/repository-rules.mjs and other domain rules in the owning docs/ contract",
         ),
       );
     }

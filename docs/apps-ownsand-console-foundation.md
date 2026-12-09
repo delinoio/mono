@@ -181,7 +181,7 @@ The console sends no logs to a service in this version. Browser console messages
 
 - Update this contract when routes, the origin or the public RPCs that the console uses change.
 - Update [project-ownsand.md](project-ownsand.md) when the origin or the component ID changes.
-- Update `apps/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

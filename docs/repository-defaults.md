@@ -41,6 +41,12 @@ These rules are not defaults; project and domain contracts must not deviate from
 - When a form has a single critical input, that input receives focus when the form is shown.
 - Every dialog closes with the `Esc` key.
 
+### Rust crates and distribution
+
+- Crate names follow project IDs when possible. Prefer minimal default features and keep optional capabilities opt-in for size-sensitive crates. Keep proc-macro crates separate from runtime crates.
+- Test cleanup removes only the directory that the fixture owns, never the process-wide temporary directory or sibling fixtures.
+- Document release platforms, credentials, licensing and acceptance checks in the owning project contract before implementing a new publication channel.
+
 ### Command-line output and shell scripts
 
 - CLI and operator-facing logs enable ANSI color by default and offer a documented flag or environment variable to turn it off.
@@ -50,7 +56,7 @@ These rules are not defaults; project and domain contracts must not deviate from
 
 - Project index docs must record deviations from these defaults in `Cross-Domain Invariants` or `Change Policy`.
 - Domain contract docs must record deviations in the relevant `Runtime and Language`, `Storage`, `Security`, `Build and Test`, or `Dependencies and Integrations` sections.
-- Repository and domain `AGENTS.md` files must stay aligned with this document when these defaults change.
+- The root `AGENTS.md` must stay aligned with this document when these defaults change.
 
 Instruction-file updates in this requirement apply only to changes in development procedures, directory ownership or repository/domain development rules under the [instruction-update policy](README.md#instruction-update-policy); ordinary behavior and validation changes update the owning contracts and validation records.
 
@@ -70,4 +76,3 @@ Instruction-file updates in this requirement apply only to changes in developmen
 - `docs/project-template.md`
 - `docs/domain-template.md`
 - `AGENTS.md`
-- `apps/AGENTS.md`

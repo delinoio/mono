@@ -616,7 +616,7 @@ Package scripts, following `accounts-api`:
 - The export claim, snapshot create and sandbox reservation commit-loss fixtures inspect PostgreSQL messages over a plaintext loopback connection. The proxy connects upstream to the generated database's configured Unix socket or single TCP endpoint. For TCP, it uses the resolved TLS settings, including the root CA and hostname checks. It supports PostgreSQL SSL negotiation and direct TLS. It uses plaintext when the resolved settings select it, or when PostgreSQL declines TLS and the settings allow plaintext for the same endpoint. A TLS handshake failure closes the connection before startup. Channel binding that requires TLS on the application connection and multi-host failover are outside this fixture's scope.
 - The billing commit-loss fixture needs a single plaintext TCP endpoint. It uses pgx's resolved host and port for the upstream connection, including when the URL authority omits the port. The writer connects through the proxy with TLS disabled and uses the same generated database as the direct reader.
 - The `dbtest.New` pool uses a maximum of 32 connections when the URL query has no decoded `pool_max_conns` key. pgx validates explicit settings and uses the last value for a repeated key.
-- From the repository root: `gofmt` check, `go vet ./...` and `go test ./...`, according to `servers/AGENTS.md`.
+- From the repository root: `gofmt` check, `go vet ./...` and `go test ./...` (`pnpm check:changed` runs these checks for the changed packages).
 - The `accounts/accountstest` fixture blocks an `ALLOWED` billing account when a new usage charge takes its positive balance to zero or below. The fixture clock sets the block start. The fixture updates the status sequence of every current link to the debited account. Tests can also set the account phase explicitly.
 - The `accounts/accountstest` fixture applies the service check of `accounts-api` to `ListBillingStatusChanges`, `LinkOrganization`, `UnlinkOrganization` and `GetOrganizationBilling` before it reads or changes billing state. The `service` field must be `SERVICE_ID_OWNSAND`. A missing, unknown or other service gets `invalid_argument` with `service must be a known service`, and a rejected link or unlink leaves the link state unchanged. Every caller in this repository sets `service`.
 - Cross-component end-to-end suite: `servers/ownsand-api/e2e/` runs this server with the real agent, CLI and SDKs; see the [project index](project-ownsand.md#end-to-end-test).
@@ -653,7 +653,7 @@ Package scripts, following `accounts-api`:
 - Update the [agent contract](cmds-ownsand-agent-foundation.md) and the [SDK contract](packages-ownsand-sdk-foundation.md) when relay grants, relay authentication, relay limits or the STUN configuration change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the deployment of the service changes, for example its `deploy` field, its `needs` or the UDP port publication for STUN.
 - Update the [project index](project-ownsand.md#billing), the [protos contract](protos-ownsand-api-contract.md#billing) and the [`delino-accounts` API server contract](servers-accounts-api-foundation.md) when metering, reporting, the status sync or enforcement changes.
-- Update `servers/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 
