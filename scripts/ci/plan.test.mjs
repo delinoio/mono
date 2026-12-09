@@ -2392,6 +2392,7 @@ const ALWAYS_RUN = "always";
 // The planner output that selects each validation job, as the `job_outputs`
 // table of `ci-result` records it.
 const expectedJobOutputs = {
+  "repository-rules": ALWAYS_RUN,
   quality: "quality",
   "go-fmt": ALWAYS_RUN,
   "go-vet": "go",

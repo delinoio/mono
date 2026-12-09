@@ -60,7 +60,7 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 - Apps that use the components must import `delino-ui/styles.css` before their own stylesheet.
 - The shared stylesheet follows the [foundation contract](packages-delino-ui-foundation.md#interfaces-and-contracts) for contrast, forced-colors state and focus indicators, and toast layout.
 - Behavior, focus handling and ARIA come from UI SDK. This package must not reimplement them; it only composes UI SDK parts and styles them. Components without behavior (`badge`, `card` and `skeleton`) render plain elements.
-- The package follows the [frontend design rules](../AGENTS.md#frontend-design-rules): dialogs, alert dialogs, drawers and popovers always close with the Escape key, and the single critical input of a form receives focus when the form is shown.
+- The package follows the [frontend design rules](repository-defaults.md#frontend-design-rules): dialogs, alert dialogs, drawers and popovers always close with the Escape key, and the single critical input of a form receives focus when the form is shown.
 - The package ships TypeScript source and has no build step, so it never writes a `dist` directory. Consumers compile the source with their own Rsbuild or Rspress build.
 - Deviation from repository defaults: the primary language is TypeScript, not Go, because the consumers are React web apps.
 
@@ -69,7 +69,7 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 - Update [packages-delino-ui-foundation.md](packages-delino-ui-foundation.md) and this index together when exports, component IDs, the UI SDK version or the styling contract change.
 - Update the owning app contract when an app starts or stops using the package.
 - Update the [documentation catalog](README.md) when contracts are added, renamed or removed.
-- Update `packages/AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
 - Record implementation status, validation results and unresolved limits in pull requests, Linear issues and CI logs/artifacts.
 
 ## References

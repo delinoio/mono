@@ -140,7 +140,7 @@ Remove `apps/delino-docs/dist/` after validation. CI runs the e2e suite in the `
 - Update [project-delino-site.md](project-delino-site.md) and its foundation contract when cross-site links change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when this site enters CI or a deployment workflow.
 - Update the [localization contract](repository-localization-contract.md) when language routes or language selection change, and the `theme.*` catalog entries and `i18n/NOTICE` when the pinned `@rspress/core` changes.
-- Update `apps/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

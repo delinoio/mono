@@ -148,7 +148,7 @@ The fake keeps a creation time for each billing account and returns it as `creat
 - Update [project-delino-accounts.md](project-delino-accounts.md) when paths, the production origin or the web-to-API boundary change.
 - Update [servers-accounts-api-foundation.md](servers-accounts-api-foundation.md) when the app needs a new API capability or a new allowed browser origin.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when this app enters CI or a deployment workflow.
-- Update `apps/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

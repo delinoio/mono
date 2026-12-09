@@ -525,7 +525,7 @@ CI runs the repository Go checks in the root Go module when Go sources or Go mod
 - Update the contract of each consuming service, such as [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md#billing), when the usage-report, link or status behavior changes.
 - Update [repository-billing-contract.md](repository-billing-contract.md) when the payment provider, the credit model or the shared billing account model changes.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when Go validation or deployment workflows change.
-- Update `servers/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

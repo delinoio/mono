@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the protocol schemas of [`sandcrew`](project-sandcrew.md) at `protos/delino/sandcrew/v1/`: the Connect RPC API of `sandcrew-api` and the bridge schema that the [bridge](cmds-sandcrew-bridge-foundation.md) and the [control plane](servers-sandcrew-api-foundation.md) exchange. The directory `protos/delino/sandcrew/` is also the TypeScript binding workspace package `@delino/sandcrew-protos` (not published), according to `protos/AGENTS.md`.
+This contract owns the protocol schemas of [`sandcrew`](project-sandcrew.md) at `protos/delino/sandcrew/v1/`: the Connect RPC API of `sandcrew-api` and the bridge schema that the [bridge](cmds-sandcrew-bridge-foundation.md) and the [control plane](servers-sandcrew-api-foundation.md) exchange. The directory `protos/delino/sandcrew/` is also the TypeScript binding workspace package `@delino/sandcrew-protos` (not published).
 
 Files: `v1/common.proto` holds the enums that the Connect API and the bridge schema share and the Connect API enums that more than one file uses, `v1/bridge.proto` holds the bridge schema and its enums, and `v1/organization.proto`, `v1/credential.proto`, `v1/session.proto` and `v1/notification.proto` hold the Connect API services and their messages. `sandcrewv1connect/` holds the generated Connect Go bindings.
 
@@ -201,7 +201,7 @@ The schemas define no logs. Components log event kinds, sequence numbers and IDs
 
 ## Build and Test
 
-- After a schema change, run `pnpm install` and `scripts/protos.sh generate` from the repository root, and commit the schemas with the generated Go and TypeScript bindings, according to `protos/AGENTS.md`. `scripts/protos.sh check` (buf lint with the `STANDARD` rules, buf format and binding drift) and `scripts/protos.sh breaking <base>` (the breaking-change comparison against a base revision that you supply, for example `scripts/protos.sh breaking origin/main`) cover `delino.sandcrew.v1` together with the other packages under `protos/`.
+- After a schema change, run `pnpm install` and `scripts/protos.sh generate` from the repository root, and commit the schemas with the generated Go and TypeScript bindings. `scripts/protos.sh check` (buf lint with the `STANDARD` rules, buf format and binding drift) and `scripts/protos.sh breaking <base>` (the breaking-change comparison against a base revision that you supply, for example `scripts/protos.sh breaking origin/main`) cover `delino.sandcrew.v1` together with the other packages under `protos/`.
 - Schema tests in `protos/delino/sandcrew/v1/schema_test.go`: every enum has its `UNSPECIFIED` zero value, every `BridgeEvent` and `BridgeInput` case round-trips through protobuf JSON, and (with the Connect API) `TranscriptEvent` has no `credential_update` case.
 - `pnpm exec turbo run build lint typecheck --filter=@delino/sandcrew-protos` for the TypeScript binding package.
 

@@ -232,7 +232,7 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 - Update the [API server contract](servers-accounts-api-foundation.md), the [web app contract](apps-delino-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
 - Update the [OwnSand project index](project-ownsand.md#billing) and this contract together when an OwnSand meter changes.
 - Update [project-delino-accounts.md](project-delino-accounts.md) when the package version or the protos path changes.
-- Update `protos/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

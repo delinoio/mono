@@ -16,6 +16,7 @@ Repository-owned source, package metadata and future release artifacts use Apach
 - Build tooling should prefer the Rspack family when it fits the runtime and deployment target, including Rsbuild and Rspress for app and documentation surfaces.
 - Static sites under `apps/` should use Rsbuild/Rspress-style toolchains and deploy to Cloudflare Pages by default. Any exception must be documented in its project contract.
 - Backend services under `servers/` should deploy to the shared VPS by default, as containers behind its Caddy reverse proxy. The VPS can run at any hosting provider; the deployment needs only SSH access, a public IPv4 address and an inbound firewall. Any exception must be documented in its project contract.
+- Business flows should use Connect RPC rather than Tauri-specific bindings. Frontend server state should use React Query when it is available, with [`@connectrpc/connect-query`](https://github.com/connectrpc/connect-query-es) for Connect RPC.
 - Persistent relational databases should use PlanetScale Postgres by default. Any exception must be documented in its project contract.
 - File handling should use Cloudflare R2 for object storage plus signed URLs for upload and download access by default. Use another storage or access pattern only when the project contract documents the reason, trust boundary, and migration considerations.
 - Product analytics should use PostHog Cloud by default. Use another product analytics service only when the project contract documents the reason.
@@ -34,11 +35,28 @@ These rules are not defaults; project and domain contracts must not deviate from
 - The shared Go server telemetry package writes `telemetry_export_failed` and `telemetry_shutdown_failed` at error level to standard output only. A failed or rejected delivery of an error report to GlitchTip also writes `telemetry_export_failed`. A failed or rejected upload of a profile to Pyroscope, and a profile that the Pyroscope SDK could not collect or had to drop, also write `telemetry_export_failed`. These records carry a fixed `error_class` value (`deadline_exceeded`, `canceled`, `transport` or `unclassified`). Collector response text, endpoint details, the DSN and the Pyroscope address stay out of these records.
 - For OTLP/HTTP logs, the shared Go server telemetry package uses a valid `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` first. If that endpoint is unset, blank, or malformed, or its explicit port is outside 1-65535 (port 0 is invalid), the package can use `OTEL_EXPORTER_OTLP_ENDPOINT` after trimming surrounding ASCII whitespace and appends `/v1/logs` to its base path.
 
+### Frontend design rules
+
+- Frontend work in `apps/` follows the Toss Design Guidelines for UX and UI decisions on web and mobile surfaces.
+- When a form has a single critical input, that input receives focus when the form is shown.
+- Every dialog closes with the `Esc` key.
+
+### Rust crates and distribution
+
+- Crate names follow project IDs when possible. Prefer minimal default features and keep optional capabilities opt-in for size-sensitive crates. Keep proc-macro crates separate from runtime crates.
+- Test cleanup removes only the directory that the fixture owns, never the process-wide temporary directory or sibling fixtures.
+- Document release platforms, credentials, licensing and acceptance checks in the owning project contract before implementing a new publication channel.
+
+### Command-line output and shell scripts
+
+- CLI and operator-facing logs enable ANSI color by default and offer a documented flag or environment variable to turn it off.
+- Shell scripts use `$(...)` for command substitution, never backticks, quote every file path, and quote and escape every dynamic value to prevent command injection and parsing bugs.
+
 ## Documentation Requirements
 
 - Project index docs must record deviations from these defaults in `Cross-Domain Invariants` or `Change Policy`.
 - Domain contract docs must record deviations in the relevant `Runtime and Language`, `Storage`, `Security`, `Build and Test`, or `Dependencies and Integrations` sections.
-- Repository and domain `AGENTS.md` files must stay aligned with this document when these defaults change.
+- The root `AGENTS.md` must stay aligned with this document when these defaults change.
 
 Instruction-file updates in this requirement apply only to changes in development procedures, directory ownership or repository/domain development rules under the [instruction-update policy](README.md#instruction-update-policy); ordinary behavior and validation changes update the owning contracts and validation records.
 
@@ -58,4 +76,3 @@ Instruction-file updates in this requirement apply only to changes in developmen
 - `docs/project-template.md`
 - `docs/domain-template.md`
 - `AGENTS.md`
-- `apps/AGENTS.md`

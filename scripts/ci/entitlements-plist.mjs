@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+//
 // Strict reader for the XML property list that a github-release deployable
 // declares as `deploy.entitlements`. `release-binaries.sh` verifies after
 // signing that the executable carries the virtualization entitlement as a

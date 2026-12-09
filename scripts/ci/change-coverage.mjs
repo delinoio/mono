@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Checks that a change to the source of a deployed or released package comes
+// with a changeset and a test change. Usage:
+//
+//   node scripts/ci/change-coverage.mjs --base <rev> --head <rev> [--allow-untested]
+//
+// Why this check exists: in a blinded evaluation of agents on real fixes in
+// this repository, most runs shipped a source change without a test that
+// fails on the old code, and every run without the changeset rule in view
+// shipped no changeset. Instruction text did not fix either failure, so this
+// check does. `pnpm check:changed` runs it.
+//
+// Rules, for each workspace package that declares a `deploy` field and has a
+// changed source file (any file except Markdown, tests, test data, e2e suites
+// and CHANGELOG.md):
+//
+// - a changeset added or changed in the comparison names the package, or an
+//   empty changeset (no packages in its front matter) states that nothing is
+//   released;
+// - a test file of the package changed. `--allow-untested` skips this rule
+//   for a change that cannot have a test, such as a rename; say why in the
+//   pull request.
+import { execFileSync } from "node:child_process";
+import { posix } from "node:path";
+import { parseArgs } from "node:util";
+import { readWorkspacePackages } from "./workspace-packages.mjs";
+import { isWorkspaceCli } from "./workspace-node.mjs";
+
+export const CoverageProblem = Object.freeze({
+  MissingChangeset: "missing-changeset",
+  MissingTest: "missing-test",
+});
+
+const TestPathPattern =
+  /(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?)$|(^|\/)(e2e|testdata|__tests__|tests?)\//;
+
+export function isTestPath(path) {
+  return TestPathPattern.test(path);
+}
+
+export function isSourcePath(path) {
+  return (
+    !isTestPath(path) &&
+    !path.endsWith(".md") &&
+    posix.basename(path) !== "CHANGELOG.md"
+  );
+}
+
+// Package names in the front matter of a changeset (`"name": patch`).
+export function changesetPackages(text) {
+  const match = /^---\r?\n([\s\S]*?)^---\s*$/m.exec(text);
+  if (!match) return null;
+  return [
+    ...match[1].matchAll(/^\s*["']?([^"':\s][^"':]*?)["']?\s*:\s*\w+\s*$/gm),
+  ].map((entry) => entry[1]);
+}
+
+// `packages` is [{ dir, name }] of the deployed packages; `changesets` maps a
+// changed changeset path to its text (null when deleted).
+export function coverageProblems({
+  paths,
+  packages,
+  changesets,
+  allowUntested = false,
+}) {
+  const owner = (path) =>
+    packages
+      .filter((pkg) => path.startsWith(`${pkg.dir}/`))
+      .sort((a, b) => b.dir.length - a.dir.length)[0];
+  const named = new Set();
+  let empty = false;
+  for (const text of Object.values(changesets)) {
+    if (text === null) continue;
+    const names = changesetPackages(text);
+    if (names === null) continue;
+    if (names.length === 0) empty = true;
+    for (const name of names) named.add(name);
+  }
+  const touched = new Map();
+  for (const path of paths) {
+    const pkg = owner(path);
+    if (!pkg) continue;
+    const entry = touched.get(pkg.name) ?? { pkg, source: [], tests: [] };
+    if (isTestPath(path)) entry.tests.push(path);
+    else if (isSourcePath(path)) entry.source.push(path);
+    touched.set(pkg.name, entry);
+  }
+  const problems = [];
+  for (const { pkg, source, tests } of touched.values()) {
+    if (source.length === 0) continue;
+    if (!named.has(pkg.name) && !empty) {
+      problems.push({
+        kind: CoverageProblem.MissingChangeset,
+        name: pkg.name,
+        message: `${source[0]} changes the deployed package ${pkg.name}; add .changeset/<kebab-case-summary>.md with "${pkg.name}": patch|minor|major in its front matter, or an empty changeset when nothing should be released`,
+      });
+    }
+    if (tests.length === 0 && !allowUntested) {
+      problems.push({
+        kind: CoverageProblem.MissingTest,
+        name: pkg.name,
+        message: `${source[0]} changes ${pkg.name} without a test change; add a test that fails without the change, or pass --allow-untested when no test is possible and say why in the pull request`,
+      });
+    }
+  }
+  return problems;
+}
+
+export function main(
+  argv,
+  { stdout = process.stdout, stderr = process.stderr } = {},
+) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      base: { type: "string" },
+      head: { type: "string" },
+      "allow-untested": { type: "boolean" },
+    },
+  });
+  if (!values.base || !values.head)
+    throw new Error("--base and --head are required");
+  const git = (args) =>
+    execFileSync("git", args, {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  const root = git(["rev-parse", "--show-toplevel"]).trim();
+  const paths = git([
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    values.base,
+    values.head,
+    "--",
+  ])
+    .split("\0")
+    .filter(Boolean);
+  const packages = readWorkspacePackages(root, {
+    skipUnreadableManifests: true,
+  })
+    .filter(
+      ({ manifest }) => manifest.deploy && typeof manifest.name === "string",
+    )
+    .map(({ dir, manifest }) => ({ dir, name: manifest.name }));
+  const changesets = {};
+  for (const path of paths) {
+    if (
+      !/^\.changeset\/[^/]+\.md$/.test(path) ||
+      path === ".changeset/README.md"
+    )
+      continue;
+    try {
+      changesets[path] = git(["show", `${values.head}:${path}`]);
+    } catch {
+      changesets[path] = null;
+    }
+  }
+  const problems = coverageProblems({
+    paths,
+    packages,
+    changesets,
+    allowUntested: values["allow-untested"] ?? false,
+  });
+  for (const problem of problems) {
+    stderr.write(
+      `change_coverage_problem kind=${problem.kind} package=${problem.name} ${problem.message}\n`,
+    );
+  }
+  if (problems.length > 0) return 1;
+  stdout.write("change_coverage_ok\n");
+  return 0;
+}
+
+if (isWorkspaceCli(import.meta)) {
+  process.exitCode = main(process.argv.slice(2));
+}

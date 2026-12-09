@@ -22,11 +22,11 @@ Do not add issues from teams outside the `DELI` team tree or from other statuses
 1. Query Linear with `list_issues` (Linear MCP server), `team: "DELI"`, `includeSubTeams: true` and `state: "Todo"`. Request the `id`, `title`, `priority`, `labels`, `assignee`, `team` and `url` fields. Do not omit `includeSubTeams: true`: without it, the `DELI` key filter excludes the sub-teams.
 2. When `hasNextPage` is `true`, fetch the next page with the returned `cursor` until all pages are read. Do not assume that the first page is complete.
 3. To confirm the team tree, run `list_teams` with `ancestorTeam: "DELI"`. Each sub-team has its own workflow statuses. If the `Todo` status of a team cannot be resolved, run `list_issue_statuses` for that team and use the status named `Todo`. Do not substitute another status.
-4. Report the batch as a list. For each issue, give the identifier (for example `DELI-123` or `AI-123`), the title, the team, the priority and the URL. If no issue matches, report that the batch is empty.
+4. Report the batch as a list. For each issue, give the identifier (for example `DELI-<number>` or `AI-<number>`), the title, the team, the priority and the URL. If no issue matches, report that the batch is empty.
 
 This list is the work list of the batch. Fix every issue in the list. Do not fix issues that are not in the list as part of the batch.
 
-Use the issue identifiers in this list, with their own team keys, for the `Closes <identifier>` and `Refs <identifier>` lines of each PR (for example `Closes DELI-123` or `Closes AI-123`). Follow [the issue tracker contract](../../../docs/repository-issue-tracker-contract.md).
+Use the issue identifiers in this list, with their own team keys, for the `Closes <identifier>` and `Refs <identifier>` lines of each PR (for example `Closes DELI-<number>` or `Closes AI-<number>`). Follow [the issue tracker contract](../../../docs/repository-issue-tracker-contract.md).
 
 ## Dependency Constraints
 
