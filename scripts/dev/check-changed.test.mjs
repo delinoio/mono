@@ -12,6 +12,7 @@ import {
   selectSteps,
   snapshotCommit,
   Step,
+  workspaceFilter,
 } from "./check-changed.mjs";
 
 const none = {
@@ -141,6 +142,30 @@ test("other Go inputs and deleted packages select the whole module", () => {
     ),
     ["./..."],
   );
+});
+
+test("shared workspace inputs run the tasks of every package", () => {
+  assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", "README.md"], "b"), [
+    "--filter=...[b]",
+  ]);
+  assert.deepEqual(workspaceFilter(["cmds/ownsand/package.json"], "b"), [
+    "--filter=...[b]",
+  ]);
+  for (const path of ["go.mod", "pnpm-lock.yaml", "turbo.json"]) {
+    assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", path], "b"), [], path);
+  }
+  const steps = selectSteps(
+    { ...none, workspace: true, e2e: true },
+    { base: "b", paths: ["go.mod"], goPackages: [], e2e: true },
+  );
+  for (const step of [Step.Workspace, Step.E2e]) {
+    assert.ok(
+      !steps
+        .find((s) => s.step === step)
+        .command.some((part) => part.startsWith("--filter")),
+      step,
+    );
+  }
 });
 
 test("the snapshot commit includes uncommitted and untracked files", (t) => {

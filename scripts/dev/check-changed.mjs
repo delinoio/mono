@@ -22,7 +22,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { parseArgs } from "node:util";
-import { isGoInput, plan } from "../ci/plan.mjs";
+import {
+  isGoInput,
+  isWorkspaceInput,
+  plan,
+  workspacePackageDirs,
+  workspaceRoots,
+} from "../ci/plan.mjs";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 
 // Stable identifiers of the validation steps.
@@ -116,6 +122,24 @@ export function changedGoPackages(paths, hasGoFiles) {
   return [...directories]
     .sort()
     .map((directory) => (directory === "." ? "." : `./${directory}`));
+}
+
+// A path inside one workspace package directory.
+function isPackagePath(path) {
+  return (
+    new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
+    workspacePackageDirs.some((dir) => path.startsWith(`${dir}/`))
+  );
+}
+
+// The Turbo filter for the package tasks: the changed packages and their
+// dependents. A changed workspace input outside every package (for example
+// `go.mod`, `pnpm-lock.yaml` or `turbo.json`) selects no package in a Git
+// range filter, so it runs the tasks of every package, like the CI planner.
+export function workspaceFilter(paths, base) {
+  return paths.some((path) => isWorkspaceInput(path) && !isPackagePath(path))
+    ? []
+    : [`--filter=...[${base}]`];
 }
 
 // The steps for a planner selection. `goPackages` are the changed Go
@@ -226,7 +250,7 @@ export function selectSteps(
         "typecheck",
         "test",
         "--continue",
-        `--filter=...[${base}]`,
+        ...workspaceFilter(paths, base),
       ],
     });
   }
@@ -239,7 +263,7 @@ export function selectSteps(
         "turbo",
         "run",
         "test:e2e",
-        `--filter=...[${base}]`,
+        ...workspaceFilter(paths, base),
       ],
     });
   }
