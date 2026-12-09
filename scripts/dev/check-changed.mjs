@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Runs the CI validation that the current change selects, before a push.
+// Usage:
+//
+//   pnpm check:changed [--base <ref>] [--dry-run] [--e2e]
+//
+// Why this command exists: the instruction files listed the commands of
+// every domain (Go, Rust, workspace packages, CI scripts, workflows), and
+// agents ran the wrong subset or skipped them. This command asks the CI
+// planner (`scripts/ci/plan.mjs`) which validation the change selects and
+// runs the same commands. It includes uncommitted and untracked files: it
+// compares the merge base with `origin/main` against a snapshot commit of the
+// working tree that no ref points to.
+//
+// Differences from CI, by design: Go vet, lint and tests run only for the
+// changed Go packages, and the e2e suites run only with `--e2e`. CI still
+// runs the whole Go module and the selected e2e suites.
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
+import { parseArgs } from "node:util";
+import { plan } from "../ci/plan.mjs";
+import { isWorkspaceCli } from "../ci/workspace-node.mjs";
+
+// Stable identifiers of the validation steps.
+export const Step = Object.freeze({
+  RepositoryRules: "repository-rules",
+  Format: "format",
+  Tooling: "tooling",
+  Changesets: "changesets",
+  GoFormat: "go-format",
+  GoVet: "go-vet",
+  GoLint: "go-lint",
+  GoTest: "go-test",
+  Protos: "protos",
+  RustFormat: "rust-format",
+  RustClippy: "rust-clippy",
+  RustTest: "rust-test",
+  Workspace: "workspace",
+  E2e: "e2e",
+  Workflows: "workflows",
+});
+
+export const GolangciLint =
+  "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0";
+export const Actionlint = "github.com/rhysd/actionlint/cmd/actionlint@v1.7.12";
+
+function git(root, args, env) {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    env: env ?? process.env,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+// The merge base of HEAD with the first default branch ref that exists.
+export function defaultBase(root) {
+  for (const ref of ["origin/main", "main"]) {
+    try {
+      return git(root, ["merge-base", ref, "HEAD"]).trim();
+    } catch {
+      // Try the next ref.
+    }
+  }
+  throw new Error("cannot find origin/main or main; pass --base <ref>");
+}
+
+// A commit of the whole working tree (tracked changes and untracked files
+// that .gitignore does not exclude) whose parent is HEAD. No ref points to it.
+export function snapshotCommit(root, baseEnv = process.env) {
+  const directory = mkdtempSync(join(tmpdir(), "check-changed-"));
+  try {
+    const env = { ...baseEnv, GIT_INDEX_FILE: join(directory, "index") };
+    git(root, ["read-tree", "HEAD"], env);
+    git(root, ["add", "-A"], env);
+    const tree = git(root, ["write-tree"], env).trim();
+    return git(
+      root,
+      ["commit-tree", tree, "-p", "HEAD", "-m", "check-changed snapshot"],
+      env,
+    ).trim();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export function changedPaths(root, base, head, env = process.env) {
+  return git(
+    root,
+    ["diff", "--name-only", "--no-renames", "-z", base, head, "--"],
+    env,
+  )
+    .split("\0")
+    .filter(Boolean);
+}
+
+// Changed Go package patterns (`./dir`) whose directory still has Go files.
+export function changedGoPackages(paths, hasGoFiles) {
+  const directories = new Set();
+  for (const path of paths) {
+    if (path.endsWith(".go")) directories.add(posix.dirname(path));
+  }
+  return [...directories]
+    .filter((directory) => hasGoFiles(directory))
+    .sort()
+    .map((directory) => (directory === "." ? "." : `./${directory}`));
+}
+
+// The steps for a planner selection. `goPackages` are the changed Go
+// packages; `paths` are the changed paths.
+export function selectSteps(
+  selection,
+  { base, paths, goPackages, e2e = false },
+) {
+  const steps = [
+    {
+      step: Step.RepositoryRules,
+      command: ["node", "scripts/ci/repository-rules.mjs"],
+    },
+  ];
+  if (selection.format)
+    steps.push({ step: Step.Format, command: ["pnpm", "format:check"] });
+  if (selection.fixtures)
+    steps.push({ step: Step.Tooling, command: ["pnpm", "test:tooling"] });
+  if (paths.some((path) => path.startsWith(".changeset/"))) {
+    steps.push({
+      step: Step.Changesets,
+      command: ["node", "scripts/ci/deploy-plan.mjs", "--check", "."],
+    });
+  }
+  if (selection.go) {
+    steps.push({
+      step: Step.GoFormat,
+      command: [
+        "sh",
+        "-c",
+        'out=$(git ls-files -z -- \'*.go\' | xargs -0 --no-run-if-empty gofmt -l) && test -z "$out" || { echo "$out"; exit 1; }',
+      ],
+    });
+    if (goPackages.length > 0) {
+      steps.push({ step: Step.GoVet, command: ["go", "vet", ...goPackages] });
+      steps.push({
+        step: Step.GoLint,
+        command: ["go", "run", GolangciLint, "run", ...goPackages],
+      });
+      steps.push({
+        step: Step.GoTest,
+        command: ["go", "test", "-count=1", ...goPackages],
+      });
+    }
+    if (
+      paths.some(
+        (path) => path.startsWith("protos/") || path === "scripts/protos.sh",
+      )
+    ) {
+      steps.push({
+        step: Step.Protos,
+        command: ["scripts/protos.sh", "check"],
+      });
+    }
+  }
+  if (selection.rust) {
+    steps.push({
+      step: Step.RustFormat,
+      command: ["cargo", "fmt", "--all", "--check"],
+    });
+    steps.push({
+      step: Step.RustClippy,
+      command: [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings",
+      ],
+    });
+    steps.push({
+      step: Step.RustTest,
+      command: ["cargo", "test", "--workspace", "--locked"],
+    });
+  }
+  if (selection.workspace) {
+    steps.push({
+      step: Step.Workspace,
+      command: [
+        "pnpm",
+        "exec",
+        "turbo",
+        "run",
+        "build",
+        "lint",
+        "typecheck",
+        "test",
+        "--continue",
+        `--filter=...[${base}]`,
+      ],
+    });
+  }
+  if (selection.e2e && e2e) {
+    steps.push({
+      step: Step.E2e,
+      command: [
+        "pnpm",
+        "exec",
+        "turbo",
+        "run",
+        "test:e2e",
+        `--filter=...[${base}]`,
+      ],
+    });
+  }
+  if (selection.workflows)
+    steps.push({ step: Step.Workflows, command: ["go", "run", Actionlint] });
+  return steps;
+}
+
+export function main(argv, { stdout = process.stdout } = {}) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      base: { type: "string" },
+      "dry-run": { type: "boolean" },
+      e2e: { type: "boolean" },
+    },
+  });
+  const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+  const base = values.base
+    ? git(root, ["rev-parse", "--verify", `${values.base}^{commit}`]).trim()
+    : defaultBase(root);
+  const head = snapshotCommit(root);
+  const paths = changedPaths(root, base, head);
+  const selection = plan(root, base, head);
+  const hasGoFiles = (directory) =>
+    git(root, ["ls-tree", "--name-only", head, `${directory}/`])
+      .split("\n")
+      .some((name) => name.endsWith(".go"));
+  const steps = selectSteps(selection, {
+    base,
+    paths,
+    goPackages: changedGoPackages(paths, hasGoFiles),
+    e2e: values.e2e ?? false,
+  });
+  stdout.write(
+    `${JSON.stringify({ event: "check_changed_plan", base, head, changed: paths.length, selection, steps: steps.map((s) => s.step) })}\n`,
+  );
+  if (selection.e2e && !values.e2e) {
+    stdout.write(
+      "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",
+    );
+  }
+  const failed = [];
+  for (const { step, command } of steps) {
+    stdout.write(
+      `check_changed_step step=${step} command=${JSON.stringify(command.join(" "))}\n`,
+    );
+    if (values["dry-run"]) continue;
+    const result = spawnSync(command[0], command.slice(1), {
+      cwd: root,
+      stdio: "inherit",
+    });
+    if (result.status !== 0) failed.push(step);
+  }
+  if (failed.length > 0) {
+    stdout.write(`check_changed_failed steps=${failed.join(",")}\n`);
+    return 1;
+  }
+  stdout.write(
+    values["dry-run"] ? "check_changed_dry_run\n" : "check_changed_ok\n",
+  );
+  return 0;
+}
+
+if (isWorkspaceCli(import.meta)) {
+  process.exitCode = main(process.argv.slice(2));
+}

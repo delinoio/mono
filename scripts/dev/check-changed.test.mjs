@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
+import {
+  changedGoPackages,
+  changedPaths,
+  selectSteps,
+  snapshotCommit,
+  Step,
+} from "./check-changed.mjs";
+
+const none = {
+  format: false,
+  fixtures: false,
+  go: false,
+  rust: false,
+  e2e: false,
+  workspace: false,
+  workflows: false,
+};
+
+test("repository rules always run, other steps follow the planner", () => {
+  assert.deepEqual(
+    selectSteps(none, { base: "b", paths: [], goPackages: [] }).map(
+      (s) => s.step,
+    ),
+    [Step.RepositoryRules],
+  );
+  const all = {
+    format: true,
+    fixtures: true,
+    go: true,
+    rust: true,
+    e2e: true,
+    workspace: true,
+    workflows: true,
+  };
+  const steps = selectSteps(all, {
+    base: "b",
+    paths: [".changeset/x.md", "protos/delino/x/v1/x.proto"],
+    goPackages: ["./cmds/x"],
+  });
+  assert.deepEqual(
+    steps.map((s) => s.step),
+    [
+      Step.RepositoryRules,
+      Step.Format,
+      Step.Tooling,
+      Step.Changesets,
+      Step.GoFormat,
+      Step.GoVet,
+      Step.GoLint,
+      Step.GoTest,
+      Step.Protos,
+      Step.RustFormat,
+      Step.RustClippy,
+      Step.RustTest,
+      Step.Workspace,
+      Step.Workflows,
+    ],
+  );
+  assert.deepEqual(steps.find((s) => s.step === Step.GoTest).command, [
+    "go",
+    "test",
+    "-count=1",
+    "./cmds/x",
+  ]);
+  assert.ok(
+    steps
+      .find((s) => s.step === Step.Workspace)
+      .command.includes("--filter=...[b]"),
+  );
+  assert.ok(
+    selectSteps(all, { base: "b", paths: [], goPackages: [], e2e: true }).some(
+      (s) => s.step === Step.E2e,
+    ),
+  );
+});
+
+test("Go steps without changed packages keep only the format check", () => {
+  const steps = selectSteps(
+    { ...none, go: true },
+    { base: "b", paths: ["go.mod"], goPackages: [] },
+  );
+  assert.deepEqual(
+    steps.map((s) => s.step),
+    [Step.RepositoryRules, Step.GoFormat],
+  );
+});
+
+test("changed Go packages skip directories without Go files", () => {
+  const packages = changedGoPackages(
+    [
+      "cmds/a/main.go",
+      "cmds/a/main_test.go",
+      "cmds/gone/old.go",
+      "main.go",
+      "README.md",
+    ],
+    (directory) => directory !== "cmds/gone",
+  );
+  assert.deepEqual(packages, [".", "./cmds/a"]);
+});
+
+test("the snapshot commit includes uncommitted and untracked files", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "check-changed-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The isolation removes every GIT_* variable, so set the identity after it.
+  const env = {
+    ...isolateGitEnvironment({ ...process.env }),
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const run = (args) =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  writeFileSync(join(root, "a.txt"), "a\n");
+  writeFileSync(join(root, ".gitignore"), "ignored.txt\n");
+  run(["init", "-q"]);
+  run(["add", "-A"]);
+  run(["commit", "-qm", "init"]);
+  const base = run(["rev-parse", "HEAD"]).trim();
+  writeFileSync(join(root, "a.txt"), "changed\n");
+  writeFileSync(join(root, "new.txt"), "new\n");
+  writeFileSync(join(root, "ignored.txt"), "x\n");
+  const head = snapshotCommit(root, env);
+  assert.deepEqual(changedPaths(root, base, head, env).sort(), [
+    "a.txt",
+    "new.txt",
+  ]);
+  // The real index stays untouched: nothing is staged and new.txt stays untracked.
+  assert.equal(run(["diff", "--cached", "--name-only"]), "");
+  assert.equal(
+    run(["ls-files", "--others", "--exclude-standard"]),
+    "new.txt\n",
+  );
+});
