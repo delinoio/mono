@@ -95,7 +95,7 @@ test("repository rules always run, other steps follow the planner", () => {
 test("Go steps without changed packages keep only the format check", () => {
   const steps = selectSteps(
     { ...none, go: true },
-    { base: "b", paths: ["go.mod"], goPackages: [] },
+    { base: "b", paths: ["scripts/ci/x.mjs"], goPackages: [] },
   );
   assert.deepEqual(
     steps.map((s) => s.step),
@@ -114,18 +114,33 @@ test("Go steps without changed packages keep only the format check", () => {
   );
 });
 
-test("changed Go packages skip directories without Go files", () => {
+test("changed Go files select their packages", () => {
   const packages = changedGoPackages(
-    [
-      "cmds/a/main.go",
-      "cmds/a/main_test.go",
-      "cmds/gone/old.go",
-      "main.go",
-      "README.md",
-    ],
-    (directory) => directory !== "cmds/gone",
+    ["cmds/a/main.go", "cmds/a/main_test.go", "main.go", "README.md"],
+    () => true,
   );
   assert.deepEqual(packages, [".", "./cmds/a"]);
+});
+
+test("other Go inputs and deleted packages select the whole module", () => {
+  for (const path of [
+    "go.mod",
+    "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
+    "servers/sandrun-api/internal/db/migrations/0001_init.sql",
+  ]) {
+    assert.deepEqual(
+      changedGoPackages(["cmds/a/main.go", path], () => true),
+      ["./..."],
+      path,
+    );
+  }
+  assert.deepEqual(
+    changedGoPackages(
+      ["cmds/a/main.go", "cmds/gone/old.go"],
+      (directory) => directory !== "cmds/gone",
+    ),
+    ["./..."],
+  );
 });
 
 test("the snapshot commit includes uncommitted and untracked files", (t) => {

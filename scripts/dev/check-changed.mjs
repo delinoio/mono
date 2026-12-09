@@ -14,14 +14,15 @@
 // working tree that no ref points to.
 //
 // Differences from CI, by design: Go vet, lint and tests run only for the
-// changed Go packages, and the e2e suites run only with `--e2e`. CI still
-// runs the whole Go module and the selected e2e suites.
+// changed Go packages when every changed Go input is a `.go` file of a package
+// that still exists, and the e2e suites run only with `--e2e`. CI still runs
+// the whole Go module and the selected e2e suites.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { parseArgs } from "node:util";
-import { plan } from "../ci/plan.mjs";
+import { isGoInput, plan } from "../ci/plan.mjs";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 
 // Stable identifiers of the validation steps.
@@ -98,14 +99,21 @@ export function changedPaths(root, base, head, env = process.env) {
     .filter(Boolean);
 }
 
-// Changed Go package patterns (`./dir`) whose directory still has Go files.
+// The Go package patterns to vet, lint and test. A changed `.go` file selects
+// its package. Any other Go input (test data, migrations, embedded files,
+// `go.mod`, protobuf schemas) and a package whose last Go file was deleted
+// select the whole module (`./...`): no path rule maps them to the packages
+// that read or import them.
 export function changedGoPackages(paths, hasGoFiles) {
   const directories = new Set();
   for (const path of paths) {
-    if (path.endsWith(".go")) directories.add(posix.dirname(path));
+    if (!isGoInput(path)) continue;
+    if (!path.endsWith(".go")) return ["./..."];
+    const directory = posix.dirname(path);
+    if (!hasGoFiles(directory)) return ["./..."];
+    directories.add(directory);
   }
   return [...directories]
-    .filter((directory) => hasGoFiles(directory))
     .sort()
     .map((directory) => (directory === "." ? "." : `./${directory}`));
 }
