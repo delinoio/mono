@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -78,23 +79,27 @@ func TestRetryPauseWithinBudgetStartsNoAttemptAfterExpiry(t *testing.T) {
 
 func TestRetryPauseWithinBudgetCapsTheDelayToTheRemainingBudget(t *testing.T) {
 	t.Parallel()
-	const budget = 150 * time.Millisecond
-	var calls atomic.Int32
-	start := time.Now()
-	_, err := retryPauseWithinBudget(t, budget, time.Hour, func(context.Context) (*ownsandv1.Sandbox, error) {
-		calls.Add(1)
-		return nil, unconfirmedCommandError()
+	// A virtual clock: the wait is observed exactly, without a real budget
+	// and without an upper bound on a slow machine.
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 150 * time.Millisecond
+		var calls int
+		attemptErr := unconfirmedCommandError()
+		start := time.Now()
+		_, err := retryPauseWithinBudget(t, budget, time.Hour, func(context.Context) (*ownsandv1.Sandbox, error) {
+			calls++
+			return nil, attemptErr
+		})
+		if waited := time.Since(start); waited != budget {
+			t.Fatalf("waited %v, want the whole remaining budget %v: the one-hour delay is capped to it", waited, budget)
+		}
+		if err != attemptErr {
+			t.Fatalf("error = %v, want the exact error returned by the attempt, %v", err, attemptErr)
+		}
+		if calls != 1 {
+			t.Fatalf("attempts = %d, want 1: the capped delay ends with the budget", calls)
+		}
 	})
-	elapsed := time.Since(start)
-	if err == nil {
-		t.Fatal("retryPauseWithinBudget succeeded, want the last error")
-	}
-	if elapsed > 10*budget {
-		t.Fatalf("elapsed = %v: the delay ran past the budget %v", elapsed, budget)
-	}
-	if n := calls.Load(); n != 1 {
-		t.Fatalf("attempts = %d, want 1: the capped delay ends with the budget", n)
-	}
 }
 
 func TestRetryPauseWithinBudgetRetriesBothUnavailableAnswers(t *testing.T) {
