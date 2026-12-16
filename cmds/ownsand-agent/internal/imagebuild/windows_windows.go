@@ -152,18 +152,10 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if details.Architecture != archAMD64 {
 		return fmt.Errorf("%w: the image %q is not an x64 image (architecture %d)", ErrUnsupported, details.Name, details.Architecture)
 	}
-	minCPUs, minMemory := guestMinimums(details.InstallationType)
-	cpus := opts.CPUCount
-	if cpus == 0 {
-		cpus = max(defaultWindowsCPUs, minCPUs)
-		cpus = min(cpus, int32(runtime.NumCPU()))
-	}
-	memory := opts.MemoryMiB
-	if memory == 0 {
-		memory = max(defaultWindowsMemoryMiB, minMemory)
-	}
-	if cpus < minCPUs || memory < minMemory {
-		return fmt.Errorf("imagebuild: %s needs at least %d vCPUs and %d MiB of memory", details.Name, minCPUs, minMemory)
+	minCPUs, minMemory := guestMinimums(logger, details.InstallationType, details.Version)
+	cpus, memory, err := resolveBuildResources(opts, details.Name, minCPUs, minMemory, int32(runtime.NumCPU()))
+	if err != nil {
+		return err
 	}
 	lang := details.language()
 	logger.Info("selected the Windows image", "index", chosen.Index, "name", details.Name, "installation_type", details.InstallationType,
@@ -503,4 +495,24 @@ func runGuestCodeWith(ctx context.Context, run guestRunner, dial guestclient.Dia
 		return 0, fmt.Errorf("build deadline expired while waiting for the guest result: %w", err)
 	}
 	return 0, err
+}
+
+// resolveBuildResources returns the vCPU count and memory of the build VM:
+// the requested values, or the defaults raised to the image minimums when a
+// value is 0. A requested value below a minimum, or a default that the host
+// cannot meet, fails the build before it applies the image.
+func resolveBuildResources(opts Options, imageName string, minCPUs int32, minMemory int64, hostCPUs int32) (cpus int32, memory int64, err error) {
+	cpus = opts.CPUCount
+	if cpus == 0 {
+		cpus = max(defaultWindowsCPUs, minCPUs)
+		cpus = min(cpus, hostCPUs)
+	}
+	memory = opts.MemoryMiB
+	if memory == 0 {
+		memory = max(defaultWindowsMemoryMiB, minMemory)
+	}
+	if cpus < minCPUs || memory < minMemory {
+		return 0, 0, fmt.Errorf("imagebuild: %s needs at least %d vCPUs and %d MiB of memory", imageName, minCPUs, minMemory)
+	}
+	return cpus, memory, nil
 }
