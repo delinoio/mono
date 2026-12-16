@@ -323,11 +323,13 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			body := paddletest.Event(eventID, paddle.EventTransactionCompleted, eventTime, data)
 			sig := paddle.SignatureHeaderValue(whSecret, eventTime, body)
 			holderPID, release := f.holdAccountLock(acct)
-			status := startWorker(t, ctx(), release, func(context.Context) int { return f.deliver(body, sig) })
+			status := startWorker(t, ctx(), release, func(workerCtx context.Context) int {
+				return f.deliverContext(workerCtx, body, sig)
+			})
 			f.waitForAccountLockWait(holderPID)
 			f.clock.Set(accountingTime)
 			release()
-			if code := <-status; code != http.StatusOK {
+			if code := awaitWorkerResult(t, status, workerResultTimeout, "payment webhook delivery after releasing the account lock"); code != http.StatusOK {
 				t.Fatalf("payment status %d", code)
 			}
 
