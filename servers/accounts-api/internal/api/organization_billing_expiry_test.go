@@ -223,7 +223,11 @@ func testStatusReaderAtExpiry(t *testing.T, reader string, hasTopUp bool) {
 	before := link(t, env, f.AccountID, org, f.Owner.ID, "Expiring credit").GetStatus()
 	env.Clock.Advance(15 * time.Minute)
 	usage := report(org, meterEgress, window(env.Clock.Now()).Add(-billing.WindowLength), 1, usd)
-	first := reportUsage(t, env.Service(), usage).GetResults()[0]
+	initial := reportUsage(t, env.Service(), usage)
+	if n := len(initial.GetResults()); n != 1 {
+		t.Fatalf("initial usage report returned %d results, want 1: %v", n, initial)
+	}
+	first := initial.GetResults()[0]
 	if first.GetLedgerEntryId() == "" || first.GetBillingAccountId() != f.AccountID || before.GetStatus() != allowed {
 		t.Fatalf("before expiry: status = %v, usage = %v", before, first)
 	}
