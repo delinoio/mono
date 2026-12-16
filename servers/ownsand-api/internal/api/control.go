@@ -495,7 +495,8 @@ func (c *Control) finishInitialReport(conn *hub.Conn, res reconcileResult) {
 // ordinary event: the captured lease period must still hold the confirmed
 // lease and the cursor generation must be unchanged. The context alone is not
 // enough, because it ends only when the loss callback runs, which can be after
-// the confirmed deadline.
+// the confirmed deadline. A pass that stops early puts back the events it did
+// not deliver, including the queues of channels it never visited.
 func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period, gen uint64) {
 	if ctx.Err() != nil {
 		return
@@ -503,31 +504,37 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 	if _, admitted := c.admitEvent(period, gen); !admitted {
 		return
 	}
+	type readyQueue struct {
+		conn    *hub.Conn
+		pending []events.Event
+	}
 	c.mu.Lock()
-	var ready map[*hub.Conn][]events.Event
+	var ready []readyQueue
 	if c.cursorGen == gen {
 		for conn, pending := range c.deferredDeletes {
 			switch {
 			case c.S.Hub.Get(conn.DeviceID) != conn:
 				delete(c.deferredDeletes, conn)
 			case conn.Reconciled():
-				if ready == nil {
-					ready = make(map[*hub.Conn][]events.Event)
-				}
-				ready[conn] = pending
+				ready = append(ready, readyQueue{conn: conn, pending: pending})
 				delete(c.deferredDeletes, conn)
 			}
 		}
 	}
 	c.mu.Unlock()
 
-	for conn, pending := range ready {
+	for i, q := range ready {
+		conn, pending := q.conn, q.pending
 		retry := pending[:0]
-		for i, e := range pending {
+		for j, e := range pending {
 			if _, admitted := c.admitEvent(period, gen); !admitted || ctx.Err() != nil {
 				// Keep the undelivered deletes for a later pass of this
-				// period; a new generation discards them with the channel.
-				c.requeueDeferred(conn, gen, append(retry, pending[i:]...))
+				// period, including the queues of the channels not visited
+				// yet; a new generation discards them with the channel.
+				c.requeueDeferred(conn, gen, append(retry, pending[j:]...))
+				for _, rest := range ready[i+1:] {
+					c.requeueDeferred(rest.conn, gen, rest.pending)
+				}
 				return
 			}
 			if c.S.Hub.Get(conn.DeviceID) != conn {
@@ -551,14 +558,25 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 	}
 }
 
-// requeueDeferred stores pending as the deferred deletes of conn when the
-// cursor generation and the channel are still current.
+// requeueDeferred puts pending back in front of the deferred deletes of conn
+// when the cursor generation and the channel are still current. Events stored
+// since the drain claimed the queue stay behind the requeued ones.
 func (c *Control) requeueDeferred(conn *hub.Conn, gen uint64, pending []events.Event) {
+	if len(pending) == 0 {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
-		c.deferredDeletes[conn] = pending
+	if c.cursorGen != gen || c.S.Hub.Get(conn.DeviceID) != conn {
+		return
 	}
+	if c.deferredDeletes == nil {
+		c.deferredDeletes = make(map[*hub.Conn][]events.Event)
+	}
+	if newer := c.deferredDeletes[conn]; len(newer) != 0 {
+		pending = append(slices.Clone(pending), newer...)
+	}
+	c.deferredDeletes[conn] = pending
 }
 
 // errDeleteLeaseEnded reports a deferred delete that was not published
