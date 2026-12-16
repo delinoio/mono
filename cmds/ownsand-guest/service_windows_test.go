@@ -177,8 +177,16 @@ type executeFixture struct {
 	wait time.Duration
 	// abort ends the stand-in helper when the test ends, so that a failed
 	// assertion does not leave it waiting for a stop that never comes.
-	abort chan struct{}
+	abort     chan struct{}
+	abortOnce sync.Once
+	// done closes after Execute returned and its result is queued in result.
+	// Unlike result, it stays readable after finish consumed the result, so
+	// the teardown can wait for Execute without taking the result.
+	done chan struct{}
 }
+
+// abortHelper ends the stand-in helper. It is safe to call more than once.
+func (f *executeFixture) abortHelper() { f.abortOnce.Do(func() { close(f.abort) }) }
 
 // fixtureWait is the default bound of every wait of the execute fixture, so
 // that a regression fails with a diagnostic instead of hanging until the
@@ -210,8 +218,9 @@ func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan
 		result:   make(chan executeResult, 1),
 		wait:     fixtureWait,
 		abort:    make(chan struct{}),
+		done:     make(chan struct{}),
 	}
-	t.Cleanup(func() { close(f.abort) })
+	t.Cleanup(f.abortHelper)
 	h := &serviceHandler{
 		reportStartupError: func(string) error { return nil },
 		serve: func(ctx context.Context, _ []string, _ func(string) (logOutput, error), hooks runHooks) int {
@@ -232,6 +241,7 @@ func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan
 	go func() {
 		specific, code := h.Execute(nil, f.requests, f.status)
 		f.result <- executeResult{specific, code}
+		close(f.done)
 	}()
 	return f
 }
@@ -348,6 +358,7 @@ func newIdleFixture(wait time.Duration) *executeFixture {
 		result:   make(chan executeResult, 1),
 		wait:     wait,
 		abort:    make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 }
 
@@ -594,6 +605,7 @@ type statusCollector struct {
 	quit     chan struct{}
 	finished chan struct{}
 	once     sync.Once
+	quitOnce sync.Once
 }
 
 func collectStatuses(status <-chan svc.Status) *statusCollector {
@@ -628,15 +640,62 @@ func collectStatuses(status <-chan svc.Status) *statusCollector {
 // release lets the consumer take further reports.
 func (c *statusCollector) release() { c.once.Do(func() { close(c.resume) }) }
 
-// stop ends the consumer and returns the reports that it recorded. Call it
-// only after Execute returned: Execute sends no report then.
-func (c *statusCollector) stop() []svc.Status {
+// stop ends the consumer, joins its goroutine within wait and returns the
+// reports that it recorded. Call it only after Execute returned: Execute
+// sends no report then, and a report that is still in flight would be lost.
+// It is safe to call more than once; every call joins the goroutine.
+func (c *statusCollector) stop(wait time.Duration) ([]svc.Status, error) {
 	c.release()
-	close(c.quit)
-	<-c.finished
+	c.quitOnce.Do(func() { close(c.quit) })
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-c.finished:
+	case <-timer.C:
+		return nil, fmt.Errorf("the status collector did not finish within %v after it was stopped", wait)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]svc.Status(nil), c.reports...)
+	return append([]svc.Status(nil), c.reports...), nil
+}
+
+// teardownStatusCollector ends a test that uses a statusCollector, on the
+// success path and after an early failure alike, in one fixed order:
+//
+//  1. releaseGates lets the producer and the consumer proceed.
+//  2. The consumer keeps draining until the producer (Execute) returned, so
+//     the producer never blocks at a report that nobody takes.
+//  3. The consumer is stopped and joined.
+//
+// Every wait is bounded by wait. The returned error names each phase that
+// timed out, so a hang reports where it stopped. The collector is stopped
+// even when the producer did not return, so that the consumer goroutine does
+// not outlive the test. The function is idempotent and returns the reports
+// that the collector recorded.
+func teardownStatusCollector(collector *statusCollector, releaseGates func(), producerDone <-chan struct{}, wait time.Duration) ([]svc.Status, error) {
+	releaseGates()
+	collector.release()
+	var errs []error
+	timer := time.NewTimer(wait)
+	select {
+	case <-producerDone:
+	case <-timer.C:
+		errs = append(errs, fmt.Errorf("teardown phase \"wait for Execute to return\": Execute did not return within %v", wait))
+	}
+	timer.Stop()
+	reports, err := collector.stop(wait)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("teardown phase \"join the status collector\": %w", err))
+	}
+	return reports, errors.Join(errs...)
+}
+
+// teardown is teardownStatusCollector for the Execute of the fixture. It
+// also aborts the stand-in helper, so that Execute can return after an
+// early failure that left the helper waiting.
+func (f *executeFixture) teardown(collector *statusCollector, releaseGates func(), wait time.Duration) ([]svc.Status, error) {
+	f.abortHelper()
+	return teardownStatusCollector(collector, releaseGates, f.done, wait)
 }
 
 // interrogateEcho is the CurrentStatus of the interrogate request of the
@@ -689,11 +748,6 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 	letHelperFail := func() { releaseOnce.Do(func() { close(release) }) }
 	status := make(chan svc.Status)
 	collector := collectStatuses(status)
-	// Unblock the goroutines when the test fails before the happy path ends.
-	t.Cleanup(func() {
-		letHelperFail()
-		collector.release()
-	})
 	f := startExecuteWith(t, make(chan svc.ChangeRequest, 4), status, func(_ context.Context, hooks runHooks) int {
 		if ready {
 			hooks.ready()
@@ -701,6 +755,15 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 		<-release
 		close(returned)
 		return 3
+	})
+	// Registered after the fixture, so it runs before the fixture's own
+	// cleanup. When the test fails before the happy path ends, it releases the
+	// gates, waits for Execute while the collector keeps draining, and then
+	// joins the collector. The happy path runs the same teardown below.
+	t.Cleanup(func() {
+		if _, err := f.teardown(collector, letHelperFail, acceptedStopWait); err != nil {
+			t.Errorf("iteration %d: %v", i, err)
+		}
 	})
 	// Execute reports StartPending before it starts the helper, so the first
 	// report has to be consumed first. The consumer does that on its own
@@ -724,7 +787,10 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 	time.Sleep(time.Millisecond)
 	collector.release()
 	r := f.finish(t)
-	reports := collector.stop()
+	reports, err := f.teardown(collector, letHelperFail, acceptedStopWait)
+	if err != nil {
+		t.Fatalf("iteration %d: %v", i, err)
+	}
 	// Drop the echo of the interrogate request, which is not a report of the
 	// service itself.
 	var got []svc.Status
@@ -757,6 +823,95 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 	// The process exit status is the handler's code after svc.Run succeeds.
 	if f.handler.code != 0 {
 		t.Fatalf("iteration %d: process exit = %d, want 0 because the accepted stop wins (reports %+v)", i, f.handler.code, reports)
+	}
+}
+
+// TestStatusCollectorTeardownAfterAnEarlyExit covers the teardown that a
+// test runs when it fails before the happy path reaches the collector stop.
+// The fake producer stands for Execute: it sends a report after the collector
+// paused and, like Execute, never closes the status channel. The teardown has
+// to release the gates, keep the collector draining until the producer
+// returned, and then join the collector, so that no collector goroutine
+// outlives the cleanup.
+func TestStatusCollectorTeardownAfterAnEarlyExit(t *testing.T) {
+	t.Parallel()
+	first := svc.Status{State: svc.StartPending}
+	second := svc.Status{State: svc.StopPending, CheckPoint: 2}
+	status := make(chan svc.Status)
+	collector := collectStatuses(status)
+	producerDone := make(chan struct{})
+	firstTaken := make(chan struct{})
+	go func() {
+		defer close(producerDone)
+		status <- first
+		close(firstTaken)
+		// The collector holds after the first report, so this report blocks
+		// until the teardown releases the collector.
+		status <- second
+	}()
+	select {
+	case <-firstTaken:
+	case <-time.After(fixtureWait):
+		t.Fatal("the collector did not take the first report")
+	}
+	select {
+	case <-producerDone:
+		t.Fatal("the producer sent its second report although the collector was paused")
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The early exit: the test body ends here without stopping the collector.
+	gatesReleased := false
+	reports, err := teardownStatusCollector(collector, func() { gatesReleased = true }, producerDone, fixtureWait)
+	if err != nil {
+		t.Fatalf("teardown: %v", err)
+	}
+	if !gatesReleased {
+		t.Fatal("the teardown did not release the gates")
+	}
+	select {
+	case <-producerDone:
+	default:
+		t.Fatal("the producer did not complete before the teardown returned")
+	}
+	select {
+	case <-collector.finished:
+	default:
+		t.Fatal("the collector goroutine outlived the teardown")
+	}
+	if len(reports) != 2 || reports[0] != first || reports[1] != second {
+		t.Fatalf("reports %+v, want the first and the second report", reports)
+	}
+	// The teardown is idempotent: a second call joins the same goroutine and
+	// returns the same reports.
+	again, err := teardownStatusCollector(collector, func() {}, producerDone, fixtureWait)
+	if err != nil || len(again) != 2 {
+		t.Fatalf("second teardown = %+v, %v, want the same two reports", again, err)
+	}
+}
+
+// TestStatusCollectorTeardownNamesTheTimedOutPhase checks that a producer
+// that does not return fails the teardown within the bound, names the phase,
+// and still joins the collector.
+func TestStatusCollectorTeardownNamesTheTimedOutPhase(t *testing.T) {
+	t.Parallel()
+	status := make(chan svc.Status)
+	collector := collectStatuses(status)
+	producerDone := make(chan struct{}) // Never closes: the producer hangs.
+	start := time.Now()
+	_, err := teardownStatusCollector(collector, func() {}, producerDone, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "wait for Execute to return") {
+		t.Fatalf("teardown = %v, want a timeout in the phase that waits for Execute", err)
+	}
+	if strings.Contains(err.Error(), "join the status collector") {
+		t.Fatalf("teardown = %v, want the collector join to succeed", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("teardown took %v, want it bounded by the wait", elapsed)
+	}
+	select {
+	case <-collector.finished:
+	default:
+		t.Fatal("the collector goroutine outlived the teardown after the Execute timeout")
 	}
 }
 
