@@ -221,8 +221,8 @@ const (
 	// RecoverRestored means that Recover renamed the backup back to the
 	// image directory.
 	RecoverRestored
-	// RecoverDeferred means that another process holds the lock of the image
-	// destination, for example an Install that is between its two renames.
+	// RecoverDeferred means that an image lock is held, in this or another
+	// process, for example an Install that is between its two renames.
 	// Recover changed nothing; the holder completes or fails and a later
 	// call recovers if it is still needed.
 	RecoverDeferred
@@ -259,7 +259,7 @@ func Recover(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
 	}
 	res, err := recoverWithLocks(dir, guestOS, tryLock)
 	if errors.Is(err, ErrLocked) {
-		slog.Debug("image recovery deferred: another process holds an image lock", "dir", dir)
+		slog.Debug("image recovery deferred: an image lock is held", "dir", dir)
 		return RecoverDeferred, nil
 	}
 	return res, err
@@ -359,7 +359,7 @@ type ProbeResult struct {
 
 // maxProbeAttempts bounds the recover-and-recheck loop of ProbeBaseImage. A
 // loop that keeps finding a recoverable backup after a successful recovery
-// means another process keeps replacing the image, so the probe defers.
+// means another install or recovery keeps replacing the image, so the probe defers.
 const maxProbeAttempts = 4
 
 // ProbeBaseImage samples the installed image for guestOS without waiting. It
@@ -373,7 +373,7 @@ const maxProbeAttempts = 4
 // of its exchange) makes the probe return ProbeDeferred with ErrLocked, never
 // ProbeAbsent: the previous complete image is in the backup at that moment, so
 // the missing canonical directory says nothing about the image. A recovery
-// that another process holds also defers. A complete installed image stays
+// that holds a lock also defers. A complete installed image stays
 // reportable while only the build lock is held (staging).
 //
 // When ctx ends the probe returns ProbeDeferred with the context error, so a
