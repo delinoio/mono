@@ -7,6 +7,7 @@ import (
 	"context"
 	"debug/macho"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -25,6 +26,11 @@ import (
 const (
 	lockHelperEnv         = "IMAGEBUILD_LOCK_HELPER_DIR"
 	lockHelperReady       = "holding"
+	lockHelperFailEnv     = "IMAGEBUILD_LOCK_HELPER_FAIL"
+	lockHelperFailLine    = "lock helper failing before readiness"
+	lockHelperFailExit    = 3
+	lockHolderTailLines   = 20
+	lockHolderTailLineMax = 512
 	lockHolderTimeout     = 10 * time.Second
 	lockContenderDirEnv   = "IMAGEBUILD_LOCK_CONTENDER_DIR"
 	lockContenderGuestEnv = "IMAGEBUILD_LOCK_CONTENDER_GUEST"
@@ -43,6 +49,12 @@ func TestLockHolderHelper(t *testing.T) {
 	dir := os.Getenv(lockHelperEnv)
 	if dir == "" {
 		t.Skip("helper process of the multi-process lock tests")
+	}
+	if os.Getenv(lockHelperFailEnv) != "" {
+		// Fail before readiness so the parent tests can observe how the fixture
+		// reports a child that ends without holding the lock.
+		fmt.Fprintln(os.Stdout, lockHelperFailLine)
+		os.Exit(lockHelperFailExit)
 	}
 	err := withBuildLock(dir, lockTestLogger(), func() error {
 		// Stage a sentinel the way a platform builder does.
@@ -130,12 +142,68 @@ func (c *closeOnceFile) Close() error {
 	return c.err
 }
 
+// scanLockHolderOutput reads the output of a lock holder until it prints the
+// ready line or the stream ends. It returns the last lockHolderTailLines other
+// lines, each cut to lockHolderTailLineMax bytes, so a chatty or broken child
+// cannot grow the diagnostic without bound, and the scanner error, if any.
+func scanLockHolderOutput(r io.Reader) (ready bool, tail []string, scanErr error) {
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == lockHelperReady {
+			return true, tail, nil
+		}
+		if len(line) > lockHolderTailLineMax {
+			line = line[:lockHolderTailLineMax] + "..."
+		}
+		if len(tail) == lockHolderTailLines {
+			tail = tail[1:]
+		}
+		tail = append(tail, line)
+	}
+	return false, tail, sc.Err()
+}
+
+// lockHolderEarlyExitError describes a lock holder that ended before it held
+// the lock: the output it printed, the scan error and how the process exited.
+func lockHolderEarlyExitError(tail []string, scanErr, waitErr error) error {
+	msg := "the lock holder ended before it held the lock"
+	if waitErr != nil {
+		msg += fmt.Sprintf(" (%v)", waitErr)
+	} else {
+		msg += " (exit status 0)"
+	}
+	if scanErr != nil {
+		msg += fmt.Sprintf("; reading its output failed: %v", scanErr)
+	}
+	if len(tail) == 0 {
+		msg += "; it printed no output"
+	} else {
+		msg += "; its last output lines:\n  " + strings.Join(tail, "\n  ")
+	}
+	return errors.New(msg)
+}
+
 // startLockHolder starts a process that holds the build lock of dir and waits
 // until it holds the lock.
 func startLockHolder(t *testing.T, dir string) *lockHolder {
 	t.Helper()
+	h, err := launchLockHolder(t, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// launchLockHolder starts the lock holder process with extraEnv added and
+// waits until it holds the lock. When the child ends or times out before that,
+// it returns the holder together with an error that carries the child output
+// and exit result; the holder is already stopped or scheduled for cleanup, and
+// its pipes are closed.
+func launchLockHolder(t *testing.T, dir string, extraEnv []string) (*lockHolder, error) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHolderHelper$", "-test.v")
-	cmd.Env = append(os.Environ(), lockHelperEnv+"="+dir)
+	cmd.Env = append(append(os.Environ(), lockHelperEnv+"="+dir), extraEnv...)
 	pipes, err := newLockHolderPipes(os.Pipe)
 	if err != nil {
 		t.Fatal(err)
@@ -154,31 +222,92 @@ func startLockHolder(t *testing.T, dir string) *lockHolder {
 	t.Cleanup(func() { h.kill(t) })
 	ready := make(chan error, 1)
 	go func() {
-		defer func() {
-			h.waitErr = cmd.Wait()
-			_ = stdin.Close()
-			_ = stdout.Close()
-			close(h.done)
-		}()
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			if strings.TrimSpace(sc.Text()) == lockHelperReady {
-				ready <- nil
-				io.Copy(io.Discard, stdout)
-				return
-			}
+		isReady, tail, scanErr := scanLockHolderOutput(stdout)
+		if isReady {
+			ready <- nil
+			io.Copy(io.Discard, stdout)
 		}
-		ready <- errors.New("the lock holder ended before it held the lock")
+		h.waitErr = cmd.Wait()
+		_ = stdin.Close()
+		_ = stdout.Close()
+		close(h.done)
+		if !isReady {
+			ready <- lockHolderEarlyExitError(tail, scanErr, h.waitErr)
+		}
 	}()
 	select {
 	case err := <-ready:
-		if err != nil {
-			t.Fatal(err)
-		}
+		return h, err
 	case <-time.After(lockHolderTimeout):
-		t.Fatal("the lock holder did not take the lock in time")
+		return h, errors.New("the lock holder did not take the lock in time")
 	}
-	return h
+}
+
+func TestScanLockHolderOutputKeepsTheLastBoundedLines(t *testing.T) {
+	var out strings.Builder
+	for i := 0; i < lockHolderTailLines+5; i++ {
+		fmt.Fprintf(&out, "line %d\n", i)
+	}
+	out.WriteString(strings.Repeat("x", lockHolderTailLineMax*2) + "\n")
+	ready, tail, err := scanLockHolderOutput(strings.NewReader(out.String()))
+	if ready || err != nil {
+		t.Fatalf("ready = %t, error = %v, want an ended stream without a scan error", ready, err)
+	}
+	if len(tail) != lockHolderTailLines {
+		t.Fatalf("kept %d lines, want %d", len(tail), lockHolderTailLines)
+	}
+	if tail[0] != "line 6" {
+		t.Errorf("first kept line = %q, want the oldest line that still fits", tail[0])
+	}
+	if last := tail[len(tail)-1]; len(last) != lockHolderTailLineMax+len("...") {
+		t.Errorf("last line has %d bytes, want it cut to %d plus the marker", len(last), lockHolderTailLineMax)
+	}
+}
+
+func TestScanLockHolderOutputReportsTheScanError(t *testing.T) {
+	long := strings.Repeat("y", bufio.MaxScanTokenSize+1)
+	ready, tail, err := scanLockHolderOutput(strings.NewReader("before\n" + long + "\n"))
+	if ready || !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("ready = %t, error = %v, want bufio.ErrTooLong", ready, err)
+	}
+	if len(tail) != 1 || tail[0] != "before" {
+		t.Errorf("kept lines %q, want the line read before the failure", tail)
+	}
+}
+
+func TestScanLockHolderOutputStopsAtTheReadyLine(t *testing.T) {
+	ready, tail, err := scanLockHolderOutput(strings.NewReader("noise\n" + lockHelperReady + "\nafter\n"))
+	if !ready || err != nil || len(tail) != 1 || tail[0] != "noise" {
+		t.Fatalf("ready = %t, tail = %q, error = %v", ready, tail, err)
+	}
+}
+
+// TestLaunchLockHolderReportsAChildThatEndsBeforeReadiness re-executes the
+// helper in its failing mode and checks that the parent failure names the
+// child output and exit result and that the child and its pipes are released.
+func TestLaunchLockHolderReportsAChildThatEndsBeforeReadiness(t *testing.T) {
+	h, err := launchLockHolder(t, t.TempDir(), []string{lockHelperFailEnv + "=1"})
+	if err == nil {
+		t.Fatal("the lock holder reported readiness although the child failed first")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"ended before it held the lock",
+		lockHelperFailLine,
+		fmt.Sprintf("exit status %d", lockHelperFailExit),
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q does not contain %q", msg, want)
+		}
+	}
+	select {
+	case <-h.done:
+	case <-time.After(lockHolderTimeout):
+		t.Fatal("the failed lock holder was not reaped")
+	}
+	if _, err := h.stdin.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("the stdin pipe of the failed child was left open (write error: %v)", err)
+	}
 }
 
 func TestNewLockHolderPipesClosesStdinWhenStdoutAllocationFails(t *testing.T) {
