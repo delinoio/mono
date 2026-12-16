@@ -194,3 +194,83 @@ func TestSyncCreatedRecordKeepsDistinctCaseOnLinuxGuest(t *testing.T) {
 	f.requireGuestHasName(t, "a.txt", false)
 	f.requireGuestFile(t, "A.txt", "guest file")
 }
+
+// TestSyncRejectsUnrecordedOverwriteOfUnverifiedCreatedFileThroughAlias checks
+// that the guard against an unrecorded overwrite of a file that the guest
+// cannot hash also covers an incoming file that spells the path differently.
+// On a case-insensitive guest volume the incoming file replaces that entry.
+func TestSyncRejectsUnrecordedOverwriteOfUnverifiedCreatedFileThroughAlias(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
+	const (
+		first  = "first version"
+		second = "second version"
+	)
+
+	t.Run("unowned digest fails before apply and recovers once the guest can hash", func(t *testing.T) {
+		f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+		caseInsensitiveGuest(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+		f.renameLocal(t, "a.txt", "A.txt", second)
+		restore := hideInspectHashes(t)
+		// requireFailedSync also checks that the manifest stays unchanged.
+		f.requireFailedSync(t, f.freshClient(t), connect.CodeFailedPrecondition)
+		if _, err := f.freshClient(t).Sync(t.Context(), f.params); err == nil ||
+			!strings.Contains(err.Error(), `"a.txt"`) || !strings.Contains(err.Error(), `"A.txt"`) {
+			t.Fatalf("error = %v, want both spellings", err)
+		}
+		f.requireGuestHasName(t, "a.txt", true)
+		f.requireGuestHasName(t, "A.txt", false)
+		f.requireGuestFile(t, "a.txt", first)
+		f.requireRecordOwns(t, "a.txt", first)
+		f.requireOnlyRecordRemains(t)
+
+		// Once the guest hashes again, the sync records both digests, so a
+		// second failed publication still leaves evidence for either version.
+		restore()
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+		f.requireGuestFile(t, "A.txt", second)
+		if got := f.record(t); !got.owns("a.txt", digestOf(first)) || !got.owns("A.txt", digestOf(second)) {
+			t.Fatalf("record = %v, want evidence of both versions", got)
+		}
+	})
+
+	t.Run("owned digest proceeds", func(t *testing.T) {
+		f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
+		caseInsensitiveGuest(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+
+		f.renameLocal(t, "a.txt", "A.txt", first)
+		hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 1 {
+			t.Fatalf("sync = %+v, %v, want the recorded content to upload", res, err)
+		}
+		f.requireGuestFile(t, "A.txt", first)
+		f.requireGuestHasName(t, "a.txt", false)
+	})
+
+	t.Run("case-sensitive guest keeps the distinct entry", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.setLocal(t, "a.txt", first)
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		if _, err := os.Lstat(filepath.Join(f.ws, "A.txt")); err == nil {
+			t.Skip("the host filesystem is case-insensitive")
+		}
+
+		f.renameLocal(t, "a.txt", "A.txt", second)
+		hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 1 {
+			t.Fatalf("sync = %+v, %v, want the distinct file to upload", res, err)
+		}
+		f.requireGuestFile(t, "a.txt", first)
+		f.requireGuestFile(t, "A.txt", second)
+		f.requireRecordOwns(t, "a.txt", first)
+	})
+}
