@@ -33,13 +33,20 @@ func (s *Service) checkBillingPeriod(ctx context.Context, period *lease.Period) 
 
 type billingWriteConn interface {
 	db.Querier
-	Begin(context.Context) (pgx.Tx, error)
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 }
 
 // withBillingWrite locks the sandbox before sharing the lease row, so a busy
 // sandbox cannot delay release or takeover. The write checks the returned
 // expiry against the database clock. A manual pass uses the original connection
 // and has no lease deadline.
+//
+// The transaction runs at READ COMMITTED whatever the session default is. The
+// write reads the billing phase after it waited for the sandbox row lock, and
+// each of its statements must see a billing change that committed during that
+// wait. Under a REPEATABLE READ session default the snapshot starts before the
+// wait, so a suspension that committed meanwhile stays invisible and the write
+// records a resume that billing no longer allows.
 func (s *Service) withBillingWrite(ctx context.Context, conn billingWriteConn, period *lease.Period, sandboxID string, write func(db.Querier, *time.Time) error) error {
 	if err := s.checkBillingPeriod(ctx, period); err != nil {
 		return err
@@ -47,7 +54,7 @@ func (s *Service) withBillingWrite(ctx context.Context, conn billingWriteConn, p
 	if period == nil {
 		return write(conn, nil)
 	}
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked int
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR NO KEY UPDATE`, sandboxID).Scan(&locked); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
