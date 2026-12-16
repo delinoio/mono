@@ -36,8 +36,9 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// path returns the --iso path from the staging directory, the
-		// sibling backup directory and a directory outside both.
-		path     func(t *testing.T, staging, backup, outside string) string
+		// sibling backup directory (the directory that holds the seeded backup ISO)
+		// and a directory outside both.
+		path     func(t *testing.T, staging, backupDir, outside string) string
 		rejected bool
 	}{
 		{"junction outside staging to staging", func(t *testing.T, staging, _, outside string) string {
@@ -47,8 +48,8 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 			link := stageTestLink(t, staging, filepath.Join(outside, "staging-link"))
 			return filepath.Join(makeTestJunction(t, link, filepath.Join(outside, "chain-junction")), "windows.iso")
 		}, true},
-		{"junction inside staging to a sibling directory", func(t *testing.T, staging, backup, _ string) string {
-			return filepath.Join(makeTestJunction(t, filepath.Dir(backup), filepath.Join(staging, "backup-junction")), "windows.iso")
+		{"junction inside staging to a sibling directory", func(t *testing.T, staging, backupDir, _ string) string {
+			return filepath.Join(makeTestJunction(t, backupDir, filepath.Join(staging, "backup-junction")), "windows.iso")
 		}, true},
 		{"junction to an external directory", func(t *testing.T, _, _, outside string) string {
 			external := filepath.Join(outside, "external")
@@ -81,11 +82,21 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 				t.Fatal(err)
 			}
 			iso := tc.path(t, staging, filepath.Dir(backup), outside)
+			// The selected input must resolve to the seeded ISO before the call, so
+			// a wrong fixture path cannot pass by naming a missing file.
+			checkSelectedISO := func(stage string) {
+				t.Helper()
+				if got, err := os.ReadFile(iso); err != nil || string(got) != contents {
+					t.Fatalf("selected --iso %q %s = %q, %v, want %q", iso, stage, got, err, contents)
+				}
+			}
+			checkSelectedISO("before the call")
 			err := protectWindowsStagingInputs(filepath.Join(dir, images.WindowsDir), staging, iso, "")
 			if !tc.rejected {
 				if err != nil {
 					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
 				}
+				checkSelectedISO("after the call")
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), "--iso path") || !strings.Contains(err.Error(), "uses staging") ||
@@ -97,6 +108,8 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 					t.Errorf("read %q = %q, %v", file, got, err)
 				}
 			}
+			// Reading through the selected path also proves the junction survived.
+			checkSelectedISO("after the rejection")
 		})
 	}
 }
