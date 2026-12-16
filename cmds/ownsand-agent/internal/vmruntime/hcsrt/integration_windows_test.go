@@ -404,7 +404,7 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	}
 	ids := []string{sb.GetSandboxId(), cold.GetSandboxId()}
 
-	if os.Getenv(envOutbound) != "" {
+	if outboundEnabled(os.Getenv(envOutbound)) {
 		// A host HTTP server on every interface: a probe that reaches it
 		// prints REACHED, so BLOCKED shows the policy, not a closed port.
 		ln, err := net.Listen("tcp4", "0.0.0.0:0")
