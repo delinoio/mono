@@ -710,6 +710,10 @@ func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsa
 	}
 }
 
+// execUnavailableCause is the start-failure cause of a reserved program exec
+// that OwnSand confirmed as unavailable.
+const execUnavailableCause = "cursor_exec_unavailable"
+
 // followProgram follows the runner program with AttachExec. The SDK
 // resumes the stream after each relay rotation. Before starting a new attach,
 // the follower looks up the active link in case the API key changed. Once it
@@ -768,7 +772,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				}
 			}
 		}
-		if retire && e.startFailed(ctx, r, "cursor_exec_unavailable") == nil {
+		if retire && e.startFailed(ctx, r, execUnavailableCause) == nil {
 			// The initial driver may have committed the start while this
 			// attach was returning not_found. Follow the saved exec if so.
 			current, err := e.GetRunner(ctx, e.svc.DB.Pool, r.OrganizationID, r.ID)
@@ -1109,8 +1113,13 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			return err
 		}
 		if failedExecID == "" {
-			if (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm) ||
-				!sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
+			// A GitHub webhook can bind the job (BUSY) before the first driver
+			// saves the reserved exec ID. A confirmed missing reserved exec
+			// still retires that runner; the request keeps its state because
+			// the hasUnresolvedCursorStart branch below skips the retry.
+			startState := cur.State == runCreating || cur.State == runPrep || cur.State == runWarm
+			busyReserved := cur.State == runBusy && cause == execUnavailableCause && cur.pendingProgramExecID != ""
+			if (!startState && !busyReserved) || !sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
 				return nil
 			}
 		} else {

@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -239,6 +240,110 @@ func TestRunnerExecIDSaveGuards(t *testing.T) {
 	})
 }
 
+// errExecUnavailable is the answer of OwnSand itself (a wire error) for an exec
+// that it does not have.
+var errExecUnavailable = connect.NewWireError(connect.CodeNotFound, errors.New("exec not found"))
+
+// TestRunnerPendingExecUnavailable covers a GitHub runner that the in_progress
+// webhook made BUSY while the first holder never saved its reserved exec ID. A
+// successor follows that reserved exec by its ID.
+func TestRunnerPendingExecUnavailable(t *testing.T) {
+	t.Parallel()
+	// busyWithUnsavedExec leaves a BUSY runner whose exec ID exists only as the
+	// reservation, and replaces the SandRun instance that held it.
+	busyWithUnsavedExec := func(t *testing.T, hook func(context.Context, string) error) *execSaveScenario {
+		t.Helper()
+		s := newExecSaveScenario(t)
+		s.blockSave(t)
+		s.progress(t)
+		s.release()
+		eventually(t, "PostgreSQL rejecting the exec ID save of the first holder", func() bool {
+			return strings.Contains(s.env.Logs.String(), "injected exec ID save block")
+		})
+		if id, pending := s.storedID(t), s.pendingID(t); id != "" || pending != s.execID {
+			t.Fatalf("stored exec ID = %q, reserved exec ID = %q, want empty and %s", id, pending, s.execID)
+		}
+		s.env.Stop()
+		s.beforeAttach.Store(&hook)
+		l := &layers.Layers{}
+		opts := layers.Options{OwnSand: s.os, GitHub: s.githubOptions(s.env.Clock.Now)}
+		s.env = s.env.NewReplica(t, testenv.WithLayerOptions(opts, l))
+		s.l = l
+		s.gh.Target, s.gh.TargetClient = s.env.Server.URL+"/webhooks/github", s.env.Server.Client()
+		return s
+	}
+	t.Run("unavailable exec retires the busy runner", func(t *testing.T) {
+		s := busyWithUnsavedExec(t, func(context.Context, string) error { return errExecUnavailable })
+		eventually(t, "the unavailable reserved exec retiring the busy runner", func() bool {
+			r := s.runner(t, s.runnerID)
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+				r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+		})
+		eventually(t, "sandbox cleanup", func() bool {
+			return s.os.Active(s.osOrg) == 0 && s.pendingID(t) == ""
+		})
+		if req := s.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetRunnerId() != s.runnerID {
+			t.Fatalf("the started job request changed with its runner: %v", req)
+		}
+		if got := s.storedID(t); got != "" {
+			t.Fatalf("stored exec ID = %q, want empty", got)
+		}
+		// GitHub ends the request of an already started job with its completed
+		// event, as after any other end of its runner.
+		s.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, s.runnerName))
+		if req := s.requestOfJob(t, 1); req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+			req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
+			t.Fatalf("request after the completed webhook: %v", req)
+		}
+		t.Log("The confirmed unavailable reserved exec retired the BUSY runner and deleted its sandbox. The started job kept its request until GitHub completed it.")
+	})
+	t.Run("exec saved by another driver keeps its follower", func(t *testing.T) {
+		reached, proceed := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		s := busyWithUnsavedExec(t, func(ctx context.Context, execID string) error {
+			held := false
+			once.Do(func() { held = true })
+			if !held {
+				return nil
+			}
+			// The first attach reports the exec as unavailable after another
+			// driver saved it.
+			close(reached)
+			select {
+			case <-proceed:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return errExecUnavailable
+		})
+		select {
+		case <-reached:
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the follower to attach")
+		}
+		s.unblockSave(t)
+		if _, err := s.env.DB.Pool.Exec(t.Context(),
+			"UPDATE runners SET program_exec_id = $2, pending_program_exec_id = NULL WHERE runner_id = $1", s.runnerID, s.execID); err != nil {
+			t.Fatal(err)
+		}
+		close(proceed)
+		s.assertAttached(t, s.execID)
+		stays(t, "the saved exec keeping its busy runner and sandbox", func() bool {
+			return s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
+				s.os.Active(s.osOrg) == 1 && s.storedID(t) == s.execID
+		})
+		s.assertOneLaunch(t)
+		s.progs.exit(s.sandboxID)
+		eventually(t, "deleted after the saved exec exits", func() bool {
+			return s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+		})
+		if r := s.runner(t, s.runnerID); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE {
+			t.Fatalf("end reason = %v, want WORK_DONE", r.GetEndReason())
+		}
+		t.Log("A start that another driver saved kept following its exec after an unavailable attach.")
+	})
+}
+
 type execSaveScenario struct {
 	*ghWorld
 	runnerID, runnerName, sandboxID, execID string
@@ -246,6 +351,9 @@ type execSaveScenario struct {
 	launches                                atomic.Int32
 	release                                 func()
 	attached                                chan string
+	// beforeAttach runs before every AttachExec of the fixture. A non-nil error
+	// replaces the attach.
+	beforeAttach atomic.Pointer[func(ctx context.Context, execID string) error]
 }
 
 // runnerLockGate holds the first read that locks one runner by its ID alone,
@@ -323,6 +431,11 @@ func newExecSaveScenario(t *testing.T, extra ...testenv.Option) *execSaveScenari
 		}
 		return w.progs.exec(ctx, sandboxID, p)
 	}, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
+		if hook := s.beforeAttach.Load(); hook != nil {
+			if err := (*hook)(ctx, execID); err != nil {
+				return nil, err
+			}
+		}
 		select {
 		case s.attached <- execID:
 		default:
@@ -349,9 +462,22 @@ func newExecSaveScenario(t *testing.T, extra ...testenv.Option) *execSaveScenari
 	return s
 }
 
+const execSaveFailure = "injected exec ID save commit failure"
+
 func (s *execSaveScenario) failSave(t *testing.T, whilePreparing, always bool) {
 	t.Helper()
-	const failure = "injected exec ID save commit failure"
+	s.installSaveFailure(t, whilePreparing, always)
+	s.release()
+	eventually(t, "PostgreSQL rejecting the first exec ID save", func() bool {
+		return strings.Contains(s.env.Logs.String(), execSaveFailure)
+	})
+}
+
+// installSaveFailure installs the trigger that rejects exec ID saves. It does
+// not release the held runner program.
+func (s *execSaveScenario) installSaveFailure(t *testing.T, whilePreparing, always bool) {
+	t.Helper()
+	const failure = execSaveFailure
 	// nextval is visible across rollbacks. Reject the first COMMIT and
 	// optionally hold later saves until the state changes or the driver stops.
 	if _, err := s.env.DB.Pool.Exec(t.Context(), fmt.Sprintf(`
@@ -376,10 +502,6 @@ func (s *execSaveScenario) failSave(t *testing.T, whilePreparing, always bool) {
 	if id := s.storedID(t); id != "" {
 		t.Fatalf("exec ID already stored before Start returns: %s", id)
 	}
-	s.release()
-	eventually(t, "PostgreSQL rejecting the first exec ID save", func() bool {
-		return strings.Contains(s.env.Logs.String(), failure)
-	})
 }
 
 func (s *execSaveScenario) progress(t *testing.T) {
