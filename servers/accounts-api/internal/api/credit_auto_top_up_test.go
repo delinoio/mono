@@ -5,7 +5,7 @@ package api_test
 import (
 	"context"
 	"fmt"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +14,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -228,6 +230,66 @@ func TestUpdateAutoTopUpSettingsReadFailureRollsBack(t *testing.T) {
 	}
 }
 
+// autoTopUpWriterTimeout bounds each request of the concurrent update tests.
+// A healthy request takes well under a second; a request that stalls, for
+// example behind a lock that is never released, reports the timeout instead of
+// holding the test until the test binary times out.
+const autoTopUpWriterTimeout = 30 * time.Second
+
+// autoTopUpCap is the monthly cap that writer i submits. The caps are
+// distinct, so a response shows which writer's settings it holds.
+func autoTopUpCap(i int) int64 { return int64(100+i) * usd }
+
+// updateAutoTopUp sends one UpdateAutoTopUpSettings request with the cap and
+// returns the response cap.
+func updateAutoTopUp(ctx context.Context, owner accountsv1connect.CreditServiceClient, accountID string, capMicros int64) (int64, error) {
+	res, err := owner.UpdateAutoTopUpSettings(ctx, connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
+		BillingAccountId: accountID,
+		Settings: &accountsv1.AutoTopUpSettings{Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 25 * usd,
+			MonthlyCapUsdMicros: capMicros},
+	}))
+	if err != nil {
+		return 0, err
+	}
+	return res.Msg.GetSettings().GetMonthlyCapUsdMicros(), nil
+}
+
+// updateAutoTopUpConcurrently starts one request per writer at once, each with
+// its own fixture-owned context that ends after timeout, and returns the
+// error of each writer in order. A nil error means that the writer got its
+// own cap back. A request that stalls reports a "writer N:" deadline error
+// after timeout, and the fixture cancels every request before it returns, so
+// no handler or connection outlives the test.
+func updateAutoTopUpConcurrently(t *testing.T, owner accountsv1connect.CreditServiceClient, accountID string, writers int, timeout time.Duration) []error {
+	t.Helper()
+	dones := make([]<-chan error, writers)
+	for i := range writers {
+		want := autoTopUpCap(i)
+		done, stop := startFixtureRPC(t, timeout, func(ctx context.Context) error {
+			got, err := updateAutoTopUp(ctx, owner, accountID, want)
+			if err != nil {
+				return fmt.Errorf("writer %d: %w", i, err)
+			}
+			if got != want {
+				return fmt.Errorf("writer %d: response cap = %d, want its own write %d", i, got, want)
+			}
+			return nil
+		})
+		// stop cancels the request and waits for it to return.
+		defer stop()
+		dones[i] = done
+	}
+	errs := make([]error, writers)
+	for i, done := range dones {
+		select {
+		case errs[i] = <-done:
+		case <-time.After(timeout + fixtureStopTimeout):
+			errs[i] = fmt.Errorf("writer %d: no result within %s after its timeout", i, fixtureStopTimeout)
+		}
+	}
+	return errs
+}
+
 // TestUpdateAutoTopUpSettingsResponsesMatchOwnWrites runs concurrent updates
 // with distinct caps. Each response must hold the settings that its own
 // request wrote, not those of a writer that committed after it.
@@ -240,32 +302,13 @@ func TestUpdateAutoTopUpSettingsResponsesMatchOwnWrites(t *testing.T) {
 
 	const writers = 12
 	submittedCaps := make(map[int64]struct{}, writers)
-	var wg sync.WaitGroup
-	errs := make(chan error, writers)
-	for i := 0; i < writers; i++ {
-		want := int64(100+i) * usd
-		submittedCaps[want] = struct{}{}
-		wg.Add(1)
-		go func(i int, want int64) {
-			defer wg.Done()
-			res, err := owner.UpdateAutoTopUpSettings(ctx(), connect.NewRequest(&accountsv1.UpdateAutoTopUpSettingsRequest{
-				BillingAccountId: f.AccountID,
-				Settings: &accountsv1.AutoTopUpSettings{Enabled: true, ThresholdUsdMicros: 10 * usd, AmountUsdMicros: 25 * usd,
-					MonthlyCapUsdMicros: want},
-			}))
-			if err != nil {
-				errs <- fmt.Errorf("writer %d: %w", i, err)
-				return
-			}
-			if got := res.Msg.GetSettings().GetMonthlyCapUsdMicros(); got != want {
-				errs <- fmt.Errorf("writer %d: response cap = %d, want its own write %d", i, got, want)
-			}
-		}(i, want)
+	for i := range writers {
+		submittedCaps[autoTopUpCap(i)] = struct{}{}
 	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
+	for _, err := range updateAutoTopUpConcurrently(t, owner, f.AccountID, writers, autoTopUpWriterTimeout) {
+		if err != nil {
+			t.Error(err)
+		}
 	}
 
 	// Any submitted cap can be the last committed write.
@@ -283,5 +326,128 @@ func TestUpdateAutoTopUpSettingsResponsesMatchOwnWrites(t *testing.T) {
 	}
 	if got.Msg.GetSettings().GetMonthlyCapUsdMicros() != capMicros {
 		t.Fatalf("GetAutoTopUpSettings cap = %d, stored %d", got.Msg.GetSettings().GetMonthlyCapUsdMicros(), capMicros)
+	}
+}
+
+// TestUpdateAutoTopUpSettingsWritersReportTimeout stalls every writer behind
+// the billing account lock. Each writer must report its own timeout, and the
+// fixture must return and cancel the requests instead of waiting for a lock
+// that the test never releases.
+func TestUpdateAutoTopUpSettingsWritersReportTimeout(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	owner := env.Credit(f.Owner.ID)
+
+	// The holder uses its own connection and keeps the account lock until
+	// the test cleanup rolls it back.
+	tx := beginDedicatedHolder(t, env)
+	var locked int
+	if err := tx.QueryRow(ctx(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, f.AccountID).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+
+	const writers = 3
+	const timeout = 300 * time.Millisecond
+	start := time.Now()
+	errs := updateAutoTopUpConcurrently(t, owner, f.AccountID, writers, timeout)
+	if elapsed := time.Since(start); elapsed > timeout+fixtureStopTimeout {
+		t.Fatalf("the fixture returned after %s, want it bound by the %s writer timeout", elapsed, timeout)
+	}
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("writer %d succeeded while the account lock was held", i)
+		}
+		if want := fmt.Sprintf("writer %d: ", i); !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("writer %d error = %q, want the %q prefix", i, err, want)
+		}
+		if code := connect.CodeOf(err); code != connect.CodeDeadlineExceeded && code != connect.CodeCanceled {
+			t.Errorf("writer %d error code = %v, want deadline_exceeded: %v", i, code, err)
+		}
+	}
+}
+
+// TestUpdateAutoTopUpSettingsResponseIgnoresLaterCommit follows a controlled
+// schedule: writer A commits and its COMMIT reply is held back, writer B then
+// commits a different cap, and only then does A get its reply. A response that
+// the handler builds before the commit holds A's cap. A handler that reads the
+// settings again through the pool after the commit returns B's cap instead.
+func TestUpdateAutoTopUpSettingsResponseIgnoresLaterCommit(t *testing.T) {
+	t.Parallel()
+	const marker = "auto-top-up-held-commit"
+	capA, capB := autoTopUpCap(0), autoTopUpCap(1)
+	fault := dbtest.NewCommitFault(marker)
+	// Writer A holds a pooled connection while writer B runs on another one.
+	env := testenv.New(t, testenv.WithCommitFault(fault), testenv.WithMinPoolConns(2*stagedRequestConns))
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	owner := env.Credit(f.Owner.ID)
+
+	// Only the transaction that writes capA announces itself to the fault. The
+	// function sets client_min_messages itself, because the notice would
+	// otherwise follow the connection threshold and a fixture URL that starts at
+	// warning would hide the marker from the fault wrapper.
+	for _, stmt := range []string{
+		`CREATE FUNCTION announce_auto_top_up_update() RETURNS trigger LANGUAGE plpgsql SET client_min_messages TO notice AS $$ BEGIN RAISE NOTICE '` + marker + `'; RETURN NEW; END $$`,
+		fmt.Sprintf(`CREATE TRIGGER announce_auto_top_up_update AFTER UPDATE ON credit_settings FOR EACH ROW
+			WHEN (NEW.auto_top_up_monthly_cap_usd_micros = %d) EXECUTE FUNCTION announce_auto_top_up_update()`, capA),
+	} {
+		if _, err := env.DB.Pool.Exec(ctx(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Release runs before the writers stop, so a failed test never leaves a
+	// held reply behind.
+	t.Cleanup(fault.Release)
+
+	type result struct {
+		cap int64
+		err error
+	}
+	fault.Arm(dbtest.CommitFaultHoldReply)
+	resultA := make(chan result, 1)
+	doneA, stopA := startFixtureRPC(t, autoTopUpWriterTimeout, func(ctx context.Context) error {
+		got, err := updateAutoTopUp(ctx, owner, f.AccountID, capA)
+		resultA <- result{got, err}
+		return err
+	})
+	defer stopA()
+
+	select {
+	case <-fault.Held():
+	case err := <-doneA:
+		t.Fatalf("writer A returned before its COMMIT reply was held: %v", err)
+	case <-time.After(lockObservationTimeout):
+		t.Fatal("the COMMIT of writer A was not held")
+	}
+	// A is committed and released the account lock, so B can write now.
+	ctxB, cancelB := context.WithTimeout(t.Context(), autoTopUpWriterTimeout)
+	defer cancelB()
+	gotB, err := updateAutoTopUp(ctxB, owner, f.AccountID, capB)
+	if err != nil {
+		t.Fatalf("writer B: %v", err)
+	}
+	if gotB != capB {
+		t.Fatalf("writer B response cap = %d, want its own write %d", gotB, capB)
+	}
+
+	fault.Release()
+	select {
+	case got := <-resultA:
+		if got.err != nil {
+			t.Fatalf("writer A: %v", got.err)
+		}
+		if got.cap != capA {
+			t.Fatalf("writer A response cap = %d, want its own write %d, not the later commit %d", got.cap, capA, capB)
+		}
+	case <-time.After(lockObservationTimeout):
+		t.Fatal("writer A did not return after its COMMIT reply was released")
+	}
+	if fault.Fired() != 1 {
+		t.Fatalf("faults fired = %d, want 1", fault.Fired())
+	}
+	if _, _, _, stored, _ := storedAutoTopUp(t, env, f.AccountID); stored != capB {
+		t.Fatalf("stored auto-top-up cap = %d, want the later commit %d", stored, capB)
 	}
 }

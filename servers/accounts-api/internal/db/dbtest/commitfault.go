@@ -38,6 +38,13 @@ const (
 	// discards the cancel request that pgx sends when it closes a failed
 	// connection, as a client whose network failed could not deliver it.
 	CommitFaultDropAfterSend
+	// CommitFaultHoldReply lets PostgreSQL run the COMMIT and then holds the
+	// reply back from the client until Release runs. The transaction is
+	// durable and its locks are free while the client still waits for the
+	// reply, so a test can run another transaction in that window. Held
+	// reports when the reply is held. The fault holds one COMMIT: Release
+	// ends the hold for good, and a connection that closes ends it too.
+	CommitFaultHoldReply
 )
 
 // CommitFault injects a lost COMMIT reply into pooled connections. It selects
@@ -52,11 +59,26 @@ type CommitFault struct {
 	// swallowCancel makes connections discard cancel requests; see
 	// CommitFaultDropAfterSend.
 	swallowCancel atomic.Bool
+	// held receives one value when CommitFaultHoldReply holds a reply.
+	held chan struct{}
+	// release ends the hold of CommitFaultHoldReply once it is closed.
+	release     chan struct{}
+	releaseOnce sync.Once
 }
 
 // NewCommitFault returns a disarmed fault for transactions whose server
 // messages contain marker.
-func NewCommitFault(marker string) *CommitFault { return &CommitFault{marker: []byte(marker)} }
+func NewCommitFault(marker string) *CommitFault {
+	return &CommitFault{marker: []byte(marker), held: make(chan struct{}, 1), release: make(chan struct{})}
+}
+
+// Held returns a channel that receives a value once CommitFaultHoldReply
+// holds the reply of a COMMIT that PostgreSQL has already run.
+func (f *CommitFault) Held() <-chan struct{} { return f.held }
+
+// Release lets the held COMMIT reply through. It is safe to call more than
+// once, and before the fault holds a reply: the reply is then not held.
+func (f *CommitFault) Release() { f.releaseOnce.Do(func() { close(f.release) }) }
 
 // Arm makes the next marked COMMIT fail in mode.
 func (f *CommitFault) Arm(mode CommitFaultMode) { f.mode.Store(int32(mode)) }
@@ -79,7 +101,7 @@ func (f *CommitFault) Install(cfg *pgxpool.Config) {
 				return nil, err
 			}
 		}
-		return &faultConn{Conn: conn, f: f}, nil
+		return newFaultConn(conn, f), nil
 	}
 
 	// pgx opens the connection of a cancel request with DialFunc and never calls
@@ -161,7 +183,21 @@ type faultConn struct {
 	marked   bool   // the open transaction saw the marker
 	tail     []byte // end of the previous read, for markers split across reads
 	draining bool   // the COMMIT was sent; discard the reply
+	holding  bool   // the COMMIT was sent; hold the reply until Release
 	dropped  bool
+
+	closeOnce sync.Once
+	closed    chan struct{} // closed by Close; created by newFaultConn
+}
+
+func newFaultConn(conn net.Conn, f *CommitFault) *faultConn {
+	return &faultConn{Conn: conn, f: f, closed: make(chan struct{})}
+}
+
+// Close closes the connection and ends a hold on its reply.
+func (c *faultConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
 
 // RemoteAddr marks the address so that the DialFunc of Install recognizes the
@@ -201,7 +237,11 @@ func (c *faultConn) Write(p []byte) (int, error) {
 					_ = c.Conn.Close()
 					return 0, net.ErrClosed
 				}
-				c.draining = true
+				if mode == CommitFaultHoldReply {
+					c.holding = true
+				} else {
+					c.draining = true
+				}
 			}
 		case bytes.HasPrefix(bytes.ToLower(sql), []byte("begin")), bytes.EqualFold(sql, []byte("rollback")):
 			c.marked = false
@@ -230,6 +270,27 @@ func (c *faultConn) Read(p []byte) (int, error) {
 					return 0, err
 				}
 				continue
+			}
+			if c.holding {
+				if bytes.Contains(data, readyForQueryIdle) {
+					c.holding = false
+					c.mu.Unlock()
+					select {
+					case c.f.held <- struct{}{}:
+					default:
+					}
+					select {
+					case <-c.f.release:
+					case <-c.closed:
+					}
+					return n, err
+				}
+				// The reply is incomplete (the CommandComplete arrived first):
+				// pass it on. The client returns only at ReadyForQuery, which is
+				// the message that the next read holds.
+				c.tail = lastBytes(data, len(readyForQueryIdle)-1)
+				c.mu.Unlock()
+				return n, err
 			}
 			if bytes.Contains(data, c.f.marker) {
 				c.marked = true
