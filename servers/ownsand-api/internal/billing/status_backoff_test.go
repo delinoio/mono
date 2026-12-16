@@ -99,8 +99,10 @@ func TestPendingUnlinkBackoffAfterLockWait(t *testing.T) {
 }
 
 // TestPendingUnlinkGuardAndSuccess checks that a worker one moment before
-// the guard of a pending unlink sends nothing and keeps the row untouched,
-// and that a worker at the guard sends the unlink and deletes the row.
+// the guard of a pending unlink sends nothing and keeps the row untouched
+// even though the retry time is already due, and that a worker at the guard
+// sends the unlink and deletes the row. The retry time and the guard differ,
+// so the test fails when UnlinkPendingTx stops checking the guard.
 func TestPendingUnlinkGuardAndSuccess(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
@@ -109,8 +111,10 @@ func TestPendingUnlinkGuardAndSuccess(t *testing.T) {
 	f.addOrg(t, org1)
 	f.link(t, org1, accountA)
 	f.addPendingUnlink(t, org1)
+	// The retry is due from t0, and only the guard holds the unlink back, so
+	// the retry-time check of UnlinkPending cannot hide a missing guard check.
 	guard := t0.Add(30 * time.Second)
-	if _, err := f.db.Pool.Exec(ctx, "UPDATE billing_pending_unlinks SET unlink_not_before = $2, next_attempt_time = $2 WHERE organization_id = $1", org1, guard); err != nil {
+	if _, err := f.db.Pool.Exec(ctx, "UPDATE billing_pending_unlinks SET unlink_not_before = $2, next_attempt_time = $3 WHERE organization_id = $1", org1, guard, t0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -121,8 +125,15 @@ func TestPendingUnlinkGuardAndSuccess(t *testing.T) {
 	if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 0 {
 		t.Fatalf("UnlinkOrganization calls = %d before the guard, want 0", n)
 	}
-	if a, next, ok := f.pendingUnlink(t, org1); !ok || a != 0 || !next.Equal(guard) {
-		t.Fatalf("before the guard: attempts=%d next=%v ok=%v, want the row untouched", a, next, ok)
+	if a, next, ok := f.pendingUnlink(t, org1); !ok || a != 0 || !next.Equal(t0) {
+		t.Fatalf("before the guard: attempts=%d next=%v ok=%v, want the row untouched with next=%v", a, next, ok, t0)
+	}
+	var storedGuard time.Time
+	if err := f.db.Pool.QueryRow(ctx, "SELECT unlink_not_before FROM billing_pending_unlinks WHERE organization_id = $1", org1).Scan(&storedGuard); err != nil {
+		t.Fatal(err)
+	}
+	if !storedGuard.Equal(guard) {
+		t.Fatalf("unlink_not_before = %v before the guard, want %v unchanged", storedGuard, guard)
 	}
 
 	f.clock.Set(guard)
