@@ -346,6 +346,123 @@ func TestVerifyEnforcesManifestSizeLimit(t *testing.T) {
 	}
 }
 
+// countingReader reports how many bytes the reader handed out.
+type countingReader struct {
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	c.n += len(p)
+	return len(p), nil
+}
+
+// An endless manifest must stop at one byte above the limit, so a huge file
+// does not fill the memory before the size check.
+func TestReadManifestStopsAboveTheLimit(t *testing.T) {
+	r := &countingReader{}
+	b, err := readManifest(r)
+	if !errors.Is(err, errManifestTooLong) {
+		t.Fatalf("readManifest error %v, want %v", err, errManifestTooLong)
+	}
+	if len(b) != maxManifestBytes+1 {
+		t.Fatalf("readManifest returned %d bytes, want %d", len(b), maxManifestBytes+1)
+	}
+	if r.n > maxManifestBytes+1 {
+		t.Fatalf("readManifest read %d bytes, want at most %d", r.n, maxManifestBytes+1)
+	}
+}
+
+// A manifest file that cannot be read is an ordinary error, not a size error.
+func TestManifestFileErrorsPropagate(t *testing.T) {
+	f := newFixture(t)
+	missing := filepath.Join(f.dir, "missing.json")
+	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+	for command, err := range map[string]error{
+		"verify":      f.run(t, "verify", "--manifest", missing, "--signature", missing+".sig"),
+		"sign":        f.run(t, "sign", "--manifest", missing, "--out", missing+".sig"),
+		"add-release": f.addRelease(t, missing, "1.0.0", art, filepath.Join(f.dir, "out.json"), "linux-amd64"),
+	} {
+		if !errors.Is(err, os.ErrNotExist) || errors.Is(err, errManifestTooLong) {
+			t.Errorf("%s: error %v, want a missing-file error", command, err)
+		}
+	}
+}
+
+// sign and add-release apply the same limit as verify: a manifest of exactly
+// the limit passes, and one more byte fails with the size error.
+func TestSignAndAddReleaseEnforceManifestSizeLimit(t *testing.T) {
+	f := newFixture(t)
+	base := `{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`
+	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+	for _, c := range []struct {
+		name string
+		size int
+		want error
+	}{
+		{"at the limit", maxManifestBytes, nil},
+		{"above the limit", maxManifestBytes + 1, errManifestTooLong},
+	} {
+		path := filepath.Join(f.dir, strings.ReplaceAll(c.name, " ", "-")+".json")
+		f.writeSignedCurrent(t, path, []byte(base+strings.Repeat(" ", c.size-len(base))))
+		signature := path + ".new.sig"
+		if err := f.run(t, "sign", "--manifest", path, "--out", signature); !errors.Is(err, c.want) {
+			t.Errorf("%s: sign error %v, want %v", c.name, err, c.want)
+		}
+		out := filepath.Join(f.dir, "out-"+strings.ReplaceAll(c.name, " ", "-")+".json")
+		if err := f.addRelease(t, path, "1.0.0", art, out, "linux-amd64"); !errors.Is(err, c.want) {
+			t.Errorf("%s: add-release error %v, want %v", c.name, err, c.want)
+		}
+		if c.want != nil {
+			for _, p := range []string{signature, out} {
+				if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s: the failed command left %s: %v", c.name, p, err)
+				}
+			}
+		}
+	}
+}
+
+// sign reports the size error before it decodes, and keeps the existing output.
+func TestSignReportsSizeBeforeDecoding(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.dir, "big.json")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), maxManifestBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(f.dir, "big.json.sig")
+	if err := os.WriteFile(out, []byte("old signature"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(t, "sign", "--manifest", path, "--out", out); !errors.Is(err, errManifestTooLong) {
+		t.Fatalf("sign oversized malformed manifest: %v, want %v", err, errManifestTooLong)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "old signature" {
+		t.Fatalf("signature %q, want the old bytes", got)
+	}
+}
+
+// add-release reports a bad signature file before the size of the manifest.
+func TestAddReleaseSignatureFileErrorBeforeManifestSize(t *testing.T) {
+	f := newFixture(t)
+	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+	path := filepath.Join(f.dir, "big.json")
+	if err := os.WriteFile(path, bytes.Repeat([]byte(" "), maxManifestBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".sig", bytes.Repeat([]byte(" "), maxSignatureBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.addRelease(t, path, "1.0.0", art, filepath.Join(f.dir, "out.json"), "linux-amd64"); !errors.Is(err, errSignatureTooLong) {
+		t.Fatalf("add-release error %v, want %v", err, errSignatureTooLong)
+	}
+	if err := os.Remove(path + ".sig"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.addRelease(t, path, "1.0.0", art, filepath.Join(f.dir, "out.json"), "linux-amd64"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("add-release with a missing signature: %v, want a missing-file error", err)
+	}
+}
+
 // A signature file is base64 plus surrounding whitespace, which the agent
 // ignores, so padding it to the limit must still verify and one more byte must
 // not, in verify and in the current-signature check of add-release.

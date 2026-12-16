@@ -329,16 +329,18 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 	m := emptyManifest()
 	var currentBytes []byte
 	if *current != "" {
-		currentBytes, err = os.ReadFile(*current)
-		if err != nil {
-			return err
+		var manifestErr error
+		currentBytes, manifestErr = readManifestFile(*current)
+		if manifestErr != nil && !errors.Is(manifestErr, errManifestTooLong) {
+			return manifestErr
 		}
+		// A signature file error comes before the size error of the manifest.
 		sigText, err := readSignatureFile(*currentSig)
 		if err != nil {
 			return err
 		}
-		if len(currentBytes) > maxManifestBytes {
-			return errManifestTooLong
+		if manifestErr != nil {
+			return manifestErr
 		}
 		// Verify the current signature before extending the manifest.
 		// A signed legacy manifest can supply the first sequenced manifest.
@@ -397,7 +399,7 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	manifestBytes, err := os.ReadFile(*manifestPath)
+	manifestBytes, err := readManifestFile(*manifestPath)
 	if err != nil {
 		return err
 	}
@@ -408,9 +410,6 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	if err := m.requireSequence(); err != nil {
 		return err
 	}
-	if len(manifestBytes) > maxManifestBytes {
-		return errManifestTooLong
-	}
 	sigText, err := sign(manifestBytes, priv, keys)
 	if err != nil {
 		return err
@@ -420,6 +419,31 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	}
 	logger.Info("release manifest signed", "manifest", *manifestPath, "signature", *out)
 	return nil
+}
+
+// readManifestFile reads a manifest file and refuses one that the agent would
+// not download, so a manifest that this tool accepts also fits the agent. It
+// reads at most one byte more than the limit, so a huge file does not fill the
+// memory. On errManifestTooLong it still returns the bytes that it read.
+func readManifestFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readManifest(f)
+}
+
+// readManifest reads at most maxManifestBytes+1 bytes from r.
+func readManifest(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxManifestBytes {
+		return b, errManifestTooLong
+	}
+	return b, nil
 }
 
 // readSignatureFile reads a signature file and refuses one that the agent
@@ -452,14 +476,11 @@ func runVerify(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	manifestBytes, err := os.ReadFile(*manifestPath)
-	if err != nil {
-		return err
-	}
 	// The agent refuses a manifest above this size, so a larger one must
 	// not verify even when its signature and structure are valid.
-	if len(manifestBytes) > maxManifestBytes {
-		return errManifestTooLong
+	manifestBytes, err := readManifestFile(*manifestPath)
+	if err != nil {
+		return err
 	}
 	sigText, err := readSignatureFile(*sigPath)
 	if err != nil {
