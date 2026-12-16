@@ -762,10 +762,23 @@ func TestLateEventDoesNotReplaceNewCheckout(t *testing.T) {
 	txnID := f.checkout(acct)
 	// A late, older event of the ended subscription arrives.
 	f.webhook("subscription.canceled", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now().Add(-time.Hour)})
+	// A newer cancellation of the ended subscription is also ignored while
+	// the new checkout is pending, and the log names the ignored entity.
+	logs := f.captureLogs()
 	f.webhook("subscription.updated", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now().Add(time.Hour)})
 	sub, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
-	if sub.Status != SubscriptionPending || sub.CheckoutTransactionID != txnID {
+	if sub.Status != SubscriptionPending || sub.CheckoutTransactionID != txnID || sub.PaddleSubscriptionID != "" {
 		t.Fatalf("subscription = %+v", sub)
+	}
+	for _, want := range []string{
+		`"msg":"billing_subscription_entity_ignored"`,
+		`"billing_account_id":"` + acct + `"`,
+		`"paddle_subscription_id":"` + oldSub + `"`,
+		`"checkout_transaction_id":"` + txnID + `"`,
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("logs lack %s: %s", want, logs)
+		}
 	}
 	// The new subscription replaces the pending checkout.
 	newSub := f.paddle.NewID("sub")
