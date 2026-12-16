@@ -301,7 +301,8 @@ func writeProtectiveMBR(f io.WriterAt, sectors uint64) error {
 // that a tool or the guest rejects. It also checks that the two headers
 // describe one disk: both carry the disk GUID of t, each header names the
 // sector of the other header (the primary header names the last sector and
-// the backup header names sector 1), and each header points at
+// the backup header names sector 1), both declare the entry count and the
+// entry size of t, and each header points at
 // its own entry array (the primary array where t has it and the backup array
 // at the location that Write uses), so a backup header that points at the
 // primary array does not pass as an independent copy.
@@ -339,6 +340,17 @@ func (t *Table) verify(r io.ReaderAt) error {
 		if h.EntriesLBA != c.entriesLBA {
 			return fmt.Errorf("gpt: the %s header places its entry array at sector %d, not at sector %d",
 				c.name, h.EntriesLBA, c.entriesLBA)
+		}
+		// Compare the two fields one by one: a header can declare another
+		// entry layout with the same product, which would read as the right
+		// number of bytes but split them into other entries.
+		if h.NumEntries != t.hdr.NumEntries {
+			return fmt.Errorf("gpt: the %s header declares %d entries but the partition table has %d",
+				c.name, h.NumEntries, t.hdr.NumEntries)
+		}
+		if h.EntrySize != t.hdr.EntrySize {
+			return fmt.Errorf("gpt: the %s header declares an entry size of %d bytes but the partition table has %d bytes",
+				c.name, h.EntrySize, t.hdr.EntrySize)
 		}
 		entries := make([]byte, len(t.entries))
 		if _, err := r.ReadAt(entries, int64(h.EntriesLBA)*SectorSize); err != nil {
