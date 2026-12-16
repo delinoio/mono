@@ -112,11 +112,85 @@ func TestParseImageList(t *testing.T) {
 }
 
 func TestGuestMinimums(t *testing.T) {
-	for typ, want := range map[string][2]int64{"Client": {2, 4096}, "Server": {1, 2048}, "Server Core": {1, 1024}} {
-		cpus, mem := guestMinimums(typ)
-		if int64(cpus) != want[0] || mem != want[1] {
-			t.Errorf("%s: %d vCPUs %d MiB", typ, cpus, mem)
-		}
+	tests := []struct {
+		name, installationType, version string
+		wantCPUs                        int32
+		wantMemoryMiB                   int64
+	}{
+		{"client", "Client", "10.0.26100", 2, 4096},
+		{"server with desktop experience 2022", "Server", "10.0.20348", 1, 2048},
+		{"server with desktop experience 2025", "Server", "10.0.26100", 1, 2048},
+		{"server core 2022", "Server Core", "10.0.20348", 1, 1024},
+		{"server core 2022 with revision", "Server Core", "10.0.20348.587", 1, 1024},
+		{"server core just below the 2025 build", "Server Core", "10.0.26099", 1, 1024},
+		{"server core 2025", "Server Core", "10.0.26100", 1, 2048},
+		{"server core 2025 with revision", "Server Core", "10.0.26100.1742", 1, 2048},
+		{"server core after 2025", "Server Core", "10.0.26200", 1, 2048},
+		{"server core lowercase", "server core", "10.0.26100", 1, 2048},
+		{"server core without a version", "Server Core", "", 1, 1024},
+		{"server core with an unparseable version", "Server Core", "10.0.abc", 1, 1024},
+		{"server core with a short version", "Server Core", "10.0", 1, 1024},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cpus, mem := guestMinimums(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), tt.installationType, tt.version)
+			if cpus != tt.wantCPUs || mem != tt.wantMemoryMiB {
+				t.Errorf("guestMinimums(%q, %q) = %d vCPUs %d MiB; want %d vCPUs %d MiB", tt.installationType, tt.version, cpus, mem, tt.wantCPUs, tt.wantMemoryMiB)
+			}
+		})
+	}
+}
+
+func TestGuestMinimumsLogsAnUnparseableServerCoreVersion(t *testing.T) {
+	var logs bytes.Buffer
+	_, mem := guestMinimums(slog.New(slog.NewTextHandler(&logs, nil)), "Server Core", "unknown")
+	if mem != 1024 || !strings.Contains(logs.String(), "unknown") {
+		t.Errorf("memory %d MiB, logs %q; want 1024 MiB and a log of the version", mem, logs.String())
+	}
+	logs.Reset()
+	guestMinimums(slog.New(slog.NewTextHandler(&logs, nil)), "Server Core", "10.0.26100")
+	if logs.Len() != 0 {
+		t.Errorf("a parseable version logged %q", logs.String())
+	}
+}
+
+// TestResolveBuildResourcesAtTheServerCoreMinimum checks the validation
+// boundaries and the memory that the build writes to the image metadata (the
+// minimum, not the build VM memory) for Server Core 2025 and 2022.
+func TestResolveBuildResourcesAtTheServerCoreMinimum(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	tests := []struct {
+		name, version string
+		memoryMiB     int64
+		wantMemory    int64
+		wantMinimum   int64
+		wantErr       bool
+	}{
+		{"2025 default memory", "10.0.26100", 0, 4096, 2048, false},
+		{"2025 just below the minimum", "10.0.26100", 2047, 0, 2048, true},
+		{"2025 at the minimum", "10.0.26100", 2048, 2048, 2048, false},
+		{"2025 with the 2022 minimum", "10.0.26100", 1024, 0, 2048, true},
+		{"2022 default memory", "10.0.20348", 0, 4096, 1024, false},
+		{"2022 just below the minimum", "10.0.20348", 1023, 0, 1024, true},
+		{"2022 at the minimum", "10.0.20348", 1024, 1024, 1024, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			minCPUs, minMemory := guestMinimums(logger, "Server Core", tt.version)
+			if minMemory != tt.wantMinimum {
+				t.Fatalf("metadata minimum memory = %d MiB; want %d MiB", minMemory, tt.wantMinimum)
+			}
+			cpus, memory, err := resolveBuildResources(Options{MemoryMiB: tt.memoryMiB}, "Windows Server Core", minCPUs, minMemory, 8)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), strconv.FormatInt(tt.wantMinimum, 10)+" MiB") {
+					t.Fatalf("error = %v; want one that names %d MiB", err, tt.wantMinimum)
+				}
+				return
+			}
+			if err != nil || memory != tt.wantMemory || cpus != 2 {
+				t.Fatalf("resolveBuildResources = %d vCPUs %d MiB, %v; want 2 vCPUs %d MiB", cpus, memory, err, tt.wantMemory)
+			}
+		})
 	}
 }
 
