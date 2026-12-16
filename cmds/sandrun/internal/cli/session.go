@@ -302,6 +302,8 @@ var errOutputAbandoned = errors.New("output write abandoned after interrupt")
 // The abandoned write keeps running in its own goroutine until the process
 // exits, and its outcome is unknown. Every later write fails immediately with
 // errOutputAbandoned, so no later data can interleave with the unfinished one.
+// The goroutine writes a copy of the data, so the caller can reuse its buffer as
+// soon as Write returns.
 type cancelableWriter struct {
 	ctx       context.Context
 	w         io.Writer
@@ -316,9 +318,13 @@ func (c *cancelableWriter) Write(p []byte) (int, error) {
 		n   int
 		err error
 	}
+	// The abandoned write keeps reading its buffer after Write returns, while
+	// the caller may already reuse p. Write a private copy; n and err still
+	// describe len(p).
+	buf := append([]byte(nil), p...)
 	done := make(chan result, 1)
 	go func() {
-		n, err := c.w.Write(p)
+		n, err := c.w.Write(buf)
 		done <- result{n, err}
 	}()
 	select {
@@ -342,7 +348,7 @@ type execWriter struct {
 	ctx            context.Context // Ends the wait for a blocked write; nil waits without limit.
 	stdout, stderr utf8Stream
 	writeErr       error
-	outW, errW     io.Writer
+	outW, errW     *cancelableWriter
 }
 
 func newExecWriter(ctx context.Context, a *app) *execWriter {
@@ -358,6 +364,13 @@ func (w *execWriter) stdoutWriter() io.Writer {
 		w.outW = &cancelableWriter{ctx: w.ctx, w: w.a.env.Stdout}
 	}
 	return w.outW
+}
+
+// stderrAbandoned reports whether an interrupt abandoned a write to the standard
+// error stream of the command. The stream may still be blocked, so the CLI must
+// not write its own diagnostic to standard error.
+func (w *execWriter) stderrAbandoned() bool {
+	return w.errW != nil && w.errW.abandoned
 }
 
 // stderrWriter returns the writer for the standard error stream of the command.
@@ -458,13 +471,19 @@ func (w *execWriter) writeOutput(kind sandrun.ExecEventKind, execID string, offs
 
 func (w *execWriter) flush(kind sandrun.ExecEventKind, execID string) error {
 	stream := w.stream(kind)
-	stream.invalidRun = false
 	if len(stream.pending) == 0 {
+		stream.invalidRun = false
 		return nil
 	}
 	offset := stream.resumeOffset(stream.next)
+	// Keep the pending bytes until the write succeeds: an interrupt that
+	// abandons it must leave them for the resume offsets.
+	if err := w.writeOutput(kind, execID, offset, string(utf8.RuneError)); err != nil {
+		return err
+	}
+	stream.invalidRun = false
 	stream.pending = stream.pending[:0]
-	return w.writeOutput(kind, execID, offset, string(utf8.RuneError))
+	return nil
 }
 
 func (w *execWriter) flushAll(execID string) error {
@@ -543,25 +562,19 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 			return err
 		}
 		if ctx.Err() != nil {
-			stdoutOffset, stderrOffset := se.StdoutOffset, se.StderrOffset
-			if jsonMode {
-				stdoutOffset = w.stdout.resumeOffset(stdoutOffset)
-				stderrOffset = w.stderr.resumeOffset(stderrOffset)
-			}
-			hint := a.attachCommand(session, se.ExecID, stdoutOffset, stderrOffset)
 			msg := "interrupted. Command start is unconfirmed. Check with: "
 			if se.Started {
 				msg = "interrupted. Detached from the output stream after the command started. Continue with: "
 			}
-			return &exitError{code: ExitInterrupted, msg: msg + hint}
+			return a.interruptedExit(session, w, se.ExecID, se.StdoutOffset, se.StderrOffset, msg)
 		}
 		if jsonMode {
 			if err := w.flushAll(se.ExecID); err != nil {
-				return err
+				return a.finalWriteError(session, w, se.ExecID, se.StdoutOffset, se.StderrOffset, err)
 			}
 			obj := map[string]any{"event": "stream_error", "exec_id": se.ExecID, "message": describeError(se.Err), "stdout_offset": se.StdoutOffset, "stderr_offset": se.StderrOffset, "outcome_unknown": se.OutcomeUnknown}
-			if werr := writeJSON(a.env.Stdout, obj); werr != nil {
-				return werr
+			if werr := writeJSON(w.stdoutWriter(), obj); werr != nil {
+				return a.finalWriteError(session, w, se.ExecID, se.StdoutOffset, se.StderrOffset, werr)
 			}
 			return &exitError{code: ExitDataPath}
 		}
@@ -570,7 +583,7 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 	a.logger.Debug("sandrun exec ended", "exec_id", res.ExecID, "result", res.Kind.String())
 	if jsonMode {
 		if err := w.flushAll(res.ExecID); err != nil {
-			return err
+			return a.finalWriteError(session, w, res.ExecID, res.StdoutOffset, res.StderrOffset, err)
 		}
 		obj := map[string]any{"event": res.Kind.String(), "exec_id": res.ExecID, "incomplete": res.Incomplete,
 			"stdout_offset": res.StdoutOffset, "stderr_offset": res.StderrOffset}
@@ -589,8 +602,8 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 		case sandrun.ExecResultSandboxEnded:
 			obj["reason"] = res.SandboxEndReason
 		}
-		if err := writeJSON(a.env.Stdout, obj); err != nil {
-			return err
+		if err := writeJSON(w.stdoutWriter(), obj); err != nil {
+			return a.finalWriteError(session, w, res.ExecID, res.StdoutOffset, res.StderrOffset, err)
 		}
 		if res.Incomplete {
 			return &exitError{code: ExitDataPath}
@@ -611,6 +624,34 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 		a.warnf("the output is incomplete")
 	}
 	return &exitError{code: execExitStatus(res)}
+}
+
+// interruptedExit returns the exit of an interrupt with a resume command for
+// the exec. In JSON mode, bytes that the decoder still holds are not
+// acknowledged, so the offsets start at their first byte. When the interrupt
+// abandoned a write to the standard error stream of the command, that stream
+// can still be blocked: the exit then carries no message, so the CLI writes
+// nothing more to it.
+func (a *app) interruptedExit(session string, w *execWriter, execID string, stdoutOffset, stderrOffset int64, msg string) error {
+	if w.stderrAbandoned() {
+		return &exitError{code: ExitInterrupted}
+	}
+	if a.fmt == FormatJSON {
+		stdoutOffset = w.stdout.resumeOffset(stdoutOffset)
+		stderrOffset = w.stderr.resumeOffset(stderrOffset)
+	}
+	return &exitError{code: ExitInterrupted, msg: msg + a.attachCommand(session, execID, stdoutOffset, stderrOffset)}
+}
+
+// finalWriteError maps the failure of a final JSON write. A write that the
+// interrupt abandoned exits with the interrupt status and a resume command;
+// every other failure is a local write failure and keeps its own error.
+func (a *app) finalWriteError(session string, w *execWriter, execID string, stdoutOffset, stderrOffset int64, err error) error {
+	if !errors.Is(err, errOutputAbandoned) {
+		return err
+	}
+	return a.interruptedExit(session, w, execID, stdoutOffset, stderrOffset,
+		"interrupted. The final output was not delivered. Continue with: ")
 }
 
 func (a *app) attachCommand(sessionID, execID string, stdoutOffset, stderrOffset int64) string {

@@ -34,7 +34,9 @@ const blockedOutputPipeSize = 1 << 20
 type blockedOutputServer struct {
 	sandrunv1connect.UnimplementedDevSessionServiceHandler
 	chunks [][]byte
-	finish bool
+	// stderrChunks follow the stdout chunks on the standard error stream.
+	stderrChunks [][]byte
+	finish       bool
 }
 
 func (s *blockedOutputServer) ExecDevSession(ctx context.Context, req *connect.Request[sandrunv1.ExecDevSessionRequest], stream *connect.ServerStream[sandrunv1.ExecDevSessionResponse]) error {
@@ -60,6 +62,14 @@ func (s *blockedOutputServer) send(ctx context.Context, send func(*sandrunv1.Dev
 	for _, chunk := range s.chunks {
 		output := &sandrunv1.DevSessionExecOutput{Offset: offset, Data: chunk}
 		if err := send(&sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stdout{Stdout: output}}); err != nil {
+			return err
+		}
+		offset += int64(len(chunk))
+	}
+	offset = 0
+	for _, chunk := range s.stderrChunks {
+		output := &sandrunv1.DevSessionExecOutput{Offset: offset, Data: chunk}
+		if err := send(&sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stderr{Stderr: output}}); err != nil {
 			return err
 		}
 		offset += int64(len(chunk))
