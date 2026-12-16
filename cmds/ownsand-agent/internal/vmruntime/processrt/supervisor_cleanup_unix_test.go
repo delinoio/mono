@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"sync/atomic"
 	"syscall"
@@ -60,12 +62,47 @@ func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper
 		<-s.done
 		replyRead.Close()
 	})
-	var reply supervisorReply
-	if err := json.NewDecoder(replyRead).Decode(&reply); err != nil || reply.PID <= 0 {
-		t.Fatalf("supervisor startup reply = %+v, err = %v; want a helper PID", reply, err)
+	reply, err := readFixtureStartupReply(replyRead, s.done, &s.err, fixtureStartupErrorWait)
+	if err != nil {
+		t.Fatal(err)
 	}
 	s.helperPID = reply.PID
 	return s
+}
+
+// fixtureStartupErrorWait bounds how long the fixture waits for the
+// supervisor to return after the reply pipe ended without a reply, so that
+// the supervisor's own error can be reported. The supervisor returns right
+// after it fails to start the helper, so the wait is short in practice; it
+// only caps a supervisor that is stuck.
+const fixtureStartupErrorWait = 5 * time.Second
+
+// readFixtureStartupReply decodes the supervisor's first reply from replyRead
+// and returns it when it carries a helper PID. When the pipe ends without any
+// reply (io.EOF), the supervisor failed before it replied (for example the
+// helper or the watcher did not start), and the decode error alone only says
+// "EOF". In that case it waits up to wait for done, the supervisor's return,
+// and reports the error that supervisorErr holds. Any other decode error, and
+// a reply without a positive PID, are reported at once without waiting:
+// the writer may still be alive and the supervisor has no error to report.
+func readFixtureStartupReply(replyRead io.Reader, done <-chan struct{}, supervisorErr *atomic.Value, wait time.Duration) (supervisorReply, error) {
+	var reply supervisorReply
+	err := json.NewDecoder(replyRead).Decode(&reply)
+	if err == nil && reply.PID > 0 {
+		return reply, nil
+	}
+	if errors.Is(err, io.EOF) {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+		}
+		if supErr, ok := supervisorErr.Load().(error); ok && supErr != nil {
+			return reply, fmt.Errorf("supervisor failed before it replied (reply pipe: %v): %w", err, supErr)
+		}
+	}
+	return reply, fmt.Errorf("supervisor startup reply = %+v, err = %v; want a helper PID", reply, err)
 }
 
 // closeAndWait closes the control pipe and returns how long the supervisor
