@@ -569,21 +569,41 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 			notifier.Close()
 		}
 	}()
-	// watch starts the notifications and sets the poll interval to match:
-	// the fallback interval while notifications work, the poll interval
-	// while they do not.
-	watch := func() {
-		n, err := b.notifyInbox()
-		if err != nil {
-			notifier, notified, lost = nil, nil, nil
-			b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", b.cfg.PollInterval.String())
+	// attachFailed is true after a failed attach and until the next one
+	// succeeds, so a failure that repeats on every poll logs once.
+	attachFailed := false
+	// attach creates the inbox directory when it is missing and starts the
+	// notifications, then sets the poll interval to match: the fallback
+	// interval while notifications work, the poll interval while they do
+	// not. It runs only while no notifier is active, so one watcher is
+	// active at most, and it runs again on each poll tick after a failure,
+	// so a transient error does not end the notifications for good.
+	attach := func() {
+		if err := b.inbox.Ensure(); err != nil {
+			if !attachFailed {
+				b.logger.Error("inbox directory cannot be created; polling and retrying", "error", err, "poll_interval", b.cfg.PollInterval.String())
+			}
+			attachFailed = true
 			ticker.Reset(b.cfg.PollInterval)
 			return
 		}
+		n, err := b.notifyInbox()
+		if err != nil {
+			if !attachFailed {
+				b.logger.Warn("inbox notifications are not available; polling and retrying", "error", err, "poll_interval", b.cfg.PollInterval.String())
+			}
+			attachFailed = true
+			ticker.Reset(b.cfg.PollInterval)
+			return
+		}
+		if attachFailed {
+			b.logger.Info("inbox notifications are running again", "poll_interval", b.cfg.FallbackPollInterval.String())
+		}
+		attachFailed = false
 		notifier, notified, lost = n, n.C(), n.Lost()
 		ticker.Reset(b.cfg.FallbackPollInterval)
 	}
-	watch()
+	attach()
 	b.processInbox()
 	for {
 		select {
@@ -604,16 +624,18 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 			// directory now for files that arrived before the loss.
 			b.logger.Warn("inbox notifications were lost; polling and restarting them", "poll_interval", b.cfg.PollInterval.String())
 			notifier.Close()
-			ticker.Reset(b.cfg.PollInterval)
 			notifier, notified, lost = nil, nil, nil
-			if err := b.inbox.Ensure(); err != nil {
-				b.logger.Error("inbox directory cannot be created", "error", err)
-			} else {
-				// Watch before the read, as at the start.
-				watch()
-			}
+			// Watch before the read, as at the start. A failure here
+			// repeats on the next poll tick.
+			attach()
 			b.processInbox()
 		case <-ticker.C:
+			// Without a notifier, the last attach failed: try again before
+			// the read, so a file that arrives after the watch starts is
+			// not missed.
+			if notifier == nil {
+				attach()
+			}
 			b.processInbox()
 		}
 		if b.failed() {
