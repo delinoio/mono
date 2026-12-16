@@ -798,6 +798,85 @@ test("a block link value on the next line is localized and validated", async (t)
   }
 });
 
+// The next-line value keeps its place when CRLF line endings, following
+// fields, comments and flow mappings surround it.
+test("a next-line link value is localized and validated in every layout", async (t) => {
+  const cases = [
+    {
+      name: "CRLF with a following field",
+      source: "---\r\nlink:\r\n  /guide\r\ntitle: Home\r\n---\r\n",
+      expected: "---\r\nlink:\r\n  /ko/guide\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "LF with a following field",
+      source: "---\nlink:\n  /guide\ntitle: Home\n---\n",
+      expected: "---\nlink:\n  /ko/guide\ntitle: Home\n---\n",
+    },
+    {
+      name: "nested CRLF with a following field",
+      source:
+        "---\r\nhero:\r\n  link:\r\n    /guide?a=1#top\r\n  title: x\r\n---\r\n",
+      expected:
+        "---\r\nhero:\r\n  link:\r\n    /ko/guide?a=1#top\r\n  title: x\r\n---\r\n",
+    },
+    {
+      name: "quoted CRLF with a following field",
+      source: "---\r\nlink:\r\n  '/guide'\r\ntitle: Home\r\n---\r\n",
+      expected: "---\r\nlink:\r\n  '/ko/guide'\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "comment after the colon, CRLF",
+      source:
+        "---\r\nlink: # c\r\n  # note\r\n\r\n  /guide # tail\r\ntitle: Home\r\n---\r\n",
+      expected:
+        "---\r\nlink: # c\r\n  # note\r\n\r\n  /ko/guide # tail\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "flow mapping, LF",
+      source: '---\nhero: { link:\n  "/guide", text: x }\n---\n',
+      expected: '---\nhero: { link:\n  "/ko/guide", text: x }\n---\n',
+    },
+    {
+      name: "flow mapping, CRLF, plain value and comment",
+      source:
+        "---\r\nhero: { text: x, link: # c\r\n  /guide?q=1, other: 1 }\r\n---\r\n",
+      expected:
+        "---\r\nhero: { text: x, link: # c\r\n  /ko/guide?q=1, other: 1 }\r\n---\r\n",
+    },
+    {
+      name: "flow sequence of mappings",
+      source:
+        "---\nactions: [{ link:\n  '/guide' }, { link:\n  /guide }]\n---\n",
+      expected:
+        "---\nactions: [{ link:\n  '/ko/guide' }, { link:\n  /ko/guide }]\n---\n",
+    },
+  ];
+  for (const { name, source, expected } of cases)
+    assert.equal(localizeLinks(source, "ko", "en"), expected, name);
+
+  // A flow value that is not a route on the next line stays untouched.
+  for (const source of [
+    "---\nhero: { link:\n  other, text: /guide }\n---\n",
+    '---\nhero: { link:\n  "/a": 1 }\n---\n',
+  ])
+    assert.equal(localizeLinks(source, "ko", "en"), source, source);
+
+  // The route check reads the same layouts: an unknown route fails.
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  for (const { name, source } of cases) {
+    await writeFile(sourcePath, source.replace("/guide", "/missing"));
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in home\.md: \/missing/u,
+      name,
+    );
+    await writeFile(sourcePath, source);
+    await loadProject(root);
+  }
+});
+
 // Every block scalar style holds a `link:` line as prose; the real link fields
 // around them are the controls.
 const BLOCK_SCALAR_FRONTMATTER = [
