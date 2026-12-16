@@ -895,3 +895,160 @@ func TestExecTimeoutKillsLiveChild(t *testing.T) {
 		}
 	}
 }
+
+// TestProcessTreeFromReportsUnexpectedLookupFailures checks the identity
+// lookup of processTreeFrom: an unexpected failure for a candidate or for the
+// root is reported and keeps the unverified process out of the tree, while a
+// confirmed-gone process (zero start time without an error) is dropped
+// silently and verified processes stay in the tree.
+func TestProcessTreeFromReportsUnexpectedLookupFailures(t *testing.T) {
+	t.Parallel()
+
+	const root, child, sibling, grandchild = 10, 11, 12, 13
+	errLookup := errors.New("lookup failed")
+	children := map[uint32][]uint32{root: {child, sibling}, child: {grandchild}}
+	for _, tc := range []struct {
+		name       string
+		starts     map[uint32]int64
+		errs       map[uint32]error
+		wantTree   []uint32
+		wantErrFor []uint32
+	}{
+		{
+			name:     "every process verified",
+			starts:   map[uint32]int64{root: 100, child: 200, sibling: 200, grandchild: 300},
+			wantTree: []uint32{root, child, sibling, grandchild},
+		},
+		{
+			name:     "confirmed-gone candidate is benign",
+			starts:   map[uint32]int64{root: 100, child: 0, sibling: 200, grandchild: 300},
+			wantTree: []uint32{root, sibling},
+		},
+		{
+			name:     "confirmed-gone root is benign",
+			starts:   map[uint32]int64{root: 0, child: 200, sibling: 200},
+			wantTree: []uint32{root},
+		},
+		{
+			name:       "unexpected candidate failure is reported",
+			starts:     map[uint32]int64{root: 100, sibling: 200},
+			errs:       map[uint32]error{child: errLookup},
+			wantTree:   []uint32{root, sibling},
+			wantErrFor: []uint32{child},
+		},
+		{
+			name:       "unexpected parent failure is reported",
+			starts:     map[uint32]int64{child: 200, sibling: 200},
+			errs:       map[uint32]error{root: errLookup},
+			wantTree:   []uint32{root},
+			wantErrFor: []uint32{root},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lookup := func(pid uint32) (int64, error) { return tc.starts[pid], tc.errs[pid] }
+			tree, err := processTreeFrom(root, children, lookup)
+			if !slices.Equal(tree, tc.wantTree) {
+				t.Fatalf("tree = %v, want %v", tree, tc.wantTree)
+			}
+			if len(tc.wantErrFor) == 0 {
+				if err != nil {
+					t.Fatalf("error = %v, want none", err)
+				}
+				return
+			}
+			if !errors.Is(err, errLookup) {
+				t.Fatalf("error = %v, want it to wrap %v", err, errLookup)
+			}
+			for _, pid := range tc.wantErrFor {
+				if want := fmt.Sprintf("identify process %d:", pid); !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %q, want it to name process %d", err, pid)
+				}
+			}
+		})
+	}
+}
+
+// TestStartTimeClassifiesLookupErrors checks the native lookup: a live process
+// has a creation time, and an ID that no process holds is confirmed gone
+// without an error.
+func TestStartTimeClassifiesLookupErrors(t *testing.T) {
+	t.Parallel()
+	if got, err := startTime(uint32(os.Getpid())); err != nil || got == 0 {
+		t.Fatalf("startTime(self) = %d, %v; want a creation time", got, err)
+	}
+	// Process IDs are multiples of four and far below this value.
+	if got, err := startTime(0xFFFFFFF0); err != nil || got != 0 {
+		t.Fatalf("startTime(unused ID) = %d, %v; want zero without an error", got, err)
+	}
+}
+
+// TestTerminateTreeCleansVerifiedTreeOnLookupFailure checks that an identity
+// lookup failure reported with a partial tree keeps the verified processes
+// cleaned up (assigned to the job, job terminated), never opens or terminates
+// the unverified process, and still returns the error that selects the
+// taskkill fallback. The confirmed-exit control returns no error.
+func TestTerminateTreeCleansVerifiedTreeOnLookupFailure(t *testing.T) {
+	t.Parallel()
+
+	const root, child, unverified = 10, 11, 12
+	errLookup := errors.New("lookup failed")
+	for _, tc := range []struct {
+		name    string
+		lookup  error
+		wantErr bool
+	}{
+		{name: "unexpected lookup failure", lookup: errLookup, wantErr: true},
+		{name: "confirmed exit control"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := fakeTree{tree: []uint32{root, child}}
+			ops := fake.ops()
+			ops.processTree = func(uint32) ([]uint32, error) { return fake.tree, tc.lookup }
+			err := terminateTreeWith(ops, root)
+			if (err != nil) != tc.wantErr || (tc.wantErr && !errors.Is(err, errLookup)) {
+				t.Fatalf("terminateTree error = %v, want error = %v wrapping %v", err, tc.wantErr, errLookup)
+			}
+			if want := []uint32{root, child}; !slices.Equal(fake.assigned, want) {
+				t.Fatalf("assigned processes %v, want %v", fake.assigned, want)
+			}
+			if slices.Contains(fake.opened, unverified) || slices.Contains(fake.terminated, unverified) {
+				t.Fatalf("the unverified process was opened %v or terminated %v", fake.opened, fake.terminated)
+			}
+			if fake.jobTerminated != 1 {
+				t.Fatalf("job terminated %d times, want once", fake.jobTerminated)
+			}
+		})
+	}
+}
+
+// TestCleanupTreeRunsTaskkillOnLookupFailure checks the whole chain: an
+// identity lookup failure in the tree walk makes cleanupTree run the taskkill
+// fallback after the verified processes were cleaned up.
+func TestCleanupTreeRunsTaskkillOnLookupFailure(t *testing.T) {
+	t.Parallel()
+
+	const root, child = 10, 11
+	errLookup := errors.New("lookup failed")
+	children := map[uint32][]uint32{root: {child}}
+	fake := fakeTree{}
+	ops := fake.ops()
+	ops.processTree = func(r uint32) ([]uint32, error) {
+		return processTreeFrom(r, children, func(pid uint32) (int64, error) {
+			if pid == child {
+				return 0, errLookup
+			}
+			return 100, nil
+		})
+	}
+	taskkills := 0
+	cleanupTree(root, func(r uint32) error { return terminateTreeWith(ops, r) },
+		func(context.Context, int) { taskkills++ }, time.Second)
+	if taskkills != 1 {
+		t.Fatalf("taskkill ran %d times, want once", taskkills)
+	}
+	if want := []uint32{root}; !slices.Equal(fake.assigned, want) || fake.jobTerminated != 1 {
+		t.Fatalf("assigned %v, job terminated %d times; want %v and once", fake.assigned, fake.jobTerminated, want)
+	}
+}
