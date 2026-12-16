@@ -423,12 +423,17 @@ function blockScalarEnd(yamlText, index) {
 // sequence entry and a block scalar header never start with `/`, `"` or `'`
 // followed by a plain scalar, so they stay a nested structure that the main
 // loop keeps scanning. `cursor` is the offset after the key's colon and
-// whitespace.
-function continuedLinkValueStart(yamlText, keyIndex, cursor) {
+// whitespace. Inside a flow collection (`inFlow`), the key can follow other
+// entries on its line and the value can continue on any later line, because
+// the delimiters, not the indentation, end the collection.
+function continuedLinkValueStart(yamlText, keyIndex, cursor, inFlow) {
   const lineStart = yamlText.lastIndexOf("\n", keyIndex - 1) + 1;
-  // Only a key that owns its line, after optional sequence markers, takes a
-  // value from the lines below it.
-  if (!/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex)))
+  // Only a block key that owns its line, after optional sequence markers,
+  // takes a value from the lines below it.
+  if (
+    !inFlow &&
+    !/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex))
+  )
     return -1;
   const keyColumn = keyIndex - lineStart;
   let position = cursor;
@@ -443,13 +448,15 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor) {
   while (position < yamlText.length) {
     const next = yamlText.indexOf("\n", position + 1);
     const lineEnd = next === -1 ? yamlText.length : next;
-    const line = yamlText.slice(position + 1, lineEnd).replace(/\r$/u, "");
+    // The line starts after the `\n` at `position`, whatever its line ending.
+    const valueLineStart = position + 1;
+    const line = yamlText.slice(valueLineStart, lineEnd).replace(/\r$/u, "");
     position = lineEnd;
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const indent = line.match(/^ */u)[0].length;
-    if (indent <= keyColumn || !/^["'/]/u.test(trimmed)) return -1;
-    return lineEnd - line.length + indent;
+    if ((!inFlow && indent <= keyColumn) || !/^["'/]/u.test(trimmed)) return -1;
+    return valueLineStart + indent;
   }
   return -1;
 }
@@ -458,8 +465,8 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor) {
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
 // field. A quoted value keeps its quotes and a plain value inside a flow
-// collection stops before `,`, `]` or `}`. A block value can continue on the
-// next line after the key and an optional comment. The offsets are relative to
+// collection stops before `,`, `]` or `}`. A value can continue on the
+// next line after the key and an optional comment, in a block or flow mapping. The offsets are relative to
 // the slice.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
@@ -486,8 +493,12 @@ function* frontmatterLinkValues(yamlText) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
       const valueCursor = cursor;
-      const continued =
-        flowDepth === 0 ? continuedLinkValueStart(yamlText, index, cursor) : -1;
+      const continued = continuedLinkValueStart(
+        yamlText,
+        index,
+        cursor,
+        flowDepth > 0,
+      );
       if (continued !== -1) cursor = continued;
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
