@@ -36,7 +36,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
@@ -170,10 +169,20 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		return nil, err
 	}
 	// Keep SDK failures on stdout so a failed export cannot trigger another
-	// export. Install the handler before either exporter can report failures.
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		logFailure(failureLogger, "telemetry_export_failed", err)
-	}))
+	// export. Route them before either exporter can report failures. A failed
+	// setup undoes the route, so that later SDK errors go where they went before
+	// this call.
+	undoRoute := sdkErrors.use(failureLogger)
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			// Clean up before the route is undone, so that the cleanup reports to
+			// the same writer as the failed setup. The setup error stays the
+			// result: the cleanup error is dropped.
+			t.abort(ctx)
+			undoRoute()
+		}
+	}()
 	meterOpts := []sdkmetric.Option{sdkmetric.WithResource(res), sdkmetric.WithReader(promExporter)}
 	if t.MetricsExport {
 		exp, err := otlpmetrichttp.New(ctx)
@@ -185,7 +194,6 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	t.meterProvider = sdkmetric.NewMeterProvider(meterOpts...)
 	t.MeterProvider = t.meterProvider
 	if err := runtime.Start(runtime.WithMeterProvider(t.meterProvider)); err != nil {
-		_ = t.meterProvider.Shutdown(ctx)
 		return nil, err
 	}
 
@@ -193,7 +201,6 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	if t.LogsExport {
 		exp, err := otlploghttp.New(ctx, normalizedLogEndpointOptions()...)
 		if err != nil {
-			_ = t.meterProvider.Shutdown(ctx)
 			return nil, err
 		}
 		t.loggerProvider = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)))
@@ -204,10 +211,6 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	if dsn, _ := lookup(EnvSentryDSN); strings.TrimSpace(dsn) != "" {
 		client, err := newReportClient(strings.TrimSpace(dsn), failureLogger)
 		if err != nil {
-			_ = t.meterProvider.Shutdown(ctx)
-			if t.loggerProvider != nil {
-				_ = t.loggerProvider.Shutdown(ctx)
-			}
 			return nil, err
 		}
 		t.reportClient = client
@@ -225,19 +228,64 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		}
 		profiler, err := startProfiler(profiling, serviceName, failureLogger)
 		if err != nil {
-			_ = t.meterProvider.Shutdown(ctx)
-			if t.loggerProvider != nil {
-				_ = t.loggerProvider.Shutdown(ctx)
-			}
-			if t.reportClient != nil {
-				t.reportClient.Close()
-			}
 			return nil, err
 		}
 		t.profiler = profiler
 		t.Profiling = true
 	}
+	succeeded = true
 	return t, nil
+}
+
+// setupCleanupTimeout bounds the cleanup of a New call that fails after it
+// started exporters. The caller of New often passes a context without a
+// deadline, and a periodic reader exports one last time when it shuts down, so
+// a collector that does not answer could otherwise hold the setup error for the
+// export timeout of the SDK. It is a variable so that tests can shorten it.
+var setupCleanupTimeout = ShutdownTimeout
+
+// abort stops what a failed New call started, within setupCleanupTimeout or
+// the deadline of ctx if that is earlier. It drops the errors of the cleanup:
+// the caller needs the setup error. Work that does not finish in time goes on
+// in the background until the SDK ends it.
+func (t *Telemetry) abort(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, setupCleanupTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	if t.meterProvider != nil {
+		wg.Go(func() { _ = awaitShutdown(ctx, t.meterProvider.Shutdown) })
+	}
+	if t.loggerProvider != nil {
+		wg.Go(func() { _ = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
+	}
+	if t.reportClient != nil {
+		wg.Go(func() {
+			_ = awaitShutdown(ctx, func(context.Context) error {
+				t.reportClient.Close()
+				return nil
+			})
+		})
+	}
+	wg.Wait()
+}
+
+// awaitShutdown runs shutdown with ctx and returns when it ends or when ctx is
+// done, whichever comes first. A shutdown that is still running when ctx is
+// done goes on in its own goroutine and its result is dropped.
+func awaitShutdown(ctx context.Context, shutdown func(context.Context) error) error {
+	done := make(chan error, 1)
+	go func() { done <- shutdown(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		select {
+		case err := <-done:
+			return err
+		default:
+			return ctx.Err()
+		}
+	}
 }
 
 // MetricsHandler serves GET /metrics in the Prometheus text format. Mount it
@@ -249,7 +297,8 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 }
 
 // Shutdown flushes and stops OTLP export, the error reports and continuous
-// profiling. It returns when ctx is done at the latest. The metrics, the log
+// profiling. It returns when ctx is done at the latest, even while another call
+// to Shutdown still holds the SDK shutdown of a provider. The metrics, the log
 // export, the error reports and the profiles shut down in parallel under the
 // same ctx: run one after the other,
 // a collector that does not answer would use up the whole deadline and the
@@ -258,9 +307,15 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	var metricsErr, logsErr, reportsErr, profilesErr error
 	var wg sync.WaitGroup
-	wg.Go(func() { metricsErr = t.meterProvider.Shutdown(ctx) })
+	// Workaround for the SDK shutdown: MeterProvider.Shutdown runs its work in a
+	// sync.Once, so a second caller waits for the first one to finish, however
+	// short the context of the second caller is (go.opentelemetry.io/otel/sdk/metric
+	// v1.47.0). Wait for each provider with awaitShutdown, so that a caller
+	// returns when its own ctx is done and the shutdown of another caller goes
+	// on. Remove this when the SDK honors the context of every caller.
+	wg.Go(func() { metricsErr = awaitShutdown(ctx, t.meterProvider.Shutdown) })
 	if t.loggerProvider != nil {
-		wg.Go(func() { logsErr = t.loggerProvider.Shutdown(ctx) })
+		wg.Go(func() { logsErr = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
 	}
 	if t.reportClient != nil {
 		wg.Go(func() { reportsErr = closeReportClient(ctx, t.reportClient) })
