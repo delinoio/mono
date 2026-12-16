@@ -3,6 +3,7 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -90,7 +91,7 @@ func (f *treeFixture) release() {
 	f.releaseOnce.Do(func() {
 		// taskkill walks the tree while the unreaped root still holds its
 		// PID, so the walk cannot hit a reused ID.
-		taskkillTree(f.cmd.Process.Pid)
+		taskkillTree(context.Background(), f.cmd.Process.Pid)
 		_ = f.cmd.Process.Kill()
 		f.waits++
 		_ = f.cmd.Wait()
@@ -493,11 +494,167 @@ func TestCleanupTreeRunsTaskkillOnError(t *testing.T) {
 					t.Fatalf("cleaned up root %d, want %d", root, pid)
 				}
 				return tc.result
-			}, func(p int) { killed = append(killed, p) })
+			}, func(_ context.Context, p int) { killed = append(killed, p) }, time.Minute)
 			if got := len(killed) == 1 && killed[0] == pid; got != tc.wantKill || (!tc.wantKill && len(killed) != 0) {
 				t.Fatalf("taskkill ran for %v, want run = %v", killed, tc.wantKill)
 			}
 		})
+	}
+}
+
+// TestCleanupTreeBoundsStalledTaskkill checks that a taskkill fallback that
+// never returns stops delaying the caller when the cleanup window ends, with
+// a fallback that honors its context and one that ignores it.
+func TestCleanupTreeBoundsStalledTaskkill(t *testing.T) {
+	t.Parallel()
+
+	const pid = 4242
+	const window = 100 * time.Millisecond
+	failedJob := func(uint32) error { return errors.New("terminate job: access denied") }
+	for _, tc := range []struct {
+		name string
+		// stall blocks until the context ends (cooperative) or until the
+		// test releases it (ignores the context).
+		stall func(ctx context.Context, release <-chan struct{})
+	}{
+		{name: "fallback honors its context", stall: func(ctx context.Context, release <-chan struct{}) {
+			select {
+			case <-ctx.Done():
+			case <-release:
+			}
+		}},
+		{name: "fallback ignores its context", stall: func(_ context.Context, release <-chan struct{}) { <-release }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			release := make(chan struct{})
+			started := make(chan struct{})
+			finished := make(chan struct{})
+			t.Cleanup(func() {
+				close(release)
+				<-finished
+			})
+			returned := make(chan struct{})
+			go func() {
+				defer close(returned)
+				cleanupTree(pid, failedJob, func(ctx context.Context, p int) {
+					defer close(finished)
+					if p != pid {
+						t.Errorf("taskkill ran for %d, want %d", p, pid)
+					}
+					close(started)
+					tc.stall(ctx, release)
+				}, window)
+			}()
+			select {
+			case <-returned:
+			case <-time.After(execFixtureBound):
+				t.Fatal("cleanupTree still waits for a stalled taskkill after its window")
+			}
+			select {
+			case <-started:
+			default:
+				t.Fatal("the taskkill fallback never ran")
+			}
+		})
+	}
+}
+
+// TestCleanupTreeWaitsForPromptTaskkill checks that a fallback that ends
+// within the window, with or without an error, takes the normal path: the
+// caller returns only after the fallback returned and nothing waits for the
+// window to end.
+func TestCleanupTreeWaitsForPromptTaskkill(t *testing.T) {
+	t.Parallel()
+
+	var finished bool
+	start := time.Now()
+	cleanupTree(7, func(uint32) error { return errors.New("job cleanup failed") },
+		func(ctx context.Context, _ int) {
+			time.Sleep(50 * time.Millisecond)
+			if ctx.Err() != nil {
+				t.Error("the fallback context ended before the window")
+			}
+			finished = true
+		}, time.Minute)
+	if !finished {
+		t.Fatal("cleanupTree returned before the fallback finished")
+	}
+	if elapsed := time.Since(start); elapsed > execFixtureBound {
+		t.Fatalf("cleanupTree took %v for a prompt fallback", elapsed)
+	}
+}
+
+// TestTaskkillTreeEndsWithContext runs the native fallback with a context
+// that has ended and checks that it neither blocks nor panics.
+func TestTaskkillTreeEndsWithContext(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		taskkillTree(ctx, 0x7fffffff)
+	}()
+	select {
+	case <-done:
+	case <-time.After(execFixtureBound):
+		t.Fatal("taskkillTree ignored its ended context")
+	}
+}
+
+// TestExecTimeoutWithStalledTaskkillFallback runs a real exec whose timeout
+// starts a cleanup with a failed job cleanup and a taskkill fallback that
+// stalls. The exec must still end after the cleanup window, with its direct
+// child killed and timed_out set.
+//
+// Not parallel: the test replaces the package-level cleanup selection that
+// every exec timeout on Windows reads.
+//
+//nolint:paralleltest // Not parallel: see the comment above.
+func TestExecTimeoutWithStalledTaskkillFallback(t *testing.T) {
+	const window = 300 * time.Millisecond
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var startedOnce sync.Once
+	var taskkillRuns sync.WaitGroup
+	prev := nativeTreeCleanup
+	nativeTreeCleanup = treeCleanup{
+		tree: func(uint32) error { return errors.New("injected job cleanup failure") },
+		taskkill: func(_ context.Context, _ int) {
+			taskkillRuns.Add(1)
+			defer taskkillRuns.Done()
+			startedOnce.Do(func() { close(started) })
+			<-release
+		},
+		window: window,
+	}
+	t.Cleanup(func() { nativeTreeCleanup = prev })
+
+	h := newHarness(t, nil)
+	// Registered after the harness so that it runs first: the harness cleanup
+	// waits for the exec, which a stalled fallback would hold forever.
+	t.Cleanup(func() {
+		close(release)
+		taskkillRuns.Wait()
+	})
+	collect := h.startExecWithin(helperExecReq(t, "sleep", "", 300*time.Millisecond))
+	begin := time.Now()
+	evs := collect()
+	select {
+	case <-started:
+	default:
+		t.Fatal("the taskkill fallback never ran")
+	}
+	ex := evs[len(evs)-1].GetExited()
+	if ex == nil || !ex.GetTimedOut() {
+		t.Fatalf("terminal event %v, want exited with timed_out set", evs[len(evs)-1])
+	}
+	// The helper sleeps for helperLifetime, so only the direct-child kill
+	// after the window can have ended it before that.
+	if elapsed := time.Since(begin); elapsed < window || elapsed > helperLifetime/2 {
+		t.Fatalf("exec ended after %v, want it to end after the %v cleanup window", elapsed, window)
 	}
 }
 
