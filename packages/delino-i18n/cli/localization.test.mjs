@@ -4200,6 +4200,55 @@ test("feature details and image alt text are translatable frontmatter fields", (
   );
 });
 
+test("an unchanged blank translatable frontmatter field stays valid", () => {
+  const frontmatterOf = (alt, text) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      `  text: ${text}`,
+      "  image:",
+      "    src: /icon.svg",
+      `    alt: ${alt}`,
+      "---",
+      "",
+    ].join("\n");
+  // The blank alt text stays unchanged while another field is translated.
+  for (const alt of ['""', '"  "']) {
+    validateTranslation(
+      frontmatterOf(alt, "Fast"),
+      frontmatterOf(alt, "빠름"),
+      true,
+    );
+  }
+  // A nonempty alt text cannot become blank, whitespace or a non-string.
+  for (const alt of ['""', '"  "', "null", "5", "[]"]) {
+    assert.throws(
+      () =>
+        validateTranslation(
+          frontmatterOf("Delino logo", "Fast"),
+          frontmatterOf(alt, "빠름"),
+          true,
+        ),
+      /Invalid translated frontmatter text/u,
+      alt,
+    );
+  }
+  // A blank alt text cannot change to different whitespace or a non-string.
+  for (const alt of ['"   "', "null", "5"]) {
+    assert.throws(
+      () =>
+        validateTranslation(
+          frontmatterOf('""', "Fast"),
+          frontmatterOf(alt, "빠름"),
+          true,
+        ),
+      /Invalid translated frontmatter text/u,
+      alt,
+    );
+  }
+});
+
 test("the registry context is optional and must be nonempty text", async (t) => {
   const root = await temporary(t);
   const registry = {
