@@ -867,24 +867,104 @@ function maskCode(text, replace) {
 const SOURCE_ONLY_SECTION =
   /^<!-- i18n:source-only ([a-z][a-z0-9-]*) -->\r?\n([\s\S]*?)^<!-- i18n:end -->(?:\r?\n|$)(?:\r?\n)?/gmu;
 
+const LIST_MARKER = /^( {0,3})([-+*]|\d{1,9}[.)])( {1,4}(?=\S)| {5,}|\t|$)/u;
+const THEMATIC_BREAK =
+  /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
+// A non-blank line that cannot continue a paragraph lazily: it starts a
+// quote, heading, fence or HTML block, so it closes an open list.
+const LAZY_BREAK = /^ {0,3}(?:>|#{1,6}(?:\s|$)|```|~~~|<)/u;
+
+function indentWidth(line) {
+  return line.match(/^[ \t]*/u)[0].replace(/\t/gu, "    ").length;
+}
+
+// A list item marker with its list kind (the bullet character or the ordered
+// delimiter) and the column where the item content starts.
+function listMarker(line) {
+  if (THEMATIC_BREAK.test(line)) return null;
+  const match = LIST_MARKER.exec(line);
+  if (!match) return null;
+  const [, indent, marker, spacing] = match;
+  const gap = spacing.length >= 5 || !spacing.trim() ? 1 : spacing.length || 1;
+  return {
+    kind: /^\d/u.test(marker) ? marker.slice(-1) : marker,
+    contentIndent: indent.length + marker.length + gap,
+  };
+}
+
+// The list that is still open at the end of `text`: the last item at the top
+// level of the document, or null when a later block closed it.
+function openList(text) {
+  let list = null;
+  let afterBlank = true;
+  for (const line of text.split(/\r?\n/u)) {
+    if (!line.trim()) {
+      afterBlank = true;
+      continue;
+    }
+    const marker = listMarker(line);
+    if (list && indentWidth(line) >= list.contentIndent) {
+      // Content of the current item, including a nested list.
+    } else if (marker) {
+      list = marker;
+    } else if (!(list && !afterBlank && !LAZY_BREAK.test(line))) {
+      // A lazy paragraph continuation keeps the list open; any other line ends it.
+      list = null;
+    }
+    afterBlank = false;
+  }
+  return list;
+}
+
+// True when `chunk` starts (after blank lines) with a line that would join
+// `list` in a projection that has no block between them: a sibling item of
+// the same kind, or content that is indented enough to belong to the item.
+function joinsList(list, chunk) {
+  const line = chunk.split(/\r?\n/u).find((candidate) => candidate.trim());
+  if (line === undefined) return false;
+  if (indentWidth(line) >= list.contentIndent) return true;
+  return listMarker(line)?.kind === list.kind;
+}
+
 // Removes the source-only sections from a masked document. Each section is
 // a block boundary in the source: its marker comments end any paragraph
-// around them. When both neighbours of a removed section are non-blank lines,
-// plain removal would join them into one paragraph or turn a paragraph plus
-// `---` into a setext heading. In that case one blank line replaces the
-// section, so the shared blocks keep their roles. A section at the start or
-// end of the document, or next to a blank line, is removed as before, so the
-// projection (and its fingerprint) stays unchanged there.
+// or list around them. When both neighbours of a removed section are
+// non-blank lines, plain removal would join them into one paragraph or turn a
+// paragraph plus `---` into a setext heading. In that case one blank line
+// replaces the section, so the shared blocks keep their roles. A section at
+// the start or end of the document, or next to a blank line, is removed as
+// before, so the projection (and its fingerprint) stays unchanged there.
+//
+// A list is the exception that a blank line does not fix: the items on both
+// sides of the section would merge into one loose list, with the numbering of
+// the first one. When a list is open before the section and the next kept
+// block would join it, the projection holds an empty HTML comment between
+// blank lines instead. That comment is a block that ends the list, as the
+// section did, and it renders nothing.
 function removeSourceOnlySections(masked, onSection) {
   let projected = "";
   let from = 0;
   // True while the last kept line is non-blank and a section was removed
   // directly after it, so the next kept line needs a boundary.
   let boundaryPending = false;
+  // The list that was open when a section was removed after it.
+  let listPending = null;
   const keep = (chunk) => {
     if (!chunk) return;
+    const blank = !chunk.trim();
+    const eol =
+      projected.includes("\r\n") || chunk.includes("\r\n") ? "\r\n" : "\n";
+    if (listPending && !blank) {
+      if (joinsList(listPending, chunk)) {
+        if (!/(?:^|\n)[ \t]*\r?\n$/u.test(projected)) projected += eol;
+        projected += `<!-- -->${eol}${eol}`;
+        chunk = chunk.replace(/^(?:[ \t]*\r?\n)+/u, "");
+        boundaryPending = false;
+      }
+      listPending = null;
+    }
     if (boundaryPending && !/^[ \t]*(?:\r?\n|$)/u.test(chunk)) {
-      projected += chunk.includes("\r\n") ? "\r\n" : "\n";
+      projected += eol;
     }
     boundaryPending = false;
     projected += chunk;
@@ -899,6 +979,7 @@ function removeSourceOnlySections(masked, onSection) {
       .pop();
     if (projected && !boundaryPending && /\S/u.test(lastLine))
       boundaryPending = true;
+    listPending = openList(projected);
   }
   keep(masked.slice(from));
   return projected;

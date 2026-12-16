@@ -1293,3 +1293,165 @@ test("the boundary does not change the fingerprint of a page without adjacent sh
   assert.equal(fingerprint(unit.text), fingerprint("# Home\n\nShared text.\n"));
   assert.deepEqual((await inspect(project)).issues, []);
 });
+
+// The top-level lists of a Markdown text, as a CommonMark renderer separates
+// them: an item marker at the left margin joins the open list of the same kind,
+// and a block at the left margin that is not an item (a paragraph, a heading
+// or an HTML comment) ends it. It handles only the fixtures below.
+function topLevelLists(markdown) {
+  const lists = [];
+  let open = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const marker = /^( {0,3})([-+*]|(\d{1,9})([.)]))\s/u.exec(line);
+    if (marker) {
+      const kind = marker[4] ?? marker[2];
+      if (!open || open.kind !== kind) {
+        open = { kind, start: marker[3] ? Number(marker[3]) : null, items: 0 };
+        lists.push(open);
+      }
+      open.items++;
+    } else if (line.trim() && !/^\s/u.test(line)) {
+      open = null;
+    }
+  }
+  return lists.map(({ start, items }) => ({ start, items }));
+}
+
+async function generatedPage(t, source, sections = ["perfine"]) {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.sections = { "index.md": sections };
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await writeFile(join(root, "docs/en/index.md"), source);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const project = await loadProject(root);
+  assert.deepEqual((await inspect(project)).issues, []);
+  return readFile(join(root, "docs/ko/index.md"), "utf8");
+}
+
+test("removing a source-only section between two lists keeps them separate", async (t) => {
+  const cases = [
+    {
+      name: "ordered lists with blank lines on both sides",
+      source: `# Home\n\n1. One\n\n${SECTION}\n\n1. Two\n`,
+      page: "# Home\n\n1. One\n\n<!-- -->\n\n1. Two\n",
+      lists: [
+        { start: 1, items: 1 },
+        { start: 1, items: 1 },
+      ],
+    },
+    {
+      name: "ordered lists that keep their start numbers",
+      source: `3. One\n4. Two\n\n${SECTION}\n\n3. Three\n`,
+      page: "3. One\n4. Two\n\n<!-- -->\n\n3. Three\n",
+      lists: [
+        { start: 3, items: 2 },
+        { start: 3, items: 1 },
+      ],
+    },
+    {
+      name: "bullet lists without blank lines around the section",
+      source: `- One\n${SECTION}\n- Two\n`,
+      page: "- One\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+    },
+    {
+      name: "a lazy continuation line does not close the first list",
+      source: `- One\ncontinued\n${SECTION}\n- Two\n`,
+      page: "- One\ncontinued\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+    },
+    {
+      name: "CRLF line endings",
+      source: `1. One\r\n\r\n${SECTION.replaceAll("\n", "\r\n")}\r\n\r\n1. Two\r\n`,
+      page: "1. One\r\n\r\n<!-- -->\r\n\r\n1. Two\r\n",
+      lists: [
+        { start: 1, items: 1 },
+        { start: 1, items: 1 },
+      ],
+    },
+    {
+      name: "consecutive sections between the lists",
+      source: `- One\n\n<!-- i18n:source-only a -->\nOne\n<!-- i18n:end -->\n${SECTION}\n- Two\n`,
+      page: "- One\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+      sections: ["a", "perfine"],
+    },
+  ];
+  for (const { name, source, page, lists, sections } of cases) {
+    const generated = await generatedPage(t, source, sections);
+    assert.equal(generated, page, name);
+    assert.deepEqual(topLevelLists(generated), lists, name);
+    assert.equal(generated.includes("Secret"), false, name);
+  }
+});
+
+test("a removed section keeps indented text out of the list item before it", async (t) => {
+  const text = await projectionOf(t, `- One\n\n${SECTION}\n\n  Aside\n`);
+  assert.equal(text, "- One\n\n<!-- -->\n\n  Aside\n");
+});
+
+test("the list separator is added only where the next block would join the list", async (t) => {
+  const cases = [
+    [
+      "a list, a section, then a paragraph",
+      `- One\n\n${SECTION}\n\nTail\n`,
+      "- One\n\nTail\n",
+    ],
+    [
+      "a list, a section, then a heading",
+      `- One\n${SECTION}\n# Title\n`,
+      "- One\n\n# Title\n",
+    ],
+    [
+      "a list, a section, then a thematic break",
+      `- One\n${SECTION}\n---\n`,
+      "- One\n\n---\n",
+    ],
+    [
+      "a bullet list, a section, then an ordered list",
+      `- One\n\n${SECTION}\n\n1. Two\n`,
+      "- One\n\n1. Two\n",
+    ],
+    [
+      "bullet lists with different markers",
+      `- One\n\n${SECTION}\n\n* Two\n`,
+      "- One\n\n* Two\n",
+    ],
+    [
+      "a paragraph that closed the list before the section",
+      `- One\n\nTail\n\n${SECTION}\n\n- Two\n`,
+      "- One\n\nTail\n\n- Two\n",
+    ],
+    [
+      "a thematic break that closed the list before the section",
+      `- One\n\n---\n\n${SECTION}\n\n- Two\n`,
+      "- One\n\n---\n\n- Two\n",
+    ],
+    [
+      "a list after a section at the start of the page",
+      `${SECTION}\n\n- One\n`,
+      "- One\n",
+    ],
+    ["a section at the end of the page", `- One\n\n${SECTION}\n`, "- One\n\n"],
+  ];
+  for (const [name, source, projection] of cases) {
+    assert.equal(await projectionOf(t, source), projection, name);
+  }
+});
+
+test("the list separator does not change the fingerprint of a page without adjacent lists", async (t) => {
+  const source = `- One\n\n${SECTION}\n\nTail\n`;
+  assert.equal(
+    fingerprint(await projectionOf(t, source)),
+    fingerprint("- One\n\nTail\n"),
+  );
+});
