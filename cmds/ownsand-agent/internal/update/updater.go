@@ -313,6 +313,9 @@ type Updater struct {
 	// readUpdateDir lists the update directory; tests replace it to inject
 	// listing failures.
 	readUpdateDir func(string) ([]os.DirEntry, error)
+	// lstatArtifact inspects a startup leftover before a retry removes it;
+	// nil means os.Lstat. Tests replace it to inject inspection failures.
+	lstatArtifact func(string) (fs.FileInfo, error)
 
 	mu             sync.Mutex
 	state          ownsandv1.AgentUpdateState
@@ -878,6 +881,29 @@ func (u *Updater) WithdrawOrdered(order uint64) error {
 	return nil
 }
 
+// startupLeftoverGoneLocked inspects the path of a startup leftover without
+// following symlinks. It reports true when the record must be dropped without
+// a removal call: the path is absent, or it is no longer a regular file. A
+// non-nil error means the inspection failed, so the record stays pending.
+func (u *Updater) startupLeftoverGoneLocked(path string) (bool, error) {
+	lstat := u.lstatArtifact
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	info, err := lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		u.opts.Logger.Warn("startup update artifact is no longer a regular file; keeping it", "path", path, "mode", info.Mode().String())
+		return true, nil
+	}
+	return false, nil
+}
+
 // An explicit withdrawal reports only failures for withdrawn artifacts.
 // The updater's periodic retry also handles the other abandoned files.
 func (u *Updater) retryArtifactCleanupLocked(withdrawnOnly bool) error {
@@ -892,6 +918,22 @@ func (u *Updater) retryArtifactCleanupLocked(withdrawnOnly bool) error {
 		if artifact.startup && u.ownsArtifactLocked(artifact.path) {
 			// The path now belongs to this process; drop the stale record.
 			return true
+		}
+		if artifact.startup {
+			// The startup scan removes only regular files, so inspect the
+			// path again: a directory, symlink or other entry that replaced
+			// the leftover since the failed removal is not ours to remove.
+			drop, err := u.startupLeftoverGoneLocked(artifact.path)
+			if err != nil {
+				u.opts.Logger.Warn("startup update artifact inspection failed", "path", artifact.path, "error", err)
+				if cleanupErr == nil {
+					cleanupErr = err
+				}
+				return false
+			}
+			if drop {
+				return true
+			}
 		}
 		if err := u.removeArtifact(artifact.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			message := "agent update artifact cleanup retry failed"
