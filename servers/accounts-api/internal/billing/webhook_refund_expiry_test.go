@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,18 @@ func (f *fixture) observeNoAccountLockWait(window time.Duration, holderPID int32
 	}
 	defer closeObserver(&err)
 
+	return observeNoLockWaitWith(conn, window, holderPID)
+}
+
+// lockWaitQuerier is the part of a connection that the negative observation
+// uses. A test injects a fake to make a query fail without a database.
+type lockWaitQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// observeNoLockWaitWith is the polling loop of observeNoAccountLockWait on an
+// already connected querier.
+func observeNoLockWaitWith(conn lockWaitQuerier, window time.Duration, holderPID int32) error {
 	// The first query is not bound by the window: it only has to complete.
 	queryCtx, cancelQuery := context.WithTimeout(ctx(), 20*time.Second)
 	defer cancelQuery()
@@ -161,6 +174,68 @@ func (f *fixture) observeNoAccountLockWait(window time.Duration, holderPID int32
 			return nil
 		case <-poll.C:
 		}
+	}
+}
+
+// fakeLockWaitQuerier answers each query with the next result and repeats the
+// last result after that. A result is either a waiting flag or a query error.
+type fakeLockWaitQuerier struct {
+	results []fakeLockWaitResult
+	calls   int
+}
+
+type fakeLockWaitResult struct {
+	waiting bool
+	err     error
+}
+
+type fakeLockWaitRow struct{ result fakeLockWaitResult }
+
+func (r fakeLockWaitRow) Scan(dest ...any) error {
+	if r.result.err != nil {
+		return r.result.err
+	}
+	*dest[0].(*bool) = r.result.waiting
+	return nil
+}
+
+func (q *fakeLockWaitQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
+	result := q.results[min(q.calls, len(q.results)-1)]
+	q.calls++
+	return fakeLockWaitRow{result: result}
+}
+
+// TestObserveNoLockWaitFailsWhenQueryFails proves, without a database, that
+// the negative observation rejects a failed query instead of passing at the
+// window end: a mutation that returns nil on a query error fails this test.
+func TestObserveNoLockWaitFailsWhenQueryFails(t *testing.T) {
+	t.Parallel()
+	errQuery := errors.New("connection reset")
+	for _, tc := range []struct {
+		name          string
+		results       []fakeLockWaitResult
+		wantCompleted string
+	}{
+		{name: "first query fails", results: []fakeLockWaitResult{{err: errQuery}}, wantCompleted: "(0 completed)"},
+		{name: "later query fails", results: []fakeLockWaitResult{{}, {err: errQuery}}, wantCompleted: "(1 completed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// The window is long: only the query error ends the observation.
+			err := observeNoLockWaitWith(&fakeLockWaitQuerier{results: tc.results}, time.Minute, 1)
+			if !errors.Is(err, errQuery) {
+				t.Fatalf("observe with a failing query: %v, want %v", err, errQuery)
+			}
+			if !strings.Contains(err.Error(), tc.wantCompleted) {
+				t.Fatalf("observe with a failing query: %q, want %q", err, tc.wantCompleted)
+			}
+		})
+	}
+	if err := observeNoLockWaitWith(&fakeLockWaitQuerier{results: []fakeLockWaitResult{{}}}, 5*time.Millisecond, 1); err != nil {
+		t.Fatalf("observe with completed no-match queries: %v", err)
+	}
+	if err := observeNoLockWaitWith(&fakeLockWaitQuerier{results: []fakeLockWaitResult{{waiting: true}}}, 5*time.Millisecond, 1); err == nil {
+		t.Fatal("observe with a waiter: nil error, want a found-waiter error")
 	}
 }
 
