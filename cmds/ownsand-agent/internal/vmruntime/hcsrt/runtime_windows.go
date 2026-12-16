@@ -979,6 +979,12 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		r.logger.Info("VM already running", "sandbox_id", v.id)
 		return nil
 	}
+	// The lookups above can wait on the VM lock or on a native state readback,
+	// so ctx can end after the check on entry. Like Pause, start no native
+	// call once ctx has ended.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := sys.resume(ctxDeadline(ctx)); err != nil {
 		v.recordTransitionError(err)
 		return err

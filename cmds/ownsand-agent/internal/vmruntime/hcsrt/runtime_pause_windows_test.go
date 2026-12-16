@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,6 +74,61 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 			t.Fatal("Resume cleared the paused flag")
 		}
 	})
+}
+
+// waitUntilBlockedInSystem returns once a goroutine waits inside vm.system,
+// which Resume reaches after its check of ctx on entry. It lets a test end
+// the context at that exact point without a fixed sleep.
+func waitUntilBlockedInSystem(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	buf := make([]byte, 1<<20)
+	for time.Now().Before(deadline) {
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if strings.Contains(stacks, "hcsrt.(*vm).system(") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("Resume never blocked on the VM lock")
+}
+
+// TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall ends ctx after
+// the check on entry, while Resume waits for the VM lock, and expects no native
+// resume call and an unchanged paused flag.
+func TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, true, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	v.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			v.mu.Unlock()
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- r.Resume(ctx, v) }()
+	waitUntilBlockedInSystem(t)
+	cancel()
+	v.mu.Unlock()
+	locked = false
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Resume = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Resume did not return after the VM lock was released")
+	}
+	if n := calls.resume.Load(); n != 0 {
+		t.Fatalf("Resume made %d native calls, want 0", n)
+	}
+	if !pausedFlag(v) {
+		t.Fatal("Resume cleared the paused flag")
+	}
 }
 
 func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
