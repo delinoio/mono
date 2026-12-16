@@ -20,7 +20,7 @@ import {
   useAuth,
 } from "./auth.tsx";
 import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
-import { PageHeader, SignInAction } from "./components/ui.tsx";
+import { Loading, PageHeader, SignInAction } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import {
   type EntryInput,
@@ -179,7 +179,7 @@ function Routes({
     );
   }
   if (auth.isLoading) {
-    return null;
+    return <Loading label={t("common.loading")} />;
   }
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;
@@ -220,6 +220,7 @@ function EntryRoute({
   initialEntry: InitialEntry | undefined;
 }) {
   const { isLoading, isAuthenticated } = useAuth();
+  const { t } = useI18n();
   const signedOut = !isLoading && !isAuthenticated;
   // Bootstrap can already have captured the first address before it waited
   // for the language catalog. Use that capture only until an entry route
@@ -261,7 +262,10 @@ function EntryRoute({
     return () => window.removeEventListener("hashchange", discardInvitation);
   }, [id, signedOut]);
 
-  if (isLoading || input === undefined) return null;
+  // Show the status while the SDK restores the session. The layout effects
+  // above have already captured and scrubbed the address by now.
+  if (isLoading) return <Loading label={t("common.loading")} />;
+  if (input === undefined) return null;
   if (signedOut) {
     return (
       <SignIn

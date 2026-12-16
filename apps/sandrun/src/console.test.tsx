@@ -772,6 +772,92 @@ describe("entry URLs during session restoration", () => {
   });
 });
 
+describe("loading status during session restoration", () => {
+  const loadingStatus = { name: "Loading" };
+  const signInName = { name: "Sign in with Delino" };
+
+  /** Renders the console with the auth result held, then lets a test release it. */
+  function renderHeld(url: string) {
+    window.history.replaceState(null, "", url);
+    const queryClient = trackQueryClient(createQueryClient());
+    const tree = (isLoading: boolean, isAuthenticated: boolean) => (
+      <AuthContextProvider
+        value={{
+          isLoading,
+          isAuthenticated,
+          userId: isAuthenticated ? MOCK_USER : undefined,
+          signIn: async () => {},
+          signInFailed: false,
+          signOut: async () => {},
+          signOutFailed: false,
+          getAccessToken: async () => "token",
+        }}
+      >
+        <Console
+          config={config}
+          transport={createMockTransport()}
+          queryClient={queryClient}
+        />
+      </AuthContextProvider>
+    );
+    const view = render(tree(true, false));
+    return {
+      release: (signedIn: boolean) => view.rerender(tree(false, signedIn)),
+    };
+  }
+
+  const routes = [
+    {
+      name: "home",
+      url: "/",
+      signedIn: () => screen.findByRole("list", { name: "Your organizations" }),
+    },
+    {
+      name: "an organization deep link",
+      url: `/orgs/${MOCK_IDS.acme}/members`,
+      signedIn: () =>
+        screen.findByRole("heading", { name: "Members", level: 1 }),
+    },
+    {
+      name: "the invitation page",
+      url: "/invitations/accept#secret=" + MOCK_INVITATION_SECRET,
+      signedIn: () =>
+        screen.findByRole("heading", { name: "Accept an invitation" }),
+    },
+    {
+      name: "the GitHub setup page",
+      url: "/github/setup?installation_id=51000001&code=gh_code&state=mock-state",
+      signedIn: () =>
+        screen.findByRole("heading", { name: /GitHub/, level: 1 }),
+    },
+  ];
+
+  test.each(routes)(
+    "shows the loading status on $name, then the signed-in page",
+    async (route) => {
+      const held = renderHeld(route.url);
+      expect(screen.getByRole("status", loadingStatus)).toBeTruthy();
+      expect(screen.queryByRole("button", signInName)).toBeNull();
+
+      held.release(true);
+      expect(await route.signedIn()).toBeTruthy();
+      expect(screen.queryByRole("status", loadingStatus)).toBeNull();
+    },
+  );
+
+  test.each(routes)(
+    "shows the loading status on $name, then the signed-out page",
+    async (route) => {
+      const held = renderHeld(route.url);
+      expect(screen.getByRole("status", loadingStatus)).toBeTruthy();
+
+      held.release(false);
+      expect(await screen.findByRole("button", signInName)).toBeTruthy();
+      expect(screen.queryByRole("status", loadingStatus)).toBeNull();
+    },
+  );
+});
+
 describe("organizations", () => {
   test("stops a repeated organization token and offers a retry", async () => {
     const { transport, state } = completeListFixture(
