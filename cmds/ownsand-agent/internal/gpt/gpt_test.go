@@ -300,27 +300,7 @@ func TestFitVerifiesBackupAtCurrentSize(t *testing.T) {
 // edited field makes the header differ from an intact one.
 func rewriteBackupHeader(t *testing.T, path string, sectors uint64, edit func(*header)) {
 	t.Helper()
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	buf := make([]byte, SectorSize)
-	if _, err := f.ReadAt(buf, int64(sectors-1)*SectorSize); err != nil {
-		t.Fatal(err)
-	}
-	h, err := parseHeader(buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edit(&h)
-	b, err := encodeHeader(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteAt(b, int64(sectors-1)*SectorSize); err != nil {
-		t.Fatal(err)
-	}
+	rewriteHeaderAt(t, path, sectors-1, edit)
 }
 
 // TestFitRejectsInconsistentBackupHeader checks that Fit on a disk that
@@ -340,6 +320,12 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 		{"backup entries at the primary array", func(h *header) { h.EntriesLBA = 2 }, "backup header places its entry array"},
 		{"backup entries at another sector", func(h *header) { h.EntriesLBA-- }, "backup header places its entry array"},
 		{"different disk GUID", func(h *header) { h.DiskGUID = otherGUID }, "backup header has disk GUID"},
+		{"different entry count", func(h *header) { h.NumEntries = 256 }, "backup header declares 256 entries but the partition table has 128"},
+		{"different entry size", func(h *header) { h.EntrySize = 256 }, "backup header declares an entry size of 256 bytes but the partition table has 128 bytes"},
+		// 64 x 256 and 32 x 512 bytes are as large as 128 x 128 bytes, so
+		// a check of the array size alone would accept them.
+		{"same array size with fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 64, 256 }, "backup header declares 64 entries"},
+		{"same array size with even fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 32, 512 }, "backup header declares 32 entries"},
 		{"matching headers", func(*header) {}, ""},
 	}
 	for _, c := range cases {
@@ -372,6 +358,63 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestVerifyRejectsMismatchedEntryLayout checks that verify names the field
+// when the primary or the backup header declares another entry count or entry
+// size than the table, including a layout whose array has the same size in
+// bytes, and that it does not change the disk.
+func TestVerifyRejectsMismatchedEntryLayout(t *testing.T) {
+	const sectors = 1 << 14
+	headers := []struct {
+		name string
+		lba  uint64
+	}{{"primary", 1}, {"backup", sectors - 1}}
+	edits := []struct {
+		name    string
+		edit    func(*header)
+		wantErr string
+	}{
+		{"entry count", func(h *header) { h.NumEntries = 256 }, "declares 256 entries but the partition table has 128"},
+		{"entry size", func(h *header) { h.EntrySize = 256 }, "declares an entry size of 256 bytes but the partition table has 128 bytes"},
+		{"same array size", func(h *header) { h.NumEntries, h.EntrySize = 64, 256 }, "declares 64 entries but the partition table has 128"},
+		{"same array size, other entry count only", func(h *header) { h.NumEntries, h.EntrySize = 256, 64 }, "declares 256 entries but the partition table has 128"},
+	}
+	for _, hd := range headers {
+		for _, e := range edits {
+			t.Run(hd.name+" "+e.name, func(t *testing.T) {
+				path := newDisk(t, sectors)
+				tbl := read(t, path)
+				rewriteHeaderAt(t, path, hd.lba, e.edit)
+				f, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				before := diskDigest(t, f)
+				err = tbl.verify(f)
+				if err == nil || !strings.HasPrefix(err.Error(), "gpt:") ||
+					!strings.Contains(err.Error(), hd.name+" header "+e.wantErr) {
+					t.Fatalf("verify = %v, want a gpt error containing %q", err, hd.name+" header "+e.wantErr)
+				}
+				if diskDigest(t, f) != before {
+					t.Fatal("verify changed the disk")
+				}
+			})
+		}
+	}
+	t.Run("matching headers", func(t *testing.T) {
+		path := newDisk(t, sectors)
+		tbl := read(t, path)
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := tbl.verify(f); err != nil {
+			t.Fatalf("verify of matching headers: %v", err)
+		}
+	})
 }
 
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
