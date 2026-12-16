@@ -85,9 +85,9 @@ type serviceHandler struct {
 // already holds during the startup (for example one that a test injects)
 // still ends the startup. A stop or shutdown request that is already
 // pending when the helper ends wins
-// over the helper's exit status: the service reports a normal stop, so the
-// restart-on-failure actions do not restart a service that the operator or
-// the system stopped.
+// over the helper's exit status: the service reports a normal stop and the
+// process exits with status 0, so the restart-on-failure actions do not
+// restart a service that the operator or the system stopped.
 func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	checkpoint := uint32(1)
 	pending := func() svc.Status {
@@ -135,6 +135,9 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			// an accepted stop into a failure that the service recovery
 			// actions restart.
 			if takePendingStop(requests, status) {
+				// The accepted stop also decides the process exit status:
+				// runService returns h.code after svc.Run succeeds.
+				h.code = 0
 				status <- svc.Status{State: svc.StopPending}
 				return false, 0
 			}
@@ -150,9 +153,15 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 				status <- svc.Status{State: svc.StopPending}
 				cancel()
 				select {
-				case h.code = <-done:
+				case <-done:
 				case <-time.After(serviceStopTimeout):
 				}
+				// An accepted stop ends the process with exit status 0,
+				// whatever status the helper returned while it stopped:
+				// a nonzero status would make the restart-on-failure
+				// actions restart a service that the operator or the
+				// system stopped.
+				h.code = 0
 				return false, 0
 			}
 		}

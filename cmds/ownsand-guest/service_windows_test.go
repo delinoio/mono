@@ -166,6 +166,9 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 // executeFixture runs Execute with a stand-in for the helper and records
 // the statuses that it reports.
 type executeFixture struct {
+	// handler is the service handler under test. Read its code only after
+	// finish returned.
+	handler  *serviceHandler
 	requests chan svc.ChangeRequest
 	status   chan svc.Status
 	hooks    chan runHooks
@@ -225,6 +228,7 @@ func startExecuteWith(t *testing.T, requests chan svc.ChangeRequest, status chan
 			return serve(ctx, hooks)
 		},
 	}
+	f.handler = h
 	go func() {
 		specific, code := h.Execute(nil, f.requests, f.status)
 		f.result <- executeResult{specific, code}
@@ -536,6 +540,44 @@ func TestServiceStopWaitsForTheHelperToReturn(t *testing.T) {
 	}
 }
 
+// TestServiceAcceptedStopExitsZeroWhenTheHelperFailsWhileStopping covers the
+// stop branch of Execute deterministically: the helper fails only after the
+// stop cancelled its context, so Execute reads the failure code while it
+// waits for the helper. The accepted stop wins for the SCM result and for the
+// process exit status. A helper that fails by itself keeps its code (see
+// TestServiceHelperFailureWithoutStopKeepsItsExitCode).
+func TestServiceAcceptedStopExitsZeroWhenTheHelperFailsWhileStopping(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		for _, cmd := range []svc.Cmd{svc.Stop, svc.Shutdown} {
+			t.Run(fmt.Sprintf("ready=%v/cmd=%v", ready, cmd), func(t *testing.T) {
+				f := startExecute(t, func(ctx context.Context, hooks runHooks) int {
+					if ready {
+						hooks.ready()
+					}
+					<-ctx.Done()
+					return 3
+				})
+				f.next(t)
+				if ready {
+					if s := f.next(t); s.State != svc.Running {
+						t.Fatalf("status %+v, want Running", s)
+					}
+				}
+				f.send(t, svc.ChangeRequest{Cmd: cmd})
+				if s := f.next(t); s.State != svc.StopPending {
+					t.Fatalf("status after the stop %+v, want StopPending", s)
+				}
+				if r := f.finish(t); r.specific || r.code != 0 {
+					t.Fatalf("Execute = %+v, want a plain exit", r)
+				}
+				if f.handler.code != 0 {
+					t.Fatalf("process exit = %d, want 0 after an accepted stop", f.handler.code)
+				}
+			})
+		}
+	}
+}
+
 // acceptedStopWait bounds every wait of the accepted-stop test, so that a
 // regression fails with a diagnostic instead of hanging until the test
 // timeout.
@@ -712,6 +754,10 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 	if r.specific || r.code != 0 {
 		t.Fatalf("iteration %d: Execute = %+v, want a plain exit because the accepted stop wins (reports %+v)", i, r, reports)
 	}
+	// The process exit status is the handler's code after svc.Run succeeds.
+	if f.handler.code != 0 {
+		t.Fatalf("iteration %d: process exit = %d, want 0 because the accepted stop wins (reports %+v)", i, f.handler.code, reports)
+	}
 }
 
 func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
@@ -735,8 +781,8 @@ func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
 		t.Fatalf("interrogate echo %+v, want Running", s)
 	}
 	releaseHelper()
-	if r := f.finish(t); !r.specific || r.code != 3 {
-		t.Fatalf("Execute = %+v, want service-specific code 3", r)
+	if r := f.finish(t); !r.specific || r.code != 3 || f.handler.code != 3 {
+		t.Fatalf("Execute = %+v, process exit = %d, want service-specific code 3 and process exit 3", r, f.handler.code)
 	}
 }
 
