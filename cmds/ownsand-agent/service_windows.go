@@ -98,8 +98,8 @@ func signalServiceReady(ctx context.Context) {
 
 // runUnderServiceManagerWithReadiness is runUnderServiceManager. When
 // runAgentSignalsReady is true, runAgent calls signalServiceReady itself once
-// it is ready (the launcher, after it prepared the payload), and a failure
-// before that ends the service without Running. Otherwise the service is ready
+// it is ready (the launcher, after Windows created the payload process), and a
+// failure before that ends the service without Running. Otherwise the service is ready
 // as soon as the run function starts, before the log setup.
 func runUnderServiceManagerWithReadiness(cfg config.Config, cfgErr error, dispatch func(string, svc.Handler) error, reportStartupError func(string) error, runAgent func(context.Context, config.Config, *os.File) (int, bool), runAgentSignalsReady bool) int {
 	// A Windows service has no standard error; the agent writes its JSON

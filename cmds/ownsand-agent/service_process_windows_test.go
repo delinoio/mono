@@ -174,7 +174,7 @@ func TestLauncherStopsPayloadProcess(t *testing.T) {
 				}
 			}
 		}()
-		code, err := runPayloadProcess(ctx, os.Args[0], []string{"-test.run=^TestLauncherStopsPayloadProcess$"}, os.Stderr)
+		code, err := runPayloadProcess(ctx, os.Args[0], []string{"-test.run=^TestLauncherStopsPayloadProcess$"}, os.Stderr, nil)
 		if err != nil || code != exitOK {
 			t.Fatalf("stop the payload: code %d, error %v", code, err)
 		}

@@ -53,6 +53,9 @@ type payloadProcessOps struct {
 	// exitTimeout bounds the wait for the payload to exit after the launcher
 	// terminated its job successfully.
 	exitTimeout time.Duration
+	// started runs once, right after start created the process and the launcher
+	// owns its handles. It does not run when the launch fails or is canceled.
+	started func()
 }
 
 func windowsPayloadProcessOps() payloadProcessOps {
@@ -68,8 +71,10 @@ func windowsPayloadProcessOps() payloadProcessOps {
 	}
 }
 
-func runPayloadProcess(ctx context.Context, exe string, args []string, stderr *os.File) (int, error) {
-	return runPayloadProcessWith(ctx, exe, args, stderr, windowsPayloadProcessOps())
+func runPayloadProcess(ctx context.Context, exe string, args []string, stderr *os.File, started func()) (int, error) {
+	ops := windowsPayloadProcessOps()
+	ops.started = started
+	return runPayloadProcessWith(ctx, exe, args, stderr, ops)
 }
 
 func runPayloadProcessWith(ctx context.Context, exe string, args []string, stderr *os.File, ops payloadProcessOps) (int, error) {
@@ -106,6 +111,9 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 	}
 	defer ops.closeHandle(child.Process)
 	defer ops.closeHandle(child.Thread)
+	if ops.started != nil {
+		ops.started()
+	}
 	cancelWait := make(chan struct{})
 	done := make(chan struct{})
 	var code uint32
