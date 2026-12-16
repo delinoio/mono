@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -125,8 +126,10 @@ func TestSampleGauge(t *testing.T) {
 	}
 }
 
-// TestRunGaugeCollectorsIndependentQueries holds one aggregate until its
-// context ends and expects the other aggregate to keep publishing fresh counts.
+// TestRunGaugeCollectorsIndependentQueries holds one aggregate's query pending
+// and expects the other aggregate to publish fresh counts while that query is
+// still pending. A collector that samples the aggregates one after the other
+// cannot publish while the held query is pending, so it fails this fixture.
 func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
@@ -134,32 +137,63 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 	request := [3]string{"DEV_SESSION", "NORMAL", "QUEUED"}
 	runner := [3]string{"DEV_SESSION", "LINUX", "WARM"}
 	const interval = 20 * time.Millisecond
+	const fixtureDeadline = 10 * time.Second
 
 	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
 		t.Run(map[string]string{requestGaugeQuery: "requests held", runnerGaugeQuery: "runners held"}[held], func(t *testing.T) {
 			var calls, heldCalls, heldEnded atomic.Int64
 			var fresh atomic.Int64 // sequence number returned to the free aggregate
+			// release ends the held query. The test closes it only after the free
+			// aggregate has published while the held query was still pending.
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			releaseHeld := func() { releaseOnce.Do(func() { close(release) }) }
+			pending := make(chan struct{})    // closed when the held query is pending
+			heldResult := make(chan error, 1) // context error that the held query saw at release
 			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				calls.Add(1)
 				if sql == held {
-					if heldCalls.Add(1) == 1 {
+					switch heldCalls.Add(1) {
+					case 1:
 						// The first query for the held aggregate completes, so a
 						// last complete sample exists.
 						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
+					case 2:
+						// Stay pending past the query's own deadline, as a driver
+						// that ignores its context would, until the test releases it.
+						close(pending)
+						<-release
+						heldEnded.Add(1)
+						ctxErr := ctx.Err()
+						heldResult <- ctxErr
+						return nil, errors.Join(errors.New("held query released"), ctxErr)
+					default:
+						<-ctx.Done()
+						return nil, ctx.Err()
 					}
-					<-ctx.Done()
-					heldEnded.Add(1)
-					return nil, ctx.Err()
 				}
 				return gaugeFixtureRows(sql, kind, normal, linux, fresh.Add(1)+1), nil
 			}
 
 			var published atomic.Pointer[workGaugeSnapshot]
 			ctx, cancel := context.WithCancel(t.Context())
+			finished := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
+				defer close(finished)
 				done <- runGaugeCollectors(ctx, query, slog.New(slog.NewTextHandler(io.Discard, nil)), interval, &published)
 			}()
+			// Release the held query and join the collectors even when the test
+			// fails, so that no goroutine outlives it.
+			t.Cleanup(func() {
+				releaseHeld()
+				cancel()
+				select {
+				case <-finished:
+				case <-time.After(fixtureDeadline):
+					t.Error("collectors did not stop after cleanup")
+				}
+			})
 
 			freeCount := func(s *workGaugeSnapshot) int64 {
 				if held == requestGaugeQuery {
@@ -173,26 +207,47 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 				}
 				return s.runners[runner]
 			}
+
+			deadline := time.Now().Add(fixtureDeadline)
+			select {
+			case <-pending:
+			case <-time.After(fixtureDeadline):
+				t.Fatal("held query did not become pending")
+			}
+			// Fresh samples are counted from the moment the held query is pending,
+			// and only while it has not ended.
 			var seen int64
-			deadline := time.Now().Add(10 * time.Second)
+			if s := published.Load(); s != nil {
+				seen = freeCount(s)
+			}
 			updates := 0
-			// The free aggregate publishes at acquisition and on every tick, so a
-			// third update can land at the same instant as the held query's own
-			// deadline. Wait for both instead of racing the deadline timer.
-			for updates < 3 || heldEnded.Load() == 0 {
+			for updates < 2 {
 				if time.Now().After(deadline) {
-					t.Fatalf("free gauge updates = %d, held queries ended = %d; want 3 updates and an ended held query", updates, heldEnded.Load())
+					t.Fatalf("fresh free gauge updates = %d while the held query was pending, want 2", updates)
 				}
 				if s := published.Load(); s != nil && freeCount(s) > seen {
 					seen = freeCount(s)
 					updates++
 				}
+				if heldEnded.Load() != 0 {
+					t.Fatal("held query ended before the free gauge published a fresh sample")
+				}
 				time.Sleep(time.Millisecond)
 			}
-			// The pending query ended at its own deadline, not at lease loss,
-			// and the delayed gauge kept its last complete counts.
-			if heldEnded.Load() == 0 {
-				t.Fatal("pending query did not end at its own deadline before lease loss")
+			if heldEnded.Load() != 0 {
+				t.Fatal("held query ended before it was released")
+			}
+
+			// Release the pending query. Its own deadline passed while the free
+			// aggregate published, and the delayed gauge kept its last complete counts.
+			releaseHeld()
+			select {
+			case ctxErr := <-heldResult:
+				if !errors.Is(ctxErr, context.DeadlineExceeded) {
+					t.Fatalf("held query context error = %v, want its own deadline to have passed", ctxErr)
+				}
+			case <-time.After(fixtureDeadline):
+				t.Fatal("released held query did not end")
 			}
 			if got := heldCount(published.Load()); got != 1 {
 				t.Fatalf("delayed gauge = %d, want last complete count 1", got)
@@ -204,7 +259,7 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("runGaugeCollectors() = %v, want context.Canceled", err)
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(fixtureDeadline):
 				t.Fatal("collectors did not retire on lease loss")
 			}
 			// All collector goroutines have ended: no query may start afterwards.
@@ -214,6 +269,27 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 				t.Fatal("a query started after lease loss")
 			}
 		})
+	}
+}
+
+// gaugeFixtureDeadline bounds every wait in the lease-loss fixture, so that a
+// collector that misbehaves fails the test instead of hanging until the package
+// timeout.
+const gaugeFixtureDeadline = 10 * time.Second
+
+// awaitGaugeQueryStart waits until the selected query has started. It fails
+// when the collectors return first or when the timeout passes, so a collector
+// that never calls the selected query is reported at the fixture deadline.
+func awaitGaugeQueryStart(started <-chan struct{}, done <-chan error, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-started:
+		return nil
+	case err := <-done:
+		return fmt.Errorf("collectors returned (%v) before the selected query started", err)
+	case <-timer.C:
+		return fmt.Errorf("selected query did not start within %v", timeout)
 	}
 }
 
@@ -236,22 +312,81 @@ func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
 			}
 			var published atomic.Pointer[workGaugeSnapshot]
 			ctx, cancel := context.WithCancel(t.Context())
+			finished := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
+				defer close(finished)
 				done <- runGaugeCollectors(ctx, query, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, &published)
 			}()
-			<-started
+			// Stop and join the collectors even when the fixture fails.
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case <-finished:
+				case <-time.After(gaugeFixtureDeadline):
+					t.Error("collectors did not stop after cleanup")
+				}
+			})
+			if err := awaitGaugeQueryStart(started, done, gaugeFixtureDeadline); err != nil {
+				t.Fatal(err)
+			}
 			cancel()
 			select {
 			case err := <-done:
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("runGaugeCollectors() = %v, want context.Canceled", err)
 				}
-			case <-time.After(10 * time.Second):
+			case <-time.After(gaugeFixtureDeadline):
 				t.Fatal("pending query outlived lease loss")
 			}
 		})
 	}
+}
+
+// TestAwaitGaugeQueryStart checks the failure modes of the lease-loss
+// fixture: a collector that never calls the selected query is reported at the
+// deadline, and collectors that return early are reported at once.
+func TestAwaitGaugeQueryStart(t *testing.T) {
+	t.Run("never started", func(t *testing.T) {
+		// A stub query that skips the selected query: no query ever blocks.
+		var published atomic.Pointer[workGaugeSnapshot]
+		ctx, cancel := context.WithCancel(t.Context())
+		finished := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			defer close(finished)
+			done <- runGaugeCollectors(ctx, func(context.Context, string, ...any) (pgx.Rows, error) {
+				return &gaugeRows{}, nil
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, &published)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			<-finished
+		})
+		began := time.Now()
+		err := awaitGaugeQueryStart(make(chan struct{}), done, 50*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "did not start") {
+			t.Fatalf("awaitGaugeQueryStart() = %v, want a start timeout error", err)
+		}
+		if elapsed := time.Since(began); elapsed > gaugeFixtureDeadline {
+			t.Fatalf("start timeout reported after %v, want within the fixture deadline", elapsed)
+		}
+	})
+	t.Run("collectors returned", func(t *testing.T) {
+		done := make(chan error, 1)
+		done <- context.Canceled
+		err := awaitGaugeQueryStart(make(chan struct{}), done, gaugeFixtureDeadline)
+		if err == nil || !strings.Contains(err.Error(), "before the selected query started") {
+			t.Fatalf("awaitGaugeQueryStart() = %v, want an early return error", err)
+		}
+	})
+	t.Run("started", func(t *testing.T) {
+		started := make(chan struct{}, 1)
+		started <- struct{}{}
+		if err := awaitGaugeQueryStart(started, make(chan error), gaugeFixtureDeadline); err != nil {
+			t.Fatalf("awaitGaugeQueryStart() = %v, want nil", err)
+		}
+	})
 }
 
 // TestRunGaugeCollectorsDiscardsLateSample checks that a query that returns
