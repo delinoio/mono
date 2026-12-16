@@ -491,12 +491,15 @@ func TestFinishedWritesAreBounded(t *testing.T) {
 		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		w.finishedLocked("none")
+		// Count without pruning: the bound must hold right after the insertion.
 		if len(w.finished) != maxFinishedWrites || len(w.finishedOrder) != maxFinishedWrites {
 			t.Fatalf("records = %d, order = %d, want %d", len(w.finished), len(w.finishedOrder), maxFinishedWrites)
 		}
 		if _, ok := w.finished[testSandbox+"/0"]; ok {
 			t.Fatal("the oldest record survived")
+		}
+		if _, ok := w.finished[fmt.Sprintf("%s/%d", testSandbox, maxFinishedWrites+9)]; !ok {
+			t.Fatal("the newest record was evicted")
 		}
 	})
 }
