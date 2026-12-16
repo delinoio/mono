@@ -158,6 +158,11 @@ func (s *snapshot) entry() *ownsandv1.SnapshotStateEntry {
 	}
 }
 
+// statSnapshotContent checks the content directory of a published snapshot at
+// startup. It is a variable so that a test can inject an access error other
+// than not-exist, which a portable test cannot produce reliably.
+var statSnapshotContent = os.Stat
+
 func (m *Manager) loadSnapshots(removeIncomplete func(path string) error) error {
 	return m.st.LoadSnapshots(func(data []byte) error {
 		var rec SnapshotRecord
@@ -173,7 +178,24 @@ func (m *Manager) loadSnapshots(removeIncomplete func(path string) error) error 
 			// incomplete.
 			return m.st.DeleteSnapshot(rec.SnapshotID)
 		}
-		m.snapshots[rec.SnapshotID] = &snapshot{rec: rec, dir: filepath.Join(dir, contentDir)}
+		content := filepath.Join(dir, contentDir)
+		snap := &snapshot{rec: rec, dir: content}
+		if _, err := statSnapshotContent(content); err != nil {
+			// The record is published but the content cannot be confirmed:
+			// either an interrupted or external removal deleted content/
+			// and left the record, or the directory cannot be read. Keep
+			// the copy unavailable, as a failed delete does at run time:
+			// it stays in the state report, takes no reader, and a repeated
+			// delete_snapshot removes it. Nothing is deleted here, so a
+			// transient access error never destroys a copy that is intact.
+			snap.deleting = true
+			if errors.Is(err, os.ErrNotExist) {
+				m.logger.Error("snapshot content directory is missing; the copy stays unavailable until it is deleted", "snapshot_id", rec.SnapshotID)
+			} else {
+				m.logger.Error("snapshot content directory cannot be checked; the copy stays unavailable until it is deleted", "snapshot_id", rec.SnapshotID, "error", err)
+			}
+		}
+		m.snapshots[rec.SnapshotID] = snap
 		return nil
 	}, func(path string) {
 		if err := removeIncomplete(path); err != nil {
