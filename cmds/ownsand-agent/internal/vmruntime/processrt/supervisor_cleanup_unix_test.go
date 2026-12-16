@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -27,6 +28,39 @@ type supervisedHelper struct {
 	done    chan struct{}
 	elapsed atomic.Int64
 	err     atomic.Value
+	// wait is the result of the supervisor's cmd.Wait of the helper. The
+	// supervisor writes it before superviseGuest returns, so a read after
+	// done is closed is ordered after the write.
+	wait helperWaitResult
+}
+
+// helperWaitResult is what the supervisor's cmd.Wait reported for the helper.
+// reaped is false when the supervisor never reported a wait.
+type helperWaitResult struct {
+	reaped bool
+	state  *os.ProcessState
+	err    error
+}
+
+// checkKilled reports why the wait result does not show a helper that the
+// supervisor ended with SIGKILL. A missing wait result or any other status is
+// an error, so that a cleanup that skipped the kill (or ended the helper in
+// another way) cannot pass.
+func (r helperWaitResult) checkKilled() error {
+	if !r.reaped {
+		return errors.New("the supervisor reported no wait result for the helper")
+	}
+	if r.state == nil {
+		return fmt.Errorf("the helper wait result has no process state (wait error: %v)", r.err)
+	}
+	status, ok := r.state.Sys().(syscall.WaitStatus)
+	if !ok {
+		return fmt.Errorf("the helper process state has no wait status: %T", r.state.Sys())
+	}
+	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		return fmt.Errorf("helper ended with %q; want it killed by SIGKILL", r.state)
+	}
+	return nil
 }
 
 func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper {
@@ -40,6 +74,9 @@ func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper
 		t.Fatal(err)
 	}
 	s := &supervisedHelper{done: make(chan struct{})}
+	cleanup.reaped = func(state *os.ProcessState, waitErr error) {
+		s.wait = helperWaitResult{reaped: true, state: state, err: waitErr}
+	}
 	var closed atomic.Bool
 	s.closeControl = func() {
 		if closed.CompareAndSwap(false, true) {
@@ -124,13 +161,68 @@ func (s *supervisedHelper) closeAndWait(t *testing.T, limit time.Duration) time.
 	return time.Since(start)
 }
 
-func (s *supervisedHelper) requireHelperGone(t *testing.T) {
+// requireHelperKilled asserts, from the original wait result of the
+// supervisor, that the supervisor reaped the helper after SIGKILL. It does not
+// probe or signal the helper's PID: once the supervisor has reaped the helper,
+// the PID may belong to another process.
+func (s *supervisedHelper) requireHelperKilled(t *testing.T) {
 	t.Helper()
-	// The supervisor reaped the helper, so its PID no longer exists.
-	if err := syscall.Kill(s.helperPID, 0); !errors.Is(err, syscall.ESRCH) {
-		_ = syscall.Kill(s.helperPID, syscall.SIGKILL)
-		t.Fatalf("helper %d survived the supervisor cleanup: kill(0) = %v", s.helperPID, err)
+	select {
+	case <-s.done:
+	case <-time.After(fixtureStartupErrorWait):
+		t.Fatalf("the supervisor did not return, so helper %d has no wait result", s.helperPID)
 	}
+	if err := s.wait.checkKilled(); err != nil {
+		t.Fatalf("helper %d: %v", s.helperPID, err)
+	}
+}
+
+// TestHelperWaitResultCheckKilled covers the wait results that must fail the
+// cleanup assertion. The states come from short-lived real processes.
+func TestHelperWaitResultCheckKilled(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, script string) helperWaitResult {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", script)
+		err := cmd.Run()
+		return helperWaitResult{reaped: true, state: cmd.ProcessState, err: err}
+	}
+	t.Run("SIGKILL passes", func(t *testing.T) {
+		t.Parallel()
+		if err := run(t, "kill -KILL $$").checkKilled(); err != nil {
+			t.Fatalf("checkKilled() = %v; want nil", err)
+		}
+	})
+	t.Run("missing wait result fails", func(t *testing.T) {
+		t.Parallel()
+		if err := (helperWaitResult{}).checkKilled(); err == nil {
+			t.Fatal("checkKilled() = nil; want an error for a missing wait result")
+		}
+	})
+	t.Run("missing process state fails", func(t *testing.T) {
+		t.Parallel()
+		if err := (helperWaitResult{reaped: true, err: errors.New("wait failed")}).checkKilled(); err == nil {
+			t.Fatal("checkKilled() = nil; want an error for a missing process state")
+		}
+	})
+	t.Run("other signal fails", func(t *testing.T) {
+		t.Parallel()
+		if err := run(t, "kill -TERM $$").checkKilled(); err == nil {
+			t.Fatal("checkKilled() = nil; want an error for SIGTERM")
+		}
+	})
+	t.Run("zero exit fails", func(t *testing.T) {
+		t.Parallel()
+		if err := run(t, "exit 0").checkKilled(); err == nil {
+			t.Fatal("checkKilled() = nil; want an error for a clean exit")
+		}
+	})
+	t.Run("non-zero exit fails", func(t *testing.T) {
+		t.Parallel()
+		if err := run(t, "exit 7").checkKilled(); err == nil {
+			t.Fatal("checkKilled() = nil; want an error for exit status 7")
+		}
+	})
 }
 
 // TestSuperviseGuestKillsHelperWhenCleanupStepFails covers an abandoned start:
@@ -184,7 +276,7 @@ func TestSuperviseGuestKillsHelperWhenCleanupStepFails(t *testing.T) {
 			if elapsed < tc.minElapsed-50*time.Millisecond {
 				t.Fatalf("cleanup ended after %v; want at least the %v budget for a step that never succeeds", elapsed, tc.minElapsed)
 			}
-			s.requireHelperGone(t)
+			s.requireHelperKilled(t)
 		})
 	}
 }
@@ -216,7 +308,7 @@ func TestSuperviseGuestSharesOneBudgetAcrossCleanupSteps(t *testing.T) {
 	if limit := budget + 500*time.Millisecond; elapsed > limit {
 		t.Fatalf("cleanup took %v; want at most the shared %v budget plus one probe", elapsed, budget)
 	}
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 }
 
 // TestReapGraceCoversSupervisorCleanup checks that the agent's reaper does not
@@ -253,5 +345,5 @@ func TestReapGraceCoversSupervisorCleanup(t *testing.T) {
 	if killed.Load() {
 		t.Fatal("the reaper killed the supervisor during its bounded cleanup")
 	}
-	s.requireHelperGone(t)
+	s.requireHelperKilled(t)
 }

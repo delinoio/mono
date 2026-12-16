@@ -178,7 +178,10 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
 		}
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		if cleanup.reaped != nil {
+			cleanup.reaped(cmd.ProcessState, waitErr)
+		}
 		if workerErr != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "error", workerErr)
 		}
@@ -246,6 +249,11 @@ type guestCleanup struct {
 	observeStopped func(ctx context.Context, pid int) (bool, error)
 	// list lists the process table (listProcesses).
 	list func(context.Context) ([]process, error)
+	// reaped, when set, receives the result of the supervisor's one cmd.Wait
+	// of the helper. Tests use it to assert how the helper ended without a
+	// probe or signal by PID after the reap, when the PID may be reused.
+	// Production leaves it nil.
+	reaped func(state *os.ProcessState, waitErr error)
 }
 
 func defaultGuestCleanup() guestCleanup {
