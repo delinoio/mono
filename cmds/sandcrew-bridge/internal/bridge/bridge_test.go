@@ -1317,17 +1317,30 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	h := newHarness(t)
 	h.run()
 	last := h.waitIdle()
-	for _, update := range []map[string]any{
-		{"sessionUpdate": "config_option_update"},
-		{"sessionUpdate": "config_option_update", "configOptions": nil},
-		{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": nil}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": "true"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": nil}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": true}}},
+	// Each update is invalid in one way: an option carries a valid id and
+	// name, and a select option a valid currentValue and options array unless
+	// that field is under test. wantErr is the diagnostic of the branch that
+	// rejects it.
+	optionUpdate := func(options ...any) map[string]any {
+		return map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}
+	}
+	for _, tc := range []struct {
+		update  map[string]any
+		wantErr string
+	}{
+		{map[string]any{"sessionUpdate": "config_option_update"}, "config_option_update requires a configOptions array"},
+		{map[string]any{"sessionUpdate": "config_option_update", "configOptions": nil}, "config_option_update requires a configOptions array"},
+		{map[string]any{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}}, "config_option_update: json: cannot unmarshal object"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean"}), "boolean config option fast without currentValue"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": nil}), "boolean config option fast without currentValue"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": "true"}), "config option fast value: json: cannot unmarshal string"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "options": []any{}}), "select config option model without currentValue"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "currentValue": nil, "options": []any{}}), "select config option model without currentValue"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "currentValue": true, "options": []any{}}), "config option model value: json: cannot unmarshal bool"},
+		// A missing name is a separate failure from the typed values.
+		{optionUpdate(map[string]any{"id": "fast", "type": "boolean", "currentValue": true}), "config option fast without name"},
 	} {
+		update := tc.update
 		h.agent.update(update)
 		failed := h.waitKind(last+1, "bridge_error")
 		events := h.events()
@@ -1336,6 +1349,9 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 		}
 		if got := events[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 			t.Fatalf("error kind after %v: %s", update, got)
+		}
+		if got := events[failed].GetBridgeError().GetMessage(); !strings.Contains(got, tc.wantErr) {
+			t.Fatalf("error message after %v = %q, want it to contain %q", update, got, tc.wantErr)
 		}
 
 		input := h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetConfigOption{SetConfigOption: &sandcrewv1.SetConfigOptionInput{
