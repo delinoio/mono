@@ -707,6 +707,10 @@ function containerKind(value) {
 
 function validateFrontmatter(source, target, key) {
   if (typeof source === "string" && TEXT_FIELDS.has(key)) {
+    // A blank source field (an empty `alt` on a decorative image) has no text
+    // to translate, so the same blank value is the only faithful translation.
+    // Any other target keeps the nonempty-text check below.
+    if (!source.trim() && target === source) return;
     if (typeof target !== "string" || !target.trim())
       throw new Error("Invalid translated frontmatter text.");
     validateBareUrls(source, target);
