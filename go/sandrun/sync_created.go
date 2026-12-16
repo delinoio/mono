@@ -299,8 +299,13 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		stale[rel] = true
 	}
 	selected := make(map[string]localFile, len(local.files))
+	// selectedByKey groups the selected files by guest path key, so that the
+	// unverified case below also finds a file that spells a retained path
+	// differently on a case-insensitive or normalizing guest volume.
+	selectedByKey := make(map[string][]localFile, len(local.files))
 	for _, f := range local.files {
 		selected[f.rel] = f
+		selectedByKey[key(f.rel)] = append(selectedByKey[key(f.rel)], f)
 	}
 
 	// Only evidence for paths outside the published manifest can matter.
@@ -377,8 +382,20 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			// the path already has evidence, so a later failure would leave
 			// content that no record covers. Fail before apply changes the
 			// guest; the retry works once the guest can hash again.
-			if regular && !retained.owns(rel, f.entry.SHA256) {
-				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file would be overwritten with unrecorded content; retry after the guest can hash files", rel))
+			//
+			// Apply also replaces the entry through another spelling of the
+			// path, because on a case-insensitive or normalizing guest volume
+			// the incoming file names the same entry. Such an alias is a
+			// candidate that journalCreated cannot record, since the existence
+			// check sees the unverified entry and the incoming digest would
+			// stay uncovered, so the same guard applies to it.
+			for _, in := range selectedByKey[key(rel)] {
+				if in.entry.Mode != modeFile && in.entry.Mode != modeExecutable {
+					continue
+				}
+				if !retained.owns(rel, in.entry.SHA256) {
+					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can hash files", rel, in.rel))
+				}
 			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
