@@ -3,14 +3,17 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -121,6 +124,32 @@ func findInDir(base string, exts []string) (string, bool) {
 // themselves.
 const treeRounds = 3
 
+// taskkillCleanupTimeout bounds the taskkill fallback of terminate. The exec
+// timeout callback holds the lock that the worker needs to publish the
+// terminal event, so a taskkill that stalls (for example on a hung process
+// that it cannot open) must not hold the exec past this window. taskkill
+// normally ends within a fraction of a second.
+const taskkillCleanupTimeout = 5 * time.Second
+
+// treeCleanup selects the functions that terminate uses. The fields are
+// replaceable so that a test can cover a failed job cleanup and a stalled
+// fallback without a native process tree.
+type treeCleanup struct {
+	// tree ends the tree of root through a job object.
+	tree func(root uint32) error
+	// taskkill is the fallback; it must return soon after its context ends.
+	taskkill func(ctx context.Context, pid int)
+	// window is how long terminate waits for the fallback.
+	window time.Duration
+}
+
+// nativeTreeCleanup is the production selection.
+var nativeTreeCleanup = treeCleanup{
+	tree:     terminateTree,
+	taskkill: taskkillTree,
+	window:   taskkillCleanupTimeout,
+}
+
 // terminate ends the process tree of p through a job object: it assigns p
 // and every descendant to a new job with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 // and terminates the job, so children that the tree starts meanwhile die
@@ -129,24 +158,51 @@ const treeRounds = 3
 // finds the tree by parent process ID; a descendant whose parent already
 // exited is no longer linked to the tree and survives. taskkill /T /F
 // remains the fallback when job cleanup fails or leaves a process that it
-// could neither assign to the job nor terminate (see terminateTree).
+// could neither assign to the job nor terminate (see terminateTree). The
+// fallback runs for at most taskkillCleanupTimeout, after which the direct
+// child is killed regardless, so that a stalled taskkill cannot delay the
+// terminal event of the exec.
 func terminate(p *os.Process) {
-	cleanupTree(p.Pid, terminateTree, taskkillTree)
+	terminateWith(nativeTreeCleanup, p)
+}
+
+func terminateWith(c treeCleanup, p *os.Process) {
+	cleanupTree(p.Pid, c.tree, c.taskkill, c.window)
 	_ = p.Kill()
 }
 
 // cleanupTree ends the tree of pid with tree and runs the taskkill fallback
-// when tree reports an error. The functions are parameters so that a test can
-// select the fallback without a native process tree.
-func cleanupTree(pid int, tree func(root uint32) error, taskkill func(pid int)) {
-	if err := tree(uint32(pid)); err != nil {
-		taskkill(pid)
+// when tree reports an error. It waits for the fallback for at most window:
+// the fallback gets a context that ends then, and cleanupTree returns when
+// the window ends even if the fallback ignores its context. The caller then
+// goes on to kill the direct child. The functions are parameters so that a
+// test can select the fallback without a native process tree.
+func cleanupTree(pid int, tree func(root uint32) error, taskkill func(ctx context.Context, pid int), window time.Duration) {
+	if err := tree(uint32(pid)); err == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), window)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		taskkill(ctx, pid)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		slog.Warn("taskkill fallback did not finish within the cleanup window; killing the direct child",
+			"pid", pid, "window", window)
 	}
 }
 
-// taskkillTree ends the tree of pid with taskkill /T /F.
-func taskkillTree(pid int) {
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
+// taskkillTree ends the tree of pid with taskkill /T /F. A context that ends
+// kills the taskkill process. The error is logged and otherwise ignored: the
+// caller kills the direct child next whatever taskkill reports.
+func taskkillTree(ctx context.Context, pid int) {
+	if err := exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run(); err != nil {
+		slog.Warn("taskkill fallback failed", "pid", pid, "error", err)
+	}
 }
 
 func kill(p *os.Process) {
