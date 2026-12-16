@@ -242,12 +242,29 @@ func TestFirstInterruptEndsMCPWithBlockedStdout(t *testing.T) {
 	for i := 2; i < 500; i++ {
 		fmt.Fprintf(&requests, `{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`+"\n", i)
 	}
-	go func() { _, _ = stdin.Write([]byte(requests.String())) }()
-	// Let the server fill the pipe and block in a write.
-	select {
-	case <-ended:
-		t.Fatalf("SandRun exited before the interrupt: %v", cmd.ProcessState)
-	case <-time.After(1500 * time.Millisecond):
+	// The requests are small enough to fit in the stdin pipe, so the write
+	// normally returns at once. A failure means the child stopped reading.
+	stdinWritten := make(chan error, 1)
+	go func() {
+		_, err := stdin.Write([]byte(requests.String()))
+		stdinWritten <- err
+	}()
+	// Interrupt only after a response write is pending on a full stdout pipe.
+	err = awaitBlockedPipe(readEnd, blockedStdoutTimeout, func() error {
+		select {
+		case <-ended:
+			return fmt.Errorf("SandRun exited before the interrupt: %v", cmd.ProcessState)
+		case err := <-stdinWritten:
+			if err != nil {
+				return fmt.Errorf("write the requests to SandRun stdin: %w", err)
+			}
+			return nil
+		default:
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatalf("stdout was not blocked before the interrupt: %v", err)
 	}
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
