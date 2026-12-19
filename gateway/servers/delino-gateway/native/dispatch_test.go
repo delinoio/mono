@@ -256,6 +256,72 @@ func TestRealtimeUpstreamNormalClose(t *testing.T) {
 	}
 }
 
+// A deadline after frames were exchanged does not establish that the provider
+// stopped generating or charging, so the outcome must stay unresolved.
+func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		idle, total time.Duration
+	}{
+		{"idle", 200 * time.Millisecond, 3 * time.Second},
+		{"total", 0, 500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer c.CloseNow()
+				typ, b, err := c.Read(r.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := c.Write(r.Context(), typ, b); err != nil {
+					t.Error(err)
+					return
+				}
+				// Stay silent so that the gateway deadline ends the session.
+				_, _, _ = c.Read(r.Context())
+			}))
+			defer upstream.Close()
+			finished := make(chan Result, 1)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q, err := Parse(r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				finished <- Dispatch(r.Context(), w, r, q, Target{BaseURL: upstream.URL, Model: "actual", Total: tc.total, Idle: tc.idle})
+			}))
+			defer proxy.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			c, _, err := websocket.Dial(ctx, proxy.URL+"/v1/realtime?model=alias", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.CloseNow()
+			if err := c.Write(ctx, websocket.MessageBinary, []byte("frame")); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.Read(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case res := <-finished:
+				if res.Status != http.StatusGatewayTimeout || res.Code != "timeout" || !res.Committed || !res.Uncertain || res.Retryable {
+					t.Fatal(res)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
 func TestUnaryFilterFinalization(t *testing.T) {
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
 	target := Target{Mock: &Step{Body: "private"}, Filter: func([]byte) ([]byte, error) { return nil, nil }}

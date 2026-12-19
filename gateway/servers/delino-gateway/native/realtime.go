@@ -101,7 +101,10 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 	case errors.Is(err, ErrInvalid):
 		res.Status, res.Code = 403, "policy_denied"
 	case errors.Is(err, context.DeadlineExceeded):
-		res.Status, res.Code = 504, "timeout"
+		// An idle or total deadline interrupts an established session. It does
+		// not establish that the provider stopped generating or charging, so
+		// the outcome stays unresolved and the session is never replayed.
+		res.Status, res.Code, res.Uncertain = 504, "timeout", true
 	case websocket.CloseStatus(err) != websocket.StatusNormalClosure:
 		res.Status, res.Code, res.Uncertain = 502, "uncertain", true
 	}
