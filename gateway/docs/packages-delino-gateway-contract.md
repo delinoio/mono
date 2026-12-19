@@ -16,6 +16,8 @@ Self-hosting operators and release maintainers.
 
 Ship the versioned binary with the console, CLI, Apache-2.0 terms and required notices. Gate release on protocol and preset tests, live API-family evidence, Hybrid peer validation, accessibility, recovery and load results.
 
+Derive the release checklist from the native operation patterns, management action descriptors and Hybrid methods. Require evidence for every method, each operational endpoint and each secret backend in addition to API-family and live-account checks. Keep prior validation records when generating a new checklist.
+
 ## Storage
 
 Use external PostgreSQL and separately protected backup and encryption keys. Retain revocations, unresolved usage and deduplication state across rollback.

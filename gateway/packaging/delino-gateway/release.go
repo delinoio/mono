@@ -13,7 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	v1 "github.com/delinoio/gateway/protos/delino-gateway/v1"
 	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"google.golang.org/protobuf/proto"
 )
 
 func (c candidate) name(arch string) string {
@@ -129,6 +132,31 @@ func template(c candidate, images map[string]string) evidence {
 	}
 	for _, p := range catalog.Search("") {
 		e.Checks["preset/"+p.ID] = check{}
+	}
+	for _, op := range native.Operations() {
+		e.Checks["operation/"+op] = check{}
+	}
+	for _, op := range []string{"GET /livez", "GET /readyz", "GET /metrics", "GET /status"} {
+		e.Checks["operation/"+op] = check{}
+	}
+	actions := v1.ManagementAction(0).Descriptor().Values()
+	for i := 0; i < actions.Len(); i++ {
+		action := actions.Get(i)
+		if action.Number() == 0 {
+			continue
+		}
+		spec := proto.GetExtension(action.Options(), v1.E_ActionSpec).(*v1.ActionSpec)
+		if spec.GetName() == "" {
+			panic("missing management action name")
+		}
+		e.Checks["management/"+spec.Name] = check{}
+	}
+	methods := v1.File_protos_delino_gateway_v1_hybrid_proto.Services().ByName("HybridService").Methods()
+	for i := 0; i < methods.Len(); i++ {
+		e.Checks["hybrid/"+string(methods.Get(i).Name())] = check{}
+	}
+	for _, store := range []string{"infisical", "vault", "aws", "google", "azure"} {
+		e.Checks["secret-store/"+store] = check{}
 	}
 	for _, api := range strings.Fields("chat responses response-input-tokens models embeddings messages message-count-tokens gemini images image-edits speech transcriptions realtime files batches video rerank moderation ocr search") {
 		e.Checks["contract/"+api] = check{}
