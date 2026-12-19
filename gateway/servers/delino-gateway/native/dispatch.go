@@ -29,11 +29,35 @@ type Step struct {
 	ContentType string
 }
 
+// Framing is how a successful upstream response delivers its payload to the
+// response filter.
+type Framing uint8
+
+const (
+	// FramingBody passes one complete response body to Filter once.
+	FramingBody Framing = iota + 1
+	// FramingEvents passes each server-sent event to Filter separately.
+	FramingEvents
+)
+
+func (f Framing) String() string {
+	switch f {
+	case FramingBody:
+		return "body"
+	case FramingEvents:
+		return "events"
+	}
+	return "unknown"
+}
+
 type Target struct {
 	BaseURL, Model, Key string
 	Total, First, Idle  time.Duration
 	Mock                *Step
 	Client              *http.Client
+	// Framed reports the actual framing of a successful response before the
+	// first call to Filter. The request stream flag does not decide it.
+	Framed func(Framing)
 	// A nil payload and nil error holds a frame for a later call to Finish.
 	Filter, Input func([]byte) ([]byte, error)
 	Finish        func() ([]byte, error)
@@ -285,7 +309,14 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return err
 	}
 	blocked := func() Result { res.Status, res.Code = 403, "policy_denied"; return res }
+	framing := FramingEvents
 	if !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		framing = FramingBody
+	}
+	if t.Framed != nil {
+		t.Framed(framing)
+	}
+	if framing == FramingBody {
 		const maxResponse = 64 << 20
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 		if err != nil || len(body) > maxResponse || ctx.Err() != nil {

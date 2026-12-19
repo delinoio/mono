@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/gateway/servers/delino-gateway/guard"
 	"github.com/delinoio/gateway/servers/delino-gateway/identity"
 	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
 	"github.com/delinoio/gateway/servers/delino-gateway/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -183,5 +185,71 @@ func TestStopAttemptsConfiguration(t *testing.T) {
 		if g.configureServer(t.Context()) == nil {
 			t.Fatal("accepted invalid attempts", v)
 		}
+	}
+}
+
+// The guard mode must follow the framing the provider returns, not the stream
+// flag of the request. A provider can answer a streaming request with one JSON
+// body, and a non-streaming request with server-sent events.
+func TestGuardResponseFraming(t *testing.T) {
+	mask := guard.Policy{Rules: []guard.Rule{{ID: "secret", Pattern: "secret-output", Action: guard.Mask}}}
+	deny := guard.Policy{DenyNames: []string{"erase"}}
+	jsonText := `{"choices":[{"message":{"role":"assistant","content":"secret-output"}}]}`
+	jsonTool := `{"choices":[{"message":{"tool_calls":[{"type":"function","function":{"name":"erase","arguments":"{}"}}]}}]}`
+	// The denied tool name is split across deltas. Only the buffered stream
+	// guard joins the fragments before it checks the name.
+	sseTool := []string{
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"er","arguments":"{"}}]}}]}` + "\n\n",
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ase","arguments":"}"}}]}}]}` + "\n\n",
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
+		"data: [DONE]\n\n",
+	}
+	for _, tc := range []struct {
+		name    string
+		stream  bool
+		policy  guard.Policy
+		step    native.Step
+		status  int
+		absent  string
+		present string
+	}{
+		{name: "streaming request, JSON body, mask", stream: true, policy: mask, step: native.Step{Body: jsonText}, status: 200, absent: "secret-output", present: `"choices"`},
+		{name: "streaming request, JSON body, denied tool", stream: true, policy: deny, step: native.Step{Body: jsonTool}, status: 403},
+		{name: "plain request, JSON body, mask", policy: mask, step: native.Step{Body: jsonText}, status: 200, absent: "secret-output", present: `"choices"`},
+		{name: "plain request, event stream, fragmented denied tool", policy: deny, step: native.Step{Chunks: sseTool}, status: 403},
+		{name: "streaming request, event stream, fragmented denied tool", stream: true, policy: deny, step: native.Step{Chunks: sseTool}, status: 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"model":"code","messages":[{"role":"user","content":"hi"}]}`
+			if tc.stream {
+				raw = `{"model":"code","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+			}
+			r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(raw))
+			r.Header.Set("Content-Type", "application/json")
+			q, err := native.Parse(r, []byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if q.Stream != tc.stream {
+				t.Fatalf("stream flag %v", q.Stream)
+			}
+			step := tc.step
+			target := native.Target{Mock: &step}
+			guardResponse(&target, "request", q.Stream, []guard.Policy{tc.policy}, func(b []byte, _ []guard.Event, err error) ([]byte, error) { return b, err })
+			w := httptest.NewRecorder()
+			res := native.Dispatch(t.Context(), w, r, q, target)
+			if res.Status != tc.status {
+				t.Fatalf("status %d code %q body %q", res.Status, res.Code, w.Body.String())
+			}
+			if tc.status != 200 {
+				if res.Committed || w.Body.Len() != 0 {
+					t.Fatalf("released blocked response %q", w.Body.String())
+				}
+				return
+			}
+			if body := w.Body.String(); strings.Contains(body, tc.absent) || !strings.Contains(body, tc.present) {
+				t.Fatalf("unfiltered body %q", body)
+			}
+		})
 	}
 }
