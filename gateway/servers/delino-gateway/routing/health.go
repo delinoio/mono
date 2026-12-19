@@ -110,7 +110,13 @@ func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now 
 	// Incremental mean avoids overflowing a running duration total.
 	h.Latency += (max(0, latency) - h.Latency) / time.Duration(h.Attempts)
 	if result == Success {
-		delete(s.KeyBlockedUntil, c.keyID())
+		// Plan and ClaimProbe never admit a key during its cooldown, so a
+		// success observed while the cooldown is active came from an attempt
+		// admitted before a concurrent attempt established it. That success
+		// does not show that the limit has reset. Drop only expired entries.
+		if key := c.keyID(); !now.Before(s.KeyBlockedUntil[key]) {
+			delete(s.KeyBlockedUntil, key)
+		}
 		h.Successes++
 		h.ConsecutiveFailures = 0
 		h.ConsecutiveSuccesses++

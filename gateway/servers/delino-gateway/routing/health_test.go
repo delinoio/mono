@@ -63,6 +63,35 @@ func TestProviderRecoveryAndKeyIsolation(t *testing.T) {
 	}
 }
 
+// An attempt admitted before a concurrent attempt established a cooldown
+// can succeed afterward; that success must not lift the active cooldown.
+func TestInFlightSuccessPreservesActiveCooldown(t *testing.T) {
+	req, a := fixture()
+	var s State
+	c := a.Candidates[0]
+	other := c
+	other.Key = "spare"
+	a.Candidates = []Candidate{c, other}
+	cfg := HealthConfig{KeyCooldown: time.Minute}
+	s.Observe(c, Throttled, time.Millisecond, start, cfg)
+	s.Observe(c, Success, time.Second, start.Add(time.Second), cfg)
+	p, err := s.Plan(req, a, nil, start.Add(time.Second))
+	if err != nil || len(p.Routes) != 1 || p.Routes[0].Key != "spare" {
+		t.Fatalf("in-flight success lifted cooldown %+v %v", p, err)
+	}
+	if h := s.Health(c); h.Successes != 1 || h.Attempts != 1 {
+		t.Fatalf("success not recorded %+v", h)
+	}
+	s.Observe(c, Success, time.Millisecond, start.Add(time.Minute), cfg)
+	if _, ok := s.KeyBlockedUntil[c.keyID()]; ok {
+		t.Fatal("expired cooldown not cleared")
+	}
+	p, err = s.Plan(req, a, nil, start.Add(time.Minute))
+	if err != nil || len(p.Routes) != 2 {
+		t.Fatalf("expired cooldown still active %+v %v", p, err)
+	}
+}
+
 func TestSharedQuotaAndHeadroom(t *testing.T) {
 	req, a := fixture()
 	var s State
