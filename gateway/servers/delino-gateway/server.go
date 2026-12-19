@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/delinoio/delino-gateway/protos/delino-gateway/v1/gatewayv1connect"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	"github.com/delinoio/gateway/protos/delino-gateway/v1/gatewayv1connect"
+	"github.com/delinoio/gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/gateway/servers/delino-gateway/store"
 )
 
 func database(ctx context.Context) (*gateway, error) {

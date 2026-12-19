@@ -839,7 +839,7 @@ const file_protos_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\x11ManagementService\x12P\n" +
 	"\aExecute\x12!.delino.gateway.v1.ExecuteRequest\x1a\".delino.gateway.v1.ExecuteResponse:c\n" +
 	"\vaction_spec\x12!.google.protobuf.EnumValueOptions\x18\xb8\x8e\x03 \x01(\v2\x1d.delino.gateway.v1.ActionSpecR\n" +
-	"actionSpecBGZEgithub.com/delinoio/delino-gateway/protos/delino-gateway/v1;gatewayv1b\x06proto3"
+	"actionSpecB@Z>github.com/delinoio/gateway/protos/delino-gateway/v1;gatewayv1b\x06proto3"
 
 var (
 	file_protos_delino_gateway_v1_management_proto_rawDescOnce sync.Once

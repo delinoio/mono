@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
 )
 
 func (c candidate) name(arch string) string {

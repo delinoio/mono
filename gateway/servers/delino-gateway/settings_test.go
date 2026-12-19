@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/config"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/config"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 func settingsCall(t *testing.T, s *state, ws, action string, params any, ok bool) any {

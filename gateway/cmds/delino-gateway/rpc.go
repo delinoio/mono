@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/delino-gateway/protos/delino-gateway/v1/gatewayv1connect"
+	"github.com/delinoio/gateway/protos/delino-gateway/v1/gatewayv1connect"
 )
 
 const executePath = gatewayv1connect.ManagementServiceExecuteProcedure

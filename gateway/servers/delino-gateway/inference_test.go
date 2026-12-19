@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/store"
 	"github.com/jackc/pgx/v5"
 )
 

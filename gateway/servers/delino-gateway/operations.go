@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/catalog"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 type operationPeer struct{}

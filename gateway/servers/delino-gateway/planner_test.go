@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/catalog"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/guard"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/guard"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 func plannerFixture() (*state, keys.Access, native.Request, time.Time) {

@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/privacy"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/resources"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/privacy"
+	"github.com/delinoio/gateway/servers/delino-gateway/resources"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
 )
 
 // A disconnected client cannot cancel the accounting transaction. The original

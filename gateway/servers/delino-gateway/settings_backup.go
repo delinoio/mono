@@ -10,9 +10,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/config"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/config"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
 )
 
 // The archive describes the grants at capture time. A restore never overrides

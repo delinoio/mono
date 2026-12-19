@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/catalog"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 type healthProbe struct {

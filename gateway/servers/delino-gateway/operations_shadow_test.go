@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
 )
 
 func TestIsolatedShadow(t *testing.T) {

@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	console "github.com/delinoio/delino-gateway/apps/delino-gateway"
-	gateway "github.com/delinoio/delino-gateway/servers/delino-gateway"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	console "github.com/delinoio/gateway/apps/delino-gateway"
+	gateway "github.com/delinoio/gateway/servers/delino-gateway"
+	"github.com/delinoio/gateway/servers/delino-gateway/store"
 )
 
 var version = "dev"

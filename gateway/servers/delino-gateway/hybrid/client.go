@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	v1 "github.com/delinoio/delino-gateway/protos/delino-gateway/v1"
-	"github.com/delinoio/delino-gateway/protos/delino-gateway/v1/gatewayv1connect"
+	v1 "github.com/delinoio/gateway/protos/delino-gateway/v1"
+	"github.com/delinoio/gateway/protos/delino-gateway/v1/gatewayv1connect"
 	"google.golang.org/protobuf/proto"
 )
 
