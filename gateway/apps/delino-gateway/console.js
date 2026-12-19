@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   canAccess,
+  canOperate,
+  confirmationAction,
+  pages,
   display,
   execute,
   inputFor,
@@ -27,93 +30,6 @@ function article(title, description) {
   return el;
 }
 
-const pages = {
-  Overview: [
-    "usage.get",
-    "Workspace totals and setup",
-    "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-  ],
-  Providers: [
-    "provider.list",
-    "Choose a mock provider for testing or connect a real endpoint.",
-    "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
-    ["mock", "provider.set", "catalog.search"],
-    ["Name", "BaseURL", "Mock", "Local"],
-  ],
-  "Provider keys": [
-    "credential.list",
-    "Register upstream credentials separately from client access.",
-    "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3M12 14v3",
-    ["credential.set"],
-    ["Name", "Provider", "Status"],
-  ],
-  Aliases: [
-    "alias.list",
-    "Change models and fallbacks without changing the name clients send.",
-    "M3 12h5c4 0 4-7 8-7h5m-3-3 3 3-3 3M8 12c4 0 4 7 8 7h5m-3-3 3 3-3 3",
-    ["alias.set", "simulate", "estimate"],
-    ["Name", "Routes"],
-  ],
-  Policies: [
-    "policy.get",
-    "Check workspace and key restrictions before granting access.",
-    "M12 2 3 6v6c0 4 4 8 9 10 5-2 9-6 9-10V6zM8 12l3 3 5-6",
-    ["policy.get", "policy.set"],
-  ],
-  "Virtual keys": [
-    "key.list",
-    "Only the issuing dialog shows a client token. Store it securely.",
-    "M10 14a6 6 0 1 1 3 3l-4 4H4v-5zM15 8h1",
-    ["key.issue", "key.derive", "key.rotate", "key.schedule", "key.revoke"],
-    ["Name", "ID", "Owner", "ExpiresAt", "RevokedAt"],
-  ],
-  Requests: [
-    "request.list",
-    "Inspect the route, attempts and cost behind a request ID.",
-    "M2 12h5l3-8 4 16 3-8h5",
-    ["request.get", "estimate", "playground"],
-    ["ID", "Alias", "Model", "Provider", "Status", "Tokens", "MicroUSD"],
-  ],
-  "Agent runs": [
-    "run.list",
-    "Trace nested work and investigate blocked calls.",
-    "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4",
-    ["run.start", "run.get", "run.stop"],
-    ["ID", "ParentID", "KeyID", "StartedAt", "StoppedAt"],
-  ],
-  Health: [
-    "status.get",
-    "Check provider availability, recent incidents and freshness.",
-    "M3 19V5m0 14h18M7 15l5-6 4 3 5-7",
-    ["monitor.get"],
-  ],
-  Access: [
-    "identity.list",
-    "Manage teams, workspaces, roles and personal sessions.",
-    "M4 21v-2a6 6 0 0112 0v2M6 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 4a4 4 0 010 7m1 3q4 2 3 7",
-    [
-      "invite",
-      "role.bind",
-      "role.remove",
-      "organization.create",
-      "team.create",
-      "workspace.create",
-      "team.transfer",
-      "service.create",
-      "service.revoke",
-      "recover",
-      "oidc.link",
-      "session.list",
-      "session.revoke",
-    ],
-  ],
-  Configuration: [
-    "config.get",
-    "Review revisions and encrypted recovery options.",
-    "M4 6h5m5 0h6M4 18h6m5 0h5M4 12h11m4 0h1M9 4v4h4V4zM15 10v4h4v-4zM10 16v4h4v-4z",
-    ["config.preview", "backup.create", "backup.restore"],
-  ],
-};
 const dialog = $("dialog"),
   modal = $("#modal-body"),
   workspace = $("#workspace"),
@@ -126,9 +42,7 @@ let session = {},
   activeRead,
   activeForm,
   freshUntil = 0;
-const can = (action) =>
-  permissions.includes(operations[action].permission || "manage") &&
-  (action !== "backup.restore" || permissions.includes("manage"));
+const can = (action) => canOperate(action, permissions);
 function friendly(err) {
   return err.code && typeof err.code === "string"
     ? err.message
@@ -308,12 +222,7 @@ function openForm(action, initial = {}) {
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        const apply =
-          method === "config.preview"
-            ? "config.apply"
-            : method === "backup.restore" && !params.Confirmation
-              ? "backup.restore"
-              : null;
+        const apply = confirmationAction(method, params);
         renderResult(
           method,
           result,
@@ -324,7 +233,9 @@ function openForm(action, initial = {}) {
                 const confirm = button(
                   apply === "config.apply"
                     ? "Apply revision"
-                    : "Restore backup",
+                    : apply === "config.rollback"
+                      ? "Roll back configuration"
+                      : "Restore backup",
                   () => {
                     confirm.disabled = true;
                     perform(apply, {
@@ -414,10 +325,15 @@ function renderResult(action, { data, id }, confirm) {
       element("h3", "Tool calls and usage"),
       element("pre", display({ Tools: data.Tools, Usage: data.Usage })),
     );
-  } else if (action === "playground" && Array.isArray(data)) {
+  } else if (
+    ["playground", "model.compare"].includes(action) &&
+    Array.isArray(data)
+  ) {
     const cards = element("div", null, "cards");
     for (const result of data) {
-      const card = article(result.Model || result.Alias);
+      const card = article(
+        result.Model || result.Alias || result.Provider + " / " + result.ID,
+      );
       card.append(element("pre", display(result)));
       cards.append(card);
     }
@@ -427,6 +343,7 @@ function renderResult(action, { data, id }, confirm) {
   else $("#close").focus();
   if (
     !confirm &&
+    operations[action]?.permission !== "view" &&
     ![
       "run.get",
       "estimate",

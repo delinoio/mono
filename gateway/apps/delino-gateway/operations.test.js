@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canAccess,
+  canOperate,
+  confirmationAction,
+  pages,
   display,
   execute,
   inputFor,
@@ -144,4 +148,84 @@ test("personal and scope actions are independent of workspace selection", () => 
     canAccess("recover", { ...directory, InstallationOwner: true }),
     true,
   );
+});
+
+test("the console reaches every v1 action with its required grant", () => {
+  const proto = readFileSync(
+    new URL("../../protos/delino-gateway/v1/management.proto", import.meta.url),
+    "utf8",
+  );
+  const grants = new Map(
+    Array.from(
+      proto.matchAll(/name: "([^"]+)" grant: GRANT_(\w+)/g),
+      ([, action, grant]) => [action, grant.toLowerCase()],
+    ),
+  );
+  assert.ok(grants.size >= 79);
+  const covered = new Set([
+    "login",
+    "oidc.login",
+    "accept",
+    "reset",
+    confirmationAction("config.preview", {}),
+  ]);
+  for (const [page, [method, , , buttons = []]] of Object.entries(pages)) {
+    covered.add(method);
+    for (const button of buttons) {
+      const op = operations[button];
+      assert.ok(op, button);
+      const method = op.action || button;
+      covered.add(method);
+      if (page !== "Access")
+        assert.equal(op.permission || "manage", grants.get(method), button);
+    }
+  }
+  assert.deepEqual(covered, new Set(grants.keys()));
+});
+
+test("sensitive operations check both grants and preview changes once", () => {
+  for (const action of ["backup.restore", "config.rollback"]) {
+    assert.equal(canOperate(action, ["manage_keys"]), false);
+    assert.equal(canOperate(action, ["manage_keys", "manage"]), true);
+    assert.equal(confirmationAction(action, {}), action);
+    assert.equal(
+      confirmationAction(action, { Confirmation: "reviewed" }),
+      null,
+    );
+  }
+  assert.equal(canOperate("key.issue", ["manage"]), false);
+  assert.equal(canOperate("key.issue", ["use", "manage"]), true);
+  assert.equal(canOperate("model.sync", ["view"]), false);
+  const person = { Actor: "u", Users: [{ ID: "u" }] };
+  for (const op of ["hybrid.status", "hybrid.replay"]) {
+    assert.equal(canAccess(op, person), false);
+    assert.equal(canAccess(op, { ...person, InstallationOwner: true }), true);
+  }
+});
+
+test("reconciliation preserves zero amounts and requires confirmation", () => {
+  const fields = {
+    Account: "p/acct",
+    "Provider?": "p",
+    From: "2026-01-01T00:00:00Z",
+    To: "2026-01-02T00:00:00Z",
+    Currency: "USD",
+    MicroUSD: "0",
+  };
+  assert.throws(() => form("billing.set", fields));
+  const query = form("billing.get", fields);
+  assert.equal(query.From, "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(form("billing.set", { ...fields, Confirm: "on" }), {
+    ...query,
+    MicroUSD: 0,
+  });
+  assert.deepEqual(
+    form("usage.reconcile", { ID: "r", ChargeUSD: "0.0000009", Confirm: "on" }),
+    { ID: "r", ChargeUSD: "0.0000009" },
+  );
+  assert.throws(() => form("run.confirm", { RunID: "run" }));
+  assert.deepEqual(form("key.update", { KeyID: "k", "Tokens?": "0" }), {
+    KeyID: "k",
+    Tokens: 0,
+  });
 });
