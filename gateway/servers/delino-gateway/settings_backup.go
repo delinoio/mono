@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/delinoio/gateway/servers/delino-gateway/config"
 	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
 	"github.com/delinoio/gateway/servers/delino-gateway/metering"
 )
 
@@ -21,12 +24,26 @@ type workspaceGrants struct {
 	Workspace identity.Workspace
 	Bindings  []identity.Binding
 	Versions  map[string]string
+	Accounts  map[string]*ledger.Account
+	Pending   bool
 }
 
 func snapshotSettings(s *state, ws string) (config.Snapshot, error) {
 	sp := s.space(ws)
 	current := config.Snapshot{Workspace: ws, ProviderKeys: map[string][]byte{}}
 	grants := workspaceGrants{Workspace: s.Identity.Workspaces[ws], Versions: map[string]string{}}
+	grants.Accounts = map[string]*ledger.Account{}
+	for id, account := range s.Ledger.Accounts {
+		if suffix, ok := strings.CutPrefix(id, ws+"/"); ok {
+			grants.Accounts[suffix] = account
+		}
+	}
+	for _, hold := range s.Ledger.Active {
+		if hold.Workspace == ws {
+			grants.Pending = true
+			break
+		}
+	}
 	team := grants.Workspace.Team
 	for _, user := range slices.Sorted(maps.Keys(s.Identity.Bindings)) {
 		for _, scope := range []string{team, s.Identity.Teams[team].Organization} {
@@ -56,10 +73,78 @@ func snapshotSettings(s *state, ws string) (config.Snapshot, error) {
 	return current, err
 }
 
-func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, error) {
+// An explicit mapping is a new grant under the destination owner's authority.
+// Only a team with one fresh workspace can receive grants from a backup.
+type grantMapping struct {
+	SourceUser, SourceScope, User string
+	Role                          identity.Role
+}
+
+func restoreGrants(s *state, actor, ws string, grants workspaceGrants, mappings []grantMapping, now time.Time) (identity.State, []audit, error) {
+	dst := s.Identity
+	if len(mappings) == 0 {
+		return dst, nil, nil
+	}
+	team := dst.Workspaces[ws].Team
+	for id, w := range dst.Workspaces {
+		if w.Team == team && id != ws {
+			return identity.State{}, nil, errDenied
+		}
+	}
+	for _, k := range s.Keys.Keys {
+		if k.Workspace == ws {
+			return identity.State{}, nil, errDenied
+		}
+	}
+	// Validate against an isolated copy. The identity service enforces delegation
+	// and the caller installs the new bindings only after preview confirmation.
+	dst.Bindings = maps.Clone(dst.Bindings)
+	var log []audit
+	for _, m := range mappings {
+		binding := identity.Binding{User: m.SourceUser, Scope: m.SourceScope, Role: m.Role}
+		if !slices.Contains(grants.Bindings, binding) || dst.Authorize(m.User, ws, identity.View) || m.User == "" || m.SourceUser == "" || m.SourceScope == "" {
+			return identity.State{}, nil, errDenied
+		}
+		dst.Bindings[m.User] = maps.Clone(dst.Bindings[m.User])
+		if _, err := dst.BindForRestore(actor, m.User, team, m.Role); err != nil {
+			return identity.State{}, nil, err
+		}
+		log = append(log, audit{ID: newID(), Workspace: ws, At: now, Actor: actor, Action: "role.bind", Target: m.User, Outcome: "success"})
+	}
+	return dst, log, nil
+}
+
+func transferredAccounts(source, ws string, grants workspaceGrants) (map[string]*ledger.Account, error) {
+	// Active holds need the source request and idempotency state for settlement.
+	// A portable workspace archive cannot transfer that execution state.
+	if grants.Pending || grants.Accounts == nil {
+		return nil, config.ErrBackup
+	}
+	out := map[string]*ledger.Account{}
+	for scope, a := range grants.Accounts {
+		if a == nil || a.Running != 0 || a.PendingTokens != 0 || a.Reserved != 0 || min(a.Requests, a.Used, a.Tokens) < 0 || a.Windows == nil || a.Rates == nil {
+			return nil, config.ErrBackup
+		}
+		for _, b := range a.Windows {
+			if b.Pending != 0 || b.Reserved != 0 || b.Used < 0 {
+				return nil, config.ErrBackup
+			}
+		}
+		if scope == "workspace/"+source {
+			scope = "workspace/" + ws
+		} else if strings.HasPrefix(scope, "workspace/") {
+			return nil, config.ErrBackup
+		}
+		out[ws+"/"+scope] = a
+	}
+	return out, nil
+}
+
+func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
 	var in struct {
 		Password, Confirmation, SourceWorkspace string
 		Archive                                 []byte
+		GrantMappings                           []grantMapping
 	}
 	if decode(raw, &in) != nil || len(in.Password) < 12 || len(in.Password) > 1024 {
 		return nil, errInvalid
@@ -71,6 +156,9 @@ func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, err
 	const saltSize = 16
 	salt := make([]byte, saltSize)
 	if action == "backup.create" {
+		if len(in.GrantMappings) > 0 {
+			return nil, errInvalid
+		}
 		rand.Read(salt)
 	} else {
 		if len(in.Archive) <= saltSize {
@@ -99,14 +187,38 @@ func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, err
 	if source != ws && (sp.Epoch != 0 || len(sp.Credentials) > 0 || len(s.Usage.Records[ws]) > 0 || len(sp.Config.Providers) > 0 || len(sp.Config.Aliases) > 0) {
 		return nil, errInvalid
 	}
+	if source == ws && len(in.GrantMappings) > 0 {
+		return nil, errInvalid
+	}
+	if source != ws {
+		for id := range s.Ledger.Accounts {
+			if strings.HasPrefix(id, ws+"/") {
+				return nil, errInvalid
+			}
+		}
+	}
+	destination := live.Grants
 	live.Workspace = source
 	live.Grants = nil // Inspect archived version bindings without installing them.
 	var cfg settings
 	var records map[string]metering.Record
+	var accounts map[string]*ledger.Account
+	var directory identity.State
+	var entries []audit
 	check := func(snapshot config.Snapshot) error {
 		var grants workspaceGrants
 		if decode(snapshot.Config, &cfg) != nil || decode(snapshot.Grants, &grants) != nil || decode(snapshot.Usage, &records) != nil {
 			return config.ErrBackup
+		}
+		if source != ws {
+			accounts, err = transferredAccounts(source, ws, grants)
+			if err != nil {
+				return err
+			}
+		}
+		directory, entries, err = restoreGrants(s, actor, ws, grants, in.GrantMappings, now)
+		if err != nil {
+			return err
 		}
 		for name, revision := range grants.Versions {
 			if _, active := snapshot.ProviderKeys[revision]; !active || sp.Credentials[name].Revision != revision {
@@ -114,7 +226,7 @@ func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, err
 			}
 		}
 		for id, r := range records {
-			if r.Workspace != source || r.ID != id {
+			if r.Workspace != source || r.ID != id || source != ws && r.Basis == metering.Unknown {
 				return config.ErrBackup
 			}
 			r.Workspace = ws
@@ -122,7 +234,16 @@ func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, err
 		}
 		return validateSettings(cfg, sp, ws)
 	}
-	preview, next, err := config.Restore(key, in.Archive[saltSize:], source, live, in.Confirmation, check)
+	preview, next, err := config.Restore(key, in.Archive[saltSize:], source, live, in.Confirmation, check, ws, actor, destination, in.GrantMappings)
+	if err == nil {
+		preview.Changes = slices.DeleteFunc(preview.Changes, func(c config.Change) bool { return c.Path == "/Grants" })
+		if len(accounts) > 0 {
+			preview.Changes = append(preview.Changes, config.Change{Path: "/Balances", Operation: config.Add})
+		}
+		for _, m := range in.GrantMappings {
+			preview.Changes = append(preview.Changes, config.Change{Path: "/Grants/" + m.User + "/" + string(m.Role), Operation: config.Add})
+		}
+	}
 	if err != nil || next == nil {
 		return preview, err
 	}
@@ -132,6 +253,14 @@ func restoreSettings(s *state, ws, action string, raw json.RawMessage) (any, err
 		s.Usage.Records = map[string]map[string]metering.Record{}
 	}
 	s.Usage.Records[ws] = records
+	if len(accounts) > 0 {
+		if s.Ledger.Accounts == nil {
+			s.Ledger.Accounts = map[string]*ledger.Account{}
+		}
+		maps.Copy(s.Ledger.Accounts, accounts)
+	}
+	s.Identity.Bindings = directory.Bindings
+	s.Audit = append(s.Audit, entries...)
 	sp.Config = cfg
 	sp.Epoch++
 	s.Privacy.Invalidate(ws)
