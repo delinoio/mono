@@ -135,6 +135,8 @@ type Scope struct {
 }
 
 type Candidate struct {
+	// Keep attribution with the active reservation across reroutes and crashes.
+	Account                  string `json:",omitempty"`
 	Scopes                   []Scope
 	Cost, Tokens             int64
 	UnknownPrice, Unverified bool
