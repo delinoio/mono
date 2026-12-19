@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package ledger
+
+import (
+	"math"
+	"slices"
+	"time"
+)
+
+type Reservation struct {
+	Workspace string
+	At        time.Time
+	Candidate Candidate
+	Uncertain bool
+}
+
+type AlertKind string
+
+const (
+	Threshold AlertKind = "threshold"
+	Overage   AlertKind = "overage"
+	Unpriced  AlertKind = "unknown_price"
+	Unchecked AlertKind = "unverified"
+)
+
+type Alert struct {
+	ID, Workspace, ScopeID string
+	At                     time.Time
+	Kind                   AlertKind
+	Period                 Period
+	Percent                int
+	Used, Amount           int64
+}
+
+// State must only be accessed while holding the installation transaction.
+// Request identifiers are generated internally, not chosen by clients.
+type State struct {
+	Accounts  map[string]*Account
+	Active    map[string]Reservation
+	Completed map[string]time.Time
+	Queue     []Ticket
+	Expired   map[string]time.Time
+	Alerts    []Alert
+}
+
+func (s *State) check(r Request, c Candidate, now time.Time, ahead map[string]int64) error {
+	if c.UnknownPrice && !r.AllowUnknownPrice {
+		return ErrUnknownPrice
+	}
+	if c.Unverified && !r.AllowUnverified {
+		return ErrVerification
+	}
+	var blocked error
+	for _, scope := range c.Scopes {
+		account := s.Accounts[scope.ID]
+		if account == nil {
+			account = &Account{}
+		}
+		switch err := account.check(scope.Limits, c, now, ahead[scope.ID]); err {
+		case nil:
+			// Virtual slots already protect concurrency. Preserve dispatch order
+			// only where spending would also compete with a runnable peer.
+			l := scope.Limits
+			if ahead[scope.ID] > 0 && (l.Budget > 0 || l.Requests > 0 || l.Tokens > 0 || l.RPM > 0 || l.TPM > 0 ||
+				slices.ContainsFunc(l.Windows, func(w Window) bool { return w.Action == Block })) {
+				blocked = ErrCapacity
+			}
+		case ErrCapacity:
+			blocked = err
+		default:
+			return err // A budget or rate denial must never wait for a slot.
+		}
+	}
+	return blocked
+}
+
+func (s *State) choose(r Request, now time.Time, ahead map[string]int64) (int, error) {
+	var reason error
+	for i, c := range r.Candidates {
+		err := s.check(r, c, now, ahead)
+		if err == nil {
+			return i, nil
+		}
+		// If even one route passed every non-capacity test it may wait.
+		if reason == nil || err == ErrCapacity {
+			reason = err
+		}
+	}
+	return -1, reason
+}
+
+func (r Request) validate() error {
+	if r.ID == "" || r.Workspace == "" || len(r.Candidates) == 0 {
+		return ErrInvalid
+	}
+	if err := r.Queue.Validate(); err != nil {
+		return err
+	}
+	for _, c := range r.Candidates {
+		if c.Cost < 0 || c.Tokens < 0 || len(c.Scopes) == 0 {
+			return ErrInvalid
+		}
+		seen := make(map[string]bool)
+		for _, scope := range c.Scopes {
+			if scope.ID == "" || seen[scope.ID] || scope.Limits.Validate() != nil {
+				return ErrInvalid
+			}
+			seen[scope.ID] = true
+		}
+	}
+	return nil
+}
+
+func (s *State) reserve(id string, res Reservation) {
+	if s.Accounts == nil {
+		s.Accounts = make(map[string]*Account)
+	}
+	if s.Active == nil {
+		s.Active = make(map[string]Reservation)
+	}
+	s.Active[id] = res
+	c := res.Candidate
+	for _, scope := range c.Scopes {
+		a := s.Accounts[scope.ID]
+		if a == nil {
+			a = &Account{Rates: make(map[string]Sample), Windows: make(map[string]Balance)}
+			s.Accounts[scope.ID] = a
+		}
+		a.Running++
+		a.Requests++
+		a.PendingTokens += c.Tokens
+		a.Reserved += c.Cost
+		a.Rates[id] = Sample{At: res.At, Tokens: c.Tokens}
+		for _, w := range scope.Limits.Windows {
+			key, end, _ := w.bucket(res.At)
+			b := a.Windows[key]
+			b.End = end
+			b.Reserved += c.Cost
+			b.Pending++
+			a.Windows[key] = b
+		}
+	}
+}
+
+func (s *State) dispatch(r Request, i int, now time.Time) {
+	c := r.Candidates[i]
+	s.reserve(r.ID, Reservation{Workspace: r.Workspace, At: now, Candidate: c.snapshot()})
+	if c.UnknownPrice {
+		s.Alerts = append(s.Alerts, Alert{ID: r.ID, Workspace: r.Workspace, At: now, Kind: Unpriced})
+	}
+	if c.Unverified {
+		s.Alerts = append(s.Alerts, Alert{ID: r.ID, Workspace: r.Workspace, At: now, Kind: Unchecked})
+	}
+}
+
+// Reroute atomically moves the logical hold on a known-safe retry. The
+// caller must supply only fresh, permitted, untried candidates. A failed
+// transfer leaves the prior reservation active for the caller to settle.
+func (s *State) Reroute(r Request, now time.Time) (int, error) {
+	old, ok := s.Active[r.ID]
+	if !ok || old.Uncertain || old.Workspace != r.Workspace {
+		return -1, ErrInactive
+	}
+	if err := r.validate(); err != nil {
+		return -1, err
+	}
+	for _, scope := range old.Candidate.Scopes {
+		a := s.Accounts[scope.ID]
+		a.Requests--
+		a.Running--
+		a.PendingTokens -= old.Candidate.Tokens
+		a.Reserved -= old.Candidate.Cost
+		delete(a.Rates, r.ID)
+		for _, w := range scope.Limits.Windows {
+			key, _, _ := w.bucket(old.At)
+			b := a.Windows[key]
+			b.Reserved -= old.Candidate.Cost
+			b.Pending--
+			a.Windows[key] = b
+		}
+	}
+	i, err := s.choose(r, now, nil)
+	if err != nil {
+		s.reserve(r.ID, old)
+		return -1, err
+	}
+	s.dispatch(r, i, now)
+	return i, nil
+}
+
+// Uncertain releases execution slots without discarding the outstanding
+// liability. The request cannot be rerouted. Reconcile later with Settle.
+func (s *State) Uncertain(id string) error {
+	res, ok := s.Active[id]
+	if !ok {
+		return ErrInactive
+	}
+	if !res.Uncertain {
+		for _, scope := range res.Candidate.Scopes {
+			s.Accounts[scope.ID].Running--
+		}
+		res.Uncertain = true
+		s.Active[id] = res
+	}
+	return nil
+}
+
+func (s *State) alerts(base Alert, prior int64, thresholds []int) {
+	for _, p := range thresholds {
+		// ceil(amount * p / 100) without overflowing a micro-USD amount.
+		cut := base.Amount/100*int64(p) + (base.Amount%100*int64(p)+99)/100
+		if prior < cut && base.Used >= cut {
+			base.Kind = Threshold
+			base.Percent = p
+			s.Alerts = append(s.Alerts, base)
+		}
+	}
+	if prior <= base.Amount && base.Used > base.Amount {
+		base.Kind = Overage
+		base.Percent = 0
+		s.Alerts = append(s.Alerts, base)
+	}
+}
+
+// Settle charges actual usage, including overages, to the original windows.
+// Pass zero for known unbilled failures. Never infer zero from unknown usage.
+func (s *State) Settle(id string, cost, tokens int64, now time.Time) error {
+	if cost < 0 || tokens < 0 {
+		return ErrInvalid
+	}
+	res, ok := s.Active[id]
+	if !ok {
+		return ErrInactive
+	}
+	c := res.Candidate
+	for _, scope := range c.Scopes {
+		a := s.Accounts[scope.ID]
+		if !fits(math.MaxInt64, a.Used, a.Reserved-c.Cost, cost) || !fits(math.MaxInt64, a.Tokens, a.PendingTokens-c.Tokens, tokens) {
+			return ErrVerification
+		}
+	}
+	for _, scope := range c.Scopes {
+		a := s.Accounts[scope.ID]
+		if !res.Uncertain {
+			a.Running--
+		}
+		a.PendingTokens -= c.Tokens
+		a.Tokens += tokens
+		a.Reserved -= c.Cost
+		a.Used += cost
+		if _, ok := a.Rates[id]; ok {
+			a.Rates[id] = Sample{At: res.At, Tokens: tokens}
+		}
+		alert := Alert{ID: id, Workspace: res.Workspace, ScopeID: scope.ID, At: now}
+		if scope.Limits.Budget > 0 {
+			alert.Amount = scope.Limits.Budget
+			alert.Period = Lifetime
+			alert.Used = a.Used
+			s.alerts(alert, a.Used-cost, nil)
+		}
+		for _, w := range scope.Limits.Windows {
+			key, end, _ := w.bucket(res.At)
+			b := a.Windows[key]
+			b.End = end
+			b.Reserved -= c.Cost
+			b.Pending--
+			b.Used += cost
+			a.Windows[key] = b
+			alert.Amount = w.Amount
+			alert.Period = w.Period
+			alert.Used = b.Used
+			s.alerts(alert, b.Used-cost, w.Thresholds)
+		}
+	}
+	delete(s.Active, id)
+	if s.Completed == nil {
+		s.Completed = make(map[string]time.Time)
+	}
+	s.Completed[id] = now
+	return nil
+}
