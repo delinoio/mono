@@ -69,6 +69,13 @@ func (g *gateway) configureServer(ctx context.Context) error {
 			*dest = d
 		}
 	}
+	if raw, ok := os.LookupEnv("DELINO_GATEWAY_OPENAI_BILLING"); ok {
+		var err error
+		g.billing, err = billingSources(raw, g.usageTTL)
+		if err != nil {
+			return errors.New("invalid DELINO_GATEWAY_OPENAI_BILLING")
+		}
+	}
 	g.stopAttempts = 1
 	if v, ok := os.LookupEnv("DELINO_GATEWAY_STOP_ATTEMPTS"); ok {
 		n, err := strconv.Atoi(v)

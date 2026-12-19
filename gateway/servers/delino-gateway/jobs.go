@@ -38,6 +38,9 @@ func (g *gateway) workers(ctx context.Context) {
 		})
 	}
 	start("maintenance", g.maintain)
+	if len(g.billing) > 0 {
+		start("billing.sync", g.syncBilling)
+	}
 	start("provider.probe", g.probe)
 	start("key.rotation", g.rotate)
 	start("alert.delivery", g.deliver)

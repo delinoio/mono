@@ -42,8 +42,9 @@ type Record struct {
 // State changes belong in the same transaction as the corresponding budget
 // settlement. Only the workspace selected by the authenticated caller is read.
 type State struct {
-	Records    map[string]map[string]Record
-	Statements map[string][]Statement
+	Records       map[string]map[string]Record
+	Statements    map[string][]Statement
+	StatementSync map[string]map[string]SyncStatus
 }
 
 func (s *State) Record(r Record) error {
@@ -112,6 +113,13 @@ func (s *State) Purge(before time.Time) {
 		for id, r := range records {
 			if r.Basis != Unknown && r.At.Before(before) {
 				delete(records, id)
+			}
+		}
+	}
+	for _, items := range s.StatementSync {
+		for id, status := range items {
+			if status.From.Before(before) {
+				delete(items, id)
 			}
 		}
 	}
@@ -247,7 +255,62 @@ type Statement struct {
 	LastSync                    time.Time
 }
 
+type SyncStatus struct {
+	From, LastAttempt time.Time
+	Failed            bool
+}
+
+func (st Statement) syncID() string {
+	return st.Account + "@" + st.From.UTC().Format(time.DateOnly)
+}
+
+// StatementDue returns the last attempt and whether the interval has elapsed.
+// A zero time identifies a period that no worker has tried yet.
+func (s *State) StatementDue(ws string, st Statement, now time.Time, interval time.Duration) (time.Time, bool) {
+	last := s.StatementSync[ws][st.syncID()].LastAttempt
+	return last, last.IsZero() || !now.Before(last.Add(interval))
+}
+
+// Persist the attempt before I/O. A stopped worker leaves a failed refresh
+// that another replica can claim at the next configured interval.
+func (s *State) ClaimStatement(ws string, st Statement, now time.Time, interval time.Duration) bool {
+	if _, due := s.StatementDue(ws, st, now, interval); !due {
+		return false
+	}
+	if s.StatementSync == nil {
+		s.StatementSync = map[string]map[string]SyncStatus{}
+	}
+	if s.StatementSync[ws] == nil {
+		s.StatementSync[ws] = map[string]SyncStatus{}
+	}
+	s.StatementSync[ws][st.syncID()] = SyncStatus{From: st.From, LastAttempt: now, Failed: true}
+	return true
+}
+
+func (s *State) FinishStatement(ws string, st Statement, attempt, now time.Time, ok bool) error {
+	id := st.syncID()
+	status := s.StatementSync[ws][id]
+	if !status.LastAttempt.Equal(attempt) || !ok {
+		return nil
+	}
+	prev, err := s.reconcile(ws, st, false)
+	if err != nil {
+		return err
+	}
+	if prev.Statement != nil && prev.Statement.LastSync.After(attempt) {
+		return nil
+	}
+	st.LastSync = now
+	if _, err := s.reconcile(ws, st, true); err != nil {
+		return err
+	}
+	status.Failed = false
+	s.StatementSync[ws][id] = status
+	return nil
+}
+
 type Reconciliation struct {
+	Sync *SyncStatus
 	Report
 	Statement     *Statement
 	DeltaMicroUSD *int64
@@ -265,6 +328,9 @@ func (s *State) reconcile(workspace string, st Statement, save bool) (Reconcilia
 		return out, err
 	}
 	out.Report = totals
+	if status, ok := s.StatementSync[workspace][st.syncID()]; ok && strings.HasPrefix(st.Account, st.Provider+"/") && status.From.Equal(st.From) && st.To.Equal(st.From.Add(24*time.Hour)) {
+		out.Sync = &status
+	}
 	items := s.Statements[workspace]
 	for i, v := range items {
 		if st.Account == v.Account && st.Provider == v.Provider && st.Currency == v.Currency && st.From.Equal(v.From) && st.To.Equal(v.To) {

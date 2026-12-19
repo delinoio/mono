@@ -28,6 +28,7 @@ import (
 )
 
 type gateway struct {
+	billing                                        []billingSource
 	db                                             *store.DB[state]
 	key                                            []byte
 	oidc                                           *identity.Verifier

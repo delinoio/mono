@@ -226,8 +226,32 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
 2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
 3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute. Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
-4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. Statements require operator input.
+4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. For automatic OpenAI statements, see [daily billing](#daily-billing). Enter other statements manually.
 5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.
+
+### Daily billing
+
+To compare an OpenAI project with one workspace account, set `DELINO_GATEWAY_OPENAI_BILLING` on all replicas. The feature is off by default. Register the provider at `https://api.openai.com`. Use a dedicated project for the intended account. A workspace with billing access can see the entire project total, including off-proxy charges.
+
+```json
+[
+  {
+    "Workspace": "workspace-id",
+    "Provider": "primary",
+    "Account": "team",
+    "Project": "proj_example",
+    "TokenEnv": "DELINO_GATEWAY_STORE_OPENAI_ADMIN",
+    "Days": 7,
+    "IntervalMinutes": 120
+  }
+]
+```
+
+Set `TokenEnv` to the name of an environment variable with the `DELINO_GATEWAY_STORE_` prefix. Supply an OpenAI admin key through that variable. Keep this key separate from inference credentials. Set `Account` to the provider credential's account or, if absent, its name. Configure each workspace, provider and account combination once.
+
+The gateway queries the [Costs API](https://platform.openai.com/docs/api-reference/usage/costs) for each of the last 1–31 complete UTC days. Set `IntervalMinutes` to the minimum time between attempts for each account and day (15–1440 minutes). The gateway tries new periods first. Among periods due for a refresh, it selects the one with the oldest attempt. Large backlogs or slow responses can delay a refresh. Keep at least one more day of usage than the selected range. Each day leaves the schedule after that range. Use `billing.get` with `Provider` set to `primary`, `Account` set to `primary/team`, `Currency` set to `USD` and consecutive UTC midnights for `From` and `To`. A positive delta means the provider reported a higher cost. Check unpriced usage and off-proxy activity before changing a charge.
+
+`Sync.LastAttempt` shows the last scheduled attempt. `Sync.Failed` stays true until the attempt succeeds. Missing, incomplete or incompatible results preserve the last statement and its `LastSync`. A null statement means no verified amount. An explicit zero is a valid amount. A later scheduled refresh can replace a manual statement for the same period.
 
 ### Alerts and delivery
 

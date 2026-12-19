@@ -36,6 +36,8 @@ Require an explicit database URL and installation key. Bind locally by default, 
 
 The uncached gateway development task receives `DELINO_GATEWAY_STORE_*` for local store credentials referenced by name. Keep these variables out of other workspace tasks and global environment settings.
 
+The optional `DELINO_GATEWAY_OPENAI_BILLING` setting maps one OpenAI project to a workspace and provider account. Use the [daily billing settings](../OPERATIONS.md#daily-billing) and a separate local admin token. Replicas select and claim one complete UTC day in a single PostgreSQL transaction before calling the fixed Costs endpoint. Prefer periods with no attempts, then the oldest attempt among periods whose refresh interval has elapsed. Retain the last verified USD statement across failed refreshes. Recompute differences from retained local usage on read. Never include statements or admin credentials in Hybrid exchanges.
+
 ## Logging
 
 Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies, tokens, secret references and upstream diagnostics.
