@@ -1,0 +1,286 @@
+date,source,id,name,url,data_centers,privacy_policy,description
+2026-12-19,litellm,abliteration,Abliteration,https://docs.litellm.ai/docs/providers/abliteration,,,Chat
+2026-12-19,litellm,ai21,AI21,https://docs.litellm.ai/docs/providers/ai21,,,Chat
+2026-12-19,litellm,aiml,AI/ML API,https://docs.litellm.ai/docs/providers/aiml,,,"Chat, embeddings and images"
+2026-12-19,litellm,aleph_alpha,Aleph Alpha,https://docs.litellm.ai/docs/providers/aleph_alpha,,,Chat
+2026-12-19,litellm,amazon_nova,Amazon Nova,https://docs.litellm.ai/docs/providers/amazon_nova,,,Chat
+2026-12-19,litellm,anthropic,Anthropic,https://docs.litellm.ai/docs/providers/anthropic,,,Chat
+2026-12-19,litellm,anyscale,Anyscale,https://docs.litellm.ai/docs/providers/anyscale,,,Chat
+2026-12-19,litellm,apertis,Apertis AI (Stima API),https://docs.litellm.ai/docs/providers/apertis,,,Chat
+2026-12-19,litellm,azure,Azure OpenAI,https://docs.litellm.ai/docs/providers/azure/,,,"Chat, embeddings, images, audio, video and vector stores"
+2026-12-19,litellm,azure_ai,Azure AI,https://docs.litellm.ai/docs/providers/azure_ai,,,"Chat, embeddings, images, audio, rerank and vector stores"
+2026-12-19,litellm,baseten,Baseten,https://docs.litellm.ai/docs/providers/baseten,,,Chat
+2026-12-19,litellm,bedrock,Bedrock,https://docs.litellm.ai/docs/providers/bedrock,,,"Chat, embeddings, images, audio, rerank and vector stores"
+2026-12-19,litellm,black_forest_labs,Black Forest Labs Image Generation,https://docs.litellm.ai/docs/providers/black_forest_labs,,,Images
+2026-12-19,litellm,black_forest_labs_img_edit,Black Forest Labs Image Editing,https://docs.litellm.ai/docs/providers/black_forest_labs_img_edit,,,Images
+2026-12-19,litellm,bytez,Bytez,https://docs.litellm.ai/docs/providers/bytez,,,Chat
+2026-12-19,litellm,cerebras,Cerebras,https://docs.litellm.ai/docs/providers/cerebras,,,Chat
+2026-12-19,litellm,chatgpt,ChatGPT Subscription,https://docs.litellm.ai/docs/providers/chatgpt,,,Chat
+2026-12-19,litellm,chutes,Chutes,https://docs.litellm.ai/docs/providers/chutes,,,Chat
+2026-12-19,litellm,clarifai,Clarifai,https://docs.litellm.ai/docs/providers/clarifai,,,Chat
+2026-12-19,litellm,clf_ai_gateway,CLF AI Gateway,https://docs.litellm.ai/docs/providers/clf_ai_gateway,,,Chat
+2026-12-19,litellm,cloudflare,Cloudflare Workers AI,https://docs.litellm.ai/docs/providers/cloudflare_workers,,,"Chat, images and audio"
+2026-12-19,litellm,codestral,Codestral API [Mistral AI],https://docs.litellm.ai/docs/providers/codestral,,,Chat
+2026-12-19,litellm,cognition,Cognition,https://docs.litellm.ai/docs/providers/cognition,,,Chat
+2026-12-19,litellm,cohere,Cohere,https://docs.litellm.ai/docs/providers/cohere,,,"Chat, embeddings and rerank"
+2026-12-19,litellm,cometapi,CometAPI,https://docs.litellm.ai/docs/providers/cometapi,,,"Chat, embeddings and images"
+2026-12-19,litellm,compactifai,CompactifAI,https://docs.litellm.ai/docs/providers/compactifai,,,Chat
+2026-12-19,litellm,coralbricks,CoralBricks,https://docs.litellm.ai/docs/providers/coralbricks,,,Chat
+2026-12-19,litellm,crusoe,Crusoe,https://docs.litellm.ai/docs/providers/crusoe,,,Chat
+2026-12-19,litellm,custom,Custom API Server (Custom Format),https://docs.litellm.ai/docs/providers/custom_llm_server,,,Chat and embeddings
+2026-12-19,litellm,custom_openai,OpenAI-Compatible Endpoints,https://docs.litellm.ai/docs/providers/openai_compatible,,,Chat and embeddings
+2026-12-19,litellm,dashscope,Dashscope API (Qwen models),https://docs.litellm.ai/docs/providers/dashscope,,,"Chat, embeddings, images, audio, video and rerank"
+2026-12-19,litellm,databricks,Databricks,https://docs.litellm.ai/docs/providers/databricks,,,"Chat, embeddings and images"
+2026-12-19,litellm,datarobot,DataRobot,https://docs.litellm.ai/docs/providers/datarobot,,,Chat
+2026-12-19,litellm,deepgram,Deepgram,https://docs.litellm.ai/docs/providers/deepgram,,,Audio
+2026-12-19,litellm,deepinfra,DeepInfra,https://docs.litellm.ai/docs/providers/deepinfra,,,Chat and rerank
+2026-12-19,litellm,deepseek,Deepseek,https://docs.litellm.ai/docs/providers/deepseek,,,Chat
+2026-12-19,litellm,docker_model_runner,Docker Model Runner,https://docs.litellm.ai/docs/providers/docker_model_runner,,,Chat
+2026-12-19,litellm,edenai,Eden AI,https://docs.litellm.ai/docs/providers/edenai,,,"Chat, embeddings, images, audio and video"
+2026-12-19,litellm,elevenlabs,ElevenLabs,https://docs.litellm.ai/docs/providers/elevenlabs,,,Audio
+2026-12-19,litellm,empiriolabs,EmpirioLabs AI,https://docs.litellm.ai/docs/providers/empiriolabs,,,Chat and embeddings
+2026-12-19,litellm,fal_ai,Fal AI,https://docs.litellm.ai/docs/providers/fal_ai,,,"Chat, images and video"
+2026-12-19,litellm,featherless_ai,Featherless AI,https://docs.litellm.ai/docs/providers/featherless_ai,,,Chat
+2026-12-19,litellm,fireworks_ai,Fireworks AI,https://docs.litellm.ai/docs/providers/fireworks_ai,,,"Chat, embeddings, images, audio and rerank"
+2026-12-19,litellm,friendliai,FriendliAI,https://docs.litellm.ai/docs/providers/friendliai,,,Chat
+2026-12-19,litellm,galadriel,Galadriel,https://docs.litellm.ai/docs/providers/galadriel,,,Chat
+2026-12-19,litellm,gemini,Google AI Studio,https://docs.litellm.ai/docs/providers/gemini,,,"Chat, embeddings, images, audio, video and vector stores"
+2026-12-19,litellm,github,Github,https://docs.litellm.ai/docs/providers/github,,,Chat
+2026-12-19,litellm,github_copilot,GitHub Copilot,https://docs.litellm.ai/docs/providers/github_copilot,,,Chat and embeddings
+2026-12-19,litellm,gmi,GMI Cloud,https://docs.litellm.ai/docs/providers/gmi,,,Chat
+2026-12-19,litellm,gnani,Gnani,https://docs.litellm.ai/docs/providers/gnani,,,Audio
+2026-12-19,litellm,gradient_ai,GradientAI,https://docs.litellm.ai/docs/providers/gradient_ai,,,Chat
+2026-12-19,litellm,gradium,Gradium,https://docs.litellm.ai/docs/providers/gradium,,,Audio
+2026-12-19,litellm,groq,Groq,https://docs.litellm.ai/docs/providers/groq,,,Chat and audio
+2026-12-19,litellm,helicone,Helicone,https://docs.litellm.ai/docs/providers/helicone,,,Chat
+2026-12-19,litellm,heroku,Heroku,https://docs.litellm.ai/docs/providers/heroku,,,Chat
+2026-12-19,litellm,hostinger_router,Hostinger AI Router,https://docs.litellm.ai/docs/providers/hostinger_router,,,Chat and embeddings
+2026-12-19,litellm,huggingface,HuggingFace,https://docs.litellm.ai/docs/providers/huggingface,,,"Chat, embeddings and rerank"
+2026-12-19,litellm,hyperbolic,Hyperbolic,https://docs.litellm.ai/docs/providers/hyperbolic,,,Chat
+2026-12-19,litellm,inception,Inception,https://docs.litellm.ai/docs/providers/inception,,,Chat
+2026-12-19,litellm,inferenceapis,Inference APIs,https://docs.litellm.ai/docs/providers/inferenceapis,,,Chat
+2026-12-19,litellm,infinity,Infinity,https://docs.litellm.ai/docs/providers/infinity,,,Embeddings and rerank
+2026-12-19,litellm,jina_ai,Jina AI,https://docs.litellm.ai/docs/providers/jina_ai,,,Embeddings and rerank
+2026-12-19,litellm,lambda_ai,Lambda AI,https://docs.litellm.ai/docs/providers/lambda_ai,,,Chat
+2026-12-19,litellm,langgraph,LangGraph,https://docs.litellm.ai/docs/providers/langgraph,,,Chat
+2026-12-19,litellm,lemonade,Lemonade,https://docs.litellm.ai/docs/providers/lemonade,,,Chat
+2026-12-19,litellm,litellm_proxy,LiteLLM Proxy (LLM Gateway),https://docs.litellm.ai/docs/providers/litellm_proxy,,,"Chat, embeddings, images, audio and rerank"
+2026-12-19,litellm,llamafile,Llamafile,https://docs.litellm.ai/docs/providers/llamafile,,,Chat
+2026-12-19,litellm,llamagate,LlamaGate,https://docs.litellm.ai/docs/providers/llamagate,,,Chat and embeddings
+2026-12-19,litellm,lm_studio,LM Studio,https://docs.litellm.ai/docs/providers/lm_studio,,,Chat and embeddings
+2026-12-19,litellm,lyceum,Lyceum,https://docs.litellm.ai/docs/providers/lyceum,,,Chat and embeddings
+2026-12-19,litellm,manus,Manus,https://docs.litellm.ai/docs/providers/manus,,,Chat
+2026-12-19,litellm,meta,Meta Model API,https://docs.litellm.ai/docs/providers/meta,,,"Chat, images and audio"
+2026-12-19,litellm,meta_llama,Meta Llama,https://docs.litellm.ai/docs/providers/meta_llama,,,Chat
+2026-12-19,litellm,microsoft_365_copilot,Microsoft 365 Copilot,https://docs.litellm.ai/docs/providers/microsoft_365_copilot,,,Chat
+2026-12-19,litellm,milvus,Milvus - Vector Store,https://docs.litellm.ai/docs/providers/milvus_vector_stores,,,Vector stores
+2026-12-19,litellm,minimax,MiniMax,https://docs.litellm.ai/docs/providers/minimax,,,"Chat, images, audio and video"
+2026-12-19,litellm,mistral,Mistral AI,https://docs.litellm.ai/docs/providers/mistral,,,"Chat, embeddings and audio"
+2026-12-19,litellm,mongodb,MongoDB - Vector Store (BETA),https://docs.litellm.ai/docs/providers/mongodb_vector_stores,,,Vector stores
+2026-12-19,litellm,moonshot,Moonshot AI,https://docs.litellm.ai/docs/providers/moonshot,,,Chat
+2026-12-19,litellm,morph,Morph,https://docs.litellm.ai/docs/providers/morph,,,Chat
+2026-12-19,litellm,nace,Nace Drex,https://docs.litellm.ai/docs/providers/nace,,,More Providers A-Z
+2026-12-19,litellm,nace_ocr,Nace OCR,https://docs.litellm.ai/docs/providers/nace_ocr,,,More Providers A-Z
+2026-12-19,litellm,nadir,Nadir,https://docs.litellm.ai/docs/providers/nadir,,,Chat
+2026-12-19,litellm,nanogpt,NanoGPT,https://docs.litellm.ai/docs/providers/nano-gpt,,,Chat
+2026-12-19,litellm,nebius,Nebius AI Studio,https://docs.litellm.ai/docs/providers/nebius,,,Chat and embeddings
+2026-12-19,litellm,neosantara,Neosantara,https://docs.litellm.ai/docs/providers/neosantara,,,Chat
+2026-12-19,litellm,nlp_cloud,NLP Cloud,https://docs.litellm.ai/docs/providers/nlp_cloud,,,Chat
+2026-12-19,litellm,novita,Novita AI,https://docs.litellm.ai/docs/providers/novita,,,"Chat, embeddings and rerank"
+2026-12-19,litellm,nscale,Nscale (EU Sovereign),https://docs.litellm.ai/docs/providers/nscale,,,Chat and images
+2026-12-19,litellm,nvidia_nim,Nvidia NIM,https://docs.litellm.ai/docs/providers/nvidia_nim,,,"Chat, embeddings and rerank"
+2026-12-19,litellm,nvidia_riva,Nvidia Riva (Speech-to-Text),https://docs.litellm.ai/docs/providers/nvidia_riva,,,Audio
+2026-12-19,litellm,oci,Oracle Cloud Infrastructure (OCI),https://docs.litellm.ai/docs/providers/oci,,,Chat and embeddings
+2026-12-19,litellm,ollama,Ollama,https://docs.litellm.ai/docs/providers/ollama,,,Chat and embeddings
+2026-12-19,litellm,openai,OpenAI,https://docs.litellm.ai/docs/providers/openai,,,"Chat, embeddings, images, audio, video and vector stores"
+2026-12-19,litellm,opencode_go,OpenCode Go,https://docs.litellm.ai/docs/providers/opencode_go,,,Chat
+2026-12-19,litellm,openinfer,OpenInfer,https://docs.litellm.ai/docs/providers/openinfer,,,Chat
+2026-12-19,litellm,openrouter,OpenRouter,https://docs.litellm.ai/docs/providers/openrouter,,,"Chat, embeddings, images and audio"
+2026-12-19,litellm,opensearch,Amazon OpenSearch - Vector Store,https://docs.litellm.ai/docs/providers/opensearch_vector_stores,,,Vector stores
+2026-12-19,litellm,ovhcloud,OVHCloud AI Endpoints,https://docs.litellm.ai/docs/providers/ovhcloud,,,"Chat, embeddings and audio"
+2026-12-19,litellm,perplexity,Perplexity AI,https://docs.litellm.ai/docs/providers/perplexity,,,Chat and embeddings
+2026-12-19,litellm,petals,Petals,https://docs.litellm.ai/docs/providers/petals,,,Chat
+2026-12-19,litellm,poe,Poe,https://docs.litellm.ai/docs/providers/poe,,,Chat
+2026-12-19,litellm,predibase,Predibase,https://docs.litellm.ai/docs/providers/predibase,,,Chat
+2026-12-19,litellm,prism,Prism,https://docs.litellm.ai/docs/providers/prism,,,Chat
+2026-12-19,litellm,publicai,PublicAI,https://docs.litellm.ai/docs/providers/publicai,,,Chat
+2026-12-19,litellm,pydantic_ai_agents,Pydantic AI Agents,https://docs.litellm.ai/docs/providers/pydantic_ai_agent,,,Agent Providers
+2026-12-19,litellm,qwencloud,QwenCloud and Qianwen AI Platform (Qwen models),https://docs.litellm.ai/docs/providers/qwencloud,,,"Chat, embeddings, images, video and rerank"
+2026-12-19,litellm,ragflow,RAGFlow,https://docs.litellm.ai/docs/providers/ragflow,,,Chat and vector stores
+2026-12-19,litellm,ragflow_vector_store,RAGFlow Vector Stores,https://docs.litellm.ai/docs/providers/ragflow_vector_store,,,Vector stores
+2026-12-19,litellm,recraft,Recraft,https://docs.litellm.ai/docs/providers/recraft,,,Images
+2026-12-19,litellm,refuseless,Refuseless,https://docs.litellm.ai/docs/providers/refuseless,,,Chat
+2026-12-19,litellm,reka,Reka,https://docs.litellm.ai/docs/providers/reka,,,Chat
+2026-12-19,litellm,replicate,Replicate,https://docs.litellm.ai/docs/providers/replicate,,,"Chat, images, audio and video"
+2026-12-19,litellm,resetdata,ResetData,https://docs.litellm.ai/docs/providers/resetdata,,,Chat and audio
+2026-12-19,litellm,runwayml,RunwayML,https://docs.litellm.ai/docs/providers/runwayml/images,,,"Images, audio and video"
+2026-12-19,litellm,s3_vectors,AWS S3 Vectors,https://docs.litellm.ai/docs/providers/s3_vectors,,,Vector stores
+2026-12-19,litellm,sagemaker,AWS Sagemaker,https://docs.litellm.ai/docs/providers/aws_sagemaker,,,Chat and embeddings
+2026-12-19,litellm,sambanova,SambaNova,https://docs.litellm.ai/docs/providers/sambanova,,,Chat and embeddings
+2026-12-19,litellm,sap,SAP Generative AI Hub,https://docs.litellm.ai/docs/providers/sap,,,Chat and embeddings
+2026-12-19,litellm,sarvam,Sarvam.ai,https://docs.litellm.ai/docs/providers/sarvam,,,Chat
+2026-12-19,litellm,scaledown,ScaleDown,https://docs.litellm.ai/docs/providers/scaledown,,,Chat
+2026-12-19,litellm,scaleway,Scaleway,https://docs.litellm.ai/docs/providers/scaleway,,,"Chat, embeddings, audio and rerank"
+2026-12-19,litellm,scx-ai,SCX.ai,https://docs.litellm.ai/docs/providers/scx_ai,,,Chat
+2026-12-19,litellm,snowflake,Snowflake Cortex,https://docs.litellm.ai/docs/providers/snowflake,,,Chat and embeddings
+2026-12-19,litellm,stability,Stability AI,https://docs.litellm.ai/docs/providers/stability,,,Images
+2026-12-19,litellm,strands_decider,Strands Decider,https://docs.litellm.ai/docs/providers/strands_decider,,,More Providers A-Z
+2026-12-19,litellm,streamlake,StreamLake,https://docs.litellm.ai/docs/providers/streamlake,,,Chat
+2026-12-19,litellm,synthetic,Synthetic,https://docs.litellm.ai/docs/providers/synthetic,,,Chat
+2026-12-19,litellm,tencent,Tencent TokenHub,https://docs.litellm.ai/docs/providers/tencent,,,Chat and images
+2026-12-19,litellm,tensormesh,Tensormesh,https://docs.litellm.ai/docs/providers/tensormesh,,,Chat
+2026-12-19,litellm,together_ai,Together AI,https://docs.litellm.ai/docs/providers/togetherai,,,"Chat, embeddings, images, audio and rerank"
+2026-12-19,litellm,topaz,Topaz,https://docs.litellm.ai/docs/providers/topaz,,,Images
+2026-12-19,litellm,triton,Triton Inference Server,https://docs.litellm.ai/docs/providers/triton-inference-server,,,Chat and embeddings
+2026-12-19,litellm,v0,v0,https://docs.litellm.ai/docs/providers/v0,,,Chat
+2026-12-19,litellm,valkey,Valkey - Vector Store,https://docs.litellm.ai/docs/providers/valkey_vector_stores,,,Vector stores
+2026-12-19,litellm,vercel_ai_gateway,Vercel AI Gateway,https://docs.litellm.ai/docs/providers/vercel_ai_gateway,,,Chat and embeddings
+2026-12-19,litellm,vertex_ai,Gemini Enterprise Agent Platform,https://docs.litellm.ai/docs/providers/vertex,,,"Chat, embeddings, images, audio, video, rerank and vector stores"
+2026-12-19,litellm,vllm,vLLM,https://docs.litellm.ai/docs/providers/vllm,,,"Chat, embeddings, images, audio, video and rerank"
+2026-12-19,litellm,volcengine,Volcano Engine (Volcengine),https://docs.litellm.ai/docs/providers/volcano,,,"Chat, embeddings, images and video"
+2026-12-19,litellm,voyage,VoyageAI by MongoDB,https://docs.litellm.ai/docs/providers/voyage,,,Embeddings and rerank
+2026-12-19,litellm,wally,Wally,https://docs.litellm.ai/docs/providers/wally,,,Chat
+2026-12-19,litellm,wandb,Weights & Biases Inference,https://docs.litellm.ai/docs/providers/wandb_inference,,,Chat
+2026-12-19,litellm,watsonx,WatsonX,https://docs.litellm.ai/docs/providers/watsonx/,,,"Chat, embeddings, audio and rerank"
+2026-12-19,litellm,xai,xAI,https://docs.litellm.ai/docs/providers/xai,,,"Chat, images, audio and video"
+2026-12-19,litellm,xiaomi_mimo,Xiaomi MiMo,https://docs.litellm.ai/docs/providers/xiaomi_mimo,,,Chat
+2026-12-19,litellm,xinference,Xinference [Xorbits Inference],https://docs.litellm.ai/docs/providers/xinference,,,Embeddings and images
+2026-12-19,litellm,zai,Z.AI (Zhipu AI),https://docs.litellm.ai/docs/providers/zai,,,Chat
+2026-12-19,litellm,zerogpu,ZeroGPU,https://docs.litellm.ai/docs/providers/zerogpu,,,Chat
+2026-12-19,litellm,zoom_ai,Zoom AI Services,https://docs.litellm.ai/docs/providers/zoom_ai,,,Audio
+2026-12-19,openrouter,ai21,AI21,https://openrouter.ai/api/v1/providers,,https://www.ai21.com/privacy-policy/,
+2026-12-19,openrouter,aion-labs,AionLabs,https://openrouter.ai/api/v1/providers,,https://www.aionlabs.ai/privacy-policy/,
+2026-12-19,openrouter,akashml,AkashML,https://openrouter.ai/api/v1/providers,,https://akashml.com/privacy,
+2026-12-19,openrouter,alibaba,Alibaba,https://openrouter.ai/api/v1/providers,SG,https://www.alibabacloud.com/help/en/legal/latest/alibaba-cloud-international-website-privacy-policy,
+2026-12-19,openrouter,amazon-bedrock,Amazon Bedrock,https://openrouter.ai/api/v1/providers,,https://aws.amazon.com/privacy,
+2026-12-19,openrouter,amazon-nova,Amazon Nova,https://openrouter.ai/api/v1/providers,US,,
+2026-12-19,openrouter,ambient,Ambient,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,antdigital,Ant Digital,https://openrouter.ai/api/v1/providers,MY SG,https://maas-global.oss-ap-southeast-1.aliyuncs.com/Privacy%20Policy%20Legal.pdf,
+2026-12-19,openrouter,anthropic,Anthropic,https://openrouter.ai/api/v1/providers,,https://www.anthropic.com/legal/privacy,
+2026-12-19,openrouter,anyscale,Anyscale,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,arcee-ai,Arcee AI,https://openrouter.ai/api/v1/providers,US,,
+2026-12-19,openrouter,assemblyai,AssemblyAI,https://openrouter.ai/api/v1/providers,US,https://www.assemblyai.com/legal/privacy-policy,
+2026-12-19,openrouter,atlas-cloud,AtlasCloud,https://openrouter.ai/api/v1/providers,,https://www.atlascloud.ai/privacy,
+2026-12-19,openrouter,avian,Avian,https://openrouter.ai/api/v1/providers,,https://avian.io/privacy,
+2026-12-19,openrouter,azure,Azure,https://openrouter.ai/api/v1/providers,,https://www.microsoft.com/licensing/terms/product/PrivacyandSecurityTerms/MCA,
+2026-12-19,openrouter,baidu,Baidu,https://openrouter.ai/api/v1/providers,,https://intl.cloud.baidu.com/en/doc/Agreements/s/Plr0fi68q-intl-en,
+2026-12-19,openrouter,baseten,BaseTen,https://openrouter.ai/api/v1/providers,,https://www.baseten.co/privacy-policy,
+2026-12-19,openrouter,black-forest-labs,Black Forest Labs,https://openrouter.ai/api/v1/providers,,https://bfl.ai/legal/privacy-policy,
+2026-12-19,openrouter,celeris,Celeris,https://openrouter.ai/api/v1/providers,US,https://celeris.ai/privacy,
+2026-12-19,openrouter,cerebras,Cerebras,https://openrouter.ai/api/v1/providers,,https://www.cerebras.ai/privacy-policy,
+2026-12-19,openrouter,chutes,Chutes,https://openrouter.ai/api/v1/providers,,https://chutes.ai/privacy,
+2026-12-19,openrouter,cirrascale,Cirrascale,https://openrouter.ai/api/v1/providers,,https://www.cirrascale.com/privacy-policy,
+2026-12-19,openrouter,clarifai,Clarifai,https://openrouter.ai/api/v1/providers,US,https://www.clarifai.com/company/privacy-policy,
+2026-12-19,openrouter,claude-on-aws,Claude Platform on AWS,https://openrouter.ai/api/v1/providers,,https://www.anthropic.com/legal/privacy,
+2026-12-19,openrouter,cloudflare,Cloudflare,https://openrouter.ai/api/v1/providers,,https://developers.cloudflare.com/workers-ai/privacy,
+2026-12-19,openrouter,cohere,Cohere,https://openrouter.ai/api/v1/providers,,https://cohere.com/privacy,
+2026-12-19,openrouter,confidential-ai,Confidential AI,https://openrouter.ai/api/v1/providers,SV US,https://confidential.ai/legal/privacy-policy,
+2026-12-19,openrouter,coreweave,CoreWeave,https://openrouter.ai/api/v1/providers,US,https://docs.coreweave.com/policies/terms-of-service/privacy-policy,
+2026-12-19,openrouter,cosine,Cosine,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,crucible,Crucible,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,crusoe,Crusoe,https://openrouter.ai/api/v1/providers,,https://legal.crusoe.ai/open-router#cloud-privacy-policy,
+2026-12-19,openrouter,darkbloom,Darkbloom,https://openrouter.ai/api/v1/providers,,https://www.darkbloom.dev/privacy.html,
+2026-12-19,openrouter,databricks,Databricks,https://openrouter.ai/api/v1/providers,,https://www.databricks.com/legal/privacynotice,
+2026-12-19,openrouter,decart,Decart,https://openrouter.ai/api/v1/providers,US,https://cogito.decart.ai/legal/privacy,
+2026-12-19,openrouter,deepgram,Deepgram,https://openrouter.ai/api/v1/providers,,https://deepgram.com/privacy,
+2026-12-19,openrouter,deepinfra,DeepInfra,https://openrouter.ai/api/v1/providers,,https://deepinfra.com/privacy,
+2026-12-19,openrouter,deepseek,DeepSeek,https://openrouter.ai/api/v1/providers,,https://chat.deepseek.com/downloads/DeepSeek%20Privacy%20Policy.html,
+2026-12-19,openrouter,dekallm,DekaLLM,https://openrouter.ai/api/v1/providers,ID,https://www.cloudeka.id/id/privacy-policy/,
+2026-12-19,openrouter,digitalocean,DigitalOcean,https://openrouter.ai/api/v1/providers,,https://www.digitalocean.com/legal/privacy-policy,
+2026-12-19,openrouter,doubleword,Doubleword,https://openrouter.ai/api/v1/providers,AU BE CA DE ES FI FR GB IE IL IN IS IT JP KR NL PL SE SG US,https://doubleword.ai/privacy,
+2026-12-19,openrouter,elevenlabs,ElevenLabs,https://openrouter.ai/api/v1/providers,,https://elevenlabs.io/privacy-policy,
+2026-12-19,openrouter,fake-provider,FakeProvider,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,featherless,Featherless,https://openrouter.ai/api/v1/providers,US,https://featherless.ai/privacy,
+2026-12-19,openrouter,fireworks,Fireworks,https://openrouter.ai/api/v1/providers,,https://fireworks.ai/privacy-policy,
+2026-12-19,openrouter,fish-audio,Fish Audio,https://openrouter.ai/api/v1/providers,,https://fish.audio/privacy,
+2026-12-19,openrouter,friendli,Friendli,https://openrouter.ai/api/v1/providers,,https://friendli.ai/privacypolicy,
+2026-12-19,openrouter,gmicloud,GMICloud,https://openrouter.ai/api/v1/providers,US,https://docs.gmicloud.ai/privacy,
+2026-12-19,openrouter,google-ai-studio,Google AI Studio,https://openrouter.ai/api/v1/providers,,https://cloud.google.com/terms/cloud-privacy-notice,
+2026-12-19,openrouter,google-vertex,Google,https://openrouter.ai/api/v1/providers,,https://cloud.google.com/terms/cloud-privacy-notice,
+2026-12-19,openrouter,groq,Groq,https://openrouter.ai/api/v1/providers,,https://groq.com/privacy-policy/,
+2026-12-19,openrouter,heygen,HeyGen,https://openrouter.ai/api/v1/providers,,https://www.heygen.com/privacy,
+2026-12-19,openrouter,hyperbolic,Hyperbolic,https://openrouter.ai/api/v1/providers,US,https://hyperbolic.ai/privacy,
+2026-12-19,openrouter,inception,Inception,https://openrouter.ai/api/v1/providers,,https://www.inceptionlabs.ai/terms#privacy-policy,
+2026-12-19,openrouter,inceptron,Inceptron,https://openrouter.ai/api/v1/providers,FI,https://www.inceptron.io/privacy,
+2026-12-19,openrouter,inferact-vllm,Inferact vLLM,https://openrouter.ai/api/v1/providers,FI US,https://inferact.ai/privacy-policy,
+2026-12-19,openrouter,inference-net,InferenceNet,https://openrouter.ai/api/v1/providers,,https://inference.net/privacy-policy,
+2026-12-19,openrouter,infermatic,Infermatic,https://openrouter.ai/api/v1/providers,,https://infermatic.ai/privacy-policy/,
+2026-12-19,openrouter,inflection,Inflection,https://openrouter.ai/api/v1/providers,,https://inflection.ai/privacy-policy,
+2026-12-19,openrouter,inworld,Inworld,https://openrouter.ai/api/v1/providers,US,https://inworld.ai/privacy,
+2026-12-19,openrouter,io-net,Io Net,https://openrouter.ai/api/v1/providers,,https://io.net/privacy,
+2026-12-19,openrouter,ionstream,Ionstream,https://openrouter.ai/api/v1/providers,US,https://ionstream.ai/privacy-policy/,
+2026-12-19,openrouter,juice,Juice,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,krea,Krea,https://openrouter.ai/api/v1/providers,,https://www.krea.ai/privacy-policy,
+2026-12-19,openrouter,kt,KT,https://openrouter.ai/api/v1/providers,KR,https://tokenfactory.kt.com/terms/privacy,
+2026-12-19,openrouter,langchain,LangChain,https://openrouter.ai/api/v1/providers,,https://www.langchain.com/privacy-policy,
+2026-12-19,openrouter,liquid,Liquid,https://openrouter.ai/api/v1/providers,,https://www.liquid.ai/privacy-policy,
+2026-12-19,openrouter,makora,Makora,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,mancer,Mancer 2,https://openrouter.ai/api/v1/providers,,https://mancer.tech/privacy,
+2026-12-19,openrouter,mara,Mara,https://openrouter.ai/api/v1/providers,US,https://www.mara.com/mara-legals/ai-policies#cloud-pp,
+2026-12-19,openrouter,meta,Meta,https://openrouter.ai/api/v1/providers,,https://www.facebook.com/privacy/policy/,
+2026-12-19,openrouter,minimax,Minimax,https://openrouter.ai/api/v1/providers,US,https://www.minimax.io/platform/protocol/privacy-policy,
+2026-12-19,openrouter,mistral,Mistral,https://openrouter.ai/api/v1/providers,,https://mistral.ai/terms/#privacy-policy,
+2026-12-19,openrouter,modal,Modal,https://openrouter.ai/api/v1/providers,,https://modal.com/legal/privacy-policy,
+2026-12-19,openrouter,modelrun,ModelRun,https://openrouter.ai/api/v1/providers,US,https://www.modular.com/legal/privacy,
+2026-12-19,openrouter,modular,Modular,https://openrouter.ai/api/v1/providers,US,https://www.runmodelrun.com/privacy-policy.html,
+2026-12-19,openrouter,moonshotai,Moonshot AI,https://openrouter.ai/api/v1/providers,SG,https://platform.moonshot.ai/docs/agreement/userprivacy,
+2026-12-19,openrouter,morph,Morph,https://openrouter.ai/api/v1/providers,US,https://morphllm.com/privacy,
+2026-12-19,openrouter,near-ai,Near AI,https://openrouter.ai/api/v1/providers,,https://near.ai/privacy-policy,
+2026-12-19,openrouter,nebius,Nebius,https://openrouter.ai/api/v1/providers,,https://docs.nebius.com/legal/studio/privacy/,
+2026-12-19,openrouter,nex-agi,Nex AGI,https://openrouter.ai/api/v1/providers,SG,https://api.nex-agi.cn/privacy-policy,
+2026-12-19,openrouter,nextbit,NextBit,https://openrouter.ai/api/v1/providers,ES,https://www.nextbit256.com/docs/privacy-policy,
+2026-12-19,openrouter,novita,Novita,https://openrouter.ai/api/v1/providers,,https://novita.ai/legal/privacy-policy,
+2026-12-19,openrouter,nscale,Nscale,https://openrouter.ai/api/v1/providers,,https://www.nscale.com/policies/privacy-policy,
+2026-12-19,openrouter,nvidia,Nvidia,https://openrouter.ai/api/v1/providers,US,https://www.nvidia.com/en-us/about-nvidia/privacy-policy/,
+2026-12-19,openrouter,ollama,Ollama,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,open-inference,OpenInference,https://openrouter.ai/api/v1/providers,,https://www.openinference.ai/privacy,
+2026-12-19,openrouter,openai,OpenAI,https://openrouter.ai/api/v1/providers,,https://openai.com/policies/privacy-policy/,
+2026-12-19,openrouter,ornn,Ornn,https://openrouter.ai/api/v1/providers,,https://ornn.com/privacy-policy,
+2026-12-19,openrouter,parallel,Parallel,https://openrouter.ai/api/v1/providers,US,https://parallel.ai/privacy-policy,
+2026-12-19,openrouter,parasail,Parasail,https://openrouter.ai/api/v1/providers,,https://www.parasail.io/legal/privacy-policy,
+2026-12-19,openrouter,pareto-alpha,ParetoAlpha,https://openrouter.ai/api/v1/providers,US,https://paretoalphainference.com/privacy,
+2026-12-19,openrouter,pareto-inference,Pareto Inference,https://openrouter.ai/api/v1/providers,US,https://paretoinference.com/privacy,
+2026-12-19,openrouter,particle-ai,Particle AI,https://openrouter.ai/api/v1/providers,TH US,https://particle.ai/privacy/,
+2026-12-19,openrouter,pearl-research,Pearl Research,https://openrouter.ai/api/v1/providers,AU CZ DE ES IL SE US,https://pearlresearch.ai/legal/privacy,
+2026-12-19,openrouter,perceptron,Perceptron,https://openrouter.ai/api/v1/providers,,https://www.perceptron.inc/privacy-policy,
+2026-12-19,openrouter,perplexity,Perplexity,https://openrouter.ai/api/v1/providers,,https://www.perplexity.ai/hub/legal/privacy-policy,
+2026-12-19,openrouter,phala,Phala,https://openrouter.ai/api/v1/providers,,https://redpill.ai/privacy,
+2026-12-19,openrouter,poolside,Poolside,https://openrouter.ai/api/v1/providers,,https://poolside.ai/legal/privacy,
+2026-12-19,openrouter,primalabs,PrimaLabs,https://openrouter.ai/api/v1/providers,,https://www.primalabs.ai/privacy,
+2026-12-19,openrouter,primeintellect,PrimeIntellect,https://openrouter.ai/api/v1/providers,,https://www.primeintellect.ai/privacy-policy,
+2026-12-19,openrouter,quiver,Quiver,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,recraft,Recraft,https://openrouter.ai/api/v1/providers,,https://www.recraft.ai/legal/privacy,
+2026-12-19,openrouter,recursive,Recursive,https://openrouter.ai/api/v1/providers,,https://recursive.com/legal/privacy-policy,
+2026-12-19,openrouter,reflection,Reflection,https://openrouter.ai/api/v1/providers,CA US,https://reflection.ai/legal/privacy-policy,
+2026-12-19,openrouter,reka,Reka,https://openrouter.ai/api/v1/providers,,https://reka.ai/legal/privacy-policy,
+2026-12-19,openrouter,relace,Relace,https://openrouter.ai/api/v1/providers,,https://relace.ai/legal/privacy-policy,
+2026-12-19,openrouter,respan,Respan,https://openrouter.ai/api/v1/providers,,https://respan.ai/legal/privacy-policy,
+2026-12-19,openrouter,river,River,https://openrouter.ai/api/v1/providers,FI IS,https://river.ai/privacy-policy,
+2026-12-19,openrouter,runway,Runway,https://openrouter.ai/api/v1/providers,,https://runwayml.com/privacy-policy,
+2026-12-19,openrouter,sail-research,Sail Research,https://openrouter.ai/api/v1/providers,,https://www.sailresearch.com/privacy,
+2026-12-19,openrouter,sakana,Sakana AI,https://openrouter.ai/api/v1/providers,,https://console.sakana.ai/privacy-policy,
+2026-12-19,openrouter,sambanova,SambaNova,https://openrouter.ai/api/v1/providers,,https://sambanova.ai/privacy-policy,
+2026-12-19,openrouter,scaledown,ScaleDown,https://openrouter.ai/api/v1/providers,,https://scaledown.ai/privacy,
+2026-12-19,openrouter,seed,Seed,https://openrouter.ai/api/v1/providers,,https://docs.byteplus.com/en/docs/legal/docs-privacy-policy,
+2026-12-19,openrouter,siliconflow,SiliconFlow,https://openrouter.ai/api/v1/providers,US,https://docs.siliconflow.com/en/legals/privacy-policy,
+2026-12-19,openrouter,sourceful,Sourceful,https://openrouter.ai/api/v1/providers,,https://www.sourceful.com/legal/privacy-policy,
+2026-12-19,openrouter,speechify,Speechify,https://openrouter.ai/api/v1/providers,,https://speechify.com/privacy/,
+2026-12-19,openrouter,stealth,Stealth,https://openrouter.ai/api/v1/providers,,,
+2026-12-19,openrouter,stepfun,StepFun,https://openrouter.ai/api/v1/providers,US,,
+2026-12-19,openrouter,streamlake,StreamLake,https://openrouter.ai/api/v1/providers,,https://www.streamlake.ai/document/DOC/mgkci47q13qr66h9i54,
+2026-12-19,openrouter,subquadratic,Subquadratic,https://openrouter.ai/api/v1/providers,,https://subq.ai/privacy-policy,
+2026-12-19,openrouter,switchpoint,Switchpoint,https://openrouter.ai/api/v1/providers,US,,
+2026-12-19,openrouter,tencent,Tencent,https://openrouter.ai/api/v1/providers,SG,https://www.tencentcloud.com/en/document/product/1300/78952,
+2026-12-19,openrouter,tenstorrent,Tenstorrent,https://openrouter.ai/api/v1/providers,US,https://tenstorrent.com/privacy,
+2026-12-19,openrouter,thinkingmachines,Thinking Machines,https://openrouter.ai/api/v1/providers,,https://thinkingmachines.ai/legal/tml-free-research-api-tier-privacy-notice.pdf,
+2026-12-19,openrouter,tinfoil,Tinfoil,https://openrouter.ai/api/v1/providers,,https://tinfoil.sh/privacy,
+2026-12-19,openrouter,together,Together,https://openrouter.ai/api/v1/providers,,https://www.together.ai/privacy,
+2026-12-19,openrouter,typesafe,TypeSafe,https://openrouter.ai/api/v1/providers,,https://typesafe.ai/legal/privacy-policy,
+2026-12-19,openrouter,unbiased,Unbiased,https://openrouter.ai/api/v1/providers,,https://unbiased.ai/terms/#privacy-policy,
+2026-12-19,openrouter,upstage,Upstage,https://openrouter.ai/api/v1/providers,,https://www.upstage.ai/privacy-policy,
+2026-12-19,openrouter,venice,Venice,https://openrouter.ai/api/v1/providers,US,https://venice.ai/legal/privacy-policy,
+2026-12-19,openrouter,voyageai,VoyageAI by MongoDB,https://openrouter.ai/api/v1/providers,,https://www.voyageai.com/privacy,
+2026-12-19,openrouter,wafer,Wafer,https://openrouter.ai/api/v1/providers,,https://www.wafer.ai/privacy-policy,
+2026-12-19,openrouter,xai,xAI,https://openrouter.ai/api/v1/providers,,https://x.ai/legal/privacy-policy,
+2026-12-19,openrouter,xiaomi,Xiaomi,https://openrouter.ai/api/v1/providers,NL SG,https://platform.xiaomimimo.com/#/docs/terms/privacy-policy,
+2026-12-19,openrouter,z-ai,Z.AI,https://openrouter.ai/api/v1/providers,SG,https://chat.z.ai/legal-agreement/privacy-policy,
