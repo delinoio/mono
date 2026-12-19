@@ -226,6 +226,12 @@ func (s *State) alerts(base Alert, prior int64, thresholds []int) {
 // Settle charges actual usage, including overages, to the original windows.
 // Pass zero for known unbilled failures. Never infer zero from unknown usage.
 func (s *State) Settle(id string, cost, tokens int64, now time.Time) error {
+	return s.SettleWithBudgets(id, cost, tokens, now, nil)
+}
+
+// SettleWithBudgets reports every settled balance to the transaction owner,
+// independently of any ledger-specific threshold or overage alerts.
+func (s *State) SettleWithBudgets(id string, cost, tokens int64, now time.Time, observe func(scope string, period Period, used, amount int64)) error {
 	if cost < 0 || tokens < 0 {
 		return ErrInvalid
 	}
@@ -258,6 +264,9 @@ func (s *State) Settle(id string, cost, tokens int64, now time.Time) error {
 			alert.Period = Lifetime
 			alert.Used = a.Used
 			s.alerts(alert, a.Used-cost, nil)
+			if observe != nil {
+				observe(scope.ID, alert.Period, alert.Used, alert.Amount)
+			}
 		}
 		for _, w := range scope.Limits.Windows {
 			key, end, _ := w.bucket(res.At)
@@ -271,6 +280,9 @@ func (s *State) Settle(id string, cost, tokens int64, now time.Time) error {
 			alert.Period = w.Period
 			alert.Used = b.Used
 			s.alerts(alert, b.Used-cost, w.Thresholds)
+			if observe != nil {
+				observe(scope.ID, alert.Period, alert.Used, alert.Amount)
+			}
 		}
 	}
 	delete(s.Active, id)
