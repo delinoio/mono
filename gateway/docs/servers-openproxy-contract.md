@@ -1,0 +1,45 @@
+# OpenProxy Gateway
+
+## Scope
+
+The gateway lives in `servers/openproxy/`.
+
+## Runtime and Language
+
+Go, with PostgreSQL for shared durable state.
+
+## Users and Operators
+
+Operators, authorized workspaces and SDK clients.
+
+## Interfaces and Contracts
+
+Enforce workspace and logical key membership before admission. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
+
+## Storage
+
+Use UUID v7 internally. Commit budget, queue, revocation, request identity and settlement transitions under PostgreSQL transactions across replicas. Avoid remote I/O in transactions. Keep media at its originating provider. R2 migration does not apply because the proxy has no copy. Recheck workspace grants, account and expiry on each reference.
+
+## Security
+
+Require an explicit database URL and installation key. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
+
+## Logging
+
+Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies, tokens, secret references and upstream diagnostics.
+
+## Build and Test
+
+Run go test ./... and go test -race ./... from the root. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
+
+## Dependencies and Integrations
+
+PostgreSQL, versioned Connect bindings, provider APIs and local secret stores.
+
+## Change Triggers
+
+Update this contract and affected consumers when interfaces, persistence or permissions change. Update the project index for ownership changes.
+
+## References
+
+[Project](project-openproxy.md) · [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md)

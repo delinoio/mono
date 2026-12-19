@@ -2,7 +2,7 @@
 
 ## Configuration ownership
 
-The base has no application services, environment selectors, secret provider integration or production credentials. New services must define their configuration schema, validation, local defaults and credential boundaries in their domain contracts.
+New services must define their configuration schema, validation, local defaults and credential boundaries in their domain contracts.
 
 ## Local state
 

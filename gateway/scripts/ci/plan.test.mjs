@@ -42,12 +42,14 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     quality: false,
     format: false,
     fixtures: false,
+    runtime: false,
   });
   f.write("assets/image.svg");
   assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
     quality: false,
     format: false,
     fixtures: false,
+    runtime: false,
   });
 });
 
@@ -58,6 +60,7 @@ test("documentation changes select formatting without fixtures", (t) => {
     quality: true,
     format: true,
     fixtures: false,
+    runtime: false,
   });
 });
 
@@ -70,6 +73,7 @@ test("every shared fixture input selects tests", async (t) => {
     "pnpm-workspace.yaml",
     "rstack.config.ts",
     "lefthook.yml",
+    "turbo.json",
     "scripts/install-git-hooks.sh",
     "scripts/ci/plan.mjs",
     "scripts/ci/format-changed.test.mjs",
@@ -80,6 +84,52 @@ test("every shared fixture input selects tests", async (t) => {
       const result = plan(f.cwd, f.base, f.commit());
       assert.equal(result.quality, true);
       assert.equal(result.fixtures, true);
+    });
+  }
+});
+
+test("Go module, data and distribution changes select runtime checks", (t) => {
+  const f = fixture(t);
+  let base = f.base;
+  for (const path of [
+    "go.mod",
+    "go.sum",
+    "servers/openproxy/handler.go",
+    "servers/openproxy/schema.sql",
+    "cmds/openproxy/main.go",
+    "packaging/openproxy/Dockerfile",
+    "scripts/ci/plan.mjs",
+    ".github/workflows/CI.yml",
+  ]) {
+    f.write(path);
+    const head = f.commit();
+    assert.equal(plan(f.cwd, base, head).runtime, true, path);
+    base = head;
+  }
+});
+
+test("embedded assets and bindings select both checks on edits, renames and removal", (t) => {
+  const f = fixture(t);
+  const file = "apps/openproxy/with space.html";
+  f.write(file);
+  const added = f.commit();
+  f.git("mv", file, "external.html");
+  const renamed = f.commit();
+  f.write("protos/openproxy/v1/contract.proto");
+  const schema = f.commit();
+  f.git("rm", "protos/openproxy/v1/contract.proto");
+  const removed = f.commit();
+  for (const [base, head] of [
+    [f.base, added],
+    [added, renamed],
+    [renamed, schema],
+    [schema, removed],
+  ]) {
+    assert.deepEqual(plan(f.cwd, base, head), {
+      quality: true,
+      format: false,
+      fixtures: true,
+      runtime: true,
     });
   }
 });
@@ -95,6 +145,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     quality: true,
     format: true,
     fixtures: true,
+    runtime: true,
   });
 });
 
@@ -107,6 +158,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     quality: false,
     format: false,
     fixtures: false,
+    runtime: false,
   });
 });
 
@@ -134,7 +186,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\n",
+    "quality=true\nformat=true\nfixtures=false\nruntime=false\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),

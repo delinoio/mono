@@ -2,7 +2,7 @@
 
 ## Scope
 
-The base repository contains shared instructions, skills, documentation templates and formatting infrastructure. It has no runtime projects, native build workspace, generated protocol bindings, deployment targets or release credentials.
+The base repository contains shared instructions, skills, documentation templates and formatting infrastructure. See [OpenProxy](project-openproxy.md) for the Go workspace and embedded console.
 
 ## Installation
 
@@ -10,11 +10,11 @@ Use Node.js 24 from `.nvmrc` and pnpm 10.26.2 from `package.json`. Run `pnpm ins
 
 ## Task orchestration
 
-The pinned `turbo` dependency and root `turbo.json` orchestrate packages selected by `pnpm-workspace.yaml`: `apps/*`, `packages/*` and `servers/*`. The base has no runtime packages yet; commands only run tasks that exist in package scripts.
+The pinned `turbo` dependency and root `turbo.json` orchestrate packages selected by `pnpm-workspace.yaml`: `apps/*`, `packages/*` and `servers/*`.
 
 Root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm typecheck` delegate to `turbo run`. Root `pnpm test` runs workspace tests and the repository-wide `test:tooling` task. The latter runs the existing formatter and hook fixtures directly and is registered as `//#test:tooling`. It is uncached so each invocation checks the current Git and hook environment. `prepare`, `format` and `format:check` remain direct commands: hook installation has side effects, and formatting depends on Git revisions, staged changes and untracked files rather than package inputs.
 
-Root `pnpm dev` starts all workspace development servers together through the unfiltered `turbo run dev` command. Each workspace package that owns a development server exposes it through its `dev` script. Packages without a development server do not need a `dev` script. Package-specific development is available through an explicit filtered command; the root command always selects all packages. The base currently has no development servers to start.
+Root `pnpm dev` starts all workspace development servers together through the unfiltered `turbo run dev` command. Each workspace package that owns a development server exposes it through its `dev` script. Packages without a development server do not need a `dev` script. Package-specific development is available through an explicit filtered command; the root command always selects all packages.
 
 Define each workspace task in its owning `package.json`. Declare workspace dependencies so Turbo can order tasks: builds depend on dependency builds, tests depend on dependency builds, and lint and typecheck tasks depend on their corresponding dependency tasks. Build output defaults to `dist/**`; packages with other outputs must override them in a package-local `turbo.json` that extends `//`. Declare any additional test reports or incremental compiler outputs there. Development tasks are persistent and uncached.
 
@@ -32,13 +32,28 @@ CI requires an explicit comparison and rejects local `--staged` and `--all` mode
 
 ## Validation
 
-Run `pnpm test` for formatter, hook and change-planning fixtures. CI plans affected fixtures and `pnpm format:check --base <sha> --head <sha>` on Ubuntu for pull requests, main pushes and manual dispatch. PR comparisons use the pull request base and head. Push comparisons use the prior and current commits. Manual comparisons use the merge base with `origin/main`; an optional `base` input selects another existing revision. A root push has no previous commit, so CI creates a local empty-tree comparison commit without pushing it. No full manual mode or macOS runners are configured.
+Run `pnpm test` for the embedded console and the formatter, hook and change-planning fixtures. CI plans affected fixtures and `pnpm format:check --base <sha> --head <sha>` on Ubuntu for pull requests, main pushes and manual dispatch. PR comparisons use the pull request base and head. Push comparisons use the prior and current commits. Manual comparisons use the merge base with `origin/main`; an optional `base` input selects another existing revision. A root push has no previous commit, so CI creates a local empty-tree comparison commit without pushing it. No full manual mode or macOS runners are configured.
 
-The `changes` job resolves that comparison and runs `scripts/ci/plan.mjs` without installing dependencies. It publishes `base`, `head`, `format`, `fixtures` and `quality` outputs. Formatting uses the existing formatter's changed-file selection; Rstack still owns exclusions. Fixtures run for changes, deletions or renames affecting `scripts/ci/`, `scripts/install-git-hooks.sh`, `.github/workflows/CI.yml`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rstack.config.ts` or `lefthook.yml`. Documentation-only changes select formatting without fixtures. The `quality` job runs when either check is selected and passes the exact comparison to formatting. Empty comparisons or changes with no validation inputs skip `quality`. The planner records the checkout revision, comparison and selections in logs and the job summary. New shared validation dependencies must update the planner inputs.
+The `changes` job resolves that comparison and runs `scripts/ci/plan.mjs` without installing dependencies. It publishes `base`, `head`, `format`, `fixtures`, `quality` and `runtime` outputs. The planner records the checkout revision, comparison and selections in logs and the job summary. Include deleted and renamed paths when selecting tests. Update the planner when shared validation dependencies change.
 
-Each CI run records the validation revision, comparison revisions, commands and results in its logs and job summary. Runtime and platform acceptance must be added with the owning project. Passing shared fixtures does not establish runtime or release acceptance.
+- The `quality` job runs if the formatter selects changed files or the planner selects fixtures. Pass the exact comparison to formatting. Rstack owns exclusions. Documentation-only changes select formatting without tests. Empty comparisons skip both validation jobs.
+- Run fixtures with root `pnpm test` for changes to `scripts/install-git-hooks.sh`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rstack.config.ts`, `turbo.json` or `lefthook.yml`.
+- Run runtime checks for changes to Go files, `go.mod`, `go.sum` and non-Markdown files under `cmds/openproxy/`, `servers/openproxy/` or `packaging/openproxy/`.
+- Run both test groups for changes to `.github/workflows/CI.yml`, `scripts/ci/` or non-Markdown files in `apps/openproxy/` and `protos/openproxy/`. The compiled binary embeds the console assets.
 
-The `ci-result` job aggregates validation through `needs`, including `changes` and `quality`. It runs with `always()` so dependency failures do not skip the aggregate check. Failed or cancelled dependencies fail `ci-result`. The `changes` job must succeed; a skipped `quality` job passes only when the planner selected no validation. Successful dependencies and other skipped dependencies pass. Every new PR validation job must be included in `ci-result.needs`. The aggregate job runs on Ubuntu for the same PR, main-push and manual-dispatch events.
+The `runtime` job uses Go 1.26.x. Check module integrity and tidiness with `go mod verify` and `go mod tidy -diff`. Check tracked Go files with `gofmt -l`. Run `go vet ./...` and `go test -race -count=1 ./...` from the repository root. Set `OPENPROXY_TEST_DATABASE_URL` only for tests and point it at an isolated disposable PostgreSQL database. CI uses PostgreSQL 17. Never supply a production database.
+
+Regenerate bindings from the root with protoc 37.0, protoc-gen-go v1.36.12 and protoc-gen-connect-go v1.21.0. CI compares a clean generation with all committed Go and Connect bindings to detect missing, stale and obsolete files.
+
+```sh
+protoc --go_out=. --go_opt=paths=source_relative \
+  --connect-go_out=. --connect-go_opt=paths=source_relative \
+  "protos/openproxy/v1/"*.proto
+```
+
+Each CI run records the validation revision, comparison revisions, commands and results in its logs and job summary. Passing the fixtures and runtime tests does not establish live-account, accessibility, performance or release acceptance.
+
+The `ci-result` job aggregates `changes`, `quality` and `runtime` through `needs`. It runs with `always()` so dependency failures do not skip the aggregate check. Failed or cancelled dependencies fail `ci-result`. The `changes` job must succeed. Each skipped validation job must have a false selection in the plan. Every new PR validation job must be included in `ci-result.needs`. The aggregate job runs on Ubuntu for the same PR, main-push and manual-dispatch events.
 
 ## Assets and licensing
 
