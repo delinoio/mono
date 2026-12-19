@@ -298,13 +298,13 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 	case "config.get":
 		return cfg, nil
 	case "provider.list":
-		return namedSettings(cfg.Providers), nil
+		return s.providerInfo(ws, cfg, now), nil
 	case "alias.list":
 		return namedSettings(cfg.Aliases), nil
 	case "credential.list":
-		out := []credentialInfo{}
+		out := []keyInfo{}
 		for _, c := range namedSettings(sp.Credentials) {
-			out = append(out, masked(c))
+			out = append(out, s.keyInfo(ws, c, now))
 		}
 		return out, nil
 	case "policy.get":

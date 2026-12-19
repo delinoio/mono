@@ -44,6 +44,10 @@ Run go test ./... and go test -race ./... from the root. Exercise replica races 
 
 Use `pnpm dev` after setting the [installation environment](../OPERATIONS.md#installation-and-environment). Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./servers/delino-gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../servers/delino-gateway/acceptance/README.md) and [packaging checks](../packaging/delino-gateway/README.md) on a clean revision.
 
+## Operator diagnostics
+
+Project credential quota and cooldown from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
+
 ## Dependencies and Integrations
 
 PostgreSQL, versioned Connect bindings, provider APIs and local secret stores.
