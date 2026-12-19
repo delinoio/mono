@@ -359,6 +359,37 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 	return q, nil
 }
 
+// Revalidate rechecks every grant that Prepare resolved for q, immediately
+// before dispatch. Prepare captured upstream identifiers under an earlier
+// transaction; a referenced record or pagination cursor may since have
+// expired or been removed, and the provider must not receive those
+// identifiers. account is the provider account selected for dispatch and
+// must satisfy the account constraint that the references imposed.
+func (s *State) Revalidate(g Grant, q Request, account string, now time.Time) error {
+	if q.Account != "" && q.Account != account {
+		return ErrUnavailable
+	}
+	check := func(r Record, ok bool) error {
+		if !ok || !r.allowed(g, now) || r.Account != account {
+			return ErrUnavailable
+		}
+		return nil
+	}
+	for _, id := range q.refs {
+		r, ok := s.Records[id]
+		if err := check(r, ok); err != nil {
+			return err
+		}
+	}
+	for _, id := range q.cursors {
+		r, ok := s.Cursors[id]
+		if err := check(r, ok); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Unavailable retires a direct mapping after its provider confirms it is
 // gone. A failed follow-up or empty page cannot invalidate an input resource.
 func (s *State) Unavailable(q Request, account string, status int) {
