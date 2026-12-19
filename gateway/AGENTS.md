@@ -174,3 +174,5 @@
 - [Repository workflow](docs/repository-workflow-contract.md) owns CI, release, allocation-validation records and validation procedures.
 - [Environment ownership](docs/repository-environment-contract.md) owns development selectors, service configuration, child environments and shutdown.
 - Read scoped instructions in every affected domain, including cross-domain consumers.
+
+- [OpenProxy](docs/project-openproxy.md) owns the root Go module and coordinates the gateway, CLI, embedded console, protocol and distribution.

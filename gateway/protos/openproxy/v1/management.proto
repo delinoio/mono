@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+package openproxy.v1;
+option go_package = "github.com/delinoio/openproxy/protos/openproxy/v1;openproxyv1";
+
+service ManagementService {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+}
+message ExecuteRequest {
+  string action = 1;
+  string workspace = 2;
+  // A single JSON object. Preserve decimal strings and int64 micro-USD exactly.
+  string input_json = 3;
+}
+message ExecuteResponse {
+  string request_id = 1;
+  string result_json = 2;
+}
+message Failure {
+  string request_id = 1;
+  string code = 2;
+  bool retryable = 3;
+}

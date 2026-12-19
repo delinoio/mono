@@ -1,6 +1,6 @@
 # Documentation Catalog
 
-`docs/` is the source of truth for repository contracts. This base contains no runtime projects.
+`docs/` is the source of truth for repository contracts.
 
 ## Repository contracts
 
@@ -17,7 +17,13 @@
 
 ## Project catalog
 
-No projects are registered. Before implementation, add `project-<id>.md`, at least one `<domain>-<project-or-component>-<contract>.md`, and their links here. Use lowercase kebab-case IDs and domain prefixes `apps`, `cmds`, `servers`, `crates`, `protos`, or `packages`.
+### [OpenProxy](project-openproxy.md)
+
+- [Gateway](servers-openproxy-contract.md)
+- [Operator command](cmds-openproxy-contract.md)
+- [Web console](apps-openproxy-contract.md)
+- [API](protos-openproxy-contract.md)
+- [Distribution](packages-openproxy-contract.md)
 
 ## Instruction update policy
 

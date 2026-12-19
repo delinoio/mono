@@ -6,13 +6,13 @@ import { fileURLToPath } from "node:url";
 import { changedFormatFiles } from "./format-changed.mjs";
 
 const fixtureInputs = new Set([
-  ".github/workflows/CI.yml",
   ".nvmrc",
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "rstack.config.ts",
   "lefthook.yml",
+  "turbo.json",
   "scripts/install-git-hooks.sh",
 ]);
 
@@ -24,10 +24,30 @@ export function plan(cwd, base, head) {
     ["diff", "--name-only", "--no-renames", "-z", base, head, "--"],
     { cwd, encoding: "utf8" },
   ).split("\0");
-  const fixtures = paths.some(
-    (path) => fixtureInputs.has(path) || path.startsWith("scripts/ci/"),
+  const shared = paths.some(
+    (path) =>
+      path === ".github/workflows/CI.yml" || path.startsWith("scripts/ci/"),
   );
-  return { quality: format || fixtures, format, fixtures };
+  // Browser assets are compiled into the binary. Protocol edits can affect
+  // both the console and the generated Go clients, even on a deletion.
+  const client = paths.some(
+    (path) =>
+      /^(apps|protos)\/openproxy\//u.test(path) && !path.endsWith(".md"),
+  );
+  const fixtures =
+    shared || client || paths.some((path) => fixtureInputs.has(path));
+  const runtime =
+    shared ||
+    client ||
+    paths.some(
+      (path) =>
+        path.endsWith(".go") ||
+        path === "go.mod" ||
+        path === "go.sum" ||
+        (/^(cmds|servers|packaging)\/openproxy\//u.test(path) &&
+          !path.endsWith(".md")),
+    );
+  return { quality: format || fixtures, format, fixtures, runtime };
 }
 
 export function main(env = process.env, cwd = process.cwd()) {

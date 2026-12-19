@@ -15,3 +15,5 @@
 - [Repository defaults](../docs/repository-defaults.md)
 - [Repository workflow](../docs/repository-workflow-contract.md)
 - Register each new project and its domain contracts in [the documentation catalog](../docs/README.md) before implementation.
+
+- For `protos/openproxy/v1/`, read the [OpenProxy index](../docs/project-openproxy.md) and [API contract](../docs/protos-openproxy-contract.md).
