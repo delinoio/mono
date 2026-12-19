@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package guard applies workspace and key policies before dispatch and before
+// release to a client. An allowed tool call still requires independent
+// authorization by its executor. The gateway never runs tools.
+package guard
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+type Action string
+
+const (
+	Mask  Action = "mask"
+	Block Action = "block"
+)
+
+type Rule struct {
+	ID, Pattern string
+	Action      Action
+}
+
+// Tool identifiers are exact and case-sensitive. An omitted allowlist
+// imposes no additional restrictions. An explicitly empty allowlist denies all tools.
+type Policy struct {
+	Rules                 []Rule
+	AllowNames, DenyNames []string
+	AllowTypes, DenyTypes []string
+}
+
+// Event is safe to attach to the request trace. Never store matching text,
+// regular expressions, arguments or tool outputs here.
+type Event struct {
+	Rule, Tool, Outcome string
+}
+
+var (
+	ErrBlocked = errors.New("guard policy denied content or tool")
+	ErrInvalid = errors.New("invalid guard policy")
+	ErrPayload = errors.New("guard could not verify payload")
+	identifier = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
+)
+
+func (p Policy) tools() bool {
+	return p.AllowNames != nil || p.AllowTypes != nil || len(p.DenyNames)+len(p.DenyTypes) > 0
+}
+
+func (p Policy) Enabled() bool { return len(p.Rules) > 0 || p.tools() }
+
+func (p Policy) Validate() error {
+	_, err := compile([]Policy{p})
+	return err
+}
+
+type pattern struct {
+	Rule
+	re *regexp.Regexp
+}
+
+type inspector struct {
+	policies     []Policy
+	rules        []pattern
+	inspectTools bool
+	events       []Event
+}
+
+func compile(policies []Policy) (*inspector, error) {
+	g := &inspector{policies: policies}
+	for _, p := range policies {
+		if len(p.Rules) > 128 {
+			return nil, ErrInvalid
+		}
+		g.inspectTools = g.inspectTools || p.tools()
+		for _, list := range [][]string{p.AllowNames, p.DenyNames, p.AllowTypes, p.DenyTypes} {
+			for _, v := range list {
+				if !identifier.MatchString(v) {
+					return nil, ErrInvalid
+				}
+			}
+		}
+		seen := make(map[string]bool)
+		for _, r := range p.Rules {
+			if seen[r.ID] || !identifier.MatchString(r.ID) || len(r.Pattern) > 4096 || (r.Action != Mask && r.Action != Block) {
+				return nil, ErrInvalid
+			}
+			seen[r.ID] = true
+			re, err := regexp.Compile(r.Pattern)
+			if err != nil || re.MatchString("") {
+				return nil, ErrInvalid
+			}
+			g.rules = append(g.rules, pattern{r, re})
+		}
+	}
+	return g, nil
+}
+
+func (g *inspector) record(event Event) {
+	if !slices.Contains(g.events, event) {
+		g.events = append(g.events, event)
+	}
+}
+
+func (g *inspector) filter(text string, protected bool) (string, error) {
+	// Check all blocking rules on the original so an earlier mask cannot hide
+	// content that a more restrictive policy would have denied.
+	for _, rule := range g.rules {
+		if (protected || rule.Action == Block) && rule.re.MatchString(text) {
+			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
+			return "", ErrBlocked
+		}
+	}
+	// Compute the union of redactions on the original string. A partial
+	// redaction must never prevent a second policy from covering a longer match.
+	var hide []bool
+	for _, rule := range g.rules {
+		if rule.Action != Mask {
+			continue
+		}
+		// Bound the number of offsets allocated for dense matches.
+		matches := rule.re.FindAllStringIndex(text, 65537)
+		if len(matches) > 65536 {
+			return "", ErrPayload
+		}
+		for _, match := range matches {
+			if match[0] == match[1] {
+				continue
+			}
+			if hide == nil {
+				hide = make([]bool, len(text))
+			}
+			for pos := match[0]; pos < match[1]; pos++ {
+				hide[pos] = true
+			}
+			g.record(Event{Rule: rule.ID, Outcome: "masked"})
+		}
+	}
+	if hide == nil {
+		return text, nil
+	}
+	var out strings.Builder
+	for pos, masked := range hide {
+		if !masked {
+			out.WriteByte(text[pos])
+		} else if pos == 0 || !hide[pos-1] {
+			out.WriteString("[REDACTED]")
+		}
+	}
+	return out.String(), nil
+}
+
+func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
+	g, err := compile(policies)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(body) == 0 || (!g.inspectTools && len(g.rules) == 0) {
+		return body, nil, nil
+	}
+	obj, err := decode(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if value, ok := obj.(string); ok {
+		obj, err = g.filter(value, false)
+	} else {
+		err = g.walk(obj)
+	}
+	if err != nil {
+		return nil, g.events, err
+	}
+	if len(g.events) > 0 {
+		body, err = json.Marshal(obj)
+	}
+	return body, g.events, err
+}
+
+// Response accepts one JSON payload or a complete event stream. Use NewStream
+// when the transport delivers individual SSE events.
+func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
+	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\uFEFF")))
+	switch field, _, _ := bytes.Cut(b, []byte(":")); string(field) {
+	case "data", "event", "", "id", "retry":
+		s := NewStream(policies...)
+		if _, events, err := s.Push(body); err != nil {
+			return nil, events, err
+		}
+		if !s.enabled {
+			return body, nil, nil
+		}
+		return s.Finish()
+	}
+	return Request(body, policies...)
+}
+
+// Reject duplicate keys before filtering. Consumers that interpret the first
+// value of a duplicate field must not observe an unchecked tool or text.
+func decode(body []byte) (any, error) {
+	if !utf8.Valid(body) {
+		return nil, ErrPayload
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	obj, err := readValue(d, 0)
+	if err != nil {
+		return nil, ErrPayload
+	}
+	if _, err = d.Token(); err != io.EOF {
+		return nil, ErrPayload
+	}
+	return obj, nil
+}
+
+func readValue(d *json.Decoder, depth int) (any, error) {
+	if depth > 128 {
+		return nil, ErrPayload
+	}
+	token, err := d.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('{'):
+		obj := make(map[string]any)
+		for d.More() {
+			k, err := d.Token()
+			key, ok := k.(string)
+			if err != nil || !ok {
+				return nil, ErrPayload
+			}
+			if _, exists := obj[key]; exists {
+				return nil, ErrPayload
+			}
+			obj[key], err = readValue(d, depth+1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		_, err = d.Token()
+		return obj, err
+	case json.Delim('['):
+		list := make([]any, 0)
+		for d.More() {
+			v, err := readValue(d, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		_, err = d.Token()
+		return list, err
+	default:
+		return token, nil
+	}
+}
+
+func (g *inspector) walk(v any) error {
+	return g.walkValue(v, g.inspectTools)
+}
+
+// Only follow protocol envelopes for tool checks. Application data, including
+// schemas and argument objects, still passes through every content rule.
+func (g *inspector) walkValue(v any, inspectTools bool) error {
+	switch obj := v.(type) {
+	case map[string]any:
+		if inspectTools {
+			if err := g.checkTools(obj); err != nil {
+				return err
+			}
+		}
+		for k, child := range obj {
+			if str, ok := child.(string); ok {
+				// Redacting an identifier can change the action or resource being
+				// addressed. Block instead of rewriting those fields.
+				protected := k == "model" || k == "name" || k == "type" || k == "role" || k == "id" || strings.HasSuffix(k, "_id")
+				value, err := g.filter(str, protected)
+				if err != nil {
+					return err
+				}
+				obj[k] = value
+			} else if err := g.walkValue(child, inspectTools && toolEnvelope(obj, k)); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, child := range obj {
+			if str, ok := child.(string); ok {
+				value, err := g.filter(str, false)
+				if err != nil {
+					return err
+				}
+				obj[i] = value
+			} else if err := g.walkValue(child, inspectTools); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

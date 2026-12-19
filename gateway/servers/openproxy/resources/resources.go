@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package resources mediates provider-owned resources under an external
+// transaction. Callers supply current grants on both sides of every attempt.
+package resources
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var (
+	ErrUnavailable = errors.New("resource unavailable under current grants or route")
+	ErrInvalid     = errors.New("invalid resource request or provider result")
+	safeID         = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
+)
+
+type Kind string
+
+const (
+	File     Kind = "/v1/files"
+	Batch    Kind = "/v1/batches"
+	Video    Kind = "/api/v1/videos"
+	Response Kind = "/v1/responses"
+)
+
+type VideoStatus string
+
+const (
+	Pending    VideoStatus = "pending"
+	InProgress VideoStatus = "in_progress"
+	Completed  VideoStatus = "completed"
+	Failed     VideoStatus = "failed"
+	Cancelled  VideoStatus = "cancelled"
+	Expired    VideoStatus = "expired"
+)
+
+// Grant is supplied by the policy engine, never by the SDK. BaseURL is a
+// trusted public origin, never copied from the request's Host header.
+type Grant struct {
+	Workspace, Key, BaseURL string
+	Expires                 time.Time
+}
+
+type Record struct {
+	Workspace, Key, Account, Upstream string
+	Kind                              Kind
+	Expires                           time.Time
+	Status                            VideoStatus
+	CancellationRequested             bool
+	OutputFile, ErrorFile             string
+}
+
+type State struct {
+	Records map[string]Record
+	// Cursors never grant access to the resource at the page boundary.
+	Cursors map[string]Record
+}
+
+type Request struct {
+	Path, Query, Account string
+	Body                 []byte
+	Managed              bool
+	method, id           string
+	workspace, key       string
+	kind                 Kind
+	refs, cursors        []string
+	binary               bool
+}
+
+func newID(k Kind, now time.Time) string {
+	// Video continuation clients validate this format before submitting the job.
+	if k == Video {
+		return fmt.Sprintf("gen-vid-%d-%s", now.Unix(), rand.Text()[:20])
+	}
+	var id [16]byte
+	rand.Read(id[:])
+	binary.BigEndian.PutUint64(id[:8], uint64(now.UnixMilli())<<16|uint64(0x7000|binary.BigEndian.Uint16(id[6:8])&0x0fff))
+	id[8] = id[8]&0x3f | 0x80
+	prefix := map[Kind]string{File: "file-", Batch: "batch_", Response: "resp_"}[k]
+	return fmt.Sprintf("%s%x-%x-%x-%x-%x", prefix, id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
+func expired(t, now time.Time) bool { return !t.IsZero() && !now.Before(t) }
+func (g Grant) valid(now time.Time) bool {
+	return g.Workspace != "" && g.Key != "" && !expired(g.Expires, now)
+}
+func (r Record) allowed(g Grant, now time.Time) bool {
+	return g.valid(now) && r.Workspace == g.Workspace && r.Key == g.Key && !expired(r.Expires, now) && r.Status != Expired
+}
+
+func (s *State) Purge(now time.Time) {
+	for id, cursor := range s.Cursors {
+		if expired(cursor.Expires, now) {
+			delete(s.Cursors, id)
+		}
+	}
+	for id, r := range s.Records {
+		if expired(r.Expires, now) || r.Status == Expired {
+			delete(s.Records, id)
+		}
+	}
+}
+
+type Cancellation struct {
+	ID                                string
+	Requested, Unsupported, Confirmed bool
+	Status                            VideoStatus
+}
+
+// CancelVideo records the request separately from the provider's outcome.
+// The OpenRouter contract exposes polling but no cancellation operation.
+// A request never reverses usage or implies that billing stopped.
+func (s *State) CancelVideo(g Grant, id string, now time.Time) (Cancellation, error) {
+	r, ok := s.Records[id]
+	if !ok || r.Kind != Video || !r.allowed(g, now) {
+		return Cancellation{}, ErrUnavailable
+	}
+	r.CancellationRequested = true
+	s.Records[id] = r
+	return Cancellation{ID: id, Requested: true, Unsupported: r.Status != Cancelled, Confirmed: r.Status == Cancelled, Status: r.Status}, nil
+}
+
+func (s *State) resolve(g Grant, q *Request, k Kind, id string, now time.Time) (string, error) {
+	r, ok := s.Records[id]
+	if !ok || r.Kind != k || !r.allowed(g, now) || (q.Account != "" && q.Account != r.Account) {
+		return "", ErrUnavailable
+	}
+	q.Account = r.Account
+	q.refs = append(q.refs, id)
+	return r.Upstream, nil
+}
+
+func decode(body []byte) (map[string]any, error) {
+	if !json.Valid(body) {
+		return nil, ErrInvalid
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	var data map[string]any
+	if d.Decode(&data) != nil || data == nil {
+		return nil, ErrInvalid
+	}
+	return data, nil
+}
+
+func referenceKind(name string) Kind {
+	switch name {
+	case "previous_response_id", "response_id":
+		return Response
+	case "file_id", "input_file_id", "output_file_id", "error_file_id":
+		return File
+	case "previous_job_id":
+		return Video
+	case "batch_id":
+		return Batch
+	}
+	return ""
+}
+
+// walkRefs visits typed reference fields only. Client metadata and
+// tool schemas are inert data and must survive forwarding unchanged.
+func walkRefs(v any, visit func(Kind, string) (string, error)) error {
+	switch obj := v.(type) {
+	case map[string]any:
+		if obj["type"] == "item_reference" {
+			// Individual output items have no independent grant. Use the
+			// authorized previous_response_id instead.
+			return ErrUnavailable
+		}
+		for name, val := range obj {
+			if val == nil {
+				continue
+			}
+			switch name {
+			case "metadata", "parameters", "schema", "arguments", "input_schema":
+				continue
+			case "vector_store_ids", "vector_store_id", "conversation_id", "container_id":
+				return ErrUnavailable
+			case "file_ids":
+				values, ok := val.([]any)
+				if !ok {
+					return ErrInvalid
+				}
+				for i, item := range values {
+					id, ok := item.(string)
+					if !ok {
+						return ErrInvalid
+					}
+					repl, err := visit(File, id)
+					if err != nil {
+						return err
+					}
+					values[i] = repl
+				}
+				continue
+			}
+			if k := referenceKind(name); k != "" {
+				id, ok := val.(string)
+				if !ok {
+					return ErrInvalid
+				}
+				repl, err := visit(k, id)
+				if err != nil {
+					return err
+				}
+				obj[name] = repl
+			} else if err := walkRefs(val, visit); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range obj {
+			if err := walkRefs(item, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Prepare authorizes each path, pagination cursor and nested reference.
+// The returned Account, when present, is a required routing constraint.
+func (s *State) Prepare(g Grant, method, path, query string, body []byte, now time.Time) (Request, error) {
+	if !g.valid(now) {
+		return Request{}, ErrUnavailable
+	}
+	q := Request{Path: path, Query: query, Body: body, method: method, workspace: g.Workspace, key: g.Key}
+	for _, k := range []Kind{File, Batch, Video, Response} {
+		if path != string(k) && !strings.HasPrefix(path, string(k)+"/") {
+			continue
+		}
+		if path == "/api/v1/videos/models" || path == "/v1/responses/input_tokens" {
+			break
+		}
+		q.kind, q.Managed = k, true
+		if path != string(k) {
+			id, sub, _ := strings.Cut(strings.TrimPrefix(path, string(k)+"/"), "/")
+			upstream, err := s.resolve(g, &q, k, id, now)
+			if err != nil {
+				return Request{}, err
+			}
+			q.id = id
+			q.Path = string(k) + "/" + upstream
+			if sub != "" {
+				switch {
+				case sub == "content" && (k == File || k == Video):
+					q.binary = true
+					if k == Video && s.Records[id].Status != Completed {
+						return Request{}, ErrUnavailable
+					}
+				case sub == "cancel" && (k == Batch || k == Response), sub == "input_items" && k == Response:
+				default:
+					return Request{}, ErrInvalid
+				}
+				q.Path += "/" + sub
+			}
+		} else if method == http.MethodGet && (k == Batch || k == File) {
+			vals, err := url.ParseQuery(query)
+			if err != nil {
+				return Request{}, ErrInvalid
+			}
+			for _, key := range []string{"before", "after"} {
+				if ids, ok := vals[key]; ok {
+					if len(ids) != 1 {
+						return Request{}, ErrInvalid
+					}
+					if cursor, found := s.Cursors[ids[0]]; found {
+						if !cursor.allowed(g, now) || cursor.Kind != k || q.Account != "" && q.Account != cursor.Account {
+							return Request{}, ErrUnavailable
+						}
+						q.Account = cursor.Account
+						q.cursors = append(q.cursors, ids[0])
+						vals.Set(key, cursor.Upstream)
+						q.Query = vals.Encode()
+						continue
+					}
+					upstream, err := s.resolve(g, &q, k, ids[0], now)
+					if err != nil {
+						return Request{}, err
+					}
+					vals.Set(key, upstream)
+					q.Query = vals.Encode()
+				}
+			}
+		}
+		break
+	}
+	if len(body) == 0 || q.kind == File || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
+		return q, nil
+	}
+	data, err := decode(body)
+	if err != nil {
+		return Request{}, err
+	}
+	if q.kind == Video && data["callback_url"] != nil {
+		return Request{}, ErrInvalid
+	}
+	if q.kind == Batch && q.id == "" && data["input_file_id"] == nil {
+		return Request{}, ErrInvalid
+	}
+	if err := walkRefs(data, func(k Kind, id string) (string, error) {
+		if k == Video && s.Records[id].Status != Completed {
+			return "", ErrUnavailable
+		}
+		return s.resolve(g, &q, k, id, now)
+	}); err != nil {
+		return Request{}, err
+	}
+	if len(q.refs) > 0 {
+		q.Body, err = json.Marshal(data)
+		if err != nil {
+			return Request{}, ErrInvalid
+		}
+	}
+	return q, nil
+}
+
+// Unavailable retires a direct mapping after its provider confirms it is
+// gone. A failed follow-up or empty page cannot invalidate an input resource.
+func (s *State) Unavailable(q Request, account string, status int) {
+	if q.id != "" && q.Account == account && (status == http.StatusNotFound || status == http.StatusGone) {
+		delete(s.Records, q.id)
+	}
+}

@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package resources
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+var now = time.Unix(1800000000, 0)
+var alice = Grant{Workspace: "a", Key: "k", BaseURL: "https://proxy.test", Expires: now.Add(time.Hour)}
+var bob = Grant{Workspace: "b", Key: "k"}
+
+func prepare(t *testing.T, s *State, g Grant, method, path, body string) Request {
+	t.Helper()
+	q, err := s.Prepare(g, method, path, "", []byte(body), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+func result(t *testing.T, s *State, g Grant, q Request, account, raw string) map[string]any {
+	t.Helper()
+	b, err := s.Response(g, q, account, []byte(raw), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := decode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+
+func create(t *testing.T, s *State, g Grant, k Kind, account, upstream string) string {
+	t.Helper()
+	q := prepare(t, s, g, "POST", string(k), "{}")
+	obj := result(t, s, g, q, account, fmt.Sprintf(`{"id":"%s","status":"pending"}`, upstream))
+	id := obj["id"].(string)
+	if id == upstream {
+		t.Fatal("unscoped ID")
+	}
+	return id
+}
+
+func TestFileIsolation(t *testing.T) {
+	var s State
+	id := create(t, &s, alice, File, "shared", "file-A")
+	foreign := create(t, &s, bob, File, "shared", "file-B")
+	page := prepare(t, &s, alice, "GET", "/v1/files", "")
+	visible := result(t, &s, alice, page, "shared", `{"data":[{"id":"file-A","filename":"ok"},{"id":"file-B","filename":"private"},{"id":"unknown","filename":"private"}],"first_id":"file-A","last_id":"unknown","count":3,"url":"private","has_more":true}`)
+	data, _ := json.Marshal(visible)
+	if bytes.Contains(data, []byte("private")) || visible["first_id"] != id || visible["last_id"] != id || len(visible["data"].([]any)) != 1 {
+		t.Fatal(visible)
+	}
+	for _, bad := range []string{foreign, "file-A", "file-B", "unknown"} {
+		if _, err := s.Prepare(alice, "GET", "/v1/files/"+bad+"/content", "", nil, now); err != ErrUnavailable {
+			t.Fatal(bad, err)
+		}
+		if _, err := s.Prepare(alice, "GET", "/v1/files", "after="+bad, nil, now); err != ErrUnavailable {
+			t.Fatal(bad, err)
+		}
+	}
+	cursor, err := s.Prepare(alice, "GET", "/v1/files", "after="+id+"&limit=1", nil, now)
+	if err != nil || cursor.Account != "shared" || cursor.Query != "after=file-A&limit=1" {
+		t.Fatal(cursor, err)
+	}
+	content := prepare(t, &s, alice, "GET", "/v1/files/"+id+"/content", "")
+	if content.Path != "/v1/files/file-A/content" || content.Account != "shared" {
+		t.Fatal(content)
+	}
+	b := []byte{0, 255, 0}
+	if out, err := s.Response(alice, content, "shared", b, now); err != nil || !bytes.Equal(out, b) {
+		t.Fatal(out, err)
+	}
+	if _, err := s.Response(alice, content, "wrong", b, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	deletion := prepare(t, &s, alice, "DELETE", "/v1/files/"+id, "")
+	result(t, &s, alice, deletion, "shared", `{"id":"file-A","deleted":true}`)
+	if _, err := s.Response(alice, content, "shared", b, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if _, err := s.Prepare(alice, "GET", "/v1/files/"+id, "", nil, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
+
+func TestBatchLinks(t *testing.T) {
+	var s State
+	file := create(t, &s, alice, File, "a", "raw")
+	input := fmt.Sprintf(`{"input_file_id":%q,"metadata":{"file_id":"label"}}`, file)
+	if _, err := s.Prepare(bob, "POST", "/v1/batches", "", []byte(input), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	submit := prepare(t, &s, alice, "POST", "/v1/batches", input)
+	if submit.Account != "a" || string(submit.Body) != `{"input_file_id":"raw","metadata":{"file_id":"label"}}` {
+		t.Fatal(submit)
+	}
+	row := result(t, &s, alice, submit, "a", `{"id":"batch-1","input_file_id":"raw","output_file_id":null}`)
+	id := row["id"].(string)
+	if row["input_file_id"] != file {
+		t.Fatal(row)
+	}
+	if _, err := s.Prepare(bob, "POST", "/v1/batches/"+id+"/cancel", "", nil, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	q := prepare(t, &s, alice, "POST", "/v1/batches/"+id+"/cancel", "")
+	if q.Path != "/v1/batches/batch-1/cancel" {
+		t.Fatal(q)
+	}
+	row = result(t, &s, alice, q, "a", `{"id":"batch-1","input_file_id":"raw","output_file_id":"out","error_file_id":"errors"}`)
+	for _, name := range []string{"output_file_id", "error_file_id"} {
+		id := row[name].(string)
+		path := "/v1/files/" + id + "/content"
+		if _, err := s.Prepare(bob, "GET", path, "", nil, now); err != ErrUnavailable {
+			t.Fatal(err)
+		}
+		if q := prepare(t, &s, alice, "GET", path, ""); q.Account != "a" {
+			t.Fatal(q)
+		}
+	}
+}
+
+func TestResponsesReplayAndCrossAccount(t *testing.T) {
+	var s State
+	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)
+	frame := "event: response.created\r\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"raw-response\",\"output\":\"private\"}}\r\n\r\n"
+	out, err := s.Response(alice, q, "provider", []byte(frame), now)
+	if err != nil || bytes.Contains(out, []byte("raw-response")) || !bytes.HasSuffix(out, []byte("\r\n\r\n")) {
+		t.Fatal(string(out), err)
+	}
+	stored, _ := json.Marshal(s)
+	if bytes.Contains(stored, []byte("private")) {
+		t.Fatal("stored output")
+	}
+	var restored State
+	if err := json.Unmarshal(stored, &restored); err != nil {
+		t.Fatal(err)
+	}
+	again, err := restored.Response(alice, q, "provider", []byte(frame), now)
+	if err != nil || !bytes.Equal(out, again) {
+		t.Fatal(string(again), err)
+	}
+	var id string
+	for key := range restored.Records {
+		id = key
+	}
+	if !strings.Contains(string(out), id) {
+		t.Fatal(id)
+	}
+	follow := fmt.Sprintf(`{"previous_response_id":%q,"seed":9007199254740993}`, id)
+	for _, g := range []Grant{bob, {Workspace: "a", Key: "other"}} {
+		if _, err := s.Prepare(g, "POST", "/v1/responses", "", []byte(follow), now); err != ErrUnavailable {
+			t.Fatal(err)
+		}
+	}
+	next := prepare(t, &restored, alice, "POST", "/v1/responses", follow)
+	if next.Account != "provider" || string(next.Body) != `{"previous_response_id":"raw-response","seed":9007199254740993}` {
+		t.Fatal(next)
+	}
+	other := create(t, &restored, alice, File, "other", "foreign")
+	input := fmt.Sprintf(`{"previous_response_id":%q,"input":[{"content":[{"file_id":%q}]}]}`, id, other)
+	if _, err := restored.Prepare(alice, "POST", "/v1/responses", "", []byte(input), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
+
+func TestVideo(t *testing.T) {
+	var s State
+	id := create(t, &s, alice, Video, "a", "job")
+	if !regexp.MustCompile(`^gen-vid-[0-9]+-[a-zA-Z0-9]{20}$`).MatchString(id) {
+		t.Fatal(id)
+	}
+	path := string(Video) + "/" + id
+	if _, err := s.CancelVideo(bob, id, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	c, err := s.CancelVideo(alice, id, now)
+	if err != nil || !c.Requested || !c.Unsupported || c.Confirmed {
+		t.Fatal(c, err)
+	}
+	if _, err := s.Prepare(alice, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	poll := prepare(t, &s, alice, "GET", path, "")
+	status := result(t, &s, alice, poll, "a", `{"id":"job","generation_id":"raw","status":"completed","polling_url":"https://provider.test","urls":["https://provider.test?signed"],"unsigned_urls":["private"],"expires_at":1800000020}`)
+	b, _ := json.Marshal(status)
+	if strings.Contains(string(b), "provider.test") || strings.Contains(string(b), "private") || status["polling_url"] != alice.BaseURL+path || status["generation_id"] != id || status["urls"].([]any)[0] != alice.BaseURL+path+"/content?index=0" {
+		t.Fatal(status)
+	}
+	content := prepare(t, &s, alice, "GET", path+"/content", "")
+	if _, err := s.Response(alice, content, "a", nil, now.Add(20*time.Second)); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if _, err := s.Prepare(bob, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if _, err := s.Prepare(alice, "GET", path, "", nil, now.Add(20*time.Second)); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	s.Purge(now.Add(21 * time.Second))
+	if len(s.Records) > 0 {
+		t.Fatal(s)
+	}
+}
+
+func TestNoExpiryExtension(t *testing.T) {
+	var s State
+	file := create(t, &s, alice, File, "a", "raw")
+	g := alice
+	g.Expires = time.Time{}
+	read := prepare(t, &s, g, "GET", "/v1/files/"+file, "")
+	result(t, &s, g, read, "a", `{"id":"raw","expires_at":1900000000}`)
+	if _, err := s.Prepare(g, "GET", "/v1/files/"+file, "", nil, alice.Expires); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountAndGrantChanges(t *testing.T) {
+	var s State
+	q := prepare(t, &s, alice, "POST", "/v1/files", "multipart body")
+	if _, err := s.Response(bob, q, "account", []byte(`{"id":"raw"}`), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if len(s.Records) != 0 {
+		t.Fatal("granted ownership to a different workspace")
+	}
+	id := create(t, &s, alice, File, "account", "raw")
+	req := prepare(t, &s, alice, "GET", "/v1/files/"+id, "")
+	s.Unavailable(req, "other", 404)
+	s.Unavailable(req, "account", 500)
+	if len(s.Records) != 1 {
+		t.Fatal("invalidated wrong resource")
+	}
+	s.Unavailable(req, "account", 410)
+	if len(s.Records) != 0 {
+		t.Fatal("retained missing resource")
+	}
+}
+
+func TestUnsupportedReferences(t *testing.T) {
+	var s State
+	for _, raw := range []string{
+		`{"input":[{"type":"item_reference","id":"item-x"}]}`,
+		`{"tools":[{"type":"file_search","vector_store_ids":["vs_x"]}]}`,
+		`{"input":[{"content":[{"file_id":"file-x"}]}]}`,
+		`{"tools":[{"container":{"file_ids":["file-x"]}}]}`,
+	} {
+		if _, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(raw), now); err != ErrUnavailable {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
+	var s State
+	input := create(t, &s, alice, File, "a", "raw")
+	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, input))
+	const status = `{"id":"batch-1","input_file_id":"raw","output_file_id":"out"}`
+	first := result(t, &s, alice, submit, "a", status)
+	q := prepare(t, &s, alice, "GET", "/v1/batches/"+first["id"].(string), "")
+	file := prepare(t, &s, alice, "GET", "/v1/files/"+first["output_file_id"].(string), "")
+	s.Unavailable(file, "a", 404)
+	next := result(t, &s, alice, q, "a", status)
+	if next["output_file_id"] != nil || len(s.Records) != 2 {
+		t.Fatal(next)
+	}
+}
+
+func TestVideoContinuationAndCancellation(t *testing.T) {
+	var s State
+	id := create(t, &s, alice, Video, "a", "job")
+	body := fmt.Sprintf(`{"previous_job_id":%q}`, id)
+	if _, err := s.Prepare(alice, "POST", string(Video), "", []byte(body), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	poll := prepare(t, &s, alice, "GET", string(Video)+"/"+id, "")
+	result(t, &s, alice, poll, "a", `{"id":"job","status":"completed"}`)
+	extend := prepare(t, &s, alice, "POST", string(Video), body)
+	if extend.Account != "a" || string(extend.Body) != `{"previous_job_id":"job"}` {
+		t.Fatal(extend)
+	}
+	id2 := create(t, &s, alice, Video, "a", "other")
+	poll2 := prepare(t, &s, alice, "GET", string(Video)+"/"+id2, "")
+	result(t, &s, alice, poll2, "a", `{"id":"other","status":"cancelled"}`)
+	cancel, err := s.CancelVideo(alice, id2, now)
+	if err != nil || !cancel.Confirmed || cancel.Unsupported {
+		t.Fatal(cancel, err)
+	}
+}
+
+func TestFilteredPageContinuation(t *testing.T) {
+	var s State
+	create(t, &s, bob, File, "shared", "private")
+	visible := create(t, &s, alice, File, "shared", "mine")
+	page := prepare(t, &s, alice, "GET", "/v1/files", "")
+	out := result(t, &s, alice, page, "shared", `{"data":[{"id":"private"}],"has_more":true,"last_id":"private"}`)
+	cursor := out["last_id"].(string)
+	if cursor == "private" || out["has_more"] != true || len(out["data"].([]any)) != 0 {
+		t.Fatal(out)
+	}
+	raw, _ := json.Marshal(s)
+	var restored State
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	s = restored
+	next, err := s.Prepare(alice, "GET", "/v1/files", "after="+cursor, nil, now)
+	if err != nil || next.Account != "shared" || next.Query != "after=private" {
+		t.Fatal(next, err)
+	}
+	if got := result(t, &s, alice, next, "shared", `{"data":[{"id":"mine"}],"has_more":false}`); got["last_id"] != visible || got["has_more"] != false {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct {
+		g           Grant
+		path, query string
+	}{
+		{alice, "/v1/files/" + cursor, ""}, {alice, "/v1/batches", "after=" + cursor}, {bob, "/v1/files", "after=" + cursor}, {Grant{Workspace: "a", Key: "other"}, "/v1/files", "after=" + cursor},
+	} {
+		if _, err := s.Prepare(tc.g, "GET", tc.path, tc.query, nil, now); err != ErrUnavailable {
+			t.Fatal(tc, err)
+		}
+	}
+	later := now.Add(15 * time.Minute)
+	if _, err := s.Response(alice, next, "shared", []byte(`{"data":[]}`), later); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	s.Purge(later)
+	if len(s.Cursors) != 0 {
+		t.Fatal("expired cursor retained")
+	}
+}
+
+func TestBatchSurvivesInputDeletion(t *testing.T) {
+	var s State
+	input := create(t, &s, alice, File, "a", "raw")
+	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, input))
+	const status = `{"id":"batch-1","input_file_id":"raw","output_file_id":"out"}`
+	batch := result(t, &s, alice, submit, "a", status)
+	s.Unavailable(prepare(t, &s, alice, "GET", "/v1/files/"+input, ""), "a", 404)
+	poll := prepare(t, &s, alice, "GET", "/v1/batches/"+batch["id"].(string), "")
+	page := prepare(t, &s, alice, "GET", "/v1/batches", "")
+	list := result(t, &s, alice, page, "a", `{"data":[`+status+`]}`)
+	for _, row := range []map[string]any{result(t, &s, alice, poll, "a", status), list["data"].([]any)[0].(map[string]any)} {
+		if row["input_file_id"] != nil || row["output_file_id"] != batch["output_file_id"] || len(s.Records) != 2 {
+			t.Fatal(row)
+		}
+	}
+}

@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package routing
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Strategy string
+
+const (
+	ByPriority     Strategy = "priority"
+	ByCost         Strategy = "cost"
+	ByLatency      Strategy = "latency"
+	ByAvailability Strategy = "availability"
+)
+
+// Candidate carries identifiers and verified metadata, never key material.
+// Namespace is the provider's owning scope. Shared provider quota uses the
+// same Namespace, Provider and QuotaGroup across the authorized workspaces.
+type Candidate struct {
+	Namespace, Provider, Key, Account  string
+	Model, Region, Version, QuotaGroup string
+	Features                           []string
+	Context, Cost                      int64 // tokens and estimated micro-USD, respectively
+	UnknownCost                        bool
+	Priority, KeyPriority, Weight      int
+	Timeout                            time.Duration
+	RetentionDays                      *int
+	Local, Mock, Disabled, Unverified  bool
+	Users, Keys, Models                []string // credential grants
+}
+
+type Alias struct {
+	Workspace, Name string
+	Candidates      []Candidate
+	LocalOnly       bool
+	Strategy        Strategy
+	Rules           []Rule
+}
+
+// A rule prefers the specified model when all specified criteria match.
+// Any keyword suffices. Other eligible routes remain available for failover.
+type Rule struct {
+	Name, Task, Model string
+	Keywords          []string
+	MinComplexity     int
+}
+
+// Text is transient input used only for rule matching.
+type Request struct {
+	Workspace, Key, User, Session string
+	Model, IP, Task, ID, Account  string
+	Text                          string `json:"-"`
+	Features                      []string
+	Input, Output                 int64
+	Complexity                    int
+}
+
+type Denial struct {
+	Provider, Key, Model string
+	Reasons              []string
+}
+
+type Plan struct {
+	Routes   []Candidate
+	Denied   []Denial
+	Rule     string
+	Policy   Policy
+	Affinity bool
+}
+
+var (
+	ErrNoRoute      = errors.New("no eligible route")
+	ErrInvalidAlias = errors.New("invalid alias configuration")
+)
+
+func (a Alias) Validate() error {
+	switch a.Strategy {
+	case "", ByPriority, ByCost, ByLatency, ByAvailability:
+	default:
+		return ErrInvalidAlias
+	}
+	if a.Workspace == "" || a.Name == "" || len(a.Candidates) == 0 {
+		return ErrInvalidAlias
+	}
+	seen := map[string]bool{}
+	for _, c := range a.Candidates {
+		if c.Provider == "" || c.Model == "" || c.Mock != a.Candidates[0].Mock ||
+			c.Priority < 0 || c.KeyPriority < 0 || c.Weight < 0 || c.Timeout < 0 ||
+			c.Context < 0 || c.Cost < 0 || (c.RetentionDays != nil && *c.RetentionDays < 0) {
+			return ErrInvalidAlias
+		}
+		id := c.routeID()
+		if seen[id] {
+			return ErrInvalidAlias
+		}
+		seen[id] = true
+	}
+	names := map[string]bool{}
+	for _, rule := range a.Rules {
+		if rule.Name == "" || names[rule.Name] || rule.MinComplexity < 0 ||
+			!slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.Model == rule.Model }) {
+			return ErrInvalidAlias
+		}
+		names[rule.Name] = true
+		for _, word := range rule.Keywords {
+			if strings.TrimSpace(word) == "" {
+				return ErrInvalidAlias
+			}
+		}
+	}
+	return nil
+}
+
+func (r Rule) matches(req Request) bool {
+	if (r.Task != "" && r.Task != req.Task) || req.Complexity < r.MinComplexity {
+		return false
+	}
+	if len(r.Keywords) == 0 {
+		return true
+	}
+	text := strings.ToLower(req.Text)
+	return slices.ContainsFunc(r.Keywords, func(word string) bool { return strings.Contains(text, strings.ToLower(word)) })
+}
+
+// Length-prefix identifiers to separate tuples even when names contain delimiters.
+// Session identifiers never enter the persistent state in plaintext.
+func digest(fields ...string) [32]byte {
+	h := sha256.New()
+	for _, s := range fields {
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(s))))
+		h.Write([]byte(s))
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+func id(fields ...string) string {
+	sum := digest(fields...)
+	return hex.EncodeToString(sum[:])
+}
+
+func (c Candidate) routeID() string {
+	return id(c.Namespace, c.Provider, c.Account, c.Key, c.Model, c.Version)
+}
+func (r Request) sessionID() string { return id(r.Workspace, r.Key, r.Session, r.Model) }
+
+// Weighted sampling without replacement uses independent exponential clocks.
+// The request ID makes the same simulation reproducible across replicas.
+func weightScore(req Request, c Candidate) float64 {
+	h := digest(req.Workspace, req.Key, req.ID, c.routeID())
+	u := (float64(binary.BigEndian.Uint64(h[:])>>12) + 0.5) / (1 << 52)
+	return -math.Log(u) / float64(max(1, c.Weight))
+}
+
+type preference struct {
+	Route string
+	At    time.Time
+}
+
+// Success records affinity only after a successful response. Dispatch and
+// simulation never modify it. Prune before persisting long-lived state.
+func (s *State) Success(req Request, c Candidate, now time.Time) {
+	if req.Session == "" {
+		return
+	}
+	if s.Sessions == nil {
+		s.Sessions = map[string]preference{}
+	}
+	key := req.sessionID()
+	if !now.Before(s.Sessions[key].At) {
+		s.Sessions[key] = preference{c.routeID(), now}
+	}
+}
+
+func (s *State) Prune(before time.Time) {
+	for k, v := range s.Sessions {
+		if v.At.Before(before) {
+			delete(s.Sessions, k)
+		}
+	}
+}
+
+func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
+	var reasons []string
+	if c.Disabled || c.Unverified {
+		reasons = append(reasons, "credential_unavailable")
+	}
+	if !allows(p.Providers, c.Provider) {
+		reasons = append(reasons, "provider_denied")
+	}
+	if !allows(p.Models, c.Model) {
+		reasons = append(reasons, "model_denied")
+	}
+	if !allows(p.Regions, c.Region) {
+		reasons = append(reasons, "region_denied")
+	}
+	if !allows(c.Users, req.User) || !allows(c.Keys, req.Key) || !allows(c.Models, c.Model) {
+		reasons = append(reasons, "credential_grant_denied")
+	}
+	if p.LocalOnly && !c.Local {
+		reasons = append(reasons, "local_only")
+	}
+	if p.MaxRetentionDays != nil && (c.RetentionDays == nil || *c.RetentionDays > *p.MaxRetentionDays) {
+		reasons = append(reasons, "retention_denied")
+	}
+	if req.Account != "" && req.Account != c.Account {
+		reasons = append(reasons, "account_mismatch")
+	}
+	if req.Input > c.Context || req.Output > c.Context-req.Input {
+		reasons = append(reasons, "context_limit")
+	}
+	for _, f := range req.Features {
+		if f == "" || !slices.Contains(c.Features, f) {
+			reasons = append(reasons, "unsupported:"+f)
+		}
+	}
+	if s.Health(c).Unhealthy {
+		reasons = append(reasons, "provider_unhealthy")
+	}
+	if now.Before(s.KeyBlockedUntil[c.keyID()]) {
+		reasons = append(reasons, "key_unavailable")
+	}
+	if s.Quota(c, now).exhausted(req.Input + req.Output) {
+		reasons = append(reasons, "quota_exhausted")
+	}
+	return reasons
+}
+
+// Plan performs no writes and neither reserves quota nor authorizes dispatch.
+// Run it again against current grants and metadata immediately before each
+// attempt. The caller must exclude previously tried routes and enforce timeouts.
+func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Plan, error) {
+	var plan Plan
+	if req.Workspace != a.Workspace || req.Model != a.Name || req.Key == "" {
+		return plan, ErrNoRoute
+	}
+	if req.Input < 0 || req.Output < 0 || req.Input > math.MaxInt64-req.Output || req.Complexity < 0 {
+		return plan, errors.New("invalid request size")
+	}
+	if err := a.Validate(); err != nil {
+		return plan, err
+	}
+	p, err := Intersect(policies...)
+	if err != nil {
+		return plan, err
+	}
+	p.LocalOnly = p.LocalOnly || a.LocalOnly
+	plan.Policy = p
+	if !p.permitsIP(req.IP) {
+		plan.Denied = []Denial{{Reasons: []string{"ip_denied"}}}
+		return plan, ErrNoRoute
+	}
+	var preferred string
+	if req.Session != "" {
+		preferred = s.Sessions[req.sessionID()].Route
+	}
+	var options []rank
+	type tier struct{ provider, key int }
+	weighted := map[tier]bool{}
+	for _, c := range a.Candidates {
+		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
+			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons})
+			continue
+		}
+		if c.Weight > 0 {
+			weighted[tier{c.Priority, c.KeyPriority}] = true
+		}
+		options = append(options, rank{c, c.routeID() == preferred, s.Health(c), s.Quota(c, now), 0})
+	}
+	if len(options) == 0 {
+		return plan, ErrNoRoute
+	}
+	for i, option := range options {
+		c := option.c
+		if weighted[tier{c.Priority, c.KeyPriority}] {
+			options[i].score = weightScore(req, c)
+		}
+	}
+	var model string
+	for _, rule := range a.Rules {
+		if rule.matches(req) && slices.ContainsFunc(options, func(r rank) bool { return r.c.Model == rule.Model }) {
+			plan.Rule = rule.Name
+			model = rule.Model
+			break
+		}
+	}
+	slices.SortStableFunc(options, func(l, r rank) int { return compare(l, r, a.Strategy, model) })
+	for _, option := range options {
+		plan.Routes = append(plan.Routes, option.c)
+	}
+	plan.Affinity = options[0].sticky
+	return plan, nil
+}
+
+type rank struct {
+	c      Candidate
+	sticky bool
+	health Health
+	quota  Quota
+	score  float64
+}
+
+func prefer(a, b bool) int {
+	if a == b {
+		return 0
+	}
+	if a {
+		return -1
+	}
+	return 1
+}
+
+// Explicit candidate order breaks ties. A positive weight opts the priority tier into
+// weighted selection, with unspecified candidates receiving unit weight.
+func compare(l, r rank, strategy Strategy, model string) int {
+	if v := cmp.Or(prefer(l.c.Model == model, r.c.Model == model), prefer(l.sticky, r.sticky),
+		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority)); v != 0 {
+		return v
+	}
+	var metric int
+	switch strategy {
+	case ByCost:
+		metric = cmp.Or(prefer(!l.c.UnknownCost, !r.c.UnknownCost), cmp.Compare(l.c.Cost, r.c.Cost))
+	case ByLatency:
+		metric = cmp.Or(prefer(l.health.Attempts > 0, r.health.Attempts > 0), cmp.Compare(l.health.Latency, r.health.Latency))
+	case ByAvailability:
+		metric = cmp.Compare(r.health.SuccessRate(), l.health.SuccessRate())
+	}
+	if metric != 0 {
+		return metric
+	}
+	if v := compareQuota(l.quota, r.quota); v != 0 {
+		return v
+	}
+	return cmp.Compare(l.score, r.score)
+}

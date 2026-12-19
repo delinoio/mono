@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package identity owns management identities. Callers serialize mutations in
+// the installation transaction and audit the action, never the input or State.
+package identity
+
+import (
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"net/mail"
+	"slices"
+	"strings"
+	"time"
+)
+
+var (
+	ErrUnauthenticated = errors.New("authentication required")
+	ErrDenied          = errors.New("permission denied")
+	ErrInvalid         = errors.New("invalid identity settings")
+	ErrConflict        = errors.New("identity conflict")
+)
+
+type Role string
+
+const (
+	Owner  Role = "owner"
+	Admin  Role = "admin"
+	Member Role = "member"
+	Viewer Role = "viewer"
+)
+
+type Permission string
+
+const (
+	View        Permission = "view"
+	Use         Permission = "use"
+	Manage      Permission = "manage"
+	ManageKeys  Permission = "manage_keys"
+	ManageRoles Permission = "manage_roles"
+)
+
+func (r Role) allows(p Permission) bool {
+	switch r {
+	case Owner, Admin:
+		return p == View || p == Use || p == Manage || p == ManageKeys || p == ManageRoles
+	case Member:
+		return p == View || p == Use
+	case Viewer:
+		return p == View
+	}
+	return false
+}
+
+type Organization struct{ ID, Name string }
+type Team struct{ ID, Name, Organization string }
+type Workspace struct{ ID, Name, Team string }
+type User struct{ ID, Email string }
+type Service struct {
+	ID, Name, Owner, Scope string
+	Permissions            []Permission
+}
+type Binding struct {
+	User, Scope string
+	Role        Role
+}
+
+type Session struct {
+	Actor, ID, Workspace string
+	Token                string `json:",omitempty"`
+	Expires              time.Time
+}
+
+type account struct {
+	User
+	Salt            string
+	Digest          []byte
+	Issuer, Subject string
+}
+
+type invitation struct {
+	Email, Issuer, Scope string
+	Role                 Role
+	Expires              time.Time
+}
+type recovery struct {
+	User    string
+	Expires time.Time
+}
+
+// State is private installation data. Only return filtered projections to clients.
+// Credentials and one-time tokens are indexed by digest, never by bearer value.
+type State struct {
+	Owner         string
+	Organizations map[string]Organization
+	Teams         map[string]Team
+	Workspaces    map[string]Workspace
+	Accounts      map[string]account
+	Services      map[string]Service
+	Bindings      map[string]map[string]Role
+	Sessions      map[string]Session
+	ServiceTokens map[string]string
+	Invitations   map[string]invitation
+	Recoveries    map[string]recovery
+}
+
+func id(now time.Time) string {
+	var b [16]byte
+	rand.Read(b[:])
+	for i, t := 5, now.UnixMilli(); i >= 0; i, t = i-1, t>>8 {
+		b[i] = byte(t)
+	}
+	b[6] = 0x70 | b[6]&0xf
+	b[8] = 0x80 | b[8]&0x3f
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+func digest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalize(email string) string {
+	email = strings.ToLower(strings.TrimSpace(email))
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || len(email) > 254 {
+		return ""
+	}
+	return email
+}
+
+func (s *State) find(email string) account {
+	if email != "" {
+		for _, a := range s.Accounts {
+			if a.Email == email {
+				return a
+			}
+		}
+	}
+	return account{}
+}
+
+func derive(password, salt string) ([]byte, error) {
+	if len(password) < 12 || len(password) > 1024 {
+		return nil, ErrInvalid
+	}
+	return pbkdf2.Key(sha256.New, password, []byte(salt), 600000, 32)
+}
+
+func newAccount(email, password string, now time.Time) (account, error) {
+	if email == "" {
+		return account{}, ErrInvalid
+	}
+	a := account{User: User{id(now), email}, Salt: rand.Text()}
+	hash, err := derive(password, a.Salt)
+	if err != nil {
+		return account{}, ErrInvalid
+	}
+	a.Digest = hash
+	return a, nil
+}
+
+// Bootstrap is a local-only operation. Checking and writing the installation
+// owner must happen under the same database lock, even across replicas.
+func (s *State) Bootstrap(email, password string, now time.Time) (Session, error) {
+	if s.Owner != "" || len(s.Accounts) != 0 {
+		return Session{}, ErrConflict
+	}
+	a, err := newAccount(normalize(email), password, now)
+	if err != nil {
+		return Session{}, err
+	}
+	*s = State{
+		Owner:         a.ID,
+		Organizations: map[string]Organization{},
+		Teams:         map[string]Team{},
+		Workspaces:    map[string]Workspace{},
+		Accounts:      map[string]account{a.ID: a},
+		Services:      map[string]Service{},
+		Bindings:      map[string]map[string]Role{},
+		Sessions:      map[string]Session{},
+		ServiceTokens: map[string]string{},
+		Invitations:   map[string]invitation{},
+		Recoveries:    map[string]recovery{},
+	}
+	org := s.organization(a.ID, "Default", now)
+	s.team(org.ID, "Default", now)
+	return s.session(a.ID, now), nil
+}
+
+func (s *State) organization(actor, name string, now time.Time) Organization {
+	org := Organization{id(now), name}
+	s.Organizations[org.ID] = org
+	s.bind(actor, org.ID, Owner)
+	return org
+}
+
+func (s *State) team(org, name string, now time.Time) Team {
+	t := Team{id(now), name, org}
+	s.Teams[t.ID] = t
+	s.workspace(t.ID, "Default", now)
+	return t
+}
+
+func (s *State) workspace(team, name string, now time.Time) Workspace {
+	w := Workspace{id(now), name, team}
+	s.Workspaces[w.ID] = w
+	return w
+}
+
+func (s *State) bind(user, scope string, role Role) {
+	if s.Bindings[user] == nil {
+		s.Bindings[user] = map[string]Role{}
+	}
+	s.Bindings[user][scope] = role
+}
+
+func (s *State) role(actor, scope string) Role {
+	if actor == "" || scope == "" {
+		return ""
+	}
+	if _, ok := s.Accounts[actor]; !ok {
+		service, found := s.Services[actor]
+		if !found || (service.Scope != scope && service.Scope != s.Teams[scope].Organization) {
+			return ""
+		}
+	}
+	if actor == scope && s.Accounts[actor].ID != "" {
+		return Owner
+	}
+	if s.Organizations[scope].ID != "" || s.Accounts[scope].ID != "" {
+		return s.Bindings[actor][scope]
+	}
+	if t, ok := s.Teams[scope]; ok {
+		if r := s.Bindings[actor][scope]; r != "" {
+			return r
+		}
+		return s.Bindings[actor][t.Organization]
+	}
+	return ""
+}
+
+// AuthorizeScope checks a resource's AuthScope independently from its workspace.
+// A service is bounded by both its explicit grants and its owner's current role.
+func (s *State) AuthorizeScope(actor, scope string, p Permission) bool {
+	if !s.role(actor, scope).allows(p) {
+		return false
+	}
+	if svc, ok := s.Services[actor]; ok {
+		return slices.Contains(svc.Permissions, p) && s.Accounts[svc.Owner].ID != "" && s.role(svc.Owner, scope).allows(p)
+	}
+	return true
+}
+
+func (s *State) Authorize(actor, workspace string, p Permission) bool {
+	w, ok := s.Workspaces[workspace]
+	return ok && s.AuthorizeScope(actor, w.Team, p)
+}
+
+func (s *State) Authenticate(token string, now time.Time) (string, error) {
+	hash := digest(token)
+	if session, ok := s.Sessions[hash]; ok && now.Before(session.Expires) && s.Accounts[session.Actor].ID != "" {
+		return session.Actor, nil
+	}
+	if actor, ok := s.ServiceTokens[hash]; ok && s.Services[actor].ID != "" {
+		return actor, nil
+	}
+	return "", ErrUnauthenticated
+}
+
+func (s *State) session(actor string, now time.Time) Session {
+	session := Session{Actor: actor, ID: id(now), Expires: now.Add(12 * time.Hour)}
+	for _, w := range slices.Sorted(maps.Keys(s.Workspaces)) {
+		if s.Authorize(actor, w, View) {
+			session.Workspace = w
+			break
+		}
+	}
+	token := "ops_" + rand.Text()
+	s.Sessions[digest(token)] = session
+	session.Token = token
+	return session
+}
+
+func (s *State) login(email, password string, now time.Time) (Session, error) {
+	a := s.find(normalize(email))
+	// Derive even for an unknown account to avoid an account existence oracle.
+	salt := a.Salt
+	if salt == "" {
+		salt = rand.Text()
+	}
+	hash, err := derive(password, salt)
+	if err != nil || subtle.ConstantTimeCompare(hash, a.Digest) != 1 {
+		return Session{}, ErrUnauthenticated
+	}
+	return s.session(a.ID, now), nil
+}
+
+func (s *State) Purge(now time.Time) {
+	maps.DeleteFunc(s.Sessions, func(_ string, x Session) bool { return !now.Before(x.Expires) })
+	maps.DeleteFunc(s.Recoveries, func(_ string, x recovery) bool { return !now.Before(x.Expires) })
+	maps.DeleteFunc(s.Invitations, func(_ string, x invitation) bool { return !now.Before(x.Expires) })
+}
