@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package native handles one provider attempt. Authorization, settlement,
+// resource ownership and retry decisions belong to the caller.
+package native
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+type Request struct {
+	Method, Path, Query, ContentType, Model, Operation, ResourceID string
+	Body                                                           []byte
+	Stream, Tools, Structured, Images, Reasoning                   bool
+	MaxTokens                                                      int64
+}
+
+var ErrInvalid = errors.New("invalid or unsupported request")
+
+// Token accepts the conventions used by native clients. Reject ambiguous
+// credentials rather than letting different layers select different identities.
+func Token(r *http.Request) string {
+	var keys []string
+	for _, v := range r.Header.Values("Authorization") {
+		scheme, key, ok := strings.Cut(v, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
+			return ""
+		}
+		keys = append(keys, key)
+	}
+	keys = append(keys, r.Header.Values("X-Api-Key")...)
+	keys = append(keys, r.Header.Values("X-Goog-Api-Key")...)
+	keys = append(keys, r.URL.Query()["key"]...)
+	if r.URL.Path == "/v1/realtime" {
+		for _, protocol := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(protocol), "openai-insecure-api-key."); ok {
+				keys = append(keys, v)
+			}
+		}
+	}
+	if len(keys) != 1 {
+		return ""
+	}
+	return strings.TrimSpace(keys[0])
+}
+
+var (
+	gemini   = regexp.MustCompile(`^/(v1|v1beta)/models/([A-Za-z0-9_-][A-Za-z0-9_.-]*):(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents|predict)$`)
+	resource = regexp.MustCompile(`^(/v1/(?:responses|models|batches|files)|/api/v1/videos)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)(/content|/cancel|/input_items)?$`)
+)
+
+// Classify before using an upstream URL. In particular do not turn an unknown
+// path into a credentialed request to an arbitrary provider endpoint.
+func (q *Request) classify() bool {
+	q.Operation = q.Path
+	switch q.Method + " " + q.Path {
+	case "GET /v1/models", "GET /v1/files", "GET /v1/batches", "GET /api/v1/videos/models",
+		"POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/input_tokens", "POST /v1/embeddings",
+		"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/images/generations", "POST /v1/images/edits",
+		"POST /v1/audio/speech", "POST /v1/audio/transcriptions", "POST /v1/files", "POST /v1/batches",
+		"POST /api/v1/videos", "POST /v1/rerank", "POST /v1/moderations", "POST /v1/ocr", "POST /v1/search":
+		return true
+	case "GET /v1/realtime":
+		q.Stream = true
+		return true
+	}
+	if p := gemini.FindStringSubmatch(q.Path); p != nil {
+		q.Operation = "/" + p[1] + "/models/{model}:" + p[3]
+		q.Model = p[2]
+		q.Stream = p[3] == "streamGenerateContent"
+		return q.Method == "POST"
+	}
+	if p := resource.FindStringSubmatch(q.Path); p != nil {
+		if p[2] == "input_tokens" && p[1] == "/v1/responses" || p[2] == "models" && p[1] == "/api/v1/videos" {
+			return false
+		}
+		q.Operation = p[1] + "/{id}" + p[3]
+		q.ResourceID = p[2]
+		switch q.Method + " " + q.Operation {
+		case "GET /v1/models/{id}", "GET /v1/responses/{id}", "GET /v1/responses/{id}/input_items", "DELETE /v1/responses/{id}", "POST /v1/responses/{id}/cancel",
+			"GET /v1/files/{id}", "GET /v1/files/{id}/content", "DELETE /v1/files/{id}", "GET /v1/batches/{id}", "POST /v1/batches/{id}/cancel",
+			"GET /api/v1/videos/{id}", "GET /api/v1/videos/{id}/content":
+			return true
+		}
+	}
+	return false
+}
+
+func Parse(r *http.Request, body []byte) (Request, error) {
+	q := Request{Method: r.Method, Path: r.URL.Path, Body: body, ContentType: r.Header.Get("Content-Type")}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || !q.classify() || r.Header.Get("Content-Encoding") != "" {
+		return Request{}, ErrInvalid
+	}
+	values.Del("key")
+	for name, v := range values {
+		switch name {
+		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		default:
+			return Request{}, ErrInvalid
+		}
+		if len(v) > 1 && name != "include[]" && name != "include" {
+			return Request{}, ErrInvalid
+		}
+	}
+	q.Query = values.Encode()
+	if q.Path == "/v1/realtime" {
+		q.Model = values.Get("model")
+		if q.Model == "" || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			return Request{}, ErrInvalid
+		}
+	} else if values.Has("model") {
+		return Request{}, ErrInvalid
+	}
+	if q.Method != "POST" || q.ResourceID != "" && len(body) == 0 {
+		if len(body) != 0 {
+			return Request{}, ErrInvalid
+		}
+		if values.Get("stream") == "true" {
+			q.Stream = true
+		}
+		return q, nil
+	}
+	ct, params, err := mime.ParseMediaType(q.ContentType)
+	if q.ContentType == "" {
+		ct = "application/json"
+		q.ContentType = ct
+		err = nil
+	}
+	if err != nil {
+		return Request{}, ErrInvalid
+	}
+	if ct == "multipart/form-data" {
+		switch q.Path {
+		case "/v1/files", "/v1/images/edits", "/v1/audio/transcriptions":
+		default:
+			return Request{}, ErrInvalid
+		}
+		if _, err := q.multipart(params["boundary"], ""); err != nil {
+			return Request{}, ErrInvalid
+		}
+	} else if ct == "application/json" && q.Path != "/v1/files" && q.Path != "/v1/audio/transcriptions" {
+		if err := q.inspect(); err != nil {
+			return Request{}, ErrInvalid
+		}
+	} else {
+		return Request{}, ErrInvalid
+	}
+	if q.Model == "" && q.ResourceID == "" {
+		switch q.Path {
+		case "/v1/files", "/v1/batches", "/v1/search", "/v1/moderations", "/v1/images/generations", "/v1/images/edits":
+		default:
+			return Request{}, ErrInvalid
+		}
+	}
+	return q, nil
+}
+
+func (q *Request) multipart(boundary, model string) ([]byte, error) {
+	if boundary == "" {
+		return nil, ErrInvalid
+	}
+	reader := multipart.NewReader(bytes.NewReader(q.Body), boundary)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.SetBoundary(boundary); err != nil {
+		return nil, err
+	}
+	allowed := map[string]string{
+		"/v1/files":                " file purpose expires_after[anchor] expires_after[seconds] ",
+		"/v1/audio/transcriptions": " file model language prompt response_format temperature timestamp_granularities[] stream include[] chunking_strategy known_speaker_names[] known_speaker_references[] ",
+		"/v1/images/edits":         " image image[] mask " + fieldsByPath["/v1/images/edits"] + " ",
+	}[q.Path]
+	seenModel, file := false, false
+	seen := map[string]bool{}
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || part.FormName() == "" || part.Header.Get("Content-Transfer-Encoding") != "" {
+			return nil, ErrInvalid
+		}
+		name := part.FormName()
+		if strings.ContainsAny(name, " \n\t\r") || !strings.Contains(allowed, " "+name+" ") || seen[name] && !strings.HasSuffix(name, "[]") && name != "image" {
+			return nil, ErrInvalid
+		}
+		seen[name] = true
+		var out io.Writer = io.Discard
+		if model != "" {
+			out, err = writer.CreatePart(part.Header)
+			if err != nil {
+				return nil, err
+			}
+		}
+		switch part.FormName() {
+		case "model":
+			if part.FileName() != "" {
+				return nil, ErrInvalid
+			}
+			seenModel = true
+			b, err := io.ReadAll(io.LimitReader(part, 1025))
+			if err != nil || len(b) > 1024 || len(b) == 0 {
+				return nil, ErrInvalid
+			}
+			if model == "" {
+				q.Model = string(b)
+			} else if _, err = io.WriteString(out, model); err != nil {
+				return nil, err
+			}
+		case "stream":
+			b, err := io.ReadAll(io.LimitReader(part, 6))
+			if err != nil || string(b) != "true" && string(b) != "false" {
+				return nil, ErrInvalid
+			}
+			q.Stream = string(b) == "true"
+			if _, err = out.Write(b); err != nil {
+				return nil, err
+			}
+		default:
+			switch part.FormName() {
+			case "file", "image", "image[]":
+				file = true
+			}
+			if _, err = io.Copy(out, part); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !file {
+		return nil, ErrInvalid
+	}
+	q.Images = q.Path == "/v1/images/edits"
+	if model != "" && !seenModel && q.Path != "/v1/files" {
+		if err := writer.WriteField("model", model); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (q *Request) inspect() error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(q.Body, &fields) != nil || fields == nil {
+		return ErrInvalid
+	}
+	if raw, ok := fields["model"]; ok {
+		if q.Model != "" || json.Unmarshal(raw, &q.Model) != nil || q.Model == "" {
+			return ErrInvalid
+		}
+	}
+	if raw, ok := fields["stream"]; ok {
+		switch q.Path {
+		case "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/v1/audio/transcriptions":
+		default:
+			return ErrInvalid
+		}
+		if string(raw) == "null" || json.Unmarshal(raw, &q.Stream) != nil {
+			return ErrInvalid
+		}
+	}
+	if q.validateFields(fields) != nil || uniqueFields(q.Body) != nil {
+		return ErrInvalid
+	}
+	for _, name := range []string{"generationConfig", "generation_config"} {
+		if raw, ok := fields[name]; ok {
+			var conf map[string]json.RawMessage
+			if json.Unmarshal(raw, &conf) != nil {
+				return ErrInvalid
+			}
+			for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
+				if cap, ok := conf[capName]; ok {
+					if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
+						return ErrInvalid
+					}
+				}
+			}
+		}
+	}
+	if fields["stream_options"] != nil && !q.Stream {
+		return ErrInvalid
+	}
+	if fields["tools"] != nil && fields["functions"] != nil {
+		return ErrInvalid
+	}
+	q.Tools = fields["tools"] != nil || fields["functions"] != nil || fields["tool_choice"] != nil
+	q.Structured = fields["response_format"] != nil && !strings.HasPrefix(q.Path, "/v1/audio/") && !strings.HasPrefix(q.Path, "/v1/images/")
+	q.Reasoning = fields["reasoning"] != nil || fields["reasoning_effort"] != nil || fields["thinking"] != nil
+	q.Images = strings.HasPrefix(q.Path, "/v1/images/")
+	for _, name := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
+		if raw, ok := fields[name]; ok {
+			if q.MaxTokens != 0 || json.Unmarshal(raw, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
+				return ErrInvalid
+			}
+		}
+	}
+	var v any
+	if json.Unmarshal(q.Body, &v) != nil {
+		return ErrInvalid
+	}
+	return q.features(v)
+}
+
+func (q *Request) features(v any) error {
+	switch x := v.(type) {
+	case []any:
+		for _, child := range x {
+			if err := q.features(child); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for name, child := range x {
+			switch name {
+			case "type":
+				switch child {
+				case "image", "image_url", "input_image", "image_file":
+					q.Images = true
+				case "tool_use", "tool_result", "function_call", "function_call_output":
+					q.Tools = true
+				}
+			case "image_url", "imageUrl":
+				q.Images = true
+			case "mimeType", "mime_type":
+				if s, ok := child.(string); ok && strings.HasPrefix(s, "image/") {
+					q.Images = true
+				}
+			case "responseSchema", "response_schema", "responseJsonSchema", "responseMimeType", "output_format":
+				q.Structured = true
+			case "format":
+				if f, ok := child.(map[string]any); ok && f["type"] != "text" {
+					q.Structured = true
+				}
+			case "thinkingConfig", "thinking_config":
+				q.Reasoning = true
+			case "properties", "parameters", "input_schema", "schema":
+				continue
+			}
+			if err := q.features(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Resolve replaces only the native model selector. Use RawMessage so that
+// large integers and provider-specific nested fields keep their precision.
+func (q Request) Resolve(model string) (Request, error) {
+	if model == "" || q.Model == model {
+		return q, nil
+	}
+	switch {
+	case q.Path == "/v1/realtime":
+		v, err := url.ParseQuery(q.Query)
+		if err != nil {
+			return q, ErrInvalid
+		}
+		v.Set("model", model)
+		q.Query = v.Encode()
+	case gemini.MatchString(q.Path):
+		q.Path = strings.Replace(q.Path, "/models/"+q.Model+":", "/models/"+model+":", 1)
+		if !gemini.MatchString(q.Path) {
+			return q, ErrInvalid
+		}
+	case q.Method != "POST" || q.ResourceID != "" || q.Path == "/v1/files" || q.Path == "/v1/batches":
+		return q, nil
+	case strings.HasPrefix(strings.ToLower(q.ContentType), "multipart/"):
+		_, params, err := mime.ParseMediaType(q.ContentType)
+		if err != nil {
+			return q, ErrInvalid
+		}
+		q.Body, err = q.multipart(params["boundary"], model)
+		if err != nil {
+			return q, ErrInvalid
+		}
+	default:
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(q.Body, &fields) != nil || fields == nil {
+			return q, ErrInvalid
+		}
+		fields["model"], _ = json.Marshal(model)
+		q.Body, _ = json.Marshal(fields)
+	}
+	q.Model = model
+	return q, nil
+}

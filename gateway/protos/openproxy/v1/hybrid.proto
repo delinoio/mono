@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package openproxy.v1;
+
+option go_package = "github.com/delinoio/openproxy/protos/openproxy/v1;openproxyv1";
+
+// Only the installation initiates RPCs. The peer authenticates each bearer
+// token against the installation ID and never receives inference data.
+service HybridService {
+  rpc Fetch(HybridFetchRequest) returns (HybridRevision);
+  // Store the event and acknowledge it atomically. Deduplicate by installation
+  // and event ID, including when the first acknowledgement was lost. Reject
+  // conflicting payloads for an existing ID. Only usage events affect billing.
+  rpc Deliver(HybridEvent) returns (HybridReceipt);
+}
+
+message HybridFetchRequest {
+  string installation_id = 1;
+}
+
+message HybridRevision {
+  string installation_id = 1;
+  uint64 version = 2;
+  // An installation configuration document. The local gateway must validate
+  // the entire revision and resolve all credential references locally.
+  bytes configuration = 3;
+  // Absolute UTC expiration. The installation applies its own shorter cap.
+  int64 expires_unix = 4;
+}
+
+message HybridStatus {
+  uint64 version = 1;
+  int64 last_sync_unix = 2;
+  int64 expires_unix = 3;
+  bool serving = 4;
+  bool sync_failed = 5;
+  uint64 held = 6;
+}
+
+// A delta aggregated across the installation by UTC settlement hour. A late
+// settlement can add a separate delta but never replace an acknowledged one.
+message HybridUsage {
+  int64 hour_unix = 1;
+  int64 requests = 2;
+  int64 input_tokens = 3;
+  int64 output_tokens = 4;
+  int64 micro_usd = 5;
+}
+
+// X-OpenProxy-Signature is "sha256=" followed by lowercase hex HMAC-SHA256
+// over this message's deterministic Go protobuf encoding. Webhooks post the
+// same signed status message as application/proto. An acknowledgement only
+// confirms delivery. It cannot confirm termination of an external runtime.
+message HybridEvent {
+  string installation_id = 1;
+  string event_id = 2;
+  oneof data {
+    HybridStatus status = 3;
+    HybridUsage usage = 4;
+  }
+}
+
+message HybridReceipt {
+  string installation_id = 1;
+  string event_id = 2;
+}

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package native
+
+import (
+	"bytes"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func parsed(t *testing.T, path, body string) (*http.Request, Request) {
+	t.Helper()
+	r := httptest.NewRequest("POST", path, nil)
+	q, err := Parse(r, []byte(body))
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return r, q
+}
+
+func TestOperations(t *testing.T) {
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/responses/input_tokens", "/v1/embeddings", "/v1/messages", "/v1/messages/count_tokens", "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/api/v1/videos", "/v1/rerank", "/v1/moderations", "/v1/ocr", "/v1/search"} {
+		_, q := parsed(t, path, `{"model":"code"}`)
+		if q.Model != "code" || q.Operation != path {
+			t.Errorf("wrong selector for %s", path)
+		}
+	}
+	_, _ = parsed(t, "/v1/batches", `{"input_file_id":"file-1","endpoint":"/v1/chat/completions","completion_window":"24h"}`)
+	for _, op := range []string{"GET /v1/models", "GET /v1/models/model", "GET /v1/files", "GET /v1/files/file-1", "GET /v1/files/file-1/content", "DELETE /v1/files/file-1", "GET /v1/batches", "GET /v1/batches/batch-1", "POST /v1/batches/batch-1/cancel", "GET /v1/responses/resp-1", "GET /v1/responses/resp-1/input_items", "DELETE /v1/responses/resp-1", "POST /v1/responses/resp-1/cancel", "GET /api/v1/videos/models", "GET /api/v1/videos/vid-1", "GET /api/v1/videos/vid-1/content"} {
+		method, path, _ := strings.Cut(op, " ")
+		if _, err := Parse(httptest.NewRequest(method, path, nil), nil); err != nil {
+			t.Error(op, err)
+		}
+	}
+}
+
+func TestSelectors(t *testing.T) {
+	_, q := parsed(t, "/v1/chat/completions", `{"model":"code","messages":[{"content":[{"type":"image_url"}]}],"tools":[],"response_format":{"type":"json_object"},"stream":true,"max_tokens":20,"seed":9007199254740993,"reasoning_effort":"high"}`)
+	if !q.Stream || !q.Images || !q.Tools || !q.Structured || !q.Reasoning || q.MaxTokens != 20 {
+		t.Fatal(q)
+	}
+	actual, err := q.Resolve("model-b")
+	if err != nil || !strings.Contains(string(actual.Body), `"seed":9007199254740993`) || !strings.Contains(string(actual.Body), `"model":"model-b"`) {
+		t.Fatal(err, string(actual.Body))
+	}
+	r, q := parsed(t, "/v1beta/models/code:streamGenerateContent?alt=sse&key=client", `{"contents":[],"generationConfig":{"maxOutputTokens":42,"responseMimeType":"application/json"}}`)
+	if q.Model != "code" || q.Query != "alt=sse" || q.MaxTokens != 42 || !q.Stream || !q.Structured || Token(r) != "client" {
+		t.Fatal(q)
+	}
+	r.Header.Set("X-Api-Key", "other")
+	if Token(r) != "" {
+		t.Fatal("ambiguous credentials")
+	}
+	actual, err = q.Resolve("model-b")
+	if err != nil || actual.Path != "/v1beta/models/model-b:streamGenerateContent" {
+		t.Fatal(actual, err)
+	}
+	if _, err = q.Resolve("../../elsewhere"); err == nil {
+		t.Fatal("path escape")
+	}
+}
+
+func TestInvalidRequests(t *testing.T) {
+	for _, body := range []string{`{"model":"alias","model":"different"}`, `{"model":"alias","tools":[{"name":"a","name":"b"}]}`, `{"model":"code","unsupported":true}`, `{"model":"code","stream_options":{}}`, `{"model":"code","max_tokens":1,"max_completion_tokens":2}`, `{"model":"code","api_key":"other"}`, `{"model":"code","provider":"other"}`, `{"model":"code","max_tokens":0}`, `null`, `{}`} {
+		if _, err := Parse(httptest.NewRequest("POST", "/v1/chat/completions", nil), []byte(body)); err == nil {
+			t.Error(body)
+		}
+	}
+	for _, path := range []string{"/v1/files/../secret", "/v1/models?api_key=client", "/v1/files/id/cancel", "/v1/batches/id/content", "/v1/files/id?model=evil", "/v1/realtime?model=code"} {
+		if _, err := Parse(httptest.NewRequest("GET", path, nil), nil); err == nil {
+			t.Error(path)
+		}
+	}
+}
+
+func TestMultipart(t *testing.T) {
+	for _, path := range []string{"/v1/images/edits", "/v1/files", "/v1/audio/transcriptions"} {
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		if path != "/v1/files" {
+			_ = m.WriteField("model", "code")
+		}
+		name := "file"
+		if path == "/v1/images/edits" {
+			name = "image[]"
+		}
+		f, err := m.CreateFormFile(name, "asset")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := []byte{0, 1, 2, 10, 255}
+		_, _ = f.Write(data)
+		_ = m.Close()
+		r := httptest.NewRequest("POST", path, nil)
+		r.Header.Set("Content-Type", m.FormDataContentType())
+		q, err := Parse(r, body.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst, err := q.Resolve("model-b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mr := multipart.NewReader(bytes.NewReader(dst.Body), m.Boundary())
+		if path != "/v1/files" {
+			p, err := mr.NextPart()
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, _ := io.ReadAll(p)
+			if string(v) != "model-b" {
+				t.Fatal(string(v))
+			}
+		}
+		p, err := mr.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, _ := io.ReadAll(p)
+		if !bytes.Equal(data, v) || p.FileName() != "asset" {
+			t.Fatal(v)
+		}
+	}
+}
