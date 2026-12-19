@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["openai==2.54.0", "httpx==0.29.0"]
+# dependencies = ["openai==2.54.0", "httpx==0.29.0", "anthropic==2.23.0", "httpx2==2.18.1", "google-genai==3.12.0"]
 # ///
-"""Exercise two disposable local replicas through the CLI and the OpenAI SDK."""
+"""Exercise two disposable local replicas through the CLI and native SDKs."""
 
 import argparse
 import ipaddress
@@ -20,8 +20,11 @@ from contextlib import ExitStack
 from threading import Barrier
 from urllib.parse import urlsplit
 
+import anthropic
 import httpx
+import httpx2
 import openai
+from google import genai
 
 
 class Failure(Exception):
@@ -48,10 +51,138 @@ def loopback(origin):
     return origin.rstrip("/")
 
 
+def native_calls(rpc, primary, replica, suffix):
+    """Exercise SDK serialization and parsing with local scripted responses."""
+    provider, alias = "native-" + suffix, "api-" + suffix
+    responses = [
+        {
+            "object": "list",
+            "model": "native",
+            "data": [{"object": "embedding", "index": 0, "embedding": [0.5]}],
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        },
+        {
+            "id": "msg_mock",
+            "type": "message",
+            "role": "assistant",
+            "model": "native",
+            "content": [{"type": "text", "text": "Mock"}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        },
+        {"input_tokens": 3},
+        {
+            "candidates": [
+                {
+                    "content": {"role": "model", "parts": [{"text": "Mock"}]},
+                    "finishReason": "STOP",
+                    "index": 0,
+                }
+            ]
+        },
+        {"totalTokens": 4},
+    ]
+
+    def local_client(origin, transport=httpx):
+        def check(request):
+            url = request.url
+            require(str(url).startswith(origin + "/"), "SDK left the local endpoint.")
+
+        return transport.Client(
+            trust_env=False,
+            follow_redirects=False,
+            event_hooks={"request": [check]},
+            timeout=30,
+        )
+
+    with ExitStack() as stack:
+        rpc(
+            "provider.set",
+            Name=provider,
+            Mock=True,
+            CreateOnly=True,
+            Steps=[{"Body": json.dumps(body)} for body in responses],
+        )
+        stack.callback(rpc, "provider.delete", Name=provider)
+        rpc(
+            "alias.set",
+            Name=alias,
+            Routes=[
+                {"Provider": provider, "Model": "native", "Free": True, "Context": 8192}
+            ],
+        )
+        stack.callback(rpc, "alias.delete", Name=alias)
+        key = rpc("key.issue", Name=alias, Providers=[provider])
+        stack.callback(rpc, "key.revoke", KeyID=key["KeyID"])
+        token = key["Token"]
+        ai = stack.enter_context(
+            openai.OpenAI(
+                api_key=token,
+                base_url=primary + "/v1",
+                max_retries=0,
+                http_client=local_client(primary),
+            )
+        )
+        vector = ai.embeddings.create(
+            model=alias, input="ping", encoding_format="float"
+        )
+        require(vector.data[0].embedding == [0.5], "Embedding mismatch.")
+
+        messages = stack.enter_context(
+            anthropic.Anthropic(
+                api_key=token,
+                base_url=replica,
+                max_retries=0,
+                http_client=local_client(replica, httpx2),
+            )
+        ).messages
+        prompt = [{"role": "user", "content": "ping"}]
+        message = messages.create(model=alias, messages=prompt, max_tokens=16)
+        require(message.content[0].text == "Mock", "Message mismatch.")
+        count = messages.count_tokens(model=alias, messages=prompt)
+        require(count.input_tokens == 3, "Anthropic token count mismatch.")
+
+        client = stack.enter_context(
+            genai.Client(
+                api_key=token,
+                vertexai=False,
+                http_options=genai.types.HttpOptions(
+                    base_url=primary,
+                    api_version="v1beta",
+                    httpx_client=stack.enter_context(local_client(primary)),
+                    retry_options=genai.types.HttpRetryOptions(attempts=1),
+                ),
+            )
+        )
+        generated = client.models.generate_content(model=alias, contents="ping")
+        require(generated.text == "Mock", "Gemini content mismatch.")
+        count = client.models.count_tokens(model=alias, contents="ping")
+        require(count.total_tokens == 4, "Gemini token count mismatch.")
+
+        deadline = time.monotonic() + 10
+        while True:
+            rows = [r for r in rpc("request.list") if r["Key"] == key["KeyID"]]
+            if len(rows) == len(responses) and all(
+                r["Status"] == "completed"
+                and r["Mock"]
+                and r["Provider"] == provider
+                and r["Model"] == "native"
+                and len(r["Attempts"]) == 1
+                for r in rows
+            ):
+                break
+            require(time.monotonic() < deadline, "Unexpected SDK attempts.")
+            time.sleep(0.05)
+        require(
+            rpc("usage.get", Key=key["KeyID"])["Requests"] == 0, "SDK calls billed."
+        )
+
+
 def run(args):
     # This run must not inherit the operator's upstream SDK settings.
     for name in list(os.environ):
-        if name.startswith("OPENAI_"):
+        if name.startswith(("OPENAI_", "ANTHROPIC_", "GOOGLE_", "GEMINI_")):
             del os.environ[name]
     primary = loopback(os.environ["DELINO_GATEWAY_URL"])
     replica = loopback(args.replica)
@@ -99,7 +230,8 @@ def run(args):
             and all(p["Mock"] for p in (cfg.get("Providers") or {}).values()),
             "Use a disposable Mock workspace with cache and shadow disabled.",
         )
-        rpc("provider.set", Name=provider, Mock=True)
+        native_calls(rpc, primary, replica, suffix)
+        rpc("provider.set", Name=provider, Mock=True, CreateOnly=True)
         stack.callback(rpc, "provider.delete", Name=provider)
         bind("first")
         stack.callback(rpc, "alias.delete", Name=alias)
@@ -236,6 +368,8 @@ def run(args):
     return {
         "workload": "Mock chat completions, one user message, no streaming",
         "openai": openai.__version__,
+        "anthropic": anthropic.__version__,
+        "google-genai": genai.__version__,
         "python": platform.python_version(),
         "client_os": platform.system(),
         "client_arch": platform.machine(),
@@ -271,7 +405,10 @@ if __name__ == "__main__":
         TimeoutError,
         subprocess.SubprocessError,
         openai.OpenAIError,
+        anthropic.APIError,
+        genai.errors.APIError,
         httpx.HTTPError,
+        httpx2.HTTPError,
     ) as error:
         # SDK exceptions can include upstream response bodies and URLs.
         sys.exit(

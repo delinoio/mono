@@ -42,7 +42,7 @@ Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies,
 
 Run go test ./... and go test -race ./... from the root. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
 
-Use `pnpm dev` after setting the [installation environment](../OPERATIONS.md#installation-and-environment). Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./servers/delino-gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Follow the [SDK rehearsal](../servers/delino-gateway/acceptance/README.md) and [packaging checks](../packaging/delino-gateway/README.md) on a clean revision.
+Use `pnpm dev` after setting the [installation environment](../OPERATIONS.md#installation-and-environment). Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./servers/delino-gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../servers/delino-gateway/acceptance/README.md) and [packaging checks](../packaging/delino-gateway/README.md) on a clean revision.
 
 ## Dependencies and Integrations
 
