@@ -159,7 +159,8 @@ type Totals struct {
 	ShadowRequests, ShadowMicroUSD                             int64
 }
 
-func (t *Totals) add(r Record) error {
+// Add accumulates one record. Discard the total on overflow.
+func (t *Totals) Add(r Record) error {
 	t.Requests++
 	if r.Shadow {
 		t.ShadowRequests++
@@ -224,13 +225,13 @@ func (s *State) report(workspace string, q Query) (Report, error) {
 		if !q.matches(r) {
 			continue
 		}
-		if err := out.add(r); err != nil {
+		if err := out.Add(r); err != nil {
 			return Report{}, err
 		}
 		if group != nil {
 			k := group(r)
 			total := out.Groups[k]
-			if err := total.add(r); err != nil {
+			if err := total.Add(r); err != nil {
 				return Report{}, err
 			}
 			out.Groups[k] = total

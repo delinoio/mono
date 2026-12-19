@@ -164,15 +164,21 @@ func (d *decision) scopes(access keys.Access, cfg settings, customer string) ([]
 
 // The same provider account may have multiple keys. Keep resource affinity
 // separate from quota grouping and from each physical key's concurrency.
-func routeCandidate(s *state, ws string, sp *space, r route, op string, now time.Time) (routing.Candidate, metering.Price, string) {
-	p, ok := sp.Config.Providers[r.Provider]
+func configuredCandidate(ws string, sp *space, r route) routing.Candidate {
+	p := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
-	c := routing.Candidate{
+	return routing.Candidate{
 		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: r.Provider + "/" + cmp.Or(k.Account, r.Key), QuotaGroup: k.QuotaGroup,
 		Model: r.Model, Region: r.Region, Version: r.Version, Features: r.Features, Context: r.Context,
 		Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		RetentionDays: r.RetentionDays, Local: p.Local || p.Mock, Mock: p.Mock, Users: k.Users, Keys: k.Keys, Models: k.Models,
 	}
+}
+
+func routeCandidate(s *state, ws string, sp *space, r route, op string, now time.Time) (routing.Candidate, metering.Price, string) {
+	p, ok := sp.Config.Providers[r.Provider]
+	k := sp.Credentials[r.Key]
+	c := configuredCandidate(ws, sp, r)
 	if !ok {
 		return c, r.Price, "provider_unavailable"
 	}
