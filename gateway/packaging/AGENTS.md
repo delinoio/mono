@@ -4,4 +4,4 @@
 - Document release platforms, credentials, licensing and acceptance checks before implementing publication.
 - This base repository has no release workflows or package repositories.
 
-- For `packaging/openproxy/`, read the [OpenProxy index](../docs/project-openproxy.md) and [Distribution contract](../docs/packages-openproxy-contract.md).
+- For `packaging/delino-gateway/`, read the [Delino Gateway index](../docs/project-delino-gateway.md) and [Distribution contract](../docs/packages-delino-gateway-contract.md).

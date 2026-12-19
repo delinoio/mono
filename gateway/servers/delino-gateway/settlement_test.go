@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/privacy"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/resources"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	"github.com/jackc/pgx/v5"
+)
+
+type settlementFixture struct {
+	g         gateway
+	s         state
+	now       time.Time
+	a         keys.Access
+	req       routing.Request
+	c         routing.Candidate
+	p         metering.Price
+	quote     metering.Quote
+	retention privacy.Request
+}
+
+func newSettlement(t *testing.T) *settlementFixture {
+	t.Helper()
+	now := time.Unix(1800000000, 0).UTC()
+	f := &settlementFixture{
+		g: gateway{cloud: &hybrid.Client{}}, now: now,
+		a:         keys.Access{Workspace: "ws", KeyID: "virtual", Owner: "owner", RunID: "run"},
+		req:       routing.Request{Workspace: "ws", Key: "virtual", Model: "alias", Session: "agent"},
+		c:         routing.Candidate{Provider: "provider", Model: "model", Key: "credential", Account: "provider/account"},
+		p:         metering.Price{InputUSD: "0.000001", OutputUSD: "0.000002"},
+		quote:     metering.Quote{Usage: metering.Usage{Input: 1, Output: 2}, Expected: 5, Maximum: 201, Known: true},
+		retention: privacy.Request{Workspace: "ws", Key: "virtual", ID: "request", Method: "POST", Path: "/v1/chat/completions", Idempotency: "idempotency-secret", Body: []byte("secret prompt"), Secret: make([]byte, 32), Partition: "issued", Model: "model", Version: "v1", Provider: "provider"},
+	}
+	if _, err := f.s.Privacy.Claim(f.retention, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Ledger.Admit(ledger.Request{ID: "request", Workspace: "ws", Candidates: []ledger.Candidate{{Account: f.c.Account, Cost: 5, Tokens: 3, Scopes: []ledger.Scope{{ID: "ws", Limits: ledger.Limits{Budget: 6}}, {ID: "virtual"}}}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Requests = map[string]*trace{"request": {ID: "request", Workspace: "ws", Key: "virtual", Run: "run", Alias: "alias", Status: "running", At: now.Add(-2 * time.Second), Attempts: []attempt{{Provider: "provider", Key: "credential", At: now.Add(-time.Second)}}}}
+	f.s.Keys.Runs = map[string]*keys.Run{"run": {ID: "run", ParentID: "parent", Workspace: "ws", KeyID: "virtual"}, "parent": {ID: "parent", Workspace: "ws", KeyID: "virtual"}}
+	return f
+}
+
+func (f *settlementFixture) finish(res native.Result) error {
+	return f.g.finishAttempt(&f.s, "request", f.a, f.req, f.c, f.p, f.quote, res, f.retention, resources.Request{}, map[string]string{"\x00customer": "customer", "project": "team"}, f.now)
+}
+func TestSettlementActualAndOverspend(t *testing.T) {
+	f := newSettlement(t)
+	f.s.Requests["request"].Shadow = true
+	res := native.Result{Status: 200, First: time.Millisecond, Body: []byte(`{"content":"secret result","usage":{"input_tokens":2,"output_tokens":3}}`)}
+	if err := f.finish(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.finish(res); !errors.Is(err, ledger.ErrInactive) {
+		t.Fatal(err)
+	}
+	r := f.s.Usage.Records["ws"]["request"]
+	if !r.Shadow || r.MicroUSD != 8 || r.Customer != "customer" || len(r.Tags) != 1 || r.Basis != metering.RateCard {
+		t.Fatal(r)
+	}
+	tr := f.s.Requests["request"]
+	if tr.DurationMS != 2000 || tr.FirstMS != 1001 || tr.TokensPerSecond != 3 || tr.Status != "completed" || tr.Estimated != 5 || tr.Maximum != 201 {
+		t.Fatal(tr)
+	}
+	for _, a := range f.s.Ledger.Accounts {
+		if a.Used != 8 || a.Reserved != 0 || a.Running != 0 || a.Tokens != 5 {
+			t.Fatal(a)
+		}
+	}
+	if len(f.s.Ledger.Alerts) != 1 || f.s.Ledger.Alerts[0].Kind != ledger.Overage {
+		t.Fatal(f.s.Ledger.Alerts)
+	}
+	if len(f.s.Routing.Sessions) != 1 || f.s.Keys.Runs["parent"].Usage.MicroUSD != 8 || f.s.Hybrid.Windows[f.now.Truncate(time.Hour).Unix()].MicroUSD != 8 {
+		t.Fatal("missing attribution")
+	}
+	raw, err := json.Marshal(f.s)
+	if err != nil || bytes.Contains(raw, []byte("secret")) {
+		t.Fatal("raw content persisted", err)
+	}
+}
+
+func TestSettlementUncertainAndReconcile(t *testing.T) {
+	for _, test := range []string{"uncertain", "unpriced", "lost", "blocked"} {
+		t.Run(test, func(t *testing.T) {
+			f := newSettlement(t)
+			switch test {
+			case "lost":
+				// Simulate recovery using only durable state, without a credential lookup.
+				raw, err := json.Marshal(f.s.Ledger)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.s.Ledger = ledger.State{}
+				if err := json.Unmarshal(raw, &f.s.Ledger); err != nil {
+					t.Fatal(err)
+				}
+				tr := f.s.Requests["request"]
+				tr.Status = "uncertain"
+				tr.Unsettled = true
+				if err := f.s.Ledger.Uncertain("request"); err != nil {
+					t.Fatal(err)
+				}
+			case "unpriced":
+				f.p = metering.Price{}
+				if err := f.finish(native.Result{Status: 200}); err != nil {
+					t.Fatal(err)
+				}
+			case "blocked":
+				if err := f.finish(native.Result{Status: 403, Code: "policy_denied"}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := f.finish(native.Result{Status: 504, Code: "timeout", Uncertain: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := f.s.Ledger.Accounts["ws"]
+			if !f.s.Requests["request"].Unsettled || a.Running != 0 || a.Reserved != 5 || len(f.s.Hybrid.Windows) != 0 {
+				t.Fatal(a)
+			}
+			input := json.RawMessage(`{"ID":"request","ChargeUSD":"0.000009","Input":4,"Output":2}`)
+			if _, err := f.g.reconcile(&f.s, "other", input, f.now); !errors.Is(err, errDenied) {
+				t.Fatal(err)
+			}
+			if _, err := f.g.reconcile(&f.s, "ws", json.RawMessage(`{"ID":"request","ChargeUSD":"-1"}`), f.now); !errors.Is(err, errInvalid) {
+				t.Fatal(err)
+			}
+			if _, err := f.g.reconcile(&f.s, "ws", input, f.now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.g.reconcile(&f.s, "ws", input, f.now); !errors.Is(err, errDenied) {
+				t.Fatal(err)
+			}
+			if got := f.s.Usage.Records["ws"]["request"].Account; got != f.c.Account {
+				t.Fatalf("account = %q", got)
+			}
+			if a.Running != 0 || a.Reserved != 0 || a.Used != 9 || a.Tokens != 6 || f.s.Usage.Records["ws"]["request"].Basis != metering.Reported || f.s.Keys.Runs["parent"].Usage.MicroUSD != 9 {
+				t.Fatal(a)
+			}
+			if v, err := f.s.Privacy.Claim(f.retention, f.now); err != nil || v.Status != privacy.Unavailable {
+				t.Fatal(v, err)
+			}
+		})
+	}
+}
+
+func TestSettlementExclusionsAndRetention(t *testing.T) {
+	for _, test := range []string{"mock", "rejected", "cache", "stream", "job"} {
+		t.Run(test, func(t *testing.T) {
+			f := newSettlement(t)
+			cfg := &f.s.space("ws").Config
+			cfg.StoreResults = true
+			cfg.CacheSeconds = 30
+			f.retention.AllowStore = true
+			f.retention.CacheTTL = time.Minute
+			result := native.Result{Status: 200, Body: []byte(`{"id":"job"}`)}
+			switch test {
+			case "mock":
+				f.s.Requests["request"].Mock = true
+				f.c.Mock = true
+			case "rejected":
+				result = native.Result{Status: 429, Code: "rate_limit"}
+			case "stream":
+				result.Header = http.Header{"Content-Type": {"text/event-stream"}}
+			case "job":
+				f.retention.Path = "/v1/batches"
+				f.retention.Idempotency = "batch-id"
+				if _, err := f.s.Privacy.Claim(f.retention, f.now); err != nil {
+					t.Fatal(err)
+				}
+				f.s.Resources.Records = map[string]resources.Record{"job": {Workspace: "ws", Key: "virtual", Kind: resources.Batch}}
+			}
+			if err := f.finish(result); err != nil {
+				t.Fatal(err)
+			}
+			switch test {
+			case "mock", "rejected":
+				if len(f.s.Usage.Records) != 0 || len(f.s.Hybrid.Windows) != 0 || f.s.Ledger.Accounts["ws"].Used != 0 {
+					t.Fatal("billed test or rejected work")
+				}
+			case "cache":
+				if b, ok := f.s.Privacy.Lookup(f.retention, f.now); !ok || !bytes.Equal(b, result.Body) {
+					t.Fatal("missing filtered body")
+				}
+				if _, ok := f.s.Privacy.Lookup(f.retention, f.now.Add(31*time.Second)); ok {
+					t.Fatal("retained too long")
+				}
+				if f.s.Usage.Records["ws"]["request"].Basis != metering.EstimateOnly {
+					t.Fatal("expected estimate")
+				}
+			case "stream":
+				if len(f.s.Privacy.Results) > 0 {
+					t.Fatal("cached a stream")
+				}
+			case "job":
+				if v, err := f.s.Privacy.Claim(f.retention, f.now); err != nil || v.JobID != "job" {
+					t.Fatal(v, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSettlementPostgres(t *testing.T) {
+	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	f := newSettlement(t)
+	ctx := context.Background()
+	name := newID()
+	db, err := store.Open[state](ctx, url, name, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cleanup, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(ctx)
+	defer cleanup.Exec(ctx, "DELETE FROM delino_gateway_state WHERE installation=$1", name)
+	f.g.db = db
+	if err := db.Update(ctx, func(s *state) error { *s = f.s; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			errs <- f.g.settle(cancelled, "request", f.a, f.req, f.c, f.p, f.quote, native.Result{Status: 200}, f.retention, resources.Request{}, nil, f.now)
+		})
+	}
+	wg.Wait()
+	a, b := <-errs, <-errs
+	if !(a == nil && errors.Is(b, ledger.ErrInactive) || b == nil && errors.Is(a, ledger.ErrInactive)) {
+		t.Fatal(a, b)
+	}
+	if err := db.View(ctx, func(s *state) error {
+		if s.Ledger.Accounts["ws"].Used != 5 || s.Keys.Runs["parent"].Usage.Requests != 1 || s.Hybrid.Windows[f.now.Truncate(time.Hour).Unix()].Requests != 1 {
+			t.Fatal("settlement duplicated")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettlementMediaAndManagedRetention(t *testing.T) {
+	f := newSettlement(t)
+	f.quote.Images = 1
+	f.p.ImageUSD = "0.000002"
+	f.retention.AllowStore = true
+	f.retention.CacheTTL = time.Minute
+	cfg := &f.s.space("ws").Config
+	cfg.StoreResults = true
+	cfg.CacheSeconds = 30
+	res := native.Result{Status: 200, Body: []byte(`{"usage":{"input_tokens":1,"output_tokens":2}}`)}
+	if err := f.g.finishAttempt(&f.s, "request", f.a, f.req, f.c, f.p, f.quote, res, f.retention, resources.Request{Managed: true}, nil, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if f.s.Ledger.Accounts["ws"].Used != 7 || len(f.s.Privacy.Results) != 0 {
+		t.Fatal("incorrect media settlement or retained a managed response")
+	}
+}
+
+func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
+	f := newSettlement(t)
+	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80}}}, Active: map[string]bool{}}
+	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
+	limits := ledger.Limits{Budget: 100, Windows: []ledger.Window{{Period: ledger.Daily, Amount: 100, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}}
+	for i, charge := range []int64{79, 2, 1, 81} {
+		at := f.now
+		if i == 3 {
+			at = at.AddDate(0, 0, 1)
+			limits.Budget = 0
+		}
+		id := []string{"below", "above", "still", "next"}[i]
+		req := ledger.Request{ID: id, Workspace: "ws", Candidates: []ledger.Candidate{{Cost: charge, Scopes: []ledger.Scope{{ID: "customer", Limits: limits}}}}}
+		if _, err := f.s.Ledger.Admit(req, at); err != nil {
+			t.Fatal(err)
+		}
+		tr := &trace{ID: id, Workspace: "ws", At: at}
+		if err := f.g.debit(&f.s, tr, metering.Record{MicroUSD: charge}, false, at); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.Deliveries) != []int{0, 2, 2, 3}[i] || len(f.s.Ledger.Alerts) != 0 {
+			t.Fatal(i, w.Deliveries, f.s.Ledger.Alerts)
+		}
+	}
+}
+
+func TestPreparationFailureIsNotProviderOutage(t *testing.T) {
+	f := newSettlement(t)
+	local := native.Result{Status: 503, Code: "dispatch_unavailable", Retryable: true}
+	if providerOutcome(local) != "" || providerOutcome(native.Result{Status: 503, Code: "upstream_failure"}) != routing.Failure {
+		t.Fatal("incorrect fallback health classification")
+	}
+	if err := f.finish(local); err != nil {
+		t.Fatal(err)
+	}
+	if f.s.Routing.Health(f.c).Attempts != 0 || f.s.Requests["request"].Status != "failed" {
+		t.Fatal("local failure counted against provider")
+	}
+}
+
+func TestCachedRequestDebit(t *testing.T) {
+	f := newSettlement(t)
+	tr := f.s.Requests["request"]
+	tr.Attempts = nil
+	tr.Hit = true
+	if err := f.g.debit(&f.s, tr, metering.Record{}, false, f.now); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"run", "parent"} {
+		if got := f.s.Keys.Runs[id].Usage; got != (keys.Caps{Requests: 1}) {
+			t.Fatal(id, got)
+		}
+	}
+	events := f.s.Keys.Events["run"]
+	if len(events) != 1 || events[0].Kind != "request" || events[0].RequestID != tr.ID || len(f.s.Ledger.Active) != 0 || len(f.s.Hybrid.Windows) != 0 {
+		t.Fatal(events)
+	}
+}

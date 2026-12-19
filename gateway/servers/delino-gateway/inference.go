@@ -1,0 +1,304 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/guard"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/privacy"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/resources"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+)
+
+func reject(w http.ResponseWriter, r *http.Request, id string, err error) {
+	status, code, retry := 503, "verification_failed", true
+	switch {
+	case errors.Is(err, keys.ErrDenied):
+		status, code, retry = 401, "authentication", false
+	case errors.Is(err, errInvalid), errors.Is(err, native.ErrInvalid), errors.Is(err, resources.ErrInvalid), errors.Is(err, guard.ErrPayload):
+		status, code, retry = 400, "invalid_request", false
+	case errors.Is(err, errDenied), errors.Is(err, guard.ErrBlocked), errors.Is(err, ledger.ErrPriority):
+		status, code, retry = 403, "permission_denied", false
+	case errors.Is(err, routing.ErrNoRoute):
+		status, code, retry = 422, "no_eligible_route", false
+	case errors.Is(err, resources.ErrUnavailable):
+		status, code, retry = 404, "resource_unavailable", false
+	case errors.Is(err, ledger.ErrBudget), errors.Is(err, ledger.ErrLimit):
+		status, code, retry = 402, "budget_exhausted", false
+	case errors.Is(err, ledger.ErrUnknownPrice):
+		status, code, retry = 503, "price_unknown", false
+	case errors.Is(err, ledger.ErrCapacity):
+		status, code = 429, "capacity"
+	case errors.Is(err, ledger.ErrFull):
+		status, code = 429, "queue_full"
+	case errors.Is(err, ledger.ErrExpired):
+		status, code = 429, "queue_expired"
+	case errors.Is(err, ledger.ErrRate):
+		status, code = 429, "rate_limit"
+	case errors.Is(err, privacy.ErrConflict):
+		status, code, retry = 409, "idempotency_conflict", false
+	case errors.Is(err, context.DeadlineExceeded):
+		status, code = 504, "timeout"
+	}
+	slog.Info("request declined", "request_id", id, "code", code)
+	native.Error(w, r, status, code, id, retry)
+}
+
+func (g *gateway) decline(ctx context.Context, op *call, d dispatch) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if d.access.Workspace == "" && op.retention.Workspace == "" {
+		return
+	}
+	err := g.db.Update(ctx, func(s *state) error {
+		t := s.Requests[op.id]
+		if t == nil {
+			if s.Requests == nil {
+				s.Requests = map[string]*trace{}
+			}
+			t = &trace{ID: op.id, Workspace: d.access.Workspace, Key: d.access.KeyID, Run: d.access.RunID, At: op.start, Status: "denied"}
+			s.Requests[op.id] = t
+		}
+		if t.Status == "queued" {
+			s.Ledger.Cancel(op.id)
+			t.Status = "cancelled"
+			if err := s.Privacy.Recover(t.Workspace, t.ID, true, g.idempotencyTTL, time.Now()); err != nil {
+				return err
+			}
+		}
+		t.Events = append(t.Events, d.events...)
+		return nil
+	})
+	if err != nil {
+		slog.Error("decline record unavailable", "request_id", op.id)
+	}
+}
+
+func replay(w http.ResponseWriter, r *http.Request, d dispatch) {
+	hit := d.replay
+	if hit.ID != "" {
+		w.Header().Set("X-Request-ID", hit.ID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch hit.Status {
+	case privacy.Pending:
+		w.WriteHeader(202)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "pending", "request_id": hit.ID})
+	case privacy.Replay:
+		body, _, err := guard.Response(hit.Body, d.decision.Guards...)
+		if err != nil {
+			reject(w, r, hit.ID, err)
+			return
+		}
+		w.Header().Set("X-Delino-Gateway-Cache", "hit")
+		_, _ = w.Write(body)
+	default:
+		native.Error(w, r, 409, string(hit.Status), w.Header().Get("X-Request-ID"), false)
+	}
+}
+
+// Resolve the key outside PostgreSQL. Recheck the revision, live token and
+// policy before the first upstream byte, including on queue exit and retries.
+func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dispatch) error {
+	c := d.candidate
+	var refresh error
+	if c.Key != "" {
+		d.target.Key, refresh = secrets.Resolve(ctx, g.key, d.access.Workspace, c.Key, d.credential.Value)
+	}
+	err := g.db.Update(ctx, func(s *state) error {
+		now := time.Now().UTC()
+		a, err := g.authorize(s, r, now)
+		if err != nil {
+			return err
+		}
+		sp := s.space(a.Workspace)
+		if !reflect.DeepEqual(a, d.access) || sp.Epoch != d.epoch || s.Requests[op.id] == nil || s.Requests[op.id].Status != "running" {
+			return errDenied
+		}
+		if c.Key != "" {
+			cred := sp.Credentials[c.Key]
+			if cred.Revision != d.credential.Revision {
+				return errDenied
+			}
+			cred.Status.Record(now, refresh)
+			sp.Credentials[c.Key] = cred
+			if refresh != nil {
+				return nil
+			}
+		}
+		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
+	})
+	if err != nil {
+		return err
+	}
+	return refresh
+}
+
+func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.Request, op *call, d *dispatch) native.Result {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := g.prepare(ctx, r, op, d); err != nil {
+		return native.Result{Code: "dispatch_unavailable", Status: 503, Retryable: errors.Is(err, secrets.ErrUnavailable)}
+	}
+	if len(op.tried) == 0 && !isShadow(ctx) {
+		g.shadow(r, op.original, d.access, d.cfg)
+	}
+	if d.access.RunID != "" {
+		go func() {
+			ticker := time.NewTicker(250 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if g.db.View(ctx, func(s *state) error { _, err := g.authorize(s, r, time.Now()); return err }) != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	stream := guard.NewStream(d.decision.Guards...)
+	filter := func(b []byte, events []guard.Event, err error) ([]byte, error) {
+		if len(events) == 0 && !d.resource.Managed {
+			return b, err
+		}
+		if e := g.db.Update(ctx, func(s *state) error {
+			now := time.Now().UTC()
+			if _, e := g.authorize(s, r, now); e != nil {
+				return e
+			}
+			t := s.Requests[op.id]
+			if t == nil || s.space(t.Workspace).Epoch != d.epoch {
+				return errDenied
+			}
+			t.Events = append(t.Events, events...)
+			if err == nil && len(b) > 0 && d.resource.Managed {
+				var e error
+				b, e = s.Resources.Response(d.grant, d.resource, d.candidate.Account, b, now)
+				return e
+			}
+			return nil
+		}); e != nil {
+			return nil, e
+		}
+		return b, err
+	}
+	d.target.Filter = func(b []byte) ([]byte, error) {
+		if len(d.decision.Guards) == 0 {
+			return filter(b, nil, nil)
+		}
+		if d.request.Stream {
+			return filter(stream.Push(b))
+		}
+		return filter(guard.Response(b, d.decision.Guards...))
+	}
+	if len(d.decision.Guards) > 0 {
+		d.target.Finish = func() ([]byte, error) { return filter(stream.Finish()) }
+	}
+	return native.Dispatch(ctx, w, r, d.request, d.target)
+}
+
+func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
+	op := &call{id: newID(), start: time.Now().UTC(), tags: map[string]string{}}
+	ctx, end := monitor.Start(r.Context(), op.id)
+	defer end()
+	w.Header().Set("X-Request-ID", op.id)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+	if err != nil {
+		native.Error(w, r, 413, "payload_too_large", op.id, false)
+		return
+	}
+	op.original, err = native.Parse(r, body)
+	if err != nil {
+		reject(w, r, op.id, err)
+		return
+	}
+	if len(r.Header.Values("X-Delino-Gateway-Run")) > 1 || len(r.Header.Values("X-Delino-Gateway-Tags")) > 1 {
+		reject(w, r, op.id, errInvalid)
+		return
+	}
+	if raw := r.Header.Get("X-Delino-Gateway-Tags"); raw != "" {
+		if len(raw) > 4096 || decode([]byte(raw), &op.tags) != nil {
+			reject(w, r, op.id, errInvalid)
+			return
+		}
+		for k := range op.tags {
+			if strings.ContainsRune(k, 0) {
+				reject(w, r, op.id, errInvalid)
+				return
+			}
+		}
+	}
+	op.tags["\x00customer"] = r.Header.Get("X-Delino-Gateway-Customer")
+	if len(r.Header.Values("Idempotency-Key")) > 1 {
+		reject(w, r, op.id, errInvalid)
+		return
+	}
+	var last dispatch
+	var result native.Result
+	attempts := 0
+	for {
+		d, err := g.admit(ctx, r, op)
+		if err == nil && d.queued {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+				continue
+			}
+		}
+		if err != nil {
+			if len(op.tried) > 0 {
+				break
+			}
+			g.decline(ctx, op, d)
+			reject(w, r, op.id, err)
+			return
+		}
+		if d.replay.Status != "" {
+			replay(w, r, d)
+			return
+		}
+		last = d
+		attempts++
+		attemptCtx, cancel := context.WithDeadline(ctx, op.deadline)
+		result = g.dispatch(attemptCtx, w, r, op, &d)
+		cancel()
+		if !result.Retryable || result.Uncertain || result.Committed || ctx.Err() != nil || !time.Now().Before(op.deadline) {
+			break
+		}
+		op.prior = result
+		op.tried = append(op.tried, d.candidate)
+	}
+	d := last
+	if err := g.settle(ctx, op.id, d.access, d.decision.Request, d.candidate, d.decision.Prices[d.index], d.decision.Quotes[d.index], result, op.retention, d.resource, op.tags, time.Now().UTC()); err != nil {
+		slog.Error("settlement pending", "request_id", op.id)
+		if !result.Committed {
+			native.Error(w, r, 503, "settlement_pending", op.id, false)
+		}
+		return
+	}
+	slog.Info("request finished", "request_id", op.id, "status", result.Status, "attempts", attempts, "mock", d.candidate.Mock)
+	if !result.Committed {
+		if after := result.Header.Get("Retry-After"); after != "" {
+			w.Header().Set("Retry-After", after)
+		}
+		native.Error(w, r, result.Status, cmp.Or(result.Code, "upstream_failure"), op.id, result.Retryable && !result.Uncertain)
+	}
+}

@@ -13,8 +13,8 @@ const fixtureInputs = new Set([
   "rstack.config.ts",
   "lefthook.yml",
   "turbo.json",
-  "servers/openproxy/package.json",
-  "servers/openproxy/turbo.json",
+  "servers/delino-gateway/package.json",
+  "servers/delino-gateway/turbo.json",
   "scripts/install-git-hooks.sh",
 ]);
 
@@ -34,7 +34,7 @@ export function plan(cwd, base, head) {
   // both the console and the generated Go clients, even on a deletion.
   const client = paths.some(
     (path) =>
-      /^(apps|protos)\/openproxy\//u.test(path) && !path.endsWith(".md"),
+      /^(apps|protos)\/delino-gateway\//u.test(path) && !path.endsWith(".md"),
   );
   const fixtures =
     shared || client || paths.some((path) => fixtureInputs.has(path));
@@ -46,7 +46,7 @@ export function plan(cwd, base, head) {
         path.endsWith(".go") ||
         path === "go.mod" ||
         path === "go.sum" ||
-        (/^(cmds|servers|packaging)\/openproxy\//u.test(path) &&
+        (/^(cmds|servers|packaging)\/delino-gateway\//u.test(path) &&
           !path.endsWith(".md")),
     );
   return { quality: format || fixtures, format, fixtures, runtime };

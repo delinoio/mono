@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+package delino.gateway.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/delinoio/delino-gateway/protos/delino-gateway/v1;gatewayv1";
+
+// The minimum grant is evaluated before resource-specific checks.
+// Personal actions resolve the scope of the supplied target on the server.
+enum Grant {
+  GRANT_UNSPECIFIED = 0;
+  GRANT_PUBLIC = 1;
+  GRANT_PERSONAL = 2;
+  GRANT_INSTALLATION = 3;
+  GRANT_VIEW = 4;
+  GRANT_USE = 5;
+  GRANT_MANAGE = 6;
+  GRANT_MANAGE_KEYS = 7;
+}
+
+message ActionSpec {
+  string name = 1;
+  Grant grant = 2;
+}
+
+extend google.protobuf.EnumValueOptions {
+  ActionSpec action_spec = 51000;
+}
+
+// Preserve numbers and names when adding commands. Reserve deleted values.
+enum ManagementAction {
+  MANAGEMENT_ACTION_UNSPECIFIED = 0;
+  MANAGEMENT_ACTION_LOGIN = 1 [(action_spec) = {name: "login" grant: GRANT_PUBLIC}];
+  MANAGEMENT_ACTION_ACCEPT = 2 [(action_spec) = {name: "accept" grant: GRANT_PUBLIC}];
+  MANAGEMENT_ACTION_RESET = 3 [(action_spec) = {name: "reset" grant: GRANT_PUBLIC}];
+  MANAGEMENT_ACTION_OIDC_LOGIN = 4 [(action_spec) = {name: "oidc.login" grant: GRANT_PUBLIC}];
+  MANAGEMENT_ACTION_OIDC_LINK = 5 [(action_spec) = {name: "oidc.link" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_IDENTITY_LIST = 6 [(action_spec) = {name: "identity.list" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_ORGANIZATION_CREATE = 7 [(action_spec) = {name: "organization.create" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_TEAM_CREATE = 8 [(action_spec) = {name: "team.create" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_WORKSPACE_CREATE = 9 [(action_spec) = {name: "workspace.create" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_INVITE = 10 [(action_spec) = {name: "invite" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_RECOVER = 11 [(action_spec) = {name: "recover" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_ROLE_BIND = 12 [(action_spec) = {name: "role.bind" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_ROLE_REMOVE = 13 [(action_spec) = {name: "role.remove" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_TEAM_TRANSFER = 14 [(action_spec) = {name: "team.transfer" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_SERVICE_CREATE = 15 [(action_spec) = {name: "service.create" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_SERVICE_REVOKE = 16 [(action_spec) = {name: "service.revoke" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_SESSION_LIST = 17 [(action_spec) = {name: "session.list" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_SESSION_REVOKE = 18 [(action_spec) = {name: "session.revoke" grant: GRANT_PERSONAL}];
+  MANAGEMENT_ACTION_HYBRID_STATUS = 19 [(action_spec) = {name: "hybrid.status" grant: GRANT_INSTALLATION}];
+  MANAGEMENT_ACTION_HYBRID_REPLAY = 20 [(action_spec) = {name: "hybrid.replay" grant: GRANT_INSTALLATION}];
+  MANAGEMENT_ACTION_PROVIDER_LIST = 21 [(action_spec) = {name: "provider.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_CREDENTIAL_LIST = 22 [(action_spec) = {name: "credential.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_ALIAS_LIST = 23 [(action_spec) = {name: "alias.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_POLICY_GET = 24 [(action_spec) = {name: "policy.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_CONFIG_GET = 25 [(action_spec) = {name: "config.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_CONFIG_HISTORY = 26 [(action_spec) = {name: "config.history" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_REQUEST_GET = 27 [(action_spec) = {name: "request.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_REQUEST_LIST = 28 [(action_spec) = {name: "request.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_KEY_LIST = 29 [(action_spec) = {name: "key.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_RUN_LIST = 30 [(action_spec) = {name: "run.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_RUN_GET = 31 [(action_spec) = {name: "run.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_USAGE_GET = 32 [(action_spec) = {name: "usage.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_USAGE_LIST = 33 [(action_spec) = {name: "usage.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_BILLING_GET = 34 [(action_spec) = {name: "billing.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_CATALOG_SEARCH = 35 [(action_spec) = {name: "catalog.search" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_MODEL_LIST = 36 [(action_spec) = {name: "model.list" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_MODEL_STATUS = 37 [(action_spec) = {name: "model.status" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_MODEL_COMPARE = 38 [(action_spec) = {name: "model.compare" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_MODEL_RETIREMENTS = 39 [(action_spec) = {name: "model.retirements" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_MONITOR_GET = 40 [(action_spec) = {name: "monitor.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_STATUS_GET = 41 [(action_spec) = {name: "status.get" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_BUDGET_ALERTS = 42 [(action_spec) = {name: "budget.alerts" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_SHADOW_COMPARE = 43 [(action_spec) = {name: "shadow.compare" grant: GRANT_VIEW}];
+  MANAGEMENT_ACTION_PLAYGROUND = 44 [(action_spec) = {name: "playground" grant: GRANT_USE}];
+  MANAGEMENT_ACTION_SIMULATE = 45 [(action_spec) = {name: "simulate" grant: GRANT_USE}];
+  MANAGEMENT_ACTION_ESTIMATE = 46 [(action_spec) = {name: "estimate" grant: GRANT_USE}];
+  MANAGEMENT_ACTION_RUN_START = 47 [(action_spec) = {name: "run.start" grant: GRANT_USE}];
+  MANAGEMENT_ACTION_TOOL_RECORD = 48 [(action_spec) = {name: "tool.record" grant: GRANT_USE}];
+  MANAGEMENT_ACTION_PROVIDER_SET = 49 [(action_spec) = {name: "provider.set" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_PROVIDER_DELETE = 50 [(action_spec) = {name: "provider.delete" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_CREDENTIAL_SET = 51 [(action_spec) = {name: "credential.set" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_CREDENTIAL_REVOKE = 52 [(action_spec) = {name: "credential.revoke" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_CONFIG_APPLY = 53 [(action_spec) = {name: "config.apply" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_CONFIG_ROLLBACK = 54 [(action_spec) = {name: "config.rollback" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_BACKUP_CREATE = 55 [(action_spec) = {name: "backup.create" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_BACKUP_RESTORE = 56 [(action_spec) = {name: "backup.restore" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_MODEL_SYNC = 57 [(action_spec) = {name: "model.sync" grant: GRANT_MANAGE_KEYS}];
+  MANAGEMENT_ACTION_KEY_ISSUE = 58 [(action_spec) = {name: "key.issue" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_UPDATE = 59 [(action_spec) = {name: "key.update" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_DERIVE = 60 [(action_spec) = {name: "key.derive" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_ROTATE = 61 [(action_spec) = {name: "key.rotate" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_SCHEDULE = 62 [(action_spec) = {name: "key.schedule" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_CANCEL = 63 [(action_spec) = {name: "key.cancel" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_KEY_REVOKE = 64 [(action_spec) = {name: "key.revoke" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_ALIAS_SET = 65 [(action_spec) = {name: "alias.set" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_ALIAS_DELETE = 66 [(action_spec) = {name: "alias.delete" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_POLICY_SET = 67 [(action_spec) = {name: "policy.set" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_CONFIG_PREVIEW = 68 [(action_spec) = {name: "config.preview" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_CONFIG_IMPORT = 69 [(action_spec) = {name: "config.import" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_CACHE_INVALIDATE = 70 [(action_spec) = {name: "cache.invalidate" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_BILLING_SET = 71 [(action_spec) = {name: "billing.set" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_MODEL_SET = 72 [(action_spec) = {name: "model.set" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_MONITOR_CONFIGURE = 73 [(action_spec) = {name: "monitor.configure" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_MONITOR_REPLAY = 74 [(action_spec) = {name: "monitor.replay" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_USAGE_RECONCILE = 75 [(action_spec) = {name: "usage.reconcile" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_VIDEO_CANCEL = 76 [(action_spec) = {name: "video.cancel" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_RUN_STOP = 77 [(action_spec) = {name: "run.stop" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_RUN_CONFIRM = 78 [(action_spec) = {name: "run.confirm" grant: GRANT_MANAGE}];
+  MANAGEMENT_ACTION_AUDIT_LIST = 79 [(action_spec) = {name: "audit.list" grant: GRANT_MANAGE}];
+}
+
+service ManagementService {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+}
+message ExecuteRequest {
+  // Supply the action_spec name or the typed operation. Never supply both.
+  string action = 1;
+  string workspace = 2;
+  // A single JSON object. Preserve decimal strings and int64 micro-USD exactly.
+  string input_json = 3;
+  ManagementAction operation = 4;
+}
+message ExecuteResponse {
+  string request_id = 1;
+  string result_json = 2;
+}
+message Failure {
+  string request_id = 1;
+  string code = 2;
+  bool retryable = 3;
+}

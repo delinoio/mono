@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/guard"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+)
+
+// The ledger chooses one index into the ranked routes, prices and quotes.
+// None of these values authorizes a later retry without a fresh plan.
+type decision struct {
+	Request   routing.Request
+	Plan      routing.Plan
+	Admission ledger.Request
+	Prices    []metering.Price
+	Quotes    []metering.Quote
+	Guards    []guard.Policy
+}
+
+func featureNames(names []string) []string {
+	normalized := make([]string, 0, len(names))
+	for _, name := range names {
+		name = strings.ToLower(strings.TrimSpace(name))
+		switch name {
+		case "stream":
+			name = "streaming"
+		case "tool_calls", "function_calling":
+			name = "tools"
+		case "structured", "structured_output", "response_format":
+			name = "structured_outputs"
+		case "image", "vision":
+			name = "images"
+		}
+		normalized = append(normalized, name)
+	}
+	return normalized
+}
+
+func requirements(q native.Request) []string {
+	var names []string
+	if q.Stream {
+		names = append(names, "streaming")
+	}
+	if q.Tools {
+		names = append(names, "tools")
+	}
+	if q.Structured {
+		names = append(names, "structured_outputs")
+	}
+	if q.Images {
+		names = append(names, "images")
+	}
+	if q.Reasoning {
+		names = append(names, "reasoning")
+	}
+	return names
+}
+
+// Rules inspect submitted content. An alias name, field name or tool schema
+// should not activate a keyword merely because it appears in the wire format.
+func selectionText(body []byte) string {
+	var root any
+	if json.Unmarshal(body, &root) != nil {
+		return ""
+	}
+	var b strings.Builder
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			b.WriteString(v)
+			b.WriteByte(' ')
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			for _, name := range []string{"messages", "content", "text", "input", "prompt", "contents", "parts", "query", "documents"} {
+				if child, ok := v[name]; ok {
+					walk(child)
+				}
+			}
+		}
+	}
+	walk(root)
+	return strings.TrimSpace(b.String())
+}
+
+func outputCap(q native.Request) int64 {
+	if q.MaxTokens != 0 {
+		return q.MaxTokens
+	}
+	switch q.Operation {
+	case "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/realtime":
+		return 256
+	}
+	if strings.HasSuffix(q.Operation, ":generateContent") || strings.HasSuffix(q.Operation, ":streamGenerateContent") {
+		return 256
+	}
+	return 0
+}
+
+func smallerLimit(a, b int64) int64 {
+	if a == 0 || b == 0 {
+		return max(a, b)
+	}
+	return min(a, b)
+}
+
+func (d *decision) scopes(access keys.Access, cfg settings, customer string) ([]ledger.Scope, []routing.Policy, error) {
+	ws := access.Workspace
+	keyPolicy := cfg.Keys[access.KeyID]
+	if customer != "" && !keyPolicy.TrustedCustomer {
+		return nil, nil, errDenied
+	}
+	d.Admission.Granted = keyPolicy.Priorities
+	policies := []routing.Policy{{Models: access.Models, Providers: access.Providers}}
+	var scopes []ledger.Scope
+	add := func(kind, id string, p policy) {
+		policies = append(policies, p.Access)
+		if p.Guard.Enabled() {
+			d.Guards = append(d.Guards, p.Guard)
+		}
+		scopes = append(scopes, ledger.Scope{ID: ws + "/" + kind + "/" + id, Limits: p.Limits})
+	}
+	add("workspace", ws, cfg.Policy)
+	if customer != "" {
+		add("customer", customer, cfg.Customers[customer])
+	}
+	// Keep the logical key's policy in force even if it has no explicit cap.
+	limits := access.Limits
+	if !slices.ContainsFunc(limits, func(l keys.Limit) bool { return l.Kind == "key" && l.ID == access.KeyID }) {
+		limits = append(slices.Clone(limits), keys.Limit{Kind: "key", ID: access.KeyID})
+	}
+	for _, limit := range limits {
+		p := cfg.Keys[limit.ID]
+		p.Limits.Budget = smallerLimit(p.Limits.Budget, limit.MicroUSD)
+		p.Limits.Tokens = smallerLimit(p.Limits.Tokens, limit.Tokens)
+		p.Limits.Requests = smallerLimit(p.Limits.Requests, limit.Requests)
+		if p.Priorities != nil && limit.ID != access.KeyID {
+			d.Admission.Granted = slices.DeleteFunc(slices.Clone(d.Admission.Granted), func(v string) bool { return !slices.Contains(p.Priorities, v) })
+		}
+		add(limit.Kind, limit.ID, p)
+	}
+	return scopes, policies, nil
+}
+
+// The same provider account may have multiple keys. Keep resource affinity
+// separate from quota grouping and from each physical key's concurrency.
+func routeCandidate(s *state, ws string, sp *space, r route, op string, now time.Time) (routing.Candidate, metering.Price, string) {
+	p, ok := sp.Config.Providers[r.Provider]
+	k := sp.Credentials[r.Key]
+	c := routing.Candidate{
+		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: r.Provider + "/" + cmp.Or(k.Account, r.Key), QuotaGroup: k.QuotaGroup,
+		Model: r.Model, Region: r.Region, Version: r.Version, Features: r.Features, Context: r.Context,
+		Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
+		RetentionDays: r.RetentionDays, Local: p.Local || p.Mock, Mock: p.Mock, Users: k.Users, Keys: k.Keys, Models: k.Models,
+	}
+	if !ok {
+		return c, r.Price, "provider_unavailable"
+	}
+	if p.Operations == nil && !p.Mock && op != "/v1/chat/completions" || p.Operations != nil && !slices.Contains(p.Operations, op) {
+		return c, r.Price, "unsupported:" + op
+	}
+	if p.RequiresKey && r.Key == "" || r.Key != "" && (k.Provider != r.Provider || len(k.Value.Ciphertext) == 0) {
+		return c, r.Price, "credential_unavailable"
+	}
+	// An external rotation may recover. Re-admit the candidate for a fresh
+	// resolution after the cooldown, never for reuse of stale plaintext.
+	if !k.Status.Verified && !k.Status.LastAttempt.IsZero() && now.Before(k.Status.LastAttempt.Add(30*time.Second)) {
+		return c, r.Price, "credential_unavailable"
+	}
+	price := r.Price
+	if p.Mock {
+		price = metering.Price{Free: true, BytesPerToken: r.BytesPerToken, ExpectedOutput: r.ExpectedOutput}
+		if c.Context == 0 {
+			c.Context = 8192
+		}
+		if c.Features == nil {
+			c.Features = []string{"streaming", "tools", "reasoning", "structured_outputs", "images"}
+		}
+	} else if m, found := s.Catalog.Lookup(ws, r.Provider, r.Model); found {
+		if m.Stale {
+			return c, price, "stale_model"
+		}
+		if m.RetiresAt != nil && !now.Before(*m.RetiresAt) {
+			return c, price, "retired_model"
+		}
+		if c.Features == nil {
+			c.Features = m.Features
+		}
+		c.Context = smallerLimit(c.Context, m.Context)
+		if !price.Free {
+			price.InputUSD = cmp.Or(price.InputUSD, m.InputUSD)
+			price.OutputUSD = cmp.Or(price.OutputUSD, m.OutputUSD)
+		}
+	}
+	c.Features = featureNames(c.Features)
+	return c, price, ""
+}
+
+type routeIndex struct{ provider, key, model, version string }
+
+func indexOfRoute(c routing.Candidate) routeIndex {
+	return routeIndex{c.Provider, c.Key, c.Model, c.Version}
+}
+
+func plan(s *state, access keys.Access, q native.Request, headers http.Header, ip, id, account string, skip []routing.Candidate, now time.Time) (decision, error) {
+	var d decision
+	ws := access.Workspace
+	sp := s.Spaces[ws]
+	if ws == "" || access.KeyID == "" || sp == nil {
+		return d, errDenied
+	}
+	cfg := sp.Config
+	name := cmp.Or(q.Model, cfg.DefaultAlias)
+	a, ok := cfg.Aliases[name]
+	if !ok || name == "" {
+		return d, routing.ErrNoRoute
+	}
+	customer := headers.Get("X-Delino-Gateway-Customer")
+	if len(headers.Values("X-Delino-Gateway-Customer")) > 1 || len(headers.Values("X-Delino-Gateway-Priority")) > 1 {
+		return d, errInvalid
+	}
+	d.Admission = ledger.Request{ID: id, Workspace: ws, Queue: cfg.Queue, Priority: headers.Get("X-Delino-Gateway-Priority"), AllowUnknownPrice: cfg.AllowUnknownPrice, AllowUnverified: cfg.AllowUnverified}
+	scopes, policies, err := d.scopes(access, cfg, customer)
+	if err != nil {
+		return d, err
+	}
+	d.Request = routing.Request{
+		ID: id, Workspace: ws, Key: access.KeyID, User: access.Owner, IP: ip, Model: name, Account: account,
+		Task: headers.Get("X-Delino-Gateway-Task"), Session: headers.Get("X-Delino-Gateway-Session"), Features: requirements(q), Output: outputCap(q),
+	}
+	if len(a.Rules) > 0 {
+		d.Request.Text = selectionText(q.Body)
+		d.Request.Complexity = (len(d.Request.Text) + 3) / 4
+	}
+	if d.Request.Output < 0 {
+		return d, errInvalid
+	}
+	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
+	prices := map[routeIndex]metering.Price{}
+	quotes := map[routeIndex]metering.Quote{}
+	var denied []routing.Denial
+	body := q.Body
+	if len(body) == 0 {
+		body = []byte("{}")
+	}
+	var mock bool
+	for i, r := range a.Routes {
+		c, price, reason := routeCandidate(s, ws, sp, r, q.Operation, now)
+		if i == 0 {
+			mock = c.Mock
+		}
+		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
+			return d, routing.ErrInvalidAlias
+		}
+		if slices.ContainsFunc(skip, func(prior routing.Candidate) bool {
+			return prior.Provider == c.Provider && prior.Key == c.Key && prior.Model == c.Model
+		}) {
+			continue
+		}
+		quote := metering.Estimate(body, d.Request.Output, price)
+		if price.Free && !quote.Known {
+			quote.Known = true
+		}
+		// Tokenizers can disagree. Check each cap against its own input count
+		// before ranking the survivors using the common request dimensions.
+		if reason == "" {
+			remaining := s.Routing.Quota(c, now).Tokens
+			switch {
+			case quote.Input > math.MaxInt64-d.Request.Output || quote.Input > c.Context-d.Request.Output:
+				reason = "context_limit"
+			case remaining != nil && *remaining < quote.Input+d.Request.Output:
+				reason = "quota_exhausted"
+			}
+		}
+		if reason != "" {
+			denied = append(denied, routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}})
+			continue
+		}
+		c.Cost, c.UnknownCost = quote.Expected, !quote.Known
+		prices[indexOfRoute(c)] = price
+		quotes[indexOfRoute(c)] = quote
+		alias.Candidates = append(alias.Candidates, c)
+	}
+	if len(alias.Candidates) == 0 {
+		d.Plan.Denied = denied
+		d.Plan.Policy, err = routing.Intersect(policies...)
+		if err != nil {
+			return d, err
+		}
+		d.Plan.Policy.LocalOnly = d.Plan.Policy.LocalOnly || a.LocalOnly
+		return d, routing.ErrNoRoute
+	}
+	for _, rule := range a.Rules {
+		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model }) {
+			alias.Rules = append(alias.Rules, rule)
+		}
+	}
+	d.Plan, err = s.Routing.Plan(d.Request, alias, policies, now)
+	d.Plan.Denied = append(d.Plan.Denied, denied...)
+	if err != nil {
+		return d, err
+	}
+	for _, c := range d.Plan.Routes {
+		qi := indexOfRoute(c)
+		quote := quotes[qi]
+		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
+		if c.Key != "" {
+			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
+		}
+		d.Admission.Candidates = append(d.Admission.Candidates, ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known})
+		d.Prices = append(d.Prices, prices[qi])
+		d.Quotes = append(d.Quotes, quote)
+	}
+	d.Request.Input = d.Quotes[0].Input
+	return d, nil
+}
+
+type routePreview struct {
+	routing.Plan
+	Quotes   []metering.Quote
+	Prices   []metering.Price
+	Denial   string
+	Selected int
+}
+
+func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
+	var in struct {
+		Key, Model, Text, Run, IP, Task, Session, Customer, Priority string
+		MaxTokens                                                    int64
+		Body                                                         json.RawMessage
+		Path                                                         string
+	}
+	if action != "estimate" && action != "simulate" || decode(raw, &in) != nil || in.MaxTokens < 0 {
+		return nil, errInvalid
+	}
+	a, err := s.Keys.Inspect(ws, in.Key, in.Run, now)
+	if err != nil || !s.Identity.Authorize(a.Owner, ws, identity.Use) {
+		return nil, errDenied
+	}
+	if len(in.Body) == 0 {
+		body := map[string]any{"model": in.Model, "messages": []map[string]string{{"role": "user", "content": in.Text}}}
+		if in.MaxTokens > 0 {
+			body["max_tokens"] = in.MaxTokens
+		}
+		in.Body, _ = json.Marshal(body)
+	} else if in.Text != "" || in.MaxTokens != 0 {
+		return nil, errInvalid
+	}
+	r, err := http.NewRequest("POST", cmp.Or(in.Path, "/v1/chat/completions"), nil)
+	if err != nil {
+		return nil, errInvalid
+	}
+	for k, v := range map[string]string{"Task": in.Task, "Session": in.Session, "Customer": in.Customer, "Priority": in.Priority} {
+		r.Header.Set("X-Delino-Gateway-"+k, v)
+	}
+	q, err := native.Parse(r, in.Body)
+	if err != nil || in.Model != "" && q.Model != in.Model {
+		return nil, errInvalid
+	}
+	d, err := plan(s, a, q, r.Header, in.IP, newID(), "", nil, now)
+	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1}
+	if errors.Is(err, routing.ErrNoRoute) {
+		result.Denial = "no_eligible_route"
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i := range result.Routes {
+		c := &result.Routes[i]
+		c.Keys, c.Users, c.Models = nil, nil, nil
+	}
+	if _, _, err := guard.Request(q.Body, d.Guards...); err != nil {
+		result.Denial = "guard_denied"
+		return result, nil
+	}
+	// Exercise the real priority, balance and concurrency checks on a detached
+	// snapshot. Simulation may never reserve, queue or dispatch live work.
+	b, err := json.Marshal(s.Ledger)
+	if err != nil {
+		return nil, err
+	}
+	var snapshot ledger.State
+	if err := json.Unmarshal(b, &snapshot); err != nil {
+		return nil, err
+	}
+	result.Selected, err = snapshot.Admit(d.Admission, now)
+	if err != nil {
+		result.Denial = err.Error()
+	}
+	return result, nil
+}

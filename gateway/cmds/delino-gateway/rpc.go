@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/delinoio/delino-gateway/protos/delino-gateway/v1/gatewayv1connect"
+)
+
+const executePath = gatewayv1connect.ManagementServiceExecuteProcedure
+
+func endpoint(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("use a gateway URL without credentials, query or fragment")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
+		return "", errors.New("use HTTPS or a local HTTP URL with a loopback IP address")
+	}
+	return strings.TrimRight(u.String(), "/") + executePath, nil
+}
+
+type rpcFailure struct {
+	code, requestID, reason string
+}
+
+func (e *rpcFailure) Error() string { return e.reason }
+
+var requestIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
+func failure(header http.Header, b []byte) error {
+	var problem struct{ Code string }
+	_ = json.Unmarshal(b, &problem)
+	e := &rpcFailure{code: problem.Code, requestID: header.Get("X-Request-ID")}
+	if !requestIDPattern.MatchString(e.requestID) {
+		e.requestID = "unavailable"
+	}
+	// An intermediary can return arbitrary text, even a copy of the input.
+	// Use only known Connect codes to choose local diagnostics.
+	switch e.code {
+	case "unauthenticated":
+		e.reason = "sign in again or check the service account token"
+	case "permission_denied":
+		e.reason = "access denied. Check the workspace and role grants"
+	case "invalid_argument":
+		e.reason = "check the action name and input fields"
+	case "already_exists", "failed_precondition", "aborted":
+		e.reason = "refresh the current state before submitting changes"
+	case "resource_exhausted":
+		e.reason = "check limits and available capacity before retrying"
+	case "not_found":
+		e.reason = "check the workspace and resource identifier"
+	case "unavailable", "deadline_exceeded", "internal", "canceled", "unknown", "data_loss", "out_of_range", "unimplemented":
+	default:
+		e.code = "unknown"
+	}
+	if e.reason == "" {
+		e.reason = "check the action outcome and gateway status before retrying"
+	}
+	return e
+}
+
+func (o options) execute(ctx context.Context, out io.Writer, action string, input []byte) error {
+	address, err := endpoint(o.url)
+	if err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(map[string]string{"action": action, "workspace": o.workspace, "inputJson": string(input)})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
+	if err != nil {
+		return errors.New("invalid gateway address")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	if token := os.Getenv("DELINO_GATEWAY_TOKEN"); token != "" {
+		switch action {
+		case "login", "oidc.login", "accept", "reset":
+		default:
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
+	client := http.Client{
+		Timeout: 2 * time.Minute,
+		// Never forward a management token, credentials or a mutation.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return errors.New("gateway connection failed. Check the URL and action outcome before retrying")
+	}
+	defer res.Body.Close()
+	const limit = 64 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(body) > limit {
+		return failure(res.Header, nil)
+	}
+	if res.StatusCode != http.StatusOK {
+		return failure(res.Header, body)
+	}
+	var result struct {
+		ResultJSON string `json:"resultJson"`
+		RequestID  string `json:"requestId"`
+	}
+	if json.Unmarshal(body, &result) != nil || !json.Valid([]byte(result.ResultJSON)) {
+		return failure(res.Header, nil)
+	}
+	if !o.json && requestIDPattern.MatchString(result.RequestID) {
+		if _, err := io.WriteString(out, "Request ID: "+result.RequestID+"\n"); err != nil {
+			return err
+		}
+	}
+	return o.display(out, []byte(result.ResultJSON))
+}

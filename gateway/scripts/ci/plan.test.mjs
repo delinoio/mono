@@ -74,8 +74,8 @@ test("every shared fixture input selects tests", async (t) => {
     "rstack.config.ts",
     "lefthook.yml",
     "turbo.json",
-    "servers/openproxy/package.json",
-    "servers/openproxy/turbo.json",
+    "servers/delino-gateway/package.json",
+    "servers/delino-gateway/turbo.json",
     "scripts/install-git-hooks.sh",
     "scripts/ci/plan.mjs",
     "scripts/ci/format-changed.test.mjs",
@@ -96,10 +96,10 @@ test("Go module, data and distribution changes select runtime checks", (t) => {
   for (const path of [
     "go.mod",
     "go.sum",
-    "servers/openproxy/handler.go",
-    "servers/openproxy/schema.sql",
-    "cmds/openproxy/main.go",
-    "packaging/openproxy/Dockerfile",
+    "servers/delino-gateway/handler.go",
+    "servers/delino-gateway/schema.sql",
+    "cmds/delino-gateway/main.go",
+    "packaging/delino-gateway/Dockerfile",
     "scripts/ci/plan.mjs",
     ".github/workflows/CI.yml",
   ]) {
@@ -112,14 +112,14 @@ test("Go module, data and distribution changes select runtime checks", (t) => {
 
 test("embedded assets and bindings select both checks on edits, renames and removal", (t) => {
   const f = fixture(t);
-  const file = "apps/openproxy/with space.html";
+  const file = "apps/delino-gateway/with space.html";
   f.write(file);
   const added = f.commit();
   f.git("mv", file, "external.html");
   const renamed = f.commit();
-  f.write("protos/openproxy/v1/contract.proto");
+  f.write("protos/delino-gateway/v1/contract.proto");
   const schema = f.commit();
-  f.git("rm", "protos/openproxy/v1/contract.proto");
+  f.git("rm", "protos/delino-gateway/v1/contract.proto");
   const removed = f.commit();
   for (const [base, head] of [
     [f.base, added],
