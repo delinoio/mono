@@ -126,3 +126,38 @@ func TestMultipart(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiBatchEmbed(t *testing.T) {
+	path := "/v1beta/models/code:batchEmbedContents"
+	body := `{"requests":[{"model":"models/code","content":{"parts":[{"text":"a"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"t","outputDimensionality":9007199254740993},{"content":{"parts":[{"text":"b"}]},"task_type":"RETRIEVAL_QUERY","output_dimensionality":8}]}`
+	_, q := parsed(t, path, body)
+	if q.Model != "code" || q.Operation != "/v1beta/models/{model}:batchEmbedContents" {
+		t.Fatal(q)
+	}
+	actual, err := q.Resolve("model-b")
+	if err != nil || actual.Path != "/v1beta/models/model-b:batchEmbedContents" {
+		t.Fatal(actual, err)
+	}
+	got := string(actual.Body)
+	if strings.Contains(got, `"models/code"`) || strings.Count(got, `"model":"models/model-b"`) != 1 || !strings.Contains(got, `9007199254740993`) {
+		t.Fatal(got)
+	}
+	for _, invalid := range []string{
+		`{"requests":[]}`,
+		`{"requests":{}}`,
+		`{"requests":[null]}`,
+		`{"requests":[{"model":"models/other","content":{}}]}`,
+		`{"requests":[{"model":"code","content":{}}]}`,
+		`{"requests":[{"model":1,"content":{}}]}`,
+		`{"requests":[{"content":{},"provider":"other"}]}`,
+		`{"requests":[{"content":{}}],"contents":[]}`,
+		`{"requests":[{"content":{}}],"model":"models/code"}`,
+	} {
+		if _, err := Parse(httptest.NewRequest("POST", path, nil), []byte(invalid)); err == nil {
+			t.Error(invalid)
+		}
+	}
+	if _, err := Parse(httptest.NewRequest("POST", "/v1beta/models/code:embedContent", nil), []byte(`{"requests":[{"content":{}}]}`)); err == nil {
+		t.Error("requests outside batchEmbedContents")
+	}
+}

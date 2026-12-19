@@ -83,4 +83,20 @@ func TestEstimate(t *testing.T) {
 	if got := Estimate([]byte(`{"input":[[1,2],[3,4]]}`), 0, p); got.Input != 4 || got.Components[0].Accuracy != Exact {
 		t.Fatal(got)
 	}
+	// A native Gemini batchEmbedContents body counts the content and title of
+	// each item, but not the model or task selectors.
+	batch := `{"requests":[{"model":"models/code","content":{"parts":[{"text":"abcd"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"ab"},{"content":{"parts":[{"text":"abcdefgh"}]},"task_type":"RETRIEVAL_QUERY"}]}`
+	if got := Estimate([]byte(batch), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); !got.Known || got.Input != 7 || got.ContextInput != 4 || got.Expected != 7 || got.Maximum != 7 {
+		t.Fatalf("%+v", got)
+	}
+	// A context window holds one batch item, not the billed batch total.
+	if got := Estimate([]byte(`{"requests":[{"content":{"parts":[{"text":"abc"}]}},{"content":{"parts":[{"text":"abcdef"}]}},{"content":{"parts":[{"text":"ab"}]}}]}`), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); got.Input != 6 || got.ContextInput != 3 {
+		t.Fatalf("%+v", got)
+	}
+	if got := Estimate([]byte(`{"prompt":"abcdefgh"}`), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); got.ContextInput != got.Input || got.Input != 4 {
+		t.Fatalf("%+v", got)
+	}
+	if Estimate([]byte(`{"requests":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/wav","data":"..."}}]}}]}`), 0, p).Known {
+		t.Fatal("batch attachment counted as free")
+	}
 }
