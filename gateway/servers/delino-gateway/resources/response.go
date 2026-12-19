@@ -236,13 +236,24 @@ func (s *State) rewrite(g Grant, q Request, account string, body []byte, now tim
 	return json.Marshal(data)
 }
 
+// Bound reports whether a response to q depends on resource grants: either
+// q targets a managed endpoint, or Prepare resolved a reference in its body,
+// such as a file_id in a chat completion. Callers must pass every response
+// to such a request through Response.
+func (q Request) Bound() bool {
+	return q.Managed || len(q.refs) > 0 || len(q.cursors) > 0
+}
+
 // Response runs before releasing a successful JSON body, binary chunk or
 // complete SSE event. Commit the record changes before forwarding the bytes.
 // Discard changes to State on error along with the rest of the transaction.
 func (s *State) Response(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
-	if !q.Managed {
+	if !q.Bound() {
 		return body, nil
 	}
+	// A reference can expire or be deleted while inference is in flight.
+	// Recheck the grant, account and every resolved reference before
+	// releasing any result, including unmanaged passthrough responses.
 	if !g.valid(now) || q.workspace != g.Workspace || q.key != g.Key || account == "" || (q.Account != "" && account != q.Account) {
 		return nil, ErrUnavailable
 	}
@@ -256,6 +267,9 @@ func (s *State) Response(g Grant, q Request, account string, body []byte, now ti
 		if !ok || !r.allowed(g, now) || r.Account != account {
 			return nil, ErrUnavailable
 		}
+	}
+	if !q.Managed {
+		return body, nil
 	}
 	if q.binary {
 		return body, nil
