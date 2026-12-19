@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Directory struct {
+	InstallationOwner bool
+	Actor             string
+	Organizations     []Organization
+	Teams             []Team
+	Workspaces        []Workspace
+	Users             []User
+	Services          []Service
+	Bindings          []Binding
+	Permissions       map[string][]Permission
+}
+
+func (s *State) directory(actor string) Directory {
+	d := Directory{
+		InstallationOwner: actor == s.Owner,
+		Actor:             actor,
+		Organizations:     []Organization{},
+		Teams:             []Team{},
+		Workspaces:        []Workspace{},
+		Users:             []User{},
+		Services:          []Service{},
+		Bindings:          []Binding{},
+		Permissions:       map[string][]Permission{},
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.Workspaces)) {
+		if !s.Authorize(actor, key, View) {
+			continue
+		}
+		d.Workspaces = append(d.Workspaces, s.Workspaces[key])
+		for _, p := range []Permission{View, Use, Manage, ManageKeys, ManageRoles} {
+			if s.Authorize(actor, key, p) {
+				d.Permissions[key] = append(d.Permissions[key], p)
+			}
+		}
+	}
+	addScope := func(key string) {
+		for _, p := range []Permission{View, Manage, ManageRoles} {
+			if s.AuthorizeScope(actor, key, p) {
+				d.Permissions[key] = append(d.Permissions[key], p)
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.Teams)) {
+		if s.AuthorizeScope(actor, key, View) {
+			addScope(key)
+			d.Teams = append(d.Teams, s.Teams[key])
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.Organizations)) {
+		if s.AuthorizeScope(actor, key, View) {
+			addScope(key)
+			d.Organizations = append(d.Organizations, s.Organizations[key])
+		}
+	}
+	for _, user := range slices.Sorted(maps.Keys(s.Bindings)) {
+		visible := user == actor
+		for _, scope := range slices.Sorted(maps.Keys(s.Bindings[user])) {
+			if user == actor || s.AuthorizeScope(actor, scope, ManageRoles) {
+				d.Bindings = append(d.Bindings, Binding{user, scope, s.Bindings[user][scope]})
+				visible = true
+			}
+		}
+		if !visible {
+			continue
+		}
+		if a, ok := s.Accounts[user]; ok {
+			d.Users = append(d.Users, a.User)
+		}
+		if svc, ok := s.Services[user]; ok {
+			d.Services = append(d.Services, svc)
+		}
+	}
+	return d
+}
+
+type input struct {
+	ID, Name, Email, Password, Token, User, Scope, Organization, Team string
+	Role                                                              Role
+	Permissions                                                       []Permission
+}
+
+type Ticket struct {
+	Token   string
+	Expires time.Time
+}
+
+func (s *State) canGrant(actor, scope string, role Role) bool {
+	if !role.allows(View) || s.Accounts[actor].ID == "" || !s.AuthorizeScope(actor, scope, ManageRoles) {
+		return false
+	}
+	// An admin can administer ordinary members. Only owners delegate administration.
+	return s.role(actor, scope) == Owner || !role.allows(ManageRoles)
+}
+
+func (s *State) invite(actor string, in input, now time.Time) (Ticket, error) {
+	if s.Accounts[in.Scope].ID != "" || !s.canGrant(actor, in.Scope, in.Role) {
+		return Ticket{}, ErrDenied
+	}
+	email := normalize(in.Email)
+	if email == "" {
+		return Ticket{}, ErrInvalid
+	}
+	if s.find(email).ID != "" {
+		return Ticket{}, ErrConflict
+	}
+	ticket := Ticket{"dgi_" + rand.Text(), now.Add(24 * time.Hour)}
+	s.Invitations[digest(ticket.Token)] = invitation{email, actor, in.Scope, in.Role, ticket.Expires}
+	return ticket, nil
+}
+
+func (s *State) accept(in input, now time.Time) (Session, error) {
+	key := digest(in.Token)
+	i, ok := s.Invitations[key]
+	if !ok || !now.Before(i.Expires) || !s.canGrant(i.Issuer, i.Scope, i.Role) || s.find(i.Email).ID != "" {
+		return Session{}, ErrUnauthenticated
+	}
+	a, err := newAccount(i.Email, in.Password, now)
+	if err != nil {
+		return Session{}, err
+	}
+	s.Accounts[a.ID] = a
+	s.bind(a.ID, i.Scope, i.Role)
+	delete(s.Invitations, key)
+	return s.session(a.ID, now), nil
+}
+
+// Password resets affect every membership, so a team or organization admin
+// must never be able to reset an account on the strength of a local role.
+func (s *State) recover(actor, user string, now time.Time) (Ticket, error) {
+	if actor != s.Owner || s.Accounts[user].ID == "" {
+		return Ticket{}, ErrDenied
+	}
+	maps.DeleteFunc(s.Recoveries, func(_ string, r recovery) bool { return r.User == user })
+	ticket := Ticket{"dgr_" + rand.Text(), now.Add(15 * time.Minute)}
+	s.Recoveries[digest(ticket.Token)] = recovery{user, ticket.Expires}
+	return ticket, nil
+}
+
+func (s *State) reset(in input, now time.Time) (Session, error) {
+	key := digest(in.Token)
+	r, ok := s.Recoveries[key]
+	a := s.Accounts[r.User]
+	if !ok || !now.Before(r.Expires) || a.ID == "" {
+		return Session{}, ErrUnauthenticated
+	}
+	a.Salt = rand.Text()
+	hash, err := derive(in.Password, a.Salt)
+	if err != nil {
+		return Session{}, err
+	}
+	a.Digest = hash
+	a.Issuer, a.Subject = "", ""
+	s.Accounts[a.ID] = a
+	delete(s.Recoveries, key)
+	maps.DeleteFunc(s.Sessions, func(_ string, session Session) bool { return session.Actor == a.ID })
+	return s.session(a.ID, now), nil
+}
+
+func (s *State) changeRole(actor, action string, in input) (any, error) {
+	if in.User == actor || in.User == in.Scope || s.Accounts[in.User].ID == "" || !s.canGrant(actor, in.Scope, Member) {
+		return nil, ErrDenied
+	}
+	old := s.Bindings[in.User][in.Scope]
+	if current := s.role(in.User, in.Scope); current != "" && !s.canGrant(actor, in.Scope, current) {
+		return nil, ErrDenied
+	}
+	if old == Owner && s.Organizations[in.Scope].ID != "" && (action != "role.bind" || in.Role != Owner) {
+		another := false
+		for user, roles := range s.Bindings {
+			if user != in.User && roles[in.Scope] == Owner && s.Accounts[user].ID != "" {
+				another = true
+				break
+			}
+		}
+		if !another {
+			return nil, ErrConflict
+		}
+	}
+	switch action {
+	case "role.bind":
+		if !s.canGrant(actor, in.Scope, in.Role) {
+			return nil, ErrDenied
+		}
+		s.bind(in.User, in.Scope, in.Role)
+		return Binding{in.User, in.Scope, in.Role}, nil
+	case "team.transfer":
+		from := s.Teams[in.Scope]
+		if old == "" || from.ID == "" || in.Scope == in.Team || s.Teams[in.Team].ID == "" || !s.canGrant(actor, in.Team, in.Role) {
+			return nil, ErrDenied
+		}
+		// Transferring a team membership cannot silently strip a separate org
+		// grant or replace an existing grant on the destination team.
+		if s.Bindings[in.User][from.Organization] != "" || s.role(in.User, in.Team) != "" {
+			return nil, ErrConflict
+		}
+		s.bind(in.User, in.Team, in.Role)
+	case "role.remove":
+		if old == "" {
+			return nil, ErrConflict
+		}
+	}
+	delete(s.Bindings[in.User], in.Scope)
+	return struct{}{}, nil
+}
+
+type IssuedService struct {
+	Service
+	Token string
+}
+
+func (s *State) createService(actor string, in input, now time.Time) (IssuedService, error) {
+	if !s.canGrant(actor, in.Scope, in.Role) {
+		return IssuedService{}, ErrDenied
+	}
+	if len(in.Permissions) == 0 {
+		return IssuedService{}, ErrInvalid
+	}
+	for _, p := range in.Permissions {
+		if !in.Role.allows(p) || !s.AuthorizeScope(actor, in.Scope, p) || p == ManageRoles {
+			return IssuedService{}, ErrDenied
+		}
+	}
+	svc := Service{id(now), in.Name, actor, in.Scope, in.Permissions}
+	s.Services[svc.ID] = svc
+	s.bind(svc.ID, in.Scope, in.Role)
+	token := "dgsa_" + rand.Text()
+	s.ServiceTokens[digest(token)] = svc.ID
+	return IssuedService{svc, token}, nil
+}
+
+func (s *State) revokeService(actor, user string) error {
+	svc, ok := s.Services[user]
+	if !ok || (actor != svc.Owner && !s.canGrant(actor, svc.Scope, s.Bindings[user][svc.Scope])) {
+		return ErrDenied
+	}
+	delete(s.Services, user)
+	delete(s.Bindings, user)
+	maps.DeleteFunc(s.ServiceTokens, func(_, v string) bool { return v == user })
+	return nil
+}
+
+// Execute never trusts the actor in the payload. Empty actor is valid only for
+// signing in or redeeming a one-time ticket. Bootstrap has no RPC action.
+func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time) (any, error) {
+	var in input
+	if len(raw) > 0 && json.Unmarshal(raw, &in) != nil {
+		return nil, ErrInvalid
+	}
+	s.Purge(now)
+	switch action {
+	case "login":
+		return s.login(in.Email, in.Password, now)
+	case "accept":
+		return s.accept(in, now)
+	case "reset":
+		return s.reset(in, now)
+	}
+	if actor == "" || (s.Accounts[actor].ID == "" && s.Services[actor].ID == "") {
+		return nil, ErrUnauthenticated
+	}
+	if svc, ok := s.Services[actor]; ok && !s.AuthorizeScope(actor, svc.Scope, View) {
+		return nil, ErrDenied
+	}
+	if action == "identity.list" {
+		return s.directory(actor), nil
+	}
+	if s.Accounts[actor].ID == "" {
+		return nil, ErrDenied
+	}
+	if strings.HasSuffix(action, ".create") {
+		in.Name = strings.TrimSpace(in.Name)
+		if in.Name == "" || len(in.Name) > 128 {
+			return nil, ErrInvalid
+		}
+	}
+	switch action {
+	case "organization.create":
+		if actor != s.Owner {
+			return nil, ErrDenied
+		}
+		return s.organization(actor, in.Name, now), nil
+	case "team.create":
+		if s.Organizations[in.Organization].ID == "" || !s.AuthorizeScope(actor, in.Organization, Manage) {
+			return nil, ErrDenied
+		}
+		return s.team(in.Organization, in.Name, now), nil
+	case "workspace.create":
+		if s.Teams[in.Team].ID == "" || !s.AuthorizeScope(actor, in.Team, Manage) {
+			return nil, ErrDenied
+		}
+		return s.workspace(in.Team, in.Name, now), nil
+	case "invite":
+		return s.invite(actor, in, now)
+	case "recover":
+		return s.recover(actor, in.User, now)
+	case "role.bind", "role.remove", "team.transfer":
+		result, err := s.changeRole(actor, action, in)
+		if err == nil {
+			// Once a grant is lost, restoring a role must not revive old invitations.
+			maps.DeleteFunc(s.Invitations, func(_ string, i invitation) bool {
+				return i.Issuer == in.User && !s.canGrant(i.Issuer, i.Scope, i.Role)
+			})
+		}
+		return result, err
+	case "service.create":
+		return s.createService(actor, in, now)
+	case "service.revoke":
+		return struct{}{}, s.revokeService(actor, in.ID)
+	case "session.list":
+		sessions := []Session{}
+		for _, key := range slices.Sorted(maps.Keys(s.Sessions)) {
+			session := s.Sessions[key]
+			if session.Actor == actor {
+				sessions = append(sessions, session)
+			}
+		}
+		return sessions, nil
+	case "session.revoke":
+		for key, session := range s.Sessions {
+			if session.Actor == actor && session.ID == in.ID {
+				delete(s.Sessions, key)
+				return struct{}{}, nil
+			}
+		}
+		return nil, ErrDenied
+	}
+	return nil, ErrInvalid
+}

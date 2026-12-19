@@ -2,7 +2,7 @@
 
 ## Scope
 
-The base repository contains shared instructions, skills, documentation templates and formatting infrastructure. See [OpenProxy](project-openproxy.md) for the Go workspace and embedded console.
+The base repository contains shared instructions, skills, documentation templates and formatting infrastructure. See [Delino Gateway](project-delino-gateway.md) for the Go workspace and embedded console.
 
 ## Installation
 
@@ -37,18 +37,18 @@ Run `pnpm test` for the embedded console and the formatter, hook and change-plan
 The `changes` job resolves that comparison and runs `scripts/ci/plan.mjs` without installing dependencies. It publishes `base`, `head`, `format`, `fixtures`, `quality` and `runtime` outputs. The planner records the checkout revision, comparison and selections in logs and the job summary. Include deleted and renamed paths when selecting tests. Update the planner when shared validation dependencies change.
 
 - The `quality` job runs if the formatter selects changed files or the planner selects fixtures. Pass the exact comparison to formatting. Rstack owns exclusions. Documentation-only changes select formatting without tests. Empty comparisons skip both validation jobs.
-- Run the workspace and tooling tests with root `pnpm test` for changes to `servers/openproxy/package.json`, `servers/openproxy/turbo.json`, `scripts/install-git-hooks.sh`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rstack.config.ts`, `turbo.json` or `lefthook.yml`.
-- Run runtime checks for changes to Go files, `go.mod`, `go.sum` and non-Markdown files under `cmds/openproxy/`, `servers/openproxy/` or `packaging/openproxy/`.
-- Run both test groups for changes to `.github/workflows/CI.yml`, `scripts/ci/` or non-Markdown files in `apps/openproxy/` and `protos/openproxy/`. The compiled binary embeds the console assets.
+- Run the workspace and tooling tests with root `pnpm test` for changes to `servers/delino-gateway/package.json`, `servers/delino-gateway/turbo.json`, `scripts/install-git-hooks.sh`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rstack.config.ts`, `turbo.json` or `lefthook.yml`.
+- Run runtime checks for changes to Go files, `go.mod`, `go.sum` and non-Markdown files under `cmds/delino-gateway/`, `servers/delino-gateway/` or `packaging/delino-gateway/`.
+- Run both test groups for changes to `.github/workflows/CI.yml`, `scripts/ci/` or non-Markdown files in `apps/delino-gateway/` and `protos/delino-gateway/`. The compiled binary embeds the console assets.
 
-The `runtime` job and workspace test step use Go 1.26.x. The gateway package runs Go tasks from the module root. Disable Turbo caching for these tasks because they span the console, CLI, server, packaging and generated bindings and may use a local database. Only the test task receives the disposable test database URL. Check module integrity and tidiness with `go mod verify` and `go mod tidy -diff`. Check tracked Go files with `gofmt -l`. Run `go vet ./...` and `go test -race -count=1 ./...` from the repository root. Set `OPENPROXY_TEST_DATABASE_URL` only for tests and point it at an isolated disposable PostgreSQL database. CI uses PostgreSQL 17. Never supply a production database.
+The `runtime` job and workspace test step use Go 1.26.x. The gateway package runs Go tasks from the module root. Disable Turbo caching for these tasks because they span the console, CLI, server, packaging and generated bindings and may use a local database. Only the test task receives the disposable test database URL. Check module integrity and tidiness with `go mod verify` and `go mod tidy -diff`. Check tracked Go files with `gofmt -l`. Run `go vet ./...` and `go test -race -count=1 ./...` from the repository root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` only for tests and point it at an isolated disposable PostgreSQL database. CI uses PostgreSQL 17. Never supply a production database.
 
 Regenerate bindings from the root with protoc 37.0, protoc-gen-go v1.36.12 and protoc-gen-connect-go v1.21.0. CI compares a clean generation with all committed Go and Connect bindings to detect missing, stale and obsolete files.
 
 ```sh
 protoc --go_out=. --go_opt=paths=source_relative \
   --connect-go_out=. --connect-go_opt=paths=source_relative \
-  "protos/openproxy/v1/"*.proto
+  "protos/delino-gateway/v1/"*.proto
 ```
 
 Each CI run records the validation revision, comparison revisions, commands and results in its logs and job summary. Passing the fixtures and runtime tests does not establish live-account, accessibility, performance or release acceptance.

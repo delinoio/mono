@@ -1,0 +1,55 @@
+# Delino Gateway server
+
+## Scope
+
+The gateway lives in `servers/delino-gateway/`.
+
+## Runtime and Language
+
+Go, with PostgreSQL for shared durable state.
+
+## Users and Operators
+
+Operators, authorized workspaces and SDK clients.
+
+## Interfaces and Contracts
+
+Enforce workspace and logical key membership before admission. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
+
+## Storage
+
+Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../OPERATIONS.md#moving-from-openproxy) before changing traffic.
+
+Use UUID v7 internally. Commit budget, queue, revocation, request identity and settlement transitions under PostgreSQL transactions across replicas. Avoid remote I/O in transactions. Keep media at its originating provider. R2 migration does not apply because the proxy has no copy. Recheck workspace grants, account and expiry on each reference.
+
+A file or batch list page with no visible items can still have more results. Return an opaque `last_id` for the next `after` query. Store it separately from resource grants, scoped to the workspace, key, account and resource kind. Expire it after 15 minutes or at grant expiry, whichever comes first.
+
+The store locks one encrypted row per installation with `SELECT FOR UPDATE`. Schema version 1 stores a JSON snapshot encrypted with AES-GCM. All workers share the same installation key. This serializes writes and makes transaction cost proportional to retained state. Rehearse load with realistic retention before choosing capacity. Schema changes require compatibility and rollback tests. Preserve pending reservations and idempotency claims across restarts.
+
+## Security
+
+Require an explicit database URL and installation key. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
+
+The uncached gateway development task receives `DELINO_GATEWAY_STORE_*` for local store credentials referenced by name. Keep these variables out of other workspace tasks and global environment settings.
+
+## Logging
+
+Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies, tokens, secret references and upstream diagnostics.
+
+## Build and Test
+
+Run go test ./... and go test -race ./... from the root. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
+
+Use `pnpm dev` after setting the [installation environment](../OPERATIONS.md#installation-and-environment). Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./servers/delino-gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Follow the [SDK rehearsal](../servers/delino-gateway/acceptance/README.md) and [packaging checks](../packaging/delino-gateway/README.md) on a clean revision.
+
+## Dependencies and Integrations
+
+PostgreSQL, versioned Connect bindings, provider APIs and local secret stores.
+
+## Change Triggers
+
+Update this contract and affected consumers when interfaces, persistence or permissions change. Update the project index for ownership changes.
+
+## References
+
+[Project](project-delino-gateway.md) · [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md)

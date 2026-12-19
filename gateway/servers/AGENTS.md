@@ -16,4 +16,4 @@
 - [Repository workflow](../docs/repository-workflow-contract.md)
 - Register each new project and its domain contracts in [the documentation catalog](../docs/README.md) before implementation.
 
-- For `servers/openproxy/`, read the [OpenProxy index](../docs/project-openproxy.md) and [Gateway contract](../docs/servers-openproxy-contract.md).
+- For `servers/delino-gateway/`, read the [Delino Gateway index](../docs/project-delino-gateway.md) and [Gateway contract](../docs/servers-delino-gateway-contract.md).

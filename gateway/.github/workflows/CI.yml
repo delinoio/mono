@@ -126,12 +126,12 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_DB: openproxy_test
+          POSTGRES_DB: delino_gateway_test
           POSTGRES_PASSWORD: ci-only
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d openproxy_test"
+          --health-cmd "pg_isready -U postgres -d delino_gateway_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -166,15 +166,15 @@ jobs:
           go install connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.0
           mkdir "tracked" "generated"
           cd "$GITHUB_WORKSPACE"
-          git archive HEAD -- 'protos/openproxy/v1/*.pb.go' 'protos/openproxy/v1/*.connect.go' | tar -x -C "$work/tracked"
+          git archive HEAD -- 'protos/delino-gateway/v1/*.pb.go' 'protos/delino-gateway/v1/*.connect.go' | tar -x -C "$work/tracked"
           protoc --go_out="$work/generated" --go_opt=paths=source_relative \
             --connect-go_out="$work/generated" --connect-go_opt=paths=source_relative \
-            "protos/openproxy/v1/"*.proto
+            "protos/delino-gateway/v1/"*.proto
           diff -ru "$work/tracked" "$work/generated"
       - run: go vet ./...
       - name: Run race and PostgreSQL integration tests
         env:
-          OPENPROXY_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/openproxy_test?sslmode=disable
+          DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/delino_gateway_test?sslmode=disable
         run: go test -race -count=1 ./...
       - name: Record runtime result
         if: always()

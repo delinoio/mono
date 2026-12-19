@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package monitor
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel"
+)
+
+var now = time.Date(2026, time.December, 19, 13, 23, 0, 0, time.UTC)
+
+const secret = "test-signing-secret-32-byte-fixture"
+
+func setup(t *testing.T, rules ...Rule) *State {
+	t.Helper()
+	t.Setenv("DELINO_GATEWAY_WEBHOOKS", fmt.Sprintf(`[{"Workspace":"tenant","Name":"ops","URL":"https://hooks.example.test","Secret":%q}]`, secret))
+	for i := range rules {
+		rules[i].Destination = "ops"
+		rules[i].MaxAttempts = 2
+	}
+	data, err := json.Marshal(Config{Rules: rules, Publish: []Publication{{Provider: "https://private.test", Model: "private-model", Label: "Assistant", Fields: []string{"health", "incidents", "updated", "availability"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s State
+	if _, err = s.Execute("tenant", "monitor.configure", data, now); err != nil {
+		t.Fatal(err)
+	}
+	return &s
+}
+
+func TestAnomaly(t *testing.T) {
+	for _, dim := range []string{"workspace", "provider", "key", "model"} {
+		for _, metric := range []string{"requests", "tokens", "cost", "error_rate"} {
+			t.Run(dim+"/"+metric, func(t *testing.T) {
+				s := setup(t, Rule{Name: "spending", Kind: Anomaly, Dimension: dim, Metric: metric, Threshold: 2})
+				v := Sample{Workspace: "tenant", Provider: "upstream", Key: "keyid", Model: "model", Tokens: 2, MicroUSD: 3}
+				// Only the matching UTC weekday and hour in this workspace can
+				// contribute to the baseline. The average request count is 2.
+				for week, n := range []int{1, 3} {
+					for range n {
+						s.Observe(v, now.AddDate(0, 0, -7*(week+1)))
+					}
+				}
+				for range 10 {
+					s.Observe(v, now.AddDate(0, 0, -8))
+					s.Observe(v, now.AddDate(0, 0, -7).Add(time.Hour))
+					other := v
+					other.Workspace = "other"
+					s.Observe(other, now.AddDate(0, 0, -7))
+				}
+				for range 6 {
+					v.Failed = true
+					s.Observe(v, now)
+				}
+				events := s.Workspaces["tenant"].Deliveries
+				if len(events) != 1 {
+					t.Fatalf("got %v", events)
+				}
+				e := events[0].Event
+				baseline := map[string]float64{"requests": 2, "tokens": 4, "cost": 6, "error_rate": 0}[metric]
+				observed := map[string]float64{"requests": 5, "tokens": 10, "cost": 15, "error_rate": 1}[metric]
+				if e.Baseline != baseline || e.Observed != observed || !e.Start.Equal(now.Truncate(time.Hour)) || e.End.Sub(e.Start) != time.Hour ||
+					e.Scope != map[string]string{"workspace": "tenant", "provider": "upstream", "key": "keyid", "model": "model"}[dim] {
+					t.Fatalf("unexpected event %+v", e)
+				}
+			})
+		}
+	}
+}
+
+func TestHealthIncidentRedaction(t *testing.T) {
+	s := setup(t, Rule{Name: "down", Kind: Incident, Threshold: 2})
+	v := Sample{Workspace: "tenant", Key: "private-key", Provider: "https://private.test", Model: "private-model", Failed: true, Mock: true, Tokens: 9000}
+	s.Observe(v, now)
+	v.Mock = false
+	v.KeyFailure = true
+	s.Observe(v, now)
+	if s.Public(now)[0].Health != "unknown" {
+		t.Fatal("key failure or mock degraded provider")
+	}
+	v.KeyFailure = false
+	for i := range 3 {
+		s.Observe(v, now.Add(time.Duration(i)*time.Second))
+	}
+	if len(s.Workspaces["tenant"].Deliveries) != 1 || s.Public(now)[0].Health != "degraded" {
+		t.Fatal("missing or duplicate incident")
+	}
+	v.Failed = false
+	recovery := now.Add(time.Minute)
+	s.Observe(v, recovery)
+	public := s.Public(recovery)
+	row := public[0]
+	if row.Health != "healthy" || row.Availability["2026-12-19"] != 25 || len(row.Incidents) != 1 || !row.Incidents[0].Started.Equal(now) || !row.Incidents[0].Recovered.Equal(recovery) {
+		t.Fatalf("bad recovery %+v", row)
+	}
+	data, err := json.Marshal(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"tenant", "private", "Tokens", "9000", "Count", "Errors", "Key", "Provider", "Model", "RequestID", "https://"} {
+		if bytes.Contains(data, []byte(text)) {
+			t.Fatalf("public output contains %s", text)
+		}
+	}
+	s.Workspaces["tenant"].Config.Publish[0].Fields = []string{"health"}
+	data, err = json.Marshal(s.Public(now.Add(2 * time.Hour)))
+	if err != nil || string(data) != `[{"Label":"Assistant","Health":"stale"}]` {
+		t.Fatalf("field selection %s %v", data, err)
+	}
+	private, err := s.Execute("tenant", "status.get", nil, now)
+	if err != nil || len(private.([]Status)) != 1 {
+		t.Fatal("missing private status")
+	}
+	s.Claim(now.AddDate(0, 0, 32))
+	if s.Public(now.AddDate(0, 0, 32))[0].Health != "unknown" || len(s.Workspaces["tenant"].History) > 0 {
+		t.Fatal("old telemetry still present")
+	}
+	if len(s.Workspaces["tenant"].Deliveries) != 1 {
+		t.Fatal("purged unacknowledged delivery")
+	}
+}
+
+func TestRejectInvalidConfigAndCrossWorkspace(t *testing.T) {
+	s := setup(t)
+	for _, input := range []string{
+		`{"Publish":[{"Provider":"p","Model":"m","Label":"name","Fields":["key"]}]}`,
+		`{"Publish":[{"Provider":"p","Model":"m","Label":"http://private","Fields":["health"]}]}`,
+		`{"Rules":[{"Kind":"budget","Name":"b","Destination":"ops","Threshold":40}]}`,
+		`{"Rules":[{"Kind":"anomaly","Name":"a","Destination":"ops","MaxAttempts":1,"Threshold":1}]}`,
+		`{"Rules":[{"Kind":"budget","Name":"b","Destination":"other","MaxAttempts":1,"Threshold":40}]}`,
+		`{"Unknown":""}`, `null`, `{}{}`,
+	} {
+		if _, err := s.Execute("tenant", "monitor.configure", []byte(input), now); err == nil {
+			t.Fatalf("accepted %s", input)
+		}
+	}
+	if len(s.Public(now)) != 1 {
+		t.Fatal("changed active configuration")
+	}
+	if err := s.Stop("other", "ops", "run", 3, now); err == nil {
+		t.Fatal("allowed another workspace's destination")
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSignedDelivery(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80}, Rule{Name: "retirement", Kind: Retirement, Threshold: 7})
+	for i := range 2 {
+		s.Notify("tenant", Budget, "weekly", 81, now.Add(time.Duration(i)*time.Second))
+	}
+	if len(s.Workspaces["tenant"].Deliveries) != 1 {
+		t.Fatal("repeated threshold crossing")
+	}
+	j, ok := s.Claim(now)
+	if !ok {
+		t.Fatal("missing first attempt")
+	}
+	stamp := j.Event.ID
+	raw, err := json.Marshal(s)
+	if err != nil || bytes.Contains(raw, []byte(secret)) {
+		t.Fatal("state serialization")
+	}
+	var restored State
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	s = &restored
+	if _, ok := s.Claim(now); ok {
+		t.Fatal("overlapping lease")
+	}
+	s.Finish(j, false, now)
+	if _, ok := s.Claim(now); ok {
+		t.Fatal("no backoff")
+	}
+	next := now.Add(time.Second)
+	second, ok := s.Claim(next)
+	if !ok || second.Event.ID != stamp {
+		t.Fatal("missing retry")
+	}
+	s.Finish(j, true, next)
+	s.Finish(second, false, next)
+	if _, ok := s.Claim(next.Add(time.Hour)); ok {
+		t.Fatal("automatic retry after limit")
+	}
+	payload := []byte(fmt.Sprintf(`{"ID":%q}`, stamp))
+	if _, err = s.Execute("other", "monitor.replay", payload, next); err == nil {
+		t.Fatal("cross-tenant replay")
+	}
+	if _, err = s.Execute("tenant", "monitor.replay", payload, next); err != nil {
+		t.Fatal(err)
+	}
+	replay, ok := s.Claim(next)
+	if !ok || replay.Event.ID != stamp {
+		t.Fatal("replay changed ID")
+	}
+	success := replay.send(context.Background(), roundTrip(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		if r.Header.Get("X-Delino-Gateway-Event-ID") != stamp || r.Header.Get("X-Delino-Gateway-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) || !bytes.Contains(body, []byte(stamp)) {
+			t.Fatal("invalid webhook signature or identity")
+		}
+		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+	}))
+	if !success {
+		t.Fatal("failed delivery")
+	}
+	s.Finish(replay, true, next)
+	if _, err = s.Execute("tenant", "monitor.replay", payload, next); err == nil {
+		t.Fatal("replayed acknowledged event")
+	}
+	if _, ok = s.Claim(next.Add(time.Hour)); ok {
+		t.Fatal("duplicate delivery")
+	}
+	s.Notify("tenant", Retirement, "model", 7, next)
+	if j, ok = s.Claim(next); !ok || j.Event.Rule.Kind != Retirement {
+		t.Fatal("missing retirement")
+	}
+}
+
+func TestStopLease(t *testing.T) {
+	s := setup(t)
+	for i := range 2 {
+		if err := s.Stop("tenant", "ops", "run", 1, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.Workspaces["tenant"].Deliveries) != 1 {
+		t.Fatal("duplicate stop")
+	}
+	if _, ok := s.Claim(now); !ok {
+		t.Fatal("stop missing")
+	}
+	if _, ok := s.Claim(now.Add(time.Minute)); ok || !s.Workspaces["tenant"].Deliveries[0].Held {
+		t.Fatal("expired last attempt did not enter hold")
+	}
+}
+
+func TestTelemetry(t *testing.T) {
+	var s State
+	s.Observe(Sample{Workspace: "private", Key: "secret", Mock: true, Failed: true}, now)
+	rec := httptest.NewRecorder()
+	Metrics().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, `delino_gateway_errors_total{traffic="mock"}`) || strings.Contains(body, "private") || strings.Contains(body, "secret") {
+		t.Fatal(body)
+	}
+	var spans bytes.Buffer
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/traces" {
+			t.Errorf("path %q", r.URL.Path)
+		}
+		_, _ = io.Copy(&spans, r.Body)
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(200)
+	}))
+	t.Cleanup(srv.Close)
+	for _, prefix := range []string{"OTEL_EXPORTER_OTLP_", "OTEL_EXPORTER_OTLP_TRACES_"} {
+		for _, suffix := range []string{"COMPRESSION", "HEADERS", "PROTOCOL", "ENDPOINT", "TIMEOUT", "CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+			t.Setenv(prefix+suffix, "")
+		}
+	}
+	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+
+	prior := otel.GetTracerProvider()
+	defer otel.SetTracerProvider(prior)
+	shutdown, err := Init(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, end := Start(t.Context(), "request-123")
+	end()
+	if err = shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	if !strings.Contains(spans.String(), "request-123") {
+		t.Fatal("no request correlation in OTLP trace")
+	}
+}
+
+func TestOTLPDisabledAndInvalid(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	shutdown, err := Init(t.Context())
+	if err != nil || shutdown(t.Context()) != nil {
+		t.Fatalf("disabled exporter %v", err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://user:private@collector.example.org")
+	if _, err = Init(t.Context()); err == nil || strings.Contains(err.Error(), "private") {
+		t.Fatal("accepted credentials in URL or exposed secret")
+	}
+}

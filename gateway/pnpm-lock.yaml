@@ -18,13 +18,13 @@ importers:
         specifier: 2.11.10
         version: 2.11.10
 
-  apps/openproxy: {}
+  apps/delino-gateway: {}
 
-  servers/openproxy:
+  servers/delino-gateway:
     dependencies:
-      '@openproxy/console':
+      '@delino-gateway/console':
         specifier: workspace:*
-        version: link:../../apps/openproxy
+        version: link:../../apps/delino-gateway
 
 packages:
 

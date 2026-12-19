@@ -17,13 +17,13 @@
 
 ## Project catalog
 
-### [OpenProxy](project-openproxy.md)
+### [Delino Gateway](project-delino-gateway.md)
 
-- [Gateway](servers-openproxy-contract.md)
-- [Operator command](cmds-openproxy-contract.md)
-- [Web console](apps-openproxy-contract.md)
-- [API](protos-openproxy-contract.md)
-- [Distribution](packages-openproxy-contract.md)
+- [Gateway](servers-delino-gateway-contract.md)
+- [Operator command](cmds-delino-gateway-contract.md)
+- [Web console](apps-delino-gateway-contract.md)
+- [API](protos-delino-gateway-contract.md)
+- [Distribution](packages-delino-gateway-contract.md)
 
 ## Instruction update policy
 

@@ -1,6 +1,16 @@
-# OpenProxy v1 operator guide
+# Delino Gateway v1 operator guide
 
 Start with the [local quickstart](README.md). These interfaces describe the development preview. Check each provider's supported API version, regions, retention terms, prices and available quota before sending customer data.
+
+## Moving from OpenProxy
+
+Delino Gateway requires a new installation. It cannot read OpenProxy databases or workspace backups. Startup and bootstrap stop if the previous installation table is visible. Keep the original binary, database, backups and keys for recovery.
+
+1. Drain traffic on the old installation. Reconcile pending requests, charges and Hybrid events. Do not replay requests with an unknown outcome.
+2. Install `delino-gateway` with a separate database and installation key. Replace the `OPENPROXY_` environment prefix with `DELINO_GATEWAY_` in deployment settings, scripts and secret references.
+3. Bootstrap a new owner. Recreate workspaces, grants, routes, provider credentials and spending limits. Account for prior usage before you enable traffic. Issue new service tokens and inference keys.
+4. Update management clients and Hybrid peers to the `delino.gateway.v1` Connect services. Replace `X-OpenProxy-*` with `X-Delino-Gateway-*` in clients, proxies and webhook receivers. Native provider API paths stay the same.
+5. Update dashboards and alerts to use the `delino_gateway_` metric prefix and the `delino-gateway` trace service. Verify readiness, login, Mock inference and delivery before switching clients.
 
 ## Installation and environment
 
@@ -10,33 +20,33 @@ For a Linux archive, verify its SHA-256 digest against the trusted release manif
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e OPENPROXY_DATABASE_URL -e OPENPROXY_MASTER_KEY \
-  "$OPENPROXY_IMAGE" serve
+  -e DELINO_GATEWAY_DATABASE_URL -e DELINO_GATEWAY_MASTER_KEY \
+  "$DELINO_GATEWAY_IMAGE" serve
 ```
 
-Set `OPENPROXY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
+Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
 
-| Setting                                                                                            | Value and default                                                                                                                              |
-| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENPROXY_DATABASE_URL`                                                                           | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
-| `OPENPROXY_MASTER_KEY`                                                                             | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
-| `OPENPROXY_ADDR`                                                                                   | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
-| `OPENPROXY_OIDC_ISSUER`, `OPENPROXY_OIDC_CLIENT_ID`                                                | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
-| `OPENPROXY_REQUEST_TTL`, `OPENPROXY_AUDIT_TTL`, `OPENPROXY_USAGE_TTL`, `OPENPROXY_IDEMPOTENCY_TTL` | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
-| `OPENPROXY_SECRET_STORES`, `OPENPROXY_WEBHOOKS`                                                    | Optional local JSON arrays. See the integration sections below.                                                                                |
-| `OPENPROXY_STOP_ATTEMPTS`                                                                          | Set from 1 to 20 for runtime stop notifications.                                                                                               |
-| `OPENPROXY_HYBRID`, `OPENPROXY_HYBRID_TOKEN`, `OPENPROXY_HYBRID_SIGNING_KEY`                       | Optional installation policy sync. Configure all three together.                                                                               |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`                                | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
+| Setting                                                                                                                | Value and default                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_DATABASE_URL`                                                                                          | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
+| `DELINO_GATEWAY_MASTER_KEY`                                                                                            | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
+| `DELINO_GATEWAY_ADDR`                                                                                                  | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
+| `DELINO_GATEWAY_OIDC_ISSUER`, `DELINO_GATEWAY_OIDC_CLIENT_ID`                                                          | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
+| `DELINO_GATEWAY_REQUEST_TTL`, `DELINO_GATEWAY_AUDIT_TTL`, `DELINO_GATEWAY_USAGE_TTL`, `DELINO_GATEWAY_IDEMPOTENCY_TTL` | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
+| `DELINO_GATEWAY_SECRET_STORES`, `DELINO_GATEWAY_WEBHOOKS`                                                              | Optional local JSON arrays. See the integration sections below.                                                                                |
+| `DELINO_GATEWAY_STOP_ATTEMPTS`                                                                                         | Set from 1 to 20 for runtime stop notifications.                                                                                               |
+| `DELINO_GATEWAY_HYBRID`, `DELINO_GATEWAY_HYBRID_TOKEN`, `DELINO_GATEWAY_HYBRID_SIGNING_KEY`                            | Optional installation policy sync. Configure all three together.                                                                               |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`                                                    | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
 
 Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
 
 ## CLI and management API
 
-Run `openproxy version` to identify the binary. Use `openproxy bootstrap EMAIL` once, `openproxy serve` to start and `openproxy login EMAIL` for a personal session. Supply passwords through a pipe or `OPENPROXY_PASSWORD`. Use `openproxy rpc ACTION [--input FILE|-] [--json]` for operations. Input defaults to `{}`. Text is the default output. Keep secrets off the command line and redirect sensitive results to a protected destination. Set `NO_COLOR` to suppress colored errors.
+Run `delino-gateway version` to identify the binary. Use `delino-gateway bootstrap EMAIL` once, `delino-gateway serve` to start and `delino-gateway login EMAIL` for a personal session. Supply passwords through a pipe or `DELINO_GATEWAY_PASSWORD`. Use `delino-gateway rpc ACTION [--input FILE|-] [--json]` for operations. Input defaults to `{}`. Text is the default output. Keep secrets off the command line and redirect sensitive results to a protected destination. Set `NO_COLOR` to suppress colored errors.
 
-`OPENPROXY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `OPENPROXY_TOKEN` supplies the management bearer token. `OPENPROXY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
+`DELINO_GATEWAY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `DELINO_GATEWAY_TOKEN` supplies the management bearer token. `DELINO_GATEWAY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
 
-Direct clients use Connect JSON over `POST /openproxy.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
+Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
 
 ```json
 {
@@ -61,7 +71,7 @@ Read `requestId` and decode `resultJson` once. On failure check the Connect code
 
 ### Secret references
 
-Use a separate binding for each workspace and purpose. For example, the following value for `OPENPROXY_SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
+Use a separate binding for each workspace and purpose. For example, the following value for `DELINO_GATEWAY_SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
 
 ```json
 [
@@ -74,12 +84,12 @@ Use a separate binding for each workspace and purpose. For example, the followin
     "Mount": "kv",
     "Secret": "team/inference",
     "Field": "value",
-    "TokenEnv": "OPENPROXY_STORE_VAULT_TOKEN"
+    "TokenEnv": "DELINO_GATEWAY_STORE_VAULT_TOKEN"
   }
 ]
 ```
 
-For `pnpm dev`, export credentials under names beginning with `OPENPROXY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development task receives this prefix. When running the binary directly, you can choose other environment variable names.
+For `pnpm dev`, export credentials under names beginning with `DELINO_GATEWAY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development task receives this prefix. When running the binary directly, you can choose other environment variable names.
 
 Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
 
@@ -111,17 +121,17 @@ Use exactly one inference credential. Prefer a bearer token, `X-Api-Key` for Ant
 | OpenRouter video | POST `/api/v1/videos`. GET `/api/v1/videos/models`, `/api/v1/videos/{id}`, `/api/v1/videos/{id}/content`.                                                   | Poll before download. `video.cancel` with `ID, Key` records a request. Upstream cancellation may be unsupported. Confirm status and charges separately.                 |
 | Specialized      | POST `/v1/rerank`, `/v1/moderations`, `/v1/ocr`, `/v1/search`                                                                                               | Use the corresponding Cohere, OpenAI, Mistral or LiteLLM-style search payload.                                                                                          |
 
-The matrix lists recognized paths. Use only verified upstream combinations. OpenProxy checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. The gateway never executes a proposed tool. The executor must authorize every action independently.
+The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. The gateway never executes a proposed tool. The executor must authorize every action independently.
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
 ### Request metadata and retries
 
-Use `X-OpenProxy-Session` for provider affinity, `X-OpenProxy-Task` for selection rules, `X-OpenProxy-Run` for a run and `X-OpenProxy-Priority` for a granted class. Only trusted callers may send `X-OpenProxy-Customer`. Use `X-OpenProxy-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
+Use `X-Delino-Gateway-Session` for provider affinity, `X-Delino-Gateway-Task` for selection rules, `X-Delino-Gateway-Run` for a run and `X-Delino-Gateway-Priority` for a granted class. Only trusted callers may send `X-Delino-Gateway-Customer`. Use `X-Delino-Gateway-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
 
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
 
-Read `X-Request-ID`, `X-OpenProxy-Code`, `X-OpenProxy-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
+Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
 
 ## Workspace configuration and migration
 
@@ -161,20 +171,20 @@ Queue:
 For LiteLLM, remove embedded keys from your local copy and run the following command. The importer discards embedded credentials and returns proposed routes and warnings. It preserves `model_list[].model_name` as the alias. Review conflicts, unsupported options and fallback order. Correct or exclude each affected route. Register the credentials independently and translate accepted routes into the workspace document.
 
 ```sh
-jq -Rs '{YAML:.}' < "config.yaml" | openproxy rpc config.import --input - --json
+jq -Rs '{YAML:.}' < "config.yaml" | delino-gateway rpc config.import --input - --json
 ```
 
 Run a preview and review every changed path. Apply only the reviewed file with its confirmation. A different current configuration requires a new preview.
 
 ```bash
-preview="$(jq -Rs '{YAML:.}' < "workspace.yaml" | openproxy rpc config.preview --input - --json)"
+preview="$(jq -Rs '{YAML:.}' < "workspace.yaml" | delino-gateway rpc config.preview --input - --json)"
 printf '%s\n' "$preview" | jq '.Changes'
 ```
 
 ```bash
 confirmation="$(printf '%s\n' "$preview" | jq -er '.Confirmation')"
 jq -Rs --arg confirm "$confirmation" '{YAML:.,Confirmation:$confirm}' < "workspace.yaml" |
-  openproxy rpc config.apply --input -
+  delino-gateway rpc config.apply --input -
 ```
 
 Use `config.history` for recorded revisions. Pass `Version` to `config.rollback` to preview a previous revision. Repeat with its `Confirmation` to activate it after validation. Applying, rolling back and restoring require both management and credential management permissions.
@@ -203,15 +213,15 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 
 ### Alerts and delivery
 
-Register `OPENPROXY_WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
+Register `DELINO_GATEWAY_WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
-For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-OpenProxy-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-OpenProxy-Event-ID`. A replay keeps the original ID.
+For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
 Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.
 
 ### Hybrid installations
 
-Register providers locally before enabling Hybrid. Set `OPENPROXY_HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
+Register providers locally before enabling Hybrid. Set `DELINO_GATEWAY_HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
 
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 

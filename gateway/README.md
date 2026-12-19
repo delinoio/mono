@@ -1,22 +1,24 @@
-# OpenProxy
+# Delino Gateway
 
-OpenProxy is a self-hosted AI gateway. Point an SDK at your installation and use a workspace key and a model alias. Operators can change the alias, rotate provider credentials and review attempts by Request ID without changing the application.
+Delino Gateway is a self-hosted AI gateway. Point an SDK at your installation and use a workspace key and a model alias. Operators can change the alias, rotate provider credentials and review attempts by Request ID without changing the application.
 
 **Development preview.** The gateway, CLI and web console ship in one executable. Start with Mock. Review the [v1 compatibility matrix and operational limits](OPERATIONS.md) before you enable a paid route. A provider listing alone does not establish API compatibility.
 
+If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-openproxy) before installing Delino Gateway. This preview requires a new database and new credentials.
+
 ## Start a local installation
 
-Use an OpenProxy executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26 or later, run `go install ./cmds/openproxy` at the repository root. Put the Go installation directory for executables on your `PATH`.
+Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26 or later, run `go install ./cmds/delino-gateway` at the repository root. Put the Go installation directory for executables on your `PATH`.
 
-1. Set `OPENPROXY_DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `OPENPROXY_MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
+1. Set `DELINO_GATEWAY_DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `DELINO_GATEWAY_MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
 2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
 
    ```bash
    read -rs -p 'Owner password: ' password
    printf '\n'
-   printf '%s\n' "$password" | openproxy bootstrap owner@example.org --json >/dev/null
+   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
    unset password
-   openproxy serve
+   delino-gateway serve
    ```
 
 3. Open <http://127.0.0.1:8080> and sign in. For remote access, put a TLS endpoint in front of the gateway. Keep the database, master key and metrics endpoint private.
@@ -28,11 +30,11 @@ In a second Bash terminal, use `jq` to capture a personal session. Keep the toke
 ```bash
 read -rs -p 'Owner password: ' password
 printf '\n'
-session="$(printf '%s\n' "$password" | openproxy login owner@example.org --json)"
+session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
 unset password
-OPENPROXY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-OPENPROXY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-export OPENPROXY_TOKEN OPENPROXY_WORKSPACE
+DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
+DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
+export DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE
 unset session
 ```
 
@@ -40,11 +42,11 @@ Register a Mock provider and bind the alias `coding`. Issue a virtual key and in
 
 ```bash
 printf '%s\n' '{"Name":"demo","Mock":true}' |
-  openproxy rpc provider.set --input -
+  delino-gateway rpc provider.set --input -
 printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-  openproxy rpc alias.set --input -
-issued="$(printf '%s\n' '{"Name":"local-demo"}' | openproxy rpc key.issue --input - --json)"
-printf '%s\n' "$issued" | jq '{Key:.KeyID}' | openproxy rpc policy.get --input -
+  delino-gateway rpc alias.set --input -
+issued="$(printf '%s\n' '{"Name":"local-demo"}' | delino-gateway rpc key.issue --input - --json)"
+printf '%s\n' "$issued" | jq '{Key:.KeyID}' | delino-gateway rpc policy.get --input -
 virtual_key="$(printf '%s\n' "$issued" | jq -er '.Token')"
 unset issued
 ```
@@ -53,7 +55,7 @@ With the OpenAI Python SDK installed, call the alias. The SDK receives only the 
 
 ```bash
 (
-unset OPENPROXY_TOKEN
+unset DELINO_GATEWAY_TOKEN
 OPENAI_API_KEY="$virtual_key" python3 - <<'PY'
 from openai import OpenAI
 
@@ -66,8 +68,8 @@ print(reply.headers["x-request-id"], reply.parse().choices[0].message.content)
 PY
 )
 unset virtual_key
-openproxy rpc request.list --json
-openproxy rpc usage.get --json
+delino-gateway rpc request.list --json
+delino-gateway rpc usage.get --json
 ```
 
 Look for the Request ID, resolved model and attempts in the console. Mock requests appear in monitoring and incur no real usage or billing. Run `alias.set` again with `demo-v2` in place of `demo-v1`. The client can keep requesting `coding`.
@@ -95,4 +97,4 @@ pnpm format:check --all
 
 See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/openproxy/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
 
-OpenProxy uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.
+Delino Gateway uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.

@@ -1,4 +1,4 @@
-module github.com/delinoio/openproxy
+module github.com/delinoio/delino-gateway
 
 go 1.26.0
 

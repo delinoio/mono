@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Command delino-gateway runs a gateway or manages an installation over Connect.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+
+	console "github.com/delinoio/delino-gateway/apps/delino-gateway"
+	gateway "github.com/delinoio/delino-gateway/servers/delino-gateway"
+	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+)
+
+var version = "dev"
+
+const help = `Delino Gateway
+  delino-gateway serve
+  delino-gateway bootstrap EMAIL
+  delino-gateway login EMAIL
+  delino-gateway rpc ACTION [--input FILE|-]
+  delino-gateway version
+
+Options: --json, --url URL, --workspace ID
+Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
+RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
+Input defaults to {}. Use --input - for a JSON object on stdin.
+`
+
+type options struct {
+	json                  bool
+	url, workspace, input string
+	args                  []string
+}
+
+func parse(args []string) (options, error) {
+	o := options{url: os.Getenv("DELINO_GATEWAY_URL"), workspace: os.Getenv("DELINO_GATEWAY_WORKSPACE")}
+	if o.url == "" {
+		o.url = "http://127.0.0.1:8080"
+	}
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		switch arg {
+		case "--json":
+			o.json = true
+		case "--input", "--url", "--workspace":
+			if len(args) == 0 || args[0] == "" {
+				return o, errors.New("missing option value")
+			}
+			switch arg {
+			case "--input":
+				o.input = args[0]
+			case "--url":
+				o.url = args[0]
+			case "--workspace":
+				o.workspace = args[0]
+			}
+			args = args[1:]
+		case "-h", "--help", "--version":
+			o.args = append(o.args, strings.TrimLeft(arg, "-"))
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return o, errors.New("unknown option. Run delino-gateway help")
+			}
+			o.args = append(o.args, arg)
+		}
+	}
+	return o, nil
+}
+
+func main() {
+	o, err := parse(os.Args[1:])
+	ctx := context.Background()
+	if len(o.args) > 0 && o.args[0] == "serve" {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
+	if err == nil {
+		err = run(ctx, o, os.Stdin, os.Stdout, gateway.Bootstrap)
+	}
+	if err != nil {
+		message := "command failed"
+		attrs := []any{"reason", err.Error()}
+		var rpcErr *rpcFailure
+		if errors.As(err, &rpcErr) {
+			attrs = append(attrs, "code", rpcErr.code, "request_id", rpcErr.requestID)
+		}
+		var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
+		if o.json {
+			handler = slog.NewJSONHandler(os.Stderr, nil)
+		} else if terminal(os.Stderr) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
+			fmt.Fprint(os.Stderr, "\x1b[31mError\x1b[0m ")
+		}
+		slog.New(handler).Error(message, attrs...)
+		os.Exit(1)
+	}
+}
+
+type bootstrapFunc func(context.Context, string, string) (any, error)
+
+func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap bootstrapFunc) error {
+	if len(o.args) == 0 {
+		o.args = []string{"help"}
+	}
+	command := o.args[0]
+	if command != "rpc" && o.input != "" {
+		return errors.New("use --input with rpc")
+	}
+	var result any
+	switch {
+	case (command == "help" || command == "h") && len(o.args) == 1:
+		_, err := io.WriteString(out, help)
+		return err
+	case command == "version" && len(o.args) == 1:
+		result = map[string]string{"Version": version}
+	case command == "serve" && len(o.args) == 1:
+		if err := gateway.Serve(ctx, console.Handler()); err != nil && !errors.Is(err, context.Canceled) {
+			if errors.Is(err, store.ErrLegacyState) {
+				return store.ErrLegacyState
+			}
+			return errors.New("gateway failed. Check the installation settings, database and listener")
+		}
+		return nil
+	case (command == "bootstrap" || command == "login") && len(o.args) == 2:
+		email := o.args[1]
+		password, err := readPassword(in)
+		if err != nil {
+			return err
+		}
+		if command == "bootstrap" {
+			result, err = bootstrap(ctx, email, password)
+			if errors.Is(err, store.ErrLegacyState) {
+				return store.ErrLegacyState
+			}
+			if err != nil {
+				return errors.New("bootstrap failed. Check installation settings and password requirements. If an owner exists, use login")
+			}
+		} else {
+			input, _ := json.Marshal(map[string]string{"Email": email, "Password": password})
+			return o.execute(ctx, out, "login", input)
+		}
+	case command == "rpc" && len(o.args) == 2:
+		input, err := readInput(o.input, in)
+		if err != nil {
+			return err
+		}
+		return o.execute(ctx, out, o.args[1], input)
+	default:
+		return errors.New("invalid command or argument count. Run delino-gateway help")
+	}
+	b, err := json.Marshal(result)
+	if err != nil {
+		return errors.New("could not encode result")
+	}
+	return o.display(out, b)
+}
+
+func terminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func readPassword(in io.Reader) (string, error) {
+	password := os.Getenv("DELINO_GATEWAY_PASSWORD")
+	if password == "" {
+		if f, ok := in.(*os.File); ok && terminal(f) {
+			return "", errors.New("pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo")
+		}
+		b, err := io.ReadAll(io.LimitReader(in, 4097))
+		if err != nil || len(b) > 4096 {
+			return "", errors.New("could not read one password line of up to 4096 bytes")
+		}
+		password = strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	}
+	if password == "" || !utf8.ValidString(password) || strings.ContainsAny(password, "\r\n") {
+		return "", errors.New("supply exactly one nonempty password line")
+	}
+	return password, nil
+}
+
+func readInput(path string, in io.Reader) ([]byte, error) {
+	if path == "" {
+		return []byte("{}"), nil
+	}
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, errors.New("cannot open input file")
+		}
+		defer f.Close()
+		in = f
+	}
+	const limit = 32 << 20
+	b, err := io.ReadAll(io.LimitReader(in, limit+1))
+	if err != nil || len(b) > limit {
+		return nil, errors.New("cannot read input within the 32 MiB limit")
+	}
+	b = bytes.TrimSpace(b)
+	if !utf8.Valid(b) || !json.Valid(b) || b[0] != '{' {
+		return nil, errors.New("input must be one JSON object")
+	}
+	return b, nil
+}
+
+func (o options) display(out io.Writer, data []byte) error {
+	if !json.Valid(data) {
+		return errors.New("invalid command result. Check the action outcome before retrying")
+	}
+	if o.json {
+		_, err := fmt.Fprintln(out, string(data))
+		return err
+	}
+	data = bytes.TrimSpace(data)
+	if data[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(data, &items); err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			_, err := fmt.Fprintln(out, "No results.")
+			return err
+		}
+		for i, item := range items {
+			if _, err := fmt.Fprintf(out, "[%d]\n", i+1); err != nil {
+				return err
+			}
+			if err := displayRecord(out, item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return displayRecord(out, data)
+}
+
+func displayRecord(out io.Writer, data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		_, err = fmt.Fprintln(out, string(data))
+		return err
+	}
+	if len(fields) == 0 {
+		_, err := fmt.Fprintln(out, "No results.")
+		return err
+	}
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := string(fields[key])
+		if strings.HasPrefix(value, `"`) {
+			var s string
+			if json.Unmarshal(fields[key], &s) == nil {
+				value = escaped(s)
+			}
+		}
+		if _, err := fmt.Fprintf(out, "%s: %s\n", escaped(key), value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func escaped(s string) string {
+	q := strconv.Quote(s)
+	return q[1 : len(q)-1]
+}
