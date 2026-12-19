@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/delinoio/gateway/servers/delino-gateway/identity"
 	"github.com/delinoio/gateway/servers/delino-gateway/keys"
 	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/resources"
 	"github.com/delinoio/gateway/servers/delino-gateway/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -154,6 +156,85 @@ func TestReplicaDispatch(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A referenced resource can lapse while the credential is resolved outside
+// the database. The pre-dispatch transaction must not forward its upstream
+// identifier or consume provider quota.
+func TestDispatchRevalidatesResourceGrants(t *testing.T) {
+	g, person, token := operationTestDB(t)
+	g.idempotencyTTL = 24 * time.Hour
+	ctx := t.Context()
+	var requests atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(raw), "upstream-file") {
+			t.Error("reference was not mapped to the upstream identifier")
+		}
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer up.Close()
+	const file = "file-fixture"
+	if err := g.db.Update(ctx, func(s *state) error {
+		now := time.Now()
+		for _, input := range []struct{ action, raw string }{
+			{"provider.set", `{"Name":"loop","RequiresKey":true,"BaseURL":"` + up.URL + `"}`},
+			{"credential.set", `{"Name":"cred","Provider":"loop","Secret":"provider-test"}`},
+			{"alias.set", `{"Name":"coding","Routes":[{"Provider":"loop","Model":"model-actual","Key":"cred","Context":2048,"InputUSD":"0.000001","OutputUSD":"0.000001"}]}`},
+		} {
+			if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), now); err != nil {
+				return err
+			}
+		}
+		// A file content part has no locally countable length, so its price
+		// estimate is unknown. Admit it so that the reference reaches the
+		// pre-dispatch revalidation.
+		s.space(person.Workspace).Config.AllowUnknownPrice = true
+		a, err := s.Keys.Authenticate(token, "", now)
+		if err != nil {
+			return err
+		}
+		s.Resources.Records = map[string]resources.Record{file: {Workspace: a.Workspace, Key: a.KeyID, Account: "loop/cred", Upstream: "upstream-file", Kind: resources.File}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"coding","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"` + file + `"}}]}]}`
+	newRequest := func() *http.Request {
+		r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token)
+		return r
+	}
+	w := httptest.NewRecorder()
+	g.handler(http.NotFoundHandler()).ServeHTTP(w, newRequest())
+	if w.Code != 200 || requests.Load() != 1 {
+		t.Fatalf("granted reference: %d %s", w.Code, w.Header().Get("X-Delino-Gateway-Code"))
+	}
+	r := newRequest()
+	op := &call{id: newID(), start: time.Now().UTC(), tags: map[string]string{}}
+	var err error
+	if op.original, err = native.Parse(r, []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := g.admit(ctx, r, op)
+	if err != nil || d.queued || d.resource.Account != "loop/cred" {
+		t.Fatal("admission", err, d.queued, d.resource.Account)
+	}
+	if err := g.db.Update(ctx, func(s *state) error {
+		delete(s.Resources.Records, file)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.prepare(ctx, r, op, &d); !errors.Is(err, resources.ErrUnavailable) {
+		t.Fatal("dispatch permitted after the grant was removed", err)
+	}
+	if res := g.dispatch(ctx, httptest.NewRecorder(), r, op, &d); res.Committed || res.Retryable || requests.Load() != 1 {
+		t.Fatalf("removed reference reached the provider: %+v %d", res, requests.Load())
 	}
 }
 

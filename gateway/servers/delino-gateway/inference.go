@@ -139,6 +139,13 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 				return nil
 			}
 		}
+		// Resource expiry and deletion change neither the access, the epoch
+		// nor the credential revision. Recheck the references that admit
+		// resolved so that no stale upstream identifier is dispatched.
+		if err := s.Resources.Revalidate(d.grant, d.resource, c.Account, now); err != nil {
+			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
+			return err
+		}
 		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
 	})
 	if err != nil {

@@ -419,3 +419,48 @@ func TestToolArgumentsStayInert(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRevalidateBeforeDispatch(t *testing.T) {
+	var s State
+	file := create(t, &s, alice, File, "a", "raw")
+	page := prepare(t, &s, alice, "GET", "/v1/files", "")
+	cursor := result(t, &s, alice, page, "a", `{"data":[{"id":"hidden"}],"has_more":true,"last_id":"hidden"}`)["last_id"].(string)
+	path := prepare(t, &s, alice, "GET", "/v1/files/"+file, "")
+	ref := prepare(t, &s, alice, "POST", "/v1/chat/completions", fmt.Sprintf(`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":%q}}]}]}`, file))
+	next, err := s.Prepare(alice, "GET", "/v1/files", "after="+cursor, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []Request{path, ref, next} {
+		if err := s.Revalidate(alice, q, "a", now); err != nil {
+			t.Fatal(q.Path, err)
+		}
+		for _, tc := range []struct {
+			g       Grant
+			account string
+			at      time.Time
+		}{{alice, "b", now}, {bob, "a", now}, {alice, "a", alice.Expires}} {
+			if err := s.Revalidate(tc.g, q, tc.account, tc.at); err != ErrUnavailable {
+				t.Fatal(q.Path, tc, err)
+			}
+		}
+	}
+	if err := s.Revalidate(alice, prepare(t, &s, alice, "POST", "/v1/chat/completions", `{"model":"m"}`), "any", now); err != nil {
+		t.Fatal("request without references rejected", err)
+	}
+	short := s.Records[file]
+	short.Expires = now.Add(time.Second)
+	s.Records[file] = short
+	for _, q := range []Request{path, ref} {
+		if err := s.Revalidate(alice, q, "a", short.Expires); err != ErrUnavailable {
+			t.Fatal("expired record accepted", err)
+		}
+	}
+	delete(s.Records, file)
+	delete(s.Cursors, cursor)
+	for _, q := range []Request{path, ref, next} {
+		if err := s.Revalidate(alice, q, "a", now); err != ErrUnavailable {
+			t.Fatal("removed grant accepted", q.Path, err)
+		}
+	}
+}
