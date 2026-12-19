@@ -375,6 +375,13 @@ func (q Request) Resolve(model string) (Request, error) {
 		if !gemini.MatchString(q.Path) {
 			return q, ErrInvalid
 		}
+		if q.geminiBatchEmbed() {
+			body, err := resolveBatchEmbed(q.Body, model)
+			if err != nil {
+				return q, ErrInvalid
+			}
+			q.Body = body
+		}
 	case q.Method != "POST" || q.ResourceID != "" || q.Path == "/v1/files" || q.Path == "/v1/batches":
 		return q, nil
 	case strings.HasPrefix(strings.ToLower(q.ContentType), "multipart/"):

@@ -29,17 +29,89 @@ var fieldsByPath = map[string]string{
 	"/v1/search":                 "model query search_domain_filter max_results max_tokens max_tokens_per_page search_recency_filter search_after_date_filter search_before_date_filter last_updated_after_filter last_updated_before_filter country search_language_filter",
 }
 
+// geminiEmbedFields are the EmbedContentRequest fields that a native Gemini
+// client can send in each batchEmbedContents item, in both JSON spellings.
+const geminiEmbedFields = "model content taskType task_type title outputDimensionality output_dimensionality"
+
 func (q Request) validateFields(fields map[string]json.RawMessage) error {
 	allowed := fieldsByPath[q.Path]
 	if gemini.MatchString(q.Path) {
 		allowed = "contents generationConfig generation_config tools toolConfig tool_config systemInstruction system_instruction safetySettings safety_settings content taskType task_type title outputDimensionality output_dimensionality instances parameters"
+		if q.geminiBatchEmbed() {
+			allowed = "requests"
+		}
 	}
+	if err := allowedFields(fields, allowed); err != nil {
+		return err
+	}
+	if q.geminiBatchEmbed() {
+		return q.validateBatchEmbed(fields["requests"])
+	}
+	return nil
+}
+
+func allowedFields(fields map[string]json.RawMessage, allowed string) error {
 	for name := range fields {
 		if name == "" || strings.ContainsAny(name, " \r\n\t") || !strings.Contains(" "+allowed+" ", " "+name+" ") {
 			return ErrInvalid
 		}
 	}
 	return nil
+}
+
+func (q Request) geminiBatchEmbed() bool {
+	return strings.HasSuffix(q.Operation, ":batchEmbedContents")
+}
+
+// validateBatchEmbed checks the native batchEmbedContents envelope. Gemini
+// requires that the model of each item matches the batch model. The path model
+// is the only selector that admission and routing evaluate, so an item that
+// names another model is rejected instead of being sent to the provider.
+func (q Request) validateBatchEmbed(raw json.RawMessage) error {
+	var items []map[string]json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return ErrInvalid
+	}
+	for _, item := range items {
+		if item == nil || allowedFields(item, geminiEmbedFields) != nil {
+			return ErrInvalid
+		}
+		if model, ok := item["model"]; ok {
+			var name string
+			if json.Unmarshal(model, &name) != nil || name != "models/"+q.Model {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
+// resolveBatchEmbed sets the model of each batchEmbedContents item that names
+// one to the resolved provider model, so that the items keep matching the
+// rewritten path model. Items without a model stay unchanged.
+func resolveBatchEmbed(body []byte, model string) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil || fields == nil {
+		return nil, ErrInvalid
+	}
+	var items []map[string]json.RawMessage
+	if json.Unmarshal(fields["requests"], &items) != nil {
+		return nil, ErrInvalid
+	}
+	name, _ := json.Marshal("models/" + model)
+	for _, item := range items {
+		if item == nil {
+			return nil, ErrInvalid
+		}
+		if _, ok := item["model"]; ok {
+			item["model"] = name
+		}
+	}
+	var err error
+	if fields["requests"], err = json.Marshal(items); err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
 }
 
 // Reject duplicate object keys at every depth. Otherwise authorization and

@@ -73,6 +73,8 @@ func requirements(q native.Request) []string {
 
 // Rules inspect submitted content. An alias name, field name or tool schema
 // should not activate a keyword merely because it appears in the wire format.
+// A native Gemini batchEmbedContents body carries its content in "requests"
+// items; only their content fields are read, not their model or task selectors.
 func selectionText(body []byte) string {
 	var root any
 	if json.Unmarshal(body, &root) != nil {
@@ -90,7 +92,7 @@ func selectionText(body []byte) string {
 				walk(item)
 			}
 		case map[string]any:
-			for _, name := range []string{"messages", "content", "text", "input", "prompt", "contents", "parts", "query", "documents"} {
+			for _, name := range []string{"messages", "content", "text", "input", "prompt", "contents", "parts", "query", "documents", "requests"} {
 				if child, ok := v[name]; ok {
 					walk(child)
 				}
@@ -281,10 +283,12 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		}
 		// Tokenizers can disagree. Check each cap against its own input count
 		// before ranking the survivors using the common request dimensions.
+		// The context window holds one sequence, which is a single item of an
+		// embedding batch; token quotas still reserve the whole batch.
 		if reason == "" {
 			remaining := s.Routing.Quota(c, now).Tokens
 			switch {
-			case quote.Input > math.MaxInt64-d.Request.Output || quote.Input > c.Context-d.Request.Output:
+			case quote.Input > math.MaxInt64-d.Request.Output || quote.ContextInput > c.Context-d.Request.Output:
 				reason = "context_limit"
 			case remaining != nil && *remaining < quote.Input+d.Request.Output:
 				reason = "quota_exhausted"

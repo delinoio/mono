@@ -258,3 +258,66 @@ func TestPlanUnknownPriceAndDelegation(t *testing.T) {
 		t.Fatal("allowlist bypass", err)
 	}
 }
+
+func TestPlanGeminiBatchEmbedReservation(t *testing.T) {
+	s, a, q, now := plannerFixture()
+	q.Operation = "/v1beta/models/{model}:batchEmbedContents"
+	q.MaxTokens = 0
+	q.Body = []byte(`{"requests":[{"model":"models/coding","content":{"parts":[{"text":"abcdefgh"}]}},{"content":{"parts":[{"text":"abcdefgh"}]}}]}`)
+	s.space("w").Config.Providers["p"] = provider{Name: "p", Operations: []string{q.Operation}}
+	d, err := plan(s, a, q, nil, "", "id", "", nil, now)
+	if err != nil || d.Plan.Routes[0].Model != "small" || d.Quotes[0].Input != 4 || d.Quotes[0].Expected != 8 || d.Quotes[0].Maximum != 8 {
+		t.Fatalf("batch embedding quote: %+v %v", d, err)
+	}
+	if c := d.Admission.Candidates[0]; c.Cost != 8 || c.Tokens != 4 {
+		t.Fatalf("batch embedding reservation: %+v", c)
+	}
+}
+
+func TestPlanGeminiBatchEmbedSelectionRule(t *testing.T) {
+	s, a, q, now := plannerFixture()
+	cfg := &s.space("w").Config
+	alias := cfg.Aliases["coding"]
+	alias.Rules = []routing.Rule{{Name: "development", Model: "large", Keywords: []string{"coding"}}}
+	cfg.Aliases["coding"] = alias
+	q.Operation = "/v1beta/models/{model}:batchEmbedContents"
+	q.MaxTokens = 0
+	cfg.Providers["p"] = provider{Name: "p", Operations: []string{q.Operation}}
+	// The item model names the alias, so the rule must not match on it.
+	q.Body = []byte(`{"requests":[{"model":"models/coding","content":{"parts":[{"text":"ordinary"}]},"taskType":"RETRIEVAL_DOCUMENT"}]}`)
+	d, err := plan(s, a, q, nil, "", "id", "", nil, now)
+	if err != nil || d.Plan.Rule != "" || d.Plan.Routes[0].Model != "small" || d.Request.Text != "ordinary" {
+		t.Fatal(d, err)
+	}
+	q.Body = []byte(`{"requests":[{"content":{"parts":[{"text":"ordinary"}]}},{"model":"models/coding","content":{"parts":[{"text":"coding question"}]}}]}`)
+	d, err = plan(s, a, q, nil, "", "id", "", nil, now)
+	if err != nil || d.Plan.Rule != "development" || d.Plan.Routes[0].Model != "large" || d.Request.Complexity == 0 {
+		t.Fatal(d, err)
+	}
+}
+
+func TestPlanGeminiBatchEmbedContextPerItem(t *testing.T) {
+	s, a, q, now := plannerFixture()
+	q.Operation = "/v1beta/models/{model}:batchEmbedContents"
+	q.MaxTokens = 0
+	s.space("w").Config.Providers["p"] = provider{Name: "p", Operations: []string{q.Operation}}
+	item := `{"content":{"parts":[{"text":"` + strings.Repeat("a", 2400) + `"}]}}`
+	// Each item uses 600 of the 1000 small tokens and 2400 of the 2000 large
+	// tokens. The 1800-token batch total must not exceed the small context.
+	q.Body = []byte(`{"requests":[` + item + `,` + item + `,` + item + `]}`)
+	d, err := plan(s, a, q, nil, "", "id", "", nil, now)
+	if err != nil || len(d.Plan.Routes) != 1 || d.Plan.Routes[0].Model != "small" || d.Quotes[0].Input != 1800 || d.Quotes[0].ContextInput != 600 {
+		t.Fatalf("batch context: %+v %v", d, err)
+	}
+	if c := d.Admission.Candidates[0]; c.Tokens != 1800 {
+		t.Fatalf("batch reservation must keep the total: %+v", c)
+	}
+	if len(d.Plan.Denied) != 1 || d.Plan.Denied[0].Model != "large" || d.Plan.Denied[0].Reasons[0] != "context_limit" {
+		t.Fatalf("oversized item: %+v", d.Plan.Denied)
+	}
+	// One item larger than every context window still denies every route.
+	q.Body = []byte(`{"requests":[` + item + `,{"content":{"parts":[{"text":"` + strings.Repeat("a", 8400) + `"}]}}]}`)
+	if _, err := plan(s, a, q, nil, "", "id", "", nil, now); !errors.Is(err, routing.ErrNoRoute) {
+		t.Fatal("oversized batch item", err)
+	}
+}
