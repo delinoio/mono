@@ -58,6 +58,12 @@ Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/
 
 Read `requestId` and decode `resultJson` once. On failure check the Connect code, `X-Request-ID` and the common error code and retry guidance in the error details. Check the audit outcome before retrying any mutation.
 
+### Console navigation
+
+Use **Models** to sync a catalog, compare models and check retirements. Use **Usage** to filter records, group costs, compare statements or settle a verified charge. Date and time inputs use the browser's local time zone. **Health** includes budget alerts, the audit log and webhook delivery. Installation owners can check Hybrid and retry held deliveries under **Access**.
+
+Under **Configuration**, review LiteLLM import warnings and preview the corrected YAML before you apply it. For rollback, inspect the revision history and preview a version. For a restore, supply the archive and password. Review the changes in the dialog before confirming. Closing the preview leaves the current settings in place.
+
 ### People, service accounts and keys
 
 - Use `identity.list` for visible organizations, teams, workspaces and permissions. Use `organization.create` with `Name`, `team.create` with `Organization, Name` and `workspace.create` with `Team, Name`. A new team includes a workspace. In the console, open Access to manage personal sessions and authorized scopes even without a workspace. The directory reports `InstallationOwner` for the caller and indexes `Permissions` by organization, team and workspace ID.

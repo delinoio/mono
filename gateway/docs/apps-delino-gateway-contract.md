@@ -20,6 +20,8 @@ Keep Access available without a workspace. Use the signed-in account and current
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
+Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Show model comparisons and Playground results side by side.
+
 ## Storage
 
 Keep temporary secrets in memory only. Never cache authenticated responses.

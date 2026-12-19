@@ -33,7 +33,181 @@ const route = [
   ["OutputUSD?", "Output USD per token"],
   ["Free?", "This model is free", "check"],
 ];
+const provider = ["Provider", "Provider name"];
+const period = [
+  ["From?", "From", "date"],
+  ["To?", "Until (exclusive)", "date"],
+];
+const statement = [
+  ["Account", "Account as shown in usage records"],
+  ["Provider?", "Provider name"],
+  ["From", "From", "date"],
+  ["To", "Until (exclusive)", "date"],
+  ["Currency", "Currency", ["USD"]],
+];
+const usage = [
+  ...period,
+  ["Provider?", "Provider name"],
+  ["Account?", "Account"],
+  ["Key?", "Virtual key ID"],
+  ["Customer?", "Customer ID"],
+  ["Model?", "Model"],
+  ["Alias?", "Alias"],
+  ["Run?", "Run ID"],
+  ["Tags?", "Cost tags (JSON object)", "json"],
+];
+function confirmed(title, fields, confirmation, permission = "manage") {
+  return {
+    title,
+    permission,
+    fields: [...fields, ["Confirm", confirmation, "check"]],
+    build: ({ Confirm, ...data }) => data,
+  };
+}
+function read(title, fields = []) {
+  return { title, permission: "view", fields };
+}
+
 export const operations = {
+  "provider.delete": confirmed(
+    "Delete provider",
+    [name],
+    "Remove this provider",
+    "manage_keys",
+  ),
+  "credential.revoke": confirmed(
+    "Revoke provider key",
+    [name],
+    "Revoke the key and remove its routes",
+    "manage_keys",
+  ),
+  "alias.delete": confirmed(
+    "Delete alias",
+    [name],
+    "Remove this alias from the workspace",
+  ),
+  "key.cancel": confirmed(
+    "Cancel rotation",
+    [key],
+    "Cancel the pending replacement",
+  ),
+  "key.update": {
+    title: "Change key limits",
+    fields: [key, ["ExpiresAt?", "Expiration", "date"], ...grants, ...limits],
+    help: "Blank fields keep the current value. Zero removes a numeric cap.",
+  },
+  "cache.invalidate": confirmed(
+    "Clear cache",
+    [],
+    "Discard all cached workspace results",
+  ),
+  "audit.list": { title: "Audit log", fields: [] },
+  "model.sync": {
+    title: "Sync models",
+    permission: "manage_keys",
+    fields: [provider, ["Key?", "Provider key name"]],
+  },
+  "model.status": read("Sync status", [provider]),
+  "model.compare": read("Compare models", [
+    ["Models", "Models (JSON array of Provider and ID pairs)", "json"],
+  ]),
+  "model.retirements": read("Upcoming retirements", [
+    ["Days", "Days ahead (0–3650)", "number", "30"],
+    ["Provider?", "Provider name"],
+  ]),
+  "model.set": {
+    title: "Update model",
+    fields: [
+      provider,
+      ["ID", "Upstream model ID"],
+      ["InputUSD?", "Input USD per token"],
+      ["OutputUSD?", "Output USD per token"],
+      ["Context?", "Context limit", "number"],
+      ["Features?", "Features, comma-separated", "list"],
+      ["RetiresAt?", "Retirement", "date"],
+      ["Replacement?", "Recommended replacement"],
+    ],
+  },
+  "usage.get": read("Group usage", [
+    ["GroupBy?", "Group by (for example, model or tag:project)"],
+    ...usage,
+  ]),
+  "usage.list": read("Filter usage", usage),
+  "billing.get": read("Compare statement", statement),
+  "billing.set": confirmed(
+    "Enter statement",
+    [...statement, ["MicroUSD", "Statement amount in micro-USD", "number"]],
+    "Save this amount for the selected period",
+  ),
+  "usage.reconcile": confirmed(
+    "Settle a request",
+    [
+      ["ID", "Request ID"],
+      ["ChargeUSD", "Verified charge in USD"],
+      ["Input?", "Input tokens", "number"],
+      ["Output?", "Output tokens", "number"],
+    ],
+    "I verified the final charge with the provider",
+  ),
+  "budget.alerts": read("Budget alerts"),
+  "shadow.compare": read("Compare shadow traffic", period),
+  "video.cancel": confirmed(
+    "Request video cancellation",
+    [
+      ["ID", "Proxy video ID"],
+      ["Key", "Virtual key ID"],
+      ["RunID?", "Run ID"],
+    ],
+    "I understand that cancellation is unconfirmed and charges may apply",
+  ),
+  "tool.record": {
+    title: "Report tool call",
+    permission: "use",
+    fields: [
+      run,
+      ["RequestID", "Request ID"],
+      ["CallID", "Call ID"],
+      name,
+      ["Outcome", "Outcome", ["success", "failed", "blocked"]],
+      ["DurationMS", "Duration in milliseconds", "number"],
+      ["Rule?", "Rule (required if blocked)"],
+    ],
+  },
+  "run.confirm": confirmed(
+    "Confirm termination",
+    [run],
+    "I verified that the external runtime stopped",
+  ),
+  "monitor.configure": confirmed(
+    "Replace monitoring rules",
+    [
+      ["Rules", "Alert rules (JSON array)", "json"],
+      ["Publish", "Public status fields (JSON array)", "json"],
+    ],
+    "Replace alerts and public status settings",
+  ),
+  "monitor.replay": confirmed(
+    "Retry webhook",
+    [["ID", "Held event ID"]],
+    "Resend with the original event ID",
+  ),
+  "hybrid.status": { title: "Hybrid status", fields: [] },
+  "hybrid.replay": confirmed(
+    "Retry Hybrid delivery",
+    [["ID", "Held event ID"]],
+    "Resend with the original event ID",
+  ),
+  "config.history": read("Revision history"),
+  "config.rollback": {
+    title: "Preview rollback",
+    permission: "manage_keys",
+    fields: [["Version", "Revision number", "number"]],
+  },
+  "config.import": {
+    title: "Inspect LiteLLM import",
+    help: "Remove embedded secrets first. Review conflicts and use Preview YAML to check the corrected workspace configuration.",
+    fields: [["YAML", "LiteLLM configuration", "area"]],
+  },
   mock: {
     permission: "manage_keys",
     title: "Add mock provider",
@@ -58,6 +232,8 @@ export const operations = {
       name,
       ["BaseURL", "Base URL", "url"],
       ["Local?", "Self-hosted provider", "check"],
+      ["RequiresKey?", "Require a provider key", "check"],
+      ["Operations?", "Allowed API paths, comma-separated", "list"],
     ],
   },
   "catalog.search": {
@@ -73,6 +249,11 @@ export const operations = {
       name,
       ["Secret?", "New secret", "password"],
       ["Ref?", "Secret reference"],
+      ["Account?", "Upstream account"],
+      ["QuotaGroup?", "Shared quota group"],
+      ["Users?", "Allowed user IDs, comma-separated", "list"],
+      ["Keys?", "Allowed virtual key IDs, comma-separated", "list"],
+      ["Models?", "Allowed models, comma-separated", "list"],
     ],
     help: "Enter either a new secret or a registered reference. Use the same name to rotate a key.",
     build: (data) => {
@@ -294,9 +475,27 @@ export const operations = {
     fields: [
       ["Password", "Backup password", "password"],
       ["Archive", "Encrypted archive", "area"],
+      ["SourceWorkspace?", "Source workspace ID for an empty destination"],
     ],
   },
 };
+
+export function canOperate(action, permissions) {
+  const required = operations[action].permission || "manage";
+  if (!permissions.includes(required)) return false;
+  if (["backup.restore", "config.rollback"].includes(action))
+    return permissions.includes("manage");
+  if (
+    ["key.issue", "key.rotate", "key.derive", "key.schedule"].includes(action)
+  )
+    return permissions.includes("use");
+  return true;
+}
+export function confirmationAction(method, params) {
+  if (params.Confirmation) return null;
+  if (method === "config.preview") return "config.apply";
+  return ["backup.restore", "config.rollback"].includes(method) ? method : null;
+}
 
 export function canAccess(action, directory) {
   if (!directory.Users?.some((user) => user.ID === directory.Actor))
@@ -310,6 +509,8 @@ export function canAccess(action, directory) {
     case "session.revoke":
     case "oidc.link":
       return true;
+    case "hybrid.status":
+    case "hybrid.replay":
     case "organization.create":
     case "recover":
       return directory.InstallationOwner === true;
@@ -430,3 +631,140 @@ export async function execute(session, action, input = {}, signal) {
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
 }
+
+export const pages = {
+  Overview: [
+    "usage.get",
+    "Workspace totals and setup",
+    "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  ],
+  Providers: [
+    "provider.list",
+    "Choose a mock provider for testing or connect a real endpoint.",
+    "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
+    ["mock", "provider.set", "catalog.search", "provider.delete"],
+    ["Name", "BaseURL", "Mock", "Local"],
+  ],
+  "Provider keys": [
+    "credential.list",
+    "Register upstream credentials separately from client access.",
+    "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3M12 14v3",
+    ["credential.set", "credential.revoke"],
+    ["Name", "Provider", "Status"],
+  ],
+  Models: [
+    "model.list",
+    "Check model prices, capabilities and retirement dates.",
+    "M3 6l9-4 9 4-9 4zM3 12l9 4 9-4M3 18l9 4 9-4",
+    [
+      "model.sync",
+      "model.status",
+      "model.set",
+      "model.compare",
+      "model.retirements",
+    ],
+    ["Provider", "ID", "Context", "InputUSD", "OutputUSD", "Stale"],
+  ],
+  Usage: [
+    "usage.list",
+    "Review charges and reconcile provider statements. Times use your local time zone.",
+    "M3 3v18h18M7 16v-4m5 4V6m5 10V9",
+    [
+      "usage.get",
+      "usage.list",
+      "billing.get",
+      "billing.set",
+      "usage.reconcile",
+    ],
+    ["At", "Provider", "Account", "Model", "Basis", "MicroUSD"],
+  ],
+  Aliases: [
+    "alias.list",
+    "Change models and fallbacks without changing the name clients send.",
+    "M3 12h5c4 0 4-7 8-7h5m-3-3 3 3-3 3M8 12c4 0 4 7 8 7h5m-3-3 3 3-3 3",
+    ["alias.set", "simulate", "estimate", "alias.delete"],
+    ["Name", "Routes"],
+  ],
+  Policies: [
+    "policy.get",
+    "Check workspace and key restrictions before granting access.",
+    "M12 2 3 6v6c0 4 4 8 9 10 5-2 9-6 9-10V6zM8 12l3 3 5-6",
+    ["policy.get", "policy.set", "cache.invalidate"],
+  ],
+  "Virtual keys": [
+    "key.list",
+    "Only the issuing dialog shows a client token. Store it securely.",
+    "M10 14a6 6 0 1 1 3 3l-4 4H4v-5zM15 8h1",
+    [
+      "key.issue",
+      "key.derive",
+      "key.rotate",
+      "key.schedule",
+      "key.cancel",
+      "key.update",
+      "key.revoke",
+    ],
+    ["Name", "ID", "Owner", "ExpiresAt", "RevokedAt"],
+  ],
+  Requests: [
+    "request.list",
+    "Inspect the route, attempts and cost behind a request ID.",
+    "M2 12h5l3-8 4 16 3-8h5",
+    ["request.get", "estimate", "playground", "shadow.compare", "video.cancel"],
+    ["ID", "Alias", "Model", "Provider", "Status", "Tokens", "MicroUSD"],
+  ],
+  "Agent runs": [
+    "run.list",
+    "Trace nested work and investigate blocked calls.",
+    "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4",
+    ["run.start", "run.get", "tool.record", "run.stop", "run.confirm"],
+    ["ID", "ParentID", "KeyID", "StartedAt", "StoppedAt"],
+  ],
+  Health: [
+    "status.get",
+    "Check provider availability, recent incidents and freshness.",
+    "M3 19V5m0 14h18M7 15l5-6 4 3 5-7",
+    [
+      "monitor.get",
+      "monitor.configure",
+      "monitor.replay",
+      "budget.alerts",
+      "audit.list",
+    ],
+  ],
+  Access: [
+    "identity.list",
+    "Manage teams, workspaces, roles and personal sessions.",
+    "M4 21v-2a6 6 0 0112 0v2M6 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 4a4 4 0 010 7m1 3q4 2 3 7",
+    [
+      "invite",
+      "role.bind",
+      "role.remove",
+      "organization.create",
+      "team.create",
+      "workspace.create",
+      "team.transfer",
+      "service.create",
+      "service.revoke",
+      "recover",
+      "oidc.link",
+      "session.list",
+      "session.revoke",
+      "hybrid.status",
+      "hybrid.replay",
+    ],
+  ],
+  Configuration: [
+    "config.get",
+    "Review revisions and encrypted recovery options.",
+    "M4 6h5m5 0h6M4 18h6m5 0h5M4 12h11m4 0h1M9 4v4h4V4zM15 10v4h4v-4zM10 16v4h4v-4z",
+    [
+      "config.preview",
+      "config.history",
+      "config.rollback",
+      "config.import",
+      "backup.create",
+      "backup.restore",
+    ],
+  ],
+};
