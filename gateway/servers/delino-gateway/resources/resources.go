@@ -167,9 +167,45 @@ func referenceKind(name string) Kind {
 	return ""
 }
 
-// walkRefs visits typed reference fields only. Client metadata and
-// tool schemas are inert data and must survive forwarding unchanged.
+// inertField reports whether a field holds application-defined JSON in the
+// protocol context of its object. Tool call arguments, function results and
+// schemas belong to the application, so their property names are never
+// provider references. parent is the field name that holds the object; array
+// elements inherit the name of the field that holds the array.
+func inertField(obj map[string]any, parent, name string) bool {
+	switch name {
+	case "metadata", "parameters", "schema", "arguments", "input_schema",
+		"parametersJsonSchema", "parameters_json_schema",
+		"responseSchema", "response_schema", "responseJsonSchema", "response_json_schema":
+		return true
+	case "input":
+		// Anthropic tool call blocks carry the arguments of the call.
+		switch obj["type"] {
+		case "tool_use", "server_tool_use", "mcp_tool_use":
+			return true
+		}
+	case "args":
+		// Gemini functionCall.args.
+		return parent == "functionCall" || parent == "function_call"
+	case "response":
+		// Gemini functionResponse.response is the function result and a
+		// function declaration's response is the schema of that result.
+		switch parent {
+		case "functionResponse", "function_response", "functionDeclarations", "function_declarations":
+			return true
+		}
+	}
+	return false
+}
+
+// walkRefs visits typed reference fields only. Client metadata, tool
+// schemas and tool call arguments are inert data and must survive
+// forwarding unchanged.
 func walkRefs(v any, visit func(Kind, string) (string, error)) error {
+	return walkRefsIn(v, "", visit)
+}
+
+func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if obj["type"] == "item_reference" {
@@ -178,12 +214,10 @@ func walkRefs(v any, visit func(Kind, string) (string, error)) error {
 			return ErrUnavailable
 		}
 		for name, val := range obj {
-			if val == nil {
+			if val == nil || inertField(obj, parent, name) {
 				continue
 			}
 			switch name {
-			case "metadata", "parameters", "schema", "arguments", "input_schema":
-				continue
 			case "vector_store_ids", "vector_store_id", "conversation_id", "container_id":
 				return ErrUnavailable
 			case "file_ids":
@@ -214,13 +248,13 @@ func walkRefs(v any, visit func(Kind, string) (string, error)) error {
 					return err
 				}
 				obj[name] = repl
-			} else if err := walkRefs(val, visit); err != nil {
+			} else if err := walkRefsIn(val, name, visit); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, item := range obj {
-			if err := walkRefs(item, visit); err != nil {
+			if err := walkRefsIn(item, parent, visit); err != nil {
 				return err
 			}
 		}

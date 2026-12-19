@@ -355,3 +355,32 @@ func TestBatchSurvivesInputDeletion(t *testing.T) {
 		}
 	}
 }
+
+func TestToolArgumentsStayInert(t *testing.T) {
+	var s State
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"file_id":"document-label","batch_id":7}}]}]}`},
+		{"/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"response_id":"label"}},{"type":"mcp_tool_use","id":"mcptoolu_1","name":"get","server_name":"docs","input":{"file_ids":["label"]}}]}]}`},
+		{"/v1beta/models/gemini:generateContent", `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"file_id":"document-label","vector_store_id":"vs"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"file_id":"document-label","type":"item_reference"}}}]}]}`},
+		{"/v1beta/models/gemini:generateContent", `{"contents":[{"role":"model","parts":[{"function_call":{"name":"lookup","args":{"file_id":"label"}}},{"function_response":{"name":"lookup","response":{"previous_job_id":"label"}}}]}]}`},
+		{"/v1beta/models/gemini:generateContent", `{"tools":[{"functionDeclarations":[{"name":"lookup","parametersJsonSchema":{"type":"object","properties":{"file_id":{"type":"string"}}},"response":{"type":"object","properties":{"batch_id":{"type":"string"}}}}]}],"generationConfig":{"responseSchema":{"type":"object","properties":{"file_id":{"type":"string"}}}}}`},
+		{"/v1beta/models/gemini:generateContent", `{"tools":[{"function_declarations":[{"name":"lookup","parameters_json_schema":{"properties":{"file_id":{"type":"string"}}},"response_json_schema":{"properties":{"file_id":{"type":"string"}}}}]}],"generation_config":{"response_schema":{"properties":{"file_id":{"type":"string"}}},"response_json_schema":{"properties":{"file_id":{"type":"string"}}}}}`},
+	} {
+		q, err := s.Prepare(alice, "POST", tc.path, "", []byte(tc.body), now)
+		if err != nil || string(q.Body) != tc.body || q.Account != "" {
+			t.Fatal(tc.body, string(q.Body), err)
+		}
+	}
+	// Provider references next to a tool call are still authorized.
+	file := create(t, &s, alice, File, "a", "raw")
+	body := fmt.Sprintf(`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"file","file_id":%q}},{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"file_id":"document-label"}}]}]}`, file)
+	q := prepare(t, &s, alice, "POST", "/v1/messages", body)
+	if q.Account != "a" || string(q.Body) != `{"messages":[{"content":[{"source":{"file_id":"raw","type":"file"},"type":"document"},{"id":"toolu_1","input":{"file_id":"document-label"},"name":"lookup","type":"tool_use"}],"role":"user"}]}` {
+		t.Fatal(string(q.Body))
+	}
+	foreign := create(t, &s, bob, File, "a", "other")
+	body = fmt.Sprintf(`{"contents":[{"parts":[{"functionCall":{"name":"f","args":{}}},{"file_id":%q}]}]}`, foreign)
+	if _, err := s.Prepare(alice, "POST", "/v1beta/models/gemini:generateContent", "", []byte(body), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
