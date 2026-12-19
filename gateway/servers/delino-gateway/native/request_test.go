@@ -161,3 +161,27 @@ func TestGeminiBatchEmbed(t *testing.T) {
 		t.Error("requests outside batchEmbedContents")
 	}
 }
+
+func TestOperationEvidenceMatchesClassifier(t *testing.T) {
+	seen := map[string]bool{}
+	for _, op := range Operations() {
+		method, path, ok := strings.Cut(op, " ")
+		if !ok || seen[op] {
+			t.Fatalf("invalid or duplicate operation %q", op)
+		}
+		seen[op] = true
+		q := Request{Method: method, Path: strings.NewReplacer("{id}", "sample", "{model}", "example").Replace(path)}
+		if !q.classify() || q.Operation != path {
+			t.Errorf("unreachable operation %q", op)
+		}
+		if strings.Contains(path, "{") {
+			literal := Request{Method: method, Path: path}
+			if literal.classify() {
+				t.Errorf("accepted template as a literal path %q", path)
+			}
+		}
+	}
+	if len(seen) != 46 {
+		t.Fatalf("review changed API coverage: %d", len(seen))
+	}
+}

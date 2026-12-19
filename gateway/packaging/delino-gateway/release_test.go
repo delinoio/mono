@@ -88,7 +88,24 @@ func TestReleaseGate(t *testing.T) {
 	if err := makeEvidence().validate(expected); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"live/video", "hybrid-peer", "contract/realtime", "preset/openai", "native-archive/arm64", "native-image/amd64"} {
+	for _, k := range []string{
+		"operation/POST /v1/responses/input_tokens",
+		"operation/GET /v1/files/{id}/content",
+		"operation/POST /v1beta/models/{model}:countTokens",
+		"operation/GET /api/v1/videos/{id}/content",
+		"operation/GET /metrics",
+		"management/key.derive",
+		"management/usage.reconcile",
+		"secret-store/vault",
+		"hybrid/Fetch",
+		"hybrid/Deliver",
+		"live/video",
+		"hybrid-peer",
+		"contract/realtime",
+		"preset/openai",
+		"native-archive/arm64",
+		"native-image/amd64",
+	} {
 		e := makeEvidence()
 		if _, ok := e.Checks[k]; !ok {
 			t.Fatalf("missing gate %s", k)

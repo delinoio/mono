@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -54,23 +55,44 @@ func Token(r *http.Request) string {
 }
 
 var (
-	gemini   = regexp.MustCompile(`^/(v1|v1beta)/models/([A-Za-z0-9_-][A-Za-z0-9_.-]*):(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents|predict)$`)
-	resource = regexp.MustCompile(`^(/v1/(?:responses|models|batches|files)|/api/v1/videos)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)(/content|/cancel|/input_items)?$`)
+	geminiVersions = []string{"v1", "v1beta"}
+	geminiMethods  = []string{"generateContent", "streamGenerateContent", "countTokens", "embedContent", "batchEmbedContents", "predict"}
+	gemini         = regexp.MustCompile(`^/(` + strings.Join(geminiVersions, "|") + `)/models/([A-Za-z0-9_-][A-Za-z0-9_.-]*):(` + strings.Join(geminiMethods, "|") + `)$`)
+	resource       = regexp.MustCompile(`^(/v1/(?:responses|models|batches|files)|/api/v1/videos)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)(/content|/cancel|/input_items)?$`)
 )
+
+var fixedOperations = []string{
+	"GET /v1/models", "GET /v1/files", "GET /v1/batches", "GET /api/v1/videos/models",
+	"POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/input_tokens", "POST /v1/embeddings",
+	"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/images/generations", "POST /v1/images/edits",
+	"POST /v1/audio/speech", "POST /v1/audio/transcriptions", "POST /v1/files", "POST /v1/batches",
+	"POST /api/v1/videos", "POST /v1/rerank", "POST /v1/moderations", "POST /v1/ocr", "POST /v1/search", "GET /v1/realtime",
+}
+var resourceOperations = []string{
+	"GET /v1/models/{id}", "GET /v1/responses/{id}", "GET /v1/responses/{id}/input_items", "DELETE /v1/responses/{id}", "POST /v1/responses/{id}/cancel",
+	"GET /v1/files/{id}", "GET /v1/files/{id}/content", "DELETE /v1/files/{id}", "GET /v1/batches/{id}", "POST /v1/batches/{id}/cancel",
+	"GET /api/v1/videos/{id}", "GET /api/v1/videos/{id}/content",
+}
+
+// Operations returns the method and path patterns used by the native classifier.
+// Release verification needs separate evidence for each supported operation.
+func Operations() []string {
+	ops := slices.Concat(fixedOperations, resourceOperations)
+	for _, version := range geminiVersions {
+		for _, method := range geminiMethods {
+			ops = append(ops, "POST /"+version+"/models/{model}:"+method)
+		}
+	}
+	slices.Sort(ops)
+	return ops
+}
 
 // Classify before using an upstream URL. In particular do not turn an unknown
 // path into a credentialed request to an arbitrary provider endpoint.
 func (q *Request) classify() bool {
 	q.Operation = q.Path
-	switch q.Method + " " + q.Path {
-	case "GET /v1/models", "GET /v1/files", "GET /v1/batches", "GET /api/v1/videos/models",
-		"POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/input_tokens", "POST /v1/embeddings",
-		"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/images/generations", "POST /v1/images/edits",
-		"POST /v1/audio/speech", "POST /v1/audio/transcriptions", "POST /v1/files", "POST /v1/batches",
-		"POST /api/v1/videos", "POST /v1/rerank", "POST /v1/moderations", "POST /v1/ocr", "POST /v1/search":
-		return true
-	case "GET /v1/realtime":
-		q.Stream = true
+	if slices.Contains(fixedOperations, q.Method+" "+q.Path) {
+		q.Stream = q.Path == "/v1/realtime"
 		return true
 	}
 	if p := gemini.FindStringSubmatch(q.Path); p != nil {
@@ -85,12 +107,7 @@ func (q *Request) classify() bool {
 		}
 		q.Operation = p[1] + "/{id}" + p[3]
 		q.ResourceID = p[2]
-		switch q.Method + " " + q.Operation {
-		case "GET /v1/models/{id}", "GET /v1/responses/{id}", "GET /v1/responses/{id}/input_items", "DELETE /v1/responses/{id}", "POST /v1/responses/{id}/cancel",
-			"GET /v1/files/{id}", "GET /v1/files/{id}/content", "DELETE /v1/files/{id}", "GET /v1/batches/{id}", "POST /v1/batches/{id}/cancel",
-			"GET /api/v1/videos/{id}", "GET /api/v1/videos/{id}/content":
-			return true
-		}
+		return slices.Contains(resourceOperations, q.Method+" "+q.Operation)
 	}
 	return false
 }
