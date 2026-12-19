@@ -5,6 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"time"
+
+	"github.com/google/uuid"
+
 	"github.com/delinoio/openproxy/servers/openproxy/catalog"
 	"github.com/delinoio/openproxy/servers/openproxy/config"
 	"github.com/delinoio/openproxy/servers/openproxy/guard"
@@ -20,9 +25,6 @@ import (
 	"github.com/delinoio/openproxy/servers/openproxy/routing"
 	"github.com/delinoio/openproxy/servers/openproxy/secrets"
 	"github.com/delinoio/openproxy/servers/openproxy/store"
-	"github.com/google/uuid"
-	"io"
-	"time"
 )
 
 type gateway struct {
