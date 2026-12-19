@@ -110,26 +110,33 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		return err
 	}
 
-	outcome := routing.Success
-	switch {
-	case !failed:
-	case result.Status == http.StatusTooManyRequests:
-		outcome = routing.Throttled
-	case result.Status == http.StatusUnauthorized || result.Status == http.StatusForbidden && result.Code != "policy_denied":
-		outcome = routing.Unauthorized
-	case result.Code == "timeout" || result.Status == http.StatusGatewayTimeout:
-		outcome = routing.Timeout
-	case result.Status >= 500:
-		outcome = routing.Failure
-	default:
-		outcome = "" // Client or policy errors do not measure provider health.
-	}
+	outcome := providerOutcome(result)
 	if outcome != "" {
 		s.Routing.Observe(c, outcome, latency, now, s.space(t.Workspace).Config.Health)
 	}
 	s.Routing.UpdateQuota(c, result.Header, now)
 	s.Monitor.Observe(monitor.Sample{Workspace: t.Workspace, Key: t.Key, Provider: c.Provider, Model: c.Model, Tokens: t.Tokens, MicroUSD: t.MicroUSD, Failed: failed, Mock: t.Mock, KeyFailure: outcome == routing.Unauthorized || outcome == routing.Throttled || outcome == "", Latency: latency}, now)
 	return nil
+}
+
+func providerOutcome(result native.Result) routing.Outcome {
+	switch {
+	case result.Code == "dispatch_unavailable":
+		// Preparation failed locally before contacting the provider.
+		return ""
+	case result.Code == "" && !result.Uncertain && result.Status < 300:
+		return routing.Success
+	case result.Status == http.StatusTooManyRequests:
+		return routing.Throttled
+	case result.Status == http.StatusUnauthorized || result.Status == http.StatusForbidden && result.Code != "policy_denied":
+		return routing.Unauthorized
+	case result.Code == "timeout" || result.Status == http.StatusGatewayTimeout:
+		return routing.Timeout
+	case result.Status >= 500:
+		return routing.Failure
+	default:
+		return "" // Client or policy errors do not measure provider health.
+	}
 }
 
 func finishRetention(s *state, t *trace, r privacy.Request, result native.Result, resource resources.Request, failed, uncertain bool, now time.Time) error {
