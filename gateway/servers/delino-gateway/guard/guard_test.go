@@ -5,6 +5,7 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -240,5 +241,118 @@ func TestToolPolicyIgnoresInertData(t *testing.T) {
 	}
 	if _, _, err := Request([]byte(`{"input":[{"type":"function_call","name":"erase"}]}`), denied); err != ErrBlocked {
 		t.Fatal(err)
+	}
+}
+
+func TestMaskPreservesToolArgumentJSON(t *testing.T) {
+	account := Policy{Rules: []Rule{{ID: "account", Pattern: "123456", Action: Mask}}}
+	blocked := []Event{{Rule: "account", Outcome: "blocked"}}
+	for _, raw := range []string{
+		// Chat Completions fragments.
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"account\":123"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"456}"}}]}}]}
+
+data: [DONE]
+
+`,
+		// Anthropic input_json_delta fragments.
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"account\":"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123456}"}}
+
+`,
+		// Responses function call argument fragments.
+		`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"account\":12"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"3456}"}
+
+`,
+		// Complete payloads share the object walker with stream done events.
+		`{"choices":[{"message":{"tool_calls":[{"function":{"name":"read","arguments":"{\"account\":123456}"}}]}}]}`,
+		`{"output":[{"type":"function_call","name":"read","arguments":"{\"account\":123456}"}]}`,
+		`data: {"type":"response.function_call_arguments.done","output_index":0,"arguments":"{\"account\":123456}"}
+
+`,
+	} {
+		out, events, err := Response([]byte(raw), account)
+		if err != ErrBlocked || out != nil || !slices.Equal(events, blocked) {
+			t.Fatalf("%s => %s %v %v", raw, out, events, err)
+		}
+	}
+	req := `{"messages":[{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"read","arguments":"{\"account\":123456}"}}]}]}`
+	if out, events, err := Request([]byte(req), account); err != ErrBlocked || out != nil || !slices.Equal(events, blocked) {
+		t.Fatal(out, events, err)
+	}
+
+	// String values inside arguments are still masked, and the result decodes.
+	raw := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"note\":\"id 123"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"456\"}"}}]}}]}
+
+`
+	out, events, err := Response([]byte(raw), account)
+	if err != nil || !slices.Equal(events, []Event{{Rule: "account", Outcome: "masked"}}) {
+		t.Fatal(events, err)
+	}
+	var args strings.Builder
+	for _, line := range strings.Split(string(out), "\n") {
+		var frame struct {
+			Choices []struct {
+				Delta struct {
+					ToolCalls []struct {
+						Function struct{ Arguments string }
+					} `json:"tool_calls"`
+				}
+			}
+		}
+		if data, ok := strings.CutPrefix(line, "data: "); ok {
+			if err := json.Unmarshal([]byte(data), &frame); err != nil {
+				t.Fatal(err)
+			}
+			args.WriteString(frame.Choices[0].Delta.ToolCalls[0].Function.Arguments)
+		}
+	}
+	if args.String() != `{"note":"id [REDACTED]"}` {
+		t.Fatal(args.String())
+	}
+
+	// Arguments that are not JSON documents keep plain text masking.
+	body := `{"output":[{"type":"function_call","name":"read","arguments":"account 123456"}]}`
+	if out, _, err := Response([]byte(body), account); err != nil || !bytes.Contains(out, []byte(`"account [REDACTED]"`)) {
+		t.Fatalf("%s %v", out, err)
+	}
+}
+
+func TestMaskChecksStreamedToolArgumentsAssembled(t *testing.T) {
+	// The pattern matches single fragments but not the assembled arguments.
+	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123456$", Action: Mask}}}
+	for _, raw := range []string{
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"note\":\""}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"123456"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"}"}}]}}]}
+
+`,
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"account\":"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123456"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"}"}}
+
+`,
+		`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"account\":"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"123456"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"}"}
+
+`,
+	} {
+		out, events, err := Response([]byte(raw), whole)
+		if err != nil || len(events) != 0 || string(out) != raw {
+			t.Fatalf("%s => %s %v %v", raw, out, events, err)
+		}
 	}
 }

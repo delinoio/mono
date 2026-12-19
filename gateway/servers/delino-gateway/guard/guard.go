@@ -156,6 +156,32 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 	return out.String(), nil
 }
 
+// filterJSON filters tool call arguments, which protocols encode as a JSON
+// document inside a string. A text mask over a number, a key or a structural
+// character would release a call that the SDK or tool executor cannot
+// decode. Keep masks that leave a JSON document decodable and block the
+// others. Text that is not a JSON document keeps plain text masking.
+func (g *inspector) filterJSON(text string) (string, error) {
+	recorded := len(g.events)
+	value, err := g.filter(text, false)
+	if err != nil || value == text {
+		return value, err
+	}
+	if _, err := decode([]byte(text)); err != nil {
+		return value, nil
+	}
+	if _, err := decode([]byte(value)); err == nil {
+		return value, nil
+	}
+	g.events = g.events[:recorded]
+	for _, rule := range g.rules {
+		if rule.Action == Mask && rule.re.MatchString(text) {
+			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
+		}
+	}
+	return "", ErrBlocked
+}
+
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	g, err := compile(policies)
 	if err != nil {
@@ -280,7 +306,13 @@ func (g *inspector) walkValue(v any, inspectTools bool) error {
 				// Redacting an identifier can change the action or resource being
 				// addressed. Block instead of rewriting those fields.
 				protected := k == "model" || k == "name" || k == "type" || k == "role" || k == "id" || strings.HasSuffix(k, "_id")
-				value, err := g.filter(str, protected)
+				var value string
+				var err error
+				if k == "arguments" || k == "partial_json" {
+					value, err = g.filterJSON(str)
+				} else {
+					value, err = g.filter(str, protected)
+				}
 				if err != nil {
 					return err
 				}
