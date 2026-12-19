@@ -55,7 +55,10 @@ type Workspace struct {
 	Services   map[string]*Service
 	Deliveries []Delivery
 	Active     map[string]bool
-	LastPurge  time.Time
+	// Ends records the end of the bounded window that an active latch belongs
+	// to. Purge drops such a latch after the window leaves history retention.
+	Ends      map[string]time.Time `json:",omitempty"`
+	LastPurge time.Time
 }
 
 func (s *State) workspace(id string) *Workspace {
@@ -158,6 +161,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		w := s.workspace(workspace)
 		w.Config = cfg
 		w.Active = make(map[string]bool)
+		w.Ends = nil
 		return cfg, nil
 	case "monitor.replay":
 		var req struct{ ID string }
@@ -259,6 +263,15 @@ func (s *State) Observe(v Sample, now time.Time) {
 // Notify evaluates consumption percentages and days before model retirement.
 // A rule fires again after the scope returns to its permitted range.
 func (s *State) Notify(workspace string, kind Kind, scope string, value float64, now time.Time) {
+	s.NotifyUntil(workspace, kind, scope, value, time.Time{}, now)
+}
+
+// NotifyUntil is Notify for a scope that identifies one bounded window, such
+// as a calendar budget period, which ends at end. Each window keeps its own
+// latch, so a late value for an earlier window cannot change the latch of a
+// later window. The latch is kept for the history retention period after the
+// window ends to absorb late settlements, and is then purged.
+func (s *State) NotifyUntil(workspace string, kind Kind, scope string, value float64, end, now time.Time) {
 	if workspace == "" || scope == "" || math.IsNaN(value) || math.IsInf(value, 0) {
 		return
 	}
@@ -269,10 +282,26 @@ func (s *State) Notify(workspace string, kind Kind, scope string, value float64,
 		}
 		k := r.Name + ":" + scope
 		active := kind == Budget && value >= r.Threshold || kind == Retirement && value <= r.Threshold
-		if active && !w.Active[k] {
+		if !active {
+			// An absent latch is inactive. Deleting it keeps the per-window
+			// latches bounded.
+			delete(w.Active, k)
+			delete(w.Ends, k)
+			continue
+		}
+		if !w.Active[k] {
 			w.enqueue(r, Event{Workspace: workspace, Scope: scope, Start: now, Observed: value}, now)
 		}
-		w.Active[k] = active
+		if w.Active == nil {
+			w.Active = make(map[string]bool)
+		}
+		w.Active[k] = true
+		if !end.IsZero() {
+			if w.Ends == nil {
+				w.Ends = make(map[string]time.Time)
+			}
+			w.Ends[k] = end
+		}
 	}
 }
 
@@ -282,6 +311,12 @@ func (w *Workspace) purge(now time.Time) {
 	}
 	w.LastPurge = now
 	cutoff := now.Add(-30 * 24 * time.Hour)
+	for k, end := range w.Ends {
+		if end.Before(cutoff) {
+			delete(w.Active, k)
+			delete(w.Ends, k)
+		}
+	}
 	for k, byTime := range w.History {
 		for t := range byTime {
 			if t < cutoff.Unix() {

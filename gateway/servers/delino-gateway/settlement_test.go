@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -309,6 +310,40 @@ func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
 		if len(w.Deliveries) != []int{0, 2, 2, 3}[i] || len(f.s.Ledger.Alerts) != 0 {
 			t.Fatal(i, w.Deliveries, f.s.Ledger.Alerts)
 		}
+	}
+}
+
+// A late settlement for an earlier calendar window must not change the
+// threshold latch of the window that is current when it settles.
+func TestBudgetLatchIsScopedToCalendarWindow(t *testing.T) {
+	f := newSettlement(t)
+	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80}}}, Active: map[string]bool{}}
+	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
+	limits := ledger.Limits{Windows: []ledger.Window{{Period: ledger.Daily, Amount: 100, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}}
+	day1, day2 := f.now, f.now.AddDate(0, 0, 1)
+	admit := func(id string, charge int64, at time.Time) {
+		req := ledger.Request{ID: id, Workspace: "ws", Candidates: []ledger.Candidate{{Cost: charge, Scopes: []ledger.Scope{{ID: "customer", Limits: limits}}}}}
+		if _, err := f.s.Ledger.Admit(req, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle := func(id string, charge int64, at time.Time) {
+		if err := f.g.debit(&f.s, &trace{ID: id, Workspace: "ws", At: at}, metering.Record{MicroUSD: charge}, false, day2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The day-1 attempt stays unsettled until after day 2 starts.
+	admit("late", 90, day1)
+	admit("below", 10, day2)
+	settle("below", 10, day2)
+	settle("late", 90, day1)
+	if len(w.Deliveries) != 1 || !strings.HasSuffix(w.Deliveries[0].Event.Scope, "/daily/"+day1.Truncate(24*time.Hour).Format(time.RFC3339)) {
+		t.Fatal("late day-1 crossing", w.Deliveries)
+	}
+	admit("cross", 75, day2)
+	settle("cross", 75, day2)
+	if len(w.Deliveries) != 2 || !strings.HasSuffix(w.Deliveries[1].Event.Scope, "/daily/"+day2.Truncate(24*time.Hour).Format(time.RFC3339)) {
+		t.Fatal("day-2 crossing suppressed by the day-1 latch", w.Deliveries)
 	}
 }
 

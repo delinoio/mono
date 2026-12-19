@@ -166,20 +166,20 @@ func finishRetention(s *state, t *trace, r privacy.Request, result native.Result
 // debit updates all original budget windows and the durable Hybrid outbox once.
 // Callers must roll back the enclosing transaction on any error.
 func (g *gateway) debit(s *state, t *trace, r metering.Record, billable bool, now time.Time) error {
-	observe := func(scope string, period ledger.Period, used, amount int64) {
-		// Keep each period's threshold latch independent. The first charge in
-		// a new window may itself cross the threshold.
-		if period != ledger.Lifetime {
-			scope += "/" + string(period)
-			if used == r.MicroUSD {
-				s.Monitor.Notify(t.Workspace, monitor.Budget, scope, 0, now)
-			}
-		}
+	observe := func(b ledger.Settled) {
 		percent := 100.0
-		if amount > 0 {
-			percent = 100 * float64(used) / float64(amount)
+		if b.Amount > 0 {
+			percent = 100 * float64(b.Used) / float64(b.Amount)
 		}
-		s.Monitor.Notify(t.Workspace, monitor.Budget, scope, percent, now)
+		if b.Window == "" {
+			s.Monitor.Notify(t.Workspace, monitor.Budget, b.Scope, percent, now)
+			return
+		}
+		// Keep one threshold latch per calendar window. A late settlement
+		// charges its original window and must not change the latch of the
+		// window that is current at settlement time. The window key starts
+		// with the period, for example "customer/daily/2027-01-15T00:00:00Z".
+		s.Monitor.NotifyUntil(t.Workspace, monitor.Budget, b.Scope+"/"+b.Window, percent, b.End, now)
 	}
 	if err := s.Ledger.SettleWithBudgets(t.ID, r.MicroUSD, r.Usage.Tokens(), now, observe); err != nil {
 		return err
