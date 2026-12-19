@@ -257,3 +257,12 @@ func (s *State) UpdateQuota(c Candidate, h http.Header, now time.Time) {
 	}
 	s.Quotas[c.quotaID()] = q
 }
+
+// Cooldown reports the current key exclusion without changing admission state.
+func (s *State) Cooldown(c Candidate, now time.Time) *time.Time {
+	until := s.KeyBlockedUntil[c.keyID()]
+	if !now.Before(until) {
+		return nil
+	}
+	return &until
+}

@@ -75,6 +75,12 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 - Use `key.schedule` with `KeyID`, future RFC 3339 `At`, `Destination` and optional `OverlapSeconds`. If delivery fails or remains unconfirmed, check the destination independently. The previous key keeps its original conditions. Cancel a pending schedule with `key.cancel` and provision a fresh replacement. Never resend an unconfirmed token.
 - Use `run.start` with `KeyID`, optional `ParentID`, registered `Runtime` and caps. Inspect `run.list` or `run.get` with `RunID`. Submit `tool.record` with `RunID, RequestID, CallID, Name, DurationMS, Outcome` and optional `Rule`. Outcomes are `success`, `failed` or `blocked`. Omit tool arguments and results. Use `run.stop` to block the subtree. A notification failure does not undo the stop. Check `NotificationFailures`. Use `run.confirm` only after verifying external termination. Check incurred cost separately.
 
+### Provider health and capacity
+
+Inspect a provider under **Providers** or call `provider.list`. Each configured real model reports attempts, successes, errors, timeouts, mean latency in milliseconds and success rate from 0 to 1. Samples include completed probes and inference attempts. Key authentication and quota errors do not count as provider outages. A model with no observations has unknown status and null measurements. Observations older than one hour are stale. Check incident and recovery times before changing a route.
+
+Inspect **Provider keys** or call `credential.list` to see the active cooldown and remaining requests and tokens. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
+
 ### Secret references
 
 Use a separate binding for each workspace and purpose. For example, the following value for `DELINO_GATEWAY_SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
