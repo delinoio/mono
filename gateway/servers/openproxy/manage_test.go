@@ -21,6 +21,14 @@ import (
 )
 
 func TestManagementGrants(t *testing.T) {
+	if len(actionSpecs)+1 != v1.ManagementAction(0).Descriptor().Values().Len() {
+		t.Fatal("missing action spec")
+	}
+	for _, spec := range actionSpecs {
+		if scope, _ := managementGrant(spec.Name); scope == unknownAction {
+			t.Fatalf("missing grant for %s", spec.Name)
+		}
+	}
 	for _, action := range []string{"credential.set", "provider.set", "credential.revoke", "config.apply", "backup.restore", "model.sync"} {
 		if scope, p := managementGrant(action); scope != workspaceAction || p != identity.ManageKeys {
 			t.Fatalf("%s has incorrect grant", action)
@@ -71,6 +79,17 @@ func TestManagementConnect(t *testing.T) {
 	defer server.Close()
 	client := openproxyv1connect.NewManagementServiceClient(server.Client(), server.URL, connect.WithProtoJSON())
 	calls := 0
+	typed := connect.NewRequest(&v1.ExecuteRequest{Operation: v1.ManagementAction_MANAGEMENT_ACTION_IDENTITY_LIST})
+	typed.Header().Set("Authorization", "Bearer "+owner.Token)
+	if _, err := client.Execute(ctx, typed); err != nil {
+		t.Fatal(err)
+	}
+	calls++
+	typed.Msg.Action = "login"
+	if _, err := client.Execute(ctx, typed); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal("accepted ambiguous operation")
+	}
+	calls++
 	call := func(token, ws, action, input string, want connect.Code, out any) {
 		t.Helper()
 		calls++
@@ -159,7 +178,9 @@ func TestManagementConnect(t *testing.T) {
 	}
 	var auditLog []audit
 	call(owner.Token, "", "audit.list", "{}", 0, &auditLog)
-	if len(auditLog) != calls-1 || auditLog[0].Target != issued.KeyID || auditLog[1].Outcome != "authentication_required" {
+	if len(auditLog) != calls-1 || auditLog[0].Action != "identity.list" || auditLog[0].Outcome != "success" ||
+		auditLog[1].Action != "unknown" || auditLog[1].Outcome != "invalid_input" ||
+		auditLog[2].Target != issued.KeyID || auditLog[3].Outcome != "authentication_required" {
 		t.Fatalf("audit missing operations or target, got %d entries", len(auditLog))
 	}
 	raw, _ := json.Marshal(auditLog)

@@ -1,0 +1,415 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #16233a;
+  background: #f6f8fb;
+  line-height: 1.5;
+  --muted: #55647a;
+  --blue: #155fda;
+  --border: #e0e6ef;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden],
+:empty:is(.notice, #actions, #activity) {
+  display: none !important;
+}
+body,
+h1,
+h2,
+p,
+pre {
+  margin: 0;
+}
+body,
+td,
+pre,
+summary {
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+.brand {
+  letter-spacing: -0.035em;
+  line-height: 1.22;
+}
+h1 {
+  font-size: clamp(1.65rem, 3vw, 2.15rem);
+}
+h2 {
+  font-size: 1.25rem;
+}
+p {
+  color: var(--muted);
+  margin: 0.45rem 0 1rem;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  border-radius: 11px;
+  padding: 0.7rem 0.95rem;
+  min-height: 44px;
+  background: white;
+  border: 1px solid #8492a8;
+  max-width: 100%;
+}
+button,
+summary,
+select {
+  cursor: pointer;
+}
+button {
+  border-color: var(--border);
+  font-weight: 600;
+  font-size: 0.93rem;
+}
+button:hover {
+  background: #eef3fa;
+}
+.primary {
+  background: var(--blue);
+  color: white;
+  border-color: transparent;
+}
+.primary:hover {
+  background: #114fb8;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+:focus-visible {
+  outline: 3px solid #125ad5;
+  outline-offset: 3px;
+}
+label {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #364358;
+  min-width: 0;
+}
+input,
+textarea,
+select {
+  font-size: 1rem;
+  font-weight: 400;
+  width: 100%;
+}
+textarea {
+  min-height: 7rem;
+  resize: vertical;
+}
+input[type="checkbox"] {
+  width: 1.3rem;
+  height: 1.3rem;
+  min-height: auto;
+  accent-color: var(--blue);
+}
+form {
+  display: grid;
+  gap: 1.1rem;
+  margin: 1.5rem 0 1rem;
+}
+form .notice {
+  margin: 0;
+}
+.row,
+.heading,
+header,
+.brand,
+header label {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+}
+.row {
+  flex-wrap: wrap;
+}
+.heading,
+header {
+  justify-content: space-between;
+}
+.brand {
+  font-size: 1.28rem;
+  font-weight: 750;
+  gap: 0.52rem;
+}
+.brand svg {
+  width: 34px;
+  height: 34px;
+}
+#entry {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: white;
+}
+.welcome {
+  background: #eef4ff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(2rem, 4vw, 4rem);
+}
+.art {
+  width: min(33rem, 100%);
+  margin: 2rem auto;
+}
+.art svg {
+  width: 100%;
+  height: auto;
+  margin-bottom: 2.1rem;
+}
+.art h2 {
+  font-size: clamp(1.8rem, 3.4vw, 3.1rem);
+  max-width: 16ch;
+}
+.art p {
+  max-width: 40ch;
+  margin-top: 1rem;
+  font-size: 1.06rem;
+}
+.access {
+  align-self: center;
+  justify-self: center;
+  width: min(25rem, 85%);
+  padding: 2rem 0;
+}
+.access form {
+  margin-top: 2rem;
+}
+#access-modes {
+  gap: 0.3rem;
+}
+#access-modes button,
+.link {
+  background: none;
+  border: none;
+  color: var(--blue);
+  padding: 0.4rem;
+}
+#access-modes button:hover,
+.link:hover {
+  text-decoration: underline;
+}
+#shell {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.skip {
+  position: absolute;
+  top: -100vh;
+  background: white;
+  padding: 1rem;
+}
+.skip:focus {
+  top: 1rem;
+  left: 1rem;
+  z-index: 2;
+}
+aside,
+header,
+article,
+dialog {
+  background: white;
+  border: 1px solid var(--border);
+}
+aside {
+  border-width: 0 1px 0 0;
+  padding: 1.5rem 1rem;
+}
+aside .brand {
+  padding: 0 0.6rem 1.6rem;
+}
+nav {
+  display: grid;
+  gap: 0.25rem;
+}
+nav button {
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+nav svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+nav [aria-current="page"] {
+  color: #104eba;
+  background: #eaf2ff;
+}
+nav small {
+  margin: 1rem 1rem 0.3rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+header {
+  padding: 0.9rem 4%;
+  border-width: 0 0 1px;
+}
+header select {
+  max-width: min(23rem, 32vw);
+  border-color: var(--border);
+}
+#main {
+  max-width: 76rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3.5rem) 4%;
+}
+#description {
+  margin-bottom: 0;
+}
+#activity,
+.caption,
+th {
+  font-size: 0.89rem;
+  color: var(--muted);
+}
+#activity,
+#actions,
+article,
+.notice {
+  margin-top: 1.2rem;
+}
+article,
+dialog,
+.notice,
+pre {
+  padding: clamp(1rem, 2vw, 1.6rem);
+  border-radius: 18px;
+}
+article {
+  min-width: 0;
+}
+.notice {
+  color: #923316;
+  background: #fff3ea;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+}
+strong.value {
+  display: block;
+  margin-top: 0.6rem;
+  font-size: 1.9rem;
+  font-variant-numeric: tabular-nums;
+}
+details {
+  margin-top: 0.75rem;
+}
+summary {
+  padding: 0.65rem 0;
+  font-weight: 600;
+}
+.scroll {
+  overflow: auto;
+  margin-top: 0.8rem;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  font-size: 0.94rem;
+}
+th,
+td {
+  padding: 0.6rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  min-width: 7rem;
+}
+tbody tr:hover,
+pre {
+  background: #f5f8fc;
+}
+pre {
+  font-size: 0.86rem;
+  white-space: pre-wrap;
+  margin-top: 1rem;
+}
+dialog {
+  width: min(36rem, 95%);
+  max-height: 90dvh;
+  color: inherit;
+}
+dialog::backdrop {
+  background: #0a1a3677;
+}
+#modal-body {
+  margin-top: 1rem;
+}
+#modal-body .cards {
+  display: flex;
+  overflow-x: auto;
+}
+#modal-body .cards article {
+  flex: 1;
+  min-width: 14rem;
+}
+@media (max-width: 850px) {
+  #entry,
+  #shell {
+    display: block;
+  }
+  .welcome,
+  aside {
+    padding: 1rem 4%;
+  }
+  .art,
+  .welcome .caption,
+  nav small {
+    display: none;
+  }
+  .access {
+    margin: auto;
+    padding-top: 10vh;
+  }
+  aside .brand {
+    padding: 0 0 0.8rem;
+  }
+  nav {
+    display: flex;
+    overflow: auto;
+    padding: 0.4rem;
+  }
+  nav button {
+    flex-shrink: 0;
+  }
+  header {
+    gap: 0.4rem;
+  }
+  header label {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  header select {
+    max-width: 52vw;
+  }
+  header button {
+    flex-shrink: 0;
+  }
+  .heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .cards {
+    gap: 0;
+  }
+}

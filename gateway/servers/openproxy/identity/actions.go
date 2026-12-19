@@ -12,26 +12,28 @@ import (
 )
 
 type Directory struct {
-	Actor         string
-	Organizations []Organization
-	Teams         []Team
-	Workspaces    []Workspace
-	Users         []User
-	Services      []Service
-	Bindings      []Binding
-	Permissions   map[string][]Permission
+	InstallationOwner bool
+	Actor             string
+	Organizations     []Organization
+	Teams             []Team
+	Workspaces        []Workspace
+	Users             []User
+	Services          []Service
+	Bindings          []Binding
+	Permissions       map[string][]Permission
 }
 
 func (s *State) directory(actor string) Directory {
 	d := Directory{
-		Actor:         actor,
-		Organizations: []Organization{},
-		Teams:         []Team{},
-		Workspaces:    []Workspace{},
-		Users:         []User{},
-		Services:      []Service{},
-		Bindings:      []Binding{},
-		Permissions:   map[string][]Permission{},
+		InstallationOwner: actor == s.Owner,
+		Actor:             actor,
+		Organizations:     []Organization{},
+		Teams:             []Team{},
+		Workspaces:        []Workspace{},
+		Users:             []User{},
+		Services:          []Service{},
+		Bindings:          []Binding{},
+		Permissions:       map[string][]Permission{},
 	}
 	for _, key := range slices.Sorted(maps.Keys(s.Workspaces)) {
 		if !s.Authorize(actor, key, View) {
@@ -44,13 +46,22 @@ func (s *State) directory(actor string) Directory {
 			}
 		}
 	}
+	addScope := func(key string) {
+		for _, p := range []Permission{View, Manage, ManageRoles} {
+			if s.AuthorizeScope(actor, key, p) {
+				d.Permissions[key] = append(d.Permissions[key], p)
+			}
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(s.Teams)) {
 		if s.AuthorizeScope(actor, key, View) {
+			addScope(key)
 			d.Teams = append(d.Teams, s.Teams[key])
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(s.Organizations)) {
 		if s.AuthorizeScope(actor, key, View) {
+			addScope(key)
 			d.Organizations = append(d.Organizations, s.Organizations[key])
 		}
 	}

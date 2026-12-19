@@ -11,6 +11,7 @@ package openproxyv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -23,19 +24,420 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// The minimum grant is evaluated before resource-specific checks.
+// Personal actions resolve the scope of the supplied target on the server.
+type Grant int32
+
+const (
+	Grant_GRANT_UNSPECIFIED  Grant = 0
+	Grant_GRANT_PUBLIC       Grant = 1
+	Grant_GRANT_PERSONAL     Grant = 2
+	Grant_GRANT_INSTALLATION Grant = 3
+	Grant_GRANT_VIEW         Grant = 4
+	Grant_GRANT_USE          Grant = 5
+	Grant_GRANT_MANAGE       Grant = 6
+	Grant_GRANT_MANAGE_KEYS  Grant = 7
+)
+
+// Enum value maps for Grant.
+var (
+	Grant_name = map[int32]string{
+		0: "GRANT_UNSPECIFIED",
+		1: "GRANT_PUBLIC",
+		2: "GRANT_PERSONAL",
+		3: "GRANT_INSTALLATION",
+		4: "GRANT_VIEW",
+		5: "GRANT_USE",
+		6: "GRANT_MANAGE",
+		7: "GRANT_MANAGE_KEYS",
+	}
+	Grant_value = map[string]int32{
+		"GRANT_UNSPECIFIED":  0,
+		"GRANT_PUBLIC":       1,
+		"GRANT_PERSONAL":     2,
+		"GRANT_INSTALLATION": 3,
+		"GRANT_VIEW":         4,
+		"GRANT_USE":          5,
+		"GRANT_MANAGE":       6,
+		"GRANT_MANAGE_KEYS":  7,
+	}
+)
+
+func (x Grant) Enum() *Grant {
+	p := new(Grant)
+	*p = x
+	return p
+}
+
+func (x Grant) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Grant) Descriptor() protoreflect.EnumDescriptor {
+	return file_protos_openproxy_v1_management_proto_enumTypes[0].Descriptor()
+}
+
+func (Grant) Type() protoreflect.EnumType {
+	return &file_protos_openproxy_v1_management_proto_enumTypes[0]
+}
+
+func (x Grant) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Grant.Descriptor instead.
+func (Grant) EnumDescriptor() ([]byte, []int) {
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{0}
+}
+
+// Preserve numbers and names when adding commands. Reserve deleted values.
+type ManagementAction int32
+
+const (
+	ManagementAction_MANAGEMENT_ACTION_UNSPECIFIED         ManagementAction = 0
+	ManagementAction_MANAGEMENT_ACTION_LOGIN               ManagementAction = 1
+	ManagementAction_MANAGEMENT_ACTION_ACCEPT              ManagementAction = 2
+	ManagementAction_MANAGEMENT_ACTION_RESET               ManagementAction = 3
+	ManagementAction_MANAGEMENT_ACTION_OIDC_LOGIN          ManagementAction = 4
+	ManagementAction_MANAGEMENT_ACTION_OIDC_LINK           ManagementAction = 5
+	ManagementAction_MANAGEMENT_ACTION_IDENTITY_LIST       ManagementAction = 6
+	ManagementAction_MANAGEMENT_ACTION_ORGANIZATION_CREATE ManagementAction = 7
+	ManagementAction_MANAGEMENT_ACTION_TEAM_CREATE         ManagementAction = 8
+	ManagementAction_MANAGEMENT_ACTION_WORKSPACE_CREATE    ManagementAction = 9
+	ManagementAction_MANAGEMENT_ACTION_INVITE              ManagementAction = 10
+	ManagementAction_MANAGEMENT_ACTION_RECOVER             ManagementAction = 11
+	ManagementAction_MANAGEMENT_ACTION_ROLE_BIND           ManagementAction = 12
+	ManagementAction_MANAGEMENT_ACTION_ROLE_REMOVE         ManagementAction = 13
+	ManagementAction_MANAGEMENT_ACTION_TEAM_TRANSFER       ManagementAction = 14
+	ManagementAction_MANAGEMENT_ACTION_SERVICE_CREATE      ManagementAction = 15
+	ManagementAction_MANAGEMENT_ACTION_SERVICE_REVOKE      ManagementAction = 16
+	ManagementAction_MANAGEMENT_ACTION_SESSION_LIST        ManagementAction = 17
+	ManagementAction_MANAGEMENT_ACTION_SESSION_REVOKE      ManagementAction = 18
+	ManagementAction_MANAGEMENT_ACTION_HYBRID_STATUS       ManagementAction = 19
+	ManagementAction_MANAGEMENT_ACTION_HYBRID_REPLAY       ManagementAction = 20
+	ManagementAction_MANAGEMENT_ACTION_PROVIDER_LIST       ManagementAction = 21
+	ManagementAction_MANAGEMENT_ACTION_CREDENTIAL_LIST     ManagementAction = 22
+	ManagementAction_MANAGEMENT_ACTION_ALIAS_LIST          ManagementAction = 23
+	ManagementAction_MANAGEMENT_ACTION_POLICY_GET          ManagementAction = 24
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_GET          ManagementAction = 25
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_HISTORY      ManagementAction = 26
+	ManagementAction_MANAGEMENT_ACTION_REQUEST_GET         ManagementAction = 27
+	ManagementAction_MANAGEMENT_ACTION_REQUEST_LIST        ManagementAction = 28
+	ManagementAction_MANAGEMENT_ACTION_KEY_LIST            ManagementAction = 29
+	ManagementAction_MANAGEMENT_ACTION_RUN_LIST            ManagementAction = 30
+	ManagementAction_MANAGEMENT_ACTION_RUN_GET             ManagementAction = 31
+	ManagementAction_MANAGEMENT_ACTION_USAGE_GET           ManagementAction = 32
+	ManagementAction_MANAGEMENT_ACTION_USAGE_LIST          ManagementAction = 33
+	ManagementAction_MANAGEMENT_ACTION_BILLING_GET         ManagementAction = 34
+	ManagementAction_MANAGEMENT_ACTION_CATALOG_SEARCH      ManagementAction = 35
+	ManagementAction_MANAGEMENT_ACTION_MODEL_LIST          ManagementAction = 36
+	ManagementAction_MANAGEMENT_ACTION_MODEL_STATUS        ManagementAction = 37
+	ManagementAction_MANAGEMENT_ACTION_MODEL_COMPARE       ManagementAction = 38
+	ManagementAction_MANAGEMENT_ACTION_MODEL_RETIREMENTS   ManagementAction = 39
+	ManagementAction_MANAGEMENT_ACTION_MONITOR_GET         ManagementAction = 40
+	ManagementAction_MANAGEMENT_ACTION_STATUS_GET          ManagementAction = 41
+	ManagementAction_MANAGEMENT_ACTION_BUDGET_ALERTS       ManagementAction = 42
+	ManagementAction_MANAGEMENT_ACTION_SHADOW_COMPARE      ManagementAction = 43
+	ManagementAction_MANAGEMENT_ACTION_PLAYGROUND          ManagementAction = 44
+	ManagementAction_MANAGEMENT_ACTION_SIMULATE            ManagementAction = 45
+	ManagementAction_MANAGEMENT_ACTION_ESTIMATE            ManagementAction = 46
+	ManagementAction_MANAGEMENT_ACTION_RUN_START           ManagementAction = 47
+	ManagementAction_MANAGEMENT_ACTION_TOOL_RECORD         ManagementAction = 48
+	ManagementAction_MANAGEMENT_ACTION_PROVIDER_SET        ManagementAction = 49
+	ManagementAction_MANAGEMENT_ACTION_PROVIDER_DELETE     ManagementAction = 50
+	ManagementAction_MANAGEMENT_ACTION_CREDENTIAL_SET      ManagementAction = 51
+	ManagementAction_MANAGEMENT_ACTION_CREDENTIAL_REVOKE   ManagementAction = 52
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_APPLY        ManagementAction = 53
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_ROLLBACK     ManagementAction = 54
+	ManagementAction_MANAGEMENT_ACTION_BACKUP_CREATE       ManagementAction = 55
+	ManagementAction_MANAGEMENT_ACTION_BACKUP_RESTORE      ManagementAction = 56
+	ManagementAction_MANAGEMENT_ACTION_MODEL_SYNC          ManagementAction = 57
+	ManagementAction_MANAGEMENT_ACTION_KEY_ISSUE           ManagementAction = 58
+	ManagementAction_MANAGEMENT_ACTION_KEY_UPDATE          ManagementAction = 59
+	ManagementAction_MANAGEMENT_ACTION_KEY_DERIVE          ManagementAction = 60
+	ManagementAction_MANAGEMENT_ACTION_KEY_ROTATE          ManagementAction = 61
+	ManagementAction_MANAGEMENT_ACTION_KEY_SCHEDULE        ManagementAction = 62
+	ManagementAction_MANAGEMENT_ACTION_KEY_CANCEL          ManagementAction = 63
+	ManagementAction_MANAGEMENT_ACTION_KEY_REVOKE          ManagementAction = 64
+	ManagementAction_MANAGEMENT_ACTION_ALIAS_SET           ManagementAction = 65
+	ManagementAction_MANAGEMENT_ACTION_ALIAS_DELETE        ManagementAction = 66
+	ManagementAction_MANAGEMENT_ACTION_POLICY_SET          ManagementAction = 67
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_PREVIEW      ManagementAction = 68
+	ManagementAction_MANAGEMENT_ACTION_CONFIG_IMPORT       ManagementAction = 69
+	ManagementAction_MANAGEMENT_ACTION_CACHE_INVALIDATE    ManagementAction = 70
+	ManagementAction_MANAGEMENT_ACTION_BILLING_SET         ManagementAction = 71
+	ManagementAction_MANAGEMENT_ACTION_MODEL_SET           ManagementAction = 72
+	ManagementAction_MANAGEMENT_ACTION_MONITOR_CONFIGURE   ManagementAction = 73
+	ManagementAction_MANAGEMENT_ACTION_MONITOR_REPLAY      ManagementAction = 74
+	ManagementAction_MANAGEMENT_ACTION_USAGE_RECONCILE     ManagementAction = 75
+	ManagementAction_MANAGEMENT_ACTION_VIDEO_CANCEL        ManagementAction = 76
+	ManagementAction_MANAGEMENT_ACTION_RUN_STOP            ManagementAction = 77
+	ManagementAction_MANAGEMENT_ACTION_RUN_CONFIRM         ManagementAction = 78
+	ManagementAction_MANAGEMENT_ACTION_AUDIT_LIST          ManagementAction = 79
+)
+
+// Enum value maps for ManagementAction.
+var (
+	ManagementAction_name = map[int32]string{
+		0:  "MANAGEMENT_ACTION_UNSPECIFIED",
+		1:  "MANAGEMENT_ACTION_LOGIN",
+		2:  "MANAGEMENT_ACTION_ACCEPT",
+		3:  "MANAGEMENT_ACTION_RESET",
+		4:  "MANAGEMENT_ACTION_OIDC_LOGIN",
+		5:  "MANAGEMENT_ACTION_OIDC_LINK",
+		6:  "MANAGEMENT_ACTION_IDENTITY_LIST",
+		7:  "MANAGEMENT_ACTION_ORGANIZATION_CREATE",
+		8:  "MANAGEMENT_ACTION_TEAM_CREATE",
+		9:  "MANAGEMENT_ACTION_WORKSPACE_CREATE",
+		10: "MANAGEMENT_ACTION_INVITE",
+		11: "MANAGEMENT_ACTION_RECOVER",
+		12: "MANAGEMENT_ACTION_ROLE_BIND",
+		13: "MANAGEMENT_ACTION_ROLE_REMOVE",
+		14: "MANAGEMENT_ACTION_TEAM_TRANSFER",
+		15: "MANAGEMENT_ACTION_SERVICE_CREATE",
+		16: "MANAGEMENT_ACTION_SERVICE_REVOKE",
+		17: "MANAGEMENT_ACTION_SESSION_LIST",
+		18: "MANAGEMENT_ACTION_SESSION_REVOKE",
+		19: "MANAGEMENT_ACTION_HYBRID_STATUS",
+		20: "MANAGEMENT_ACTION_HYBRID_REPLAY",
+		21: "MANAGEMENT_ACTION_PROVIDER_LIST",
+		22: "MANAGEMENT_ACTION_CREDENTIAL_LIST",
+		23: "MANAGEMENT_ACTION_ALIAS_LIST",
+		24: "MANAGEMENT_ACTION_POLICY_GET",
+		25: "MANAGEMENT_ACTION_CONFIG_GET",
+		26: "MANAGEMENT_ACTION_CONFIG_HISTORY",
+		27: "MANAGEMENT_ACTION_REQUEST_GET",
+		28: "MANAGEMENT_ACTION_REQUEST_LIST",
+		29: "MANAGEMENT_ACTION_KEY_LIST",
+		30: "MANAGEMENT_ACTION_RUN_LIST",
+		31: "MANAGEMENT_ACTION_RUN_GET",
+		32: "MANAGEMENT_ACTION_USAGE_GET",
+		33: "MANAGEMENT_ACTION_USAGE_LIST",
+		34: "MANAGEMENT_ACTION_BILLING_GET",
+		35: "MANAGEMENT_ACTION_CATALOG_SEARCH",
+		36: "MANAGEMENT_ACTION_MODEL_LIST",
+		37: "MANAGEMENT_ACTION_MODEL_STATUS",
+		38: "MANAGEMENT_ACTION_MODEL_COMPARE",
+		39: "MANAGEMENT_ACTION_MODEL_RETIREMENTS",
+		40: "MANAGEMENT_ACTION_MONITOR_GET",
+		41: "MANAGEMENT_ACTION_STATUS_GET",
+		42: "MANAGEMENT_ACTION_BUDGET_ALERTS",
+		43: "MANAGEMENT_ACTION_SHADOW_COMPARE",
+		44: "MANAGEMENT_ACTION_PLAYGROUND",
+		45: "MANAGEMENT_ACTION_SIMULATE",
+		46: "MANAGEMENT_ACTION_ESTIMATE",
+		47: "MANAGEMENT_ACTION_RUN_START",
+		48: "MANAGEMENT_ACTION_TOOL_RECORD",
+		49: "MANAGEMENT_ACTION_PROVIDER_SET",
+		50: "MANAGEMENT_ACTION_PROVIDER_DELETE",
+		51: "MANAGEMENT_ACTION_CREDENTIAL_SET",
+		52: "MANAGEMENT_ACTION_CREDENTIAL_REVOKE",
+		53: "MANAGEMENT_ACTION_CONFIG_APPLY",
+		54: "MANAGEMENT_ACTION_CONFIG_ROLLBACK",
+		55: "MANAGEMENT_ACTION_BACKUP_CREATE",
+		56: "MANAGEMENT_ACTION_BACKUP_RESTORE",
+		57: "MANAGEMENT_ACTION_MODEL_SYNC",
+		58: "MANAGEMENT_ACTION_KEY_ISSUE",
+		59: "MANAGEMENT_ACTION_KEY_UPDATE",
+		60: "MANAGEMENT_ACTION_KEY_DERIVE",
+		61: "MANAGEMENT_ACTION_KEY_ROTATE",
+		62: "MANAGEMENT_ACTION_KEY_SCHEDULE",
+		63: "MANAGEMENT_ACTION_KEY_CANCEL",
+		64: "MANAGEMENT_ACTION_KEY_REVOKE",
+		65: "MANAGEMENT_ACTION_ALIAS_SET",
+		66: "MANAGEMENT_ACTION_ALIAS_DELETE",
+		67: "MANAGEMENT_ACTION_POLICY_SET",
+		68: "MANAGEMENT_ACTION_CONFIG_PREVIEW",
+		69: "MANAGEMENT_ACTION_CONFIG_IMPORT",
+		70: "MANAGEMENT_ACTION_CACHE_INVALIDATE",
+		71: "MANAGEMENT_ACTION_BILLING_SET",
+		72: "MANAGEMENT_ACTION_MODEL_SET",
+		73: "MANAGEMENT_ACTION_MONITOR_CONFIGURE",
+		74: "MANAGEMENT_ACTION_MONITOR_REPLAY",
+		75: "MANAGEMENT_ACTION_USAGE_RECONCILE",
+		76: "MANAGEMENT_ACTION_VIDEO_CANCEL",
+		77: "MANAGEMENT_ACTION_RUN_STOP",
+		78: "MANAGEMENT_ACTION_RUN_CONFIRM",
+		79: "MANAGEMENT_ACTION_AUDIT_LIST",
+	}
+	ManagementAction_value = map[string]int32{
+		"MANAGEMENT_ACTION_UNSPECIFIED":         0,
+		"MANAGEMENT_ACTION_LOGIN":               1,
+		"MANAGEMENT_ACTION_ACCEPT":              2,
+		"MANAGEMENT_ACTION_RESET":               3,
+		"MANAGEMENT_ACTION_OIDC_LOGIN":          4,
+		"MANAGEMENT_ACTION_OIDC_LINK":           5,
+		"MANAGEMENT_ACTION_IDENTITY_LIST":       6,
+		"MANAGEMENT_ACTION_ORGANIZATION_CREATE": 7,
+		"MANAGEMENT_ACTION_TEAM_CREATE":         8,
+		"MANAGEMENT_ACTION_WORKSPACE_CREATE":    9,
+		"MANAGEMENT_ACTION_INVITE":              10,
+		"MANAGEMENT_ACTION_RECOVER":             11,
+		"MANAGEMENT_ACTION_ROLE_BIND":           12,
+		"MANAGEMENT_ACTION_ROLE_REMOVE":         13,
+		"MANAGEMENT_ACTION_TEAM_TRANSFER":       14,
+		"MANAGEMENT_ACTION_SERVICE_CREATE":      15,
+		"MANAGEMENT_ACTION_SERVICE_REVOKE":      16,
+		"MANAGEMENT_ACTION_SESSION_LIST":        17,
+		"MANAGEMENT_ACTION_SESSION_REVOKE":      18,
+		"MANAGEMENT_ACTION_HYBRID_STATUS":       19,
+		"MANAGEMENT_ACTION_HYBRID_REPLAY":       20,
+		"MANAGEMENT_ACTION_PROVIDER_LIST":       21,
+		"MANAGEMENT_ACTION_CREDENTIAL_LIST":     22,
+		"MANAGEMENT_ACTION_ALIAS_LIST":          23,
+		"MANAGEMENT_ACTION_POLICY_GET":          24,
+		"MANAGEMENT_ACTION_CONFIG_GET":          25,
+		"MANAGEMENT_ACTION_CONFIG_HISTORY":      26,
+		"MANAGEMENT_ACTION_REQUEST_GET":         27,
+		"MANAGEMENT_ACTION_REQUEST_LIST":        28,
+		"MANAGEMENT_ACTION_KEY_LIST":            29,
+		"MANAGEMENT_ACTION_RUN_LIST":            30,
+		"MANAGEMENT_ACTION_RUN_GET":             31,
+		"MANAGEMENT_ACTION_USAGE_GET":           32,
+		"MANAGEMENT_ACTION_USAGE_LIST":          33,
+		"MANAGEMENT_ACTION_BILLING_GET":         34,
+		"MANAGEMENT_ACTION_CATALOG_SEARCH":      35,
+		"MANAGEMENT_ACTION_MODEL_LIST":          36,
+		"MANAGEMENT_ACTION_MODEL_STATUS":        37,
+		"MANAGEMENT_ACTION_MODEL_COMPARE":       38,
+		"MANAGEMENT_ACTION_MODEL_RETIREMENTS":   39,
+		"MANAGEMENT_ACTION_MONITOR_GET":         40,
+		"MANAGEMENT_ACTION_STATUS_GET":          41,
+		"MANAGEMENT_ACTION_BUDGET_ALERTS":       42,
+		"MANAGEMENT_ACTION_SHADOW_COMPARE":      43,
+		"MANAGEMENT_ACTION_PLAYGROUND":          44,
+		"MANAGEMENT_ACTION_SIMULATE":            45,
+		"MANAGEMENT_ACTION_ESTIMATE":            46,
+		"MANAGEMENT_ACTION_RUN_START":           47,
+		"MANAGEMENT_ACTION_TOOL_RECORD":         48,
+		"MANAGEMENT_ACTION_PROVIDER_SET":        49,
+		"MANAGEMENT_ACTION_PROVIDER_DELETE":     50,
+		"MANAGEMENT_ACTION_CREDENTIAL_SET":      51,
+		"MANAGEMENT_ACTION_CREDENTIAL_REVOKE":   52,
+		"MANAGEMENT_ACTION_CONFIG_APPLY":        53,
+		"MANAGEMENT_ACTION_CONFIG_ROLLBACK":     54,
+		"MANAGEMENT_ACTION_BACKUP_CREATE":       55,
+		"MANAGEMENT_ACTION_BACKUP_RESTORE":      56,
+		"MANAGEMENT_ACTION_MODEL_SYNC":          57,
+		"MANAGEMENT_ACTION_KEY_ISSUE":           58,
+		"MANAGEMENT_ACTION_KEY_UPDATE":          59,
+		"MANAGEMENT_ACTION_KEY_DERIVE":          60,
+		"MANAGEMENT_ACTION_KEY_ROTATE":          61,
+		"MANAGEMENT_ACTION_KEY_SCHEDULE":        62,
+		"MANAGEMENT_ACTION_KEY_CANCEL":          63,
+		"MANAGEMENT_ACTION_KEY_REVOKE":          64,
+		"MANAGEMENT_ACTION_ALIAS_SET":           65,
+		"MANAGEMENT_ACTION_ALIAS_DELETE":        66,
+		"MANAGEMENT_ACTION_POLICY_SET":          67,
+		"MANAGEMENT_ACTION_CONFIG_PREVIEW":      68,
+		"MANAGEMENT_ACTION_CONFIG_IMPORT":       69,
+		"MANAGEMENT_ACTION_CACHE_INVALIDATE":    70,
+		"MANAGEMENT_ACTION_BILLING_SET":         71,
+		"MANAGEMENT_ACTION_MODEL_SET":           72,
+		"MANAGEMENT_ACTION_MONITOR_CONFIGURE":   73,
+		"MANAGEMENT_ACTION_MONITOR_REPLAY":      74,
+		"MANAGEMENT_ACTION_USAGE_RECONCILE":     75,
+		"MANAGEMENT_ACTION_VIDEO_CANCEL":        76,
+		"MANAGEMENT_ACTION_RUN_STOP":            77,
+		"MANAGEMENT_ACTION_RUN_CONFIRM":         78,
+		"MANAGEMENT_ACTION_AUDIT_LIST":          79,
+	}
+)
+
+func (x ManagementAction) Enum() *ManagementAction {
+	p := new(ManagementAction)
+	*p = x
+	return p
+}
+
+func (x ManagementAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ManagementAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_protos_openproxy_v1_management_proto_enumTypes[1].Descriptor()
+}
+
+func (ManagementAction) Type() protoreflect.EnumType {
+	return &file_protos_openproxy_v1_management_proto_enumTypes[1]
+}
+
+func (x ManagementAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ManagementAction.Descriptor instead.
+func (ManagementAction) EnumDescriptor() ([]byte, []int) {
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{1}
+}
+
+type ActionSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Grant         Grant                  `protobuf:"varint,2,opt,name=grant,proto3,enum=openproxy.v1.Grant" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActionSpec) Reset() {
+	*x = ActionSpec{}
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActionSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActionSpec) ProtoMessage() {}
+
+func (x *ActionSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActionSpec.ProtoReflect.Descriptor instead.
+func (*ActionSpec) Descriptor() ([]byte, []int) {
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ActionSpec) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ActionSpec) GetGrant() Grant {
+	if x != nil {
+		return x.Grant
+	}
+	return Grant_GRANT_UNSPECIFIED
+}
+
 type ExecuteRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Action    string                 `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
-	Workspace string                 `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Supply the action_spec name or the typed operation. Never supply both.
+	Action    string `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
+	Workspace string `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	// A single JSON object. Preserve decimal strings and int64 micro-USD exactly.
-	InputJson     string `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	InputJson     string           `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	Operation     ManagementAction `protobuf:"varint,4,opt,name=operation,proto3,enum=openproxy.v1.ManagementAction" json:"operation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExecuteRequest) Reset() {
 	*x = ExecuteRequest{}
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[0]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -47,7 +449,7 @@ func (x *ExecuteRequest) String() string {
 func (*ExecuteRequest) ProtoMessage() {}
 
 func (x *ExecuteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[0]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -60,7 +462,7 @@ func (x *ExecuteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecuteRequest.ProtoReflect.Descriptor instead.
 func (*ExecuteRequest) Descriptor() ([]byte, []int) {
-	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{0}
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ExecuteRequest) GetAction() string {
@@ -84,6 +486,13 @@ func (x *ExecuteRequest) GetInputJson() string {
 	return ""
 }
 
+func (x *ExecuteRequest) GetOperation() ManagementAction {
+	if x != nil {
+		return x.Operation
+	}
+	return ManagementAction_MANAGEMENT_ACTION_UNSPECIFIED
+}
+
 type ExecuteResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -94,7 +503,7 @@ type ExecuteResponse struct {
 
 func (x *ExecuteResponse) Reset() {
 	*x = ExecuteResponse{}
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[1]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -106,7 +515,7 @@ func (x *ExecuteResponse) String() string {
 func (*ExecuteResponse) ProtoMessage() {}
 
 func (x *ExecuteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[1]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -119,7 +528,7 @@ func (x *ExecuteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecuteResponse.ProtoReflect.Descriptor instead.
 func (*ExecuteResponse) Descriptor() ([]byte, []int) {
-	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{1}
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ExecuteResponse) GetRequestId() string {
@@ -147,7 +556,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[2]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -159,7 +568,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_protos_openproxy_v1_management_proto_msgTypes[2]
+	mi := &file_protos_openproxy_v1_management_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -172,7 +581,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{2}
+	return file_protos_openproxy_v1_management_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Failure) GetRequestId() string {
@@ -196,16 +605,38 @@ func (x *Failure) GetRetryable() bool {
 	return false
 }
 
+var file_protos_openproxy_v1_management_proto_extTypes = []protoimpl.ExtensionInfo{
+	{
+		ExtendedType:  (*descriptorpb.EnumValueOptions)(nil),
+		ExtensionType: (*ActionSpec)(nil),
+		Field:         51000,
+		Name:          "openproxy.v1.action_spec",
+		Tag:           "bytes,51000,opt,name=action_spec",
+		Filename:      "protos/openproxy/v1/management.proto",
+	},
+}
+
+// Extension fields to descriptorpb.EnumValueOptions.
+var (
+	// optional openproxy.v1.ActionSpec action_spec = 51000;
+	E_ActionSpec = &file_protos_openproxy_v1_management_proto_extTypes[0]
+)
+
 var File_protos_openproxy_v1_management_proto protoreflect.FileDescriptor
 
 const file_protos_openproxy_v1_management_proto_rawDesc = "" +
 	"\n" +
-	"$protos/openproxy/v1/management.proto\x12\fopenproxy.v1\"e\n" +
+	"$protos/openproxy/v1/management.proto\x12\fopenproxy.v1\x1a google/protobuf/descriptor.proto\"K\n" +
+	"\n" +
+	"ActionSpec\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12)\n" +
+	"\x05grant\x18\x02 \x01(\x0e2\x13.openproxy.v1.GrantR\x05grant\"\xa3\x01\n" +
 	"\x0eExecuteRequest\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x1d\n" +
 	"\n" +
-	"input_json\x18\x03 \x01(\tR\tinputJson\"Q\n" +
+	"input_json\x18\x03 \x01(\tR\tinputJson\x12<\n" +
+	"\toperation\x18\x04 \x01(\x0e2\x1e.openproxy.v1.ManagementActionR\toperation\"Q\n" +
 	"\x0fExecuteResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
@@ -215,9 +646,200 @@ const file_protos_openproxy_v1_management_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x1c\n" +
-	"\tretryable\x18\x03 \x01(\bR\tretryable2[\n" +
+	"\tretryable\x18\x03 \x01(\bR\tretryable*\xa4\x01\n" +
+	"\x05Grant\x12\x15\n" +
+	"\x11GRANT_UNSPECIFIED\x10\x00\x12\x10\n" +
+	"\fGRANT_PUBLIC\x10\x01\x12\x12\n" +
+	"\x0eGRANT_PERSONAL\x10\x02\x12\x16\n" +
+	"\x12GRANT_INSTALLATION\x10\x03\x12\x0e\n" +
+	"\n" +
+	"GRANT_VIEW\x10\x04\x12\r\n" +
+	"\tGRANT_USE\x10\x05\x12\x10\n" +
+	"\fGRANT_MANAGE\x10\x06\x12\x15\n" +
+	"\x11GRANT_MANAGE_KEYS\x10\a*\xbf#\n" +
+	"\x10ManagementAction\x12!\n" +
+	"\x1dMANAGEMENT_ACTION_UNSPECIFIED\x10\x00\x12*\n" +
+	"\x17MANAGEMENT_ACTION_LOGIN\x10\x01\x1a\r\xc2\xf3\x18\t\n" +
+	"\x05login\x10\x01\x12,\n" +
+	"\x18MANAGEMENT_ACTION_ACCEPT\x10\x02\x1a\x0e\xc2\xf3\x18\n" +
+	"\n" +
+	"\x06accept\x10\x01\x12*\n" +
+	"\x17MANAGEMENT_ACTION_RESET\x10\x03\x1a\r\xc2\xf3\x18\t\n" +
+	"\x05reset\x10\x01\x124\n" +
+	"\x1cMANAGEMENT_ACTION_OIDC_LOGIN\x10\x04\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"oidc.login\x10\x01\x122\n" +
+	"\x1bMANAGEMENT_ACTION_OIDC_LINK\x10\x05\x1a\x11\xc2\xf3\x18\r\n" +
+	"\toidc.link\x10\x02\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_IDENTITY_LIST\x10\x06\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\ridentity.list\x10\x02\x12F\n" +
+	"%MANAGEMENT_ACTION_ORGANIZATION_CREATE\x10\a\x1a\x1b\xc2\xf3\x18\x17\n" +
+	"\x13organization.create\x10\x02\x126\n" +
+	"\x1dMANAGEMENT_ACTION_TEAM_CREATE\x10\b\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vteam.create\x10\x02\x12@\n" +
+	"\"MANAGEMENT_ACTION_WORKSPACE_CREATE\x10\t\x1a\x18\xc2\xf3\x18\x14\n" +
+	"\x10workspace.create\x10\x02\x12,\n" +
+	"\x18MANAGEMENT_ACTION_INVITE\x10\n" +
+	"\x1a\x0e\xc2\xf3\x18\n" +
+	"\n" +
+	"\x06invite\x10\x02\x12.\n" +
+	"\x19MANAGEMENT_ACTION_RECOVER\x10\v\x1a\x0f\xc2\xf3\x18\v\n" +
+	"\arecover\x10\x02\x122\n" +
+	"\x1bMANAGEMENT_ACTION_ROLE_BIND\x10\f\x1a\x11\xc2\xf3\x18\r\n" +
+	"\trole.bind\x10\x02\x126\n" +
+	"\x1dMANAGEMENT_ACTION_ROLE_REMOVE\x10\r\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vrole.remove\x10\x02\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_TEAM_TRANSFER\x10\x0e\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rteam.transfer\x10\x02\x12<\n" +
+	" MANAGEMENT_ACTION_SERVICE_CREATE\x10\x0f\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0eservice.create\x10\x02\x12<\n" +
+	" MANAGEMENT_ACTION_SERVICE_REVOKE\x10\x10\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0eservice.revoke\x10\x02\x128\n" +
+	"\x1eMANAGEMENT_ACTION_SESSION_LIST\x10\x11\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fsession.list\x10\x02\x12<\n" +
+	" MANAGEMENT_ACTION_SESSION_REVOKE\x10\x12\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0esession.revoke\x10\x02\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_HYBRID_STATUS\x10\x13\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rhybrid.status\x10\x03\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_HYBRID_REPLAY\x10\x14\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rhybrid.replay\x10\x03\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_PROVIDER_LIST\x10\x15\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rprovider.list\x10\x04\x12>\n" +
+	"!MANAGEMENT_ACTION_CREDENTIAL_LIST\x10\x16\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0fcredential.list\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_ALIAS_LIST\x10\x17\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"alias.list\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_POLICY_GET\x10\x18\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"policy.get\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_CONFIG_GET\x10\x19\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"config.get\x10\x04\x12<\n" +
+	" MANAGEMENT_ACTION_CONFIG_HISTORY\x10\x1a\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0econfig.history\x10\x04\x126\n" +
+	"\x1dMANAGEMENT_ACTION_REQUEST_GET\x10\x1b\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vrequest.get\x10\x04\x128\n" +
+	"\x1eMANAGEMENT_ACTION_REQUEST_LIST\x10\x1c\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\frequest.list\x10\x04\x120\n" +
+	"\x1aMANAGEMENT_ACTION_KEY_LIST\x10\x1d\x1a\x10\xc2\xf3\x18\f\n" +
+	"\bkey.list\x10\x04\x120\n" +
+	"\x1aMANAGEMENT_ACTION_RUN_LIST\x10\x1e\x1a\x10\xc2\xf3\x18\f\n" +
+	"\brun.list\x10\x04\x12.\n" +
+	"\x19MANAGEMENT_ACTION_RUN_GET\x10\x1f\x1a\x0f\xc2\xf3\x18\v\n" +
+	"\arun.get\x10\x04\x122\n" +
+	"\x1bMANAGEMENT_ACTION_USAGE_GET\x10 \x1a\x11\xc2\xf3\x18\r\n" +
+	"\tusage.get\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_USAGE_LIST\x10!\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"usage.list\x10\x04\x126\n" +
+	"\x1dMANAGEMENT_ACTION_BILLING_GET\x10\"\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vbilling.get\x10\x04\x12<\n" +
+	" MANAGEMENT_ACTION_CATALOG_SEARCH\x10#\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0ecatalog.search\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_MODEL_LIST\x10$\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"model.list\x10\x04\x128\n" +
+	"\x1eMANAGEMENT_ACTION_MODEL_STATUS\x10%\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fmodel.status\x10\x04\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_MODEL_COMPARE\x10&\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rmodel.compare\x10\x04\x12B\n" +
+	"#MANAGEMENT_ACTION_MODEL_RETIREMENTS\x10'\x1a\x19\xc2\xf3\x18\x15\n" +
+	"\x11model.retirements\x10\x04\x126\n" +
+	"\x1dMANAGEMENT_ACTION_MONITOR_GET\x10(\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vmonitor.get\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_STATUS_GET\x10)\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"status.get\x10\x04\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_BUDGET_ALERTS\x10*\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rbudget.alerts\x10\x04\x12<\n" +
+	" MANAGEMENT_ACTION_SHADOW_COMPARE\x10+\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0eshadow.compare\x10\x04\x124\n" +
+	"\x1cMANAGEMENT_ACTION_PLAYGROUND\x10,\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"playground\x10\x05\x120\n" +
+	"\x1aMANAGEMENT_ACTION_SIMULATE\x10-\x1a\x10\xc2\xf3\x18\f\n" +
+	"\bsimulate\x10\x05\x120\n" +
+	"\x1aMANAGEMENT_ACTION_ESTIMATE\x10.\x1a\x10\xc2\xf3\x18\f\n" +
+	"\bestimate\x10\x05\x122\n" +
+	"\x1bMANAGEMENT_ACTION_RUN_START\x10/\x1a\x11\xc2\xf3\x18\r\n" +
+	"\trun.start\x10\x05\x126\n" +
+	"\x1dMANAGEMENT_ACTION_TOOL_RECORD\x100\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vtool.record\x10\x05\x128\n" +
+	"\x1eMANAGEMENT_ACTION_PROVIDER_SET\x101\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fprovider.set\x10\a\x12>\n" +
+	"!MANAGEMENT_ACTION_PROVIDER_DELETE\x102\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0fprovider.delete\x10\a\x12<\n" +
+	" MANAGEMENT_ACTION_CREDENTIAL_SET\x103\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0ecredential.set\x10\a\x12B\n" +
+	"#MANAGEMENT_ACTION_CREDENTIAL_REVOKE\x104\x1a\x19\xc2\xf3\x18\x15\n" +
+	"\x11credential.revoke\x10\a\x128\n" +
+	"\x1eMANAGEMENT_ACTION_CONFIG_APPLY\x105\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fconfig.apply\x10\a\x12>\n" +
+	"!MANAGEMENT_ACTION_CONFIG_ROLLBACK\x106\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0fconfig.rollback\x10\a\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_BACKUP_CREATE\x107\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rbackup.create\x10\a\x12<\n" +
+	" MANAGEMENT_ACTION_BACKUP_RESTORE\x108\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0ebackup.restore\x10\a\x124\n" +
+	"\x1cMANAGEMENT_ACTION_MODEL_SYNC\x109\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"model.sync\x10\a\x122\n" +
+	"\x1bMANAGEMENT_ACTION_KEY_ISSUE\x10:\x1a\x11\xc2\xf3\x18\r\n" +
+	"\tkey.issue\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_KEY_UPDATE\x10;\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"key.update\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_KEY_DERIVE\x10<\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"key.derive\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_KEY_ROTATE\x10=\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"key.rotate\x10\x06\x128\n" +
+	"\x1eMANAGEMENT_ACTION_KEY_SCHEDULE\x10>\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fkey.schedule\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_KEY_CANCEL\x10?\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"key.cancel\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_KEY_REVOKE\x10@\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"key.revoke\x10\x06\x122\n" +
+	"\x1bMANAGEMENT_ACTION_ALIAS_SET\x10A\x1a\x11\xc2\xf3\x18\r\n" +
+	"\talias.set\x10\x06\x128\n" +
+	"\x1eMANAGEMENT_ACTION_ALIAS_DELETE\x10B\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\falias.delete\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_POLICY_SET\x10C\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"policy.set\x10\x06\x12<\n" +
+	" MANAGEMENT_ACTION_CONFIG_PREVIEW\x10D\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0econfig.preview\x10\x06\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_CONFIG_IMPORT\x10E\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rconfig.import\x10\x06\x12@\n" +
+	"\"MANAGEMENT_ACTION_CACHE_INVALIDATE\x10F\x1a\x18\xc2\xf3\x18\x14\n" +
+	"\x10cache.invalidate\x10\x06\x126\n" +
+	"\x1dMANAGEMENT_ACTION_BILLING_SET\x10G\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vbilling.set\x10\x06\x122\n" +
+	"\x1bMANAGEMENT_ACTION_MODEL_SET\x10H\x1a\x11\xc2\xf3\x18\r\n" +
+	"\tmodel.set\x10\x06\x12B\n" +
+	"#MANAGEMENT_ACTION_MONITOR_CONFIGURE\x10I\x1a\x19\xc2\xf3\x18\x15\n" +
+	"\x11monitor.configure\x10\x06\x12<\n" +
+	" MANAGEMENT_ACTION_MONITOR_REPLAY\x10J\x1a\x16\xc2\xf3\x18\x12\n" +
+	"\x0emonitor.replay\x10\x06\x12>\n" +
+	"!MANAGEMENT_ACTION_USAGE_RECONCILE\x10K\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0fusage.reconcile\x10\x06\x128\n" +
+	"\x1eMANAGEMENT_ACTION_VIDEO_CANCEL\x10L\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fvideo.cancel\x10\x06\x120\n" +
+	"\x1aMANAGEMENT_ACTION_RUN_STOP\x10M\x1a\x10\xc2\xf3\x18\f\n" +
+	"\brun.stop\x10\x06\x126\n" +
+	"\x1dMANAGEMENT_ACTION_RUN_CONFIRM\x10N\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vrun.confirm\x10\x06\x124\n" +
+	"\x1cMANAGEMENT_ACTION_AUDIT_LIST\x10O\x1a\x12\xc2\xf3\x18\x0e\n" +
+	"\n" +
+	"audit.list\x10\x062[\n" +
 	"\x11ManagementService\x12F\n" +
-	"\aExecute\x12\x1c.openproxy.v1.ExecuteRequest\x1a\x1d.openproxy.v1.ExecuteResponseB?Z=github.com/delinoio/openproxy/protos/openproxy/v1;openproxyv1b\x06proto3"
+	"\aExecute\x12\x1c.openproxy.v1.ExecuteRequest\x1a\x1d.openproxy.v1.ExecuteResponse:^\n" +
+	"\vaction_spec\x12!.google.protobuf.EnumValueOptions\x18\xb8\x8e\x03 \x01(\v2\x18.openproxy.v1.ActionSpecR\n" +
+	"actionSpecB?Z=github.com/delinoio/openproxy/protos/openproxy/v1;openproxyv1b\x06proto3"
 
 var (
 	file_protos_openproxy_v1_management_proto_rawDescOnce sync.Once
@@ -231,20 +853,29 @@ func file_protos_openproxy_v1_management_proto_rawDescGZIP() []byte {
 	return file_protos_openproxy_v1_management_proto_rawDescData
 }
 
-var file_protos_openproxy_v1_management_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_protos_openproxy_v1_management_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_protos_openproxy_v1_management_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_protos_openproxy_v1_management_proto_goTypes = []any{
-	(*ExecuteRequest)(nil),  // 0: openproxy.v1.ExecuteRequest
-	(*ExecuteResponse)(nil), // 1: openproxy.v1.ExecuteResponse
-	(*Failure)(nil),         // 2: openproxy.v1.Failure
+	(Grant)(0),                            // 0: openproxy.v1.Grant
+	(ManagementAction)(0),                 // 1: openproxy.v1.ManagementAction
+	(*ActionSpec)(nil),                    // 2: openproxy.v1.ActionSpec
+	(*ExecuteRequest)(nil),                // 3: openproxy.v1.ExecuteRequest
+	(*ExecuteResponse)(nil),               // 4: openproxy.v1.ExecuteResponse
+	(*Failure)(nil),                       // 5: openproxy.v1.Failure
+	(*descriptorpb.EnumValueOptions)(nil), // 6: google.protobuf.EnumValueOptions
 }
 var file_protos_openproxy_v1_management_proto_depIdxs = []int32{
-	0, // 0: openproxy.v1.ManagementService.Execute:input_type -> openproxy.v1.ExecuteRequest
-	1, // 1: openproxy.v1.ManagementService.Execute:output_type -> openproxy.v1.ExecuteResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: openproxy.v1.ActionSpec.grant:type_name -> openproxy.v1.Grant
+	1, // 1: openproxy.v1.ExecuteRequest.operation:type_name -> openproxy.v1.ManagementAction
+	6, // 2: openproxy.v1.action_spec:extendee -> google.protobuf.EnumValueOptions
+	2, // 3: openproxy.v1.action_spec:type_name -> openproxy.v1.ActionSpec
+	3, // 4: openproxy.v1.ManagementService.Execute:input_type -> openproxy.v1.ExecuteRequest
+	4, // 5: openproxy.v1.ManagementService.Execute:output_type -> openproxy.v1.ExecuteResponse
+	5, // [5:6] is the sub-list for method output_type
+	4, // [4:5] is the sub-list for method input_type
+	3, // [3:4] is the sub-list for extension type_name
+	2, // [2:3] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_protos_openproxy_v1_management_proto_init() }
@@ -257,14 +888,16 @@ func file_protos_openproxy_v1_management_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protos_openproxy_v1_management_proto_rawDesc), len(file_protos_openproxy_v1_management_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
-			NumExtensions: 0,
+			NumEnums:      2,
+			NumMessages:   4,
+			NumExtensions: 1,
 			NumServices:   1,
 		},
 		GoTypes:           file_protos_openproxy_v1_management_proto_goTypes,
 		DependencyIndexes: file_protos_openproxy_v1_management_proto_depIdxs,
+		EnumInfos:         file_protos_openproxy_v1_management_proto_enumTypes,
 		MessageInfos:      file_protos_openproxy_v1_management_proto_msgTypes,
+		ExtensionInfos:    file_protos_openproxy_v1_management_proto_extTypes,
 	}.Build()
 	File_protos_openproxy_v1_management_proto = out.File
 	file_protos_openproxy_v1_management_proto_goTypes = nil

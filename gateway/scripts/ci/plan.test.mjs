@@ -74,6 +74,8 @@ test("every shared fixture input selects tests", async (t) => {
     "rstack.config.ts",
     "lefthook.yml",
     "turbo.json",
+    "servers/openproxy/package.json",
+    "servers/openproxy/turbo.json",
     "scripts/install-git-hooks.sh",
     "scripts/ci/plan.mjs",
     "scripts/ci/format-changed.test.mjs",

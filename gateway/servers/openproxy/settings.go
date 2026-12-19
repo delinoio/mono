@@ -4,6 +4,7 @@ package openproxy
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net"
 	"net/url"
@@ -17,6 +18,8 @@ import (
 	"github.com/delinoio/openproxy/servers/openproxy/routing"
 	"github.com/delinoio/openproxy/servers/openproxy/secrets"
 )
+
+var errProviderExists = errors.New("provider already exists")
 
 func settingName(name string) bool {
 	return len(name) > 0 && len(name) <= 512 && strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
@@ -325,9 +328,16 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		cfg.Aliases = copySettings(cfg.Aliases)
 		revokeRoutes(&cfg, target.Name)
 	case "provider.set":
-		var p provider
-		if decode(raw, &p) != nil {
+		var input struct {
+			provider
+			CreateOnly bool
+		}
+		if decode(raw, &input) != nil {
 			return nil, errInvalid
+		}
+		p := input.provider
+		if _, exists := cfg.Providers[p.Name]; exists && input.CreateOnly {
+			return nil, errProviderExists
 		}
 		cfg.Providers = copySettings(cfg.Providers)
 		cfg.Providers[p.Name] = p

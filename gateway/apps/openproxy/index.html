@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenProxy console</title>
+  <link rel="stylesheet" href="/console/console.css" />
+  <script type="module" src="/console/console.js"></script>
+</head>
+<body>
+<svg hidden width="0" height="0" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 40 40">
+    <rect x="1" y="1" width="38" height="38" rx="12" fill="#1965e5"/>
+    <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="4.5"><path d="M24 10a10.8 10.8 0 0 0-14 14M16 30a10.8 10.8 0 0 0 14-14M16 24l8-8"/></g>
+  </symbol>
+</svg>
+<main id="entry">
+  <section class="welcome">
+    <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg> OpenProxy</div>
+    <div class="art">
+      <svg width="530" height="254" viewBox="0 0 530 254" aria-hidden="true">
+        <defs>
+          <pattern id="dots" x="0" y="0" width="15" height="15" patternUnits="userSpaceOnUse"><circle fill="#ccdaf5" cx="2" cy="2" r="1.1"/></pattern>
+        </defs>
+        <rect width="530" height="254" fill="url(#dots)"/>
+        <g stroke="#adc5f5" stroke-width="2" fill="none">
+          <path d="M28 127h484M30 45h111c41 0 41 82 83 82h82c40 0 40 82 84 82h111M30 209h111c41 0 41-82 83-82h82c40 0 40-82 84-82h111"/>
+          <path d="M84 127h222c40 0 40-82 84-82h57" stroke="#1965e5" stroke-width="3"/>
+        </g>
+        <g fill="white" stroke="#adc5f5" stroke-width="2">
+          <circle cx="84" cy="45" r="7"/><circle cx="84" cy="209" r="7"/>
+          <circle cx="447" cy="127" r="7"/><circle cx="447" cy="209" r="7"/>
+          <circle cx="84" cy="127" r="12" stroke="#1965e5" stroke-width="4"/>
+          <circle cx="447" cy="45" r="12" stroke="#1965e5" stroke-width="4"/>
+        </g>
+        <g fill="#1965e5"><circle cx="170" cy="127" r="5"/><circle cx="349" cy="80" r="5"/></g>
+        <rect x="212" y="74" width="106" height="106" rx="32" fill="#fff" stroke="#dee9ff" stroke-width="3"/>
+        <use href="#mark" x="225" y="87" width="80" height="80"/>
+      </svg>
+      <h2>One gateway for your AI traffic.</h2>
+      <p>Choose where requests go, control spending and trace each attempt across providers.</p>
+    </div>
+    <span class="caption">Self-hosted gateway</span>
+  </section>
+  <section class="access" aria-labelledby="entry-title">
+    <h1 id="entry-title">Sign in to OpenProxy</h1>
+    <p id="hint">Use your installation account to manage your workspaces.</p>
+    <form id="signin" method="post">
+      <label>Email address<input name="Email" type="email" autocomplete="username" required autofocus /></label>
+      <label>Password<input name="Password" type="password" autocomplete="current-password" required /></label>
+      <p class="notice" role="alert"></p>
+      <button class="primary">Sign in</button>
+    </form>
+    <div class="row" id="access-modes"></div>
+  </section>
+</main>
+<div id="shell" hidden>
+  <a class="skip" href="#title">Skip to content</a>
+  <aside>
+    <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg> OpenProxy</div>
+    <nav aria-label="Workspace"></nav>
+  </aside>
+  <section class="content">
+    <header>
+      <label>Workspace<select id="workspace"></select></label>
+      <button id="signout">Sign out</button>
+    </header>
+    <main id="main">
+      <div class="heading">
+        <div><h1 id="title" tabindex="-1"></h1><p id="description"></p></div>
+        <button id="refresh">Refresh</button>
+      </div>
+      <div id="activity" role="status"></div>
+      <p class="notice" id="problem" role="alert"></p>
+      <div id="actions" class="row"></div>
+      <div id="view"></div>
+    </main>
+  </section>
+</div>
+<dialog aria-labelledby="modal-title">
+  <div class="heading"><h2 id="modal-title"></h2><button id="close">Close</button></div>
+  <div id="modal-body"></div>
+</dialog>
+</body>
+</html>

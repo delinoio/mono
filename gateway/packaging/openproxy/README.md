@@ -1,0 +1,29 @@
+# Linux release candidates
+
+Use a clean checkout, Git, tar, the Go toolchain selected by the module and a Docker builder that can run Linux amd64 and arm64 images. Run these commands at the repository root. Pick a new output directory and an unused local version tag.
+
+```sh
+version=v0.1.0-rc.1
+out="$TMPDIR/openproxy-$version"
+go run ./packaging/openproxy build "$version" "$out"
+go run ./packaging/openproxy images "$out"
+```
+
+The build reads the committed source at HEAD. Each archive contains the static executable, Apache-2.0 license, project notice and third-party notices. Keep the candidate manifest and SHA256SUMS with the archives. Rebuild with the same toolchain and compare checksums before signing.
+
+Each image uses the corresponding archive as its only build input besides the Dockerfile and pinned base. Local tags follow `openproxy:<version>-<arch>`. The container runs as UID 65532 and listens on port 8080. Supply installation settings at runtime. Protect the listener with TLS and limit network access. The image check runs `openproxy version --json` without networking. Record native tests separately on each architecture, including startup with PostgreSQL, management access and an SDK call.
+
+## Acceptance
+
+Copy `evidence-template.json` to `evidence.json` in the output directory. Keep the recorded revision, archive hashes and local image IDs. For each check, enter the sanitized command or manual procedure, the observed result with an evidence reference, and the result code. Use `pass` only on success. Record skipped work in `Unperformed`.
+
+- Test every normalized preset and API contract, including each supported operation. Record schema and SDK pins. Use separate authorized accounts for representative live calls per external API family. Never report mock or replayed calls as live evidence.
+- Check the Hybrid peer, restore and rollback, revocation, duplicate admission across replicas, pending charges after restart, data isolation and accessibility. Include evidence for each supported secret store.
+- Describe the workload, duration, hardware, software and replica count. Enter measured p95 latency in milliseconds, sustained requests per second and concurrent request capacity. Record error rate and saturation behavior in the load observation.
+- Inspect licenses and notices, including any bundled material outside Go modules. Check upgrade instructions, compatibility constraints and release notes. Exclude credentials, private configuration and customer content from every report.
+
+```sh
+go run ./packaging/openproxy verify "$out" "$out/evidence.json"
+```
+
+Verification rejects missing results, changed artifacts, failed checks and incomplete measurements. A maintainer must review the underlying evidence for accuracy before publication. Keep the candidate private until all checks pass. These commands do not publish artifacts or require registry write credentials.

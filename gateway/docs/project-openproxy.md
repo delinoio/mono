@@ -10,11 +10,13 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 
 ## Domain Ownership Map
 
-- `servers/openproxy/` owns the gateway.
+- `servers/openproxy/` owns the gateway. The `catalog/snapshot/` command refreshes the provider inventory. The `acceptance/` directory owns the two-replica SDK and CLI rehearsal.
 - `cmds/openproxy/` owns the operator command.
 - `apps/openproxy/` owns the web console.
-- `protos/openproxy/v1/` owns the api.
+- `protos/openproxy/v1/` owns the API.
 - `packaging/openproxy/` owns the distribution.
+
+The [quickstart](../README.md) and [operator guide](../OPERATIONS.md) document the public interface.
 
 The root Go module ties the packages into one deliverable. The hosted service and live billing belong to delinoio/mono.
 

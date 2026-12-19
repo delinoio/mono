@@ -138,3 +138,20 @@ func TestSettingsBackupRecovery(t *testing.T) {
 	archive[len(archive)-1] ^= 1
 	settingsCall(t, s, "w", "backup.restore", in, false)
 }
+
+func TestCreateOnlyProvider(t *testing.T) {
+	s := &state{}
+	input := json.RawMessage(`{"Name":"existing","BaseURL":"https://example.test","RequiresKey":true,"Operations":["/v1/messages"],"Limits":{"RPM":30},"CreateOnly":true}`)
+	settingsCall(t, s, "w", "provider.set", input, true)
+	for _, raw := range []string{`{"Name":"existing","BaseURL":"https://changed.test","CreateOnly":true}`, `{"Name":"existing","Mock":true,"CreateOnly":true}`} {
+		settingsCall(t, s, "w", "provider.set", json.RawMessage(raw), false)
+		p := s.space("w").Config.Providers["existing"]
+		if p.BaseURL != "https://example.test" || !p.RequiresKey || !slices.Equal(p.Operations, []string{"/v1/messages"}) || p.Limits.RPM != 30 {
+			t.Fatal(p)
+		}
+	}
+	settingsCall(t, s, "w", "provider.set", json.RawMessage(`{"Name":"existing","BaseURL":"https://changed.test"}`), true)
+	if s.space("w").Config.Providers["existing"].BaseURL != "https://changed.test" {
+		t.Fatal("explicit replacement failed")
+	}
+}

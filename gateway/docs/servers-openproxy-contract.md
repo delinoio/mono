@@ -22,9 +22,13 @@ Use UUID v7 internally. Commit budget, queue, revocation, request identity and s
 
 A file or batch list page with no visible items can still have more results. Return an opaque `last_id` for the next `after` query. Store it separately from resource grants, scoped to the workspace, key, account and resource kind. Expire it after 15 minutes or at grant expiry, whichever comes first.
 
+The store locks one encrypted row per installation with `SELECT FOR UPDATE`. Schema version 1 stores a JSON snapshot encrypted with AES-GCM. All workers share the same installation key. This serializes writes and makes transaction cost proportional to retained state. Rehearse load with realistic retention before choosing capacity. Schema changes require compatibility and rollback tests. Preserve pending reservations and idempotency claims across restarts.
+
 ## Security
 
 Require an explicit database URL and installation key. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
+
+The uncached gateway development task receives `OPENPROXY_STORE_*` for local store credentials referenced by name. Keep these variables out of other workspace tasks and global environment settings.
 
 ## Logging
 
@@ -33,6 +37,8 @@ Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies,
 ## Build and Test
 
 Run go test ./... and go test -race ./... from the root. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
+
+Use `pnpm dev` after setting the [installation environment](../OPERATIONS.md#installation-and-environment). Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./servers/openproxy/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Follow the [SDK rehearsal](../servers/openproxy/acceptance/README.md) and [packaging checks](../packaging/openproxy/README.md) on a clean revision.
 
 ## Dependencies and Integrations
 

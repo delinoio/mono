@@ -2,7 +2,7 @@
 
 ## Scope
 
-The api lives in `protos/openproxy/v1/`.
+The API lives in `protos/openproxy/v1/`.
 
 ## Runtime and Language
 
@@ -14,7 +14,9 @@ Console, command line, third-party management clients and the Hybrid contract pe
 
 ## Interfaces and Contracts
 
-Use openproxy.v1 for authenticated operations and error details. Preserve existing field numbers. Keep native inference protocols outside management RPCs. Require actor, permission and audit checks at the server boundary for all clients.
+Use `openproxy.v1` for authenticated operations and error details. Preserve existing field numbers. Keep native inference protocols outside management RPCs. Require actor, permission and audit checks at the server boundary for all clients.
+
+The management service exposes `Execute` at `/openproxy.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
 
 ## Storage
 
