@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/guard"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/guard"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
 )
 
 // The ledger chooses one index into the ranked routes, prices and quotes.

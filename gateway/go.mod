@@ -1,4 +1,4 @@
-module github.com/delinoio/delino-gateway
+module github.com/delinoio/gateway
 
 go 1.26.0
 

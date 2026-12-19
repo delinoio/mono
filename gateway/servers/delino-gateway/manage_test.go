@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	v1 "github.com/delinoio/delino-gateway/protos/delino-gateway/v1"
-	"github.com/delinoio/delino-gateway/protos/delino-gateway/v1/gatewayv1connect"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	v1 "github.com/delinoio/gateway/protos/delino-gateway/v1"
+	"github.com/delinoio/gateway/protos/delino-gateway/v1/gatewayv1connect"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/store"
 	"github.com/jackc/pgx/v5"
 )
 

@@ -14,8 +14,8 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
 )
 
 // Only an internal context value can mark a request as a mirror. Do not

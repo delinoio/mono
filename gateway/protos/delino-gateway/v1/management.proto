@@ -4,7 +4,7 @@ package delino.gateway.v1;
 
 import "google/protobuf/descriptor.proto";
 
-option go_package = "github.com/delinoio/delino-gateway/protos/delino-gateway/v1;gatewayv1";
+option go_package = "github.com/delinoio/gateway/protos/delino-gateway/v1;gatewayv1";
 
 // The minimum grant is evaluated before resource-specific checks.
 // Personal actions resolve the scope of the supplied target on the server.

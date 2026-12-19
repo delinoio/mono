@@ -13,10 +13,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/config"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/config"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 var errProviderExists = errors.New("provider already exists")

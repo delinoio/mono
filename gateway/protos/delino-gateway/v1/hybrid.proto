@@ -3,7 +3,7 @@ syntax = "proto3";
 
 package delino.gateway.v1;
 
-option go_package = "github.com/delinoio/delino-gateway/protos/delino-gateway/v1;gatewayv1";
+option go_package = "github.com/delinoio/gateway/protos/delino-gateway/v1;gatewayv1";
 
 // Only the installation initiates RPCs. The peer authenticates each bearer
 // token against the installation ID and never receives inference data.

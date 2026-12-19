@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/gateway/servers/delino-gateway/hybrid"
 )
 
 func (g *gateway) fetchPolicy(ctx context.Context) error {

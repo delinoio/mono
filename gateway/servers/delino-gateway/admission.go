@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/guard"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/metering"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/native"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/privacy"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/resources"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/guard"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/metering"
+	"github.com/delinoio/gateway/servers/delino-gateway/native"
+	"github.com/delinoio/gateway/servers/delino-gateway/privacy"
+	"github.com/delinoio/gateway/servers/delino-gateway/resources"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
 )
 
 // call is transient. Only the trace and keyed fingerprints enter the database.

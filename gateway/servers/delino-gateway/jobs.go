@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/identity"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/secrets"
+	"github.com/delinoio/gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/gateway/servers/delino-gateway/identity"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/gateway/servers/delino-gateway/secrets"
 )
 
 // Each worker runs serially. A slow peer cannot delay lease renewal or

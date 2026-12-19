@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/catalog"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/hybrid"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/keys"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/ledger"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/monitor"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/privacy"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/routing"
-	"github.com/delinoio/delino-gateway/servers/delino-gateway/store"
+	"github.com/delinoio/gateway/servers/delino-gateway/catalog"
+	"github.com/delinoio/gateway/servers/delino-gateway/hybrid"
+	"github.com/delinoio/gateway/servers/delino-gateway/keys"
+	"github.com/delinoio/gateway/servers/delino-gateway/ledger"
+	"github.com/delinoio/gateway/servers/delino-gateway/monitor"
+	"github.com/delinoio/gateway/servers/delino-gateway/privacy"
+	"github.com/delinoio/gateway/servers/delino-gateway/routing"
+	"github.com/delinoio/gateway/servers/delino-gateway/store"
 	"github.com/jackc/pgx/v5"
 )
 

@@ -18,7 +18,7 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 
 The [quickstart](../README.md) and [operator guide](../OPERATIONS.md) document the public interface.
 
-The root Go module `github.com/delinoio/delino-gateway` ties the packages into one deliverable. The hosted service and live billing belong to delinoio/mono.
+The root Go module `github.com/delinoio/gateway` ties the packages into one deliverable. The hosted service and live billing belong to delinoio/mono.
 
 ## Domain Contract Documents
 
