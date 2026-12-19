@@ -26,6 +26,8 @@ A file or batch list page with no visible items can still have more results. Ret
 
 The store locks one encrypted row per installation with `SELECT FOR UPDATE`. Schema version 1 stores a JSON snapshot encrypted with AES-GCM. All workers share the same installation key. This serializes writes and makes transaction cost proportional to retained state. Rehearse load with realistic retention before choosing capacity. Schema changes require compatibility and rollback tests. Preserve pending reservations and idempotency claims across restarts.
 
+Workspace archives contain the ledger accounts for that workspace. Preserve live counters in place. For an empty destination, remap the workspace prefix and lifetime and calendar balances only after validation and confirmation. Reject portable imports with unsettled work or missing balances. Historical grants confer no authority. Explicitly mapped roles require fresh authorization on an isolated destination team and an audit entry per binding. Bind the confirmation to the actor, destination, grants and mappings. Older archives without ledger data support in-place recovery only.
+
 ## Security
 
 Require an explicit database URL and installation key. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.

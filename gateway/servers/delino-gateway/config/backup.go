@@ -77,7 +77,7 @@ func Backup(key []byte, snapshot Snapshot) ([]byte, error) {
 // preview against the same live workspace and revalidates the resulting
 // snapshot. Commit the returned replacement inside the caller's transaction.
 // Never replace active reservations, idempotency or authentication stores.
-func Restore(key, archive []byte, workspace string, current Snapshot, confirmation string, validate func(Snapshot) error) (Preview, *Snapshot, error) {
+func Restore(key, archive []byte, workspace string, current Snapshot, confirmation string, validate func(Snapshot) error, context ...any) (Preview, *Snapshot, error) {
 	box, err := backupCipher(key)
 	if err != nil || !bytes.HasPrefix(archive, []byte(header)) || workspace == "" || validate == nil {
 		return Preview{}, nil, ErrBackup
@@ -126,7 +126,7 @@ func Restore(key, archive []byte, workspace string, current Snapshot, confirmati
 	if !validSnapshot(next) || validate(next) != nil {
 		return Preview{}, nil, ErrBackup
 	}
-	preview := Preview{Version: 1, Confirmation: digest(workspace, archive, current), Changes: []Change{}}
+	preview := Preview{Version: 1, Confirmation: digest(workspace, archive, current, context), Changes: []Change{}}
 	if preview.Confirmation == "" {
 		return Preview{}, nil, ErrBackup
 	}

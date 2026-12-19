@@ -339,3 +339,12 @@ func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time
 	}
 	return nil, ErrInvalid
 }
+
+// BindForRestore checks the same personal authority as role.bind. The caller
+// must supply a new destination team and a principal with no current grant.
+func (s *State) BindForRestore(actor, user, team string, role Role) (any, error) {
+	if s.Teams[team].ID == "" || s.role(user, team) != "" {
+		return nil, ErrDenied
+	}
+	return s.changeRole(actor, "role.bind", input{User: user, Scope: team, Role: role})
+}
