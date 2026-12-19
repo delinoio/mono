@@ -229,9 +229,23 @@ func (s *State) Settle(id string, cost, tokens int64, now time.Time) error {
 	return s.SettleWithBudgets(id, cost, tokens, now, nil)
 }
 
+// Settled describes one budget balance after a settlement. Window identifies
+// the calendar window that the original reservation was charged to and is
+// empty for the lifetime budget. End is the window end and is zero for the
+// lifetime budget.
+type Settled struct {
+	Scope        string
+	Period       Period
+	Window       string
+	End          time.Time
+	Used, Amount int64
+}
+
 // SettleWithBudgets reports every settled balance to the transaction owner,
-// independently of any ledger-specific threshold or overage alerts.
-func (s *State) SettleWithBudgets(id string, cost, tokens int64, now time.Time, observe func(scope string, period Period, used, amount int64)) error {
+// independently of any ledger-specific threshold or overage alerts. A late
+// settlement reports the balance of its original window, not the window that
+// is current at settlement time.
+func (s *State) SettleWithBudgets(id string, cost, tokens int64, now time.Time, observe func(Settled)) error {
 	if cost < 0 || tokens < 0 {
 		return ErrInvalid
 	}
@@ -265,7 +279,7 @@ func (s *State) SettleWithBudgets(id string, cost, tokens int64, now time.Time, 
 			alert.Used = a.Used
 			s.alerts(alert, a.Used-cost, nil)
 			if observe != nil {
-				observe(scope.ID, alert.Period, alert.Used, alert.Amount)
+				observe(Settled{Scope: scope.ID, Period: Lifetime, Used: alert.Used, Amount: alert.Amount})
 			}
 		}
 		for _, w := range scope.Limits.Windows {
@@ -281,7 +295,7 @@ func (s *State) SettleWithBudgets(id string, cost, tokens int64, now time.Time, 
 			alert.Used = b.Used
 			s.alerts(alert, b.Used-cost, w.Thresholds)
 			if observe != nil {
-				observe(scope.ID, alert.Period, alert.Used, alert.Amount)
+				observe(Settled{Scope: scope.ID, Period: w.Period, Window: key, End: end, Used: b.Used, Amount: w.Amount})
 			}
 		}
 	}

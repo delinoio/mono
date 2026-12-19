@@ -312,3 +312,24 @@ func TestOTLPDisabledAndInvalid(t *testing.T) {
 		t.Fatal("accepted credentials in URL or exposed secret")
 	}
 }
+
+func TestWindowLatchRetention(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
+	w := s.Workspaces["tenant"]
+	end := now.Add(time.Hour)
+	s.NotifyUntil("tenant", Budget, "customer/daily/a", 90, end, now)
+	s.NotifyUntil("tenant", Budget, "customer/daily/a", 95, end, now)
+	s.NotifyUntil("tenant", Budget, "customer/daily/b", 10, end, now)
+	if len(w.Deliveries) != 1 || len(w.Active) != 1 || !w.Ends["limits:customer/daily/a"].Equal(end) {
+		t.Fatal("window latch", w.Deliveries, w.Active, w.Ends)
+	}
+	// The latch survives late settlements within the retention period.
+	w.purge(end.Add(29 * 24 * time.Hour))
+	if !w.Active["limits:customer/daily/a"] {
+		t.Fatal("purged a retained window latch")
+	}
+	w.purge(end.Add(31 * 24 * time.Hour))
+	if len(w.Active) != 0 || len(w.Ends) != 0 {
+		t.Fatal("kept an expired window latch", w.Active, w.Ends)
+	}
+}
