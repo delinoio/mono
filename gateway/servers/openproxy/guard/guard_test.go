@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package guard
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+var email = Policy{Rules: []Rule{{ID: "email", Pattern: `[\w.]+@[\w.]+\.[a-z]+`, Action: Mask}}}
+var block = Policy{Rules: []Rule{{ID: "secret", Pattern: "restricted", Action: Block}}}
+var denied = Policy{DenyNames: []string{"erase"}}
+
+func TestValidation(t *testing.T) {
+	for _, p := range []Policy{
+		{Rules: []Rule{{"id", "(", Mask}}},
+		{Rules: []Rule{{"id", "", Block}}},
+		{Rules: []Rule{{"id", "word", "log"}}},
+		{Rules: []Rule{{"id", "word", Mask}, {"id", "id", Block}}},
+		{DenyNames: []string{"not an identifier"}},
+	} {
+		if p.Validate() != ErrInvalid {
+			t.Fatal("accepted invalid policy")
+		}
+		got, _, err := Request([]byte("{}"), p)
+		if err != ErrInvalid || got != nil {
+			t.Fatal("failed open")
+		}
+	}
+}
+
+func TestPrivacy(t *testing.T) {
+	b := []byte(`{"messages":[{"content":[{"text":"mail x@example.com"}]}],"input":["x@example.com"],"seed":9007199254740993,"tools":[]}`)
+	output, events, err := Request(b, email)
+	if err != nil || bytes.Count(output, []byte("[REDACTED]")) != 2 || !bytes.Contains(output, []byte("9007199254740993")) || !bytes.Contains(output, []byte(`"tools":[]`)) {
+		t.Fatalf("masking %s %v", output, err)
+	}
+	if len(events) != 1 || events[0] != (Event{Rule: "email", Outcome: "masked"}) {
+		t.Fatal(events)
+	}
+	got, events, err := Request([]byte(`{"prompt":"restricted@example.com"}`), email, block)
+	if got != nil || err != ErrBlocked || len(events) != 1 || events[0] != (Event{Rule: "secret", Outcome: "blocked"}) {
+		t.Fatal(events, err)
+	}
+	got, events, err = Response([]byte(`{"output":[{"type":"function_call","name":"restricted","arguments":"sensitive"}]}`), Policy{AllowNames: []string{}}, block)
+	if got != nil || err != ErrBlocked || len(events) != 1 || events[0].Tool != "" {
+		t.Fatal(events, err)
+	}
+}
+
+func TestNativeToolChecks(t *testing.T) {
+	for _, payload := range []string{
+		`{"tools":[{"type":"function","function":{"name":"erase"}}]}`,
+		`{"functions":[{"name":"erase"}]}`,
+		`{"tool_choice":{"type":"tool","name":"erase"}}`,
+		`{"tools":[{"functionDeclarations":[{"name":"erase"}]}]}`,
+		`{"choices":[{"message":{"tool_calls":[{"function":{"name":"erase","arguments":"hidden"}}]}}]}`,
+		`{"output":[{"type":"function_call","name":"erase","arguments":"hidden"}]}`,
+		`{"content":[{"type":"tool_use","name":"erase","input":{"password":"hidden"}}]}`,
+		`{"choices":[{"message":{"function_call":{"name":"erase"}}}]}`,
+		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"erase","args":{}}}]}}]}`,
+		`{"item":{"type":"custom_tool_call","name":"erase"}}`,
+		`{"item":{"type":"mcp_call","name":"erase"}}`,
+	} {
+		out, events, err := Response([]byte(payload), Policy{AllowNames: []string{"erase"}}, denied)
+		if err != ErrBlocked || out != nil || len(events) != 1 || events[0] != (Event{Rule: "tool.deny_name", Tool: "erase", Outcome: "blocked"}) {
+			t.Fatalf("%s => %v %v", payload, events, err)
+		}
+	}
+	for _, payload := range []string{`{"tools":[{"googleSearch":{}}]}`, `{"tools":[{"type":"web_search"}]}`, `{"item":{"type":"web_search_call"}}`} {
+		out, events, err := Response([]byte(payload), Policy{AllowTypes: []string{"function"}})
+		if err != ErrBlocked || out != nil || len(events) != 1 || events[0].Rule != "tool.allow_type" {
+			t.Fatal(payload, events, err)
+		}
+	}
+	good := []byte(`{"tools":[{"type":"function","function":{"name":"read"}}]}`)
+	if out, _, err := Request(good, denied, Policy{AllowNames: []string{"read"}}); err != nil || !bytes.Equal(out, good) {
+		t.Fatal(err)
+	}
+	if out, _, err := Request(good, Policy{AllowNames: []string{}}); err != ErrBlocked || out != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMalformedProtectedPayload(t *testing.T) {
+	for _, raw := range []string{
+		`{"tools":[{"name":"erase","name":"ok"}]}`,
+		`{"tools":[{"name":"erase"}],"\u0074ools":[]}`,
+		`{"tools":[{"type":"function"}]}`,
+		`{"tools":1}`,
+		`{}{}`,
+		`{"name":"no}`,
+		strings.Repeat("[", 150) + strings.Repeat("]", 150),
+		"data: not-json\n\n",
+	} {
+		got, _, err := Response([]byte(raw), denied)
+		if err != ErrPayload || got != nil {
+			t.Fatal(raw, err)
+		}
+	}
+}
+
+func TestFragmentedCall(t *testing.T) {
+	frames := []string{
+		": keepalive\r\n\r\n",
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"er","arguments":"{"}},{"index":1,"function":{"name":"read"}}]}}]}` + "\r\n\r\n",
+		`data: {"choices":[{"index":1,"delta":{"tool_calls":[{"index":0,"function":{"name":"other"}}]}}]}` + "\r\n\r\n",
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ase"}}]}}]}` + "\r\n\r\n",
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}` + "\r\n\r\n",
+		"data: [DONE]\r\n\r\n",
+	}
+	s := NewStream(denied)
+	for _, frame := range frames {
+		out, _, err := s.Push([]byte(frame))
+		if out != nil || err != nil {
+			t.Fatal("premature release", err)
+		}
+	}
+	out, events, err := s.Finish()
+	if out != nil || err != ErrBlocked || len(events) != 1 || events[0].Tool != "erase" {
+		t.Fatal(events, err)
+	}
+	if out, _, err = s.Finish(); err == nil || out != nil {
+		t.Fatal("stream reused")
+	}
+	raw := []byte(strings.Join(frames, ""))
+	out, _, err = Response(raw, Policy{AllowNames: []string{"read", "erase", "other"}})
+	if err != nil || !bytes.Equal(raw, out) {
+		t.Fatal("allowed stream changed", err)
+	}
+}
+
+func TestStreamingContent(t *testing.T) {
+	for _, fragments := range [][2]string{
+		{`{"choices":[{"delta":{"content":"restric"}}]}`, `{"choices":[{"delta":{"content":"ted"}}]}`},
+		{`{"type":"content_block_delta","delta":{"text":"restric"}}`, `{"type":"content_block_delta","delta":{"text":"ted"}}`},
+		{`{"type":"response.output_text.delta","delta":"restric"}`, `{"type":"response.output_text.delta","delta":"ted"}`},
+		{`{"candidates":[{"content":{"parts":[{"text":"restric"}]}}]}`, `{"candidates":[{"content":{"parts":[{"text":"ted"}]}}]}`},
+	} {
+		raw := "data: " + fragments[0] + "\n\ndata: " + fragments[1] + "\n\n"
+		got, events, err := Response([]byte(raw), block)
+		if err != ErrBlocked || got != nil || len(events) != 1 || events[0].Rule != "secret" {
+			t.Fatal(events, err)
+		}
+	}
+	raw := `event: response.output_text.delta
+data: {"delta":"x@",
+data: "type":"response.output_text.delta"}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"example.com"}
+
+data: [DONE]
+
+`
+	out, events, err := Response([]byte(raw), email)
+	if err != nil || len(events) != 1 || bytes.Contains(out, []byte("example.com")) || !bytes.Contains(out, []byte("[REDACTED]")) || !bytes.HasSuffix(out, []byte("data: [DONE]\n\n")) {
+		t.Fatalf("%s %v %v", out, events, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "data: {") && !json.Valid([]byte(line[6:])) {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestPassThroughAndBound(t *testing.T) {
+	raw := []byte("data: test\n\n")
+	s := NewStream(Policy{})
+	if out, _, err := s.Push(raw); err != nil || !bytes.Equal(out, raw) {
+		t.Fatal(err)
+	}
+	if out, _, err := s.Finish(); out != nil || err != nil {
+		t.Fatal(err)
+	}
+	s = NewStream(denied)
+	if out, _, err := s.Push(make([]byte, MaxStreamBytes+1)); out != nil || err != ErrPayload {
+		t.Fatal(err)
+	}
+	if out, _, err := s.Finish(); out != nil || err != ErrPayload {
+		t.Fatal(err)
+	}
+}
+
+func TestPolicyIntersectionAndUTF8(t *testing.T) {
+	name := Policy{Rules: []Rule{{"user", "alex", Mask}}}
+	body := []byte(`"안녕하세요 alex@example.com"`)
+	want := `"안녕하세요 [REDACTED]"`
+	for _, policies := range [][]Policy{{name, email}, {email, name}} {
+		out, events, err := Request(body, policies...)
+		if err != nil || len(events) != 2 || string(out) != want {
+			t.Fatalf("incorrect redaction %s %v %v", out, events, err)
+		}
+	}
+}
+
+func TestNativeStreamDenials(t *testing.T) {
+	for _, payload := range []string{
+		`{"type":"content_block_start","content_block":{"type":"tool_use","name":"erase","input":{}}}`,
+		`{"type":"response.output_item.added","item":{"type":"function_call","name":"erase"}}`,
+		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"erase"}}]}}]}`,
+	} {
+		stream := "\uFEFFdata: " + payload + "\r\r"
+		out, events, err := Response([]byte(stream), denied)
+		if err != ErrBlocked || out != nil || len(events) != 1 || events[0].Tool != "erase" {
+			t.Fatal(events, err)
+		}
+	}
+}
+
+func TestPreserveNameDeltasOnArgumentRedaction(t *testing.T) {
+	raw := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"re","arguments":"{\"email\":\"x@"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"ad","arguments":"example.com\"}"}}]}}]}
+
+data: [DONE]
+
+`
+	out, events, err := Response([]byte(raw), email, Policy{AllowNames: []string{"read"}})
+	if err != nil || len(events) != 1 || bytes.Contains(out, []byte("example.com")) || !bytes.Contains(out, []byte("[REDACTED]")) || !bytes.Contains(out, []byte(`"name":"re"`)) || !bytes.Contains(out, []byte(`"name":"ad"`)) {
+		t.Fatalf("%s %v %v", out, events, err)
+	}
+}
+
+func TestToolPolicyIgnoresInertData(t *testing.T) {
+	for _, body := range []string{
+		`{"tools":[{"type":"function","function":{"name":"lookup","parameters":{"properties":{"tools":{"type":"string"}}}}}]}`,
+		`{"metadata":{"function_call":{"name":"erase"}},"response_format":{"json_schema":{"schema":{"properties":{"tools":{}}}}}}`,
+		`{"content":[{"type":"tool_use","name":"lookup","input":{"tools":"inert"}}]}`,
+		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"tools":"inert"}}}]}}]}`,
+	} {
+		if out, _, err := Request([]byte(body), denied); err != nil || string(out) != body {
+			t.Fatal(body, err)
+		}
+	}
+	if _, _, err := Request([]byte(`{"metadata":{"tools":"restricted"}}`), denied, block); err != ErrBlocked {
+		t.Fatal(err)
+	}
+	if _, _, err := Request([]byte(`{"input":[{"type":"function_call","name":"erase"}]}`), denied); err != ErrBlocked {
+		t.Fatal(err)
+	}
+}

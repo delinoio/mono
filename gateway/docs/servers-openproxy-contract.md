@@ -20,6 +20,8 @@ Enforce workspace and logical key membership before admission. A request reserve
 
 Use UUID v7 internally. Commit budget, queue, revocation, request identity and settlement transitions under PostgreSQL transactions across replicas. Avoid remote I/O in transactions. Keep media at its originating provider. R2 migration does not apply because the proxy has no copy. Recheck workspace grants, account and expiry on each reference.
 
+A file or batch list page with no visible items can still have more results. Return an opaque `last_id` for the next `after` query. Store it separately from resource grants, scoped to the workspace, key, account and resource kind. Expire it after 15 minutes or at grant expiry, whichever comes first.
+
 ## Security
 
 Require an explicit database URL and installation key. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.

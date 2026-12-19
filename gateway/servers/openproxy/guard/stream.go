@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package guard
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+// Protected streams are held until EOF. Arbitrary regular expressions and
+// fragmented tool names cannot be checked on independently released deltas.
+// Cap per-response buffering and fail closed when the cap is exceeded.
+const MaxStreamBytes = 8 << 20
+
+type Stream struct {
+	policies      []Policy
+	enabled, done bool
+	buf           bytes.Buffer
+}
+
+func NewStream(policies ...Policy) *Stream {
+	s := &Stream{policies: policies}
+	for _, p := range policies {
+		s.enabled = s.enabled || p.Enabled()
+	}
+	return s
+}
+
+func (s *Stream) Push(frame []byte) ([]byte, []Event, error) {
+	if s.done {
+		return nil, nil, ErrPayload
+	}
+	if !s.enabled {
+		return frame, nil, nil
+	}
+	if len(frame) > MaxStreamBytes-s.buf.Len() {
+		s.done = true
+		s.buf = bytes.Buffer{}
+		return nil, nil, ErrPayload
+	}
+	s.buf.Write(frame)
+	return nil, nil, nil
+}
+
+func (s *Stream) Finish() ([]byte, []Event, error) {
+	if s.done {
+		return nil, nil, ErrPayload
+	}
+	s.done = true
+	if !s.enabled {
+		return nil, nil, nil
+	}
+	g, err := compile(s.policies)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw := s.buf.Bytes()
+	s.buf = bytes.Buffer{}
+	out, err := g.stream(raw)
+	if err != nil {
+		return nil, g.events, err
+	}
+	return out, g.events, nil
+}
+
+type frame struct {
+	meta []string
+	data any
+}
+
+func parseFrame(raw string) (frame, error) {
+	var f frame
+	var parts []string
+	for line := range strings.SplitSeq(raw, "\n") {
+		key, value, _ := strings.Cut(line, ":")
+		if key == "data" {
+			parts = append(parts, strings.TrimPrefix(value, " "))
+		} else {
+			f.meta = append(f.meta, line)
+		}
+	}
+	payload := strings.TrimSpace(strings.Join(parts, "\n"))
+	if payload == "" || payload == "[DONE]" {
+		return f, nil
+	}
+	v, err := decode([]byte(payload))
+	if err != nil || v == nil {
+		return f, ErrPayload
+	}
+	f.data = v
+	return f, nil
+}
+
+func (g *inspector) stream(raw []byte) ([]byte, error) {
+	// SSE accepts CR, LF and CRLF. Preserve the original bytes when unmodified.
+	normalized := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(string(raw), "\uFEFF"), "\r\n", "\n"), "\r", "\n")
+	events := strings.SplitN(normalized, "\n\n", 32769)
+	if len(events) > 32768 {
+		return nil, ErrPayload
+	}
+	var frames []frame
+	parts := fragments{}
+	for _, event := range events {
+		f, err := parseFrame(event)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range f.meta {
+			if _, err := g.filter(line, true); err != nil {
+				return nil, err
+			}
+		}
+		frames = append(frames, f)
+		if obj, ok := f.data.(map[string]any); ok {
+			if err = parts.add(obj); err != nil {
+				return nil, err
+			}
+		} else if f.data != nil {
+			return nil, ErrPayload
+		}
+	}
+	restore, err := parts.check(g)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range frames {
+		if err = g.walk(f.data); err != nil {
+			return nil, err
+		}
+	}
+	restore()
+	if len(g.events) == 0 {
+		return raw, nil
+	}
+	for i, f := range frames {
+		if f.data == nil {
+			continue
+		}
+		payload, err := json.Marshal(f.data)
+		if err != nil {
+			return nil, ErrPayload
+		}
+		events[i] = strings.Join(append(f.meta, "data: "+string(payload)), "\n")
+	}
+	return []byte(strings.Join(events, "\n\n")), nil
+}
+
+type field struct {
+	obj map[string]any
+	key string
+}
+type fragments map[string][]field
+
+func (p fragments) collect(group string, obj map[string]any, key string) {
+	if _, ok := obj[key].(string); ok {
+		p[group] = append(p[group], field{obj, key})
+	}
+}
+
+func index(obj map[string]any, key string, fallback int) string {
+	if n, ok := obj[key].(json.Number); ok {
+		if v, err := n.Int64(); err == nil && v >= 0 {
+			return strconv.FormatInt(v, 10)
+		}
+	}
+	return strconv.Itoa(fallback)
+}
+
+func (p fragments) add(obj map[string]any) error {
+	// Separate parallel choices, tool calls and output items. A fragment-only
+	// chat delta can contain arguments but no name. Keep its position to
+	// authorize all pieces of the call as a single operation.
+	choices, _ := obj["choices"].([]any)
+	for i, v := range choices {
+		choice, _ := v.(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		group := "chat/" + index(choice, "index", i)
+		for _, key := range []string{"content", "reasoning", "reasoning_content", "refusal"} {
+			p.collect(group+"/"+key, delta, key)
+		}
+		if fn, ok := delta["function_call"].(map[string]any); ok {
+			p.call(group+"/legacy", fn)
+		}
+		calls, _ := delta["tool_calls"].([]any)
+		for j, c := range calls {
+			call, _ := c.(map[string]any)
+			fn, ok := call["function"].(map[string]any)
+			if !ok {
+				return ErrPayload
+			}
+			p.call(group+"/"+index(call, "index", j), fn)
+		}
+	}
+	// Responses and Anthropic have independent output and content indexes.
+	if delta, ok := obj["delta"].(map[string]any); ok {
+		for _, key := range []string{"text", "partial_json", "thinking"} {
+			p.collect("message/"+index(obj, "index", 0)+"/"+key, delta, key)
+		}
+	}
+	if _, ok := obj["delta"].(string); ok {
+		group := "response/" + text(obj, "type") + "/" + index(obj, "output_index", 0) + "/" + index(obj, "content_index", 0)
+		p.collect(group, obj, "delta")
+	}
+	candidates, _ := obj["candidates"].([]any)
+	for i, v := range candidates {
+		choice, _ := v.(map[string]any)
+		content, _ := choice["content"].(map[string]any)
+		parts, _ := content["parts"].([]any)
+		for _, v := range parts {
+			part, _ := v.(map[string]any)
+			p.collect("gemini/"+index(choice, "index", i), part, "text")
+		}
+	}
+	return nil
+}
+
+func (p fragments) call(group string, fn map[string]any) {
+	p[group+"/name"] = append(p[group+"/name"], field{fn, "name"})
+	p.collect(group+"/args", fn, "arguments")
+}
+
+// Check original fragments together, then let the ordinary object walker
+// inspect every field with fully assembled tool names. Restore each native
+// name delta before encoding. Move masked text to the first fragment so that
+// downstream concatenation yields the filtered string without splitting UTF-8.
+func (p fragments) check(g *inspector) (func(), error) {
+	var undo []func()
+	for _, fields := range p {
+		var all strings.Builder
+		isName := fields[0].key == "name"
+		for _, f := range fields {
+			v, ok := f.obj[f.key]
+			if ok && v != nil {
+				str, ok := v.(string)
+				if !ok {
+					return nil, ErrPayload
+				}
+				all.WriteString(str)
+			}
+		}
+		value, err := g.filter(all.String(), isName)
+		if err != nil {
+			return nil, err
+		}
+		if isName {
+			if len(value) > 128 {
+				return nil, ErrPayload
+			}
+			if g.inspectTools {
+				if err := g.tool(value, "function"); err != nil {
+					return nil, err
+				}
+			}
+			for _, f := range fields {
+				old, exists := f.obj[f.key]
+				undo = append(undo, func() {
+					if exists {
+						f.obj[f.key] = old
+					} else {
+						delete(f.obj, f.key)
+					}
+				})
+				f.obj[f.key] = value
+			}
+		} else if value != all.String() {
+			for _, f := range fields {
+				f.obj[f.key] = ""
+			}
+			fields[0].obj[fields[0].key] = value
+		}
+	}
+	return func() {
+		for _, restore := range undo {
+			restore()
+		}
+	}, nil
+}
