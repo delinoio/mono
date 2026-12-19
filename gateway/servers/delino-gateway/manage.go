@@ -350,6 +350,9 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		return s.Monitor.Execute(ws, action, raw, now)
 	case "catalog.search", "model.list", "model.status", "model.set", "model.compare", "model.retirements":
 		result, err := s.Catalog.Execute(ws, action, raw, now)
+		if err == nil && action == "model.retirements" {
+			return s.retirementImpact(ws, result.([]catalog.Model), now)
+		}
 		if err == nil && action == "model.set" {
 			s.Privacy.Invalidate(ws)
 		}

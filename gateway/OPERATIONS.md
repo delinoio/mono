@@ -215,6 +215,12 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
 - Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
 
+## Model retirement
+
+Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `Provider`. The result includes past retirements and announced dates through the selected horizon. Inspect the workspace's primary and fallback aliases, the suggested replacement's catalog fields and price history, and the last 30 days of retained activity. `AttemptedRequests` counts each request once for each model it attempted. `Usage` shows the charges attributed to the model. Shorter retention can reduce either count.
+
+`RecentKeys` includes historical logical keys, even after revocation. `PotentialKeys` identifies active virtual keys whose current static grants permit a configured route. Run `simulate` to check a particular request before switching an alias. Use `model.compare` with a `Models` array of 2–32 objects containing `Provider` and `ID`. Configure a retirement alert to warn users in advance.
+
 ## Incident response
 
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.

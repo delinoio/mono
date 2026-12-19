@@ -189,11 +189,14 @@ func (s *State) Prune(before time.Time) {
 	}
 }
 
-func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
+// WithinGrants checks static resource grants for impact reporting. It does
+// not authorize dispatch or evaluate per-request limits, IP or health.
+func (c Candidate) WithinGrants(key, user string, p Policy) bool {
+	return len(c.grantDenials(key, user, p)) == 0
+}
+
+func (c Candidate) grantDenials(key, user string, p Policy) []string {
 	var reasons []string
-	if c.Disabled || c.Unverified {
-		reasons = append(reasons, "credential_unavailable")
-	}
 	if !allows(p.Providers, c.Provider) {
 		reasons = append(reasons, "provider_denied")
 	}
@@ -203,7 +206,7 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 	if !allows(p.Regions, c.Region) {
 		reasons = append(reasons, "region_denied")
 	}
-	if !allows(c.Users, req.User) || !allows(c.Keys, req.Key) || !allows(c.Models, c.Model) {
+	if !allows(c.Users, user) || !allows(c.Keys, key) || !allows(c.Models, c.Model) {
 		reasons = append(reasons, "credential_grant_denied")
 	}
 	if p.LocalOnly && !c.Local {
@@ -212,6 +215,15 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 	if p.MaxRetentionDays != nil && (c.RetentionDays == nil || *c.RetentionDays > *p.MaxRetentionDays) {
 		reasons = append(reasons, "retention_denied")
 	}
+	return reasons
+}
+
+func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
+	var reasons []string
+	if c.Disabled || c.Unverified {
+		reasons = append(reasons, "credential_unavailable")
+	}
+	reasons = append(reasons, c.grantDenials(req.Key, req.User, p)...)
 	if req.Account != "" && req.Account != c.Account {
 		reasons = append(reasons, "account_mismatch")
 	}
