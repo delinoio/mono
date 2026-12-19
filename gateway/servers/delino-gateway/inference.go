@@ -173,7 +173,6 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 		}()
 	}
-	stream := guard.NewStream(d.decision.Guards...)
 	filter := func(b []byte, events []guard.Event, err error) ([]byte, error) {
 		if len(events) == 0 && !d.resource.Managed {
 			return b, err
@@ -199,19 +198,37 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		return b, err
 	}
-	d.target.Filter = func(b []byte) ([]byte, error) {
-		if len(d.decision.Guards) == 0 {
+	guardResponse(&d.target, op.id, d.request.Stream, d.decision.Guards, filter)
+	return native.Dispatch(ctx, w, r, d.request, d.target)
+}
+
+// guardResponse selects the guard mode from the framing that the provider
+// actually returns. A provider can answer a streaming request with one JSON
+// body, or a plain request with server-sent events. The stream guard reads a
+// JSON body as event metadata, and per-event checks miss tool names that are
+// split across deltas. The request stream flag only applies when no framing
+// is reported, as for WebSocket messages.
+func guardResponse(t *native.Target, id string, stream bool, policies []guard.Policy, filter func([]byte, []guard.Event, error) ([]byte, error)) {
+	s := guard.NewStream(policies...)
+	events := stream
+	t.Framed = func(f native.Framing) {
+		events = f == native.FramingEvents
+		if events != stream {
+			slog.Info("response framing differs from request", "request_id", id, "stream_requested", stream, "framing", f.String())
+		}
+	}
+	t.Filter = func(b []byte) ([]byte, error) {
+		if len(policies) == 0 {
 			return filter(b, nil, nil)
 		}
-		if d.request.Stream {
-			return filter(stream.Push(b))
+		if events {
+			return filter(s.Push(b))
 		}
-		return filter(guard.Response(b, d.decision.Guards...))
+		return filter(guard.Response(b, policies...))
 	}
-	if len(d.decision.Guards) > 0 {
-		d.target.Finish = func() ([]byte, error) { return filter(stream.Finish()) }
+	if len(policies) > 0 {
+		t.Finish = func() ([]byte, error) { return filter(s.Finish()) }
 	}
-	return native.Dispatch(ctx, w, r, d.request, d.target)
 }
 
 func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
