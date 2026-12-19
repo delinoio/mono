@@ -23,6 +23,7 @@ import (
 	"github.com/delinoio/openproxy/servers/openproxy/resources"
 	"github.com/delinoio/openproxy/servers/openproxy/secrets"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 )
 
 type managementScope uint8
@@ -35,24 +36,46 @@ const (
 	workspaceAction
 )
 
-// Keep the allowlist independent of the action's spelling. A new handler
-// requires an explicit grant before any client can reach it.
+// Unannotated and unknown actions fail closed. The same descriptor supplies
+// both the CLI command names and the grants for typed Protobuf clients.
+var commands = func() map[string]v1.Grant {
+	table := map[string]v1.Grant{}
+	for _, spec := range actionSpecs {
+		if _, ok := table[spec.Name]; ok || spec.Name == "" {
+			panic("duplicate or empty action name")
+		}
+		table[spec.Name] = spec.Grant
+	}
+	return table
+}()
+
+var actionSpecs = func() map[v1.ManagementAction]*v1.ActionSpec {
+	values := v1.ManagementAction(0).Descriptor().Values()
+	specs := make(map[v1.ManagementAction]*v1.ActionSpec)
+	for i := 0; i < values.Len(); i++ {
+		v := values.Get(i)
+		if spec, ok := proto.GetExtension(v.Options(), v1.E_ActionSpec).(*v1.ActionSpec); ok && spec != nil {
+			specs[v1.ManagementAction(v.Number())] = spec
+		}
+	}
+	return specs
+}()
+
 func managementGrant(action string) (managementScope, identity.Permission) {
-	switch action {
-	case "login", "accept", "reset", "oidc.login":
+	switch commands[action] {
+	case v1.Grant_GRANT_PUBLIC:
 		return publicAction, ""
-	case "oidc.link", "identity.list", "organization.create", "team.create", "workspace.create", "invite", "recover", "role.bind", "role.remove", "team.transfer", "service.create", "service.revoke", "session.list", "session.revoke":
-		// The identity package checks the actual organization or team in the input.
+	case v1.Grant_GRANT_PERSONAL:
 		return personalAction, ""
-	case "hybrid.status", "hybrid.replay":
+	case v1.Grant_GRANT_INSTALLATION:
 		return installationAction, ""
-	case "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.history", "request.get", "request.list", "key.list", "run.list", "run.get", "usage.get", "usage.list", "billing.get", "catalog.search", "model.list", "model.status", "model.compare", "model.retirements", "monitor.get", "status.get", "budget.alerts", "shadow.compare":
+	case v1.Grant_GRANT_VIEW:
 		return workspaceAction, identity.View
-	case "playground", "simulate", "estimate", "run.start", "tool.record":
+	case v1.Grant_GRANT_USE:
 		return workspaceAction, identity.Use
-	case "provider.set", "provider.delete", "credential.set", "credential.revoke", "config.apply", "config.rollback", "backup.create", "backup.restore", "model.sync":
+	case v1.Grant_GRANT_MANAGE_KEYS:
 		return workspaceAction, identity.ManageKeys
-	case "key.issue", "key.update", "key.derive", "key.rotate", "key.schedule", "key.cancel", "key.revoke", "alias.set", "alias.delete", "policy.set", "config.preview", "config.import", "cache.invalidate", "billing.set", "model.set", "monitor.configure", "monitor.replay", "usage.reconcile", "video.cancel", "run.stop", "run.confirm", "audit.list":
+	case v1.Grant_GRANT_MANAGE:
 		return workspaceAction, identity.Manage
 	default:
 		return unknownAction, ""
@@ -66,7 +89,7 @@ func managementError(id string, err error) *connect.Error {
 		code, name = connect.CodeUnauthenticated, "authentication_required"
 	case errors.Is(err, errDenied), errors.Is(err, identity.ErrDenied), errors.Is(err, keys.ErrDenied):
 		code, name = connect.CodePermissionDenied, "permission_denied"
-	case errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict):
+	case errors.Is(err, errProviderExists), errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict):
 		code, name = connect.CodeAlreadyExists, "conflict"
 	case errors.Is(err, config.ErrConfirmation):
 		code, name = connect.CodeFailedPrecondition, "preview_required"
@@ -123,6 +146,13 @@ func managementActor(s *state, h http.Header, now time.Time) (string, error) {
 func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
 	m := req.Msg
 	action, ws := m.Action, m.Workspace
+	if m.Operation != 0 {
+		if spec := actionSpecs[m.Operation]; spec != nil && action == "" {
+			action = spec.Name
+		} else {
+			action = ""
+		}
+	}
 	scope, permission := managementGrant(action)
 	if action == "audit.list" && ws == "" {
 		scope = installationAction

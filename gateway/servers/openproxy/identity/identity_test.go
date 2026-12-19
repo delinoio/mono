@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -189,4 +190,21 @@ func TestPersonalGrantsAndWorkspaceRoleSeparation(t *testing.T) {
 		t.Fatal("personal grant survived removal")
 	}
 	run(t, s, user.Actor, "invite", input{Email: "new@example.test", Role: Owner, Scope: user.Actor}, ErrDenied)
+}
+
+func TestDirectoryWithoutWorkspace(t *testing.T) {
+	s, owner := setup(t)
+	team := s.Workspaces[owner.Workspace].Team
+	org := s.Teams[team].Organization
+	ticket := run(t, s, owner.Actor, "invite", input{Scope: team, Role: Admin, Email: "admin@example.test"}, nil).(Ticket)
+	admin := run(t, s, "", "accept", input{Token: ticket.Token, Password: password}, nil).(Session)
+	delete(s.Workspaces, owner.Workspace)
+	d := s.directory(admin.Actor)
+	if d.InstallationOwner || len(d.Workspaces) != 0 || len(d.Teams) != 1 || len(d.Permissions[org]) != 0 || !slices.Contains(d.Permissions[team], Manage) {
+		t.Fatal(d)
+	}
+	if d := s.directory(owner.Actor); !d.InstallationOwner || !slices.Contains(d.Permissions[org], Manage) {
+		t.Fatal(d)
+	}
+	run(t, s, admin.Actor, "workspace.create", input{Team: team, Name: "First"}, nil)
 }

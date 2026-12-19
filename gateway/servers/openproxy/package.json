@@ -1,0 +1,15 @@
+{
+  "name": "@openproxy/gateway",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "go build -C ../.. ./...",
+    "dev": "go run -C ../.. ./cmds/openproxy serve",
+    "test": "go test -C ../.. -count=1 ./...",
+    "typecheck": "go build -C ../.. ./...",
+    "lint": "go vet -C ../.. ./..."
+  },
+  "dependencies": {
+    "@openproxy/console": "workspace:*"
+  }
+}

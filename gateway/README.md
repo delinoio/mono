@@ -1,23 +1,98 @@
-# Delino Base
+# OpenProxy
 
-Shared repository foundation for new Delino projects. No application or product projects are included.
+OpenProxy is a self-hosted AI gateway. Point an SDK at your installation and use a workspace key and a model alias. Operators can change the alias, rotate provider credentials and review attempts by Request ID without changing the application.
 
-The base retains development instructions, reusable agent skills, documentation templates, Apache-2.0 licensing, a pinned formatter, Git hooks and CI. Project implementations, project dependencies, installers, generated bindings, deployment configuration and release workflows are excluded.
+**Development preview.** The gateway, CLI and web console ship in one executable. Start with Mock. Review the [v1 compatibility matrix and operational limits](OPERATIONS.md) before you enable a paid route. A provider listing alone does not establish API compatibility.
 
-## Setup
+## Start a local installation
 
-Use Node.js 24 and pnpm 10.26.2.
+Use an OpenProxy executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26 or later, run `go install ./cmds/openproxy` at the repository root. Put the Go installation directory for executables on your `PATH`.
+
+1. Set `OPENPROXY_DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `OPENPROXY_MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
+2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
+
+   ```bash
+   read -rs -p 'Owner password: ' password
+   printf '\n'
+   printf '%s\n' "$password" | openproxy bootstrap owner@example.org --json >/dev/null
+   unset password
+   openproxy serve
+   ```
+
+3. Open <http://127.0.0.1:8080> and sign in. For remote access, put a TLS endpoint in front of the gateway. Keep the database, master key and metrics endpoint private.
+
+## Route a call without a provider account
+
+In a second Bash terminal, use `jq` to capture a personal session. Keep the token out of logs. A service account can supply its own management token and workspace instead.
+
+```bash
+read -rs -p 'Owner password: ' password
+printf '\n'
+session="$(printf '%s\n' "$password" | openproxy login owner@example.org --json)"
+unset password
+OPENPROXY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
+OPENPROXY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
+export OPENPROXY_TOKEN OPENPROXY_WORKSPACE
+unset session
+```
+
+Register a Mock provider and bind the alias `coding`. Issue a virtual key and inspect its policy. The gateway discloses the token once. In this example, only the current shell and the SDK process need the inference credential.
+
+```bash
+printf '%s\n' '{"Name":"demo","Mock":true}' |
+  openproxy rpc provider.set --input -
+printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
+  openproxy rpc alias.set --input -
+issued="$(printf '%s\n' '{"Name":"local-demo"}' | openproxy rpc key.issue --input - --json)"
+printf '%s\n' "$issued" | jq '{Key:.KeyID}' | openproxy rpc policy.get --input -
+virtual_key="$(printf '%s\n' "$issued" | jq -er '.Token')"
+unset issued
+```
+
+With the OpenAI Python SDK installed, call the alias. The SDK receives only the workspace credential. Disable automatic retries while testing.
+
+```bash
+(
+unset OPENPROXY_TOKEN
+OPENAI_API_KEY="$virtual_key" python3 - <<'PY'
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8080/v1", max_retries=0)
+reply = client.chat.completions.with_raw_response.create(
+    model="coding",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(reply.headers["x-request-id"], reply.parse().choices[0].message.content)
+PY
+)
+unset virtual_key
+openproxy rpc request.list --json
+openproxy rpc usage.get --json
+```
+
+Look for the Request ID, resolved model and attempts in the console. Mock requests appear in monitoring and incur no real usage or billing. Run `alias.set` again with `demo-v2` in place of `demo-v1`. The client can keep requesting `coding`.
+
+## Connect an authorized provider
+
+1. Use `catalog.search` and the provider's current documentation to check the API, model, region, retention and pricing. Register the approved endpoint with `provider.set`. For example, use `{"Name":"primary","BaseURL":"https://api.openai.com","RequiresKey":true,"Operations":["/v1/chat/completions","/v1/models"]}`.
+2. Configure a [local secret reference](OPERATIONS.md#secret-references) and call `credential.set` with `{"Name":"service","Provider":"primary","Ref":"team-inference"}`. Only share upstream capacity with explicit authorization.
+3. Use `model.sync` with `{"Provider":"primary","Key":"service"}` for a compatible model catalog. Confirm the current rates, context and features. Supply missing values with `model.set` or on the route. Keep unknown prices blocked.
+4. Configure limits before changing `coding`. Replace the Mock route with a route that names `Provider`, `Key`, the upstream `Model` and verified capabilities. Use `simulate` with `Key` set to the virtual key ID and `Model` set to `coding`. Check the planned provider and fallback order. Run `estimate` with the same fields and `Text` for a preflight estimate.
+5. A live SDK call or Playground comparison can incur charges. Check the Request ID and usage after the first call. Revoke the test credential with `key.revoke` using its `KeyID`. Sign out or use `session.revoke`, then clear the management environment variables.
+
+## Contributing
+
+For the source checkout, use Go 1.26 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
 
 ```sh
 pnpm install --frozen-lockfile
+go test ./...
 pnpm test
 pnpm format:check --all
 ```
 
-## Add a project
+## Support and licensing
 
-Start with [the documentation catalog](docs/README.md) and [repository instructions](AGENTS.md). Create a project index and at least one domain contract before runtime implementation. Add language workspaces and build, test and release workflows when their first owning project is introduced.
+See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/openproxy/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
 
-## License
-
-Repository-owned content is licensed under [Apache-2.0](LICENSE). Imported skills retain their original licenses and notices.
+OpenProxy uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.

@@ -1,0 +1,229 @@
+# OpenProxy v1 operator guide
+
+Start with the [local quickstart](README.md). These interfaces describe the development preview. Check each provider's supported API version, regions, retention terms, prices and available quota before sending customer data.
+
+## Installation and environment
+
+Use a dedicated PostgreSQL database. Give replicas the same database URL, installation key and security settings. Do not generate a new key when you restart. Terminate TLS before remote access. Restrict ingress to trusted clients and restrict outbound traffic to approved provider and integration endpoints. Disable body, credential and query logging at intermediaries.
+
+For a Linux archive, verify its SHA-256 digest against the trusted release manifest, extract the executable and keep the bundled licenses and notices. For a locally built image, select the tag for your architecture. The container runs as UID 65532. Use a database address reachable from inside the container. The example relies on environment variables already injected by a secret manager.
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e OPENPROXY_DATABASE_URL -e OPENPROXY_MASTER_KEY \
+  "$OPENPROXY_IMAGE" serve
+```
+
+Set `OPENPROXY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
+
+| Setting                                                                                            | Value and default                                                                                                                              |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENPROXY_DATABASE_URL`                                                                           | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
+| `OPENPROXY_MASTER_KEY`                                                                             | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
+| `OPENPROXY_ADDR`                                                                                   | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
+| `OPENPROXY_OIDC_ISSUER`, `OPENPROXY_OIDC_CLIENT_ID`                                                | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
+| `OPENPROXY_REQUEST_TTL`, `OPENPROXY_AUDIT_TTL`, `OPENPROXY_USAGE_TTL`, `OPENPROXY_IDEMPOTENCY_TTL` | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
+| `OPENPROXY_SECRET_STORES`, `OPENPROXY_WEBHOOKS`                                                    | Optional local JSON arrays. See the integration sections below.                                                                                |
+| `OPENPROXY_STOP_ATTEMPTS`                                                                          | Set from 1 to 20 for runtime stop notifications.                                                                                               |
+| `OPENPROXY_HYBRID`, `OPENPROXY_HYBRID_TOKEN`, `OPENPROXY_HYBRID_SIGNING_KEY`                       | Optional installation policy sync. Configure all three together.                                                                               |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`                                | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
+
+Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
+
+## CLI and management API
+
+Run `openproxy version` to identify the binary. Use `openproxy bootstrap EMAIL` once, `openproxy serve` to start and `openproxy login EMAIL` for a personal session. Supply passwords through a pipe or `OPENPROXY_PASSWORD`. Use `openproxy rpc ACTION [--input FILE|-] [--json]` for operations. Input defaults to `{}`. Text is the default output. Keep secrets off the command line and redirect sensitive results to a protected destination. Set `NO_COLOR` to suppress colored errors.
+
+`OPENPROXY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `OPENPROXY_TOKEN` supplies the management bearer token. `OPENPROXY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
+
+Direct clients use Connect JSON over `POST /openproxy.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
+
+```json
+{
+  "action": "request.get",
+  "workspace": "workspace-id",
+  "inputJson": "{\"ID\":\"request-id\"}"
+}
+```
+
+Read `requestId` and decode `resultJson` once. On failure check the Connect code, `X-Request-ID` and the common error code and retry guidance in the error details. Check the audit outcome before retrying any mutation.
+
+### People, service accounts and keys
+
+- Use `identity.list` for visible organizations, teams, workspaces and permissions. Use `organization.create` with `Name`, `team.create` with `Organization, Name` and `workspace.create` with `Team, Name`. A new team includes a workspace. In the console, open Access to manage personal sessions and authorized scopes even without a workspace. The directory reports `InstallationOwner` for the caller and indexes `Permissions` by organization, team and workspace ID.
+- Use `invite` with `Email, Scope, Role`. Send the ticket privately to the person who will call `accept` with `Token, Password` within 24 hours. Roles are `owner`, `admin`, `member` and `viewer`. Use `role.bind` with `User, Scope, Role` or `role.remove` with `User, Scope`. For `team.transfer`, specify `User`, the old team in `Scope`, the destination in `Team` and the new `Role`. Check organization grants separately.
+- Personal sessions last 12 hours. Use `session.list` and `session.revoke` with `ID`. For password recovery the installation owner calls `recover` with `User`. The user calls `reset` with the one-time `Token` and a new `Password` within 15 minutes. Link OIDC again after reset. Use `oidc.link` while signed in, then `oidc.login`, each with a verified ID token in `Token`.
+- Use `service.create` with `Name, Scope, Role, Permissions`. Assign only required rights from `view`, `use`, `manage` and `manage_keys`. The creator owns the service account. Use `service.revoke` with `ID`. Keep the management token separate from virtual and ephemeral keys.
+- Issuance, rotation and delegation require both `manage` and `use`. Use `key.issue` with `Name`, optional `Owner`, `Models`, `Providers`, `ExpiresAt` and nonnegative `Requests`, `Tokens` and `MicroUSD`. Capture the returned token once. Use `key.update` with `KeyID` to narrow access. For `key.derive`, specify the parent `KeyID`, a future RFC 3339 `ExpiresAt` and optional `RunID`. Child activity counts toward ancestor limits.
+- Rotate with `key.rotate` using `KeyID` and optional nonnegative `OverlapSeconds` (default zero). Both versions use the same limits. Inspect `key.list` for last use. Call `key.revoke` with `KeyID, VersionID` to end overlap early, or with only `KeyID` to disable the logical key and its descendants.
+- Use `key.schedule` with `KeyID`, future RFC 3339 `At`, `Destination` and optional `OverlapSeconds`. If delivery fails or remains unconfirmed, check the destination independently. The previous key keeps its original conditions. Cancel a pending schedule with `key.cancel` and provision a fresh replacement. Never resend an unconfirmed token.
+- Use `run.start` with `KeyID`, optional `ParentID`, registered `Runtime` and caps. Inspect `run.list` or `run.get` with `RunID`. Submit `tool.record` with `RunID, RequestID, CallID, Name, DurationMS, Outcome` and optional `Rule`. Outcomes are `success`, `failed` or `blocked`. Omit tool arguments and results. Use `run.stop` to block the subtree. A notification failure does not undo the stop. Check `NotificationFailures`. Use `run.confirm` only after verifying external termination. Check incurred cost separately.
+
+### Secret references
+
+Use a separate binding for each workspace and purpose. For example, the following value for `OPENPROXY_SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
+
+```json
+[
+  {
+    "Workspace": "workspace-id",
+    "Ref": "team-inference",
+    "Purpose": "provider",
+    "Backend": "vault",
+    "Endpoint": "https://vault.example.org",
+    "Mount": "kv",
+    "Secret": "team/inference",
+    "Field": "value",
+    "TokenEnv": "OPENPROXY_STORE_VAULT_TOKEN"
+  }
+]
+```
+
+For `pnpm dev`, export credentials under names beginning with `OPENPROXY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development task receives this prefix. When running the binary directly, you can choose other environment variable names.
+
+Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
+
+| Backend     | Required settings                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `vault`     | HTTPS origin `Endpoint`, KV v2 `Mount` and `Field`. A write replaces the dedicated path. |
+| `infisical` | HTTPS origin `Endpoint`, `Project`, `Environment` and optional absolute folder `Path`.   |
+| `aws`       | `Region`, `AccessKeyEnv`, `SecretKeyEnv` and optional session `TokenEnv`.                |
+| `google`    | Google Secret Manager `Project`.                                                         |
+| `azure`     | Key Vault name in `Vault`.                                                               |
+
+The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
+
+Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplied privately in `Secret`. Optional `Users, Keys, Models, Limits` restrict use. Use `Account` to identify an upstream account and `QuotaGroup` for shared capacity. Inspect `credential.list` for refresh status. The gateway checks references at dispatch. A failed refresh removes the credential from consideration. Rotate by setting the same name on the same provider. `credential.revoke` removes dependent routes. Rebind them explicitly after replacement.
+
+## Inference compatibility matrix
+
+Use exactly one inference credential. Prefer a bearer token, `X-Api-Key` for Anthropic or `X-Goog-Api-Key` for Gemini. Keep keys out of URLs. Keep native request formats and use the workspace alias in the model field, URL or Realtime query. Set `DefaultAlias` for calls without a model. A provider must explicitly permit the operation. The real-provider default permits only chat completions.
+
+| Protocol         | Operations                                                                                                                                                  | Conditions                                                                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI text      | POST `/v1/chat/completions`, `/v1/responses`, `/v1/responses/input_tokens`, `/v1/embeddings`                                                                | Chat and Responses support SSE on streaming routes. Declare tools, structured output, reasoning and images when required. Counts use the native provider format.        |
+| OpenAI resources | GET `/v1/models`, `/v1/models/{id}`, `/v1/responses/{id}`, `/v1/responses/{id}/input_items`. DELETE `/v1/responses/{id}`. POST `/v1/responses/{id}/cancel`. | Use proxy IDs for stored responses and `previous_response_id`.                                                                                                          |
+| Anthropic        | POST `/v1/messages`, `/v1/messages/count_tokens`                                                                                                            | Preserve `Anthropic-Version` and supported beta headers. Messages can stream and use tools.                                                                             |
+| Gemini           | POST `/v1/models/{model}:METHOD` or `/v1beta/models/{model}:METHOD`                                                                                         | Methods include `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` and `predict`. Use native generation and tool settings. |
+| Images and audio | POST `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`                                                           | JSON for generation and speech. Use multipart for transcription and JSON or multipart for edits. Confirm binary and streaming support before use.                       |
+| Realtime         | WebSocket upgrade on `/v1/realtime?model=ALIAS`                                                                                                             | Real upstream required. No Mock WebSocket. Recheck tool authorization in the executor.                                                                                  |
+| Files and Batch  | POST and GET `/v1/files` and `/v1/batches`. GET both by `/{id}`. GET `/v1/files/{id}/content`. DELETE `/v1/files/{id}`. POST `/v1/batches/{id}/cancel`.     | Upload multipart files. Use the proxy file ID for batch input and output downloads.                                                                                     |
+| OpenRouter video | POST `/api/v1/videos`. GET `/api/v1/videos/models`, `/api/v1/videos/{id}`, `/api/v1/videos/{id}/content`.                                                   | Poll before download. `video.cancel` with `ID, Key` records a request. Upstream cancellation may be unsupported. Confirm status and charges separately.                 |
+| Specialized      | POST `/v1/rerank`, `/v1/moderations`, `/v1/ocr`, `/v1/search`                                                                                               | Use the corresponding Cohere, OpenAI, Mistral or LiteLLM-style search payload.                                                                                          |
+
+The matrix lists recognized paths. Use only verified upstream combinations. OpenProxy checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. The gateway never executes a proposed tool. The executor must authorize every action independently.
+
+Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
+
+### Request metadata and retries
+
+Use `X-OpenProxy-Session` for provider affinity, `X-OpenProxy-Task` for selection rules, `X-OpenProxy-Run` for a run and `X-OpenProxy-Priority` for a granted class. Only trusted callers may send `X-OpenProxy-Customer`. Use `X-OpenProxy-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
+
+Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
+
+Read `X-Request-ID`, `X-OpenProxy-Code`, `X-OpenProxy-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
+
+## Workspace configuration and migration
+
+Read `config.get` first. A configuration replaces the full workspace document. Use one YAML mapping of at most 1 MiB. Do not use anchors, duplicate names or embedded secrets. Keep secret values and access tokens out of version control. In this minimal example, `Amount` represents USD 10 in micro-USD.
+
+```yaml
+Providers:
+  demo:
+    Name: demo
+    Mock: true
+Aliases:
+  coding:
+    Name: coding
+    Routes:
+      - Provider: demo
+        Model: demo-v1
+        Context: 8192
+        Free: true
+DefaultAlias: coding
+Policy:
+  Limits:
+    RPM: 60
+    Concurrency: 4
+    Windows:
+      - Period: daily
+        Amount: 10000000
+        Reset: "00:00"
+        TimeZone: UTC
+        Action: block
+        Thresholds: [80, 100]
+Queue:
+  Enabled: true
+  Depth: 20
+  MaxWaitSeconds: 10
+```
+
+For LiteLLM, remove embedded keys from your local copy and run the following command. The importer discards embedded credentials and returns proposed routes and warnings. It preserves `model_list[].model_name` as the alias. Review conflicts, unsupported options and fallback order. Correct or exclude each affected route. Register the credentials independently and translate accepted routes into the workspace document.
+
+```sh
+jq -Rs '{YAML:.}' < "config.yaml" | openproxy rpc config.import --input - --json
+```
+
+Run a preview and review every changed path. Apply only the reviewed file with its confirmation. A different current configuration requires a new preview.
+
+```bash
+preview="$(jq -Rs '{YAML:.}' < "workspace.yaml" | openproxy rpc config.preview --input - --json)"
+printf '%s\n' "$preview" | jq '.Changes'
+```
+
+```bash
+confirmation="$(printf '%s\n' "$preview" | jq -er '.Confirmation')"
+jq -Rs --arg confirm "$confirmation" '{YAML:.,Confirmation:$confirm}' < "workspace.yaml" |
+  openproxy rpc config.apply --input -
+```
+
+Use `config.history` for recorded revisions. Pass `Version` to `config.rollback` to preview a previous revision. Repeat with its `Confirmation` to activate it after validation. Applying, rolling back and restoring require both management and credential management permissions.
+
+### Fields and defaults
+
+- `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. HTTP is limited to loopback. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
+- Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
+- Each route needs `Provider` and `Model`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
+- Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk.
+- `Policy` controls the workspace. Add policies under `Keys` and `Customers` by ID. `Access` includes `Providers`, resolved `Models`, `Regions`, `CIDRs`, `MaxRetentionDays` and `LocalOnly`. Omitted lists add no restriction. Empty lists deny all. Set `TrustedCustomer` only for an authorized calling key. Inspect the combined rules with `policy.get`. Use `policy.set` with a full policy, specifying `Key` or `Customer` when applicable.
+- `Limits` fields `RPM`, `TPM`, `Concurrency`, `Requests`, `Tokens` and `Budget` are nonnegative. Zero disables the scalar limit. A window with zero `Amount` explicitly sets a zero balance. Use one window each for `daily`, `weekly` and `monthly`, with a 24-hour reset time, IANA time zone, `warn` or `block` and optional integer percentage thresholds from 1 to 100. Weeks start Monday.
+- `Queue` is off by default. Enabling it requires positive depth and wait. Map class names to integer ranks in `Queue.Priorities` and grant names in the key policy's `Priorities` list. Higher ranks run first, equal ranks in arrival order. Unspecified priority has rank zero.
+- `Guard.Rules` take `ID`, a regular expression in `Pattern` and `Action` equal to `mask` or `block`. Use `AllowNames`, `DenyNames`, `AllowTypes` and `DenyTypes` for case-sensitive tool checks.
+- `TimeoutSeconds` defaults to 120 for the request. A route can specify its own timeout within that deadline. `FirstSeconds` and `IdleSeconds` default to zero (disabled). Set positive `ResourceSeconds` to shorten resource access. Upstream expiry still applies.
+- Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
+- Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
+
+## Incident response
+
+1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
+2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
+3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute. Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
+4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. Statements require operator input.
+5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.
+
+### Alerts and delivery
+
+Register `OPENPROXY_WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
+
+For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-OpenProxy-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-OpenProxy-Event-ID`. A replay keeps the original ID.
+
+Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.
+
+### Hybrid installations
+
+Register providers locally before enabling Hybrid. Set `OPENPROXY_HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
+
+The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
+
+If sync fails, changes may be delayed until connectivity returns. The last valid policy permits calls only within its validity window. Expiry blocks new requests. The installation owner can check `hybrid.status`, restore connectivity and verify the active version before resuming. Investigate held items before `hybrid.replay` with the original `ID`. The receiver must deduplicate acknowledged events.
+
+## Backup, upgrade and rollback
+
+- Keep encrypted database backups and the installation key separately. Test an isolated recovery before upgrading. Use `backup.create` with a separate `Password` of 12–1024 bytes for a workspace archive. Protect the base64 `Archive` and password independently.
+- Preview `backup.restore` with `Archive, Password`. Into a new empty workspace, also supply `SourceWorkspace`. Review the overwrite scope and repeat with `Confirmation`. A workspace archive restores configuration and usage. It preserves destination authority and excludes routes that rely on inactive credential versions. Recreate approved grants and credentials manually. Recheck revoked keys, active limits, idempotency and unsettled requests before admitting traffic.
+- For full recovery, preserve the latest revocations, pending events, idempotency records and unresolved charges. An old database copy alone cannot establish that state. Keep the installation offline until you reconcile changes after the snapshot. Never replay work with an unknown upstream outcome.
+- Drain traffic, record the current version and configuration, and verify schema compatibility in isolation. The preview uses schema version 1. Do not mix versions or downgrade across incompatible schemas. Verify readiness, login, Mock inference and an authorized live smoke test before restoring traffic. Roll back configuration with a confirmed revision or restore a previous compatible binary and image. If storage changed incompatibly, recover from a validated backup and reconcile first.
+
+## Release checklist
+
+This preview introduces workspace routing, management, usage accounting and customer-side Hybrid integration. It establishes no previous-version compatibility guarantee. Before production publication, require a versioned change log, pinned schemas and SDKs, automated coverage per preset and operation, representative live-account checks for each external API family, and Hybrid peer checks. Verify privacy, accessibility, replica races, restarts, recovery, and both archive and Docker installs on Linux amd64 and arm64. Record revision, commands, observations, omissions and measured latency, throughput and capacity with the workload and environment. Keep Mock, package and live evidence separate.

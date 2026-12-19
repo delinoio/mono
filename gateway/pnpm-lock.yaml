@@ -18,6 +18,14 @@ importers:
         specifier: 2.11.10
         version: 2.11.10
 
+  apps/openproxy: {}
+
+  servers/openproxy:
+    dependencies:
+      '@openproxy/console':
+        specifier: workspace:*
+        version: link:../../apps/openproxy
+
 packages:
 
   '@ast-grep/napi-darwin-arm64@0.51.0':
