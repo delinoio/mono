@@ -172,6 +172,41 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	}
 }
 
+func TestResponsesMultilineStreamData(t *testing.T) {
+	var s State
+	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)
+	// SSE joins the data fields of one event with LF, so one JSON payload can
+	// span several data lines. Comments and other fields stay in place.
+	stream := ": keepalive\r\n\r\n" +
+		"event: response.created\r\n" +
+		"data: {\"type\":\"response.created\",\r\n" +
+		"data: \"response\":{\"id\":\"raw-response\",\r\n" +
+		"id: 1\r\n" +
+		"data:\"status\":\"in_progress\"}}\r\n\r\n" +
+		"event: response.completed\n" +
+		"data: {\"type\":\"response.completed\",\n" +
+		"data: \"response\":{\"id\":\"raw-response\",\"status\":\"completed\"}}\n\n" +
+		"data: [DONE]\n\n"
+	out, err := s.Response(alice, q, "provider", []byte(stream), now)
+	if err != nil || bytes.Contains(out, []byte("raw-response")) {
+		t.Fatal(string(out), err)
+	}
+	var id string
+	for key := range s.Records {
+		id = key
+	}
+	want := ": keepalive\r\n\r\n" +
+		"event: response.created\r\n" +
+		fmt.Sprintf("data: {\"response\":{\"id\":%q,\"status\":\"in_progress\"},\"type\":\"response.created\"}\r\n", id) +
+		"id: 1\r\n\r\n" +
+		"event: response.completed\n" +
+		fmt.Sprintf("data: {\"response\":{\"id\":%q,\"status\":\"completed\"},\"type\":\"response.completed\"}\n\n", id) +
+		"data: [DONE]\n\n"
+	if len(s.Records) != 1 || string(out) != want {
+		t.Fatalf("%q", out)
+	}
+}
+
 func TestVideo(t *testing.T) {
 	var s State
 	id := create(t, &s, alice, Video, "a", "job")

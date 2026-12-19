@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -262,23 +263,67 @@ func (s *State) Response(g Grant, q Request, account string, body []byte, now ti
 	if q.kind != Response || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return s.rewrite(g, q, account, body, now)
 	}
+	return s.rewriteStream(g, q, account, body, now)
+}
+
+// rewriteStream rewrites each complete SSE event in body. One event can split
+// its JSON payload across several data fields, which SSE joins with LF. Join
+// them before rewriting, as the guard does, and emit the result as one data
+// field in place of the first one. Other fields, comments and line endings
+// stay unchanged.
+func (s *State) rewriteStream(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
 	lines := bytes.Split(body, []byte("\n"))
-	for i, line := range lines {
-		if !bytes.HasPrefix(line, []byte("data:")) {
+	out := make([][]byte, 0, len(lines))
+	start := 0
+	for i := 0; i <= len(lines); i++ {
+		if i < len(lines) && len(bytes.TrimSuffix(lines[i], []byte("\r"))) > 0 {
 			continue
 		}
-		value := bytes.TrimSpace(line[len("data:"):])
-		if len(value) == 0 || bytes.Equal(value, []byte("[DONE]")) {
-			continue
-		}
-		payload, err := s.rewrite(g, q, account, value, now)
+		event, err := s.rewriteEvent(g, q, account, lines[start:i], now)
 		if err != nil {
 			return nil, err
 		}
-		lines[i] = append([]byte("data: "), payload...)
-		if bytes.HasSuffix(line, []byte("\r")) {
-			lines[i] = append(lines[i], '\r')
+		out = append(out, event...)
+		if i < len(lines) {
+			out = append(out, lines[i])
+		}
+		start = i + 1
+	}
+	return bytes.Join(out, []byte("\n")), nil
+}
+
+// rewriteEvent rewrites the lines of one SSE event without its blank
+// delimiter line.
+func (s *State) rewriteEvent(g Grant, q Request, account string, event [][]byte, now time.Time) ([][]byte, error) {
+	var data []int
+	var parts [][]byte
+	for i, raw := range event {
+		name, value, _ := bytes.Cut(bytes.TrimSuffix(raw, []byte("\r")), []byte(":"))
+		if bytes.Equal(name, []byte("data")) {
+			data = append(data, i)
+			parts = append(parts, bytes.TrimPrefix(value, []byte(" ")))
 		}
 	}
-	return bytes.Join(lines, []byte("\n")), nil
+	value := bytes.TrimSpace(bytes.Join(parts, []byte("\n")))
+	if len(value) == 0 || bytes.Equal(value, []byte("[DONE]")) {
+		return event, nil
+	}
+	payload, err := s.rewrite(g, q, account, value, now)
+	if err != nil {
+		return nil, err
+	}
+	line := append([]byte("data: "), payload...)
+	if bytes.HasSuffix(event[data[0]], []byte("\r")) {
+		line = append(line, '\r')
+	}
+	out := make([][]byte, 0, len(event)-len(data)+1)
+	for i, raw := range event {
+		switch {
+		case i == data[0]:
+			out = append(out, line)
+		case !slices.Contains(data, i):
+			out = append(out, raw)
+		}
+	}
+	return out, nil
 }
