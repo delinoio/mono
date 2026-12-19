@@ -464,3 +464,37 @@ func TestRevalidateBeforeDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestUnmanagedResponseRechecksReferences(t *testing.T) {
+	var s State
+	id := create(t, &s, alice, File, "shared", "file-A")
+	chat := prepare(t, &s, alice, "POST", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"`+id+`"}}]}]}`)
+	if chat.Managed || !chat.Bound() || chat.Account != "shared" || !strings.Contains(string(chat.Body), "file-A") {
+		t.Fatal(chat)
+	}
+	body := []byte(`{"id":"chatcmpl-1","choices":[]}`)
+	if out, err := s.Response(alice, chat, "shared", body, now); err != nil || !bytes.Equal(out, body) {
+		t.Fatal(string(out), err)
+	}
+	if _, err := s.Response(alice, chat, "other", body, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if _, err := s.Response(bob, chat, "shared", body, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	if _, err := s.Response(alice, chat, "shared", body, now.Add(2*time.Hour)); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	// The file mapping disappears while inference is in flight.
+	delete(s.Records, id)
+	if _, err := s.Response(alice, chat, "shared", body, now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	plain := prepare(t, &s, alice, "POST", "/v1/chat/completions", `{"messages":[]}`)
+	if plain.Bound() {
+		t.Fatal(plain)
+	}
+	if out, err := s.Response(alice, plain, "shared", body, now); err != nil || !bytes.Equal(out, body) {
+		t.Fatal(string(out), err)
+	}
+}

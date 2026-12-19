@@ -181,7 +181,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 		}()
 	}
 	filter := func(b []byte, events []guard.Event, err error) ([]byte, error) {
-		if len(events) == 0 && !d.resource.Managed {
+		if len(events) == 0 && !d.resource.Bound() {
 			return b, err
 		}
 		if e := g.db.Update(ctx, func(s *state) error {
@@ -194,7 +194,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 				return errDenied
 			}
 			t.Events = append(t.Events, events...)
-			if err == nil && len(b) > 0 && d.resource.Managed {
+			if err == nil && len(b) > 0 && d.resource.Bound() {
 				var e error
 				b, e = s.Resources.Response(d.grant, d.resource, d.candidate.Account, b, now)
 				return e
