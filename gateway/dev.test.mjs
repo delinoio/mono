@@ -7,8 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import turbo from "./turbo.json" with { type: "json" };
 
-function launch(env) {
-  return spawnSync(process.execPath, ["dev.mjs"], {
+function launch(env, ...args) {
+  return spawnSync(process.execPath, ["dev.mjs", ...args], {
     cwd: import.meta.dirname,
     env,
     encoding: "utf8",
@@ -21,6 +21,15 @@ test("both Gateway development tasks receive the same installation settings", ()
     turbo.tasks.dev.passThroughEnv,
     turbo.tasks["dev:gateway"].passThroughEnv,
   );
+});
+
+test("standalone development requires settings before starting Portless", () => {
+  const result = launch({ PATH: "", MASTER_KEY: "private" }, "--required");
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stderr), {
+    event: "gateway_dev_failed",
+    missing: ["DATABASE_URL"],
+  });
 });
 
 test("missing settings skip the build without logging values", () => {
@@ -61,21 +70,41 @@ set -eu
 test "$1" = serve
 test "$DATABASE_URL" = database
 test "$MASTER_KEY" = key
-test "$ADDR" = 127.0.0.1:9876
+echo "$ADDR"
 exit 42
 SH
 chmod +x "$3"
 `,
       { mode: 0o755 },
     );
-    const result = launch({
+    const env = {
       PATH: dir + ":/usr/bin:/bin",
       TMPDIR: dir,
       DATABASE_URL: "database",
       MASTER_KEY: "key",
-      ADDR: "127.0.0.1:9876",
-    });
-    assert.equal(result.status, 42, result.stderr);
-    assert.deepEqual(readdirSync(dir), ["go"]);
+      PORT: "4567",
+      HOST: "0.0.0.0",
+    };
+    const custom = "127.0.0.1:9876";
+    for (const [args, settings, address] of [
+      [
+        [],
+        { PORTLESS: "0", PORTLESS_URL: "https://stale.localhost" },
+        "127.0.0.1:13800",
+      ],
+      [["--required"], { PORTLESS: "skip", ADDR: custom }, custom],
+      [[], { PORTLESS: "false" }, "127.0.0.1:13800"],
+      [["--serve"], {}, "127.0.0.1:13800"],
+      [
+        ["--serve"],
+        { PORTLESS_URL: "https://gateway.delino.localhost", ADDR: custom },
+        "127.0.0.1:4567",
+      ],
+    ]) {
+      const result = launch({ ...env, ...settings }, ...args);
+      assert.equal(result.status, 42, result.stderr);
+      assert.equal(result.stdout.trim(), address);
+      assert.deepEqual(readdirSync(dir), ["go"]);
+    }
   },
 );
