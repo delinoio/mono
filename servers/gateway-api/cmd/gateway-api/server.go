@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/delinoio/mono/gateway"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
+)
+
+type server struct {
+	engine    *gateway.Managed
+	validator *logtojwt.Validator
+}
+
+func (s *server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(gatewayv1connect.NewManagementServiceHandler(s, connect.WithReadMaxBytes(4<<20)))
+	for _, path := range []string{"/v1/", "/v1beta/", "/api/v1/"} {
+		mux.HandleFunc(path, s.engine.Infer)
+	}
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if s.engine.Ping(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if len(r.Header.Values("Delino-Acting-User")) != 0 || len(r.Header.Values("X-Delino-Gateway-Console")) != 0 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func bearer(h http.Header) string {
+	values := h.Values("Authorization")
+	if len(values) != 1 {
+		return ""
+	}
+	scheme, token, ok := strings.Cut(values[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || strings.ContainsAny(token, " \t\r\n") {
+		return ""
+	}
+	return token
+}
+
+func (s *server) authenticate(ctx context.Context, h http.Header) (string, error) {
+	user, err := s.validator.Validate(ctx, bearer(h))
+	if err != nil || user.MachineToMachine() {
+		slog.WarnContext(ctx, "auth_rejected", "reason", "user_token_required")
+		return "", connect.NewError(connect.CodeUnauthenticated, errors.New("user access token required"))
+	}
+	if !user.HasScope("gateway:manage") {
+		slog.WarnContext(ctx, "auth_rejected", "reason", "scope")
+		return "", connect.NewError(connect.CodePermissionDenied, errors.New("gateway:manage required"))
+	}
+	slog.InfoContext(ctx, "auth_accepted", "subject", user.Subject)
+	return user.Subject, nil
+}
+
+func (s *server) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
+	subject, err := s.authenticate(ctx, req.Header())
+	if err != nil {
+		return nil, err
+	}
+	return s.engine.ExecuteAs(ctx, subject, req)
+}

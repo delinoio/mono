@@ -766,6 +766,8 @@ importers:
 
   servers/accounts-api: {}
 
+  servers/gateway-api: {}
+
   servers/ownsand-api: {}
 
   servers/sandrun-api: {}

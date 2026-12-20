@@ -1,0 +1,18 @@
+{
+  "name": "@servers/gateway-api",
+  "version": "0.1.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "deploy": {
+    "target": "vps",
+    "service": "gateway-api",
+    "hostname": "gateway.api.delino.io",
+    "port": 8080
+  },
+  "scripts": {
+    "build": "go build -buildvcs=false -o dist/gateway-api ./cmd/gateway-api",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/gateway-api -- go run ./cmd/gateway-api -dev",
+    "lint": "go vet ./...",
+    "test": "go test -count=1 ./..."
+  }
+}

@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/delinoio/mono/gateway"
+	"github.com/delinoio/mono/gateway/identity"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
+	jose "github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+)
+
+func TestConfiguration(t *testing.T) {
+	env := map[string]string{"MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+	get := func(key string) string { return env[key] }
+	c, err := load(get, true)
+	if err != nil || !c.providers["https://api.openai.com"] || c.addr != "127.0.0.1:18800" {
+		t.Fatal("development defaults")
+	}
+	if _, err := load(get, false); err == nil {
+		t.Error("production needs ADDR")
+	}
+	env["ADDR"] = ":8080"
+	for _, value := range []string{"http://localhost", "https://user@api.example", "https://api.example?q", "https://api.example/path", "https://api.example,"} {
+		env["PROVIDER_ORIGINS"] = value
+		if _, err := load(get, false); err == nil {
+			t.Error("accepted invalid provider origin")
+		}
+	}
+}
+
+func testAuth(t *testing.T) (*logtojwt.Validator, func(string, string) string) {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := jose.JSONWebKey{Key: private, KeyID: "test", Use: "sig"}
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.Public()}})
+	}))
+	t.Cleanup(keys.Close)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: key}, (&jose.SignerOptions{}).WithType("at+jwt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := logtojwt.NewValidator(logtojwt.Config{Issuer: keys.URL, Audience: resource, JWKSURL: keys.URL})
+	return validator, func(subject, scope string) string {
+		token, err := jwt.Signed(signer).Claims(map[string]any{"iss": keys.URL, "aud": resource, "sub": subject, "scope": scope, "client_id": "client", "exp": time.Now().Add(time.Minute).Unix()}).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+}
+
+func TestManagementAuthentication(t *testing.T) {
+	validator, token := testAuth(t)
+	api := server{validator: validator}
+	for _, tc := range []struct {
+		raw  string
+		want connect.Code
+	}{
+		{"invalid", connect.CodeUnauthenticated},
+		{token("client", "gateway:manage"), connect.CodeUnauthenticated},
+		{token("alice", "other"), connect.CodePermissionDenied},
+		{token("alice", "other gateway:manage"), 0},
+	} {
+		h := http.Header{"Authorization": {"Bearer " + tc.raw}}
+		_, err := api.authenticate(t.Context(), h)
+		if err == nil && tc.want != 0 || err != nil && connect.CodeOf(err) != tc.want {
+			t.Fatalf("authentication returned %v", err)
+		}
+		h.Add("Authorization", "Bearer another")
+		if _, err := api.authenticate(t.Context(), h); err == nil {
+			t.Fatal("accepted duplicate authorization")
+		}
+	}
+}
+
+var fixture = dbfixture.Fixture{EnvVar: "GATEWAY_API_TEST_DATABASE_URL", NamePrefix: "gateway_api_"}
+
+func TestHostedInference(t *testing.T) {
+	ctx := t.Context()
+	database := fixture.NewEmptyURL(t)
+	validator, token := testAuth(t)
+	alice, bob := token("alice", "gateway:manage"), token("bob", "gateway:manage")
+	var replicas []*httptest.Server
+	for range 2 {
+		engine, err := gateway.OpenManaged(ctx, database, make([]byte, 32), func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		api := server{engine: engine, validator: validator}
+		srv := httptest.NewServer(api.handler())
+		t.Cleanup(srv.Close)
+		replicas = append(replicas, srv)
+	}
+	call := func(i int, auth, workspace, action, input string) (string, error) {
+		srv := replicas[i]
+		client := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
+		req := connect.NewRequest(&v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: input})
+		req.Header().Set("Authorization", "Bearer "+auth)
+		res, err := client.Execute(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		return res.Msg.ResultJson, nil
+	}
+	results := make(chan string, 2)
+	for i := range replicas {
+		go func() {
+			result, err := call(i, alice, "", "identity.list", "{}")
+			if err != nil {
+				t.Error(err)
+			}
+			results <- result
+		}()
+	}
+	var directory identity.Directory
+	first, second := <-results, <-results
+	if first != second || json.Unmarshal([]byte(first), &directory) != nil || len(directory.Workspaces) != 1 {
+		t.Fatal("concurrent first use did not return one workspace")
+	}
+	ws := directory.Workspaces[0].ID
+	if _, err := call(0, bob, "", "identity.list", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(1, bob, ws, "key.issue", "{}"); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("cross-user grant")
+	}
+	if _, err := call(1, alice, "", "login", "{}"); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("local login exposed")
+	}
+	manage := func(action, input string) string {
+		t.Helper()
+		result, err := call(0, alice, ws, action, input)
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		return result
+	}
+	manage("provider.set", `{"Name":"demo","Mock":true}`)
+	manage("alias.set", `{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}`)
+	var issued struct{ Token, KeyID string }
+	if json.Unmarshal([]byte(manage("key.issue", "{}")), &issued) != nil || issued.Token == "" {
+		t.Fatal("key issue failed")
+	}
+	if _, err := call(0, issued.Token, ws, "key.list", "{}"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatal("inference token authorized management")
+	}
+	infer := func(want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, "POST", replicas[1].URL+"/v1/chat/completions", strings.NewReader(`{"model":"coding","messages":[{"role":"user","content":"hello"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+issued.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := replicas[1].Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want || want == 200 && !strings.Contains(string(body), "Mock") {
+			t.Fatalf("unexpected inference response %d: %s", resp.StatusCode, body)
+		}
+	}
+	infer(200)
+	manage("key.revoke", `{"KeyID":"`+issued.KeyID+`"}`)
+	infer(401)
+}

@@ -1694,6 +1694,14 @@ test("repository deployables use the documented targets", () => {
         "none",
       ],
       [
+        "@servers/gateway-api",
+        "gateway-api",
+        "gateway.api.delino.io",
+        "8080",
+        "http1",
+        "none",
+      ],
+      [
         "@servers/ownsand-api",
         "ownsand-api",
         // The relay host stays DNS-only, so the API host can use a proxy.

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "dev": {
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "MASTER_KEY",
+        "LOGTO_ISSUER",
+        "PROVIDER_ORIGINS",
+        "OTEL_*",
+        "SENTRY_*",
+        "PYROSCOPE_*"
+      ]
+    },
+    "build": {
+      "cache": false,
+      "passThroughEnv": ["CGO_ENABLED", "GOOS", "GOARCH"]
+    },
+    "lint": { "cache": false },
+    "test": {
+      "cache": false,
+      "passThroughEnv": ["GATEWAY_API_TEST_DATABASE_URL"]
+    }
+  }
+}
