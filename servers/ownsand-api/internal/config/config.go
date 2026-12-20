@@ -334,7 +334,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
-		for _, origin := range splitList(v) {
+		for _, origin := range splitOriginList(v) {
 			u, err := url.Parse(origin)
 			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" ||
 				// A bare "?" leaves u.RawQuery empty and only sets u.ForceQuery, and user information is not part of an origin.
@@ -503,6 +503,23 @@ func splitList(v string) []string {
 		if item = strings.TrimSpace(item); item != "" {
 			out = append(out, item)
 		}
+	}
+	return out
+}
+
+// splitOriginList splits a comma-separated CORS_ORIGINS value. It trims only
+// ASCII whitespace at each entry boundary, so Unicode whitespace such as U+00A0
+// stays in the entry and fails origin validation instead of disappearing. An
+// entry that holds nothing but whitespace, including Unicode whitespace, is
+// empty and is dropped, so a value of only U+00A0 keeps reporting that the list
+// has no origin.
+func splitOriginList(v string) []string {
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		out = append(out, strings.Trim(item, "\t\n\v\f\r "))
 	}
 	return out
 }

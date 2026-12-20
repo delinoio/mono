@@ -38,16 +38,16 @@ import (
 // OWNSAND_HV_TEST_STATE_DIR keeps the VM directories, as for the Linux test.
 const envWindowsImage = "OWNSAND_HV_TEST_WINDOWS_IMAGE"
 
-// windowsDiskGiB is larger than the default 32 GiB image, so the test sees
-// the disk growth.
-const windowsDiskGiB = 40
-
-func windowsCommand(sandboxID, snapshotID string, vcpus int32, memMiB int64, network ownsandv1.NetworkMode) *ownsandv1.CreateSandboxCommand {
+// windowsCommand builds a create command whose disk request is diskGiB. The
+// positive creates use the request that windowsFixtureDiskFor derives from the
+// configured image, which is larger than the image so the test sees the disk
+// growth.
+func windowsCommand(sandboxID, snapshotID string, vcpus int32, memMiB, diskGiB int64, network ownsandv1.NetworkMode) *ownsandv1.CreateSandboxCommand {
 	now := time.Now()
 	cmd := &ownsandv1.CreateSandboxCommand{
 		SandboxId:            sandboxID,
 		Source:               &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS},
-		Resources:            &ownsandv1.Resources{VcpuCount: vcpus, MemoryMib: memMiB, DiskGib: windowsDiskGiB},
+		Resources:            &ownsandv1.Resources{VcpuCount: vcpus, MemoryMib: memMiB, DiskGib: diskGiB},
 		NetworkMode:          network,
 		GuestOs:              ownsandv1.GuestOs_GUEST_OS_WINDOWS,
 		IdleTtl:              durationpb.New(time.Hour),
@@ -73,6 +73,15 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("image %s, %d bytes, minimum %d vCPUs %d MiB", meta.Source, meta.DiskBytes, meta.MinimumCPUCount, meta.MinimumMemoryMiB)
+	// Derive the positive disk request from the configured image before the
+	// runtime initializes, so an unusable image size fails the setup with a
+	// size-specific diagnostic.
+	disk, err := windowsFixtureDiskFor(meta.DiskBytes)
+	if err != nil {
+		t.Fatalf("image %s: %v", imageDir, err)
+	}
+	diskGiB := disk.RequestGiB
+	t.Logf("positive creates request %d GiB; C: must reach %d GiB", diskGiB, disk.PartitionThresholdGiB)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -137,7 +146,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	vcpus, mem := max(meta.MinimumCPUCount, 2), max(meta.MinimumMemoryMiB, 4096)
 	create := func(snapshotID string, network ownsandv1.NetworkMode) (*ownsandv1.SandboxStateEntry, error) {
 		id, _ := uuidv7.NewString()
-		return m.Create(context.Background(), windowsCommand(id, snapshotID, vcpus, mem, network))
+		return m.Create(context.Background(), windowsCommand(id, snapshotID, vcpus, mem, diskGiB, network))
 	}
 
 	// OUTBOUND Windows sandboxes and resources below the image minimums are
@@ -146,7 +155,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatalf("OUTBOUND Windows create: %v", err)
 	}
 	id, _ := uuidv7.NewString()
-	if _, err := m.Create(context.Background(), windowsCommand(id, "", vcpus, meta.MinimumMemoryMiB-2, ownsandv1.NetworkMode_NETWORK_MODE_NONE)); err == nil {
+	if _, err := m.Create(context.Background(), windowsCommand(id, "", vcpus, meta.MinimumMemoryMiB-2, diskGiB, ownsandv1.NetworkMode_NETWORK_MODE_NONE)); err == nil {
 		t.Fatal("a create below the memory minimum succeeded")
 	}
 	// A disk request below the virtual size of the image fails as a failed
@@ -158,7 +167,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatalf("list VM directories before the undersized create: %v", err)
 	}
 	id, _ = uuidv7.NewString()
-	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	small := windowsCommand(id, "", vcpus, mem, diskGiB, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
 	sb, err := m.Create(context.Background(), small)
 	if err := checkUndersizedDiskRejection(sb, err, small.Resources.DiskGib, 0); err != nil {
@@ -190,8 +199,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Helper()
 		out, ex := e.exec(sandboxID, "powershell.exe", "-NoProfile", "-Command", "(Get-Disk -Number (Get-Partition -DriveLetter C).DiskNumber).Size")
 		size, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-		if !execSucceeded(ex) || err != nil || size != windowsDiskGiB<<30 {
-			t.Fatalf("sandbox %s disk bytes = %q, terminal event %v, want %d", sandboxID, out, ex, windowsDiskGiB<<30)
+		if !execSucceeded(ex) || err != nil || size != diskGiB<<30 {
+			t.Fatalf("sandbox %s disk bytes = %q, terminal event %v, want %d", sandboxID, out, ex, diskGiB<<30)
 		}
 	}
 	checkDiskSize(sb.GetSandboxId())
@@ -248,7 +257,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	// probe command and the acceptance of an answer share one deadline.
 	pollCtx, cancelPoll := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancelPoll()
-	poll, err := waitForPartitionSize(pollCtx, (windowsDiskGiB-2)<<30, 5*time.Second, time.Now, func(ctx context.Context) (string, error) {
+	poll, err := waitForPartitionSize(pollCtx, disk.PartitionThresholdGiB<<30, 5*time.Second, time.Now, func(ctx context.Context) (string, error) {
 		out, ex, err := e.tryExec(ctx, sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
 		if err == nil && !execSucceeded(ex) {
 			err = fmt.Errorf("probe exited %v", ex)
@@ -256,7 +265,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		return out, err
 	})
 	if err != nil {
-		t.Fatalf("C: did not grow to the %d GiB disk: %v", windowsDiskGiB, err)
+		t.Fatalf("C: did not reach %d GiB on the %d GiB disk: %v", disk.PartitionThresholdGiB, diskGiB, err)
 	}
 	size := poll.Size
 	t.Logf("C: is %d bytes after %v", size, time.Since(start))

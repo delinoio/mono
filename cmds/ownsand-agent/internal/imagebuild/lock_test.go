@@ -333,6 +333,11 @@ func TestLockContenderHelper(t *testing.T) {
 	if !strings.Contains(err.Error(), "build in progress for windows image") {
 		t.Fatalf("error text: %v", err)
 	}
+	// Same-process contention also returns this error, so the text must not
+	// name another process.
+	if strings.Contains(err.Error(), "another process") {
+		t.Fatalf("error text names another process: %v", err)
+	}
 }
 
 func runLockContender(t *testing.T, dir string, guest ownsandv1.GuestOs, guestBinary string) {
@@ -424,8 +429,19 @@ func TestBuildLockSameProcessSecondHandleContends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := acquireBuildLock(dir, lockTestLogger()); !errors.Is(err, ErrBuildInProgress) {
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	_, err = acquireBuildLock(dir, logger)
+	if !errors.Is(err, ErrBuildInProgress) {
 		t.Fatalf("want ErrBuildInProgress, got %v", err)
+	}
+	// This contention comes from the same process, so neither the error nor
+	// the log may claim another process.
+	if strings.Contains(err.Error(), "another process") || strings.Contains(logs.String(), "another") {
+		t.Fatalf("same-process contention names another process: error %q, log %q", err, logs.String())
+	}
+	if want := "lock file " + buildLockPath(dir) + " is held)"; !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("error %q does not end with %q", err, want)
 	}
 	if err := first.release(); err != nil {
 		t.Fatal(err)

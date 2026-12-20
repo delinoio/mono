@@ -197,11 +197,81 @@ func TestInvitationLimitPerInviterAcrossAccounts(t *testing.T) {
 	}
 }
 
+// overlapAtQuotaLock holds one invitation quota advisory lock on a dedicated
+// connection, starts every call, and waits until PostgreSQL reports that all
+// of them wait for that lock behind the holder at once. Only then does it
+// release the lock and return the results of the calls in order.
+//
+// It proves that the transactions overlap at the shared quota lock. A test
+// that only starts goroutines and waits for them also passes when the pool
+// serializes the requests (pool_max_conns=1), which hides a missing lock. The
+// caller's environment must have opted in with
+// testenv.WithMinPoolConns(stagedRequestConns) so each staged request can hold
+// a pooled connection while it waits.
+//
+// The failure names the unmet condition: how many of the calls reached the
+// lock, the pool capacity, or the call that returned before it waited.
+func overlapAtQuotaLock(t *testing.T, env *testenv.Env, lockName, lockPrefix, lockKey string, calls ...func(ctx context.Context) error) []error {
+	t.Helper()
+	tx := beginDedicatedHolder(t, env)
+	var holderPID int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
+		t.Fatalf("read lock holder pid: %v", err)
+	}
+	execTx(t, tx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockPrefix+lockKey)
+
+	done := make([]<-chan error, len(calls))
+	for i, call := range calls {
+		var stop func()
+		done[i], stop = startFixtureRPC(t, lockRPCTimeout, call)
+		// Stops run before the holder rollback cleanup, so a stalled call is
+		// canceled while the lock is still held and returns before teardown.
+		defer stop()
+	}
+
+	// A call can finish before it waits, for example on a validation error.
+	lastWaiting := -1
+	err := observeLockWaiters(env.DB.Pool, lockObservationTimeout,
+		fmt.Sprintf("observe %d calls waiting for the %s", len(calls), lockName),
+		`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+			AND $1 = ANY(pg_blocking_pids(pid))`,
+		func(waiting int) (bool, error) {
+			lastWaiting = waiting
+			for i, ch := range done {
+				select {
+				case err := <-ch:
+					return false, fmt.Errorf("call %d returned (%v) before it waited for the %s", i, err, lockName)
+				default:
+				}
+			}
+			return waiting == len(calls), nil
+		}, holderPID)
+	if err != nil {
+		t.Fatalf("%v (last observation: %d of %d calls waited for the lock held by the fixture; database pool max connections: %d, the fixture needs at least %d)",
+			err, max(lastWaiting, 0), len(calls), env.DB.Pool.Config().MaxConns, len(calls))
+	}
+
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("release the %s: %v", lockName, err)
+	}
+	errs := make([]error, len(calls))
+	for i, ch := range done {
+		select {
+		case errs[i] = <-ch:
+		case <-time.After(lockRPCTimeout):
+			t.Fatalf("call %d did not finish after the %s was released", i, lockName)
+		}
+	}
+	return errs
+}
+
 // Concurrent calls of one inviter to different addresses cannot go above the
 // limit, also across billing accounts, which hold different account locks.
 func TestInvitationLimitConcurrentCalls(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// Two staged requests each hold a pooled connection while they wait.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	owner := newPerson(env, "owner")
 	accounts := []string{
 		createAccount(t, owner, "Team A").GetBillingAccountId(),
@@ -209,8 +279,21 @@ func TestInvitationLimitConcurrentCalls(t *testing.T) {
 	}
 	const calls = 40
 	errs := make([]error, calls)
+
+	// Overlap one call per billing account at the shared inviter lock first.
+	// The accounts hold different account locks, so only the inviter quota
+	// lock can order them. Then the remaining calls run in one burst.
+	staged := make([]func(context.Context) error, len(accounts))
+	for i := range staged {
+		staged[i] = func(rpcCtx context.Context) error {
+			_, err := createInvitationWithContext(rpcCtx, owner, accounts[i], fmt.Sprintf("guest-%d@example.com", i))
+			return err
+		}
+	}
+	copy(errs, overlapAtQuotaLock(t, env, "inviter quota lock", "invitation_rate_inviter:", owner.ID, staged...))
+
 	var wg sync.WaitGroup
-	for i := 0; i < calls; i++ {
+	for i := len(accounts); i < calls; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -244,8 +327,10 @@ func TestInvitationLimitConcurrentCalls(t *testing.T) {
 // address limit either.
 func TestInvitationLimitConcurrentCallsToOneAddress(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// Two staged requests each hold a pooled connection while they wait.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	const callers = 8
+	const addr = "victim@example.com"
 	people := make([]person, callers)
 	accounts := make([]string, callers)
 	for i := range people {
@@ -253,12 +338,25 @@ func TestInvitationLimitConcurrentCallsToOneAddress(t *testing.T) {
 		accounts[i] = createAccount(t, people[i], "Team").GetBillingAccountId()
 	}
 	errs := make([]error, callers)
+
+	// Overlap two callers with different inviters and billing accounts at the
+	// shared recipient lock first: neither the inviter locks nor the account
+	// locks can order them. Then the other callers run in one burst.
+	staged := make([]func(context.Context) error, stagedRequestConns)
+	for i := range staged {
+		staged[i] = func(rpcCtx context.Context) error {
+			_, err := createInvitationWithContext(rpcCtx, people[i], accounts[i], addr)
+			return err
+		}
+	}
+	copy(errs, overlapAtQuotaLock(t, env, "recipient quota lock", "invitation_rate_email:", addr, staged...))
+
 	var wg sync.WaitGroup
-	for i := 0; i < callers; i++ {
+	for i := stagedRequestConns; i < callers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = createInvitation(people[i], accounts[i], "victim@example.com")
+			_, errs[i] = createInvitation(people[i], accounts[i], addr)
 		}()
 	}
 	wg.Wait()

@@ -118,11 +118,37 @@ func loadBuiltinKeys() ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
+// keyFile is the part of *os.File that runKeygen uses.
+type keyFile interface {
+	Write([]byte) (int, error)
+	Close() error
+}
+
+// keygenOps are the file system calls of runKeygen. Tests replace them to
+// inject a write, close or cleanup failure.
+type keygenOps struct {
+	create func(name string) (keyFile, error)
+	remove func(name string) error
+}
+
+var osKeygenOps = keygenOps{
+	// O_EXCL makes the new file this attempt's own: it never opens, truncates
+	// or later removes a file that existed before.
+	create: func(name string) (keyFile, error) {
+		return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	},
+	remove: os.Remove,
+}
+
 // runKeygen writes a new PKCS#8 PEM private key to a new file with mode 0600
 // and prints the base64 public key for package releasekeys. Windows ignores
 // the mode (the file gets the ACL of its directory), so the release process
 // generates the key on Linux or macOS.
 func runKeygen(args []string, stdout io.Writer, logger *slog.Logger) error {
+	return runKeygenWith(args, stdout, logger, osKeygenOps)
+}
+
+func runKeygenWith(args []string, stdout io.Writer, logger *slog.Logger, ops keygenOps) error {
 	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return usageError{errors.New("keygen: give the path of the new private key file")}
 	}
@@ -134,19 +160,35 @@ func runKeygen(args []string, stdout io.Writer, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := ops.create(args[0])
 	if err != nil {
 		return fmt.Errorf("keygen: %w", err)
 	}
+	// A write or close failure leaves a partial or unusable key at a path
+	// that the exclusive open would reject on the next attempt, so remove the
+	// file this attempt created. The public key is not printed on failure.
 	if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
-		f.Close()
-		return err
+		return discardKeyFile(args[0], err, f.Close(), ops)
 	}
 	if err := f.Close(); err != nil {
-		return err
+		return discardKeyFile(args[0], err, nil, ops)
 	}
 	logger.Info("release key pair generated", "private_key_file", args[0])
 	_, err = fmt.Fprintln(stdout, releasekeys.Encode(pub))
+	return err
+}
+
+// discardKeyFile removes the partial key file after cause (and closeErr, the
+// close error that followed a write failure) and returns the failure. When
+// the removal fails too, the error names the path and joins every failure.
+func discardKeyFile(path string, cause, closeErr error, ops keygenOps) error {
+	err := fmt.Errorf("keygen: write %s: %w", path, cause)
+	if closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("keygen: close %s: %w", path, closeErr))
+	}
+	if rmErr := ops.remove(path); rmErr != nil {
+		return errors.Join(err, fmt.Errorf("keygen: remove %s: %w", path, rmErr))
+	}
 	return err
 }
 

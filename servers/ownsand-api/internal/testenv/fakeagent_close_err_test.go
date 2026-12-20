@@ -80,3 +80,40 @@ func TestFakeAgentLateOldReaderKeepsCloseErrNil(t *testing.T) {
 		t.Fatalf("CloseErr after the replacement ended = %v, want io.EOF", err)
 	}
 }
+
+// When the replacement closes first and the replaced channel's read loop exits
+// afterwards, each stream keeps its own error: the late exit of the old read
+// loop, which ends with context.Canceled, must not overwrite the clean end of
+// the replacement. A single error shared by all streams would fail this case.
+func TestFakeAgentReplacementClosesBeforeOldReaderKeepsCloseErr(t *testing.T) {
+	t.Parallel()
+	h := newReplaceHarness(t)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+
+	h.open(a)
+	first := a.channel()
+	h.open(a)
+	second := a.channel()
+
+	// Stream 2 is the replacement; the harness server ends it cleanly while
+	// the read loop of the first stream is still blocked in Receive.
+	h.endStream(2, second, nil)
+	select {
+	case <-first.closed:
+		t.Fatal("the replaced channel closed when the replacement ended")
+	default:
+	}
+	if err := a.CloseErr(); !errors.Is(err, io.EOF) {
+		t.Fatalf("CloseErr after the replacement ended = %v, want io.EOF", err)
+	}
+
+	// The old read loop ends last, with its own cancellation error.
+	first.cancel()
+	waitClosed(t, first)
+	if err := a.CloseErr(); !errors.Is(err, io.EOF) {
+		t.Fatalf("CloseErr after the old read loop ended last = %v, want io.EOF", err)
+	}
+	if err := first.end.err; !errors.Is(err, context.Canceled) {
+		t.Fatalf("error of the replaced stream = %v, want context.Canceled", err)
+	}
+}

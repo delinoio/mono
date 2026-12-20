@@ -213,8 +213,17 @@ type DeviceCapabilities struct {
 	// Opaque Virtualization.framework hardware model data representations.
 	MacosHardwareModels [][]byte           `protobuf:"bytes,7,rep,name=macos_hardware_models,json=macosHardwareModels,proto3" json:"macos_hardware_models,omitempty"`
 	HypervisorChecks    []*HypervisorCheck `protobuf:"bytes,8,rep,name=hypervisor_checks,json=hypervisorChecks,proto3" json:"hypervisor_checks,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// IDs of the sandboxes whose runtime create returned, so their disk setup
+	// was complete, before the agent measured free_disk_bytes. The agent
+	// captures the list before the measurement and sends both together; a
+	// sandbox that finished setup later is not listed. The scheduler stops
+	// deducting the disk of a CREATING base-image sandbox from free_disk_bytes
+	// only when this list names it. A report without the field lists none, so
+	// the deduction stays. Agent-channel only: the DeviceService never returns
+	// it.
+	DiskSetupCompleteSandboxIds []string `protobuf:"bytes,9,rep,name=disk_setup_complete_sandbox_ids,json=diskSetupCompleteSandboxIds,proto3" json:"disk_setup_complete_sandbox_ids,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *DeviceCapabilities) Reset() {
@@ -299,6 +308,13 @@ func (x *DeviceCapabilities) GetMacosHardwareModels() [][]byte {
 func (x *DeviceCapabilities) GetHypervisorChecks() []*HypervisorCheck {
 	if x != nil {
 		return x.HypervisorChecks
+	}
+	return nil
+}
+
+func (x *DeviceCapabilities) GetDiskSetupCompleteSandboxIds() []string {
+	if x != nil {
+		return x.DiskSetupCompleteSandboxIds
 	}
 	return nil
 }
@@ -1702,7 +1718,7 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\x0fHypervisorCheck\x12\x19\n" +
 	"\bcheck_id\x18\x01 \x01(\tR\acheckId\x12\x16\n" +
 	"\x06passed\x18\x02 \x01(\bR\x06passed\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xc7\x03\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x8d\x04\n" +
 	"\x12DeviceCapabilities\x12*\n" +
 	"\x11logical_cpu_count\x18\x01 \x01(\x05R\x0flogicalCpuCount\x12\x1d\n" +
 	"\n" +
@@ -1713,7 +1729,8 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\x11built_base_images\x18\x05 \x03(\x0e2\x1c.delino.ownsand.v1.BaseImageR\x0fbuiltBaseImages\x124\n" +
 	"\x16macos_guests_supported\x18\x06 \x01(\bR\x14macosGuestsSupported\x122\n" +
 	"\x15macos_hardware_models\x18\a \x03(\fR\x13macosHardwareModels\x12O\n" +
-	"\x11hypervisor_checks\x18\b \x03(\v2\".delino.ownsand.v1.HypervisorCheckR\x10hypervisorChecks\"\xdb\x01\n" +
+	"\x11hypervisor_checks\x18\b \x03(\v2\".delino.ownsand.v1.HypervisorCheckR\x10hypervisorChecks\x12D\n" +
+	"\x1fdisk_setup_complete_sandbox_ids\x18\t \x03(\tR\x1bdiskSetupCompleteSandboxIds\"\xdb\x01\n" +
 	"\x10DeviceAllocation\x12\x1d\n" +
 	"\n" +
 	"vcpu_count\x18\x01 \x01(\x05R\tvcpuCount\x12\x1d\n" +

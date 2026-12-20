@@ -55,7 +55,30 @@ var shutdownCommand = []string{`C:\Windows\System32\shutdown.exe`, "/s", "/t", "
 // buildGuestFrameID labels provisioning requests on the VM-specific connection.
 const buildGuestFrameID = "ownsand-image-build-windows"
 
-func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
+// windowsBuilder admits a native x64 Windows host only, before the caller
+// opens agent state or takes the destination lock.
+func windowsBuilder() (imageBuilder, error) {
+	machine, err := windowsNativeMachine()
+	if err := checkWindowsHostMachine(machine, err); err != nil {
+		return nil, err
+	}
+	return buildWindows, nil
+}
+
+// probeWindowsNativeMachine returns the native machine type of the host
+// through IsWow64Process2 for the current process, so that an amd64 agent
+// under Windows-on-Arm emulation still sees Arm64. IsWow64Process2 needs
+// Windows 10 version 1709; a missing export is a probe failure, not a panic.
+func probeWindowsNativeMachine() (uint16, error) {
+	if err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsWow64Process2").Find(); err != nil {
+		return 0, err
+	}
+	var process, native uint16
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &process, &native); err != nil {
+		return 0, fmt.Errorf("IsWow64Process2: %w", err)
+	}
+	return native, nil
+}
 
 // buildWindows builds the Windows base image from opts.ISO: it applies the
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
@@ -129,18 +152,10 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	if details.Architecture != archAMD64 {
 		return fmt.Errorf("%w: the image %q is not an x64 image (architecture %d)", ErrUnsupported, details.Name, details.Architecture)
 	}
-	minCPUs, minMemory := guestMinimums(details.InstallationType)
-	cpus := opts.CPUCount
-	if cpus == 0 {
-		cpus = max(defaultWindowsCPUs, minCPUs)
-		cpus = min(cpus, int32(runtime.NumCPU()))
-	}
-	memory := opts.MemoryMiB
-	if memory == 0 {
-		memory = max(defaultWindowsMemoryMiB, minMemory)
-	}
-	if cpus < minCPUs || memory < minMemory {
-		return fmt.Errorf("imagebuild: %s needs at least %d vCPUs and %d MiB of memory", details.Name, minCPUs, minMemory)
+	minCPUs, minMemory := guestMinimums(logger, details.InstallationType, details.Version)
+	cpus, memory, err := resolveBuildResources(opts, details.Name, minCPUs, minMemory, int32(runtime.NumCPU()))
+	if err != nil {
+		return err
 	}
 	lang := details.language()
 	logger.Info("selected the Windows image", "index", chosen.Index, "name", details.Name, "installation_type", details.InstallationType,
@@ -231,7 +246,9 @@ type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
 
 // startFirstBootVM boots the applied image once. It returns the build
 // context's error before it calls start: a canceled build must not create a
-// host VM that the caller then has to tear down. Once start has begun, the
+// host VM that the caller then has to tear down. It checks the context again
+// after the boot log, because the log write is synchronous and the context can
+// end while it runs; start takes no context. Once start has begun, the
 // caller's deferred Close releases the VM.
 func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
 	if err := ctx.Err(); err != nil {
@@ -239,6 +256,10 @@ func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.Build
 		return nil, err
 	}
 	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
+	if err := ctx.Err(); err != nil {
+		logger.Info("the build was canceled while logging the first boot; skipping it", "error", err)
+		return nil, err
+	}
 	return start(opts)
 }
 
@@ -474,4 +495,24 @@ func runGuestCodeWith(ctx context.Context, run guestRunner, dial guestclient.Dia
 		return 0, fmt.Errorf("build deadline expired while waiting for the guest result: %w", err)
 	}
 	return 0, err
+}
+
+// resolveBuildResources returns the vCPU count and memory of the build VM:
+// the requested values, or the defaults raised to the image minimums when a
+// value is 0. A requested value below a minimum, or a default that the host
+// cannot meet, fails the build before it applies the image.
+func resolveBuildResources(opts Options, imageName string, minCPUs int32, minMemory int64, hostCPUs int32) (cpus int32, memory int64, err error) {
+	cpus = opts.CPUCount
+	if cpus == 0 {
+		cpus = max(defaultWindowsCPUs, minCPUs)
+		cpus = min(cpus, hostCPUs)
+	}
+	memory = opts.MemoryMiB
+	if memory == 0 {
+		memory = max(defaultWindowsMemoryMiB, minMemory)
+	}
+	if cpus < minCPUs || memory < minMemory {
+		return 0, 0, fmt.Errorf("imagebuild: %s needs at least %d vCPUs and %d MiB of memory", imageName, minCPUs, minMemory)
+	}
+	return cpus, memory, nil
 }

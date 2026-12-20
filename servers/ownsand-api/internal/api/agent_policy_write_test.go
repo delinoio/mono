@@ -8,9 +8,13 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -94,31 +98,49 @@ func TestAgentVersionPolicyConcurrentWriteTime(t *testing.T) {
 
 func TestAgentVersionPolicySamplesTimeAfterWriteLock(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
-	org := env.NewOrg("alice")
-	const policyWriteLock = "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || $1::text, 0))"
-	gate := holdFixtureLock(t, env.DB.Pool, policyWriteLock, org.ID)
-	const hold = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD
-	update := startFixtureLockWorker(t, "first policy insert", func(ctx context.Context) error {
-		_, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
-			OrganizationId: org.ID, Mode: hold,
-		}))
-		return err
-	})
-	waitForBlockedFixtureQuery(t, env, policyWriteLock, gate.Conn().PgConn().PID())
-	env.Clock.Advance(time.Minute)
-	wantTime := env.Clock.Now()
-	finishFixtureLock(t, "release policy writer", gate.Commit)
-	if err := <-update; err != nil {
-		t.Fatalf("first policy insert: %v", err)
+	// The simple protocol sends the organization ID inline, so a waiter in
+	// pg_stat_activity shows the quoted ID and not the $1 placeholder.
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+		t.Run(mode.String(), func(t *testing.T) {
+			env := testenv.New(t, func(o *app.Options) {
+				cfg := o.DB.Pool.Config()
+				cfg.ConnConfig.DefaultQueryExecMode = mode
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				o.DB = &db.DB{Pool: pool}
+			})
+			org := env.NewOrg("alice")
+			const policyWriteLock = "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || $1::text, 0))"
+			// The waiter pattern ends before the organization ID, which has a
+			// different text under each protocol.
+			const policyWriteLockWaiter = "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || %"
+			gate := holdFixtureLock(t, env.DB.Pool, policyWriteLock, org.ID)
+			const hold = ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD
+			update := startFixtureLockWorker(t, "first policy insert", func(ctx context.Context) error {
+				_, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+					OrganizationId: org.ID, Mode: hold,
+				}))
+				return err
+			})
+			waitForBlockedFixtureQuery(t, env, policyWriteLockWaiter, gate.Conn().PgConn().PID())
+			env.Clock.Advance(time.Minute)
+			wantTime := env.Clock.Now()
+			finishFixtureLock(t, "release policy writer", gate.Commit)
+			if err := <-update; err != nil {
+				t.Fatalf("first policy insert: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+			defer cancel()
+			read, err := org.OwnerClient.Device.GetAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.GetAgentVersionPolicyRequest{OrganizationId: org.ID}))
+			if err != nil {
+				t.Fatalf("get first stored policy: %v", err)
+			}
+			assertPolicyWrite(t, read.Msg.GetPolicy(), org.ID, hold, "", org.Owner, wantTime)
+		})
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
-	defer cancel()
-	read, err := org.OwnerClient.Device.GetAgentVersionPolicy(ctx, connect.NewRequest(&ownsandv1.GetAgentVersionPolicyRequest{OrganizationId: org.ID}))
-	if err != nil {
-		t.Fatalf("get first stored policy: %v", err)
-	}
-	assertPolicyWrite(t, read.Msg.GetPolicy(), org.ID, hold, "", org.Owner, wantTime)
 }
 
 func assertPolicyWrite(t *testing.T, policy *ownsandv1.AgentVersionPolicy, orgID string, mode ownsandv1.AgentVersionPolicyMode, pinned, user string, updateTime time.Time) {

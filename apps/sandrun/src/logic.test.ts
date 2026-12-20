@@ -43,6 +43,7 @@ import {
   profileFromForm,
   profileUpdateMask,
   SourceKind,
+  workspacePathIssue,
 } from "./forms.ts";
 import {
   parseGitHubCallback,
@@ -76,7 +77,7 @@ function profileErrors(
 ) {
   return localizeProfileErrors(
     profileErrorDescriptors(values, vendor),
-    sourceLocalizer.t,
+    sourceLocalizer,
   );
 }
 
@@ -497,27 +498,155 @@ describe("runner profile form", () => {
     });
   });
 
+  describe.each([60_000, 3_600_000])(
+    "the duration draft exponent cutoff in %i ms units",
+    (unitMs) => {
+      const zeros = (count: number) => "0".repeat(count);
+
+      test.each([
+        // Fractions of a millisecond on either side of the former cutoff.
+        ["1.5e-999"],
+        ["1.5e-1000"],
+        ["1.5e-1001"],
+        ["1e-1001"],
+        ["1e-99999999999"],
+        ["1e-" + "9".repeat(400)],
+        [`0.${zeros(1000)}1`],
+        [`0.${zeros(1100)}1`],
+        // A long fraction part that moves the exponent across the cutoff.
+        [`1.${zeros(1100)}1`],
+        [`1.${zeros(1100)}1e-1001`],
+        // Ten fraction digits are never a whole number of milliseconds here.
+        ["1.0000000001e-1001"],
+        ["12345.6789e-1000"],
+      ])("marks the fractional millisecond draft %#", (draft) => {
+        const value = parseProfileDurationDraft(draft, unitMs)!;
+        expect(Number.isFinite(value)).toBe(true);
+        expect(Number.isInteger(value * unitMs)).toBe(false);
+        expect(value).toBeGreaterThan(0);
+      });
+
+      test.each([["1e-1001"], ["1.5e-1001"]])(
+        "marks %j as half a millisecond, not as zero",
+        (draft) => {
+          expect(
+            parseProfileDurationDraft(draft, unitMs)! * unitMs,
+          ).toBeCloseTo(0.5, 6);
+        },
+      );
+
+      test.each([
+        // Whole milliseconds, with and without trailing zeros, beyond the
+        // former cutoff.
+        [`1${zeros(1001)}e-1001`, 1],
+        [`1${zeros(1001)}.${zeros(1001)}e-1001`, 1],
+        [`0.${zeros(1100)}e1001`, 0],
+        [`0${zeros(1100)}`, 0],
+        [`0e-1001`, 0],
+        [`5${zeros(1500)}e-1500`, 5],
+        // A value that overflows Number stays Infinity for the range check.
+        ["1e1001", Infinity],
+        [`1.${zeros(1100)}1e1001`, Infinity],
+        ["0e-99999999999", 0],
+      ])("keeps the whole millisecond draft %#", (draft, expected) => {
+        expect(parseProfileDurationDraft(draft, unitMs)).toBe(expected);
+      });
+    },
+  );
+
+  test.each([
+    // One minute is 60000 = 2^5 * 3 * 5^4 ms and one hour is
+    // 3600000 = 2^7 * 3^2 * 5^5 ms, so the digits decide the exact scale.
+    ["1.0001", 60_000, true], // 60006 ms
+    ["1.00001", 60_000, false], // 60000.6 ms
+    ["0.00001", 60_000, false], // 0.6 ms
+    ["0.0016", 60_000, true], // 96 ms
+    ["0.0000166", 60_000, false],
+    ["1.00001e-1000", 60_000, false],
+    ["1e-1000", 3_600_000, false],
+    ["0.00001", 3_600_000, true], // 36 ms
+    ["0.00032", 3_600_000, true], // 1152 ms
+    ["0.000001", 3_600_000, false], // 3.6 ms
+    ["0.000008", 3_600_000, false], // 28.8 ms
+    [`1${"0".repeat(1002)}e-1002`, 60_000, true],
+  ])(
+    "decides whether the draft %j in %i ms units is whole",
+    (draft, unitMs, whole) => {
+      const value = parseProfileDurationDraft(draft, unitMs)!;
+      expect(Number.isInteger(value * unitMs)).toBe(whole);
+      if (whole) expect(value).toBe(Number(draft));
+    },
+  );
+
+  test("checks a long duration draft in linear time", () => {
+    const length = 200_000;
+    const started = performance.now();
+    expect(
+      parseProfileDurationDraft(`1.${"0".repeat(length)}1`, 60_000),
+    ).not.toBe(1);
+    expect(parseProfileDurationDraft(`1.${"0".repeat(length)}`, 60_000)).toBe(
+      1,
+    );
+    expect(
+      parseProfileDurationDraft(`${"0".repeat(length)}1e-${length}`, 60_000),
+    ).not.toBe(Number(`1e-${length}`));
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  test("formats the resource maxima for the selected language", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      vcpuCount: 1025,
+      memoryMib: 16_777_217,
+      diskGib: 1_048_577,
+    };
+    const errors = profileErrorDescriptors(form, undefined);
+    // Echo the interpolated values so that only the formatting is observed.
+    const t = (_key: string, values?: Record<string, string | number>) =>
+      String(values?.max);
+    expect(
+      localizeProfileErrors(errors, { lang: "de", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1.024",
+      memoryMib: "16.777.216",
+      diskGib: "1.048.576",
+    });
+    expect(
+      localizeProfileErrors(errors, { lang: "en", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1,024",
+      memoryMib: "16,777,216",
+      diskGib: "1,048,576",
+    });
+    // The stored validation results keep the numbers.
+    expect(errors.vcpuCount).toEqual([
+      "profiles.form.vcpuRange",
+      { max: 1024 },
+    ]);
+  });
+
   test.each([
     {
       field: "vcpuCount",
       max: 1024,
       oversized: 3_000_000_000,
       requiredMessage: "Enter at least 1 vCPU.",
-      rangeMessage: "Enter a whole number of vCPUs from 1 to 1024.",
+      rangeMessage: "Enter a whole number of vCPUs from 1 to 1,024.",
     },
     {
       field: "memoryMib",
       max: 16_777_216,
       oversized: 1e19,
       requiredMessage: "Enter the memory in MiB.",
-      rangeMessage: "Enter a whole number of MiB from 1 to 16777216.",
+      rangeMessage: "Enter a whole number of MiB from 1 to 16,777,216.",
     },
     {
       field: "diskGib",
       max: 1_048_576,
       oversized: 1e19,
       requiredMessage: "Enter the disk size in GiB.",
-      rangeMessage: "Enter a whole number of GiB from 1 to 1048576.",
+      rangeMessage: "Enter a whole number of GiB from 1 to 1,048,576.",
     },
   ] as const)(
     "validates whole numbers and limits for $field",
@@ -796,7 +925,9 @@ describe("runner profile form", () => {
   );
 
   // 1,024 bytes in total, with a final segment of the largest allowed size
-  // and parent segments of at most 255 UTF-8 bytes.
+  // and parent segments of at most 255 UTF-8 bytes. The first parent holds
+  // 127 two-byte characters, so the path is 897 UTF-16 code units long and
+  // only a UTF-8 byte count reaches the total limit.
   const maxWorkspacePath =
     "/" +
     "é".repeat(127) +
@@ -808,14 +939,48 @@ describe("runner profile form", () => {
     "d".repeat(63) +
     "/" +
     "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES);
-  test("rejects oversized paths, control characters and unpaired surrogates", () => {
+  // One byte over the total limit, added to a parent segment that stays below
+  // 255 bytes, so the final segment still has exactly 191 bytes and only the
+  // total limit can reject the path.
+  const overTotalLimitWorkspacePath = maxWorkspacePath.replace(
+    "/" + "d".repeat(63) + "/",
+    "/" + "d".repeat(64) + "/",
+  );
+  test("limits a Linux workspace path to 1,024 UTF-8 bytes in total", () => {
+    const utf8Length = (path: string) => new TextEncoder().encode(path).length;
+    expect(utf8Length(maxWorkspacePath)).toBe(1024);
+    expect(maxWorkspacePath.length).toBeLessThan(1024);
+    expect(utf8Length(overTotalLimitWorkspacePath)).toBe(1025);
+    expect(overTotalLimitWorkspacePath.length).toBeLessThan(1024);
+    expect(overTotalLimitWorkspacePath.split("/").pop()).toHaveLength(
+      MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
+    );
+
+    expect(workspacePathIssue(GuestOs.LINUX, maxWorkspacePath)).toBeUndefined();
+    expect(
+      workspacePathIssue(GuestOs.LINUX, overTotalLimitWorkspacePath),
+    ).toEqual(["profiles.form.workspacePath.tooLong"]);
+  });
+
+  test("rejects a Linux final component over the limit below the total limit", () => {
+    expect(
+      workspacePathIssue(
+        GuestOs.LINUX,
+        "/work/" + "e".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
+      ),
+    ).toEqual([
+      "profiles.form.workspacePath.finalSegmentTooLong",
+      { limit: String(MAX_WORKSPACE_FINAL_SEGMENT_BYTES) },
+    ]);
+  });
+
+  test("rejects control characters and unpaired surrogates in a workspace path", () => {
     const form = {
       ...emptyProfileForm(),
       name: "linux-dev",
       workloadKind: WorkloadKind.DEV_SESSION,
     };
     for (const workspacePath of [
-      maxWorkspacePath + "b",
       "/work/\u001f",
       "/work/\u007f",
       "/work/\ud800",
@@ -1491,7 +1656,18 @@ describe("configured durations", () => {
     [500, "500 ms"],
     [999, "999 ms"],
     [1000, "1 s"],
+    [1500, "1.5 s"],
+    [1001, "1.001 s"],
+    [59_999, "59.999 s"],
+    [60_000, "1 min"],
+    [60_060, "1 min 0.06 s"],
+    [90_000, "1 min 30 s"],
     [300_000, "5 min"],
+    [3_600_000, "1 h"],
+    [3_690_000, "1 h 1 min 30 s"],
+    [3_900_000, "1 h 5 min"],
+    [3_901_500, "1 h 5 min 1.5 s"],
+    [86_400_000, "24 h"],
   ] as const)("formats %s milliseconds as %s", (ms, expected) => {
     const duration = ms === undefined ? undefined : durationFromMs(ms);
     expect(formatDuration(duration, sourceLocalizer)).toBe(expected);

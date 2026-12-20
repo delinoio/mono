@@ -18,8 +18,10 @@ import (
 // attempt that outlives a peer installed by another caller does not make the
 // handle report the relay: the first operation uses the relay once (the
 // sandbox is paused), a second caller installs the peer while the relay
-// attempt is held, and the relay attempt then retries and records the relay
-// again after the install.
+// attempt is held, and the relay attempt then fails with a retryable error.
+// The first operation retries through the installed peer, so the relay sees
+// that one Exec attempt and no AttachExec, and the handle never records the
+// relay after the install.
 func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
@@ -42,8 +44,8 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 			defer close(returned)
 			once.Do(func() { close(held) })
 			<-release
-			// A retryable failure before acceptance: the operation records
-			// the relay again on its next relay attempt.
+			// A retryable failure before acceptance: the operation retries
+			// through the peer that the second caller installed.
 			return relayAction{err: connect.NewError(connect.CodeUnavailable, errors.New("transient relay failure"))}
 		}
 		return relayAction{}
@@ -81,8 +83,18 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 		t.Fatalf("second operation: result %+v, error %v, want peer-to-peer", res, err)
 	}
 	releaseGate()
-	if r := waitExec(t, first); r.err != nil {
+	r := waitExec(t, first)
+	if r.err != nil {
 		t.Fatalf("first operation: %v", r.err)
+	}
+	if r.res == nil || r.res.Transport != p2pTransport {
+		t.Fatalf("first operation result %+v, want peer-to-peer after the relay failure", r.res)
+	}
+	if n := cp.relayCount("Exec"); n != 1 {
+		t.Fatalf("relay saw %d Exec calls, want only the held one", n)
+	}
+	if n := cp.relayCount("AttachExec"); n != 0 {
+		t.Fatalf("relay saw %d AttachExec calls, want none", n)
 	}
 
 	if s.usesRelay() {
@@ -100,8 +112,10 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 }
 
 // TestSetInUseKeepsInstalledPeer checks the handle state rules directly: a
-// transient relay record does not hide a live installed session, and a
-// persistent relay fallback still reports the relay.
+// transient relay record does not replace the recorded transport of a live
+// installed session. It reads dataPath.inUse itself, because the public
+// Transport() derives the peer from the live session before it reads inUse
+// and so cannot show whether setInUse ignored the relay record.
 func TestSetInUseKeepsInstalledPeer(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
@@ -110,7 +124,18 @@ func TestSetInUseKeepsInstalledPeer(t *testing.T) {
 	if res, err := execOnce(t, s); err != nil || res.Transport != p2pTransport {
 		t.Fatalf("peer operation: result %+v, error %v", res, err)
 	}
+	inUse := func() ownsandv1.DataPathTransport {
+		s.dp.mu.Lock()
+		defer s.dp.mu.Unlock()
+		return s.dp.inUse
+	}
+	if got := inUse(); got != p2pTransport {
+		t.Fatalf("in-use transport %v with a live peer, want peer-to-peer", got)
+	}
 	s.dp.setInUse(relayTransport)
+	if got := inUse(); got != p2pTransport {
+		t.Fatalf("in-use transport %v after a transient relay record, want peer-to-peer", got)
+	}
 	if got := s.Transport(); got != p2pTransport {
 		t.Fatalf("transport %v after a transient relay record, want peer-to-peer", got)
 	}

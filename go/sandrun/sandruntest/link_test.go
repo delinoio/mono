@@ -160,3 +160,51 @@ func TestOwnSandLinkLifecycle(t *testing.T) {
 		t.Fatalf("get link for unknown organization: got %v, want NotFound", err)
 	}
 }
+
+func TestOwnSandLinkCreateOnly(t *testing.T) {
+	t.Parallel()
+	server := sandruntest.New()
+	t.Cleanup(server.Close)
+	orgID := server.AddOrganization("test").GetOrganizationId()
+	client, err := sandrun.New(sandrun.Options{BaseURL: server.URL, APIKey: server.AccessToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := client.OwnSandLinks()
+	const ownsandOrgID = "018f0000-0000-7000-8000-0000000000a1"
+	set := func(key string, createOnly bool, expectedID *string) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
+		return links.SetOwnSandLink(t.Context(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+			OrganizationId: orgID, OwnsandOrganizationId: ownsandOrgID, OwnsandApiKey: key,
+			ExpectedOwnsandLinkId: expectedID, CreateOnly: createOnly,
+		}))
+	}
+
+	someID := "018f0000-0000-7000-8000-0000000000b1"
+	if _, err := set("fixture-key-a", true, &someID); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("create_only with an expected ID: %v, want invalid_argument", err)
+	}
+	created, err := set("fixture-key-a", true, nil)
+	if err != nil {
+		t.Fatalf("create_only without a link: %v", err)
+	}
+	_, err = set("fixture-key-b", true, nil)
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition || len(connectErr.Details()) != 1 {
+		t.Fatalf("create_only over a link: %v, want failed_precondition with one detail", err)
+	}
+	value, err := connectErr.Details()[0].Value()
+	if _, ok := value.(*sandrunv1.OwnSandLinkAlreadyExists); err != nil || !ok {
+		t.Fatalf("detail = %v, %v, want OwnSandLinkAlreadyExists", value, err)
+	}
+	link, key := server.OwnSandLink(orgID)
+	if !proto.Equal(link, created.Msg.GetLink()) || key != "fixture-key-a" {
+		t.Fatal("create_only over a link changed the stored link or key")
+	}
+	// The default request still replaces the key.
+	if _, err := set("fixture-key-b", false, nil); err != nil {
+		t.Fatalf("default upsert: %v", err)
+	}
+	if _, key := server.OwnSandLink(orgID); key != "fixture-key-b" {
+		t.Fatalf("stored key = %q, want the replacement", key)
+	}
+}

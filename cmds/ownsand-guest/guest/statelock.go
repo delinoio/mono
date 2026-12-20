@@ -5,6 +5,7 @@ package guest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -60,7 +61,40 @@ func lockStateDir(dir string) (*stateLock, error) {
 		_ = f.Close()
 		return nil, ErrStateDirInUse
 	}
+	// The helper owns the directory now, so the flush below runs on every
+	// start, not only the one that created the directories: a start that
+	// found the directories of a crashed earlier start completes the flush
+	// that this earlier start did not finish.
+	if err := syncStateDirChain(dir); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("guest: sync state directory: %w", pathFree(err))
+	}
 	return &stateLock{file: f, dir: dir}, nil
+}
+
+// syncStateDirChain flushes the entries of dir and of each ancestor of dir, so
+// the name of every state path component (including the ones that
+// mkdirPrivateAll just created) survives a power loss. The flush of a
+// directory persists the names of its children, so the chain from dir up to
+// the root covers each component. The walk does not know which components an
+// earlier start created, and a start that crashed before the flush finished
+// leaves existing directories, so it repeats the flush on every start; the
+// cost is one directory sync per path component.
+//
+// An ancestor that the helper may not open is skipped: the helper did not
+// create it, because it could not have created a child inside it. Windows and
+// file systems without directory flush make syncRecordDirectory a no-op.
+func syncStateDirChain(dir string) error {
+	for current := dir; ; {
+		if err := syncRecordDirectory(current); err != nil && (current == dir || !errors.Is(err, fs.ErrPermission)) {
+			return err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return nil
+		}
+		current = parent
+	}
 }
 
 // release drops the lock and closes its file. It is safe to call more than once.

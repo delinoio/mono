@@ -4,6 +4,7 @@ import { isMessage, type DescService } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
+  createContextKey,
   type Interceptor,
   type Transport,
 } from "@connectrpc/connect";
@@ -56,6 +57,36 @@ const requireDetail: Interceptor = (next) => async (request) => {
 };
 
 /**
+ * The last moment at which a request may still be dispatched, on the wall
+ * clock and on the monotonic clock. The earlier of the two applies, so a
+ * clock change cannot extend it.
+ */
+export interface DispatchDeadline {
+  readonly wallMs: number;
+  readonly monotonicMs: number;
+}
+
+/** Milliseconds until the deadline; zero or negative once it has passed. */
+export function dispatchDeadlineRemainingMs(
+  deadline: DispatchDeadline,
+): number {
+  return Math.min(
+    deadline.wallMs - Date.now(),
+    deadline.monotonicMs - performance.now(),
+  );
+}
+
+/**
+ * Context value that a caller sets on a request that must not be dispatched
+ * after a deadline. The auth interceptor rechecks it once the access token
+ * is ready, because reading or refreshing the token can take arbitrarily
+ * long after the caller checked the deadline.
+ */
+export const dispatchDeadlineKey = createContextKey<
+  DispatchDeadline | undefined
+>(undefined, { description: "latest dispatch time of a request" });
+
+/**
  * The Connect transport of the console: binary Connect protocol to the
  * absolute API origin, with the Logto access token of the signed-in user.
  */
@@ -89,6 +120,15 @@ export function createApiTransport(
     }
     if (token === undefined) {
       throw new ConnectError("not signed in", Code.Unauthenticated);
+    }
+    const deadline = req.contextValues.get(dispatchDeadlineKey);
+    if (deadline !== undefined && dispatchDeadlineRemainingMs(deadline) <= 0) {
+      // Nothing was sent: the caller learns that its window closed while the
+      // token was prepared.
+      throw new ConnectError(
+        "the request deadline passed before dispatch",
+        Code.DeadlineExceeded,
+      );
     }
     req.header.set("Authorization", `Bearer ${token}`);
     return next(req);

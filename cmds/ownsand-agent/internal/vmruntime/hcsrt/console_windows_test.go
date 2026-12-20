@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +70,11 @@ func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 		conn.Close()
 		want = append(want, msg...)
 	}
+	// The buffered pipe can accept the writes before the copy reads them, and
+	// a closer count of 0 also holds before the last connection starts. Wait
+	// until the log holds every message, so the copy has read the last
+	// connection, before the closer count proves that its closer returned.
+	f.waitConsoleLog(string(want))
 	// Remove the pipe, so the runtime cannot dial again; its live connection,
 	// if any, ends with the listener. The VM has not stopped.
 	f.listener.Close()
@@ -88,6 +94,36 @@ func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("console.log = %q, want every connection appended: %q", got, want)
+	}
+}
+
+// waitConsoleLog polls until console.log holds exactly want and the copy still
+// runs, so the VM stop that follows cannot interrupt a pending read. A log that
+// never reaches want, or a copy that ends first, fails the test with the last
+// contents.
+func (f *consoleFixture) waitConsoleLog(want string) {
+	f.t.Helper()
+	path := filepath.Join(f.dir, consoleFile)
+	deadline := time.NewTimer(consoleFixtureBound)
+	defer deadline.Stop()
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		got, err := os.ReadFile(path)
+		if err == nil && string(got) == want {
+			requireOpenSignal(f.t, f.v.consoleDone, "console completion before shutdown")
+			return
+		}
+		select {
+		case <-f.v.consoleDone:
+			f.t.Fatalf("copyConsole returned before shutdown while waiting for %q in console.log", want)
+		case <-deadline.C:
+			if err != nil {
+				f.t.Fatalf("waiting for %q in console.log timed out after %s, last read error: %v", want, consoleFixtureBound, err)
+			}
+			f.t.Fatalf("waiting for %q in console.log timed out after %s, last contents: %q", want, consoleFixtureBound, got)
+		case <-poll.C:
+		}
 	}
 }
 
@@ -126,6 +162,24 @@ func startBuildVMConsoleFixture(t *testing.T, name, path string) *buildVMConsole
 		waitBuildVMConsole(t, b)
 	})
 	go b.copyConsole(pipe, path)
+	return f
+}
+
+// startBuildVMConsoleDialerFixture runs BuildVM.copyConsoleWith with dial and
+// no named pipe. Cleanup stops the VM and waits for the copy worker.
+func startBuildVMConsoleDialerFixture(t *testing.T, path string, dial consoleDialer) *buildVMConsoleFixture {
+	t.Helper()
+	b := newTestBuildVM()
+	f := &buildVMConsoleFixture{
+		build: b,
+		stop:  sync.OnceFunc(func() { close(b.stop) }),
+		exit:  sync.OnceFunc(func() { close(b.sys.exited) }),
+	}
+	t.Cleanup(func() {
+		f.stop()
+		waitBuildVMConsole(t, b)
+	})
+	go b.copyConsoleWith(dial, path)
 	return f
 }
 
@@ -290,6 +344,10 @@ func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 		conn.Close()
 		want = append(want, msg...)
 	}
+	// A closer count of 0 also holds before the last connection starts, so
+	// wait until the log holds every message before the count proves that the
+	// closer of the last connection returned.
+	waitForBuildVMConsoleMarker(t, f.build, path, string(want))
 	f.listener.Close()
 	waitConsoleClosers(t, 0)
 	select {
@@ -350,13 +408,22 @@ func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
 }
 
 // A console log that cannot open ends copyConsole at once, without a dial,
-// and still closes b.console.
+// and still closes b.console. A counting dialer proves the zero dials: a
+// listener timeout cannot, because go-winio retries a dial that ends at once.
+// The dialer fails at once, so a dial attempt fails the test on its count and
+// not on a timeout.
 func TestBuildVMConsoleLogOpenFailureReturnsWithoutDial(t *testing.T) {
 	// The parent directory does not exist, so OpenFile fails.
 	path := filepath.Join(t.TempDir(), "missing", consoleFile)
-	f := startBuildVMConsoleFixture(t, "openfail", path)
-	expectBuildVMConsoleAcceptTimeout(t, f.listener, 1)
+	var dials atomic.Int32
+	f := startBuildVMConsoleDialerFixture(t, path, func() (net.Conn, error) {
+		dials.Add(1)
+		return nil, errors.New("unexpected console dial after a failed log open")
+	})
 	waitBuildVMConsole(t, f.build)
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("console dialer called %d times after a failed log open, want 0", got)
+	}
 	waitConsoleClosers(t, 0)
 }
 
@@ -450,26 +517,64 @@ func TestBuildVMConsoleStalledWriteTimesOut(t *testing.T) {
 	checkBuildVMConsoleConnClosed(t, conn)
 }
 
+// The fixture cleanup, which runs when the early-return subtest ends, stops
+// the build VM and waits for copyConsole while the guest connection is still
+// open. The parent test, and not the subtest, closes the guest endpoint, and
+// only after it observes the worker exit, so the test cannot pass because the
+// accept helper closed the connection first.
 func TestBuildVMConsoleCleanupClosesLiveConnection(t *testing.T) {
 	var f *buildVMConsoleFixture
 	var conn net.Conn
+	// Registered before the subtest, so it runs after the subtest's fixture
+	// cleanup and still closes the guest endpoint when an assertion fails.
+	t.Cleanup(func() {
+		if conn != nil {
+			conn.Close()
+		}
+	})
 	if !t.Run("early-return", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), consoleFile)
 		f = startBuildVMConsoleFixture(t, "cleanup", path)
-		conn = acceptBuildVMConsole(t, f.listener, 1)
+		// Do not register a close of the guest endpoint here: the cleanup of
+		// this subtest runs the fixture cleanup, and the guest connection
+		// must stay live until it has ended the worker.
+		accepted, err := acceptWithin(f.listener, 1, consoleFixtureBound)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn = accepted
 		waitConsoleClosers(t, 1)
+		requireOpenSignal(t, f.build.console, "build console completion before fixture cleanup")
 	}) {
 		return
 	}
 
 	checkBuildVMConsoleListenerClosed(t, f.listener)
-	checkBuildVMConsoleConnClosed(t, conn)
 	select {
 	case <-f.build.console:
 	default:
 		t.Fatal("fixture cleanup returned before copyConsole ended")
 	}
 	waitConsoleClosers(t, 0)
+	// The worker has exited and the parent has not closed the guest endpoint
+	// yet, so a write fails because the worker end is gone, not because the
+	// guest endpoint is closed.
+	checkBuildVMConsolePeerGone(t, conn)
+	conn.Close()
+	checkBuildVMConsoleConnClosed(t, conn)
+}
+
+// checkBuildVMConsolePeerGone requires that a write on the guest endpoint
+// fails because the worker end is gone and the guest endpoint is still open.
+func checkBuildVMConsolePeerGone(t *testing.T, conn net.Conn) {
+	t.Helper()
+	err := writeWithin(conn, 1, []byte("x"), buildVMConsoleProbeBound)
+	if err == nil {
+		t.Fatal("guest write succeeded after the worker exited, want the worker end gone")
+	}
+	if errors.Is(err, os.ErrClosed) || errors.Is(err, errConsoleFixtureTimeout) {
+		t.Fatalf("guest write after worker exit = %v, want a worker-end-gone error on a still open guest endpoint", err)
+	}
 }
 
 func checkBuildVMConsoleConnClosed(t *testing.T, conn net.Conn) {

@@ -199,6 +199,77 @@ describe("pagination", () => {
     expect(request.owner.case).toBe("ownedByCaller");
   });
 
+  test("honors an inherited page size getter on every page and for the unary call", async () => {
+    // A class instance whose `pageSize` is a prototype getter is a valid init
+    // shape: the unary call reads it. `structuredClone` would drop it.
+    class GetterRequest {
+      organizationId = ORG;
+      backing = 4;
+      get pageSize(): number {
+        return this.backing;
+      }
+    }
+    const seen: ListRequestsRequest[] = [];
+    const server = fakeServer((router) => {
+      router.service(WorkService, {
+        listRequests: (req) => {
+          seen.push(req);
+          return {
+            requests: [{ requestId: `r-${req.pageToken}` }],
+            nextPageToken: req.pageToken === "" ? "p2" : "",
+          };
+        },
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "test-token",
+    });
+
+    await client.work.listRequests(new GetterRequest());
+    expect(seen.map((r) => r.pageSize)).toEqual([4]);
+    seen.length = 0;
+
+    const request = new GetterRequest();
+    const iterator = client.iterate.requests(request);
+    // Created but not started: a change before the first next() applies.
+    request.backing = 6;
+    const first = await iterator.next();
+    expect(first.value?.requestId).toBe("r-");
+    // After the first page the snapshot is stable.
+    request.backing = 9;
+    const rest = await collect(iterator);
+    expect(rest.map((r) => r.requestId)).toEqual(["r-p2"]);
+    expect(seen.map((r) => r.pageToken)).toEqual(["", "p2"]);
+    expect(seen.map((r) => r.pageSize)).toEqual([6, 6]);
+    expect(seen.every((r) => r.organizationId === ORG)).toBe(true);
+  });
+
+  test("a plain object request keeps its page size on every page", async () => {
+    const seen: ListRequestsRequest[] = [];
+    const server = fakeServer((router) => {
+      router.service(WorkService, {
+        listRequests: (req) => {
+          seen.push(req);
+          return {
+            requests: [{ requestId: `r-${req.pageToken}` }],
+            nextPageToken: req.pageToken === "" ? "p2" : "",
+          };
+        },
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "test-token",
+    });
+    await collect(
+      client.iterate.requests({ organizationId: ORG, pageSize: 7 }),
+    );
+    expect(seen.map((r) => r.pageSize)).toEqual([7, 7]);
+  });
+
   test("stops early when the caller stops iterating", async () => {
     const seen: ListOrganizationsRequest[] = [];
     const server = fakeServer((router) => {

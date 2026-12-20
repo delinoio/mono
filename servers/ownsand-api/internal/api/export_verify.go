@@ -277,11 +277,18 @@ func (s *Service) claimExportVerifyChunk(ctx context.Context, period *lease.Peri
 			return errExportVerifyLeaseEnded
 		}
 		retryAfter := now.Add(s.exportVerifyPoll())
+		// The pass cutoff only selects due rows. A row without a deadline can
+		// be committed after that sample and be read by a later chunk, so its
+		// first-sight delay starts at a fresh sample taken at this claim.
+		var firstSight time.Time
 		for _, r := range due {
 			after := retryAfter
 			if r.after == nil {
+				if firstSight.IsZero() {
+					firstSight = s.now()
+				}
 				// Upload URLs can still be valid for a full lifetime.
-				after = now.Add(s.exportVerifyDelay())
+				after = firstSight.Add(s.exportVerifyDelay())
 			}
 			err := tx.QueryRow(ctx, `UPDATE snapshots SET export_verify_after = $2 WHERE snapshot_id = $1
 				AND clock_timestamp() < $3::timestamptz RETURNING export_verify_after`, r.snapshotID, after, expiry).Scan(&after)

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  changesetPackages,
+  CoverageProblem,
+  coverageProblems,
+  isSourcePath,
+  isTestPath,
+} from "./change-coverage.mjs";
+
+const packages = [
+  { dir: "cmds/ownsand", name: "ownsand-cli" },
+  { dir: "apps/sandcrew", name: "sandcrew-console" },
+];
+
+const kinds = (problems) => problems.map((p) => `${p.kind} ${p.name}`).sort();
+
+test("test and source paths are told apart", () => {
+  for (const path of [
+    "cmds/ownsand/internal/cli/sandbox_test.go",
+    "apps/sandcrew/src/console.test.tsx",
+    "apps/sandcrew/e2e/chat.e2e.ts",
+    "cmds/ownsand/internal/cli/testdata/x.json",
+  ]) {
+    assert.ok(isTestPath(path), path);
+  }
+  assert.ok(isSourcePath("cmds/ownsand/internal/cli/sandbox.go"));
+  assert.ok(!isSourcePath("apps/sandcrew/CHANGELOG.md"));
+  assert.ok(!isSourcePath("apps/sandcrew/README.md"));
+});
+
+test("changeset front matter lists package names", () => {
+  assert.deepEqual(
+    changesetPackages(
+      "---\n\"ownsand-cli\": patch\n'sandcrew-console': minor\n---\n\nText.\n",
+    ),
+    ["ownsand-cli", "sandcrew-console"],
+  );
+  assert.deepEqual(changesetPackages("---\n---\n"), []);
+  assert.equal(changesetPackages("no front matter"), null);
+});
+
+test("a source change needs a changeset and a test change", () => {
+  assert.deepEqual(
+    kinds(
+      coverageProblems({
+        paths: ["cmds/ownsand/internal/cli/sandbox.go"],
+        packages,
+        changesets: {},
+      }),
+    ),
+    [
+      `${CoverageProblem.MissingChangeset} ownsand-cli`,
+      `${CoverageProblem.MissingTest} ownsand-cli`,
+    ],
+  );
+});
+
+test("a changeset that names the package and a test change satisfy the check", () => {
+  const problems = coverageProblems({
+    paths: [
+      "cmds/ownsand/internal/cli/sandbox.go",
+      "cmds/ownsand/internal/cli/sandbox_test.go",
+      ".changeset/fix.md",
+    ],
+    packages,
+    changesets: {
+      ".changeset/fix.md": '---\n"ownsand-cli": patch\n---\n\nFix.\n',
+    },
+  });
+  assert.deepEqual(problems, []);
+});
+
+test("a changeset for another package does not count, an empty one does", () => {
+  const paths = [
+    "apps/sandcrew/src/pages/session-chat.tsx",
+    "apps/sandcrew/src/console.test.tsx",
+  ];
+  assert.deepEqual(
+    kinds(
+      coverageProblems({
+        paths,
+        packages,
+        changesets: { ".changeset/x.md": '---\n"ownsand-cli": patch\n---\n' },
+      }),
+    ),
+    [`${CoverageProblem.MissingChangeset} sandcrew-console`],
+  );
+  assert.deepEqual(
+    coverageProblems({
+      paths,
+      packages,
+      changesets: { ".changeset/x.md": "---\n---\n\nNo release.\n" },
+    }),
+    [],
+  );
+});
+
+test("--allow-untested skips only the test rule", () => {
+  assert.deepEqual(
+    kinds(
+      coverageProblems({
+        paths: ["apps/sandcrew/src/pages/session-chat.tsx"],
+        packages,
+        changesets: {},
+        allowUntested: true,
+      }),
+    ),
+    [`${CoverageProblem.MissingChangeset} sandcrew-console`],
+  );
+});
+
+test("documentation, test-only and non-deployed changes need nothing", () => {
+  assert.deepEqual(
+    coverageProblems({
+      paths: [
+        "apps/sandcrew/README.md",
+        "apps/sandcrew/src/console.test.tsx",
+        "internal/util/util.go",
+        "docs/x.md",
+      ],
+      packages,
+      changesets: {},
+    }),
+    [],
+  );
+});

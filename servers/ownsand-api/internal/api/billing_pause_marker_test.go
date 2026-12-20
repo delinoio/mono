@@ -558,22 +558,22 @@ func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 		o.Timing.CommandWait = 4 * fixtureLockTimeout
 		// The ordering semaphore reserves half the worker pool for other
 		// work. Keep the inherited pool for the observer and peer.
-		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceSlots+1))
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceOrgSlots+1))
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
 	})
 	peer := f.env.StartPeer()
 	// The sandbox IDs are time ordered and the pass starts its targets in ID
-	// order, so the hogs take the 8 slots and the adopted sandbox and the
+	// order, so the hogs take the 4 slots of the organization and the adopted sandbox and the
 	// control wait for a slot.
 	var hogs []string
-	for i := 0; i < billingEnforceSlots; i++ {
+	for i := 0; i < billingEnforceOrgSlots; i++ {
 		hogs = append(hogs, f.create(t))
 	}
 	adopted, control := f.create(t), f.create(t)
 	f.suspendAll(t, append(append([]string{}, hogs...), adopted, control)...)
 
-	hold := holdSlots(f.agent, billingEnforceSlots, func(cmd *ownsandv1.AgentCommand) bool {
+	hold := holdSlots(f.agent, billingEnforceOrgSlots, func(cmd *ownsandv1.AgentCommand) bool {
 		for _, id := range hogs {
 			if cmd.GetResumeSandbox().GetSandboxId() == id {
 				return true
@@ -593,8 +593,8 @@ func TestCallerPauseCancelsSelectedResume(t *testing.T) {
 		expectSandboxOrderLocks(t, f.env, hogs, 0)
 	})
 	defer finishPass()
-	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceSlots })
-	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceSlots)
+	testenv.Eventually(t, "every slot of the pass holds an unanswered resume", func() bool { return hold.heldCount() == billingEnforceOrgSlots })
+	expectSandboxOrderLocks(t, f.env, hogs, billingEnforceOrgSlots)
 
 	// The peer cannot confirm the pause. The caller adopts it through the
 	// instance that owns the channel before the selected resume dispatches.

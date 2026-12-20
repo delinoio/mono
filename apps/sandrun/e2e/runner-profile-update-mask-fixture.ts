@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { equals, type MessageInitShape } from "@bufbuild/protobuf";
+import { clone, equals, type MessageInitShape } from "@bufbuild/protobuf";
 import { ConnectError, createClient } from "@connectrpc/connect";
 import {
   AuditAction,
@@ -53,6 +53,7 @@ async function checkRunnerProfileUpdateMasks() {
 
   const omitted = await checkRejection({});
   const empty = await checkRejection({ updateMask: { paths: [] } });
+  const seeded = (await read()).profile;
   const auditBefore = structuredClone(await history());
   const { profile } = await profiles.updateRunnerProfile({
     ...request,
@@ -61,12 +62,30 @@ async function checkRunnerProfileUpdateMasks() {
   const stored = await read();
   const after = await history();
   const [updated, ...events] = after.events;
+  // A name-only mask changes the name and the GitHub label derived from it, and
+  // refreshes the update time. Every other writable field must keep its seeded
+  // value, which the omitted request fields (such as warm_count) must not
+  // overwrite.
+  const withoutNameChange = (value: typeof seeded) => {
+    if (value === undefined) return undefined;
+    const copy = clone(RunnerProfileSchema, value);
+    copy.name = "";
+    copy.githubLabel = "";
+    copy.updateTime = undefined;
+    return copy;
+  };
+  const seededWithoutName = withoutNameChange(seeded);
+  const storedWithoutName = withoutNameChange(stored.profile);
 
   return {
     omitted,
     empty,
     name: stored.profile?.name,
     githubLabel: stored.profile?.githubLabel,
+    preservedUnmaskedFields:
+      seededWithoutName !== undefined &&
+      storedWithoutName !== undefined &&
+      equals(RunnerProfileSchema, storedWithoutName, seededWithoutName),
     responseMatchesStored: equals(
       GetRunnerProfileResponseSchema,
       { ...stored, profile },
@@ -109,11 +128,14 @@ async function checkRunnerProfileValidation() {
     return profiles
       .updateRunnerProfile({ ...id, profile, updateMask: { paths } })
       .then(
-        () => null,
-        (error: unknown) => ConnectError.from(error).code,
+        () => undefined,
+        (error: unknown) => ConnectError.from(error),
       );
   }
 
+  // The seeded legacy path is invalid too, so the workspace-path rule would
+  // also reject this update with InvalidArgument if the Windows guest check were
+  // gone. Only the rejection message tells the two rules apart.
   const keptWindows = await tryUpdate({ warmCount: 1 }, ["warm_count"]);
   const relativePath = await tryUpdate(
     { ...supportedGuest, workspacePath: "work" },
@@ -163,10 +185,13 @@ async function checkRunnerProfileValidation() {
   return {
     seededLegacyPath: before.profile?.workspacePath,
     seededGuestOs: before.profile?.guestOs,
-    keptWindows,
-    relativePath,
-    unknownPriority,
-    mismatchedSource,
+    keptWindows: {
+      code: keptWindows?.code ?? null,
+      message: keptWindows?.rawMessage ?? null,
+    },
+    relativePath: relativePath?.code ?? null,
+    unknownPriority: unknownPriority?.code ?? null,
+    mismatchedSource: mismatchedSource?.code ?? null,
     profileUnchanged,
     auditUnchanged,
     saved: {

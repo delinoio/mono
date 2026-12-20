@@ -338,9 +338,11 @@ func provisionAndShutdownMacOS(ctx context.Context, dial guestclient.Dialer, exi
 		// can match context.Canceled or context.DeadlineExceeded with
 		// errors.Is. The guest can report the build deadline slightly before
 		// the build context's own timer fires, which
-		// endedBuildContextError covers. The build context's cause stays in
-		// the chain when it differs from that error.
-		if ctxErr := endedBuildContextError(ctx, err); ctxErr != nil {
+		// endedBuildContextError covers when the command inherited the build
+		// deadline; a command timeout that is earlier than the build deadline
+		// is a command failure. The build context's cause stays in the chain
+		// when it differs from that error.
+		if ctxErr := endedBuildContextError(ctx, cctx, err); ctxErr != nil {
 			interrupted := fmt.Errorf("imagebuild: provisioning command %q interrupted: %w", cmd[0], ctxErr)
 			if cause := context.Cause(ctx); cause != nil && cause != ctxErr {
 				return "", errors.Join(interrupted, cause)

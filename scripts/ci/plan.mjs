@@ -260,7 +260,13 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // Go checks. The package manifest
 // also stays a workspace and fixtures input through `isWorkspaceManifest`,
 // because the package declares no scripts that the workspace jobs would run.
+// The guest helper license and the copy that the `imagebuild` package embeds
+// with `go:embed` are read by `TestGuestLicenseCopyMatchesTheSource`, which
+// pins the copy to the source, so a change to either file alone must select
+// the Go checks. The license of any other command stays unselected.
 const goTestInputs = new Set([
+  "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
+  "cmds/ownsand-guest/LICENSE",
   "cmds/ownsand-agent/images/linux/.gitattributes",
   "cmds/ownsand-agent/images/linux/build-image.sh",
   "cmds/ownsand-agent/images/linux/build-kernel.sh",

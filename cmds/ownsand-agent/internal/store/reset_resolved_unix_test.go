@@ -137,7 +137,28 @@ func TestResetDirBeforeWipeFailurePreservesResolvedRoot(t *testing.T) {
 func TestResetDirAbsentResolvedRootStaysAbsent(t *testing.T) {
 	t.Parallel()
 	f := newResolvedRootFixture(t)
-	missing := filepath.Join(filepath.Dir(f.spelled), "missing")
+	// filepath.Dir and filepath.Join clean "link/.." away, which would hand
+	// ResetDirBeforeWipe the lexical path <base>/missing. Split keeps the raw
+	// parent spelling, so the argument stays <base>/link/../missing, whose
+	// kernel resolution is <base>/real/missing.
+	parent, _ := filepath.Split(f.spelled)
+	missing := parent + "missing"
+	if missing == filepath.Clean(missing) {
+		t.Fatalf("argument %q is already clean; the symlinked parent was lost", missing)
+	}
+	lexicalMissing := filepath.Join(filepath.Dir(f.lexical), "missing")
+	physicalMissing := filepath.Join(filepath.Dir(f.resolved), "missing")
+	// A decoy at the lexical path catches an implementation that cleans the
+	// argument before resolving it.
+	if err := os.MkdirAll(lexicalMissing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decoyMarker := filepath.Join(lexicalMissing, "sentinel")
+	if err := os.WriteFile(decoyMarker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireAbsent(t, physicalMissing)
+
 	called := false
 	if err := ResetDirBeforeWipe(missing, func() error { called = true; return nil }); err != nil {
 		t.Fatalf("ResetDirBeforeWipe: %v", err)
@@ -145,6 +166,6 @@ func TestResetDirAbsentResolvedRootStaysAbsent(t *testing.T) {
 	if called {
 		t.Fatal("callback ran for an absent root")
 	}
-	requireAbsent(t, filepath.Join(filepath.Dir(f.resolved), "missing"))
-	requireAbsent(t, filepath.Join(filepath.Dir(f.lexical), "missing"))
+	requireAbsent(t, physicalMissing)
+	requireExists(t, decoyMarker)
 }

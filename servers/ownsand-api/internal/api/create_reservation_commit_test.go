@@ -182,11 +182,26 @@ func waitStreamDrained(t *testing.T, agent *testenv.FakeAgent, sequence uint64, 
 	})
 }
 
+// Heartbeat sequences of the no-command checks. A check waits for the first
+// acknowledgement of its sequence in everything the stream has received, so two
+// checks on one stream must use different sequences: the later check would
+// otherwise match the earlier acknowledgement at once and miss a command that
+// the control plane queued after it.
+const (
+	// firstNoCreateSequence marks the first check on a device's stream.
+	firstNoCreateSequence uint64 = 571
+	// secondNoCreateSequence marks a later check on a stream that already
+	// had one, such as the replacement stream after the sandbox reached its
+	// terminal state.
+	secondNoCreateSequence uint64 = 574
+)
+
 // assertNoCreateCommands checks the device's command stream through a
-// heartbeat acknowledgement sent after the faulted call stopped.
-func assertNoCreateCommands(t *testing.T, agent *testenv.FakeAgent) {
+// heartbeat acknowledgement sent after the faulted call stopped. The sequence
+// must be one that no earlier check on the same device used.
+func assertNoCreateCommands(t *testing.T, agent *testenv.FakeAgent, sequence uint64) {
 	t.Helper()
-	waitStreamDrained(t, agent, 571, "heartbeat after reservation recovery")
+	waitStreamDrained(t, agent, sequence, "heartbeat after reservation recovery")
 	for _, cmd := range agent.Commands() {
 		if cmd.GetCreateSandbox() != nil || cmd.GetImportSnapshot() != nil {
 			t.Fatalf("unexpected command for the unsent reservation: %v", cmd)
@@ -283,7 +298,7 @@ func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
 					t.Fatalf("delete end reason = %v, want %v", sb.GetEndReason(), deletedByCaller)
 				}
 				assertCreateRecoveryAudits(t, env, org.ID, id, deletedByCaller)
-				assertNoCreateCommands(t, agent)
+				assertNoCreateCommands(t, agent, firstNoCreateSequence)
 				connStaysOpen(t, original)
 				return
 			}
@@ -316,7 +331,7 @@ func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
 				t.Fatalf("replay after recovery = %v, want failed sandbox %s", sb, id)
 			}
 			connStaysOpen(t, original)
-			assertNoCreateCommands(t, agent)
+			assertNoCreateCommands(t, agent, firstNoCreateSequence)
 			if !tc.importSnapshot {
 				assertLastSlotReusable(t, org, dev.ID)
 			}
@@ -413,7 +428,7 @@ func TestCreateSandboxReservationSettlesBeforeRecoveryRead(t *testing.T) {
 				assertImportCreateFailed(t, org, id, dev.ID)
 			}
 			connStaysOpen(t, original)
-			assertNoCreateCommands(t, agent)
+			assertNoCreateCommands(t, agent, firstNoCreateSequence)
 			assertLastSlotReusable(t, org, dev.ID)
 		})
 	}
@@ -456,9 +471,9 @@ func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) 
 			waitForBlockedFixtureQuery(t, env, createKeyLockWaitPattern, holderPID)
 
 			if replace {
-				assertNoCreateCommands(t, replacement)
+				assertNoCreateCommands(t, replacement, firstNoCreateSequence)
 			} else {
-				assertNoCreateCommands(t, agent)
+				assertNoCreateCommands(t, agent, firstNoCreateSequence)
 			}
 			wantCreateError(t, done, connect.CodeInternal)
 			waitConnClosed(t, original)
@@ -477,7 +492,7 @@ func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) 
 				t.Fatalf("end reason = %v, want %v", sb.GetEndReason(), lost)
 			}
 			assertCreateRecoveryAudits(t, env, org.ID, id, lost)
-			assertNoCreateCommands(t, replacement)
+			assertNoCreateCommands(t, replacement, secondNoCreateSequence)
 			assertLastSlotReusable(t, org, dev.ID)
 		})
 	}

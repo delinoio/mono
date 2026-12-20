@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -328,7 +329,19 @@ func TestStatusEmailsAreDeduplicated(t *testing.T) {
 			t.Fatalf("unexpected email %s: %s", m.Kind, m.Text)
 		}
 	}
-	if len(f.email.Messages()) != 2 {
+	// Exactly the owner and the admin each get one blocked notice; the viewer
+	// is not an eligible recipient.
+	got := f.orgEmails()
+	sort.Strings(got)
+	kind := string(email.KindOrganizationBlocked)
+	want := []string{
+		kind + ">" + fmt.Sprintf("admin-%d@example.com", f.lastAccountSeq),
+		kind + ">" + fmt.Sprintf("owner-%d@example.com", f.lastAccountSeq),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("blocked notice recipients = %v, want %v", got, want)
+	}
+	if len(f.email.Messages()) != len(want) {
 		t.Fatalf("%d emails, want one to the owner and one to the admin", len(f.email.Messages()))
 	}
 }

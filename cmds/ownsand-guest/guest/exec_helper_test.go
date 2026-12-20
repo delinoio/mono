@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -26,7 +27,11 @@ const (
 	// helperWaitFileEnv names a file where the "sleep" mode records how long
 	// its wait lasted, measured by the child around the wait only.
 	helperWaitFileEnv = "OWNSAND_GUEST_TEST_HELPER_WAIT_FILE"
-	helperLifetime    = 60 * time.Second
+	// helperLeaderPidFileEnv optionally names a file where the "spawn" mode
+	// records its own pid, so that a test can observe when the direct child
+	// ends.
+	helperLeaderPidFileEnv = "OWNSAND_GUEST_TEST_HELPER_LEADER_PID_FILE"
+	helperLifetime         = 60 * time.Second
 	// helperChildMarker is a positional test-binary argument, placed after
 	// "--", that only helper children receive. The environment is not a safe
 	// switch because a runner can export the helper variables to every test
@@ -44,7 +49,8 @@ func isHelperChild() bool {
 // TestHelperProcess runs in a separate test process. The "exit" mode exits
 // immediately. The "sleep" mode waits for a stop request or its deadline.
 // The "spawn" mode starts a "sleep" child that inherits both output pipes
-// and exits after recording the child's PID for liveness checks.
+// and exits after recording the child's PID for liveness checks. When
+// helperLeaderPidFileEnv is set, it first records its own PID there.
 func TestHelperProcess(t *testing.T) {
 	t.Parallel()
 	if !isHelperChild() {
@@ -86,6 +92,11 @@ func TestHelperProcess(t *testing.T) {
 		}
 		os.Exit(0)
 	case "spawn":
+		if leaderFile := os.Getenv(helperLeaderPidFileEnv); leaderFile != "" {
+			if err := os.WriteFile(leaderFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				os.Exit(7)
+			}
+		}
 		child := exec.Command(helperCommand()[0], helperCommand()[1:]...)
 		child.Env = append(os.Environ(), helperModeEnv+"=sleep", helperPidFileEnv+"=")
 		child.Stdout = os.Stdout
@@ -258,21 +269,63 @@ func TestExecHelpersIgnoreRunnerEnvironment(t *testing.T) {
 	}
 }
 
+// helperProcessPassed matches the line that the Go test runner prints when
+// TestHelperProcess completes, whatever its reported duration. A process that
+// exits through the helper dispatcher exits with status 0 but never prints it.
+var helperProcessPassed = regexp.MustCompile(`(?m)^--- PASS: TestHelperProcess \(`)
+
+// runHelperProcessWithMode runs TestHelperProcess in verbose mode with the
+// helper mode inherited from the environment, and with extra arguments after
+// the test flags. It fails the test when the child cannot run.
+func runHelperProcessWithMode(t *testing.T, mode string, extraArgs ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	args := append([]string{"-test.run=^TestHelperProcess$", "-test.v"}, extraArgs...)
+	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	cmd.Env = append(os.Environ(), helperModeEnv+"="+mode)
+	output, err := cmd.CombinedOutput()
+	return string(output), err
+}
+
+// requireHelperProcessCompleted accepts only a child that exited with status 0
+// and reported that TestHelperProcess passed.
+func requireHelperProcessCompleted(mode, output string, err error) error {
+	if err != nil {
+		return fmt.Errorf("ordinary run with inherited mode %q failed: %w\n%s", mode, err, output)
+	}
+	if !helperProcessPassed.MatchString(output) {
+		return fmt.Errorf("ordinary run with inherited mode %q exited with status 0 without reporting that TestHelperProcess passed\n%s", mode, output)
+	}
+	return nil
+}
+
 // TestHelperProcessIgnoresInheritedMode checks that a runner that exports a
 // helper mode to every test process does not make an ordinary test run exit
-// through the helper dispatcher.
+// through the helper dispatcher. Status 0 alone is not enough, because the
+// "exit" dispatcher also exits with status 0, before Go reports completion.
 func TestHelperProcessIgnoresInheritedMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"bogus", "exit", "spawn"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcess$")
-			cmd.Env = append(os.Environ(), helperModeEnv+"="+mode)
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("ordinary run with inherited mode %q failed: %v\n%s", mode, err, output)
+			output, err := runHelperProcessWithMode(t, mode)
+			if err := requireHelperProcessCompleted(mode, output, err); err != nil {
+				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// A control run that enters the "exit" dispatcher also exits with status 0, so
+// the ordinary-run check has to reject it by its missing completion line.
+func TestHelperProcessCompletionCheckRejectsDispatch(t *testing.T) {
+	t.Parallel()
+	output, err := runHelperProcessWithMode(t, "exit", "--", helperChildMarker)
+	if err != nil {
+		t.Fatalf("the dispatching control run failed: %v\n%s", err, output)
+	}
+	if err := requireHelperProcessCompleted("exit", output, err); err == nil {
+		t.Fatalf("a run that dispatched the exit mode passed the ordinary-run check\n%s", output)
 	}
 }

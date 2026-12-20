@@ -139,6 +139,7 @@ type ghWorld struct {
 	manualRedelivery  bool
 	labelClaimTimeout time.Duration
 	surplusAckTimeout time.Duration
+	warmReclaimBudget time.Duration
 	env               *testenv.Env
 	os                *ownsandfake.Fake
 	gh                *githubfake.Fake
@@ -158,6 +159,8 @@ type worldOpts struct {
 	labelClaimTimeout time.Duration
 	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
 	surplusAckTimeout time.Duration
+	// warmReclaimTimeout overrides the provider call budget of a warm reclaim when set.
+	warmReclaimTimeout time.Duration
 	// createTimeout overrides the work engine's CreateSandbox budget when
 	// set. A fixture that holds the fake CreateSandbox call open raises it
 	// above the fixture's own deadline, so the engine's inner budget (one
@@ -176,7 +179,7 @@ type worldOpts struct {
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
 	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
-		ghLogs: &testenv.SafeBuffer{}, manualRedelivery: o.manualRedelivery, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout}
+		ghLogs: &testenv.SafeBuffer{}, manualRedelivery: o.manualRedelivery, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout, warmReclaimBudget: o.warmReclaimTimeout}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
 	var clock atomic.Pointer[testenv.Clock]
@@ -241,7 +244,7 @@ func (w *ghWorld) githubOptions(now func() time.Time) github.Options {
 	return github.Options{
 		Client:        githubapi.New(w.gh.Config(), nil, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), now),
 		WebhookSecret: w.gh.WebhookSecret,
-		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: interval, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout},
+		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: interval, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout, WarmReclaimRemovalTimeout: w.warmReclaimBudget},
 	}
 }
 
@@ -478,6 +481,46 @@ func (w *ghWorld) runnersIn(t *testing.T, state sandrunv1.RunnerState) []*sandru
 		}
 	}
 	return out
+}
+
+// warmSnapshot holds the runner counts that one ListRunners response
+// yields. A poll that compares several counts derives all of them from one
+// snapshot: separate reads can straddle a state change and then report a
+// combination that never existed at one moment.
+type warmSnapshot struct {
+	// waitingByInstallation counts the WAITING_FOR_WORK runners per GitHub
+	// installation.
+	waitingByInstallation map[int64]int
+	// waiting counts the WAITING_FOR_WORK runners of all installations.
+	waiting int
+	// total counts every runner in the response, ended runners included.
+	total int
+}
+
+// newWarmSnapshot derives the counts from one ListRunners response.
+func newWarmSnapshot(runners []*sandrunv1.Runner) warmSnapshot {
+	s := warmSnapshot{waitingByInstallation: map[int64]int{}, total: len(runners)}
+	for _, r := range runners {
+		if r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+			s.waitingByInstallation[r.GetGithubInstallationId()]++
+			s.waiting++
+		}
+	}
+	return s
+}
+
+// hasPools reports whether installations 501 and 502 hold exactly the given
+// numbers of waiting runners and no other installation holds one.
+func (s warmSnapshot) hasPools(want501, want502 int) bool {
+	return s.waitingByInstallation[501] == want501 && s.waitingByInstallation[502] == want502 &&
+		s.waiting == want501+want502
+}
+
+// runnerSnapshot reads the runner list once and derives every count from that
+// single response.
+func (w *ghWorld) runnerSnapshot(t *testing.T) warmSnapshot {
+	t.Helper()
+	return newWarmSnapshot(w.runners(t))
 }
 
 // webhookCounts returns sandrun_webhook_deliveries_total by result.

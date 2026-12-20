@@ -125,7 +125,14 @@ type archiveExtractor struct {
 // extractArchive extracts the tar archive r into the directory dir, which
 // must exist and be empty. It rejects entries with absolute paths, entries
 // that resolve outside dir, symbolic links whose targets point outside dir
-// and hard links to paths outside the archive. Distinct guest directory
+// and hard links to paths outside the archive. A hard link to a staged
+// symbolic link links the symbolic link itself and the new name is checked
+// like a symbolic link; extraction fails when the filesystem cannot link it.
+// Malformed and absolute link
+// targets fail at their entry. On Windows, a target that leaves dir as text
+// also fails at its entry; on other systems verifyLinks decides containment
+// in filesystem order, so a link whose ".." follows another link is accepted
+// when it resolves inside dir. Distinct guest directory
 // names must resolve to distinct directory entries. After the last entry, it
 // checks every symbolic link again with the other links of the tree
 // resolved (verifyLinks). Each regular file may hold at
@@ -140,6 +147,9 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 	defer root.Close()
 	st := &extractStats{}
 	regular := map[string]bool{}
+	// symlinks holds the staged names that currently are symbolic links, so
+	// that a hard-link entry can name one of them.
+	symlinks := map[string]bool{}
 	fileNames := map[string][]archiveFileName{}
 	directoryNames := archiveDirectoryNames{}
 	var hasSymlinks bool
@@ -184,7 +194,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			}
 		case tar.TypeReg:
 			entry := archiveFileName{local: name, archive: hdr.Name}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			var previous int
 			if err := e.writeFile(st, name, hdr.Size, func() error {
@@ -205,13 +215,14 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			}
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
 			regular[name] = true
+			delete(symlinks, name)
 			st.files++
 		case tar.TypeSymlink:
 			if !confinedLinkTarget(name, hdr.Linkname) {
 				return st, fmt.Errorf("sandrun: the archive entry %s is a symbolic link that points outside the destination", filepath.ToSlash(name))
 			}
 			entry := archiveFileName{local: name, archive: hdr.Name, modeType: fs.ModeSymlink}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			previous, err := checkArchiveNameCollision(root, entry, names)
 			if err != nil {
@@ -233,15 +244,18 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				continue
 			}
 			hasSymlinks = true
+			delete(regular, name)
+			symlinks[name] = true
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
 			st.files++
 		case tar.TypeLink:
 			target, ok, err := entryName(hdr.Linkname)
-			if err != nil || !ok || !regular[target] {
+			if err != nil || !ok || (!regular[target] && !symlinks[target]) {
 				return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a path outside the archive", filepath.ToSlash(name))
 			}
+			targetIsSymlink := symlinks[target]
 			entry := archiveFileName{local: name, archive: hdr.Name}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			previous, err := checkArchiveNameCollision(root, entry, names)
 			if err != nil {
@@ -253,14 +267,41 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			if err := directoryNames.checkEntry(root, entry); err != nil {
 				return st, err
 			}
+			if targetIsSymlink {
+				// The new name is another name for the symbolic link itself,
+				// in a directory that can differ from the one of the staged
+				// name, so the same target text can resolve elsewhere. Apply
+				// the text check of a symbolic link to the new name; verifyLinks
+				// resolves both names after the last entry.
+				linkname, err := root.Readlink(target)
+				if err != nil {
+					return st, err
+				}
+				if !confinedLinkTarget(name, filepath.ToSlash(linkname)) {
+					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a symbolic link that points outside the destination", filepath.ToSlash(name))
+				}
+			}
 			_ = root.Remove(name)
 			if err := e.link(root, target, name); err != nil {
+				if targetIsSymlink {
+					// Copying would follow the symbolic link and store its
+					// referent, not the link, so the copy fallback stays limited
+					// to regular files.
+					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to the symbolic link %s, which the destination filesystem cannot link: %w", filepath.ToSlash(name), filepath.ToSlash(target), err)
+				}
 				if err := e.copyFile(ctx, root, st, target, name); err != nil {
 					return st, err
 				}
 			}
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
-			regular[name] = true
+			if targetIsSymlink {
+				hasSymlinks = true
+				delete(regular, name)
+				symlinks[name] = true
+			} else {
+				regular[name] = true
+				delete(symlinks, name)
+			}
 			st.files++
 		default:
 			st.warnings = append(st.warnings, fmt.Sprintf("%s: skipped an archive entry of an unsupported type", filepath.ToSlash(name)))
@@ -454,7 +495,7 @@ func (names archiveDirectoryNames) checkEntry(root *os.Root, entry archiveFileNa
 // os.Root; a different spelling is a collision. A name that only shares the
 // file identity of a hard link is not the entry itself.
 func checkArchiveDirectoryAlias(root *os.Root, files map[string][]archiveFileName, local, spelling string, info fs.FileInfo) error {
-	for _, previous := range files[foldNormalizedCase(local)] {
+	for _, previous := range files[archiveIndexKey(local)] {
 		if previous.local != local {
 			other, err := root.Lstat(previous.local)
 			if errors.Is(err, fs.ErrNotExist) {
@@ -505,6 +546,39 @@ func rememberArchiveFileName(names []archiveFileName, previous int, entry archiv
 		}
 	}
 	return append(names, entry)
+}
+
+// archiveIndexKey is the key of the regular-file index for a local path: the
+// Unicode- and case-folded spelling that the staging filesystem resolves.
+func archiveIndexKey(local string) string {
+	return foldNormalizedCase(archiveIndexName(local, runtime.GOOS == "windows"))
+}
+
+// archiveIndexName returns the spelling of a local path under which the host
+// reaches its directory entry. entryName keeps the archive spelling, so
+// "a//b" and "a/./b" stay distinct local names although every host resolves
+// them to a/b. Empty and "." components never name an entry. On Windows,
+// os.Root also cleans the whole path before it looks up its components, so a
+// backslash separates components and a ".." component removes its parent as
+// text. Other hosts resolve ".." in filesystem order, so it stays in the name
+// (see mkdirAll). windows is a parameter so that tests can check the Windows
+// rules on any host.
+//
+// The result is only an index key. Names for diagnostics and for filesystem
+// calls stay as the archive spelled them, and checkArchiveNameCollision
+// confirms each candidate against the staged entries.
+func archiveIndexName(local string, windows bool) string {
+	var components []string
+	for _, component := range strings.FieldsFunc(local, func(r rune) bool { return r == '/' || (windows && r == '\\') }) {
+		switch {
+		case component == ".":
+		case windows && component == ".." && len(components) > 0 && components[len(components)-1] != "..":
+			components = components[:len(components)-1]
+		default:
+			components = append(components, component)
+		}
+	}
+	return strings.Join(components, "/")
 }
 
 // A normalized, case-folded match is only a candidate. Use Lstat to identify
@@ -692,10 +766,19 @@ func (e archiveExtractor) copyFile(ctx context.Context, root *os.Root, st *extra
 }
 
 // confinedLinkTarget reports whether the symbolic link target linkname of
-// the entry name (a local path) stays inside the extraction root: it must be
-// relative under the local path rules, without a volume name or a leading
-// separator, and the target joined with the directory of the entry must be
-// local, so ".." elements cannot climb out of the root.
+// the entry name (a local path) can stay inside the extraction root. The
+// target must be a nonempty relative path under the local path rules,
+// without a NUL byte, a volume name or a leading separator.
+//
+// On Windows the system resolves ".." lexically, so the target joined with
+// the directory of the entry must also be local as text. On other systems the
+// filesystem resolves a ".." element after a link from the target of that
+// link, not from the link itself, so the text alone does not decide whether a
+// target leaves the root (with shortcut -> projects/current, the target
+// shortcut/../../notes.txt of a link in the root reaches notes.txt). The
+// check then leaves containment to verifyLinks, which resolves the staged
+// tree in filesystem order after the last entry and rejects the extraction
+// when a target leaves the root or cannot be resolved.
 func confinedLinkTarget(name, linkname string) bool {
 	if linkname == "" || strings.Contains(linkname, "\x00") {
 		return false
@@ -703,6 +786,9 @@ func confinedLinkTarget(name, linkname string) bool {
 	target := filepath.FromSlash(linkname)
 	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || os.IsPathSeparator(target[0]) {
 		return false
+	}
+	if runtime.GOOS != "windows" {
+		return true
 	}
 	return filepath.IsLocal(filepath.Join(filepath.Dir(name), target))
 }

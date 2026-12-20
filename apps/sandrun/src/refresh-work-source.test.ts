@@ -2,9 +2,15 @@
 import { createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { describe, expect, test } from "@rstest/core";
+import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
-import { refreshWorkSource } from "./api.ts";
+import {
+  invalidateOrganizationDevSessions,
+  refreshAuditEventsAfterWrite,
+  refreshWorkSource,
+} from "./api.ts";
 
 const ORG_A = "0193b000-0000-7000-8000-000000000001";
 const ORG_B = "0193b000-0000-7000-8000-000000000002";
@@ -107,5 +113,158 @@ describe("refreshWorkSource", () => {
     await refreshWorkSource(fixture.queryClient, method, undefined);
     expect(fixture.reads).toEqual({ a: 2, b: 2 });
     fixture.queryClient.clear();
+  });
+});
+
+describe("invalidateOrganizationDevSessions", () => {
+  const devSessionMethod = DevSessionService.method.listDevSessions;
+  const devSessionKey = (organizationId: string) =>
+    createConnectQueryKey({
+      schema: devSessionMethod,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    });
+
+  function observeDevSessions(
+    queryClient: QueryClient,
+    organizationId: string,
+    read: (call: number) => Promise<string>,
+  ) {
+    let calls = 0;
+    const observer = new InfiniteQueryObserver<string, Error>(queryClient, {
+      queryKey: devSessionKey(organizationId),
+      queryFn: () => read((calls += 1)),
+      initialPageParam: 0,
+      getNextPageParam: () => undefined,
+    });
+    // An observer keeps the query active, like a mounted Dev Sessions list.
+    observer.subscribe(() => undefined);
+    return { observer, calls: () => calls };
+  }
+
+  test("replaces a pending first read that carries the pre-rename name", async () => {
+    const queryClient = new QueryClient();
+    const heldFirst = deferred<string>();
+    const orgA = observeDevSessions(queryClient, ORG_A, (call) =>
+      call === 1 ? heldFirst.promise : Promise.resolve("new-name"),
+    );
+    const heldOther = deferred<string>();
+    const orgB = observeDevSessions(
+      queryClient,
+      ORG_B,
+      () => heldOther.promise,
+    );
+    await settle();
+    expect(orgA.calls()).toBe(1);
+
+    // The rename completes while the first Dev Sessions read is still pending.
+    await invalidateOrganizationDevSessions(queryClient, ORG_A, transport);
+    await settle();
+    expect(orgA.calls()).toBe(2);
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["new-name"]);
+
+    // The delayed response from before the rename must not repopulate the cache.
+    heldFirst.resolve("old-name");
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["new-name"]);
+
+    // The first read of another organization keeps its fetch.
+    expect(orgB.calls()).toBe(1);
+    expect(orgB.observer.getCurrentResult().fetchStatus).toBe("fetching");
+    heldOther.resolve("other");
+    await settle();
+    expect(orgB.calls()).toBe(1);
+    expect(orgB.observer.getCurrentResult().data?.pages).toEqual(["other"]);
+    queryClient.clear();
+  });
+
+  test("refetches a cached list without cancelling it", async () => {
+    const queryClient = new QueryClient();
+    const orgA = observeDevSessions(queryClient, ORG_A, (call) =>
+      Promise.resolve(`read-${call}`),
+    );
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["read-1"]);
+    await invalidateOrganizationDevSessions(queryClient, ORG_A, transport);
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["read-2"]);
+    queryClient.clear();
+  });
+});
+
+describe("refreshAuditEventsAfterWrite", () => {
+  const auditKey = (organizationId: string) =>
+    createConnectQueryKey({
+      schema: AuditService.method.listAuditEvents,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    });
+
+  function observeAudit(
+    queryClient: QueryClient,
+    organizationId: string,
+    read: (call: number) => Promise<string>,
+  ) {
+    let calls = 0;
+    const observer = new InfiniteQueryObserver<string, Error>(queryClient, {
+      queryKey: auditKey(organizationId),
+      queryFn: () => read((calls += 1)),
+      initialPageParam: 0,
+      getNextPageParam: () => undefined,
+    });
+    // An observer keeps the query active, like a mounted Audit page.
+    observer.subscribe(() => undefined);
+    return { observer, calls: () => calls };
+  }
+
+  test("replaces a pending first read that predates the write", async () => {
+    const queryClient = new QueryClient();
+    const heldFirst = deferred<string>();
+    const orgA = observeAudit(queryClient, ORG_A, (call) =>
+      call === 1 ? heldFirst.promise : Promise.resolve("with-event"),
+    );
+    const heldOther = deferred<string>();
+    const orgB = observeAudit(queryClient, ORG_B, () => heldOther.promise);
+    await settle();
+    expect(orgA.calls()).toBe(1);
+
+    // The API key write completes while the first Audit read is pending.
+    await refreshAuditEventsAfterWrite(queryClient, transport, ORG_A);
+    await settle();
+    expect(orgA.calls()).toBe(2);
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual([
+      "with-event",
+    ]);
+
+    // The delayed response from before the write must not repopulate the cache.
+    heldFirst.resolve("without-event");
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual([
+      "with-event",
+    ]);
+
+    // The first read of another organization keeps its fetch.
+    expect(orgB.calls()).toBe(1);
+    expect(orgB.observer.getCurrentResult().fetchStatus).toBe("fetching");
+    heldOther.resolve("other");
+    await settle();
+    expect(orgB.calls()).toBe(1);
+    expect(orgB.observer.getCurrentResult().data?.pages).toEqual(["other"]);
+    queryClient.clear();
+  });
+
+  test("refetches a cached Audit list without cancelling it", async () => {
+    const queryClient = new QueryClient();
+    const orgA = observeAudit(queryClient, ORG_A, (call) =>
+      Promise.resolve(`read-${call}`),
+    );
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["read-1"]);
+    await refreshAuditEventsAfterWrite(queryClient, transport, ORG_A);
+    await settle();
+    expect(orgA.observer.getCurrentResult().data?.pages).toEqual(["read-2"]);
+    queryClient.clear();
   });
 });

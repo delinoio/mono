@@ -50,8 +50,14 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
 		retryDeadline = limit
 	}
-	return lockFileUntil(ctx, f, retryDeadline, tryLockFile)
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFor(s.Dir))
 }
+
+// tryLockFileFn is the lock attempt that lockUntil makes. It is a test seam:
+// tests wrap it to observe that a contender made a failed attempt on a held
+// lock. Production code never reassigns it, so behavior is the same as
+// calling tryLockFile directly.
+var tryLockFileFn = tryLockFile
 
 func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, tryLock func(*os.File) (bool, error)) (func(), error) {
 	release := func() {
@@ -64,22 +70,14 @@ func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, try
 	for err == nil && !ok {
 		if !waitForRetry(ctx, retryDeadline, lockPollInterval) {
 			_ = f.Close()
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			// The retry deadline can equal the caller deadline. The wait
-			// then ends when the clock reaches that instant, which can be
-			// before the context's own timer marks the context done, so
-			// ctx.Err is still nil. The caller deadline wins that tie.
-			if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
-				return nil, context.DeadlineExceeded
-			}
-			return nil, ErrLockTimeout
+			return nil, lockDeadlineError(ctx)
 		}
 		ok, err = tryLock(f)
 		if ok && !time.Now().Before(retryDeadline) {
+			// The attempt succeeded at or after the deadline. Give the lock
+			// back and report the deadline the same way as a declined retry.
 			release()
-			return nil, ErrLockTimeout
+			return nil, lockDeadlineError(ctx)
 		}
 	}
 	if err != nil {
@@ -87,6 +85,22 @@ func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, try
 		return nil, fmt.Errorf("credstore: lock: %w", err)
 	}
 	return release, nil
+}
+
+// lockDeadlineError classifies the end of the wait for the store lock at the
+// retry deadline. A finished caller context wins. The retry deadline can equal
+// the caller deadline, and the clock can reach that instant before the
+// context's own timer marks the context done, so ctx.Err is still nil. The
+// caller deadline wins that tie too. Otherwise only the store deadline
+// expired, which is ErrLockTimeout.
+func lockDeadlineError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		return context.DeadlineExceeded
+	}
+	return ErrLockTimeout
 }
 
 // waitForRetry reports whether another attempt can start after the delay.

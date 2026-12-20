@@ -186,7 +186,8 @@ describe("billing member actions for matching names", () => {
             const rect = control.getBoundingClientRect();
             return rect.left >= bounds.left && rect.right <= bounds.right;
           }) &&
-          document.documentElement.scrollWidth === window.innerWidth
+          document.documentElement.scrollWidth ===
+            document.documentElement.clientWidth
         );
       }, name);
 

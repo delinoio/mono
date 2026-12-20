@@ -650,10 +650,9 @@ func (w *writes) removeLocked(key string, e *writeEntry) {
 	}
 }
 
-// finishedLocked returns the record of a write that this instance finished
-// less than finishRetention ago, with mu held. It also drops expired records.
-func (w *writes) finishedLocked(key string) (finishedWrite, bool) {
-	now := time.Now()
+// pruneFinishedLocked drops expired records and the oldest records above
+// maxFinishedWrites, with mu held.
+func (w *writes) pruneFinishedLocked(now time.Time) {
 	for len(w.finishedOrder) > 0 {
 		oldest := w.finishedOrder[0]
 		if len(w.finishedOrder) <= maxFinishedWrites && now.Sub(oldest.at) < finishRetention {
@@ -666,13 +665,21 @@ func (w *writes) finishedLocked(key string) (finishedWrite, bool) {
 		w.finishedOrder[0] = finishedOrder{}
 		w.finishedOrder = w.finishedOrder[1:]
 	}
+}
+
+// finishedLocked returns the record of a write that this instance finished
+// less than finishRetention ago, with mu held. It also drops expired records.
+func (w *writes) finishedLocked(key string) (finishedWrite, bool) {
+	now := time.Now()
+	w.pruneFinishedLocked(now)
 	rec, ok := w.finished[key]
 	return rec, ok && now.Sub(rec.at) < finishRetention
 }
 
 // recordFinished remembers that this instance finished the write. A repeated
 // finish keeps the first record, because OwnSand measures the retention from
-// the first successful finish.
+// the first successful finish. It prunes after the insertion, so the map and
+// the order list never hold more than maxFinishedWrites records once it returns.
 func (w *writes) recordFinished(key, path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -682,6 +689,7 @@ func (w *writes) recordFinished(key, path string) {
 	now := time.Now()
 	w.finished[key] = finishedWrite{path: path, at: now}
 	w.finishedOrder = append(w.finishedOrder, finishedOrder{key: key, at: now})
+	w.pruneFinishedLocked(now)
 }
 
 // forgetFinished drops the record of a write that OwnSand no longer retains.

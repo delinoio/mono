@@ -165,14 +165,24 @@ func (s *Service) cleanUpRemovedDevice(ctx context.Context, conn *hub.Conn) {
 	}
 }
 
+// deleteSandboxCommand builds the delete command of a sandbox.
+func deleteSandboxCommand(orgID string, d pendingDelete) (commandInfo, *ownsandv1.AgentCommand) {
+	return commandInfo{kind: cmdDeleteSandbox, orgID: orgID, sandboxID: d.sandboxID},
+		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: d.sandboxID, EndReason: d.reason}}}
+}
+
+// deleteSnapshotCommand builds the delete command of a local snapshot copy.
+func deleteSnapshotCommand(orgID, snapshotID string) (commandInfo, *ownsandv1.AgentCommand) {
+	return commandInfo{kind: cmdDeleteSnapshot, orgID: orgID, snapshotID: snapshotID},
+		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSnapshot{DeleteSnapshot: &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapshotID}}}
+}
+
 // sendDelete sends a delete command for a sandbox when the device has a
 // live channel.
 func (s *Service) sendDelete(ctx context.Context, conn *hub.Conn, orgID string, d pendingDelete) {
-	_, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdDeleteSandbox, orgID: orgID, sandboxID: d.sandboxID},
-		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: d.sandboxID, EndReason: d.reason}}})
-	if err != nil {
-		s.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("device_id", conn.DeviceID), slog.Any("error", err))
-	}
+	info, cmd := deleteSandboxCommand(orgID, d)
+	_, err := s.sendCommand(ctx, conn, info, cmd)
+	s.logDeleteSendFailure(ctx, conn, err)
 }
 
 // sendDeleteSnapshot tells a connected agent to delete its local copy of a
@@ -181,8 +191,12 @@ func (s *Service) sendDelete(ctx context.Context, conn *hub.Conn, orgID string, 
 // readers end; a failure (an older agent, a storage error) is only logged,
 // and a later state report that lists the copy triggers the command again.
 func (s *Service) sendDeleteSnapshot(ctx context.Context, conn *hub.Conn, orgID, snapshotID string) {
-	_, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdDeleteSnapshot, orgID: orgID, snapshotID: snapshotID},
-		&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSnapshot{DeleteSnapshot: &ownsandv1.DeleteSnapshotCommand{SnapshotId: snapshotID}}})
+	info, cmd := deleteSnapshotCommand(orgID, snapshotID)
+	_, err := s.sendCommand(ctx, conn, info, cmd)
+	s.logDeleteSendFailure(ctx, conn, err)
+}
+
+func (s *Service) logDeleteSendFailure(ctx context.Context, conn *hub.Conn, err error) {
 	if err != nil {
 		s.Logger.WarnContext(ctx, "agent_command_send_failed", slog.String("device_id", conn.DeviceID), slog.Any("error", err))
 	}

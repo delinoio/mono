@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared helpers for the console tests that live outside `console.test.tsx`.
 import { act, render } from "@testing-library/react";
+import type { ReactNode } from "react";
 import type { DescMethodUnary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
@@ -31,6 +32,8 @@ export function renderConsole(
     queryClient?: QueryClient;
     /** The signed-in user; the mock user by default. */
     userId?: string;
+    /** Wraps the console, for example in a language provider. */
+    wrap?: (console: ReactNode) => ReactNode;
   } = {},
 ) {
   window.history.replaceState(null, "", path);
@@ -52,15 +55,16 @@ export function renderConsole(
         mutations: { retry: false },
       },
     });
-  render(
+  const content = (
     <AuthContextProvider value={auth}>
       <Console
         config={testConfig}
         transport={options.transport ?? createMockTransport()}
         queryClient={queryClient}
       />
-    </AuthContextProvider>,
+    </AuthContextProvider>
   );
+  render(options.wrap ? options.wrap(content) : content);
 }
 
 /**

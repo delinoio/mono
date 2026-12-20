@@ -72,6 +72,46 @@ func TestTimevalForCarryReachesStruct(t *testing.T) {
 	}
 }
 
+// TestTimevalForRoundingCarryAtInt32Limit covers a time whose microseconds
+// round up to 1,000,000 at the largest int32 second. The carry moves the
+// seconds past math.MaxInt32, so a 32-bit seconds field must reject the value
+// while a 64-bit field holds it. The range check must run after the carry.
+func TestTimevalForRoundingCarryAtInt32Limit(t *testing.T) {
+	t.Parallel()
+	wide := reflect.TypeOf(unix.Timeval{}.Sec).Bits() != 32
+	tests := []struct {
+		name     string
+		nsec     int
+		wantSec  int64
+		wantUsec int64
+		wantErr  bool // expected on 32-bit platforms only
+	}{
+		{name: "rounding carries past int32", nsec: 999999001, wantSec: math.MaxInt32 + 1, wantUsec: 0, wantErr: true},
+		{name: "last representable microsecond", nsec: 999999000, wantSec: math.MaxInt32, wantUsec: 999999},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tv, err := timevalFor(time.Unix(math.MaxInt32, int64(tc.nsec)).UTC())
+			if tc.wantErr && !wide {
+				if err == nil {
+					t.Fatalf("timevalFor returned no error for a carry to %d seconds with a 32-bit seconds field", tc.wantSec)
+				}
+				if tv != (unix.Timeval{}) {
+					t.Fatalf("timevalFor = %+v, want a zero timeval on error", tv)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("timevalFor returned an error: %v", err)
+			}
+			if int64(tv.Sec) != tc.wantSec || int64(tv.Usec) != tc.wantUsec {
+				t.Fatalf("timevalFor = (%d, %d), want (%d, %d)", tv.Sec, tv.Usec, tc.wantSec, tc.wantUsec)
+			}
+		})
+	}
+}
+
 func TestFitsIntegerNarrowFields(t *testing.T) {
 	t.Parallel()
 	var narrow int32 = 7

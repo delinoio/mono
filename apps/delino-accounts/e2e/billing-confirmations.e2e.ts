@@ -376,11 +376,16 @@ describe("manual top-up recovery", () => {
       // The accepted top-up starts a replacement read; the held one is dropped.
       await expect.poll(reads).toBe(2);
       await expect(screen.getByText("$22.35")).toBeVisible();
-      await browser.evaluate(() => {
+      // Release the held read and wait for its stale response ($12.35) to
+      // reach the page, so the assertions below run after it was delivered.
+      const aborted = await browser.evaluate(() => {
         window.billingConfirmations.releaseFirstBalanceRead();
-        return null;
+        return window.billingConfirmations.waitForFirstBalanceSettled();
       });
+      expect(aborted).toBe(true);
       await expect(screen.getByText("$22.35")).toBeVisible();
+      await expect(screen.getByText("$12.35")).toBeHidden();
+      expect(await reads()).toBe(2);
       await app.screenshot("balance-after-top-up-replaced-first-read");
     });
   }

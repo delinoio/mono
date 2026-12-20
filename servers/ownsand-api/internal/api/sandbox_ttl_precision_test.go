@@ -51,6 +51,19 @@ func TestSandboxTTLKeepsSubMillisecondPrecision(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := created.Msg.GetSandbox().GetSandboxId()
+			// The previous release reads the whole-millisecond columns during a
+			// rolling deployment, so the insert must keep writing them with the
+			// truncated millisecond value next to the exact nanosecond columns.
+			var gotIdleMs, gotMaxMs int64
+			if err := env.DB.Pool.QueryRow(ctx, `SELECT idle_ttl_ms, max_ttl_ms FROM sandboxes WHERE sandbox_id = $1`, id).Scan(&gotIdleMs, &gotMaxMs); err != nil {
+				t.Fatalf("read legacy TTL columns: %v", err)
+			}
+			if want := tc.idle.Milliseconds(); gotIdleMs != want {
+				t.Errorf("sandboxes.idle_ttl_ms = %d, want %d (idle_ttl %v truncated to milliseconds)", gotIdleMs, want, tc.idle)
+			}
+			if want := tc.max.Milliseconds(); gotMaxMs != want {
+				t.Errorf("sandboxes.max_ttl_ms = %d, want %d (max_ttl %v truncated to milliseconds)", gotMaxMs, want, tc.max)
+			}
 			wantTTL := func(where string, sb *ownsandv1.Sandbox) {
 				t.Helper()
 				if got := sb.GetIdleTtl().AsDuration(); got != tc.idle {

@@ -670,6 +670,14 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 			return AccountClosure{}, err
 		}
 	}
+	// The Paddle calls above can take long. Sample the clock again, so that a
+	// grant that became due while the cancellation was in flight expires with
+	// its own EXPIRY entry and billing_credit_expired log below, and is not
+	// counted as forfeited. The cutoff never moves back before the first
+	// sample, which the cancellation already used.
+	if confirmed := s.timestamp(); confirmed.After(now) {
+		now = confirmed
+	}
 	if sub.exists {
 		if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status = 'canceled', cancel_at_period_end = false,
 				current_period_end = NULL, checkout_transaction_id = NULL, update_time = $2

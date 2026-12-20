@@ -19,9 +19,11 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 		offset time.Duration
 		accept bool
 	}{
-		{name: "before expiry", offset: -time.Second, accept: true},
+		// The offsets are one nanosecond wide so the clock sample keeps a
+		// sub-microsecond remainder that PostgreSQL does not store.
+		{name: "one nanosecond before expiry", offset: -time.Nanosecond, accept: true},
 		{name: "at expiry"},
-		{name: "after expiry", offset: time.Second},
+		{name: "one nanosecond after expiry", offset: time.Nanosecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
@@ -72,8 +74,11 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 					t.Fatal(got.err)
 				}
 				member := got.response.Msg.GetMember()
-				if member.GetRole() != role || !member.GetJoinTime().AsTime().Equal(checkTime) {
-					t.Fatalf("returned role and join time = %v, %v, want %v, %v", member.GetRole(), member.GetJoinTime(), role, checkTime)
+				// The response carries the stored join time, which PostgreSQL
+				// keeps at microsecond precision, not the clock sample.
+				wantJoin := checkTime.Truncate(time.Microsecond)
+				if member.GetRole() != role || !member.GetJoinTime().AsTime().Equal(wantJoin) || member.GetJoinTime().GetNanos()%1000 != 0 {
+					t.Fatalf("returned role and join time = %v, %v, want %v, %v", member.GetRole(), member.GetJoinTime(), role, wantJoin)
 				}
 				_, err := accept()
 				wantCode(t, "reused invitation", err, connect.CodeNotFound)
@@ -97,8 +102,12 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 				t.Errorf("membership count = %d, want %d", memberships, wantWrites)
 			}
 			if tc.accept {
-				if acceptTime == nil || !acceptTime.Equal(checkTime) || acceptedBy == nil || *acceptedBy != user ||
-					joinTime == nil || !joinTime.Equal(checkTime) || storedRole == nil || sandrunv1.Role(*storedRole) != role {
+				member := got.response.Msg.GetMember()
+				if joinTime == nil || !joinTime.Equal(member.GetJoinTime().AsTime()) || member.GetJoinTime().GetNanos() != int32(joinTime.Nanosecond()) {
+					t.Errorf("stored join time = %v, response join time = %v, want them identical", joinTime, member.GetJoinTime())
+				}
+				if acceptTime == nil || !acceptTime.Equal(checkTime.Truncate(time.Microsecond)) || acceptedBy == nil || *acceptedBy != user ||
+					joinTime == nil || storedRole == nil || sandrunv1.Role(*storedRole) != role {
 					t.Error("stored acceptance or membership did not match the user, role, and post-lock time")
 				}
 			} else if acceptTime != nil || acceptedBy != nil {

@@ -83,7 +83,8 @@ describe("file write from a readable stream of another realm", () => {
     expect(await outcome).toBe(REASON);
     expect(stream.locked).toBe(false);
     expect(cancelled).toBe(REASON);
-    expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+    // No relay request at all: neither AuthorizeRelay nor WriteFile.
+    expect(h.api.calls).toHaveLength(0);
   });
 
   test("a pre-aborted signal rejects with the reason and sends no request", async () => {

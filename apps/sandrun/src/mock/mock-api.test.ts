@@ -41,7 +41,10 @@ import {
 } from "@delino/sandrun-protos/v1/github_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import {
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkService,
+} from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
   type RunnerProfile,
   RunnerProfileService,
@@ -177,11 +180,25 @@ test("audits only changes to the optional organization settings limit", async ()
     );
   let events = await readSettingsEvents();
 
-  for (const { settings, expected, auditDelta } of [
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 1 },
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 0 },
-    { settings: undefined, expected: undefined, auditDelta: 1 },
-    { settings: {}, expected: undefined, auditDelta: 0 },
+  // The settings revision advances only when the limit changes.
+  const { organization: initial } =
+    await organizations.getOrganization(request);
+  expect(initial?.settingsRevision).toBe(1n);
+  for (const { settings, expected, auditDelta, revision } of [
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 1,
+      revision: 2n,
+    },
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 0,
+      revision: 2n,
+    },
+    { settings: undefined, expected: undefined, auditDelta: 1, revision: 3n },
+    { settings: {}, expected: undefined, auditDelta: 0, revision: 3n },
   ]) {
     const { organization } = await organizations.updateOrganizationSettings({
       ...update,
@@ -192,6 +209,8 @@ test("audits only changes to the optional organization settings limit", async ()
     expect(organization?.callerRole).toBe(Role.OWNER);
     expect(organization?.settings?.maxDevSessionsPerUser).toBe(expected);
     expect(stored?.settings?.maxDevSessionsPerUser).toBe(expected);
+    expect(organization?.settingsRevision).toBe(revision);
+    expect(stored?.settingsRevision).toBe(revision);
     const nextEvents = await readSettingsEvents();
     expect(nextEvents).toHaveLength(events.length + auditDelta);
     expect(nextEvents.slice(auditDelta)).toEqual(events);
@@ -266,7 +285,13 @@ test("resumes mock audit pagination after the prior event when a new event arriv
     pageToken: second.nextPageToken,
   });
   expect(last.events).toEqual(originalEvents.slice(2));
-  expect(last.nextPageToken).toBe("");
+  // The last full page still returns a token; the next page is empty.
+  expect(last.nextPageToken).toBe(originalEvents[2].auditEventId);
+  const terminal = await audit.listAuditEvents({
+    ...request,
+    pageToken: last.nextPageToken,
+  });
+  expect(terminal).toMatchObject({ events: [], nextPageToken: "" });
 
   const fresh = await audit.listAuditEvents(request);
   expect(fresh.events).toEqual([
@@ -275,6 +300,53 @@ test("resumes mock audit pagination after the prior event when a new event arriv
       targetId: MOCK_IDS.queuedJob,
     }),
   ]);
+});
+
+// Follow the page token until the list ends, as a client that reads every page.
+async function readAuditPages(
+  audit: ReturnType<typeof createClient<typeof AuditService>>,
+  organizationId: string,
+  pageSize: number,
+) {
+  const pages: string[][] = [];
+  let pageToken = "";
+  do {
+    const response = await audit.listAuditEvents({
+      organizationId,
+      pageSize,
+      pageToken,
+    });
+    pages.push(response.events.map((event) => event.auditEventId));
+    pageToken = response.nextPageToken;
+  } while (pageToken !== "" && pages.length < 10);
+  return pages;
+}
+
+test("returns the last event ID after every full audit page and none after a short page", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { events } = await audit.listAuditEvents({ organizationId });
+  const ids = events.map((event) => event.auditEventId);
+  expect(ids).toHaveLength(3);
+
+  // Page size 1: three full pages and an empty terminal page.
+  expect(await readAuditPages(audit, organizationId, 1)).toEqual([
+    [ids[0]],
+    [ids[1]],
+    [ids[2]],
+    [],
+  ]);
+  // Page size 2: a short second page ends the list without a terminal page.
+  expect(await readAuditPages(audit, organizationId, 2)).toEqual([
+    [ids[0], ids[1]],
+    [ids[2]],
+  ]);
+  // Page size 3 fills the page exactly, so one empty page follows.
+  expect(await readAuditPages(audit, organizationId, 3)).toEqual([ids, []]);
+  expect(
+    (await audit.listAuditEvents({ organizationId, pageSize: 4 }))
+      .nextPageToken,
+  ).toBe("");
 });
 
 test("continues after the exact event ID when mock audit timestamps tie", async () => {
@@ -1363,6 +1435,107 @@ test("rejects an explicit empty dev session owner filter", async () => {
   ).toBe(true);
 });
 
+test("paginates dev sessions in request ID order with a terminal empty page", async () => {
+  const sessions = createClient(DevSessionService, createMockTransport());
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    includeEnded: true,
+    pageSize: 1,
+  };
+  // The seeds are inserted with the queued session first, but the request ID
+  // order puts the other (ended) session first, as the production API does.
+  const first = await sessions.listDevSessions(request);
+  expect(first.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.devSessionOther,
+  ]);
+  expect(first.nextPageToken).toBe(MOCK_IDS.devSessionOther);
+  const second = await sessions.listDevSessions({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.queuedDev,
+  ]);
+  expect(second.nextPageToken).toBe(MOCK_IDS.queuedDev);
+  const last = await sessions.listDevSessions({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(last).toMatchObject({ devSessions: [], nextPageToken: "" });
+
+  const short = await sessions.listDevSessions({ ...request, pageSize: 3 });
+  expect(short.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.devSessionOther,
+    MOCK_IDS.queuedDev,
+  ]);
+  expect(short.nextPageToken).toBe("");
+});
+
+test("continues the dev session list after deleting a listed session, including the cursor row", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const ids = [1, 2, 3].map((n) => `0193b000-0000-7000-8000-00000000100${n}`);
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: ids.map((devSessionId) => ({
+          devSessionId,
+          ownerUserId: MOCK_USER,
+          state: RequestState.QUEUED,
+        })),
+      },
+    ],
+  });
+  const sessions = createClient(DevSessionService, transport);
+  // The seeded sessions sort after the built-in queued session.
+  const request = {
+    organizationId,
+    states: [RequestState.QUEUED],
+    pageSize: 1,
+  };
+  const first = await sessions.listDevSessions(request);
+  expect(first.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.queuedDev,
+  ]);
+  expect(first.nextPageToken).toBe(MOCK_IDS.queuedDev);
+
+  // Deleting the cursor row removes it from the QUEUED filter; an offset page
+  // token would skip ids[0] here.
+  await sessions.deleteDevSession({
+    organizationId,
+    devSessionId: MOCK_IDS.queuedDev,
+  });
+  const second = await sessions.listDevSessions({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.devSessions.map((s) => s.devSessionId)).toEqual([ids[0]]);
+  expect(second.nextPageToken).toBe(ids[0]);
+
+  // Deleting an earlier-listed row that is not the cursor must not skip ids[1].
+  await sessions.deleteDevSession({ organizationId, devSessionId: ids[0] });
+  const third = await sessions.listDevSessions({
+    ...request,
+    pageSize: 2,
+    pageToken: second.nextPageToken,
+  });
+  expect(third.devSessions.map((s) => s.devSessionId)).toEqual([
+    ids[1],
+    ids[2],
+  ]);
+  // A full last page is followed by an empty terminal page.
+  expect(third.nextPageToken).toBe(ids[2]);
+  const terminal = await sessions.listDevSessions({
+    ...request,
+    pageSize: 2,
+    pageToken: third.nextPageToken,
+  });
+  expect(terminal).toMatchObject({ devSessions: [], nextPageToken: "" });
+  await expect(
+    sessions.listDevSessions({ ...request, pageToken: "1" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+});
+
 test("paginates filtered requests in queue order before ended requests", async () => {
   const work = createClient(WorkService, createMockTransport());
   const request = {
@@ -1918,7 +2091,8 @@ test("dev session states override includeEnded and respect owner and profile fil
   const sessions = createClient(DevSessionService, createMockTransport());
   const organizationId = MOCK_IDS.acme;
   const terminalStates = [RequestState.ENDED];
-  const mixedIds = [MOCK_IDS.queuedDev, MOCK_IDS.devSessionOther];
+  // Dev sessions are listed in ascending ID order, as in the production API.
+  const mixedIds = [MOCK_IDS.devSessionOther, MOCK_IDS.queuedDev];
 
   for (const includeEnded of [undefined, false, true]) {
     const terminal = await sessions.listDevSessions({
@@ -3664,6 +3838,77 @@ test("a stale unlink preserves the link recreated for the same destination", asy
     expectedOwnsandLinkId: replacement!.ownsandLinkId,
   });
   expect((await links.getOwnSandLink(organization)).link).toBeUndefined();
+});
+
+test("a create-only link request leaves a competing link and its audit unchanged", async () => {
+  const transport = createMockTransport();
+  const links = createClient(OwnSandLinkService, transport);
+  const audit = createClient(AuditService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const key = { ownsandOrganizationId: MOCK_IDS.ownsandAcme };
+  const linkBefore = (await links.getOwnSandLink(organization)).link;
+  const auditBefore = await audit.listAuditEvents(organization);
+
+  const failure = await links
+    .setOwnSandLink({
+      ...organization,
+      ...key,
+      ownsandApiKey: "osk_stale_create",
+      createOnly: true,
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => ConnectError.from(error),
+    );
+  expect(failure?.code).toBe(Code.FailedPrecondition);
+  expect(failure?.findDetails(OwnSandLinkAlreadyExistsSchema)).toHaveLength(1);
+  expect((await links.getOwnSandLink(organization)).link).toEqual(linkBefore);
+  expect(await audit.listAuditEvents(organization)).toEqual(auditBefore);
+
+  // The combination with an expected ID is invalid.
+  await expect(
+    links.setOwnSandLink({
+      ...organization,
+      ...key,
+      ownsandApiKey: "osk_stale_create",
+      createOnly: true,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  // The default request and the selected-link replacement keep replacing the key.
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_default_upsert",
+  });
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_explicit_replacement",
+    expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+  });
+  expect((await links.getOwnSandLink(organization)).link?.ownsandLinkId).toBe(
+    MOCK_IDS.ownsandAcmeLink,
+  );
+
+  // Without a link, create-only links the organization; another SandRun
+  // organization that links the same OwnSand organization still collides.
+  await links.removeOwnSandLink(organization);
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_first_link",
+    createOnly: true,
+  });
+  await expect(
+    links.setOwnSandLink({
+      organizationId: MOCK_IDS.globex,
+      ...key,
+      ownsandApiKey: "osk_other_org",
+      createOnly: true,
+    }),
+  ).rejects.toMatchObject({ code: Code.AlreadyExists });
 });
 
 test("capacity retains the device pool after a key replacement", async () => {

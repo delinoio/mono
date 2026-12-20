@@ -381,6 +381,15 @@ func TestWindowsReplacedImageProtectsISO(t *testing.T) {
 		{name: "ISO inside the backup image", path: func(_ *testing.T, _, backup, _ string) string {
 			return filepath.Join(backup, "windows.iso")
 		}, conflict: func(_, backup string) string { return backup }},
+		{name: "ISO inside the recovery directory", path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(images.InvalidDir(installed), "media", "setup.iso")
+		}, conflict: func(installed, _ string) string { return images.InvalidDir(installed) }},
+		{name: "link to the recovery directory ISO", path: func(t *testing.T, installed, _, outside string) string {
+			return stageTestLink(t, filepath.Join(images.InvalidDir(installed), "media", "setup.iso"), filepath.Join(outside, "alias.iso"))
+		}, conflict: func(installed, _ string) string { return images.InvalidDir(installed) }},
+		{name: "ISO in a sibling of the recovery directory", path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(images.InvalidDir(installed)+"-backup", "setup.iso")
+		}},
 		{name: "link to the installed ISO", path: func(t *testing.T, installed, _, outside string) string {
 			return stageTestLink(t, filepath.Join(installed, "windows.iso"), filepath.Join(outside, "alias.iso"))
 		}, conflict: func(installed, _ string) string { return installed }},
@@ -401,11 +410,13 @@ func TestWindowsReplacedImageProtectsISO(t *testing.T) {
 			outside := filepath.Join(root, "outside")
 			staging := images.BuildDir(dir)
 			files := map[string]string{
-				filepath.Join(dir, "windows.iso"):     contents,
-				filepath.Join(dir, "disk.vhdx"):       "installed disk",
-				filepath.Join(backup, "windows.iso"):  contents,
-				filepath.Join(outside, "windows.iso"): contents,
-				filepath.Join(staging, "marker"):      stale,
+				filepath.Join(dir, "windows.iso"):                            contents,
+				filepath.Join(dir, "disk.vhdx"):                              "installed disk",
+				filepath.Join(backup, "windows.iso"):                         contents,
+				filepath.Join(outside, "windows.iso"):                        contents,
+				filepath.Join(staging, "marker"):                             stale,
+				filepath.Join(images.InvalidDir(dir), "media", "setup.iso"):  contents,
+				filepath.Join(images.InvalidDir(dir)+"-backup", "setup.iso"): contents,
 			}
 			for file, data := range files {
 				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {

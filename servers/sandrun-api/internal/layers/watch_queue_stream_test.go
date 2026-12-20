@@ -865,6 +865,12 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
 				err    error
 			}
+			// Connect the observer before the timed call starts, so the connection
+			// setup cannot consume any of the caller's deadline.
+			var observer *pgx.Conn
+			if writer != nil {
+				observer = openWatchQueueObserver(t, setupCtx, env)
+			}
 			opened := make(chan watchResult, 1)
 			if !tc.afterSnapshot {
 				// The initial call can wait for response headers while the read is blocked.
@@ -874,7 +880,7 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 				}()
 			}
 			if writer != nil {
-				waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+				waitForWatchQueueQueryWith(t, observer, writer.Conn().PgConn().PID(), watchQueueReadQueryPart)
 			}
 			if !tc.afterSnapshot {
 				result := <-opened
@@ -1296,7 +1302,10 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 			if _, err := writer.Exec(setupCtx, "LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE"); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = writer.Rollback(context.WithoutCancel(setupCtx)) })
+			// beginQueueWatchWriter owns the bounded rollback and close of the writer.
+			// Connect the observer before the timed call starts, so the connection
+			// setup cannot consume any of the caller's deadline.
+			observer := openWatchQueueObserver(t, setupCtx, env)
 			type watchResult struct {
 				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
 				err    error
@@ -1310,7 +1319,7 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 				stream, err := client.Work.WatchQueue(t.Context(), req)
 				opened <- watchResult{stream, err}
 			}()
-			waitForWatchQueueQuery(t, env, writer.Conn().PgConn().PID(), "FROM memberships WHERE organization_id = $1")
+			waitForWatchQueueQueryWith(t, observer, writer.Conn().PgConn().PID(), "FROM memberships WHERE organization_id = $1")
 			result := <-opened
 			if result.err != nil {
 				t.Fatal(result.err)
@@ -1328,24 +1337,47 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 	}
 }
 
+// watchQueueReadQueryPart identifies the WatchQueue runners read.
+const watchQueueReadQueryPart = "FROM runners WHERE organization_id = $1 AND"
+
 func waitForWatchQueueRead(t *testing.T, env *testenv.Env, writerPID uint32) {
 	t.Helper()
-	waitForWatchQueueQuery(t, env, writerPID, "FROM runners WHERE organization_id = $1 AND")
+	waitForWatchQueueQuery(t, env, writerPID, watchQueueReadQueryPart)
+}
+
+// openWatchQueueObserver connects a session that observes locks, even when the
+// watch occupies the only connection in the application pool. Open it under a
+// setup context before a timed call starts, so the connection setup does not
+// use the caller's deadline. The session closes when the test ends.
+func openWatchQueueObserver(t *testing.T, ctx context.Context, env *testenv.Env) *pgx.Conn {
+	t.Helper()
+	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect queue watch observer: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = observer.Close(closeCtx)
+	})
+	return observer
 }
 
 // waitForWatchQueueQuery waits until a statement that contains queryPart is
-// blocked on a lock held by writerPID.
+// blocked on a lock held by writerPID. It connects its own observer.
 func waitForWatchQueueQuery(t *testing.T, env *testenv.Env, writerPID uint32, queryPart string) {
+	t.Helper()
+	setupCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	waitForWatchQueueQueryWith(t, openWatchQueueObserver(t, setupCtx, env), writerPID, queryPart)
+}
+
+// waitForWatchQueueQueryWith waits until a statement that contains queryPart is
+// blocked on a lock held by writerPID, using an already connected observer.
+func waitForWatchQueueQueryWith(t *testing.T, observer *pgx.Conn, writerPID uint32, queryPart string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	// Observe the lock from a separate connection, even when the watch occupies
-	// the only connection in the application pool.
-	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer observer.Close(context.WithoutCancel(ctx))
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -1400,13 +1432,27 @@ func TestWatchQueueRotationStopsBatch(t *testing.T) {
 			}, &layers.Layers{}))
 			org := env.NewOrg("alice")
 			const rows = 3
-			seedRows := func() {
+			// seedBatchTx commits all rows in one transaction, so a poll that
+			// runs after snapshot_complete sees none of them or all of them.
+			// Autocommit inserts would let a poll snapshot catch fewer rows
+			// than the test intends and make the rotation assertions vacuous.
+			seedBatchTx := func() {
+				tx, err := env.DB.Pool.Begin(t.Context())
+				if err != nil {
+					t.Fatalf("begin seed transaction: %v", err)
+				}
+				defer func() { _ = tx.Rollback(t.Context()) }()
 				for range rows {
-					seedQueueWatchRow(t, env, org.ID, false)
+					seedQueueWatchRowOn(t, tx, org.ID, false)
+				}
+				if err := tx.Commit(t.Context()); err != nil {
+					t.Fatalf("commit seed transaction: %v", err)
 				}
 			}
 			if tc.initial {
-				seedRows()
+				for range rows {
+					seedQueueWatchRow(t, env, org.ID, false)
+				}
 			}
 
 			var (
@@ -1453,7 +1499,7 @@ func TestWatchQueueRotationStopsBatch(t *testing.T) {
 				if !watch.Receive() || watch.Msg().GetSnapshotComplete() == nil {
 					t.Fatalf("expected snapshot_complete, got %v, %v", watch.Msg(), watch.Err())
 				}
-				seedRows()
+				seedBatchTx()
 			}
 			for watch.Receive() {
 				events = append(events, watch.Msg())

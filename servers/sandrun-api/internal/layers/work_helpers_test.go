@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -46,7 +47,11 @@ func devProfileProto(name string, warm int32, priority sandrunv1.Priority) *sand
 // useFakeWindowsTemplate allows tests to exercise Windows guest behavior
 // against the fake OwnSand backend. Profile validation rejects a Windows
 // template, so createProfile stores such a profile as a Linux profile and then
-// rewrites the row, like a profile saved before the rejection existed.
+// rewrites the row, like a profile saved before the rejection existed. The
+// rewrite also replaces warm_revision, like every profile update: a dispatcher
+// pass that read the profile list before the rewrite checks that revision
+// before it creates a runner, and without the new value it would create a
+// Linux runner for a session of the rewritten profile.
 func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 	id := api.NewID()
 	w.fake.SetTemplate(w.osOrg, id, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -54,6 +59,14 @@ func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 }
 
 func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) string {
+	t.Helper()
+	return w.createProfileBeforeRewrite(t, p, nil)
+}
+
+// createProfileBeforeRewrite is createProfile with a hook that runs after the
+// API stored a Windows profile as a Linux profile and before the fixture
+// rewrites the row. The hook never runs for a Linux profile.
+func (w *workWorld) createProfileBeforeRewrite(t *testing.T, p *sandrunv1.RunnerProfile, beforeRewrite func()) string {
 	t.Helper()
 	windowsTemplate, windowsPath := "", p.GetWorkspacePath()
 	if p.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && p.GetOwnsandTemplateId() != "" {
@@ -71,7 +84,10 @@ func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) stri
 	}
 	id := resp.Msg.GetProfile().GetRunnerProfileId()
 	if windowsTemplate != "" {
-		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4 WHERE runner_profile_id = $1",
+		if beforeRewrite != nil {
+			beforeRewrite()
+		}
+		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4, warm_revision = gen_random_uuid() WHERE runner_profile_id = $1",
 			id, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), windowsTemplate, windowsPath); err != nil {
 			t.Fatal(err)
 		}
@@ -79,13 +95,40 @@ func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) stri
 	return id
 }
 
+// runner reads a runner once for an assertion. A condition that polls a runner
+// uses runnerCtx so that the wait deadline bounds the RPC.
 func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.GetRunner(context.Background(), connect.NewRequest(&sandrunv1.GetRunnerRequest{OrganizationId: w.org.ID, RunnerId: id}))
+	runner, err := w.runnerCtx(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetRunner()
+	return runner
+}
+
+// runnerCtx reads a runner under ctx so a stalled GetRunner returns the RPC
+// error when the observation window ends.
+func (w *workWorld) runnerCtx(ctx context.Context, id string) (*sandrunv1.Runner, error) {
+	return getRunner(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id)
+}
+
+// getRunner reads one runner through work under ctx.
+func getRunner(ctx context.Context, work sandrunv1connect.WorkServiceClient, orgID, id string) (*sandrunv1.Runner, error) {
+	resp, err := work.GetRunner(ctx, connect.NewRequest(&sandrunv1.GetRunnerRequest{OrganizationId: orgID, RunnerId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetRunner(), nil
+}
+
+// listRunners lists the runners of an organization in the given states through
+// work under ctx. It lists every runner when states is empty.
+func listRunners(ctx context.Context, work sandrunv1connect.WorkServiceClient, orgID string, states ...sandrunv1.RunnerState) ([]*sandrunv1.Runner, error) {
+	resp, err := work.ListRunners(ctx, connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: orgID, States: states}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetRunners(), nil
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {
@@ -248,6 +291,51 @@ func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
 	}
 }
 
+func TestWorkRequestDeadlineBoundsStalledWork(t *testing.T) {
+	t.Parallel()
+	work := stalledWorkClient(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	req, err := workRequestFrom(ctx, work, "org", "req-stalled")
+	if req != nil || err == nil {
+		t.Fatalf("stalled get request = %v, %v, want a deadline error", req, err)
+	}
+	if !strings.Contains(err.Error(), "get request req-stalled") ||
+		(!errors.Is(err, context.DeadlineExceeded) && connect.CodeOf(err) != connect.CodeDeadlineExceeded) {
+		t.Fatalf("stalled get request error = %v, want the operation, request ID and a deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled get request returned after %s, want it near the 300ms deadline", elapsed)
+	}
+}
+
+func TestWorkRequestReturnsPromptResponse(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(&requestWork{}))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	work := sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+	req, err := workRequestFrom(t.Context(), work, "org", "req-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.GetRequestId() != "req-1" {
+		t.Fatalf("request = %v, want req-1", req)
+	}
+}
+
+// requestWork is a Work service that answers GetRequest at once with the
+// requested ID.
+type requestWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+}
+
+func (*requestWork) GetRequest(_ context.Context, r *connect.Request[sandrunv1.GetRequestRequest]) (*connect.Response[sandrunv1.GetRequestResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: &sandrunv1.Request{RequestId: r.Msg.GetRequestId()}}), nil
+}
+
 func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {
 	t.Parallel()
 	client := stalledDevSessionClient(t)
@@ -271,6 +359,151 @@ func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("stalled stability check returned after %s, want it near the 500ms deadline", elapsed)
+	}
+}
+
+// runnerStallWork is a Work service whose GetRunner and ListRunners answer the
+// first call after firstDelay with a valid CREATING runner and then hold every
+// later call until its request context ends or the test ends. It records the
+// deadline each request carried.
+type runnerStallWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+	firstDelay time.Duration
+	release    chan struct{}
+
+	mu        sync.Mutex
+	deadlines []time.Time
+}
+
+// answer reports whether the call may succeed: the first call after firstDelay.
+func (h *runnerStallWork) answer(ctx context.Context) error {
+	deadline, _ := ctx.Deadline()
+	h.mu.Lock()
+	h.deadlines = append(h.deadlines, deadline)
+	first := len(h.deadlines) == 1
+	h.mu.Unlock()
+	if first {
+		select {
+		case <-time.After(h.firstDelay):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	select {
+	case <-ctx.Done():
+		// Connect propagates the client deadline to the handler, so the request
+		// context can end a moment before the client's own context does. Report
+		// that end the way a real server reports it, as a deadline error, so the
+		// reply that can reach the client first is still classified as a timeout
+		// and not as an unrelated observation failure.
+		return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+	case <-h.release:
+	}
+	return errors.New("stalled call released")
+}
+
+func (h *runnerStallWork) GetRunner(ctx context.Context, _ *connect.Request[sandrunv1.GetRunnerRequest]) (*connect.Response[sandrunv1.GetRunnerResponse], error) {
+	if err := h.answer(ctx); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&sandrunv1.GetRunnerResponse{Runner: &sandrunv1.Runner{RunnerId: "runner", State: sandrunv1.RunnerState_RUNNER_STATE_CREATING}}), nil
+}
+
+func (h *runnerStallWork) ListRunners(ctx context.Context, _ *connect.Request[sandrunv1.ListRunnersRequest]) (*connect.Response[sandrunv1.ListRunnersResponse], error) {
+	if err := h.answer(ctx); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&sandrunv1.ListRunnersResponse{Runners: []*sandrunv1.Runner{{RunnerId: "runner", State: sandrunv1.RunnerState_RUNNER_STATE_CREATING}}}), nil
+}
+
+// requestDeadlines returns the deadlines of the requests that reached the
+// handler, in arrival order.
+func (h *runnerStallWork) requestDeadlines() []time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]time.Time(nil), h.deadlines...)
+}
+
+// stalledRunnerWorkClient returns a Work client for a runnerStallWork server.
+// The handler is released at cleanup so the server can close.
+func stalledRunnerWorkClient(t *testing.T) (sandrunv1connect.WorkServiceClient, *runnerStallWork) {
+	t.Helper()
+	handler := &runnerStallWork{firstDelay: 100 * time.Millisecond, release: make(chan struct{})}
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(handler))
+	server := httptest.NewServer(mux)
+	t.Cleanup(func() {
+		close(handler.release)
+		server.Close()
+	})
+	return sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL), handler
+}
+
+// TestObservationDeadlineBoundsStalledRunnerRequests: a GetRunner or ListRunners
+// call that stalls after a valid nonmatching answer returns control by the
+// shared observation deadline and names the condition, and the successive
+// polls of one wait carry that same deadline.
+func TestObservationDeadlineBoundsStalledRunnerRequests(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		observe func(ctx context.Context, work sandrunv1connect.WorkServiceClient, state sandrunv1.RunnerState) (bool, error)
+	}{
+		{"GetRunner", func(ctx context.Context, work sandrunv1connect.WorkServiceClient, state sandrunv1.RunnerState) (bool, error) {
+			runner, err := getRunner(ctx, work, "org", "runner")
+			return runner.GetState() == state, err
+		}},
+		{"ListRunners", func(ctx context.Context, work sandrunv1connect.WorkServiceClient, state sandrunv1.RunnerState) (bool, error) {
+			runners, err := listRunners(ctx, work, "org", state)
+			return len(runners) > 0 && runners[0].GetState() == state, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const budget = 600 * time.Millisecond
+			work, handler := stalledRunnerWorkClient(t)
+			start := time.Now()
+			err := waitObserved(budget, "runner WARM", func(ctx context.Context) (bool, error) {
+				return tc.observe(ctx, work, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+			})
+			if err == nil || !strings.Contains(err.Error(), "timed out waiting for runner WARM") {
+				t.Fatalf("stalled wait error = %v, want a timeout naming the condition", err)
+			}
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Fatalf("stalled wait returned after %s, want it near the %s deadline", elapsed, budget)
+			}
+			deadlines := handler.requestDeadlines()
+			if len(deadlines) != 2 {
+				t.Fatalf("%d requests reached the server, want a nonmatching answer and a stalled poll", len(deadlines))
+			}
+			// The first answer takes firstDelay, so a poll with a fresh deadline
+			// would end at least that much later than the first one.
+			if gap := deadlines[1].Sub(deadlines[0]).Abs(); gap > handler.firstDelay/2 {
+				t.Fatalf("polls carried deadlines %s apart, want one shared deadline", gap)
+			}
+		})
+		t.Run(tc.name+"_stability", func(t *testing.T) {
+			t.Parallel()
+			work, handler := stalledRunnerWorkClient(t)
+			start := time.Now()
+			err := holdObserved(500*time.Millisecond, 300*time.Millisecond, "runner CREATING", func(ctx context.Context) (bool, error) {
+				return tc.observe(ctx, work, sandrunv1.RunnerState_RUNNER_STATE_CREATING)
+			})
+			if err == nil || !strings.Contains(err.Error(), "observing runner CREATING") {
+				t.Fatalf("stalled stability check error = %v, want an observation error", err)
+			}
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Fatalf("stalled stability check returned after %s, want it near the 800ms deadline", elapsed)
+			}
+			deadlines := handler.requestDeadlines()
+			if len(deadlines) < 2 {
+				t.Fatalf("%d requests reached the server, want a timely answer and a stalled poll", len(deadlines))
+			}
+			if gap := deadlines[1].Sub(deadlines[0]).Abs(); gap > handler.firstDelay/2 {
+				t.Fatalf("polls carried deadlines %s apart, want one shared deadline", gap)
+			}
+		})
 	}
 }
 

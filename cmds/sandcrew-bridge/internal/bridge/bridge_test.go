@@ -761,6 +761,66 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 	h.checkLog()
 }
 
+// A permission request without a valid tool call or without options gets the
+// JSON-RPC error invalid params and one ACP_PROTOCOL_ERROR. It starts no
+// pending request and publishes no permission event, so the turn does not wait
+// on a request that nobody can answer. A valid request after it works as usual.
+func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T) {
+	for name, mode := range map[string]harnessOption{"auto-approve": nil, "ask": askMode} {
+		t.Run(name, func(t *testing.T) {
+			var options []harnessOption
+			if mode != nil {
+				options = append(options, mode)
+			}
+			h := newHarness(t, options...)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("malformed permission requests"))
+			// The valid request of the fake agent waits in ASK mode.
+			if name == "ask" {
+				request := h.waitKind(idle, "permission_request")
+				requestID := h.events()[request].GetPermissionRequest().GetPermissionRequestId()
+				h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_PermissionAnswer{PermissionAnswer: &sandcrewv1.PermissionAnswerInput{
+					PermissionRequestId: requestID, OptionId: "once",
+				}}})
+			}
+			h.waitKind(idle, "turn_ended")
+			h.waitIdle()
+			events := h.events()[idle:]
+			requests, protocolErrors := 0, 0
+			for _, event := range events {
+				if event.GetPermissionRequest() != nil {
+					requests++
+					if got := event.GetPermissionRequest().GetToolCallId(); got != "call-3" {
+						t.Fatalf("permission_request for tool call %q, want call-3", got)
+					}
+				}
+				if event.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+					protocolErrors++
+				}
+			}
+			const malformed = 8
+			if requests != 1 || protocolErrors != malformed {
+				t.Fatalf("%d permission_request events and %d protocol errors, want 1 and %d: %v", requests, protocolErrors, malformed, kinds(events))
+			}
+			codes := h.agent.requestErrors()
+			if len(codes) != malformed {
+				t.Fatalf("the agent received %d error responses, want %d: %v", len(codes), malformed, codes)
+			}
+			for _, code := range codes {
+				if code != acp.CodeInvalidParams {
+					t.Fatalf("error codes %v, want only %d", codes, acp.CodeInvalidParams)
+				}
+			}
+			_, _, _, _, permissions := h.agent.snapshot()
+			if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
+				t.Fatalf("agent received %v", permissions)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func askMode(_ *harness, start *sandcrewv1.BridgeStartConfig) {
 	start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
 }
@@ -1103,7 +1163,7 @@ func TestToolCallUpdatesRejectMalformedLocations(t *testing.T) {
 	})
 	initial := h.waitKind(idle+1, "tool_call")
 
-	h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t2", "locations": []any{nil}})
+	h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Edit", "locations": []any{nil}})
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call_update", "toolCallId": "t1",
 		"locations": []any{map[string]any{"path": "/w/b.go"}, nil},
@@ -1143,6 +1203,7 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "t1",
+		"title":         "nested",
 		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "", "text": "nested"}}},
 	})
 	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image", "data": "AA==", "mimeType": "image/png"}})
@@ -1172,6 +1233,7 @@ func TestResourceLinkUpdatesRejectMissingURIAndName(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "t1",
+		"title":         "kept",
 		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "kept"}}},
 	})
 	h.agent.update(map[string]any{
@@ -1207,6 +1269,7 @@ func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "tool-1",
+		"title":         "terminal",
 		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
 	})
 	for _, content := range []any{
@@ -1215,7 +1278,7 @@ func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
 		[]any{map[string]any{"type": "terminal", "terminalId": 42}},
 		[]any{map[string]any{"type": "terminal", "terminalId": "term-2"}, map[string]any{"type": "terminal", "terminalId": nil}},
 	} {
-		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "content": content})
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "title": "terminal", "content": content})
 		h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "content": content})
 	}
 	h.agent.update(map[string]any{
@@ -1254,17 +1317,30 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	h := newHarness(t)
 	h.run()
 	last := h.waitIdle()
-	for _, update := range []map[string]any{
-		{"sessionUpdate": "config_option_update"},
-		{"sessionUpdate": "config_option_update", "configOptions": nil},
-		{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": nil}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "fast", "type": "boolean", "currentValue": "true"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select"}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": nil}}},
-		{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "model", "type": "select", "currentValue": true}}},
+	// Each update is invalid in one way: an option carries a valid id and
+	// name, and a select option a valid currentValue and options array unless
+	// that field is under test. wantErr is the diagnostic of the branch that
+	// rejects it.
+	optionUpdate := func(options ...any) map[string]any {
+		return map[string]any{"sessionUpdate": "config_option_update", "configOptions": options}
+	}
+	for _, tc := range []struct {
+		update  map[string]any
+		wantErr string
+	}{
+		{map[string]any{"sessionUpdate": "config_option_update"}, "config_option_update requires a configOptions array"},
+		{map[string]any{"sessionUpdate": "config_option_update", "configOptions": nil}, "config_option_update requires a configOptions array"},
+		{map[string]any{"sessionUpdate": "config_option_update", "configOptions": map[string]any{}}, "config_option_update: json: cannot unmarshal object"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean"}), "boolean config option fast without currentValue"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": nil}), "boolean config option fast without currentValue"},
+		{optionUpdate(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": "true"}), "config option fast value: json: cannot unmarshal string"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "options": []any{}}), "select config option model without currentValue"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "currentValue": nil, "options": []any{}}), "select config option model without currentValue"},
+		{optionUpdate(map[string]any{"id": "model", "name": "Model", "type": "select", "currentValue": true, "options": []any{}}), "config option model value: json: cannot unmarshal bool"},
+		// A missing name is a separate failure from the typed values.
+		{optionUpdate(map[string]any{"id": "fast", "type": "boolean", "currentValue": true}), "config option fast without name"},
 	} {
+		update := tc.update
 		h.agent.update(update)
 		failed := h.waitKind(last+1, "bridge_error")
 		events := h.events()
@@ -1273,6 +1349,9 @@ func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 		}
 		if got := events[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 			t.Fatalf("error kind after %v: %s", update, got)
+		}
+		if got := events[failed].GetBridgeError().GetMessage(); !strings.Contains(got, tc.wantErr) {
+			t.Fatalf("error message after %v = %q, want it to contain %q", update, got, tc.wantErr)
 		}
 
 		input := h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetConfigOption{SetConfigOption: &sandcrewv1.SetConfigOptionInput{

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -345,5 +346,27 @@ func TestUncoveredIgnoresStaleLabelRunner(t *testing.T) {
 	runners = append(runners, &Runner{ID: "new", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting})
 	if got := ids(e.uncovered(queued, runners)); got != "" {
 		t.Fatalf("uncovered with a current-label runner = %q", got)
+	}
+}
+
+// TestBeginExpiryBoundsOrganizations checks that an organization has at most
+// one expiry round, that at most maxExpiryOrganizations rounds run at once and
+// that a finished round frees its slot.
+func TestBeginExpiryBoundsOrganizations(t *testing.T) {
+	e := &Engine{}
+	if !e.beginExpiry("org-0") || e.beginExpiry("org-0") {
+		t.Fatal("an organization must have one round at a time")
+	}
+	for i := 1; i < maxExpiryOrganizations; i++ {
+		if !e.beginExpiry(fmt.Sprintf("org-%d", i)) {
+			t.Fatalf("round %d was refused below the bound", i)
+		}
+	}
+	if e.beginExpiry("org-extra") {
+		t.Fatal("a round started beyond the bound")
+	}
+	e.endExpiry("org-0")
+	if !e.beginExpiry("org-extra") {
+		t.Fatal("a finished round did not free its slot")
 	}
 }

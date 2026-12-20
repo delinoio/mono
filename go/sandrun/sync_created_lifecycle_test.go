@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
+	"golang.org/x/text/unicode/norm"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -252,15 +254,18 @@ done`, digest))
 func TestSyncDropsCreatedEvidenceOfTrackedAlias(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
 	const contents = "alpha"
 	for _, tc := range []struct {
-		name       string
-		os         sandrunv1.GuestOs
-		recorded   string
-		inspected  string // digest the stubbed inspect reports; empty keeps the real command
-		wantDelete int
-		wantFile   bool // the tracked file stays in the guest
+		name     string
+		os       sandrunv1.GuestOs
+		recorded string
+		// normalizationAlias makes the test record the opposite Unicode
+		// normalization form of the staged spelling, whichever form Git stores.
+		normalizationAlias bool
+		inspected          string // digest the stubbed inspect reports; empty keeps the real command
+		wantDelete         int
+		wantFile           bool // the tracked file stays in the guest
 	}{
 		{name: "macos alias", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "A.txt", inspected: digestOf(contents), wantFile: true},
-		{name: "macos normalization alias", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "café.txt", inspected: digestOf(contents), wantFile: true},
+		{name: "macos normalization alias", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: composedPath + ".txt", normalizationAlias: true, inspected: digestOf(contents), wantFile: true},
 		{name: "exact spelling", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "a.txt", inspected: digestOf(contents), wantFile: true},
 		{name: "digest mismatch", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "A.txt", inspected: digestOf("other"), wantFile: true},
 		{name: "linux distinct file", os: sandrunv1.GuestOs_GUEST_OS_LINUX, recorded: "A.txt", wantDelete: 1, wantFile: true},
@@ -270,10 +275,25 @@ func TestSyncDropsCreatedEvidenceOfTrackedAlias(t *testing.T) { //nolint:paralle
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, tc.os)
 			tracked := "a.txt"
-			if tc.recorded == "café.txt" {
-				tracked = "café.txt"
+			if tc.normalizationAlias {
+				tracked = decomposedPath + ".txt"
 			}
 			dir := newRepo(t, map[string]string{tracked: contents}, nil, "")
+			if tc.normalizationAlias {
+				// Git on macOS can precompose the name before it stores it in
+				// the index, so read the staged spelling and record the other
+				// normalization form. Otherwise the record would match the
+				// tracked name exactly and the case would not test normalization.
+				tracked = strings.TrimSuffix(git(t, dir, "ls-files", "-z", "--cached"), "\x00")
+				if norm.NFC.IsNormalString(tracked) {
+					tc.recorded = norm.NFD.String(tracked)
+				} else {
+					tc.recorded = norm.NFC.String(tracked)
+				}
+				if tracked == tc.recorded || norm.NFC.String(tracked) != norm.NFC.String(tc.recorded) {
+					t.Fatalf("tracked %+q and recorded %+q must differ bytewise and share one NFC form", tracked, tc.recorded)
+				}
+			}
 			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
 			if _, err := c.Sync(t.Context(), params); err != nil {
 				t.Fatal(err)

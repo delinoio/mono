@@ -35,6 +35,7 @@ const skip = process.platform === "win32" && "scripts/protos.sh needs bash";
 const generateFailureStatus = 7;
 const breakingFailureStatus = 9;
 const comparisonFixtureErrorStatus = 10;
+const unusableTmpdirStatus = 11;
 const schemaPath = "delino/ownsand/v1/fixture.proto";
 const baseSchema =
   'syntax = "proto3";\nmessage Fixture { string value = 1; }\n';
@@ -43,12 +44,20 @@ const headSchema = 'syntax = "proto3";\nmessage Fixture { int32 value = 1; }\n';
 // Fake `go`. `lint` and `format` succeed. `breaking` checks the comparison
 // tree before returning success or a simulated Buf failure. `generate` writes
 // the same bindings that the fixture commits, so `check` finds no drift.
-// FAKE_GO_FAIL selects the failing subcommand.
+// FAKE_GO_FAIL selects the failing subcommand. Like the real Go toolchain,
+// which creates its work directory under TMPDIR, every subcommand fails unless
+// TMPDIR is an existing directory when seen from the protos directory that
+// the script runs it from; a relative TMPDIR is resolved against that
+// directory and so does not exist there.
 const fakeGo = `#!/usr/bin/env bash
 set -euo pipefail
 shift 2
 subcommand="$1"
 shift
+if [[ -n "\${TMPDIR:-}" && ! -d "$TMPDIR" ]]; then
+  echo "fake go: creating work dir: stat $TMPDIR: no such file or directory (from $PWD)" >&2
+  exit ${unusableTmpdirStatus}
+fi
 if [[ "$subcommand" == "generate" && "\${FAKE_GO_FAIL:-}" == "generate" ]]; then
   echo "fake go: generate failure" >&2
   exit ${generateFailureStatus}
@@ -66,9 +75,7 @@ if [[ "$subcommand" == "breaking" ]]; then
   fi
   against="$(cd -- "$2" 2>/dev/null && pwd -P)" ||
     comparison_fixture_error "--against is not a directory"
-  # FAKE_GO_SCRATCH is the absolute scratch root when TMPDIR is relative,
-  # because this fake runs from the protos directory.
-  scratch="$(cd -- "\${FAKE_GO_SCRATCH:-$TMPDIR}" && pwd -P)"
+  scratch="$(cd -- "$TMPDIR" && pwd -P)"
   if [[ "$against" != "$scratch/"*/protos || ! -f "$against/buf.yaml" ]]; then
     comparison_fixture_error "--against must point to the extracted protos tree under TMPDIR"
   fi
@@ -153,9 +160,6 @@ function fixture(t, scratchName, relativeScratch = false) {
   const env = isolateGitEnvironment({ ...process.env });
   env.PATH = `${bin}${delimiter}${env.PATH}`;
   env.TMPDIR = relativeScratch ? scratchName : scratch;
-  if (relativeScratch) {
-    env.FAKE_GO_SCRATCH = scratch;
-  }
   delete env.FAKE_GO_FAIL;
 
   mkdirSync(repo);
@@ -190,9 +194,9 @@ function breakingFixture(t, scratchName, relativeScratch = false) {
   return f;
 }
 
-function run({ repo, env }, args, extraEnv = {}) {
+function run({ repo, env }, args, extraEnv = {}, cwd = repo) {
   return spawnSync(join(repo, "scripts", "protos.sh"), args, {
-    cwd: repo,
+    cwd,
     env: { ...env, ...extraEnv },
     encoding: "utf8",
   });
@@ -371,3 +375,21 @@ test("breaking keeps the exit status with a relative TMPDIR", { skip }, (t) => {
   );
   assertNoProtosLeftovers(f);
 });
+
+// A relative TMPDIR is relative to the directory that the script is started
+// from, not to the repository root or to protos/.
+test(
+  "check resolves a relative TMPDIR against the invocation directory",
+  { skip },
+  (t) => {
+    const f = fixture(t, relativeScratchName, true);
+    const sub = join(f.repo, "sub");
+    mkdirSync(sub);
+    const relative = join("..", relativeScratchName);
+    const result = run(f, ["check"], { TMPDIR: relative }, sub);
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /^$/);
+    assert.deepEqual(readdirSync(f.scratch), []);
+    assertNoProtosLeftovers(f);
+  },
+);

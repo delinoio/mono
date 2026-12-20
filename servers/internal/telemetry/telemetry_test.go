@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -832,9 +833,22 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(EnvOTLPEndpoint, srv.URL)
 
-	previous := otel.GetErrorHandler()
-	t.Cleanup(func() { otel.SetErrorHandler(previous) })
+	// Restore the error route on cleanup. Restoring only the handler seen before
+	// would leave this test's writer as the SDK default handler's delegate when
+	// this test is the first in the process to install a handler.
 	var out bytes.Buffer
+	t.Cleanup(func() {
+		// This cleanup runs after the one of isolateErrorRoute.
+		before := out.Len()
+		var sink bytes.Buffer
+		log.SetOutput(&sink)
+		defer log.SetOutput(os.Stderr)
+		otel.Handle(errors.New("after_fixture_cleanup"))
+		if out.Len() != before {
+			t.Errorf("an SDK error after the fixture cleanup reached the fixture writer: %q", out.String()[before:])
+		}
+	})
+	isolateErrorRoute(t)
 	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out})
 	if err != nil {
 		t.Fatal(err)
@@ -976,4 +990,109 @@ func TestParseLogEndpointPort(t *testing.T) {
 			t.Errorf("parseLogEndpoint(%q) valid = %v, want %v", tc.endpoint, got, tc.valid)
 		}
 	}
+}
+
+// TestFailedNewBoundsExporterCleanup checks that a metrics collector that never
+// answers cannot hold up a failed New past the cleanup budget, and that the
+// caller still receives the setup error.
+func TestFailedNewBoundsExporterCleanup(t *testing.T) {
+	clearResourceEnv(t)
+	clearSentryEnv(t)
+	clearOTLPEnv(t)
+	isolateErrorRoute(t)
+	// Keep the periodic export out of the way. The final export at shutdown
+	// then stalls until the five-second export timeout, far past the budget.
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "5000")
+	t.Setenv("OTEL_METRIC_EXPORT_TIMEOUT", "5000")
+	metricsURL, arrived, _ := shutdownCollector(t, "/v1/metrics", nil)
+	t.Setenv(EnvOTLPMetricsEndpoint, metricsURL)
+
+	const budget = 300 * time.Millisecond
+	previous := setupCleanupTimeout
+	setupCleanupTimeout = budget
+	t.Cleanup(func() { setupCleanupTimeout = previous })
+
+	lookup := func(name string) (string, bool) {
+		if name == EnvSentryDSN {
+			return "not a dsn", true
+		}
+		return os.LookupEnv(name)
+	}
+	start := time.Now()
+	tel, err := New(context.Background(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: lookup})
+	elapsed := time.Since(start)
+	if tel != nil || err == nil || !strings.Contains(err.Error(), EnvSentryDSN) {
+		t.Fatalf("New = %v, %v; want the invalid DSN error", tel, err)
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("failed New took %v, want a return near the %v cleanup budget", elapsed, budget)
+	}
+	// The cleanup did try the final export, so the test exercised the stall.
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Error("the metrics collector never received the final export of the cleanup")
+	}
+}
+
+// TestConcurrentShutdownHonorsEachCallersDeadline checks that a Shutdown call
+// with a short deadline returns without waiting for the export of a first call
+// that has a longer deadline, and that the first call still finishes.
+func TestConcurrentShutdownHonorsEachCallersDeadline(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	isolateErrorRoute(t)
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "20000")
+	t.Setenv("OTEL_METRIC_EXPORT_TIMEOUT", "20000")
+	collector := &otlpServer{}
+	metricsURL, arrived, release := shutdownCollector(t, "/v1/metrics", collector)
+	t.Setenv(EnvOTLPMetricsEndpoint, metricsURL)
+
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
+	counter.Add(t.Context(), 1)
+
+	longCtx, cancelLong := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelLong()
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- tel.Shutdown(longCtx) }()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the export of the first Shutdown never reached the collector")
+	}
+
+	const shortTimeout = 100 * time.Millisecond
+	shortCtx, cancelShort := context.WithTimeout(t.Context(), shortTimeout)
+	defer cancelShort()
+	start := time.Now()
+	err = tel.Shutdown(shortCtx)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("second Shutdown took %v, want a return near its %v deadline", elapsed, shortTimeout)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("second Shutdown error = %v, want its own deadline error", err)
+	}
+
+	// The first call is still in progress and finishes once the collector answers.
+	select {
+	case err := <-firstDone:
+		t.Fatalf("first Shutdown returned early with %v", err)
+	default:
+	}
+	release()
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Errorf("first Shutdown error = %v, want success after the collector answered", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("first Shutdown did not finish after the collector answered")
+	}
+	collector.assertTestCounter(t)
 }

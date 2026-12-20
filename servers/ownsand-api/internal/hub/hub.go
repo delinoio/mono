@@ -557,11 +557,25 @@ func (h *Hub) CloseIfCurrent(c *Conn, cause error) bool {
 // calls publish once, under its own state guard, and returns publish's result.
 // Publish queues without waiting and checks that c is still the current channel.
 func (h *Hub) SendWithAdmission(ctx context.Context, c *Conn, env *ownsandv1.AgentEnvelope, admit func(publish func() error) error) error {
+	return h.SendWithGuardedAdmission(ctx, c, env, func(publish func(guard func() error) error) error {
+		return admit(func() error { return publish(nil) })
+	})
+}
+
+// SendWithGuardedAdmission is SendWithAdmission whose publish takes a guard.
+// Publish runs the guard after it took the hub lock and checked the channel
+// and the send context, immediately before it queues env. A guard error
+// rejects the send, and the reserved queue slot returns to the channel. A
+// state guard of admit that can change while publish waits for the hub lock
+// uses it to decide at the moment of publication. The guard runs under the hub
+// lock: it must be short, in-memory work and must not call the hub. A nil
+// guard checks nothing.
+func (h *Hub) SendWithGuardedAdmission(ctx context.Context, c *Conn, env *ownsandv1.AgentEnvelope, admit func(publish func(guard func() error) error) error) error {
 	return c.send(ctx, func() error {
 		if err := c.sendError(ctx); err != nil {
 			return err
 		}
-		return admit(func() error {
+		return admit(func(guard func() error) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if h.conns[c.DeviceID] != c {
@@ -569,6 +583,11 @@ func (h *Hub) SendWithAdmission(ctx context.Context, c *Conn, env *ownsandv1.Age
 			}
 			if err := c.sendError(ctx); err != nil {
 				return err
+			}
+			if guard != nil {
+				if err := guard(); err != nil {
+					return err
+				}
 			}
 			c.out <- env
 			return nil

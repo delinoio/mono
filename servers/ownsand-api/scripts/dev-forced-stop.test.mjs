@@ -272,15 +272,39 @@ if (process.argv[1] === ${JSON.stringify(launcher)} &&
   return `--import=${pathToFileURL(file)}`;
 }
 
+// Creates the scratch root of one launcher fixture and registers its cleanup
+// before anything else can fail. A setup failure after the root exists (for
+// example a failed `mkdir`) must neither leak the root nor hide the original
+// error, so the cleanup is registered first. Once the launcher has started,
+// `scratch.run` is set and the cleanup stops everything it recorded before it
+// removes the root; removing the root first would leave live processes that
+// use it. The removal runs even when stopping throws.
+function createScratch(t, { mkdir = mkdirSync } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
+  const scratch = {
+    tmp,
+    markerDir: join(tmp, "markers"),
+    buildTmp: join(tmp, "tmp"),
+    run: null,
+  };
+  t.after(() => {
+    try {
+      if (scratch.run) stopAll(scratch.run);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+  mkdir(scratch.markerDir);
+  mkdir(scratch.buildTmp);
+  return scratch;
+}
+
 // Starts the launcher as the leader of a process group of its own, as a task
 // runner does, so a test can signal the group. `traceCleanup` records the
 // group probes and the build directory removals of the launcher on stderr.
 function startLauncher(t, { env = {}, holdGraceFor, traceCleanup } = {}) {
-  const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
-  const markerDir = join(tmp, "markers");
-  const buildTmp = join(tmp, "tmp");
-  mkdirSync(markerDir);
-  mkdirSync(buildTmp);
+  const scratch = createScratch(t);
+  const { tmp, markerDir, buildTmp } = scratch;
   const childEnv = {
     ...process.env,
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
@@ -331,10 +355,7 @@ function startLauncher(t, { env = {}, holdGraceFor, traceCleanup } = {}) {
       resolve();
     }),
   );
-  t.after(() => {
-    stopAll(run);
-    rmSync(tmp, { recursive: true, force: true });
-  });
+  scratch.run = run;
   return run;
 }
 
@@ -1029,5 +1050,36 @@ test(
       false,
       "a fixture process survived cleanup",
     );
+  },
+);
+
+test(
+  "a failed fixture setup removes the scratch root and keeps the original error",
+  { skip, timeout: Timeout },
+  async () => {
+    // A stand-in for the test context that records the cleanup callbacks, so
+    // the cleanup that a failed setup leaves behind can be run explicitly.
+    const cleanups = [];
+    const fake = { after: (callback) => cleanups.push(callback) };
+    const failure = new Error("injected mkdir failure");
+    let calls = 0;
+    let scratchRoot;
+    assert.throws(
+      () =>
+        createScratch(fake, {
+          mkdir: (path) => {
+            calls += 1;
+            scratchRoot = join(path, "..");
+            // The first directory is made, the second one fails.
+            if (calls === 2) throw failure;
+            mkdirSync(path);
+          },
+        }),
+      (error) => error === failure,
+    );
+    assert.equal(cleanups.length, 1, "cleanup was not registered before setup");
+    assert.equal(existsSync(scratchRoot), true, "scratch root was not created");
+    for (const cleanup of cleanups) cleanup();
+    assert.equal(existsSync(scratchRoot), false, "scratch root leaked");
   },
 );

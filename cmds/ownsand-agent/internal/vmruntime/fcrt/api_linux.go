@@ -63,10 +63,14 @@ func (c *apiClient) request(ctx context.Context, method, path string, body, resu
 		_ = json.Unmarshal(data, &f)
 		return fmt.Errorf("fcrt: %s %s: HTTP %d: %s", method, path, resp.StatusCode, f.FaultMessage)
 	}
+	// A 2xx status line with a body that cannot be read to its end is not a
+	// complete answer. This matters most for the readiness probe, which passes
+	// no result: headers followed by a body that outlasts the readiness deadline
+	// must not count as an API that is ready.
+	if readErr != nil {
+		return fmt.Errorf("fcrt: %s %s: read response: %w", method, path, readErr)
+	}
 	if result != nil {
-		if readErr != nil {
-			return fmt.Errorf("fcrt: %s %s: read response: %w", method, path, readErr)
-		}
 		if err := json.Unmarshal(data, result); err != nil {
 			return fmt.Errorf("fcrt: %s %s: decode response: %w", method, path, err)
 		}

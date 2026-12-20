@@ -473,9 +473,8 @@ describe("exec over the relay", () => {
       yield execMsg(ev.exited(0));
     });
     const handle = h.client.sandbox(SANDBOX).exec({ command: ["true"] });
-    const [events, result] = await h.clock.run(
-      Promise.all([collect(handle), handle.wait()]),
-    );
+    const events = await h.clock.run(collect(handle));
+    const result = await handle.wait();
     expect(events.length).toBeLessThanOrEqual(2);
     expect(result.kind).toBe(ExecResultKind.Exited);
     expect(await handle.wait()).toBe(result);
@@ -1331,6 +1330,44 @@ describe("exec over the relay", () => {
     expect(result.kind).toBe(ExecResultKind.Exited);
   });
 
+  test("fresh output from an accepted continuation resets the recovery window", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "Exec", async function* () {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started());
+      yield new Disconnect();
+    });
+    h.api.stream(RelayService, "AttachExec", async function* (_req, call) {
+      if (call.index === 0) {
+        // 30 seconds of the 60-second window pass before the first
+        // continuation is accepted. Then it delivers one fresh byte and drops.
+        yield new Sleep(30_000);
+        yield attachMsg(ev.accepted());
+        yield attachMsg(ev.stdout(0, "a"));
+        yield new Disconnect();
+        return;
+      }
+      // Without a reset, 30 + 40 seconds would exceed the window. The fresh
+      // byte of the first continuation starts a new window instead.
+      yield new Sleep(40_000);
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.exited(0));
+    });
+    const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+    const events = await h.clock.run(collect(handle));
+    const result = await handle.wait();
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+    const attach = h.api.callsOf("AttachExec");
+    expect(attach).toHaveLength(2);
+    expect((attach[0]!.request as any).stdoutOffset).toBe(0n);
+    expect((attach[1]!.request as any).stdoutOffset).toBe(1n);
+    expect(stdoutText(events)).toBe("a");
+    expect(result).toMatchObject({
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+    });
+  });
+
   test("two accepted continuations that disconnect at the same offset end the operation within the window", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", async function* () {
@@ -1700,6 +1737,85 @@ describe("exec over the relay", () => {
       expect(h.clock.now()).toBe(0);
     },
   );
+
+  test.each([
+    { replyAt: 59_999, code: Code.PermissionDenied, deadline: false },
+    { replyAt: 60_000, code: Code.PermissionDenied, deadline: true },
+    { replyAt: 60_001, code: Code.PermissionDenied, deadline: true },
+    { replyAt: 60_000, code: Code.Unavailable, deadline: true },
+    { replyAt: 60_001, code: Code.Unavailable, deadline: true },
+  ])(
+    "checks the authorization deadline when a $code error arrives at $replyAt ms before timer dispatch",
+    async ({ replyAt, code, deadline }) => {
+      let now = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => now,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.unary(DataPathService, "AuthorizeRelay", () => {
+        // Advance monotonic time while the virtual timer remains pending.
+        now = replyAt;
+        throw ownsandError(code, "late reply");
+      });
+      h.api.stream(RelayService, "Exec", async function* () {
+        yield execMsg(ev.accepted());
+        yield execMsg(ev.exited(0));
+      });
+
+      const error = await h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait()
+        .catch((error: unknown) => error);
+
+      if (deadline) {
+        expect(error).toBeInstanceOf(DataPathError);
+        expect(error).toMatchObject({
+          message: "AuthorizeRelay got no response within the window",
+          code: Code.Unavailable,
+          outcomeUnknown: false,
+        });
+      } else {
+        // A terminal reply before the cutoff keeps its own code.
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error).not.toBeInstanceOf(DataPathError);
+        expect((error as ConnectError).code).toBe(code);
+      }
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      expect(h.api.callsOf("Exec")).toHaveLength(0);
+      expect(h.clock.now()).toBe(0);
+    },
+  );
+
+  test("keeps the caller's cancellation over the deadline for a late error reply", async () => {
+    let now = 0;
+    const h = setup((clock) => ({
+      clock: {
+        now: () => now,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+      },
+    }));
+    const caller = new AbortController();
+    h.api.unary(DataPathService, "AuthorizeRelay", () => {
+      now = 60_001;
+      caller.abort(new Error("caller cancelled"));
+      throw ownsandError(Code.PermissionDenied, "late reply");
+    });
+    const error = await h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["x"], signal: caller.signal })
+      .wait()
+      .catch((error: unknown) => error);
+    expect(error).not.toBeInstanceOf(DataPathError);
+    expect(error).not.toMatchObject({
+      message: "AuthorizeRelay got no response within the window",
+    });
+    expect(h.api.callsOf("Exec")).toHaveLength(0);
+  });
 
   describe("a stalled AuthorizeRelay call", () => {
     /** A response that never arrives; the fake aborts it with its signal. */

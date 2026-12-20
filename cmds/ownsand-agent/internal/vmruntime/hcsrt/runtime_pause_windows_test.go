@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,16 +76,80 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 	})
 }
 
+// waitUntilBlockedInSystem returns once a goroutine waits inside vm.system,
+// which Resume reaches after its check of ctx on entry. It lets a test end
+// the context at that exact point without a fixed sleep.
+func waitUntilBlockedInSystem(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	buf := make([]byte, 1<<20)
+	for time.Now().Before(deadline) {
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if strings.Contains(stacks, "hcsrt.(*vm).system(") {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("Resume never blocked on the VM lock")
+}
+
+// TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall ends ctx after
+// the check on entry, while Resume waits for the VM lock, and expects no native
+// resume call and an unchanged paused flag.
+func TestResumeContextEndedWhileWaitingForVMLockStartsNoNativeCall(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, true, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	v.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			v.mu.Unlock()
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- r.Resume(ctx, v) }()
+	waitUntilBlockedInSystem(t)
+	cancel()
+	v.mu.Unlock()
+	locked = false
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Resume = %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Resume did not return after the VM lock was released")
+	}
+	if n := calls.resume.Load(); n != 0 {
+		t.Fatalf("Resume made %d native calls, want 0", n)
+	}
+	if !pausedFlag(v) {
+		t.Fatal("Resume cleared the paused flag")
+	}
+}
+
 func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	// The flush ends with an error because the command was canceled while it
 	// ran, as a real guest sync does.
-	r, v, calls := newPauseTestRuntime(t, false, func(ctx context.Context, _ *vm) error {
+	// flushCtxErr records what the context that reached the flush reports
+	// after the cancellation. Checking it here proves that Pause hands the
+	// command context to the flush; the final ctx.Err() check of Pause alone
+	// would also pass if the flush ran on a context detached from the command.
+	var flushCtxErr error
+	r, v, calls := newPauseTestRuntime(t, false, func(flushCtx context.Context, _ *vm) error {
 		cancel()
-		return ctx.Err()
+		flushCtxErr = flushCtx.Err()
+		return flushCtxErr
 	})
 	if err := r.Pause(ctx, v); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Pause = %v, want context.Canceled", err)
+	}
+	if !errors.Is(flushCtxErr, context.Canceled) {
+		t.Fatalf("flush context error after cancel() = %v, want context.Canceled", flushCtxErr)
 	}
 	if n := calls.pause.Load(); n != 0 {
 		t.Fatalf("Pause made %d native calls after the cancellation, want 0", n)
@@ -233,7 +299,7 @@ func uncertainFlag(v *vm) bool {
 // calls.
 func liveState(v *vm, state string, err error) *atomic.Int32 {
 	var n atomic.Int32
-	v.sys.propertiesFn = func() (systemProperties, error) {
+	v.sys.propertiesFn = func(time.Time) (systemProperties, error) {
 		n.Add(1)
 		return systemProperties{State: state}, err
 	}
@@ -421,5 +487,147 @@ func TestPauseResumeDeadlineBoundWaitIsUncertain(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestReconcileReadbackIsBoundedByTheContextDeadline checks that the property
+// query of a recovery readback receives the command deadline, so the HCS wait
+// does not fall back to the default hcsOperationTimeout.
+func TestReconcileReadbackIsBoundedByTheContextDeadline(t *testing.T) {
+	deadline := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		ctx  func(*testing.T) (context.Context, context.CancelFunc)
+		want time.Time
+	}{
+		{"deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), deadline)
+		}, deadline},
+		{"no deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return t.Context(), func() {}
+		}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, transition := range []string{"pause", "resume"} {
+				r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+				v.stateUncertain = true
+				var got time.Time
+				v.sys.propertiesFn = func(d time.Time) (systemProperties, error) {
+					got = d
+					return systemProperties{State: hcsStateRunning}, nil
+				}
+				ctx, cancel := tc.ctx(t)
+				var err error
+				if transition == "pause" {
+					err = r.Pause(ctx, v)
+				} else {
+					err = r.Resume(ctx, v)
+				}
+				cancel()
+				if err != nil {
+					t.Fatalf("%s = %v", transition, err)
+				}
+				if !got.Equal(tc.want) {
+					t.Fatalf("%s: readback deadline = %v, want %v", transition, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestReconcileReadbackTimeoutKeepsUncertaintyAndRetries covers a readback
+// that ends at the command deadline: the error keeps the context cause and
+// ErrStateUncertain, no native call follows, and a later command with a live
+// context reads the live state and confirms it without sending the
+// transition again.
+func TestReconcileReadbackTimeoutKeepsUncertaintyAndRetries(t *testing.T) {
+	for _, transition := range []string{"pause", "resume"} {
+		t.Run(transition, func(t *testing.T) {
+			pause := transition == "pause"
+			r, v, calls := newPauseTestRuntime(t, !pause, func(context.Context, *vm) error { return nil })
+			v.stateUncertain = true
+			// The readback waits until the deadline and fails the way
+			// hcsRunWithin does when its wait ends at the deadline.
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			var queries atomic.Int32
+			live := hcsStatePaused
+			if !pause {
+				live = hcsStateRunning
+			}
+			v.sys.propertiesFn = func(d time.Time) (systemProperties, error) {
+				// The first readback runs under the command deadline. The
+				// retry has a context without a deadline and keeps the
+				// default bounded wait, which is the zero deadline.
+				if n := queries.Add(1); n == 1 && d.IsZero() {
+					t.Error("readback under a command deadline has no deadline")
+				} else if n > 1 && !d.IsZero() {
+					t.Errorf("readback without a command deadline got deadline %v, want the zero default", d)
+				}
+				if ctx.Err() == nil {
+					<-ctx.Done()
+					return systemProperties{}, &hcsError{op: "HcsGetComputeSystemProperties", hr: hrOperationTimeout, waited: true}
+				}
+				return systemProperties{State: live}, nil
+			}
+			move := r.Resume
+			if pause {
+				move = r.Pause
+			}
+			err := move(ctx, v)
+			if !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s = %v, want ErrStateUncertain and context.DeadlineExceeded", transition, err)
+			}
+			if calls.pause.Load() != 0 || calls.resume.Load() != 0 || !uncertainFlag(v) || pausedFlag(v) == pause {
+				t.Fatalf("native calls = %d/%d, uncertain = %v, paused = %v; want no native call, still uncertain and the record kept",
+					calls.pause.Load(), calls.resume.Load(), uncertainFlag(v), pausedFlag(v))
+			}
+			// A later command with a live context confirms the live state.
+			if err := move(t.Context(), v); err != nil {
+				t.Fatalf("retry %s = %v", transition, err)
+			}
+			if queries.Load() != 2 || calls.pause.Load() != 0 || calls.resume.Load() != 0 {
+				t.Fatalf("queries = %d, native calls = %d/%d; want 2 queries and no repeated transition", queries.Load(), calls.pause.Load(), calls.resume.Load())
+			}
+			if uncertainFlag(v) || pausedFlag(v) != pause {
+				t.Fatalf("paused = %v, uncertain = %v; want the confirmed live state", pausedFlag(v), uncertainFlag(v))
+			}
+		})
+	}
+}
+
+// TestReconcileLateMatchingReadbackDoesNotSucceed covers a readback that
+// reports a matching state only after the command context ended: the command
+// fails and the record keeps its uncertainty, so the next command can confirm
+// the state itself.
+func TestReconcileLateMatchingReadbackDoesNotSucceed(t *testing.T) {
+	for _, transition := range []string{"pause", "resume"} {
+		t.Run(transition, func(t *testing.T) {
+			pause := transition == "pause"
+			r, v, calls := newPauseTestRuntime(t, !pause, func(context.Context, *vm) error { return nil })
+			v.stateUncertain = true
+			live := hcsStateRunning
+			if pause {
+				live = hcsStatePaused
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			v.sys.propertiesFn = func(time.Time) (systemProperties, error) {
+				cancel() // The command ends while the query runs.
+				return systemProperties{State: live}, nil
+			}
+			move := r.Resume
+			if pause {
+				move = r.Pause
+			}
+			err := move(ctx, v)
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("%s = %v, want context.Canceled and ErrStateUncertain", transition, err)
+			}
+			if !uncertainFlag(v) || pausedFlag(v) == pause || calls.pause.Load() != 0 || calls.resume.Load() != 0 {
+				t.Fatalf("paused = %v, uncertain = %v, native calls = %d/%d; want the late result unused",
+					pausedFlag(v), uncertainFlag(v), calls.pause.Load(), calls.resume.Load())
+			}
+		})
 	}
 }

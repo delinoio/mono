@@ -1359,6 +1359,11 @@ func TestWriteFileLookaheadCanReturnDataWithAnError(t *testing.T) {
 					if reqs[0].GetFinish() != nil || string(reqs[1].GetData()) != "b" || reqs[1].GetFinish().GetSizeBytes() != n {
 						t.Fatal("the lookahead byte did not finish the upload")
 					}
+					// The leading chunk must carry exactly the full 'a' chunk, so an
+					// early carry of the lookahead byte cannot alter its first byte.
+					if !bytes.Equal(reqs[0].GetData(), bytes.Repeat([]byte{'a'}, chunk)) {
+						t.Fatalf("the leading chunk is not %d bytes of 'a' (len %d)", chunk, len(reqs[0].GetData()))
+					}
 				} else {
 					if n != 0 || err != tc.err || src.reads != 2 {
 						t.Fatalf("WriteFile = (%d, %v), %d reads, want (0, %v) and 2 reads", n, err, src.reads, tc.err)
@@ -1530,9 +1535,12 @@ func TestFakeWriteOverlap(t *testing.T) {
 				{offset: 0, data: "ab"},
 				{offset: 4, data: "e"},
 				{offset: 1, data: "bcdXf", conflict: true},
-				{offset: 2, data: "cd"},
+				// The replacement differs from the rejected request's valid
+				// prefix ("cd"), so it only succeeds when the rejected chunk
+				// staged nothing.
+				{offset: 2, data: "gh"},
 			},
-			want: "abcde",
+			want: "abghe",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1717,12 +1725,17 @@ func TestWriteFileRetryStartedBeforeDeadlineMayFinishAfterIt(t *testing.T) {
 	if n := cp.relayCount("WriteFile"); n != 2 {
 		t.Fatalf("%d WriteFile calls, want 2", n)
 	}
-	ids := map[string]bool{}
-	for _, r := range cp.agent.writeRequests() {
-		ids[r.GetWriteId()] = true
+	// The first attempt fails at the relay before the agent sees it, so the
+	// relay entry point is where both attempts' write IDs are visible.
+	ids := cp.relayWriteIDsSeen()
+	if len(ids) != 2 {
+		t.Fatalf("relay saw %d WriteFile requests, want 2: %q", len(ids), ids)
 	}
-	if len(ids) != 1 {
-		t.Fatal("the retry must keep the write_id")
+	if ids[0] == "" {
+		t.Fatal("the first attempt must carry a write_id")
+	}
+	if ids[1] != ids[0] {
+		t.Fatalf("the retry must keep the write_id: first %q, retry %q", ids[0], ids[1])
 	}
 	if string(must(cp.agent.file("/w"))) != "data" {
 		t.Fatal("content differs")

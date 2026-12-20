@@ -34,6 +34,14 @@ const MaxPendingIdle = 24 * time.Hour
 // (see cmds/ownsand-agent/internal/vmruntime); keep them in step.
 const CheckOutboundNetwork = "outbound-network"
 
+// CheckVirtualizationEntitlement is the check_id of the hypervisor check that
+// the macOS agent reports for the Virtualization.framework entitlement of its
+// executable. A macOS agent without the entitlement reports no guest OS, so
+// the failed check is what tells a complete report from a partial record.
+// The runtime reports the same id (see
+// cmds/ownsand-agent/internal/vmruntime/vzrt); keep them in step.
+const CheckVirtualizationEntitlement = "virtualization-entitlement"
+
 // Snapshot describes a snapshot or template source.
 type Snapshot struct {
 	ID string
@@ -86,14 +94,43 @@ type Device struct {
 	// stored agent state, including macOS guests.
 	Allocation *ownsandv1.DeviceAllocation
 	// UnreportedCreatingDiskGiB is the disk of CREATING sandboxes that the
-	// device has not reported yet; it is subtracted from the free disk.
+	// device has not reported yet and that PendingBaseImageCreates does not
+	// cover (creates from a snapshot or template); it is subtracted from the
+	// free disk.
 	UnreportedCreatingDiskGiB int64
-	UpdateState               ownsandv1.AgentUpdateState
-	PendingIdleSince          *time.Time
-	VersionRevoked            bool
+	// PendingBaseImageCreates lists the sandboxes in the stored CREATING state
+	// that start from a base image. Each one is subtracted from the free disk
+	// until the stored capability sample lists the sandbox as disk setup
+	// complete; see DiskSetupCompleteSandboxIds of DeviceCapabilities.
+	PendingBaseImageCreates []PendingCreate
+	UpdateState             ownsandv1.AgentUpdateState
+	PendingIdleSince        *time.Time
+	VersionRevoked          bool
 	// MachineIdentifierReserved is set when a sandbox that still runs (or
 	// may run) uses the macOS machine identifier of the request's snapshot.
 	MachineIdentifierReserved bool
+}
+
+// PendingCreate is a sandbox in the stored CREATING state.
+type PendingCreate struct {
+	SandboxID string
+	DiskGiB   int64
+}
+
+// reservedDiskGiB is the disk that the free-disk sample of the device does not
+// yet account for: the creates of a snapshot or template that it has not
+// reported, and every pending base-image create that the stored sample does
+// not list as disk setup complete. A report without the list (an older agent)
+// lists none, so its pending creates stay deducted.
+func (d Device) reservedDiskGiB() int64 {
+	reserved := d.UnreportedCreatingDiskGiB
+	setUp := d.Capabilities.GetDiskSetupCompleteSandboxIds()
+	for _, c := range d.PendingBaseImageCreates {
+		if !slices.Contains(setUp, c.SandboxID) {
+			reserved += c.DiskGiB
+		}
+	}
+	return reserved
 }
 
 // Outcome classifies a device for a request.
@@ -139,6 +176,10 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if d.HostOS == ownsandv1.HostOs_HOST_OS_WINDOWS && req.GuestOS == ownsandv1.GuestOs_GUEST_OS_LINUX && req.DiskGiB > validate.MaxHyperVLinuxDiskGiB {
 		return Permanent, "the request needs more disk than a Hyper-V Linux guest supports"
 	}
+	// Hyper-V prepares a Windows guest disk as a VHDX, which has a size limit.
+	if d.HostOS == ownsandv1.HostOs_HOST_OS_WINDOWS && req.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS && req.DiskGiB > validate.MaxHyperVWindowsDiskGiB {
+		return Permanent, "the request needs more disk than a Hyper-V Windows guest supports"
+	}
 	// Hyper-V rounds an odd memory up to an even number of MiB. The largest
 	// signed 64-bit value is odd, and its rounded value, 2^63, does not fit in
 	// a signed 64-bit integer, so the agent rejects it. EffectiveMemoryMiB
@@ -183,11 +224,18 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	// images that a state report stored before the first full capability
 	// report persisted), not a report that lacks every guest OS. Treat it as
 	// "not reported" so placement stays retryable until a complete report
-	// arrives. A device reports at least one guest OS in a complete report.
-	if caps != nil && len(caps.GetGuestOses()) == 0 {
+	// arrives. A device reports at least one guest OS in a complete report,
+	// with one exception: a macOS agent whose executable lacks the
+	// virtualization entitlement reports no guest OS and a failed
+	// virtualization-entitlement check. That report is complete, and the
+	// failure lasts until an operator signs the agent, so it is not retryable.
+	if caps != nil && len(caps.GetGuestOses()) == 0 && !entitlementFailed(caps) {
 		caps = nil
 	}
 	if caps != nil {
+		if entitlementFailed(caps) {
+			return Permanent, "the device lacks the virtualization entitlement"
+		}
 		if !slices.Contains(caps.GetGuestOses(), req.GuestOS) {
 			return Permanent, "the device does not support the guest OS"
 		}
@@ -247,7 +295,7 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if alloc.GetDiskGib()+req.DiskGiB > limits.GetDiskGib() {
 		return Transient, "running sandboxes hold the disk capacity"
 	}
-	freeGiB := caps.GetFreeDiskBytes()>>30 - d.UnreportedCreatingDiskGiB
+	freeGiB := caps.GetFreeDiskBytes()>>30 - d.reservedDiskGiB()
 	if req.DiskGiB > freeGiB {
 		return Transient, "the device has not enough free disk"
 	}
@@ -295,6 +343,14 @@ func modelUnknown(req Request, d Device) bool {
 func outboundNetworkFailed(caps *ownsandv1.DeviceCapabilities) bool {
 	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
 		return c.GetCheckId() == CheckOutboundNetwork && !c.GetPassed()
+	})
+}
+
+// entitlementFailed reports whether the device explicitly reports a failed
+// virtualization entitlement check. A report without the check does not fail.
+func entitlementFailed(caps *ownsandv1.DeviceCapabilities) bool {
+	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
+		return c.GetCheckId() == CheckVirtualizationEntitlement && !c.GetPassed()
 	})
 }
 

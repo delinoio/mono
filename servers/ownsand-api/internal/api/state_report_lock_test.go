@@ -118,6 +118,21 @@ func (f *stateReportLockFixture) requireRemoved(t *testing.T) (stateEpoch string
 	return stateEpoch
 }
 
+// storedStateEpoch reads the state epoch of the device with a plain,
+// non-locking query. A query on another connection sees the last committed
+// version of the row, not the pending update of an open removal.
+func (f *stateReportLockFixture) storedStateEpoch(t *testing.T) string {
+	t.Helper()
+	var epoch *string
+	if err := f.env.DB.Pool.QueryRow(context.Background(), "SELECT state_epoch::text FROM devices WHERE device_id = $1", f.dev.ID).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
+	if epoch == nil {
+		return ""
+	}
+	return *epoch
+}
+
 // requireNoDeadlockLog fails when the server logged a deadlock.
 func (f *stateReportLockFixture) requireNoDeadlockLog(t *testing.T) {
 	t.Helper()
@@ -160,22 +175,45 @@ func TestStateReportAfterDeviceRemovalWins(t *testing.T) {
 // TestRemovalAfterStateReportWins is the other order: the report takes the
 // device row lock first. The removal waits, then ends the sandbox with
 // DEVICE_REMOVED. The report is applied before it.
+//
+// A report outcome of "not removed" only shows that the report found a live
+// device when it got the device lock. It does not show that the report wrote
+// its changes, and the removal scrubs state_epoch afterwards, so the final
+// row alone cannot tell a report that persisted its epoch from one that
+// returned early. The test therefore holds the session row of the device on
+// a second connection: the removal updates the device row and then waits for
+// that session row inside its open transaction. While it waits, the report
+// transaction has committed and the removal has not, so a plain read of
+// state_epoch shows what the report wrote.
 func TestRemovalAfterStateReportWins(t *testing.T) {
 	t.Parallel()
 	f := newStateReportLockFixture(t)
 	holder := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", f.dev.ID)
+	// Holds the removal after its device update. It takes no lock that the
+	// report needs: the report locks the device row and the sandbox rows.
+	sessionHolder := holdFixtureLock(t, f.env.DB.Pool, "SELECT 1 FROM device_sessions WHERE device_id = $1 FOR UPDATE", f.dev.ID)
 
 	report := f.report(t)
 	reported := f.reportAsync(t, report)
 	reportPID := waitForBlockedFixtureQuery(t, f.env, reportDeviceLock, holder.Conn().PgConn().PID())
 	removal := f.removeAsync(t)
-	waitForBlockedFixtureQuery(t, f.env, deviceRemovalLock, reportPID)
+	removalPID := waitForBlockedFixtureQuery(t, f.env, deviceRemovalLock, reportPID)
 	finishFixtureLock(t, "roll back", holder.Rollback)
-	f.waitRemoval(t, removal)
-
+	// The report holds the device lock first, so it finishes before the
+	// removal can get past its own device lock. The removal then waits for
+	// the session row, which the test holds, with its device update pending.
 	if out := waitReport(t, reported); out.removed {
 		t.Fatal("the report found a removed device although it took the device lock first")
 	}
+	if pid := waitForBlockedFixtureQuery(t, f.env, "DELETE FROM device_sessions WHERE device_id = $1", sessionHolder.Conn().PgConn().PID()); pid != removalPID {
+		t.Fatalf("the session row wait belongs to backend %d, want the removal backend %d", pid, removalPID)
+	}
+	if got := f.storedStateEpoch(t); got != report.GetStateEpoch() {
+		t.Fatalf("state_epoch before the removal committed = %q, want the report epoch %q: the report did not persist its writes", got, report.GetStateEpoch())
+	}
+	finishFixtureLock(t, "roll back", sessionHolder.Rollback)
+	f.waitRemoval(t, removal)
+
 	f.requireNoDeadlockLog(t)
 	// The report was applied before the removal (the reconcile above did not
 	// see a removed device); the removal then scrubbed the row, state_epoch

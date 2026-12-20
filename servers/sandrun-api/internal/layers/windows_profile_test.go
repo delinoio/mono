@@ -4,7 +4,9 @@ package layers_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +21,51 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
-const windowsUnsupportedMessage = "WINDOWS runner profiles are not supported yet"
+const (
+	windowsUnsupportedMessage = "WINDOWS runner profiles are not supported yet"
+	// unsupportedDiagnostic is the dispatcher log event for a queued request
+	// that ended because its profile's guest OS is unsupported.
+	unsupportedDiagnostic = "dispatch_profile_guest_os_unsupported"
+)
+
+// decodedLogRecords returns every JSON log record in logs whose msg is msg and
+// whose string fields equal the key/value pairs in fields. It decodes each
+// record, so a field value can match only the field it names and never text of
+// another field or record.
+func decodedLogRecords(t *testing.T, logs, msg string, fields ...string) []map[string]any {
+	t.Helper()
+	if len(fields)%2 != 0 {
+		t.Fatalf("decodedLogRecords fields must be key/value pairs, got %d values", len(fields))
+	}
+	var records []map[string]any
+	for line := range strings.SplitSeq(logs, "\n") {
+		if !strings.Contains(line, msg) {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line is not JSON: %v: %s", err, line)
+		}
+		if record["msg"] != msg {
+			continue
+		}
+		match := true
+		for i := 0; i < len(fields); i += 2 {
+			if record[fields[i]] != fields[i+1] {
+				match = false
+				break
+			}
+		}
+		if match {
+			records = append(records, record)
+		}
+	}
+	return records
+}
 
 // A WINDOWS profile is rejected on create without an OwnSand link, for both
 // source types, so the check does not depend on a template lookup.
@@ -58,14 +101,47 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	ctx := context.Background()
 	admin := w.env.User(w.org.Admin).Profile
 	member := w.env.User(w.org.Member)
+	// Record every create attempt with its profile label, base image and
+	// network mode before any request is queued, so the whole test window is
+	// covered: before the rewrite, after the terminal failure and during the
+	// observation windows.
 	var mu sync.Mutex
-	var modes []ownsandv1.NetworkMode
+	var attempts []createAttempt
 	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
 		mu.Lock()
 		defer mu.Unlock()
-		modes = append(modes, req.GetNetwork().GetMode())
+		attempts = append(attempts, createAttempt{
+			profileID: req.GetLabels()[ownsandclient.LabelRunnerProfileID],
+			baseImage: req.GetSource().GetBaseImage(),
+			mode:      req.GetNetwork().GetMode(),
+		})
 		return nil
 	})
+	attemptsOf := func(profileID string) []createAttempt {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.DeleteFunc(slices.Clone(attempts), func(a createAttempt) bool { return a.profileID != profileID })
+	}
+	// windowsAttempts returns the create attempts that ask for the WINDOWS base
+	// image for one of the rewritten profiles. Linux attempts, such as the one
+	// before the rewrite, do not count.
+	var rewritten []string
+	windowsAttempts := func() []createAttempt {
+		var windows []createAttempt
+		for _, id := range rewritten {
+			windows = append(windows, slices.DeleteFunc(attemptsOf(id), func(a createAttempt) bool {
+				return a.baseImage != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS
+			})...)
+		}
+		return windows
+	}
+	noWindowsAttempt := func() bool { return len(windowsAttempts()) == 0 }
+	requireNoWindowsAttempt := func(when string) {
+		t.Helper()
+		if got := windowsAttempts(); len(got) != 0 {
+			t.Fatalf("%s: OwnSand create attempts for a rewritten WINDOWS profile = %+v, want none", when, got)
+		}
+	}
 
 	// Queue a session while OwnSand reports no free capacity, so the request
 	// stays QUEUED on a profile that a later step rewrites to WINDOWS.
@@ -73,8 +149,9 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no free capacity"))
 	})
 	profileID := w.createProfile(t, devProfileProto("legacy-windows", 0, 0))
+	rewritten = append(rewritten, profileID)
 	queued := w.createSession(t, member, profileID)
-	eventually(t, "the dispatcher tries the Linux profile", func() bool { return w.fake.Calls("CreateSandbox") > 0 })
+	eventually(t, "the dispatcher tries the Linux profile", func() bool { return len(attemptsOf(profileID)) > 0 })
 	if got := w.session(t, queued.GetDevSessionId()); got.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
 		t.Fatalf("session before the rewrite: %v", got)
 	}
@@ -94,12 +171,15 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	if failed.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED {
 		t.Fatalf("queued Windows session ended with %v", failed.GetEndReason())
 	}
-	if !strings.Contains(w.env.Logs.String(), "dispatch_profile_guest_os_unsupported") || !strings.Contains(w.env.Logs.String(), `"request_id":"`+queued.GetDevSessionId()+`"`) {
-		t.Fatal("the dispatcher logged no diagnostic for the ended request")
-	}
+	// The dispatcher logs the diagnostic after it commits the failure, so the
+	// request can read FAILED before the record exists. Wait for one decoded
+	// record that carries both the event and this request ID.
+	eventually(t, "the "+unsupportedDiagnostic+" record of request "+queued.GetDevSessionId(), func() bool {
+		return len(decodedLogRecords(t, w.env.Logs.String(), unsupportedDiagnostic, "request_id", queued.GetDevSessionId())) > 0
+	})
+	requireNoWindowsAttempt("after the queued request failed")
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
-	creates := w.fake.Calls("CreateSandbox")
-	stays(t, "no OwnSand create for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+	stays(t, "no OwnSand create with the WINDOWS base image for the legacy Windows profile", noWindowsAttempt)
 
 	// A dev session cannot choose it.
 	_, err := member.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID}))
@@ -118,8 +198,9 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 		t.Fatalf("legacy profile is not visible: %v (%v)", got, err)
 	}
 	warmID := w.createProfile(t, devProfileProto("legacy-warm", 0, 0))
+	rewritten = append(rewritten, warmID)
 	makeLegacyWindows(warmID, 1)
-	stays(t, "no warm runner for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
+	stays(t, "no warm runner create for the legacy Windows profile", func() bool { return len(attemptsOf(warmID)) == 0 && noWindowsAttempt() })
 
 	// Changing only another field keeps the rejection, because the saved
 	// profile would still be WINDOWS.
@@ -139,18 +220,29 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	if err != nil || repaired.Msg.GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX {
 		t.Fatalf("repair legacy Windows profile: %v (%v)", repaired, err)
 	}
-	eventually(t, "the repaired profile keeps a warm runner", func() bool { return w.fake.Calls("CreateSandbox") == creates+1 })
+	eventually(t, "the repaired profile keeps a warm runner", func() bool { return len(attemptsOf(warmID)) == 1 })
+	if got := attemptsOf(warmID)[0].baseImage; got != ownsandv1.BaseImage_BASE_IMAGE_LINUX {
+		t.Fatalf("warm runner of the repaired profile used base image %v, want LINUX", got)
+	}
 	if _, err := admin.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
 		t.Fatalf("delete legacy Windows profile: %v", err)
 	}
+	requireNoWindowsAttempt("at the end of the test")
 	// Linux profiles keep sending OUTBOUND sandbox requests.
 	mu.Lock()
 	defer mu.Unlock()
-	for _, mode := range modes {
-		if mode != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-			t.Fatalf("create network modes = %v, want only OUTBOUND", modes)
+	for _, a := range attempts {
+		if a.mode != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+			t.Fatalf("create attempts = %+v, want only OUTBOUND network modes", attempts)
 		}
 	}
+}
+
+// createAttempt is one CreateSandbox request as the OwnSand fake received it.
+type createAttempt struct {
+	profileID string
+	baseImage ownsandv1.BaseImage
+	mode      ownsandv1.NetworkMode
 }
 
 // Agent admission skips a saved WINDOWS profile: with no other profile the
@@ -168,15 +260,28 @@ func TestLegacyWindowsProfileSkippedByAgentAdmission(t *testing.T) {
 
 	const unadmitted = "cursor-windows-only"
 	fake.AddRequest(unadmitted, true)
-	stays(t, "no request for the WINDOWS profile", func() bool {
-		var requests, claims int
-		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM requests WHERE organization_id = $1),
-			(SELECT count(*) FROM agent_claims WHERE organization_id = $1)`, w.org.ID).Scan(&requests, &claims); err != nil {
-			t.Fatal(err)
-		}
-		_, held := fake.Claim(unadmitted)
-		return requests == 0 && claims == 0 && !held
+	// Wait until the engine has processed this demand and ignored it for lack
+	// of an eligible profile, so the checks below see the settled outcome and
+	// not a state that is only early.
+	eventually(t, "the agent_demand_ignored record (cause no_profile) of vendor request "+unadmitted, func() bool {
+		return len(decodedLogRecords(t, w.env.Logs.String(), "agent_demand_ignored", "cause", "no_profile", "vendor_request_id", unadmitted)) > 0
 	})
+	// The fake keeps every claim attempt, so a claim that SandRun made and
+	// released between two samples of the tables still fails the test.
+	if _, claims, _ := fake.WatchCalls(); slices.Contains(claims, unadmitted) {
+		t.Fatalf("the Cursor fake received claim attempts %v, want none for %s", claims, unadmitted)
+	}
+	var requests, claims int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM requests WHERE organization_id = $1),
+		(SELECT count(*) FROM agent_claims WHERE organization_id = $1)`, w.org.ID).Scan(&requests, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 0 || claims != 0 {
+		t.Fatalf("WINDOWS-only demand left %d requests and %d agent claims, want none", requests, claims)
+	}
+	if _, held := fake.Claim(unadmitted); held {
+		t.Fatalf("the Cursor fake still holds a claim of %s", unadmitted)
+	}
 
 	linuxID := w.createProfile(t, agentProfileProto("cursor-linux", w.integrationID, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
 	const admitted = "cursor-with-linux"

@@ -189,6 +189,51 @@ func TestMeterRowMismatchRejectsSwappedCosts(t *testing.T) {
 	}
 }
 
+// lineMismatch returns why no stdout line equals want, or "" when one does. A
+// substring check accepts "balance: $12.350" for "balance: $12.35", so a field
+// that must print a complete value is compared as one whole line.
+func lineMismatch(stdout, want string) string {
+	for _, line := range strings.Split(stdout, "\n") {
+		if line == want {
+			return ""
+		}
+	}
+	return "stdout has no line equal to " + want
+}
+
+// assertLine fails the test unless one stdout line equals want.
+func assertLine(t *testing.T, stdout, want string) {
+	t.Helper()
+	if msg := lineMismatch(stdout, want); msg != "" {
+		t.Fatalf("%s\nstdout:\n%s", msg, stdout)
+	}
+}
+
+// TestLineMismatchRejectsLongerBalance proves the line check fails when the
+// balance prints more digits than expected. A substring check over the whole
+// output accepts both outputs.
+func TestLineMismatchRejectsLongerBalance(t *testing.T) {
+	t.Parallel()
+	if msg := lineMismatch("billing account: linked\nbalance: $12.35\nmonth start: x\n", "balance: $12.35"); msg != "" {
+		t.Fatalf("a correct balance line failed: %s", msg)
+	}
+	if msg := lineMismatch("balance: -$1.23\n", "balance: -$1.23"); msg != "" {
+		t.Fatalf("a correct negative balance line failed: %s", msg)
+	}
+	if lineMismatch("balance: $12.350\n", "balance: $12.35") == "" {
+		t.Fatal("balance: $12.350 passed the balance: $12.35 line check")
+	}
+	if lineMismatch("balance: -$1.234567\n", "balance: -$1.23") == "" {
+		t.Fatal("balance: -$1.234567 passed the balance: -$1.23 line check")
+	}
+	if lineMismatch("old balance: $12.35\n", "balance: $12.35") == "" {
+		t.Fatal("a line with a prefix passed the line check")
+	}
+	if lineMismatch("status: allowed\n", "balance: $12.35") == "" {
+		t.Fatal("a missing balance line passed the line check")
+	}
+}
+
 func TestBillingStatus(t *testing.T) {
 	assertUsageCalls := func(t *testing.T, calls []string, want int) {
 		t.Helper()
@@ -235,8 +280,11 @@ func TestBillingStatus(t *testing.T) {
 				{"Class B RPCs", "10 calls", "$0.000004"},
 			}
 			for _, want := range usageLines {
-				if full != strings.Contains(res.stdout, want) {
-					t.Fatalf("%s: stdout contains %q = %v, want %v:\n%s", role, want, !full, full, res.stdout)
+				if full {
+					// The balance must be the whole line, so extra digits fail.
+					assertLine(t, res.stdout, want)
+				} else if strings.Contains(res.stdout, want) {
+					t.Fatalf("%s: stdout contains %q, want it absent:\n%s", role, want, res.stdout)
 				}
 			}
 			for _, row := range meterRows {
@@ -321,6 +369,7 @@ func TestBillingStatus(t *testing.T) {
 				"status: blocked", "reason: account-required", "billing account: not linked",
 				"blocked since: 2026-11-02T03:04:05Z", "suspension time: 2026-11-05T03:04:05Z",
 				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
 			} {
 				if !strings.Contains(res.stdout, want) {
 					t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
@@ -369,8 +418,13 @@ func TestBillingStatus(t *testing.T) {
 			if out.Usage != nil {
 				t.Fatalf("an unlinked organization must see the status only, got usage %s", out.Usage)
 			}
-			if !strings.Contains(res.stderr, "organization settings page") || !strings.Contains(res.stderr, "https://accounts.delino.io") {
-				t.Fatalf("the JSON mode note goes to standard error: %+v", res)
+			for _, want := range []string{
+				"organization settings page", "https://accounts.delino.io",
+				"https://ownsand.delino.io/orgs/" + r.f.org + "/settings",
+			} {
+				if !strings.Contains(res.stderr, want) {
+					t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, res)
+				}
 			}
 		})
 	}
@@ -393,11 +447,13 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "balance: -$1.23", "running sandboxes are paused", "https://accounts.delino.io"} {
+	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "running sandboxes are paused", "https://accounts.delino.io"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
 	}
+	// The balance is a whole line, so extra digits fail.
+	assertLine(t, res.stdout, "balance: -$1.23")
 }
 
 func TestBillingStatusRelink(t *testing.T) {
@@ -484,7 +540,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 			r.f.reject = cliBillingErr(reason)
 
 			res := r.run("sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "512", "--disk", "5")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) || res.stdout != "" {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) || res.stdout != "" {
 				t.Fatalf("sandbox create: %+v", res)
 			}
 			if n := count(r, "CreateSandbox"); n != 1 {
@@ -496,12 +552,17 @@ func TestBillingRejectedCommands(t *testing.T) {
 				t.Fatalf("sandbox exec: %+v", res)
 			}
 			res = r.run("--format", "json", "sandbox", "exec", r.f.sb, "--", "echo", "hi")
-			if res.code != ExitDataPath || !strings.Contains(res.stdout, `"event":"data_path_error"`) || !strings.Contains(res.stdout, "https://accounts.delino.io") {
+			if res.code != ExitDataPath {
 				t.Fatalf("sandbox exec json: %+v", res)
+			}
+			events := decodeExecJSONEvents(t, res.stdout)
+			last := events[len(events)-1]
+			if last["event"] != "data_path_error" || last["message"] != "billing: "+billingMsg {
+				t.Fatalf("sandbox exec json: the final event is %v, want data_path_error with message %q", last, "billing: "+billingMsg)
 			}
 
 			res = r.run("file", "read", r.f.sb, "/etc/hosts")
-			if res.code != ExitError || !strings.Contains(res.stderr, billingMsg) {
+			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) {
 				t.Fatalf("file read: %+v", res)
 			}
 			// One AuthorizeRelay for each of the three data path commands.

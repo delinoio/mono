@@ -32,6 +32,7 @@ export function useOrganizations(enabled = true, refetchOnMount?: "always") {
     queryFn: ({ signal }) =>
       collect(
         paginate(
+          listOrganizations.input,
           (request, options) =>
             callUnaryMethod(transport, listOrganizations, request, options),
           { pageSize: MAX_PAGE_SIZE },

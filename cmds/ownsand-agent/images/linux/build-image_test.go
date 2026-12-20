@@ -564,15 +564,11 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 		t.Fatalf("build failed: %v\n%s", err, out)
 	}
 	args := b.dockerArgs()
-	if !slices.Contains(args, "GOARCH=arm64") {
-		t.Fatalf("docker run did not receive the guest architecture:\n%s", strings.Join(args, "\n"))
+	if got := containerEnvValues(args, "GOARCH"); !slices.Equal(got, []string{"arm64"}) {
+		t.Fatalf("docker run received the guest architecture environment %q, want exactly [arm64]:\n%s",
+			got, strings.Join(args, "\n"))
 	}
-	var guestEnv bool
-	for _, arg := range args {
-		if strings.Contains(arg, "GUEST_BINARY=/stage/ownsand-guest") {
-			guestEnv = true
-		}
-	}
+	guestEnv := rootfsScriptHasGuestBinary(args)
 	stage := mountAt(t, args, "/stage")
 	outMount := mountAt(t, args, "/out")
 	scripts := mountAt(t, args, "/scripts")
@@ -586,6 +582,100 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 	stagePath := strings.TrimSpace(b.readLog("stage.path"))
 	if filepath.Dir(stagePath) == stagePath || stagePath == b.out || filepath.Base(stagePath) == "ownsand-guest" {
 		t.Fatalf("the stage directory %q is not a dedicated directory", stagePath)
+	}
+}
+
+// imageIndex returns the index of the image argument of a recorded docker run,
+// which is the argument before the "bash -euo pipefail -c" command, or -1.
+func imageIndex(args []string) int {
+	for i := 1; i+3 < len(args); i++ {
+		if args[i] == "bash" && args[i+1] == "-euo" && args[i+2] == "pipefail" && args[i+3] == "-c" {
+			return i - 1
+		}
+	}
+	return -1
+}
+
+// containerEnvValues returns the values that docker run sets for the
+// environment variable name through "-e name=value" or "--env name=value"
+// before the image. A value that follows another option, such as --label,
+// does not count.
+func containerEnvValues(args []string, name string) []string {
+	var values []string
+	image := imageIndex(args)
+	for i := 0; i+1 < image; i++ {
+		if args[i] != "-e" && args[i] != "--env" {
+			continue
+		}
+		if value, ok := strings.CutPrefix(args[i+1], name+"="); ok {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// rootfsScriptHasGuestBinary reports whether the shell script that docker runs
+// sets GUEST_BINARY=/stage/ownsand-guest, as an exact token, on the logical
+// line that invokes build-rootfs.sh. A backslash-newline continues a line.
+func rootfsScriptHasGuestBinary(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	script := strings.ReplaceAll(args[len(args)-1], "\\\n", " ")
+	for _, line := range strings.Split(script, "\n") {
+		fields := strings.Fields(line)
+		if slices.ContainsFunc(fields, func(f string) bool { return strings.HasSuffix(f, "/build-rootfs.sh") }) &&
+			slices.Contains(fields, "GUEST_BINARY=/stage/ownsand-guest") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestContainerEnvValuesPairsTheOptionWithItsValue(t *testing.T) {
+	t.Parallel()
+	image := []string{"debian", "bash", "-euo", "pipefail", "-c", "script"}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"short option", append([]string{"run", "-e", "GOARCH=arm64"}, image...), []string{"arm64"}},
+		{"long option", append([]string{"run", "--env", "GOARCH=arm64"}, image...), []string{"arm64"}},
+		{"label", append([]string{"run", "--label", "GOARCH=arm64"}, image...), nil},
+		{"missing", append([]string{"run", "-e", "SIZE_MIB=1"}, image...), nil},
+		{"other architecture", append([]string{"run", "-e", "GOARCH=amd64"}, image...), []string{"amd64"}},
+		{"after the image", []string{"run", "debian", "bash", "-euo", "pipefail", "-c", "-e", "GOARCH=arm64"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := containerEnvValues(tc.args, "GOARCH"); !slices.Equal(got, tc.want) {
+				t.Fatalf("containerEnvValues = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRootfsScriptHasGuestBinaryChecksTheInvocationLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		script string
+		want   bool
+	}{
+		{"continued invocation", "GUEST_BINARY=/stage/ownsand-guest BUSYBOX=/bin/busybox \\\n  /work/build-rootfs.sh /out", true},
+		{"same line", "GUEST_BINARY=/stage/ownsand-guest /work/build-rootfs.sh /out", true},
+		{"missing", "BUSYBOX=/bin/busybox \\\n  /work/build-rootfs.sh /out", false},
+		{"suffixed", "GUEST_BINARY=/stage/ownsand-guest.bad \\\n  /work/build-rootfs.sh /out", false},
+		{"moved off the invocation", "GUEST_BINARY=/stage/ownsand-guest\n/work/build-rootfs.sh /out", false},
+		{"in a comment only", "# GUEST_BINARY=/stage/ownsand-guest\n/work/build-rootfs.sh /out", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rootfsScriptHasGuestBinary([]string{"debian", "bash", "-euo", "pipefail", "-c", tc.script}); got != tc.want {
+				t.Fatalf("rootfsScriptHasGuestBinary = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 

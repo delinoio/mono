@@ -52,9 +52,7 @@ func startExecFixture(t *testing.T, sandboxID, socketPath, fixtureDir string) (w
 			return
 		}
 		for _, pid := range []int{child, worker} {
-			if pid > 1 && strings.Contains(processField(pid, "command"), sleepSeconds) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
+			osFixtureEnv.killFixtureIfMatches(pid, sleepSeconds)
 		}
 	})
 
@@ -107,37 +105,141 @@ func runBinarySandboxCommand(t *testing.T, cp *testcp.Server, cmd *ownsandv1.Age
 	}
 }
 
+// fixtureWaitBudget is the shared budget of one fixture state wait.
+const fixtureWaitBudget = 5 * time.Second
+
+// fixtureProbeBudget bounds a single process probe outside a wait, such as the
+// lookups of the cleanup functions and the fixture assertions.
+const fixtureProbeBudget = 5 * time.Second
+
+// fixturePollInterval is the pause between two probes of one wait. A wait caps
+// the pause by the time left to its deadline.
+const fixturePollInterval = 20 * time.Millisecond
+
+// fixtureProbeFunc reports one ps field of a process. It must return when ctx
+// ends.
+type fixtureProbeFunc func(ctx context.Context, pid int, field string) (string, error)
+
+// fixtureEnv holds the operating-system access of the fixture waits. The
+// production value runs ps and the real clock; the unit tests replace it with a
+// fake probe and a fake clock so that they start no process.
+type fixtureEnv struct {
+	probe  fixtureProbeFunc
+	signal func(pid int, sig syscall.Signal) error
+	now    func() time.Time
+	sleep  func(d time.Duration)
+}
+
+var osFixtureEnv = fixtureEnv{
+	probe:  psProbe,
+	signal: syscall.Kill,
+	now:    time.Now,
+	sleep:  time.Sleep,
+}
+
+// psProbe runs ps for one field of one process. It kills ps when ctx ends.
+func psProbe(ctx context.Context, pid int, field string) (string, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-ww", "-o", field+"=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// processField returns one ps field of a process, or "" when the process is
+// gone, the probe fails or the probe does not finish within fixtureProbeBudget.
 func processField(pid int, field string) string {
-	out, _ := exec.Command("ps", "-ww", "-o", field+"=", "-p", strconv.Itoa(pid)).Output()
-	return strings.TrimSpace(string(out))
+	value, _ := osFixtureEnv.boundedField(pid, field, fixtureProbeBudget)
+	return value
+}
+
+// boundedField probes one field and cancels the probe after budget.
+func (e fixtureEnv) boundedField(pid int, field string, budget time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	return e.probe(ctx, pid, field)
+}
+
+// killFixtureIfMatches kills pid only when its ps command line, probed within
+// fixtureProbeBudget, contains identity. It does nothing when the probe fails,
+// times out or returns another identity, so a reused PID is never killed.
+func (e fixtureEnv) killFixtureIfMatches(pid int, identity string) {
+	if pid <= 1 || identity == "" {
+		return
+	}
+	command, err := e.boundedField(pid, "command", fixtureProbeBudget)
+	if err != nil || !strings.Contains(command, identity) {
+		return
+	}
+	_ = e.signal(pid, syscall.SIGKILL)
+}
+
+// waitState waits until the process is stopped or running, as stopped says.
+// The probes share the wait's deadline: each probe is cancelled at the
+// deadline, and a response that arrives at or after the deadline never passes.
+// An empty state (a vanished process) and a zombie are not eligible.
+func (e fixtureEnv) waitState(pid int, stopped bool, budget time.Duration) error {
+	deadline := e.now().Add(budget)
+	last := "no probe finished"
+	for {
+		if !e.now().Before(deadline) {
+			return fmt.Errorf("fixture process %d state timed out after %s: %s; want stopped=%t", pid, budget, last, stopped)
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		state, err := e.probe(ctx, pid, "stat")
+		cancel()
+		if !e.now().Before(deadline) {
+			last = fmt.Sprintf("late response %q (error %v) at or after the deadline", state, err)
+			continue
+		}
+		last = fmt.Sprintf("last state %q (error %v)", state, err)
+		if err == nil && state != "" && !strings.HasPrefix(state, "Z") && strings.HasPrefix(state, "T") == stopped {
+			return nil
+		}
+		e.sleep(min(fixturePollInterval, deadline.Sub(e.now())))
+	}
+}
+
+// waitReaped waits until every pid is gone, with one deadline for all of them.
+// While a PID is alive, each iteration records its ps state as diagnostics.
+// After the deadline it starts no probe: the error names the pending PID with
+// the last diagnostics recorded.
+func (e fixtureEnv) waitReaped(deadline time.Time, pids ...int) error {
+	for _, pid := range pids {
+		last := "no probe finished"
+		for {
+			// Signal 0 cannot block, so it may run once at the deadline.
+			err := e.signal(pid, 0)
+			if errors.Is(err, syscall.ESRCH) {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("fixture process %d was not reaped: probe %v; %s", pid, err, last)
+			}
+			if !e.now().Before(deadline) {
+				return fmt.Errorf("fixture process %d was not reaped before the deadline: %s", pid, last)
+			}
+			ctx, cancel := context.WithDeadline(context.Background(), deadline)
+			state, probeErr := e.probe(ctx, pid, "stat")
+			cancel()
+			last = fmt.Sprintf("last state %q (error %v)", state, probeErr)
+			if !e.now().Before(deadline) {
+				last = fmt.Sprintf("late response %q (error %v) at or after the deadline", state, probeErr)
+				continue
+			}
+			e.sleep(min(fixturePollInterval, deadline.Sub(e.now())))
+		}
+	}
+	return nil
 }
 
 func waitFixtureState(t *testing.T, pid int, stopped bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	var state string
-	for time.Now().Before(deadline) {
-		state = processField(pid, "stat")
-		if state != "" && !strings.HasPrefix(state, "Z") && strings.HasPrefix(state, "T") == stopped {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if err := osFixtureEnv.waitState(pid, stopped, fixtureWaitBudget); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("fixture process %d state %q; want stopped=%t", pid, state, stopped)
 }
 
 func waitFixtureReaped(t *testing.T, deadline time.Time, pids ...int) {
 	t.Helper()
-	for _, pid := range pids {
-		for {
-			err := syscall.Kill(pid, 0)
-			if errors.Is(err, syscall.ESRCH) {
-				break
-			}
-			if err != nil || !time.Now().Before(deadline) {
-				t.Fatalf("fixture process %d was not reaped: state %q, probe %v", pid, processField(pid, "stat"), err)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+	if err := osFixtureEnv.waitReaped(deadline, pids...); err != nil {
+		t.Fatal(err)
 	}
 }

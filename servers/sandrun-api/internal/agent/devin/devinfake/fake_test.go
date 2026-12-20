@@ -132,10 +132,83 @@ func queueRequest(t *testing.T, fake *Fake, method, suffix, body string, wantSta
 	}
 }
 
+// TestOperatorMessageBodyDecoding covers the operator-message route: a body
+// that does not decode answers 400 and leaves the history unchanged, and a
+// valid string answers 200 and is recorded once.
+func TestOperatorMessageBodyDecoding(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	fake.AddSession("ses-1", false)
+	const route = "/ses-1/operator-message"
+
+	queueRequest(t, fake, http.MethodPost, route, `{"message":"fixture message"}`, http.StatusOK, nil)
+	want := []string{"fixture message"}
+	if got := fake.Messages("ses-1"); !slices.Equal(got, want) {
+		t.Fatalf("messages after a valid body = %q, want %q", got, want)
+	}
+
+	for _, tc := range []struct{ name, body string }{
+		{name: "number message", body: `{"message":12}`},
+		{name: "incomplete JSON", body: `{"message":`},
+		{name: "empty body", body: ``},
+	} {
+		queueRequest(t, fake, http.MethodPost, route, tc.body, http.StatusBadRequest, nil)
+		if got := fake.Messages("ses-1"); !slices.Equal(got, want) {
+			t.Fatalf("%s: messages = %q, want %q unchanged", tc.name, got, want)
+		}
+	}
+}
+
+// TestFirstReleaseMessageCountOrdersMessageAndRelease covers the snapshot of
+// the operator messages at the first release call: it counts the messages that
+// arrived before that call, ignores later ones and later release calls, and is
+// absent until a release call arrives.
+func TestFirstReleaseMessageCountOrdersMessageAndRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		order []string
+		want  int
+	}{
+		{name: "message before release", order: []string{"operator-message", "release", "release"}, want: 1},
+		{name: "release before message", order: []string{"release", "operator-message", "release"}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := New(t, "token", "outpost")
+			fake.AddSession("ses-1", false)
+			fake.FailReleases(true)
+			if _, ok := fake.FirstReleaseMessageCount("ses-1"); ok {
+				t.Fatal("a first release message count exists before any release call")
+			}
+			for _, action := range tc.order {
+				wantStatus := http.StatusOK
+				if action == "release" {
+					wantStatus = http.StatusServiceUnavailable
+				}
+				queueRequest(t, fake, http.MethodPost, "/ses-1/"+action, `{"acceptor_id":"test-acceptor","message":"hello"}`, wantStatus, nil)
+			}
+			if got, ok := fake.FirstReleaseMessageCount("ses-1"); !ok || got != tc.want {
+				t.Fatalf("first release message count = %d, %v; want %d, true", got, ok, tc.want)
+			}
+			if got := len(fake.Messages("ses-1")); got != 1 {
+				t.Fatalf("messages = %d, want 1", got)
+			}
+			if got := fake.ReleaseAttempts("ses-1"); got != 2 {
+				t.Fatalf("release attempts = %d, want 2", got)
+			}
+		})
+	}
+}
+
 // TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a session announced after the last list page shows up on a watch opened
 // with that page's cursor, a silent change does not, and a cursor of another
-// shape replays nothing.
+// shape replays nothing. Each case announces a live session after the replay
+// and requires it as the next event, so an extra replayed event (a silent
+// operation that publishes) appears before it and fails the case.
 func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 	t.Parallel()
 
@@ -149,10 +222,14 @@ func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cursor string
-		want   []string
+		// replayed lists the events the watch replays before any live event.
+		replayed []string
+		// live is the session announced once the watch is open. It is the
+		// only event that follows the replay.
+		live string
 	}{
-		{name: "list cursor", cursor: cursor, want: []string{"ses-announced"}},
-		{name: "foreign cursor", cursor: "current"},
+		{name: "list cursor", cursor: cursor, replayed: []string{"ses-announced"}, live: "ses-live-list"},
+		{name: "foreign cursor", cursor: "current", live: "ses-live-foreign"},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, tc.cursor))
@@ -160,20 +237,20 @@ func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 			cancel()
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		var got []string
 		events := readEventSessions(t, res.Body)
-		for range tc.want {
+		var got []string
+		for range tc.replayed {
 			got = append(got, <-events)
 		}
-		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Fatalf("%s: replayed %v, want %v", tc.name, got, tc.want)
+		if strings.Join(got, ",") != strings.Join(tc.replayed, ",") {
+			t.Fatalf("%s: replayed %v, want %v", tc.name, got, tc.replayed)
 		}
-		if len(tc.want) == 0 {
-			// A live event arrives first, with nothing replayed before it.
-			fake.AddSession("ses-live", true)
-			if first := <-events; first != "ses-live" {
-				t.Fatalf("%s: first event = %q, want the live one", tc.name, first)
-			}
+		// The watch is registered once the response arrives, so this live
+		// event follows the replay backlog. An empty ID is a closed channel
+		// (the stream ended or the deadline passed).
+		fake.AddSession(tc.live, true)
+		if next := <-events; next != tc.live {
+			t.Fatalf("%s: event after the replay = %q, want the live %q", tc.name, next, tc.live)
 		}
 		cancel()
 		res.Body.Close()
@@ -786,5 +863,71 @@ func TestEndStreamsUnblocksGatedWatchWithQueuedEvents(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("gated watch with queued events stayed open after EndStreams")
+	}
+}
+
+// TestGateLookupsHoldsOnlyGatedEntryLookups checks that a lookup gate holds the
+// lookups of its entry until release or until the client gives up, and leaves
+// the lookups of other entries and other calls alone.
+func TestGateLookupsHoldsOnlyGatedEntryLookups(t *testing.T) {
+	t.Parallel()
+	fake := New(t, "token", "outpost")
+	fake.AddSession("ses-gated", false)
+	fake.AddSession("ses-free", false)
+	gate := fake.GateLookups("ses-gated")
+	lookup := func(ctx context.Context, sid string) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins/"+sid, nil)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Authorization", "Bearer token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+
+	if status, err := lookup(t.Context(), "ses-free"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup of an ungated entry = %d, %v", status, err)
+	}
+	// A canceled client request ends the held lookup.
+	ctx, cancel := context.WithCancel(t.Context())
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := lookup(ctx, "ses-gated")
+		canceled <- err
+	}()
+	<-gate.Entered()
+	if status, err := lookup(t.Context(), "ses-free"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup of an ungated entry while one is held = %d, %v", status, err)
+	}
+	cancel()
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lookup = %v, want context canceled", err)
+	}
+	select {
+	case <-gate.Canceled():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gate did not record the canceled lookup")
+	}
+
+	// Release lets a held lookup and later lookups through.
+	released := make(chan int, 1)
+	go func() {
+		status, _ := lookup(t.Context(), "ses-gated")
+		released <- status
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for gate.Lookups() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	gate.Release()
+	if status := <-released; status != http.StatusOK {
+		t.Fatalf("released lookup = %d, want 200", status)
+	}
+	if status, err := lookup(t.Context(), "ses-gated"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup after release = %d, %v", status, err)
 	}
 }

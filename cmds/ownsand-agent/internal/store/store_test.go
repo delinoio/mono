@@ -26,6 +26,7 @@ func wipeLocalData(t *testing.T, s *Store) error {
 }
 
 func TestIdentityAndAgentState(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +77,7 @@ func TestIdentityAndAgentState(t *testing.T) {
 // A top-level null in agent.json is an error, not an empty state, and
 // UpdateAgent never overwrites the file. An empty object stays valid.
 func TestLoadAgentRejectsNull(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +110,7 @@ func TestLoadAgentRejectsNull(t *testing.T) {
 }
 
 func TestSandboxAndSnapshotRecords(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +176,7 @@ func TestSandboxAndSnapshotRecords(t *testing.T) {
 }
 
 func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +238,7 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 // A transfer archive that cannot be removed is reported and does not stop the
 // load, while an undecodable published record still fails it.
 func TestLoadSnapshotsContinuesWhenArchiveRemovalFails(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +286,7 @@ func TestLoadSnapshotsContinuesWhenArchiveRemovalFails(t *testing.T) {
 // so that a stuck log file never keeps identity.json on disk, and it reports
 // the failure.
 func TestResetDeletesIdentityWhenAnotherEntryFails(t *testing.T) {
+	requireTrustedProcess(t)
 	// Open resolves the state directory, so seam the removal with the physical path
 	// (macOS resolves /var to /private/var).
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -323,6 +329,7 @@ func TestResetDeletesIdentityWhenAnotherEntryFails(t *testing.T) {
 }
 
 func TestResetAndWipeRemoveSandboxCleanupMarkers(t *testing.T) {
+	requireTrustedProcess(t)
 	for _, action := range []string{"wipe", "reset"} {
 		t.Run(action, func(t *testing.T) {
 			st, err := Open(t.TempDir())
@@ -361,6 +368,7 @@ func TestResetAndWipeRemoveSandboxCleanupMarkers(t *testing.T) {
 // that fails partway leaves a directory that LoadSnapshots treats as
 // incomplete, never a published record with partial content.
 func TestDeleteSnapshotRemovesRecordBeforeContent(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

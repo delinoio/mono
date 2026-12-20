@@ -84,7 +84,26 @@ describe("the unlink action without usage", () => {
   test(
     "the owner can unlink while the usage is loading",
     async () => {
-      const { transport, calls } = holdingTransport(["GetBillingUsage"]);
+      const mock = createMockTransport();
+      const status = await createClient(BillingService, mock).getBillingStatus({
+        organizationId: MOCK_IDS.acme,
+      });
+      expect(status.billingAccountId).toBe(MOCK_IDS.acmeBillingAccount);
+      const unlinkRequests: UnlinkBillingAccountRequest[] = [];
+      const recording: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "UnlinkBillingAccount") {
+            unlinkRequests.push(rest[3] as UnlinkBillingAccountRequest);
+          }
+          return mock.unary(method, ...rest);
+        },
+      };
+      const { transport, calls } = holdingTransport(
+        ["GetBillingUsage"],
+        undefined,
+        recording,
+      );
       renderConsole(SETTINGS, { transport });
       const section = await billing();
       await within(section).findByRole("status", {
@@ -101,6 +120,24 @@ describe("the unlink action without usage", () => {
           name: "Unlink the billing account?",
         }),
       ).toBeTruthy();
+
+      // The confirmation must submit while the usage request is still held.
+      await click(
+        within(dialog).getByRole("button", { name: "Unlink billing account" }),
+      );
+      await within(section).findByRole(
+        "button",
+        { name: "Link a billing account" },
+        WAIT,
+      );
+      expect(unlinkRequests).toHaveLength(1);
+      expect(unlinkRequests[0]!.organizationId).toBe(MOCK_IDS.acme);
+      expect(unlinkRequests[0]!.expectedBillingAccountId).toBe(
+        status.billingAccountId,
+      );
+      expect(calls.GetBillingUsage).toHaveLength(1);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+
       await act(async () => {
         for (const call of calls.GetBillingUsage) call.settle();
       });

@@ -28,6 +28,25 @@ const DELETED_SESSION = "0194c200-0000-7000-8000-0000000000ff";
 
 type Fixtures = Pick<TestFixtures & WebFixtures, "app" | "screen">;
 
+/**
+ * Waits until every running CSS transition and animation has finished, so a
+ * visibility check does not pass while a layer that was just closed is still
+ * leaving the page.
+ */
+async function settleTransitions(browser: WebFixtures["browser"]) {
+  await browser.evaluate(async () => {
+    await Promise.all(
+      document.getAnimations().map((animation) =>
+        animation.finished.then(
+          () => undefined,
+          () => undefined,
+        ),
+      ),
+    );
+    return null;
+  });
+}
+
 /** Signs in with the mock user and opens a path. */
 async function signInAndOpen({ app, screen }: Fixtures, path: string) {
   await app.open("/");
@@ -77,6 +96,55 @@ async function reconnectWithSessionRefreshFixture(
     document.dispatchEvent(new Event("visibilitychange"));
     return null;
   }, fixture);
+}
+
+/**
+ * Waits until the console cancels the request that the mock holds, so a test
+ * does not pass on the replacement request alone. The mock counts each
+ * canceled held request under its kind in `window.sandcrewCanceledSnapshots`.
+ */
+async function waitForSnapshotCancellation(
+  browser: WebFixtures["browser"],
+  kind: "session" | "session-list",
+) {
+  const canceled = await browser.evaluate(
+    (heldKind) =>
+      new Promise<boolean>((resolve) => {
+        const count = () =>
+          (
+            (Reflect.get(window, "sandcrewCanceledSnapshots") ?? {}) as Record<
+              string,
+              number | undefined
+            >
+          )[heldKind] ?? 0;
+        if (count() > 0) {
+          resolve(true);
+          return;
+        }
+        const timeout = setTimeout(() => {
+          window.removeEventListener(
+            "sandcrew:session-snapshot-canceled",
+            onCanceled,
+          );
+          resolve(false);
+        }, 10_000);
+        const onCanceled = () => {
+          if (count() === 0) return;
+          clearTimeout(timeout);
+          window.removeEventListener(
+            "sandcrew:session-snapshot-canceled",
+            onCanceled,
+          );
+          resolve(true);
+        };
+        window.addEventListener(
+          "sandcrew:session-snapshot-canceled",
+          onCanceled,
+        );
+      }),
+    kind,
+  );
+  expect(canceled).toBe(true);
 }
 
 async function releaseSessionSnapshot(browser: WebFixtures["browser"]) {
@@ -164,7 +232,11 @@ async function expectWrappedChatTitle({
     const lines = Array.from(text.getClientRects());
     return {
       viewportWidth: window.innerWidth,
-      documentWidth: document.documentElement.scrollWidth,
+      // Overflow beyond the content viewport; a classic scrollbar narrows
+      // `clientWidth` below `innerWidth`, so compare with `clientWidth`.
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
       lineCount: lines.length,
       fitsHeading: lines.every(
         (line) => line.left >= bounds.left && line.right <= bounds.right,
@@ -173,7 +245,7 @@ async function expectWrappedChatTitle({
   });
 
   expect(layout.viewportWidth).toBe(320);
-  expect(layout.documentWidth).toBe(320);
+  expect(layout.pageOverflow).toBe(0);
   expect(layout.lineCount).toBeGreaterThan(1);
   expect(layout.fitsHeading).toBe(true);
 }
@@ -265,7 +337,7 @@ describe("organization picker", () => {
         "You no longer have access to that organization. Select another one.",
       ),
     ).toBeVisible();
-    await expect(browser).toHaveURL(/\/$/);
+    expect(new URL(await browser.url()).pathname).toBe("/");
     await expect(
       screen.getByRole("list", "Organizations").getByRole("link").first(),
     ).toContainText(/Northwind Labs.*Last used/);
@@ -329,7 +401,7 @@ describe("organization picker", () => {
         "You no longer have access to that organization. Select another one.",
       ),
     ).toBeVisible();
-    await expect(browser).toHaveURL(/\/$/);
+    expect(new URL(await browser.url()).pathname).toBe("/");
     await expect(
       await browser.evaluate(() =>
         window.localStorage.getItem("sandcrew.selected-organization"),
@@ -465,8 +537,13 @@ describe("localized account navigation", () => {
         }
 
         expect(
-          await browser.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(320);
+          await browser.evaluate(() => ({
+            viewportWidth: window.innerWidth,
+            pageOverflow:
+              document.documentElement.scrollWidth -
+              document.documentElement.clientWidth,
+          })),
+        ).toEqual({ viewportWidth: 320, pageOverflow: 0 });
         await app.screenshot(`account-controls-${lang}-${page}`);
 
         await browser.keyboard.press("Tab"); // Brand link
@@ -495,6 +572,9 @@ describe("account navigation at intermediate widths", () => {
   /** Measures the top bar controls against the viewport. */
   const measureTopbar = () => {
     const viewport = window.innerWidth;
+    // Controls must stay inside the content viewport, which a classic
+    // scrollbar makes narrower than `innerWidth`.
+    const contentWidth = document.documentElement.clientWidth;
     const controls = Array.from(
       document.querySelectorAll<HTMLElement>(
         ".topbar .brand, .topbar .org-switcher, .topbar .language-select, .topbar-links a, .topbar-links button",
@@ -502,12 +582,14 @@ describe("account navigation at intermediate widths", () => {
     );
     return {
       viewport,
-      documentWidth: document.documentElement.scrollWidth,
+      pageOverflow:
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
       hasControls: controls.length >= 5,
       outside: controls
         .filter((control) => {
           const box = control.getBoundingClientRect();
-          return box.left < 0 || box.right > viewport;
+          return box.left < 0 || box.right > contentWidth;
         })
         .map((control) => control.className || control.tagName),
     };
@@ -535,7 +617,7 @@ describe("account navigation at intermediate widths", () => {
         const measured = await browser.evaluate(measureTopbar);
         expect(measured).toEqual({
           viewport: width,
-          documentWidth: width,
+          pageOverflow: 0,
           hasControls: true,
           outside: [],
         });
@@ -657,7 +739,7 @@ describe("session list", () => {
           "You no longer have access to that organization. Select another one.",
         ),
       ).toBeVisible();
-      await expect(browser).toHaveURL(/\/$/);
+      expect(new URL(await browser.url()).pathname).toBe("/");
       await expect(list).toBeHidden();
       expect(
         await browser.evaluate(() =>
@@ -779,6 +861,11 @@ describe("session list", () => {
             window.dispatchEvent(new Event("sandcrew:release-session-watch"));
             return null;
           });
+        }
+        // The console cancels the held list request, not the mock releases it,
+        // before the replacement request shows the live row.
+        if (order === "watch-first") {
+          await waitForSnapshotCancellation(browser, "session-list");
         }
         await expect(live).toBeVisible();
         if (order === "watch-first") await releaseSessionSnapshot(browser);
@@ -1518,7 +1605,10 @@ describe("chat view", () => {
       )!;
       const panel = article.querySelector(".disclosure-panel")!;
       return {
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         panelOverflow: panel.scrollWidth - panel.clientWidth,
         labels: Array.from(article.querySelectorAll(".resource-link"), (p) => ({
           overflow: p.scrollWidth - p.clientWidth,
@@ -1528,7 +1618,8 @@ describe("chat view", () => {
         })),
       };
     });
-    expect(fits.documentWidth).toBe(320);
+    expect(fits.viewportWidth).toBe(320);
+    expect(fits.pageOverflow).toBe(0);
     expect(fits.panelOverflow).toBeLessThanOrEqual(0);
     expect(fits.labels).toHaveLength(3);
     for (const label of fits.labels) {
@@ -1980,6 +2071,12 @@ describe("chat view", () => {
     const dialog = screen.getByRole("dialog", "Mode and model");
     await dialog.getByRole("combobox", "Permissions").tap();
     await screen.getByRole("option", "Auto-approve").tap();
+    // The selection closes its listbox, not the dialog: Escape is the only
+    // dismissal under test. A dialog that the selection closes stays in the
+    // accessibility tree through its exit transition, so let the listbox exit
+    // finish before the visibility check.
+    await settleTransitions(browser);
+    await expect(dialog).toBeVisible();
     await browser.keyboard.press("Escape");
 
     await expect(dialog).toBeHidden();
@@ -2020,6 +2117,9 @@ describe("chat view", () => {
     await screen.getByRole("option", "Ask before tools run").tap();
     await dialog.getByRole("combobox", "Permissions").tap();
     await screen.getByRole("option", "Auto-approve").tap();
+    // Same guard as above: Escape is the only dismissal under test.
+    await settleTransitions(browser);
+    await expect(dialog).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(
@@ -2299,6 +2399,8 @@ describe("chat view", () => {
 
     const ended = screen.getByRole("region", "Session ended");
     await expect(ended).toBeVisible();
+    // The console cancels the held running snapshot before the release.
+    await waitForSnapshotCancellation(browser, "session");
     await releaseSessionSnapshot(browser);
     await expect(ended).toBeVisible();
     await expect(composer).toHaveCount(0);
@@ -2769,7 +2871,9 @@ describe("chat view", () => {
           fitsMessage:
             imageBounds.left >= messageBounds.left &&
             imageBounds.right <= messageBounds.right,
-          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          overflow:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
         };
       }, imageSelector);
 
@@ -2832,7 +2936,10 @@ describe("chat view", () => {
           ),
         codeScrolls: code.scrollWidth > code.clientWidth,
         codeFits: code.getBoundingClientRect().right <= card.right + 0.5,
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         nameLength: name.length,
       };
     }, longName);
@@ -2843,7 +2950,8 @@ describe("chat view", () => {
     expect(layout.captionFits).toBe(true);
     expect(layout.codeScrolls).toBe(true);
     expect(layout.codeFits).toBe(true);
-    expect(layout.documentWidth).toBe(320);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
 
     await tool.scrollIntoView();
     await app.screenshot("chat-tool-diff-caption-320px");
@@ -2895,7 +3003,10 @@ describe("chat view", () => {
         });
       }
       return {
-        documentWidth: document.documentElement.scrollWidth,
+        viewportWidth: window.innerWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         tool: measureRows(".chat-tool-locations li"),
         plan: measureRows(".chat-plan li"),
       };
@@ -2910,7 +3021,8 @@ describe("chat view", () => {
       ).toBe(true);
       expect(rows.every((row) => row.lineCount > 0 && row.textFits)).toBe(true);
     }
-    expect(layout.documentWidth).toBe(320);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.pageOverflow).toBe(0);
 
     await tool.getByText(`${longPath}:12`, { exact: true }).scrollIntoView();
     await app.screenshot("chat-tool-locations-320px");
@@ -2948,8 +3060,11 @@ describe("chat view", () => {
       const lines = Array.from(range.getClientRects());
       const bounds = root.getBoundingClientRect();
       return {
-        documentWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
+        viewportWidth: window.innerWidth,
+        contentWidth: document.documentElement.clientWidth,
+        pageOverflow:
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
         panelOverflow: panel.scrollWidth - panel.clientWidth,
         rootOverflow: root.scrollWidth - root.clientWidth,
         lineCount: new Set(lines.map((line) => line.top)).size,
@@ -2964,8 +3079,9 @@ describe("chat view", () => {
     expect(layout.textFits).toBe(true);
     expect(layout.panelOverflow).toBeLessThanOrEqual(0);
     expect(layout.rootOverflow).toBeLessThanOrEqual(0);
-    expect(layout.right).toBeLessThanOrEqual(layout.innerWidth);
-    expect(layout.documentWidth).toBe(layout.innerWidth);
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.right).toBeLessThanOrEqual(layout.contentWidth);
+    expect(layout.pageOverflow).toBe(0);
 
     await thought.scrollIntoView();
     await app.screenshot("chat-thought-320px");
@@ -3214,12 +3330,17 @@ describe("settings", () => {
           // The header box itself extending past the viewport.
           headerRight: header.getBoundingClientRect().right,
           // Page-level horizontal overflow.
-          page: document.documentElement.scrollWidth - window.innerWidth,
+          page:
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
           viewport: window.innerWidth,
+          // The content viewport excludes a classic scrollbar.
+          contentWidth: document.documentElement.clientWidth,
         };
       });
       expect(overflow.inner).toBeLessThanOrEqual(0);
-      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.viewport);
+      expect(overflow.viewport).toBe(320);
+      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.contentWidth);
       expect(overflow.page).toBeLessThanOrEqual(0);
 
       await addSecret.tap();

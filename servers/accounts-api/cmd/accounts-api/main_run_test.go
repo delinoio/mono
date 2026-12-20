@@ -525,6 +525,135 @@ type exitRecord struct {
 	Message string `json:"msg"`
 	Level   string `json:"level"`
 	Error   string `json:"error"`
+	// Addr is set on server_started only. Exit records leave it empty, so the
+	// exit comparisons below are unaffected.
+	Addr string `json:"addr"`
+}
+
+// healthzReadyTimeout bounds how long the clean shutdown case waits for the
+// child to answer GET /healthz after it announced its address. It stays well
+// inside the 20 second context of the case.
+const healthzReadyTimeout = 10 * time.Second
+
+// healthzAttemptTimeout bounds one readiness request, so a listener that
+// accepts and never answers cannot hold a single attempt until the deadline.
+const healthzAttemptTimeout = time.Second
+
+// waitHealthy polls GET /healthz on addr until it answers 200 or ctx ends. It
+// returns the last failure when ctx ends first. Every request is bounded by
+// healthzAttemptTimeout.
+func waitHealthy(ctx context.Context, addr string) error {
+	lastFailure := errors.New("no attempt made")
+	for {
+		attemptCtx, cancel := context.WithTimeout(ctx, healthzAttemptTimeout)
+		resp := <-getAsyncContext(attemptCtx, "http://"+addr+"/healthz")
+		cancel()
+		switch {
+		case resp.err != nil:
+			lastFailure = fmt.Errorf("GET /healthz failed: %w", resp.err)
+		case resp.status != http.StatusOK:
+			lastFailure = fmt.Errorf("GET /healthz status = %d, want %d", resp.status, http.StatusOK)
+		default:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s did not serve /healthz before the deadline: %w", addr, lastFailure)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// signalWhenServing calls signal only after addr answers GET /healthz with
+// 200 within timeout. It returns the readiness error without calling signal
+// when the address never serves, so a child that announces an address and exits
+// during startup cannot pass as a served shutdown.
+func signalWhenServing(ctx context.Context, addr string, timeout time.Duration, signal func() error) error {
+	readyCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := waitHealthy(readyCtx, addr); err != nil {
+		return err
+	}
+	return signal()
+}
+
+// TestSignalWhenServingSignalsOnlyAfterHealthz is the negative control for the
+// clean shutdown fixture: an address that refuses connections, accepts them
+// without answering, or answers a status other than 200 must fail before the
+// signal, and an address that answers 200 on a later attempt must signal once.
+func TestSignalWhenServingSignalsOnlyAfterHealthz(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 500 * time.Millisecond
+	// closedAddr is a loopback address nobody listens on any more.
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := closed.Addr().String()
+	_ = closed.Close()
+
+	// stalled accepts connections and never answers.
+	stalled := newTestListener(t)
+	var held sync.Map
+	go func() {
+		for {
+			conn, err := stalled.Accept()
+			if err != nil {
+				return
+			}
+			held.Store(conn, struct{}{})
+		}
+	}()
+	t.Cleanup(func() {
+		held.Range(func(conn, _ any) bool {
+			_ = conn.(net.Conn).Close()
+			return true
+		})
+	})
+
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(unavailable.Close)
+
+	var requests atomic.Int32
+	warmingUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(warmingUp.Close)
+
+	for _, tc := range []struct {
+		name        string
+		addr        string
+		wantSignals int
+		wantErr     bool
+	}{
+		{name: "refused connection", addr: closedAddr, wantErr: true},
+		{name: "accepted without an answer", addr: stalled.Addr().String(), wantErr: true},
+		{name: "wrong status", addr: strings.TrimPrefix(unavailable.URL, "http://"), wantErr: true},
+		{name: "serving after retries", addr: strings.TrimPrefix(warmingUp.URL, "http://"), wantSignals: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			signals := 0
+			err := signalWhenServing(t.Context(), tc.addr, timeout, func() error {
+				signals++
+				return nil
+			})
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Errorf("signalWhenServing() error = %v, want error: %v", err, tc.wantErr)
+			}
+			if signals != tc.wantSignals {
+				t.Errorf("signals = %d, want %d", signals, tc.wantSignals)
+			}
+		})
+	}
 }
 
 func TestMainExitLogs(t *testing.T) {
@@ -602,6 +731,7 @@ func TestMainExitLogs(t *testing.T) {
 
 			var stdoutExits []exitRecord
 			sentSignal := false
+			var startupAddr string
 			scanner := bufio.NewScanner(stdout)
 			for scanner.Scan() {
 				var record exitRecord
@@ -613,8 +743,17 @@ func TestMainExitLogs(t *testing.T) {
 					stdoutExits = append(stdoutExits, record)
 				case "server_started":
 					if cleanShutdown && !sentSignal {
-						if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-							t.Fatal(err)
+						startupAddr = record.Addr
+						// Signal only after the child serves HTTP. A signal
+						// that arrives right after server_started can win the
+						// cancellation check that follows the startup
+						// callback, and the child then exits successfully
+						// without ever serving.
+						err := signalWhenServing(ctx, startupAddr, healthzReadyTimeout, func() error {
+							return cmd.Process.Signal(syscall.SIGTERM)
+						})
+						if err != nil {
+							t.Fatalf("child announced %q but readiness or signalling failed: %v (stderr: %s)", startupAddr, err, &stderr)
 						}
 						sentSignal = true
 					}
@@ -643,6 +782,13 @@ func TestMainExitLogs(t *testing.T) {
 
 			collector.mu.Lock()
 			defer collector.mu.Unlock()
+			wantShutdownRecords := 0
+			if cleanShutdown {
+				wantShutdownRecords = 1
+			}
+			if collector.shutdownCompleted != wantShutdownRecords {
+				t.Errorf("OTLP server_shutdown_completed records = %d, want %d", collector.shutdownCompleted, wantShutdownRecords)
+			}
 			if tc.wantExport {
 				if !slices.Equal(collector.exits, wantExits) {
 					t.Errorf("OTLP exit records = %+v, want %+v", collector.exits, wantExits)
@@ -664,6 +810,9 @@ type exitLogCollector struct {
 	requests   int
 	exits      []exitRecord
 	sawStartup bool
+	// shutdownCompleted counts exported server_shutdown_completed records,
+	// which only a process that served and drained logs.
+	shutdownCompleted int
 }
 
 func (c *exitLogCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -693,6 +842,8 @@ func (c *exitLogCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				switch message := record.GetBody().GetStringValue(); message {
 				case "server_started":
 					c.sawStartup = true
+				case "server_shutdown_completed":
+					c.shutdownCompleted++
 				case "server_exited":
 					if severity := record.GetSeverityNumber(); severity != logspb.SeverityNumber_SEVERITY_NUMBER_ERROR {
 						c.t.Errorf("OTLP exit severity = %v, want ERROR", severity)

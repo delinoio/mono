@@ -49,7 +49,7 @@ The schemas are the single source of truth for the API of [`accounts-api`](serve
 - List RPCs take `page_size` (0 selects the default 50; values above 200 are lowered to 200; a negative value fails with `invalid_argument`) and an opaque `page_token` from the previous response. Clients must not construct or modify a token. A token that does not decode, or whose RPC, caller or billing-account scope or position is not valid for the request, fails with `invalid_argument`. An empty `next_page_token` means that no more results exist.
 - Request and response messages follow the buf `STANDARD` lint rules: each RPC has its own `<Rpc>Request` and `<Rpc>Response` message.
 - Errors use Connect error codes. Messages never contain secrets, tokens or payment data.
-- Request size: a request message is limited to 1 MiB after decompression, for every RPC. A larger message, or a compressed message that inflates over 1 MiB, fails with `resource_exhausted` (HTTP `429` over Connect) before the server checks the credential, so such a request gets no `unauthenticated`. The largest valid request, `ReportUsage` with 500 reports, has about 81 KiB in binary and about 163 KiB in protojson (128-byte organization IDs and large `int64` values), far under the limit.
+- Request size: a request message is limited to 1 MiB after decompression, for every RPC. A larger message, or a compressed message that inflates over 1 MiB, fails with `resource_exhausted` (HTTP `429` over Connect) before the server checks the credential, so such a request gets no `unauthenticated`. The largest valid request, `ReportUsage` with 500 reports, has about 77 KiB in binary and about 207 KiB in protojson (128-byte organization IDs made only of characters that JSON escapes, which doubles their size, and large `int64` values; allow for encoder whitespace), far under the limit.
 
 ### Services and scopes
 
@@ -121,7 +121,7 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 ### Top-ups
 
-- `CreateTopUp` charges `amount_usd_micros` with Paddle `POST /subscriptions/{id}/charge` (`effective_from: immediately`). The amount is at least $25 and at most $10,000, in whole cents; other values fail with `invalid_argument`. The call fails with `failed_precondition` unless the subscription is `ACTIVE`, and with `failed_precondition` (a message without payment data) when Paddle rejects the charge; Paddle unavailability fails with `unavailable`.
+- `CreateTopUp` charges `amount_usd_micros` with Paddle `POST /subscriptions/{id}/charge` (`effective_from: immediately`). The amount is at least $25 and at most $10,000, in whole cents; other values fail with `invalid_argument`. Starting a new charge fails with `failed_precondition` unless the subscription is `ACTIVE`; a retry that matches a recorded top-up (see the idempotency key below) returns the recorded outcome without checking the current subscription status, so it also works after the subscription is canceled. A Paddle rejection of the charge fails with `failed_precondition` (a message without payment data); Paddle unavailability fails with `unavailable`.
 - `CreateTopUpRequest.idempotency_key` is a UUID v7 that the caller generates for each logical top-up and reuses for every retry. The 24-hour replay window starts when the server records the top-up under the billing account lock. A retry that starts within that window and matches the billing account and key uses the recorded outcome without charging again, even if it waits for the lock past the deadline. A different amount for that stored key returns `invalid_argument`. A request that starts at or after the deadline can create a new top-up with the same key.
   - A recorded rejection or a verified payment failure returns `failed_precondition`. A verified failure can arrive after the initial request succeeded or after the server timed out the top-up.
   - If the top-up remains timed out, replay succeeds if the server recorded Paddle acceptance. An outcome that is still unknown returns `unavailable`, including after the timeout. A verified completion can still settle the top-up.
@@ -232,7 +232,7 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 - Update the [API server contract](servers-accounts-api-foundation.md), the [web app contract](apps-delino-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
 - Update the [OwnSand project index](project-ownsand.md#billing) and this contract together when an OwnSand meter changes.
 - Update [project-delino-accounts.md](project-delino-accounts.md) when the package version or the protos path changes.
-- Update `protos/AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
+- Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 

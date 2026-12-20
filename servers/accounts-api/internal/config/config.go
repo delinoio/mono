@@ -372,7 +372,10 @@ func clientID(value string) bool {
 // parseUsageServiceClients reads `<application ID>=<service>` entries
 // separated by commas, such as `abc123=ownsand`. The service is the stable
 // lowercase ServiceId identifier. A client that may use several services
-// has one entry for each.
+// has one entry for each. Empty items between separators are skipped, but a
+// value that holds no entry at all, such as `,` or `, ,`, is an error: it
+// would otherwise start the server with no client allowed to use any
+// UsageService RPC. Callers pass only a nonblank value.
 func parseUsageServiceClients(value string) (map[string][]accountsv1.ServiceId, error) {
 	out := map[string][]accountsv1.ServiceId{}
 	for _, item := range strings.Split(value, ",") {
@@ -392,6 +395,9 @@ func parseUsageServiceClients(value string) (map[string][]accountsv1.ServiceId, 
 		if !slices.Contains(out[client], id) {
 			out[client] = append(out[client], id)
 		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s must hold at least one entry such as <Logto application ID>=ownsand or be empty", EnvUsageServiceClients)
 	}
 	return out, nil
 }

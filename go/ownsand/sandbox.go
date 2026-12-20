@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -50,6 +51,9 @@ type CreateSandboxParams struct {
 }
 
 // request builds the CreateSandboxRequest with the given idempotency key.
+// The request owns every value it holds: CreateSandbox sends one request for
+// all retries of an idempotency key, so a caller that changes Labels, HostOS
+// or Arch after the first attempt must not change a retry.
 func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxRequest {
 	req := &ownsandv1.CreateSandboxRequest{
 		OrganizationId: org,
@@ -60,7 +64,8 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 			MemoryMib: p.Resources.MemoryMiB,
 			DiskGib:   p.Resources.DiskGiB,
 		},
-		Labels: p.Labels,
+		// maps.Clone keeps a nil map nil and an empty map empty.
+		Labels: maps.Clone(p.Labels),
 	}
 	// Each source counts once, so validation rejects zero or several.
 	switch {
@@ -78,7 +83,15 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 		req.MaxTtl = durationpb.New(p.MaxTTL)
 	}
 	if p.DeviceID != "" || p.HostOS != nil || p.Arch != nil {
-		req.Placement = &ownsandv1.Placement{HostOs: p.HostOS, Arch: p.Arch}
+		req.Placement = &ownsandv1.Placement{}
+		if p.HostOS != nil {
+			hostOS := *p.HostOS
+			req.Placement.HostOs = &hostOS
+		}
+		if p.Arch != nil {
+			arch := *p.Arch
+			req.Placement.Arch = &arch
+		}
 		if p.DeviceID != "" {
 			id := p.DeviceID
 			req.Placement.DeviceId = &id

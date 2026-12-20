@@ -206,7 +206,9 @@ export class GrantKeeper {
         dispose();
         // The caller's cancellation wins over the window's deadline.
         signal?.throwIfAborted();
-        if (deadlineReached) {
+        // The error can resume this attempt before the deadline callback
+        // runs, so the monotonic cutoff decides as well as the flag.
+        if (deadlineReached || (hasDeadline && budget.remainingMs() <= 0)) {
           // Raised before classification: the abort must not be retried as
           // an interruption or converted to a Connect error.
           throw this.#deadlineError(error);

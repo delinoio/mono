@@ -166,6 +166,22 @@ type Period struct {
 	expiryRequested bool // guarded by lease.mu
 }
 
+// StillHeld reports whether p is still the current ownership period and its
+// confirmed expiry has not passed. It does not take the ownership lock, so
+// the caller must already hold it: call StillHeld only from inside the
+// callback of WhileHeld (including work that the callback runs before it
+// returns, such as a guard that a hub publication invokes). A callback can
+// need it when it waits for another lock after WhileHeld checked the expiry:
+// the ownership lock then delays the expiry transition, and the wait can
+// cross the confirmed expiry before the callback acts.
+func (p *Period) StillHeld() bool {
+	if p == nil {
+		return false
+	}
+	l := p.lease
+	return l.period == p && l.heldLocked()
+}
+
 func (p *Period) remaining() time.Duration {
 	if p == nil {
 		return 0

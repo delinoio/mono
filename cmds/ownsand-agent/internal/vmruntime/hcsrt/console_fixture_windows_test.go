@@ -38,14 +38,16 @@ func startConsoleFixture(t *testing.T, name string) *consoleFixture {
 	t.Helper()
 	// Include the process ID because Windows pipe names are shared across test processes.
 	sandboxID := fmt.Sprintf("%s-%d", name, os.Getpid())
+	// Allocate the directory before the listener: a TempDir failure ends the
+	// test with t.Fatal, which would leave an already open listener behind.
+	// TempDir registers its removal first, so the cleanup below, which ends
+	// the worker that holds the log file open, runs before the removal.
+	dir := t.TempDir()
 	pipe := consolePipe(sandboxID)
 	l, err := winio.ListenPipe(pipe, nil)
 	if err != nil {
 		t.Fatalf("listen on %s: %v", pipe, err)
 	}
-	// TempDir registers its removal first, so the cleanup below, which ends
-	// the worker that holds the log file open, runs before the removal.
-	dir := t.TempDir()
 	f := &consoleFixture{
 		t:        t,
 		dir:      dir,

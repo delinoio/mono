@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,6 +279,54 @@ func TestWhileHeldSerializesWithLoss(t *testing.T) {
 	}
 	if l.WhileHeld(func(*Period) { t.Error("fn ran after the loss transition") }) {
 		t.Fatal("WhileHeld ran fn after the loss transition")
+	}
+}
+
+// TestPeriodStillHeldFollowsConfirmedExpiry checks that StillHeld, called
+// inside WhileHeld, reports the confirmed expiry at the moment of the call,
+// not the moment WhileHeld checked it, and that a renewal that arrived
+// before the call keeps the period held.
+func TestPeriodStillHeldFollowsConfirmedExpiry(t *testing.T) {
+	clock := newTestClock()
+	l, _ := newTestLease()
+	l.DeadlineNow = clock.Now
+	acquireFor(t, l, clock.Now().Add(TTL))
+	if (*Period)(nil).StillHeld() {
+		t.Fatal("a nil period reported as held")
+	}
+	var results []bool
+	if !l.WhileHeld(func(p *Period) {
+		results = append(results, p.StillHeld())
+		clock.Advance(TTL - time.Millisecond)
+		results = append(results, p.StillHeld())
+		clock.Advance(time.Millisecond)
+		// The expiry passed while the callback held the ownership lock, so
+		// the loss transition could not run yet.
+		results = append(results, p.StillHeld())
+	}) {
+		t.Fatal("WhileHeld did not run fn")
+	}
+	if want := []bool{true, true, false}; !slices.Equal(results, want) {
+		t.Fatalf("StillHeld before, just before and at the expiry = %v, want %v", results, want)
+	}
+
+	// A renewal that the lease confirmed before the old deadline extends the
+	// same period past it.
+	l2, _ := newTestLease()
+	l2.DeadlineNow = clock.Now
+	acquireFor(t, l2, clock.Now().Add(TTL))
+	epoch2, expireAt2, _ := l2.snapshot()
+	var first *Period
+	l2.WhileHeld(func(p *Period) { first = p })
+	clock.Advance(TTL - time.Second)
+	l2.applyRenewal(context.Background(), epoch2, true, "", expireAt2.Add(TTL))
+	clock.Advance(2 * time.Second)
+	if !l2.WhileHeld(func(p *Period) {
+		if p != first || !p.StillHeld() {
+			t.Error("the renewed period was not held after the previous deadline")
+		}
+	}) {
+		t.Fatal("WhileHeld did not run after the renewal")
 	}
 }
 

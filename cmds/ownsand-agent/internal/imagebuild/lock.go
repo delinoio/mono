@@ -12,24 +12,25 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 )
 
-// ErrBuildInProgress reports that another process builds the image of the
-// same guest OS in the same images directory. Match it with errors.Is; the
+// ErrBuildInProgress reports that another build, in this or another process,
+// holds the build lock of the image of the same guest OS in the same images
+// directory. Match it with errors.Is; the
 // error value is a *BuildInProgressError.
 var ErrBuildInProgress = errors.New("imagebuild: build in progress")
 
-// BuildInProgressError is returned by Build when another process holds the
-// build lock of the image destination. Build returns it before it creates,
-// removes or modifies anything below the images directory except the lock
-// file itself.
+// BuildInProgressError is returned by Build when the build lock of the image
+// destination is held, by another build in this or another process. Build
+// returns it before it creates, removes or modifies anything below the images
+// directory except the lock file itself.
 type BuildInProgressError struct {
 	// Image is the name of the image directory (macos or windows).
 	Image string
-	// LockPath is the lock file that the other build holds.
+	// LockPath is the lock file that is held.
 	LockPath string
 }
 
 func (e *BuildInProgressError) Error() string {
-	return fmt.Sprintf("imagebuild: build in progress for %s image (lock file %s is held by another process)", e.Image, e.LockPath)
+	return fmt.Sprintf("imagebuild: build in progress for %s image (lock file %s is held)", e.Image, e.LockPath)
 }
 
 // Is makes errors.Is(err, ErrBuildInProgress) match.
@@ -51,13 +52,14 @@ type buildLock struct {
 func buildLockPath(dir string) string { return images.LockPath(dir) }
 
 // acquireBuildLock takes the build lock of the image directory dir without
-// waiting. It returns *BuildInProgressError when another process holds it.
+// waiting. It returns *BuildInProgressError when the lock is held, by another
+// build in this or another process.
 func acquireBuildLock(dir string, logger *slog.Logger) (*buildLock, error) {
 	path := buildLockPath(dir)
 	l, err := images.TryLock(dir)
 	if errors.Is(err, images.ErrLocked) {
 		image := strings.TrimSuffix(filepath.Base(path), ".build.lock")
-		logger.Warn("image build refused: another build holds the lock", "image", image, "lock_path", path)
+		logger.Warn("image build refused: the build lock is held", "image", image, "lock_path", path)
 		return nil, &BuildInProgressError{Image: image, LockPath: path}
 	}
 	if err != nil {

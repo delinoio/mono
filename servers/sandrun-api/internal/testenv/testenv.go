@@ -436,6 +436,11 @@ type Org struct {
 // test deadline and skip its deferred cleanup.
 var fixtureRPCTimeout = 30 * time.Second
 
+// FixtureRPCTimeout returns the budget that each fixture helper uses for one
+// operation. Tests that call RPCs or run queries directly use it as the upper
+// bound of each of their own operations.
+func FixtureRPCTimeout() time.Duration { return fixtureRPCTimeout }
+
 // fixtureContext derives the helper context from parent and applies
 // fixtureRPCTimeout. A shorter deadline on parent stays effective.
 func fixtureContext(parent context.Context) (context.Context, context.CancelFunc) {

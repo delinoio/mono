@@ -48,6 +48,62 @@ func withKnownGuestLogLevel(env []string) []string {
 	return append(kept, guestLogLevelEnv+"=info")
 }
 
+// guestGrowDiskEnv is the variable that makes the guest helper grow its
+// system disk at start. It is set to 1 only inside guest images. The process
+// runtime starts the helper with the environment of the agent, so a value of 1
+// in the caller's shell would reach the helper that runs on the host.
+const guestGrowDiskEnv = "OWNSAND_GUEST_GROW_DISK"
+
+// withGuestGrowDiskDisabled returns env with OWNSAND_GUEST_GROW_DISK set to 0
+// and any inherited value removed. The helper enables disk growth only for the
+// value 1, so the fixtures never run the guest system-disk growth path on the
+// host, whatever the caller exported.
+func withGuestGrowDiskDisabled(env []string) []string {
+	kept := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, guestGrowDiskEnv+"=") {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return append(kept, guestGrowDiskEnv+"=0")
+}
+
+func TestWithGuestGrowDiskDisabled(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin",
+		"OWNSAND_GUEST_GROW_DISK=1",
+		"OWNSAND_GUEST_GROW_DISK_OTHER=kept",
+		"HOME=/home/test",
+	}
+	original := slices.Clone(in)
+	got := withGuestGrowDiskDisabled(in)
+	want := []string{"PATH=/usr/bin", "OWNSAND_GUEST_GROW_DISK_OTHER=kept", "HOME=/home/test", "OWNSAND_GUEST_GROW_DISK=0"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("withGuestGrowDiskDisabled = %v, want %v", got, want)
+	}
+	if !slices.Equal(in, original) {
+		t.Fatalf("input after withGuestGrowDiskDisabled = %v, want %v", in, original)
+	}
+	if got := withGuestGrowDiskDisabled(nil); !slices.Equal(got, []string{"OWNSAND_GUEST_GROW_DISK=0"}) {
+		t.Fatalf("withGuestGrowDiskDisabled(nil) = %v", got)
+	}
+}
+
+func TestProcessRuntimeEnvDisablesGuestGrowDisk(t *testing.T) {
+	t.Setenv(guestGrowDiskEnv, "1")
+	env := processRuntimeEnv(t.TempDir(), "/guest")
+	var values []string
+	for _, entry := range env {
+		if strings.HasPrefix(entry, guestGrowDiskEnv+"=") {
+			values = append(values, entry)
+		}
+	}
+	if !slices.Equal(values, []string{guestGrowDiskEnv + "=0"}) {
+		t.Fatalf("processRuntimeEnv guest grow-disk entries = %v, want exactly [%s=0]", values, guestGrowDiskEnv)
+	}
+}
+
 func TestWithKnownGuestLogLevel(t *testing.T) {
 	in := []string{
 		"PATH=/usr/bin",

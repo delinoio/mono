@@ -12,10 +12,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +40,9 @@ var claude = sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE
 // archiveFile is one entry of a fake runtime archive.
 type archiveFile struct {
 	name, body, link string
+	// mode is the file mode of a regular entry of a tar archive. Zero means
+	// 0o755.
+	mode int64
 }
 
 // symlinksSupported reports whether this platform and account can create
@@ -70,7 +75,11 @@ func tarGz(t *testing.T, files []archiveFile) []byte {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, f := range files {
-		header := &tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg}
+		mode := f.mode
+		if mode == 0 {
+			mode = 0o755
+		}
+		header := &tar.Header{Name: f.name, Mode: mode, Size: int64(len(f.body)), Typeflag: tar.TypeReg}
 		if f.link != "" {
 			header = &tar.Header{Name: f.name, Linkname: f.link, Typeflag: tar.TypeSymlink, Mode: 0o777}
 		}
@@ -480,6 +489,108 @@ func TestRepairsRuntimeCacheWhenNpmIsMissing(t *testing.T) {
 	}
 }
 
+func TestRepairsRuntimeCacheWhenNodeLosesExecutePermission(t *testing.T) {
+	t.Parallel()
+	skipWithoutExecuteBits(t)
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(initial.RuntimePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != initial || srv.requests.Load() != 2 {
+		t.Fatalf("recovered install %+v, %d downloads, want a verified re-download", recovered, srv.requests.Load())
+	}
+	info, err := os.Stat(recovered.RuntimePath)
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("restored node mode %v: %v", info, err)
+	}
+	// The restored cache is usable again and avoids a download.
+	if _, err := installer.Install(context.Background(), claude); err != nil || srv.requests.Load() != 2 {
+		t.Fatalf("third install: %v, %d downloads, want 2", err, srv.requests.Load())
+	}
+	if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+}
+
+func TestArchiveWithNonExecutableNodeIsNotPublished(t *testing.T) {
+	t.Parallel()
+	skipWithoutExecuteBits(t)
+
+	archive := tarGz(t, []archiveFile{
+		{name: "node-linux/bin/node", body: "#!/bin/sh\n", mode: 0o644},
+		{name: "node-linux/lib/node_modules/npm/bin/npm-cli.js", body: "// npm\n"},
+	})
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	_, err := installer.Install(context.Background(), claude)
+	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Fatalf("kind %s, error %v", kind, err)
+	}
+	final := filepath.Join(installer.AgentsDir, "node", testVersion)
+	if got := marker(final); got != "" {
+		t.Fatalf("marker %q published", got)
+	}
+	if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("final directory exists: %v", err)
+	}
+	if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+	if len(runner.npmRuns) != 0 {
+		t.Fatalf("npm ran: %v", runner.npmRuns)
+	}
+}
+
+// skipWithoutExecuteBits skips a test that needs a file system with Unix
+// permission bits. A Windows host reports none.
+func skipWithoutExecuteBits(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file systems have no execute permission bit")
+	}
+}
+
+func TestWindowsRuntimeCacheDoesNotNeedAnExecuteBit(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeZip(t, "node-win")
+	srv := newServer(t, archive, 0)
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ZIP entry carries no execute permission. On a host with permission
+	// bits, the Windows target must still reuse the cache.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(result.RuntimePath); err != nil || info.Mode().Perm()&0o111 != 0 {
+			t.Fatalf("the fixture node.exe is executable (%v, %v), so it cannot prove the Windows cache needs no execute bit", info, err)
+		}
+	}
+	for range 2 {
+		if _, err := installer.Install(context.Background(), claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if srv.requests.Load() != 1 {
+		t.Fatalf("%d downloads, want 1", srv.requests.Load())
+	}
+}
+
 func TestCompleteRuntimeCacheAvoidsDownload(t *testing.T) {
 	t.Parallel()
 
@@ -580,6 +691,191 @@ func TestInstallsZipRuntime(t *testing.T) {
 	}
 	if data, err := os.ReadFile(result.RuntimePath); err != nil || string(data) != "MZ" {
 		t.Fatalf("node.exe %q %v", data, err)
+	}
+}
+
+// cancelAfterContext reports context.Canceled from its Err method after
+// remaining calls that returned nil. It makes the cancellation point inside a
+// copy deterministic, without a seam in the installer.
+type cancelAfterContext struct {
+	context.Context
+	remaining atomic.Int32
+}
+
+func (c *cancelAfterContext) Err() error {
+	if c.remaining.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestExtractZipFileStopsWhenContextEnds(t *testing.T) {
+	t.Parallel()
+
+	const size = 1 << 20
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "node.exe", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(t.TempDir(), "node.zip")
+	if err := os.WriteFile(archivePath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	ctx := &cancelAfterContext{Context: context.Background()}
+	ctx.remaining.Store(3)
+	err = extractZipFile(ctx, root, reader.File[0], "node.exe", 0o600)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("extractZipFile error %v, want context.Canceled", err)
+	}
+	info, statErr := os.Stat(filepath.Join(dir, "node.exe"))
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Size() == 0 || info.Size() >= size {
+		t.Fatalf("copied %d of %d bytes: the copy did not stop at a read boundary", info.Size(), size)
+	}
+}
+
+// hookHandler is a slog handler that calls hook for each record with the
+// message msg. It lets a test act at a precise point of the installer.
+type hookHandler struct {
+	msg  string
+	hook func()
+}
+
+func (h hookHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h hookHandler) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == h.msg {
+		h.hook()
+	}
+	return nil
+}
+func (h hookHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h hookHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestInstallEndedAfterExtractionPublishesNothing(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		// newContext returns the Install context and the hook that ends it
+		// after the extraction.
+		newContext func(t *testing.T) (context.Context, func())
+		want       error
+	}{
+		"canceled": {
+			newContext: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				return ctx, cancel
+			},
+			want: context.Canceled,
+		},
+		"deadline": {
+			newContext: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				t.Cleanup(cancel)
+				return ctx, func() { <-ctx.Done() }
+			},
+			want: context.DeadlineExceeded,
+		},
+	} {
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s existing=%t", name, existing), func(t *testing.T) {
+				t.Parallel()
+
+				archive := nodeZip(t, "node-win")
+				srv := newServer(t, archive, 0)
+				installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+				final := filepath.Join(installer.AgentsDir, "node", testVersion)
+				nodeExe := filepath.Join(final, "node-win", "node.exe")
+				npmCli := filepath.Join(final, "node-win", "node_modules", "npm", "bin", "npm-cli.js")
+				var wantMarker string
+				if existing {
+					// A cache with a complete marker whose node.exe is gone must be
+					// rebuilt; a stopped rebuild must leave it as it was.
+					if _, err := installer.Install(context.Background(), claude); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(nodeExe); err != nil {
+						t.Fatal(err)
+					}
+					wantMarker = digest(archive)
+				}
+
+				ctx, hook := tc.newContext(t)
+				installer.Logger = slog.New(hookHandler{msg: "extracted runtime archive", hook: hook})
+				_, err := installer.Install(ctx, claude)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("Install error %v, want %v", err, tc.want)
+				}
+				if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+					t.Fatalf("kind %s", kind)
+				}
+				if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+					t.Fatalf("temporary files remain: %v", leftovers)
+				}
+				if !existing {
+					if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("the stopped install published %s: %v", final, err)
+					}
+					return
+				}
+				if got := marker(final); got != wantMarker {
+					t.Fatalf("marker %q, want the old %q", got, wantMarker)
+				}
+				if _, err := os.Stat(npmCli); err != nil {
+					t.Fatalf("the existing destination was replaced: %v", err)
+				}
+				if _, err := os.Lstat(nodeExe); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the stopped install restored node.exe: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestInstallZipRuntimeIsReusedAfterAStoppedInstall(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeZip(t, "node-win")
+	srv := newServer(t, archive, 0)
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	installer.Logger = slog.New(hookHandler{msg: "extracted runtime archive", hook: cancel})
+	if _, err := installer.Install(ctx, claude); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Install error %v, want context.Canceled", err)
+	}
+	installer.Logger = slog.New(slog.DiscardHandler)
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(result.RuntimePath); err != nil || string(data) != "MZ" {
+		t.Fatalf("node.exe %q %v", data, err)
+	}
+	if again, err := installer.Install(context.Background(), claude); err != nil || again != result || srv.requests.Load() != 2 {
+		t.Fatalf("reuse %+v %v with %d downloads, want the second start to reuse the published runtime", again, err, srv.requests.Load())
 	}
 }
 
@@ -698,10 +994,54 @@ func TestArchiveEntriesMustStayInside(t *testing.T) {
 			if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
 				t.Fatalf("kind %s", kind)
 			}
-			if _, err := os.Stat(filepath.Join(filepath.Dir(installer.AgentsDir), "escape")); !os.IsNotExist(err) {
-				t.Fatal("an archive entry left the target directory")
+			if escaped := escapedEntries(t, installer.AgentsDir); len(escaped) != 0 {
+				t.Fatalf("an archive entry left the target directory: %v", escaped)
 			}
 		})
+	}
+}
+
+// escapedEntries lists the locations where the "../escape" archive entry
+// lands when extraction does not stay inside its staging directory. The
+// installer stages at <agentsDir>/node/.staging-<random>, so the entry lands
+// in the staging parent <agentsDir>/node. The parent of agentsDir is listed
+// too, for an extraction that left the runtime directory entirely.
+func escapedEntries(t *testing.T, agentsDir string) []string {
+	t.Helper()
+
+	var escaped []string
+	for _, path := range []string{
+		filepath.Join(agentsDir, string(pins.RuntimeNode), "escape"),
+		filepath.Join(filepath.Dir(agentsDir), "escape"),
+	} {
+		_, err := os.Lstat(path)
+		switch {
+		case err == nil:
+			escaped = append(escaped, path)
+		case !errors.Is(err, os.ErrNotExist):
+			t.Fatalf("stat %s: %v", path, err)
+		}
+	}
+	return escaped
+}
+
+func TestEscapedEntriesChecksTheStagingParent(t *testing.T) {
+	t.Parallel()
+
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	if escaped := escapedEntries(t, agentsDir); len(escaped) != 0 {
+		t.Fatalf("a fresh directory reports escaped entries: %v", escaped)
+	}
+	stagingParent := filepath.Join(agentsDir, string(pins.RuntimeNode))
+	if err := os.MkdirAll(stagingParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(stagingParent, "escape")
+	if err := os.WriteFile(sentinel, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if escaped := escapedEntries(t, agentsDir); !slices.Equal(escaped, []string{sentinel}) {
+		t.Fatalf("escaped entries %v, want [%s]", escaped, sentinel)
 	}
 }
 

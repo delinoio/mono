@@ -141,12 +141,15 @@ func (a *app) logout(_ context.Context, name string, args []string) error {
 
 // tokenSource returns the stored Logto access token. Before refreshing, it
 // reloads credentials to use any rotation that another process has published.
+// The first read of the stored credentials ends at the cancellation or the
+// deadline of the invocation context, so an interrupt does not wait for the
+// store lock that another process holds.
 func (a *app) tokenSource() (sandrun.TokenSource, error) {
 	st, err := a.store()
 	if err != nil {
 		return nil, err
 	}
-	creds, err := st.Load()
+	creds, err := loadForRequest(a.invocationContext(), st)
 	if errors.Is(err, credstore.ErrNotFound) {
 		return nil, errNoCredential
 	}

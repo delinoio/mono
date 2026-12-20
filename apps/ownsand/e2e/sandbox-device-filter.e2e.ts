@@ -120,6 +120,9 @@ describe("sandbox device filter", () => {
     await expect
       .poll(latestRequest)
       .toEqual({ deviceId: MOCK_IDS.buildBox, includeEnded: true });
+    // The ended-sandbox change must keep the confirmed missing-device status.
+    await expect(missing).toBeVisible();
+    await expect(missing).toHaveAttribute("role", "status");
     await app.screenshot("missing-device-with-ended-sandboxes");
 
     await filter.tap();

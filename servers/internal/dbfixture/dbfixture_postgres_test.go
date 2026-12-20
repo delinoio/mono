@@ -24,6 +24,49 @@ func databaseExists(t *testing.T, conn *pgx.Conn, name string) bool {
 	return exists
 }
 
+// dropLeakedDatabase is the leak guard of a Postgres-backed test. It drops the
+// database when the normal cleanup left it behind, on a bounded context, and
+// logs a failure instead of failing the test.
+func dropLeakedDatabase(t *testing.T, conn *pgx.Conn, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		t.Logf("leak guard could not drop database %s", name)
+	}
+}
+
+// TestPostgresLeakGuardDropsLeftoverDatabase proves that the leak guard drops
+// a database that the normal cleanup left behind, using a session that is
+// still open.
+func TestPostgresLeakGuardDropsLeftoverDatabase(t *testing.T) {
+	t.Parallel()
+	admin := os.Getenv(postgresTestEnvVar)
+	if admin == "" {
+		t.Skipf("%s is not set; skipping a Postgres-backed test", postgresTestEnvVar)
+	}
+	var suffix [nameRandomBytes]byte
+	_, _ = rand.Read(suffix[:])
+	name := "dbfixture_guard_" + hex.EncodeToString(suffix[:])
+
+	ctx, cancel := context.WithTimeout(t.Context(), setupTimeout)
+	defer cancel()
+	observer, err := pgx.Connect(ctx, admin)
+	if err != nil {
+		t.Fatal("connect observer session failed")
+	}
+	t.Cleanup(func() { _ = observer.Close(context.Background()) })
+	t.Cleanup(func() { dropLeakedDatabase(t, observer, name) })
+
+	if _, err := observer.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal("create database failed")
+	}
+	dropLeakedDatabase(t, observer, name)
+	if databaseExists(t, observer, name) {
+		t.Fatal("leak guard left the database behind")
+	}
+}
+
 // TestPostgresCleanupWaitsForCreatorSession proves the barrier against a real
 // server: the cleanup of an ambiguous create blocks while the creator session
 // is alive, and drops the database that the creator commits meanwhile.
@@ -53,10 +96,21 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 	if err != nil {
 		t.Fatal("connect observer session failed")
 	}
-	defer func() { _ = observer.Close(context.Background()) }()
+	// Cleanups run last-in first-out: the leak guard below runs while the
+	// observer session is still open, and this registration closes it after.
+	t.Cleanup(func() { _ = observer.Close(context.Background()) })
+	done := make(chan struct{})
+	cleanupStarted := false
 	t.Cleanup(func() {
-		// Leak guard for a failed run; never fails the test itself.
-		_, _ = observer.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+		if cleanupStarted {
+			// A Fatal can return while the background cleanup still runs. Wait
+			// for it (bounded) so the guard does not race its drop.
+			select {
+			case <-done:
+			case <-time.After(cleanupTimeout):
+			}
+		}
+		dropLeakedDatabase(t, observer, name)
 	})
 
 	if _, err := creator.Exec(ctx, creatorLockSQL(name)); err != nil {
@@ -64,7 +118,7 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 	}
 
 	reporter := &cleanupRecorder{}
-	done := make(chan struct{})
+	cleanupStarted = true
 	go func() {
 		defer close(done)
 		dropDatabase(reporter, name, true, func(ctx context.Context) (adminConn, error) {

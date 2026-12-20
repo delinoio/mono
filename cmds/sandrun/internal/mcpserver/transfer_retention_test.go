@@ -6,6 +6,7 @@ import (
 	"context"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -292,6 +293,14 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 			<-resume
 		}})
 		defer s.Close()
+		// Release the parked status call on every exit path. A t.Fatal before
+		// the success path would otherwise leave that goroutine blocked in the
+		// hook, which Server.Close cannot release, and synctest would then
+		// report a deadlock panic that hides the original failure. This defer
+		// is registered after the Close defer so that it runs first.
+		var resumeOnce sync.Once
+		releaseStatus := func() { resumeOnce.Do(func() { close(resume) }) }
+		defer releaseStatus()
 
 		release := make(chan struct{})
 		stored := &sandrun.DownloadResult{Files: 1, Bytes: 7}
@@ -332,7 +341,7 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		if registered {
 			t.Fatal("first transfer still registered")
 		}
-		close(resume)
+		releaseStatus()
 
 		got := <-waited
 		if got.err != nil || got.result.Running || got.result.TransferID != first.id ||

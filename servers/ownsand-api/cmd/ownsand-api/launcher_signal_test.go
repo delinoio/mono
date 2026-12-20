@@ -130,6 +130,13 @@ type launcherProc struct {
 	// re-verifies each identity before it signals, so an id that the kernel
 	// reused for an unrelated process is never signalled.
 	seen map[procIdentity]struct{}
+	// launcher is the identity of the launcher process, read right after it
+	// started, while its pid cannot belong to another process. It is the zero
+	// value when the read failed or the launcher was already gone; the
+	// teardown then selects the launcher group only through a verified member
+	// in seen. It is written once before the goroutines start and never
+	// changes.
+	launcher procIdentity
 
 	// alive reports whether a recorded descendant is still running. It is
 	// nil for the real system probes (identityAlive); a test sets it to
@@ -183,15 +190,15 @@ func lookupProcIdentity(ctx context.Context, pid int) (procIdentity, bool, error
 // signalTargets decides what the teardown may kill. A recorded descendant is
 // a target only when lookup shows the same pid with the same start time, so a
 // reused pid is skipped. Its process group is a target only when the verified
-// member is still in that group. The launcher group is a target while the
-// launcher is not reaped, because its pid cannot be reused before the reap;
-// after the reap only a verified member keeps the group in the list.
-func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, bool, error),
-	launcherPID int, launcherReaped bool) (pids, pgids []int, errs []error) {
+// member is still in that group. The launcher is one of the recorded
+// identities, so its group is a target only while the launcher itself, or
+// another recorded member, is verified in it. Whether the output pipes are
+// still being collected says nothing about ownership: Go reaps the launcher
+// before it waits for the pipes, and the kernel can reuse the pid and the
+// group id once the launcher is reaped. A failed lookup leaves the group
+// unselected.
+func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, bool, error)) (pids, pgids []int, errs []error) {
 	groups := map[int]struct{}{}
-	if !launcherReaped {
-		groups[launcherPID] = struct{}{}
-	}
 	for _, id := range recorded {
 		cur, ok, err := lookup(id.pid)
 		if err != nil {
@@ -312,6 +319,17 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 		done:   make(chan struct{}),
 		seen:   map[procIdentity]struct{}{},
 	}
+	// Record the launcher identity before anything else can reap it. A failed
+	// read is logged and leaves the launcher group unverified.
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	id, ok, err := lookupProcIdentity(ctx, cmd.Process.Pid)
+	cancel()
+	switch {
+	case err != nil:
+		t.Logf("the teardown cannot verify the launcher group: %v", err)
+	case ok && id.pgid == cmd.Process.Pid:
+		p.launcher = id
+	}
 	go func() {
 		_ = cmd.Wait()
 		close(p.done)
@@ -325,8 +343,9 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 // the launcher is still running after launcherDrainTimeout, or when it has
 // already exited, it kills the recorded descendants and their process groups
 // that are still verified as the recorded processes, and the launcher's process
-// group while the launcher is not reaped, because an exited launcher or build
-// leader can leave a descendant that still holds the output pipe. The final wait is bounded: a launcher that is not reaped after the
+// group while the launcher or a recorded member is verified in it, because an
+// exited launcher or build leader can leave a descendant that still holds the
+// output pipe. The final wait is bounded: a launcher that is not reaped after the
 // kills fails the test instead of hanging it. It is safe to call more than
 // once.
 func (p *launcherProc) stop() {
@@ -452,8 +471,10 @@ func identityAliveWith(ctx context.Context, id procIdentity,
 }
 
 // killTree sends SIGKILL to the recorded descendants and process groups whose
-// identity is still verified, and to the launcher group while the launcher is
-// not reaped. Every id is re-verified immediately before its signal (see
+// identity is still verified, and to the launcher group while the launcher or
+// a recorded member is verified in it. Pending output collection never
+// selects the group: p.done also waits for the pipes, after the launcher is
+// reaped. Every id is re-verified immediately before its signal (see
 // signalTargets), so an id that the kernel reused is skipped. A process that
 // exits between the check and the kill makes kill fail, which is ignored. If
 // the identity probe fails, nothing is signalled for that process and the
@@ -465,18 +486,15 @@ func (p *launcherProc) killTree() {
 		recorded = append(recorded, id)
 	}
 	p.mu.Unlock()
-	reaped := false
-	select {
-	case <-p.done:
-		reaped = true
-	default:
+	if p.launcher != (procIdentity{}) {
+		recorded = append(recorded, p.launcher)
 	}
 	// The identity lookups share one budget, so a stalled ps delays the kill by
 	// at most launcherScanBudget; the launcher group is still killed.
 	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
 	defer cancel()
 	lookup := func(pid int) (procIdentity, bool, error) { return lookupProcIdentity(ctx, pid) }
-	pids, pgids, errs := signalTargets(recorded, lookup, p.cmd.Process.Pid, reaped)
+	pids, pgids, errs := signalTargets(recorded, lookup)
 	for _, err := range errs {
 		p.t.Logf("teardown skipped a process: %v", err)
 	}
@@ -1000,28 +1018,29 @@ func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int
 type processProbe struct {
 	// signal sends sig to pid, like syscall.Kill.
 	signal func(pid int, sig syscall.Signal) error
-	// state returns the output of `ps -o stat= -p pid`. It must stop when ctx
-	// ends.
-	state func(ctx context.Context, pid int) ([]byte, error)
+	// state returns the stdout and the stderr of `ps -o stat= -p pid`. It must
+	// stop when ctx ends. The stderr is separate from the error so that
+	// processAliveWith can tell a silent status 1 from a failure with a
+	// diagnostic.
+	state func(ctx context.Context, pid int) (stdout, stderr []byte, err error)
 }
 
 var systemProcessProbe = processProbe{
 	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
-	state: func(ctx context.Context, pid int) ([]byte, error) {
+	state: func(ctx context.Context, pid int) ([]byte, []byte, error) {
 		var stderr bytes.Buffer
 		out, err := runProbe(ctx, &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
-		if err != nil && stderr.Len() > 0 {
-			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		return out, err
+		return out, stderr.Bytes(), err
 	},
 }
 
 // processAliveWith reports whether pid is a live process. A zombie that nobody
 // has reaped yet counts as gone: it holds no pipe and cannot run. Only a
 // confirmed exit counts as gone: ESRCH from the signal probe, or ps exiting
-// with status 1 and no output. Any other probe failure returns an error, so a
-// broken probe cannot pass for a process that exited. The state probe stops
+// with status 1 and no output on either stdout or stderr. Any other probe
+// failure, including status 1 with a stderr diagnostic, returns an error that
+// carries the diagnostic, so a broken probe cannot pass for a process that
+// exited. The state probe stops
 // when ctx ends.
 func processAliveWith(ctx context.Context, probe processProbe, pid int) (bool, error) {
 	if err := probe.signal(pid, 0); err != nil {
@@ -1030,11 +1049,15 @@ func processAliveWith(ctx context.Context, probe processProbe, pid int) (bool, e
 		}
 		return false, fmt.Errorf("signal probe for pid %d: %w", pid, err)
 	}
-	out, err := probe.state(ctx, pid)
+	out, stderr, err := probe.state(ctx, pid)
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+		diagnostic := strings.TrimSpace(string(stderr))
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && diagnostic == "" {
 			return false, nil
+		}
+		if diagnostic != "" {
+			return false, fmt.Errorf("ps probe for pid %d: %w: %s", pid, err, diagnostic)
 		}
 		return false, fmt.Errorf("ps probe for pid %d: %w", pid, err)
 	}
@@ -1238,15 +1261,34 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 		name      string
 		signalErr error
 		out       string
+		stderr    string
 		stateErr  error
 		wantAlive bool
 		wantErr   bool
+		// wantErrText is a substring of the error, when one is expected.
+		wantErrText string
 	}{
 		{name: "running", out: "S\n", wantAlive: true},
 		{name: "zombie", out: "Z+\n"},
 		{name: "ESRCH", signalErr: syscall.ESRCH},
 		{name: "ps status 1 and no output", stateErr: exit1},
 		{name: "ps status 1 with output", out: "x", stateErr: exit1, wantErr: true},
+		{
+			name:        "ps status 1 with a stderr diagnostic only",
+			stderr:      "ps: cannot read the process table\n",
+			stateErr:    exit1,
+			wantErr:     true,
+			wantErrText: "ps: cannot read the process table",
+		},
+		{
+			name:        "ps status 1 with output and a stderr diagnostic",
+			out:         "x",
+			stderr:      "ps: warning\n",
+			stateErr:    exit1,
+			wantErr:     true,
+			wantErrText: "ps: warning",
+		},
+		{name: "ps status 1 with whitespace-only stderr", stderr: " \n", stateErr: exit1},
 		{name: "ps status 2", stateErr: exit2, wantErr: true},
 		{name: "ps cannot start", stateErr: errPS, wantErr: true},
 		{name: "signal EPERM", signalErr: syscall.EPERM, wantErr: true},
@@ -1256,7 +1298,9 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 			t.Parallel()
 			probe := processProbe{
 				signal: func(int, syscall.Signal) error { return tc.signalErr },
-				state:  func(context.Context, int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
+				state: func(context.Context, int) ([]byte, []byte, error) {
+					return []byte(tc.out), []byte(tc.stderr), tc.stateErr
+				},
 			}
 			alive, err := processAliveWith(context.Background(), probe, 4242)
 			if (err != nil) != tc.wantErr {
@@ -1265,6 +1309,50 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 			if alive != tc.wantAlive {
 				t.Fatalf("alive = %t, want %t", alive, tc.wantAlive)
 			}
+			if tc.wantErrText != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErrText)) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErrText)
+			}
+		})
+	}
+}
+
+// TestLauncherDescendantStaysPendingOnProbeDiagnostic checks that a state
+// probe that exits with status 1 and only a stderr diagnostic leaves the
+// descendant pending in the exit wait, while a silent status 1 counts as
+// exited.
+func TestLauncherDescendantStaysPendingOnProbeDiagnostic(t *testing.T) {
+	t.Parallel()
+
+	exit1 := exec.Command("sh", "-c", "exit 1").Run()
+	if exit1 == nil {
+		t.Fatal("the fixture command did not fail")
+	}
+	id := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
+	lookup := func(context.Context, int) (procIdentity, bool, error) { return id, true, nil }
+	tests := []struct {
+		name        string
+		stderr      string
+		wantPending bool
+	}{
+		{name: "stderr diagnostic", stderr: "ps: cannot read the process table", wantPending: true},
+		{name: "silent status 1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			probe := processProbe{
+				signal: func(int, syscall.Signal) error { return nil },
+				state: func(context.Context, int) ([]byte, []byte, error) {
+					return nil, []byte(tc.stderr), exit1
+				},
+			}
+			alive := func(ctx context.Context, id procIdentity) (bool, error) {
+				return identityAliveWith(ctx, id, lookup, probe)
+			}
+			got := waitForDescendantExit([]procIdentity{id}, alive, 200*time.Millisecond, 20*time.Millisecond)
+			if pending := len(got) > 0; pending != tc.wantPending {
+				t.Fatalf("pending = %v, want pending: %t", got, tc.wantPending)
+			}
 		})
 	}
 }
@@ -1272,8 +1360,11 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 func TestLauncherSignalTargets(t *testing.T) {
 	t.Parallel()
 
-	const launcher = 500
+	const launcherPID = 500
+	// launcher is the identity that newLauncherProc records at start.
+	launcher := procIdentity{pid: launcherPID, pgid: launcherPID, start: "Thu Dec  3 09:59:59 2026"}
 	member := procIdentity{pid: 600, pgid: 600, start: "Thu Dec  3 10:00:00 2026"}
+	groupMember := procIdentity{pid: 601, pgid: launcherPID, start: "s"}
 	table := func(m map[int]procIdentity) func(int) (procIdentity, bool, error) {
 		return func(pid int) (procIdentity, bool, error) {
 			id, ok := m[pid]
@@ -1283,32 +1374,86 @@ func TestLauncherSignalTargets(t *testing.T) {
 	probeErr := errors.New("ps: fork failed")
 
 	tests := []struct {
-		name           string
-		recorded       []procIdentity
-		lookup         func(int) (procIdentity, bool, error)
-		launcherReaped bool
-		wantPIDs       []int
-		wantPGIDs      []int
-		wantErrs       int
+		name      string
+		recorded  []procIdentity
+		lookup    func(int) (procIdentity, bool, error)
+		wantPIDs  []int
+		wantPGIDs []int
+		wantErrs  int
 	}{
 		{
-			name:      "normal reaping: nothing recorded, launcher not reaped",
-			lookup:    table(nil),
-			wantPGIDs: []int{launcher},
+			name:      "launcher unreaped and verified: its group is a target",
+			recorded:  []procIdentity{launcher},
+			lookup:    table(map[int]procIdentity{launcherPID: launcher}),
+			wantPIDs:  []int{launcherPID},
+			wantPGIDs: []int{launcherPID},
 		},
 		{
-			name:           "normal reaping: launcher reaped and nothing alive",
-			recorded:       []procIdentity{member},
-			lookup:         table(nil),
-			launcherReaped: true,
+			// The launcher is reaped while Cmd.Wait still collects output, so
+			// the lifecycle channel is still open. The group is not selected
+			// without a verified member.
+			name:     "launcher reaped and nothing alive: no launcher group",
+			recorded: []procIdentity{launcher, member},
+			lookup:   table(nil),
 		},
 		{
-			name:           "surviving descendant: verified pid and group",
-			recorded:       []procIdentity{member},
-			lookup:         table(map[int]procIdentity{600: member}),
-			launcherReaped: true,
-			wantPIDs:       []int{600},
-			wantPGIDs:      []int{600},
+			name:     "launcher pid reused by another process: no launcher group",
+			recorded: []procIdentity{launcher},
+			lookup: table(map[int]procIdentity{
+				launcherPID: {pid: launcherPID, pgid: launcherPID, start: "Thu Dec  3 11:30:00 2026"},
+			}),
+		},
+		{
+			name:     "launcher group id reused by another leader: no launcher group",
+			recorded: []procIdentity{launcher},
+			lookup: table(map[int]procIdentity{
+				launcherPID: {pid: launcherPID, pgid: 77, start: launcher.start},
+			}),
+			wantPIDs: []int{launcherPID},
+		},
+		{
+			name:     "launcher not recorded and no member: no launcher group",
+			recorded: nil,
+			lookup:   table(nil),
+		},
+		{
+			name:      "reaped launcher: a verified group member keeps the group",
+			recorded:  []procIdentity{launcher, groupMember},
+			lookup:    table(map[int]procIdentity{601: groupMember}),
+			wantPIDs:  []int{601},
+			wantPGIDs: []int{launcherPID},
+		},
+		{
+			name:     "reaped launcher: a member that left the group does not keep it",
+			recorded: []procIdentity{launcher, groupMember},
+			lookup: table(map[int]procIdentity{
+				601: {pid: 601, pgid: 77, start: groupMember.start},
+			}),
+			wantPIDs: []int{601},
+		},
+		{
+			name:     "reaped launcher: a failed lookup of the member leaves the group unselected",
+			recorded: []procIdentity{launcher, groupMember},
+			lookup: func(pid int) (procIdentity, bool, error) {
+				if pid == 601 {
+					return procIdentity{}, false, probeErr
+				}
+				return procIdentity{}, false, nil
+			},
+			wantErrs: 1,
+		},
+		{
+			name:     "failed lookup of the launcher leaves its group unselected",
+			recorded: []procIdentity{launcher},
+			lookup:   func(int) (procIdentity, bool, error) { return procIdentity{}, false, probeErr },
+			wantErrs: 1,
+		},
+		{
+			name:      "surviving descendant: verified pid and group",
+			recorded:  []procIdentity{member},
+			lookup:    table(map[int]procIdentity{600: member}),
+			wantPIDs:  []int{600},
+			wantPGIDs: []int{600},
 		},
 		{
 			name:     "reused pid: same pid with another start time",
@@ -1316,7 +1461,6 @@ func TestLauncherSignalTargets(t *testing.T) {
 			lookup: table(map[int]procIdentity{
 				600: {pid: 600, pgid: 600, start: "Thu Dec  3 11:30:00 2026"},
 			}),
-			launcherReaped: true,
 		},
 		{
 			name:     "reused group: verified member moved to another group",
@@ -1324,29 +1468,19 @@ func TestLauncherSignalTargets(t *testing.T) {
 			lookup: table(map[int]procIdentity{
 				600: {pid: 600, pgid: 77, start: member.start},
 			}),
-			launcherReaped: true,
-			wantPIDs:       []int{600},
+			wantPIDs: []int{600},
 		},
 		{
-			name:           "launcher group member keeps the group after the reap",
-			recorded:       []procIdentity{{pid: 601, pgid: launcher, start: "s"}},
-			lookup:         table(map[int]procIdentity{601: {pid: 601, pgid: launcher, start: "s"}}),
-			launcherReaped: true,
-			wantPIDs:       []int{601},
-			wantPGIDs:      []int{launcher},
-		},
-		{
-			name:           "failed probe signals nothing for that process",
-			recorded:       []procIdentity{member},
-			lookup:         func(int) (procIdentity, bool, error) { return procIdentity{}, false, probeErr },
-			launcherReaped: true,
-			wantErrs:       1,
+			name:     "failed probe signals nothing for that process",
+			recorded: []procIdentity{member},
+			lookup:   func(int) (procIdentity, bool, error) { return procIdentity{}, false, probeErr },
+			wantErrs: 1,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			pids, pgids, errs := signalTargets(tc.recorded, tc.lookup, launcher, tc.launcherReaped)
+			pids, pgids, errs := signalTargets(tc.recorded, tc.lookup)
 			slices.Sort(pids)
 			slices.Sort(pgids)
 			if !slices.Equal(pids, tc.wantPIDs) || !slices.Equal(pgids, tc.wantPGIDs) || len(errs) != tc.wantErrs {
@@ -1410,6 +1544,30 @@ func TestLauncherTeardownNormalReaping(t *testing.T) {
 	defer p.mu.Unlock()
 	if len(p.seen) != 0 {
 		t.Fatalf("recorded descendants of a childless launcher: %v", p.seen)
+	}
+}
+
+// TestLauncherRecordsOwnIdentity checks that newLauncherProc records the
+// identity of a running launcher, which is how the teardown verifies the
+// launcher group, and that stop still reaps it.
+func TestLauncherRecordsOwnIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"sh", "pgrep", "ps"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on the path; skipping the teardown test", tool)
+		}
+	}
+	p := newLauncherProc(t, exec.Command("sh", "-c", "exec sleep 60"))
+	pid := p.cmd.Process.Pid
+	if p.launcher.pid != pid || p.launcher.pgid != pid || p.launcher.start == "" {
+		p.stop()
+		t.Fatalf("launcher identity = %+v, want pid and pgid %d and a start time", p.launcher, pid)
+	}
+	p.stop()
+	select {
+	case <-p.done:
+	default:
+		t.Fatal("stop returned before the launcher was reaped")
 	}
 }
 
@@ -1567,8 +1725,8 @@ func TestLauncherWaitForDescendantExitSharesOneBudget(t *testing.T) {
 			}
 			probe := processProbe{
 				signal: func(int, syscall.Signal) error { return nil },
-				state: func(ctx context.Context, _ int) ([]byte, error) {
-					return nil, stallingProbe(ctx, perProbe)
+				state: func(ctx context.Context, _ int) ([]byte, []byte, error) {
+					return nil, nil, stallingProbe(ctx, perProbe)
 				},
 			}
 			alive := func(ctx context.Context, id procIdentity) (bool, error) {
@@ -1623,7 +1781,7 @@ func TestLauncherIdentityAliveWith(t *testing.T) {
 	id := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
 	running := processProbe{
 		signal: func(int, syscall.Signal) error { return nil },
-		state:  func(context.Context, int) ([]byte, error) { return []byte("S\n"), nil },
+		state:  func(context.Context, int) ([]byte, []byte, error) { return []byte("S\n"), nil, nil },
 	}
 	lookupErr := errors.New("ps: fork failed")
 	tests := []struct {

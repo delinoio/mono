@@ -285,7 +285,10 @@ export type ListRequestsRequest = Message<"delino.sandrun.v1.ListRequestsRequest
   states: RequestState[];
 
   /**
-   * Include terminal requests. Default: only QUEUED, STARTING and RUNNING.
+   * Include terminal requests. A nonempty states filter takes precedence: the
+   * server then returns exactly the requested states and ignores this field.
+   * When states is empty, true selects every state and false (the default)
+   * selects only QUEUED, STARTING and RUNNING.
    *
    * @generated from field: bool include_ended = 7;
    */
@@ -444,7 +447,11 @@ export type ListRunnersRequest = Message<"delino.sandrun.v1.ListRunnersRequest">
   states: RunnerState[];
 
   /**
-   * Include terminal runners. Default: only non-terminal runners.
+   * Include terminal runners. A nonempty states filter takes precedence: the
+   * server then returns exactly the requested states and ignores this field.
+   * When states is empty, true selects every state and false (the default)
+   * selects only the non-terminal states CREATING, PREPARING, WARM,
+   * WAITING_FOR_WORK, BUSY and DELETING.
    *
    * @generated from field: bool include_ended = 6;
    */

@@ -1325,6 +1325,26 @@ test("the e2e workspace packages equal the workspace dependencies of the apps", 
   assertE2eWorkspacePackages(readWorkspacePackages(root), e2eWorkspacePackages);
 });
 
+test("workspace discovery skips the directories that pnpm ignores", (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), "ci-plan-discovery-"));
+  t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
+  const writeManifest = (dir, content) => {
+    mkdirSync(join(repoRoot, dir), { recursive: true });
+    writeFileSync(join(repoRoot, dir, "package.json"), content);
+  };
+  writeManifest("packages/ok", JSON.stringify({ name: "ok" }));
+  // pnpm ignores these children, so they contribute nothing and an invalid
+  // manifest in them cannot make discovery throw.
+  writeManifest("packages/node_modules", JSON.stringify({ name: "ignored" }));
+  writeManifest("packages/bower_components", "{ not json");
+  writeManifest("apps/node_modules", "{ not json");
+
+  assert.deepEqual(
+    readWorkspacePackages(repoRoot).map(({ dir }) => dir),
+    ["packages/ok"],
+  );
+});
+
 test("the e2e workspace alias comparison uses target directories", () => {
   const app = {
     name: "app",
@@ -1953,6 +1973,68 @@ for (const [path, operations, selected] of [
   }
 }
 
+const guestLicenseSources = [
+  "cmds/ownsand-guest/LICENSE",
+  "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
+];
+
+// `TestGuestLicenseCopyMatchesTheSource` reads both guest license files, so a
+// change to either file alone selects the Go checks; the planner diffs without
+// rename detection, which lists both sides of a rename. The controls show that
+// the license of another command and documentation stay unselected.
+for (const [path, operations, selected] of [
+  ...guestLicenseSources.map((path) => [
+    path,
+    ["edit", "delete", "rename"],
+    true,
+  ]),
+  ["cmds/ownsand-agent/LICENSE", ["edit"], false],
+  ["cmds/example/LICENSE", ["edit", "delete"], false],
+  ["docs/example.md", ["edit"], false],
+]) {
+  for (const operation of operations) {
+    test(`guest license Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      for (const source of new Set([...guestLicenseSources, path]))
+        f.write(source);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else if (operation === "rename") {
+        f.git("mv", path, `${path}.moved`);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const head = f.commit();
+      const logged = [];
+      t.mock.method(console, "log", (line) => logged.push(line));
+      for (const [event, ref] of [
+        ["pull_request", "refs/pull/1/merge"],
+        ["workflow_dispatch", MAIN_REF],
+      ]) {
+        const output = join(f.cwd, `output-${event}`);
+        main(
+          {
+            CI_BASE: base,
+            CI_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+            GITHUB_EVENT_NAME: event,
+            GITHUB_REF: ref,
+          },
+          f.cwd,
+        );
+        const outputs = readFileSync(output, "utf8").split("\n");
+        assert.ok(outputs.includes(`go=${selected}`), event);
+        assert.ok(outputs.includes(`goPlatforms=${selected}`), event);
+        const record = JSON.parse(logged.at(-1));
+        assert.equal(record.goReason, OutputReason.Diff, event);
+        assert.equal(record.goPlatformsReason, OutputReason.Diff, event);
+      }
+    });
+  }
+}
+
 test("fixture and e2e changes keep the diff reason on a main push", (t) => {
   const f = fixture(t);
   // lefthook.yml selects fixtures without selecting the Go checks.
@@ -2142,6 +2224,8 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
 // every following line that is empty, indented by at least four spaces, or a
 // standalone comment at job-key indentation (two or more spaces, then `#`). A
 // header may carry trailing whitespace or an inline comment after the colon.
+// A job ID may be a plain, double-quoted or single-quoted YAML key; the map
+// key is always the unquoted ID.
 function workflowJobs(
   workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
 ) {
@@ -2152,9 +2236,9 @@ function workflowJobs(
   for (const match of workflow
     .slice(jobsStart)
     .matchAll(
-      /^ {2}([a-z][a-z0-9-]*):[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
+      /^ {2}(["']?)([a-z][a-z0-9-]*)\1:[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
     )) {
-    jobs.set(match[1], match[2]);
+    jobs.set(match[2], match[3]);
   }
   return jobs;
 }
@@ -2202,6 +2286,46 @@ test("CI workflow preserves job order and bodies with LF and CRLF", () => {
       message: "CI.yml has no jobs section",
     });
   }
+});
+
+test("CI workflow parses plain, double-quoted and single-quoted job keys with LF and CRLF", () => {
+  const workflow = [
+    "name: CI",
+    "jobs:",
+    "  plain-job:",
+    "    runs-on: ubuntu-latest",
+    '  "double-job": # quoted',
+    "    needs: plain-job",
+    "  'single-job':  ",
+    "    needs: double-job",
+    "",
+  ];
+  const expected = [
+    ["plain-job", "    runs-on: ubuntu-latest\n"],
+    ["double-job", "    needs: plain-job\n"],
+    ["single-job", "    needs: double-job\n"],
+  ];
+  for (const lineEnding of ["\n", "\r\n"]) {
+    assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
+  }
+  // A key whose opening and closing quotes differ is not a job header, so it
+  // registers no job ID.
+  assert.deepEqual(
+    [
+      ...workflowJobs(
+        [
+          "name: CI",
+          "jobs:",
+          "  a-job:",
+          "    needs: x",
+          "  \"bad':",
+          "    needs: y",
+          "",
+        ].join("\n"),
+      ),
+    ],
+    [["a-job", "    needs: x\n"]],
+  );
 });
 
 test("CI workflow keeps a job body across two-space standalone comments with LF and CRLF", () => {
@@ -2268,6 +2392,7 @@ const ALWAYS_RUN = "always";
 // The planner output that selects each validation job, as the `job_outputs`
 // table of `ci-result` records it.
 const expectedJobOutputs = {
+  "repository-rules": ALWAYS_RUN,
   quality: "quality",
   "go-fmt": ALWAYS_RUN,
   "go-vet": "go",
@@ -2350,7 +2475,9 @@ function assertWorkflowAggregates(workflowText, outputs) {
 // Appends a validation job that the planner selects through the `go` output.
 // `header` is the text after the job ID colon. When `wired`, the job also
 // joins the ci-result needs list and job_outputs table.
-function withInjectedJob(header, wired) {
+// `quote` spells the job key plain (empty), double-quoted or single-quoted.
+// `timeout` omits the `timeout-minutes` line when false.
+function withInjectedJob(header, wired, { quote = "", timeout = true } = {}) {
   let text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
   if (wired) {
     const needsEnd = "        workflows,\n      ]";
@@ -2363,7 +2490,8 @@ function withInjectedJob(header, wired) {
         '            "workflows": "workflows",\n            "extra-job": "go"\n',
       );
   }
-  return `${text.trimEnd()}\n  extra-job:${header}\n    needs: changes\n    if: needs.changes.outputs.go == 'true'\n    timeout-minutes: 5\n`;
+  const timeoutLine = timeout ? "    timeout-minutes: 5\n" : "";
+  return `${text.trimEnd()}\n  ${quote}extra-job${quote}:${header}\n    needs: changes\n    if: needs.changes.outputs.go == 'true'\n${timeoutLine}`;
 }
 
 test("CI aggregate assertions reject an unwired job with any header form", () => {
@@ -2385,6 +2513,42 @@ test("CI aggregate assertions accept a wired job with any header form", () => {
       ...expectedJobOutputs,
       "extra-job": "go",
     });
+  }
+});
+
+test("CI aggregate assertions reject an unwired job with a plain or quoted key", () => {
+  for (const quote of ["", '"', "'"]) {
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(withInjectedJob("", false, { quote }), {
+          ...expectedJobOutputs,
+        }),
+      { code: "ERR_ASSERTION" },
+      `quote ${JSON.stringify(quote)}`,
+    );
+  }
+});
+
+test("CI aggregate assertions accept a wired job with a plain or quoted key and a timeout", () => {
+  for (const quote of ["", '"', "'"]) {
+    assertWorkflowAggregates(withInjectedJob("", true, { quote }), {
+      ...expectedJobOutputs,
+      "extra-job": "go",
+    });
+  }
+});
+
+test("CI aggregate assertions reject a wired job with a plain or quoted key and no timeout", () => {
+  for (const quote of ["", '"', "'"]) {
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(
+          withInjectedJob("", true, { quote, timeout: false }),
+          { ...expectedJobOutputs, "extra-job": "go" },
+        ),
+      { code: "ERR_ASSERTION" },
+      `quote ${JSON.stringify(quote)}`,
+    );
   }
 });
 
@@ -2717,18 +2881,56 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
 // fixtures, and it does not repeat the workspace package tests that the
 // workspace-packages and workspace-servers jobs run.
 test("CI workflow runs the fixtures in the quality job", () => {
-  const jobs = workflowJobs();
+  assertQualityRunsFixtures(
+    readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
+  );
+});
+
+// The quality job has other fixtures-gated steps (for example the pending
+// changeset validation), so the `if` condition must belong to the step that
+// runs `pnpm test:tooling`, not merely appear somewhere in the job.
+function assertQualityRunsFixtures(workflowText) {
+  const jobs = workflowJobs(workflowText);
   assert.match(
     jobs.get("changes"),
     /^ {6}fixtures: \$\{\{ steps\.plan\.outputs\.fixtures \}\}$/m,
   );
   const qualityJob = jobs.get("quality");
+  const steps = qualityJob
+    .split(/^(?= {6}- )/m)
+    .filter((step) => /^(?: {6}- | {8})run: pnpm test:tooling$/m.test(step));
+  assert.equal(steps.length, 1, "quality has not exactly one tooling step");
   assert.match(
-    qualityJob,
-    /^\s+if: needs\.changes\.outputs\.fixtures == 'true'$/m,
+    steps[0],
+    /^(?: {6}- | {8})if: needs\.changes\.outputs\.fixtures == 'true'$/m,
   );
-  assert.match(qualityJob, /run: pnpm test:tooling$/m);
   assert.doesNotMatch(qualityJob, /run: pnpm test$/m);
+}
+
+test("CI fixtures guard rejects a tooling step gated on another output", () => {
+  const text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  const toolingStep =
+    "        if: needs.changes.outputs.fixtures == 'true'\n        run: pnpm test:tooling\n";
+  assert.ok(text.includes(toolingStep));
+  // The changeset step keeps its fixtures condition, so only the tooling step
+  // condition differs from the checked-in workflow.
+  const mutated = text.replace(
+    toolingStep,
+    toolingStep.replace("outputs.fixtures", "outputs.format"),
+  );
+  assert.notEqual(mutated, text);
+  assert.match(
+    mutated,
+    /if: needs\.changes\.outputs\.fixtures == 'true'\n {8}run: scripts\/ci\/validate-changesets\.sh/,
+  );
+  assert.throws(() => assertQualityRunsFixtures(mutated), {
+    code: "ERR_ASSERTION",
+  });
+  // A condition that only a following step carries is not enough either.
+  const ungated = text.replace(toolingStep, "        run: pnpm test:tooling\n");
+  assert.throws(() => assertQualityRunsFixtures(ungated), {
+    code: "ERR_ASSERTION",
+  });
 });
 
 // Read-only text check: the workspace-packages and workspace-servers filters

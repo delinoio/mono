@@ -1,18 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
-import { fork, spawn } from "node:child_process";
-import { closeSync } from "node:fs";
+import { execFileSync, fork, spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+
+// A descendant can leave the owner's group. GNU timeout does so with setpgid,
+// and its group keeps the captured pipes open after the group kill. Kill those
+// descendants and their groups first; the owner's own group is killed after.
+function killForeignDescendants() {
+  let table;
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    });
+  } catch {
+    // Without a process table the owner group kill is the only teardown.
+    return;
+  }
+
+  const children = new Map();
+  const groups = new Map();
+  for (const line of table.split("\n")) {
+    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    groups.set(pid, pgid);
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+
+  const ownGroup = groups.get(process.pid);
+  const descendants = [];
+  for (const queue = [process.pid]; queue.length > 0;) {
+    for (const child of children.get(queue.shift()) ?? []) {
+      descendants.push(child);
+      queue.push(child);
+    }
+  }
+
+  const foreignGroups = new Set(
+    descendants
+      .map((pid) => groups.get(pid))
+      .filter((pgid) => pgid > 1 && pgid !== ownGroup),
+  );
+  const targets = [...[...foreignGroups].map((pgid) => -pgid), ...descendants];
+  for (const target of targets) {
+    try {
+      process.kill(target, "SIGKILL");
+    } catch {
+      // The target exited after the snapshot.
+    }
+  }
+}
 
 function ownProcessGroup() {
   let command;
   const report = (message) => {
     if (process.connected) process.send(message, () => {});
   };
-  const stop = () => process.kill(0, "SIGKILL");
+  const stop = () => {
+    killForeignDescendants();
+    process.kill(0, "SIGKILL");
+  };
 
   // A terminal-style signal must reach the command and its descendants while
   // the owner stays in the group to handle teardown.
@@ -47,6 +99,10 @@ function ownProcessGroup() {
           // Only the command and its descendants should hold the fixture
           // pipes open. They inherited the descriptors before we close ours.
           for (const fd of [0, 1, 2]) closeSync(fd);
+          // Node aborts when it spawns a process while descriptors 0-2 are
+          // closed, which the teardown process listing does. Reoccupy them
+          // with a null device that holds no fixture pipe.
+          for (let fd = 0; fd < 3; fd += 1) openSync("/dev/null", "r+");
         }
         break;
       }
@@ -77,6 +133,17 @@ async function capture(stream) {
   stream.on("data", (chunk) => (output += decoder.write(chunk)));
   await finished(stream, { cleanup: true });
   return output + decoder.end();
+}
+
+// Match the native spawn environment conversion: skip undefined values and
+// stringify every other value, so the owner receives only JSON-safe strings.
+function normalizeEnv(env) {
+  if (env === undefined || env === null) return env;
+  const normalized = {};
+  for (const key of Object.keys(env)) {
+    if (env[key] !== undefined) normalized[key] = `${env[key]}`;
+  }
+  return normalized;
 }
 
 // The command PID and direct signal target belong to the command. Group
@@ -140,6 +207,26 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     commandExit.resolve(status);
   }
 
+  // When the owner dies on its own (for example SIGKILL or a crash), its
+  // teardown handlers never run and the command would keep running in the
+  // owner's group. Kill that group once, with no wait, so cleanup is bounded.
+  // A process group ID cannot be reused while any member of the group is
+  // alive, so signal it only while the command has not reported an exit. Once
+  // the command has exited, the group may be empty and its ID may belong to an
+  // unrelated group. Never signal from repeated reap() calls.
+  let ownerGroupKilled = false;
+  function killOrphanedGroup() {
+    if (ownerGroupKilled || commandExited || child.pid === undefined) return;
+    if (!Number.isInteger(owner.pid) || owner.pid <= 1) return;
+    ownerGroupKilled = true;
+    try {
+      // The owner is detached, so its process group ID equals its PID.
+      process.kill(-owner.pid, "SIGKILL");
+    } catch {
+      // The group already ended.
+    }
+  }
+
   function loseOwner(error) {
     if (ownerError) return;
     ownerError = error;
@@ -190,12 +277,15 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   owner.once("error", loseOwner);
   owner.once("disconnect", () => {
     // The owner can disappear while a descendant still holds a pipe.
-    if (!stopping) loseOwner(new Error("Fixture process owner disconnected"));
+    if (stopping) return;
+    killOrphanedGroup();
+    loseOwner(new Error("Fixture process owner disconnected"));
   });
   owner.once("close", (status, signal) => {
     if (stopping && signal === "SIGKILL") {
       if (!commandExited) recordExit(null, signal);
     } else if (!ownerError) {
+      killOrphanedGroup();
       loseOwner(
         new Error(`Fixture process owner exited with ${signal ?? status}`),
       );
@@ -203,12 +293,24 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     ownerClose.resolve();
   });
 
-  send({
-    type: "start",
-    command,
-    args,
-    options: { cwd: cwdPath, env },
-  });
+  try {
+    // The IPC channel serializes JSON, so values that native spawn accepts
+    // (for example BigInt) must be converted before they are sent.
+    send({
+      type: "start",
+      command,
+      args,
+      options: { cwd: cwdPath, env: normalizeEnv(env) },
+    });
+  } catch (error) {
+    // The caller never receives a handle for a start that failed to send. An
+    // owner that stays alive with its IPC channel would keep the caller alive.
+    owner.kill("SIGKILL");
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    throw error;
+  }
 
   let reaping;
   const reap = () =>

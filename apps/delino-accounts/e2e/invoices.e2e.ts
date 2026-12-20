@@ -13,7 +13,7 @@ import {
   ListInvoicesResponseSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { expect, type Screen } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
 
 const INVOICE_PATH = "/fixture-invoice.pdf";
@@ -36,6 +36,7 @@ async function installInvoiceFixture(
     unauthenticatedFirst = false,
     transactionIds = ["txn_fixture"],
     createTime = timestampFromDate(INVOICE_DATE),
+    holdEachInvoiceRequest = false,
   }: {
     invoiceFailure?: {
       status: number;
@@ -46,6 +47,12 @@ async function installInvoiceFixture(
     unauthenticatedFirst?: boolean;
     transactionIds?: string[];
     createTime?: ReturnType<typeof timestampFromDate>;
+    /**
+     * Holds every invoice request until `settleInvoice` answers its own
+     * transaction, so that requests can settle in any order. Without it, one
+     * shared gate answers all requests.
+     */
+    holdEachInvoiceRequest?: boolean;
   } = {},
 ) {
   await seedFixtureSession(browser, appOrigin);
@@ -103,6 +110,36 @@ async function installInvoiceFixture(
     ],
   ]);
 
+  // The held requests of `holdEachInvoiceRequest`, by transaction.
+  const heldInvoices = new Map<
+    string,
+    {
+      requested: Promise<void>;
+      markRequested(): void;
+      settle(outcome: "success" | "unauthenticated"): void;
+      outcome: Promise<"success" | "unauthenticated">;
+    }
+  >();
+  const heldInvoice = (transactionId: string) => {
+    let held = heldInvoices.get(transactionId);
+    if (held === undefined) {
+      let markRequested!: () => void;
+      let settle!: (outcome: "success" | "unauthenticated") => void;
+      held = {
+        requested: new Promise<void>((resolve) => {
+          markRequested = resolve;
+        }),
+        markRequested,
+        outcome: new Promise((resolve) => {
+          settle = resolve;
+        }),
+        settle,
+      };
+      heldInvoices.set(transactionId, held);
+    }
+    return held;
+  };
+
   let failNextInvoiceRequest = unauthenticatedFirst;
   let invoiceRequests = 0;
   const requestedInvoices: {
@@ -159,8 +196,22 @@ async function installInvoiceFixture(
         });
         return;
       }
-      markStarted();
-      await responseGate;
+      if (holdEachInvoiceRequest) {
+        const held = heldInvoice(paddleTransactionId);
+        held.markRequested();
+        if ((await held.outcome) === "unauthenticated") {
+          await route.fulfill({
+            status: 401,
+            contentType: "application/json",
+            headers,
+            body: JSON.stringify({ code: "unauthenticated" }),
+          });
+          return;
+        }
+      } else {
+        markStarted();
+        await responseGate;
+      }
       if (invoiceFailure) {
         await route.fulfill({
           status: invoiceFailure.status,
@@ -212,12 +263,30 @@ async function installInvoiceFixture(
       });
     },
     started,
+    /** Answers the held request of one transaction (see the option). */
+    async settleInvoice(
+      transactionId: string,
+      outcome: "success" | "unauthenticated",
+    ) {
+      const held = heldInvoice(transactionId);
+      await held.requested;
+      const response = browser.waitForResponse(/\/GetInvoiceUrl$/);
+      held.settle(outcome);
+      return response;
+    },
+    async invoiceRequested(transactionId: string) {
+      await heldInvoice(transactionId).requested;
+    },
     async respond() {
       const response = browser.waitForResponse(/\/GetInvoiceUrl$/);
       release();
       return response;
     },
-    release,
+    release() {
+      release();
+      // Answer the requests that a test left held, so that cleanup ends.
+      for (const held of heldInvoices.values()) held.settle("success");
+    },
   };
 }
 
@@ -492,6 +561,158 @@ describe("invoice navigation", () => {
       message,
     );
     await expect.poll(() => browser.tabs().length).toBe(1);
+  });
+
+  describe("overlapping opens", () => {
+    const [txnA, txnB] = ["txn_fixture_a", "txn_fixture_b"] as const;
+
+    async function openBoth(
+      browser: Browser,
+      billingTab: { activate(): Promise<void> },
+      screen: Screen,
+      invoice: Awaited<ReturnType<typeof installInvoiceFixture>>,
+    ) {
+      const popupA = await browser.waitForPopup(() =>
+        screen
+          .getByRole("button", invoiceButtonName(txnA), { exact: true })
+          .click(),
+      );
+      await invoice.invoiceRequested(txnA);
+      // The new tab took focus; click the next button from the billing tab.
+      await billingTab.activate();
+      const popupB = await browser.waitForPopup(() =>
+        screen
+          .getByRole("button", invoiceButtonName(txnB), { exact: true })
+          .click(),
+      );
+      await invoice.invoiceRequested(txnB);
+      return { popupA, popupB };
+    }
+
+    test("keeps an older failure from replacing the state of a newer success", async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+        transactionIds: [txnA, txnB],
+        holdEachInvoiceRequest: true,
+      });
+      try {
+        await app.open(ACCOUNT_PATH);
+        await screen.getByRole("tab", "Invoices").click();
+        const [billingTab] = browser.tabs();
+        const { popupB } = await openBoth(
+          browser,
+          billingTab!,
+          screen,
+          invoice,
+        );
+        expect(browser.tabs()).toHaveLength(3);
+        await billingTab!.activate();
+
+        await (await invoice.settleInvoice(txnB, "success")).body();
+        await popupB.activate();
+        await expect(
+          screen.getByRole("heading", "Fixture invoice"),
+        ).toBeVisible();
+        await billingTab!.activate();
+
+        await (await invoice.settleInvoice(txnA, "unauthenticated")).body();
+
+        // The reserved tab of the older click closes and the newer invoice
+        // stays open.
+        await expect.poll(() => browser.tabs().length).toBe(2);
+        await popupB.activate();
+        await expect(
+          screen.getByRole("heading", "Fixture invoice"),
+        ).toBeVisible();
+        await expect(browser).toHaveURL(API_ORIGIN + INVOICE_PATH);
+        await billingTab!.activate();
+        // Let the page act on the failure before checking for the notice.
+        await browser.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(resolve));
+            }),
+        );
+        await expect(
+          screen.getByText("Your session ended. Sign in again."),
+        ).toBeHidden();
+        await expect(browser).toHaveURL(app.baseUrl + ACCOUNT_PATH);
+        await app.screenshot("older-invoice-failure-after-newer-success");
+      } finally {
+        invoice.release();
+      }
+    });
+
+    test("reports the failure of the latest click while an older one is open", async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+        transactionIds: [txnA, txnB],
+        holdEachInvoiceRequest: true,
+      });
+      try {
+        await app.open(ACCOUNT_PATH);
+        await screen.getByRole("tab", "Invoices").click();
+        const [billingTab] = browser.tabs();
+        await openBoth(browser, billingTab!, screen, invoice);
+        await billingTab!.activate();
+
+        await (await invoice.settleInvoice(txnB, "unauthenticated")).body();
+
+        await expect(
+          screen.getByText("Your session ended. Sign in again."),
+        ).toBeVisible();
+        await expect.poll(() => browser.tabs().length).toBe(2);
+        await app.screenshot("latest-invoice-failure");
+      } finally {
+        invoice.release();
+      }
+    });
+
+    test("keeps the notice of a newer failure after an older success", async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const invoice = await installInvoiceFixture(browser, app.baseUrl, {
+        transactionIds: [txnA, txnB],
+        holdEachInvoiceRequest: true,
+      });
+      try {
+        await app.open(ACCOUNT_PATH);
+        await screen.getByRole("tab", "Invoices").click();
+        const [billingTab] = browser.tabs();
+        const { popupA } = await openBoth(
+          browser,
+          billingTab!,
+          screen,
+          invoice,
+        );
+        const sessionEnded = screen.getByText(
+          "Your session ended. Sign in again.",
+        );
+        await billingTab!.activate();
+
+        await (await invoice.settleInvoice(txnB, "unauthenticated")).body();
+        await expect(sessionEnded).toBeVisible();
+
+        await (await invoice.settleInvoice(txnA, "success")).body();
+        await popupA.activate();
+        await expect(
+          screen.getByRole("heading", "Fixture invoice"),
+        ).toBeVisible();
+        await billingTab!.activate();
+        await expect(sessionEnded).toBeVisible();
+        await app.screenshot("older-invoice-success-after-newer-failure");
+      } finally {
+        invoice.release();
+      }
+    });
   });
 
   test("discards the link when the user closes the invoice pop-up with Invoices open", async ({

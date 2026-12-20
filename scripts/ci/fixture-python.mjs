@@ -9,11 +9,26 @@ export const requiredPythonVersion = "3.9";
 const probe =
   'import sys; print("%d.%d" % sys.version_info[:2]); "".removesuffix("")';
 
+// A stalled interpreter must not block module initialization of the test files
+// that call `pythonSkipReason` before any test deadline applies.
+export const pythonProbeTimeoutMs = 5000;
+
 // Returns false when `python` (a command name or path) can run the deploy
 // script's Python code; otherwise returns the reason a test must skip.
-export function pythonSkipReason(python = "python3") {
-  const result = spawnSync(python, ["-c", probe], { encoding: "utf8" });
+// `probeTimeoutMs` exists so tests can use a short deadline.
+export function pythonSkipReason(
+  python = "python3",
+  { probeTimeoutMs = pythonProbeTimeoutMs } = {},
+) {
+  const result = spawnSync(python, ["-c", probe], {
+    encoding: "utf8",
+    timeout: probeTimeoutMs,
+    killSignal: "SIGKILL",
+  });
   if (result.error) {
+    if (result.error.code === "ETIMEDOUT") {
+      return `${python} did not answer within ${probeTimeoutMs / 1000}s`;
+    }
     return result.error.code === "ENOENT"
       ? `${python} is not installed`
       : `${python} cannot run: ${result.error.message}`;

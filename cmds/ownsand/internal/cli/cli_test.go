@@ -1222,6 +1222,9 @@ func TestDeviceSetLimitsValidatesBeforeSetup(t *testing.T) {
 		{"zero overcommit", []string{id, "--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "0"}, invalidPercent},
 		{"overcommit between steps", []string{"--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "110", id}, invalidPercent},
 		{"overcommit above maximum", []string{id, "--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "425"}, invalidPercent},
+		{"overcommit above int32", []string{id, "--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "2147483648"}, invalidPercent},
+		{"overcommit below int32", []string{id, "--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit=-2147483649"}, invalidPercent},
+		{"overcommit above int64", []string{id, "--vcpu", "1", "--memory", "1", "--disk", "1", "--vcpu-overcommit", "9223372036854775808"}, invalidPercent},
 	}
 	for _, setup := range []struct {
 		name      string
@@ -1296,6 +1299,12 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 		{name: "explicit -1", flag: []string{"--vcpu-overcommit", "-1"}, wantCode: ExitUsage},
 		{name: "explicit -25", flag: []string{"--vcpu-overcommit=-25"}, wantCode: ExitUsage},
 		{name: "explicit minimum int32", flag: []string{"--vcpu-overcommit", "-2147483648"}, wantCode: ExitUsage},
+		{name: "explicit maximum int32", flag: []string{"--vcpu-overcommit", "2147483647"}, wantCode: ExitUsage},
+		{name: "explicit above int32", flag: []string{"--vcpu-overcommit", "2147483648"}, wantCode: ExitUsage},
+		{name: "explicit below int32", flag: []string{"--vcpu-overcommit", "-2147483649"}, wantCode: ExitUsage},
+		{name: "explicit above int64", flag: []string{"--vcpu-overcommit=9223372036854775808"}, wantCode: ExitUsage},
+		{name: "explicit below int64", flag: []string{"--vcpu-overcommit=-9223372036854775809"}, wantCode: ExitUsage},
+		{name: "explicit hexadecimal 200", flag: []string{"--vcpu-overcommit", "0xc8"}, wantCalls: []string{"ReplaceDeviceLimits"}, wantPct: 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRunner(t)
@@ -1331,6 +1340,53 @@ func TestDeviceSetLimitsOvercommitFlag(t *testing.T) {
 				t.Fatalf("expected a complete replacement: %v", req)
 			}
 		})
+	}
+}
+
+// TestDeviceSetLimitsOvercommitMalformed keeps the flag parse error for text
+// that is not an integer: only well-formed integers become a percentage
+// validation error.
+func TestDeviceSetLimitsOvercommitMalformed(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"abc", "", "1.5", "12x"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+
+			r := newRunner(t)
+			res := r.run("device", "set-limits", r.f.dev, "--vcpu", "8", "--memory", "16384", "--disk", "200", "--vcpu-overcommit="+value)
+			if res.code != ExitUsage {
+				t.Fatalf("exit code %d, want %d: %+v", res.code, ExitUsage, res)
+			}
+			if !strings.Contains(res.stderr, "-vcpu-overcommit") || !strings.Contains(res.stderr, "parse error") || strings.Contains(res.stderr, "limits.vcpu_overcommit_percent") {
+				t.Fatalf("stderr is not the flag parse error: %q", res.stderr)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Fatalf("calls %v, want none", calls)
+			}
+		})
+	}
+}
+
+// TestDeviceSetLimitsOvercommitWithZeroCapacities checks that an explicit
+// valid percentage still reaches the server with zero capacities.
+func TestDeviceSetLimitsOvercommitWithZeroCapacities(t *testing.T) {
+	t.Parallel()
+
+	r := newRunner(t)
+	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "0", "--memory", "0", "--disk", "0", "--vcpu-overcommit", "225")
+	if res.code != 0 {
+		t.Fatalf("exit code %d: %+v", res.code, res)
+	}
+	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
+		t.Fatalf("calls %v, want one ReplaceDeviceLimits", calls)
+	}
+	r.f.mu.Lock()
+	req := r.f.replacement
+	r.f.mu.Unlock()
+	l := req.GetLimits()
+	if req.GetPreserveVcpuOvercommit() || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil || l.GetVcpuOvercommitPercent() != 225 {
+		t.Fatalf("expected a complete replacement with explicit zero capacities: %v", req)
 	}
 }
 
@@ -2459,7 +2515,8 @@ func TestFileReadLongDestinationName(t *testing.T) {
 
 // TestOutOfRangeInt32FlagsAreUsageErrors covers values that a 64-bit int flag
 // would accept and the int32 request field would silently wrap (4294967297
-// becomes 1).
+// becomes 1). --vcpu-overcommit is covered by TestDeviceSetLimitsOvercommitFlag
+// instead: its overflow is reported as an invalid percentage.
 func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
 	const wrapping = "4294967297"
 	const firstOverflow = "2147483648"
@@ -2471,8 +2528,6 @@ func TestOutOfRangeInt32FlagsAreUsageErrors(t *testing.T) {
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", wrapping)},
 		{"vcpu", append(slices.Clone(createBase), "--vcpu", firstOverflow)},
 		{"vcpu", []string{"device", "set-limits", "01900000-0000-7000-8000-000000000001", "--memory", "1", "--disk", "1", "--vcpu", wrapping}},
-		{"vcpu-overcommit", []string{"device", "set-limits", "01900000-0000-7000-8000-000000000001", "--memory", "1", "--disk", "1", "--vcpu", "1", "--vcpu-overcommit", wrapping}},
-		{"vcpu-overcommit", []string{"device", "set-limits", "01900000-0000-7000-8000-000000000001", "--memory", "1", "--disk", "1", "--vcpu", "1", "--vcpu-overcommit", "-2147483649"}},
 		{"page-size", []string{"org", "list", "--page-size", wrapping}},
 		{"page-size", []string{"member", "list", "--page-size", firstOverflow}},
 		{"page-size", []string{"member", "invitations", "--page-size", wrapping}},
