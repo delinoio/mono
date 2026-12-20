@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, test, rs } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./console";
+import { rememberSession, restoreSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const directory = {
+  Actor: "owner",
+  Users: [{ ID: "owner" }],
+  Workspaces: [{ ID: "w", Name: "Workspace one" }],
+  Permissions: { w: ["manage_keys", "manage", "view", "use"] },
+};
+
+function mockGateway(responses: Values = {}) {
+  const calls: { action: string; workspace: string; input: Values }[] = [];
+  const results: Values = {
+    login: { ID: "local" },
+    "identity.list": directory,
+    "usage.get": { Requests: 3, Tokens: 12, MicroUSD: 812500 },
+    ...responses,
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, workspace, inputJson } = JSON.parse(String(options?.body));
+    calls.push({ action, workspace, input: JSON.parse(inputJson) });
+    const result = results[action];
+    if (result instanceof Response) return result;
+    return Response.json({
+      requestId: "request-1",
+      resultJson: JSON.stringify(result ?? null),
+    });
+  });
+  return calls;
+}
+
+function button(name: string) {
+  return screen.getByRole("button", { name });
+}
+
+function enter(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+test("local sign-in loads current grants and sign-out clears the tab session", async () => {
+  const calls = mockGateway();
+  render(<Console />);
+  expect(document.activeElement).toBe(screen.getByLabelText("Email address"));
+  fireEvent.click(button("Use OIDC"));
+  expect(document.activeElement).toBe(screen.getByLabelText("ID token"));
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  fireEvent.click(button("Sign in"));
+  enter("Email address", "owner@example.org");
+  enter("Password", "example password");
+  fireEvent.click(button("Sign in"));
+  await screen.findByText("$0.8125");
+  expect(restoreSession(window)).toEqual({ ID: "local" });
+  expect(calls.map((call) => call.action)).toEqual([
+    "login",
+    "identity.list",
+    "usage.get",
+  ]);
+  expect(calls[2].workspace).toBe("w");
+  fireEvent.click(button("Sign out"));
+  await screen.findByLabelText("Email address");
+  expect(calls.at(-1)?.input).toEqual({ ID: "local" });
+  expect(restoreSession(window)).toBeNull();
+});
+
+test("a restored session can inspect records and submit a provider form", async () => {
+  const calls = mockGateway({
+    "provider.list": [
+      { Name: "Demo", Secret: "hidden-value" },
+      { Name: "Second" },
+    ],
+    "provider.set": { Name: "Local" },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByText("Providers"),
+  );
+  await screen.findByText("Demo");
+  enter("Filter providers", "demo");
+  expect(screen.queryByText("Second")).toBeNull();
+  fireEvent.click(button("Inspect Demo"));
+  expect(screen.getByRole("dialog").textContent).not.toContain("hidden-value");
+  fireEvent.click(button("Close"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(button("Add mock provider"));
+  expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+  enter("Name", "Local");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Add mock provider",
+    }),
+  );
+  await screen.findByText("Request ID request-1");
+  expect(
+    calls.find((call) => call.action === "provider.set")?.input,
+  ).toMatchObject({ Name: "Local", CreateOnly: true, Mock: true });
+});
+
+test("configuration confirmation submits exactly the previewed input", async () => {
+  const calls = mockGateway({
+    "config.preview": { Confirmation: "preview-token" },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  fireEvent.click(button("Configuration"));
+  fireEvent.click(await screen.findByRole("button", { name: "Preview YAML" }));
+  enter("Configuration", "name: demo");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Preview YAML",
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Apply revision" }),
+  );
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "config.apply")?.input).toEqual(
+      { YAML: "name: demo", Confirmation: "preview-token" },
+    ),
+  );
+  expect(screen.queryByRole("button", { name: "Apply revision" })).toBeNull();
+});
+
+test("an expired restored session returns to sign-in without exposing server details", async () => {
+  mockGateway({
+    "identity.list": Response.json(
+      { code: "unauthenticated", message: "private details" },
+      { status: 401 },
+    ),
+  });
+  rememberSession(window, { ID: "expired" });
+  render(<Console />);
+  await screen.findByLabelText("Email address");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Authentication failed",
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "private details",
+  );
+  expect(restoreSession(window)).toBeNull();
+});
+
+test("history restoration discards open forms and reloads the current directory", async () => {
+  const calls = mockGateway();
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Configuration"));
+  fireEvent.click(await screen.findByRole("button", { name: "Preview YAML" }));
+  enter("Configuration", "private input");
+  fireEvent(window, new Event("pagehide"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(restoreSession(window)).toEqual({ ID: "local" });
+  const before = calls.length;
+  fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
+  await screen.findByText("$0.8125");
+  expect(calls.slice(before).map((call) => call.action)).toEqual([
+    "identity.list",
+    "usage.get",
+  ]);
+  expect(screen.queryByDisplayValue("private input")).toBeNull();
+});
+
+test("personal actions remain available without a workspace and self-revocation signs out", async () => {
+  mockGateway({
+    "identity.list": { ...directory, Workspaces: [], Permissions: {} },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText(/No workspace selected/);
+  fireEvent.click(button("Access"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Revoke session" }),
+  );
+  enter("Session ID", "local");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Revoke session",
+    }),
+  );
+  await screen.findByLabelText("Email address");
+  expect(restoreSession(window)).toBeNull();
+});

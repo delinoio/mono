@@ -200,7 +200,12 @@ func licenses(src, arch string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	notices, err := os.ReadFile(filepath.Join(src, "apps", "delino-gateway", "dist", "console", "notices.txt"))
+	if err != nil {
+		return nil, fmt.Errorf("read console notices: %w", err)
+	}
 	var out bytes.Buffer
+	out.Write(notices)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	seen := map[string]bool{}
 	for dec.More() {

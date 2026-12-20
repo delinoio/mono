@@ -10,11 +10,22 @@
     "preview": "rsbuild preview",
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test *.test.js"
+    "test": "node --test *.test.js && rstest run"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@rsbuild/core": "2.3.8",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
     "typescript": "6.0.3"
   }
 }

@@ -1,18 +1,22 @@
 {
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "jsx": "react-jsx",
     "target": "ES2023",
     "noEmit": true,
     "skipLibCheck": true,
+    "useDefineForClassFields": true,
     "module": "ESNext",
+    "moduleDetection": "force",
     "moduleResolution": "bundler",
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
     "types": ["node"],
-    "allowJs": true,
-    "checkJs": true,
     "strict": true,
-    "noImplicitAny": false,
-    "useUnknownInCatchVariables": false,
-    "noUnusedLocals": true
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "include": ["src", "rsbuild.config.ts"]
+  "include": ["src", "rsbuild.config.ts", "rstest.config.ts"]
 }

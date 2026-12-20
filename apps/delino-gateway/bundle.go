@@ -4,12 +4,12 @@
 
 package console
 
-import "embed"
+import (
+	"embed"
+	"io/fs"
+)
 
-const indexFile = "dist/index.html"
-const assetDir = "dist/console/"
+//go:embed dist/index.html dist/console/console.css dist/console/console.js dist/console/notices.txt
+var bundle embed.FS
 
-var assetNames = []string{"console.css", "console.js"}
-
-//go:embed dist/index.html dist/console/console.css dist/console/console.js
-var files embed.FS
+var files fs.FS = bundle

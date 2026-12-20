@@ -9,12 +9,18 @@ import "net/http"
 func Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, files, indexFile)
+		if files == nil {
+			http.Error(w, "This Gateway build includes the API and CLI only. Install the release with the web console to sign in here.", http.StatusServiceUnavailable)
+			return
+		}
+		http.ServeFileFS(w, r, files, "dist/index.html")
 	})
-	for _, name := range assetNames {
-		mux.HandleFunc("GET /console/"+name, func(w http.ResponseWriter, r *http.Request) {
-			http.ServeFileFS(w, r, files, assetDir+name)
-		})
+	if files != nil {
+		for _, name := range []string{"console.css", "console.js", "notices.txt"} {
+			mux.HandleFunc("GET /console/"+name, func(w http.ResponseWriter, r *http.Request) {
+				http.ServeFileFS(w, r, files, "dist/console/"+name)
+			})
+		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

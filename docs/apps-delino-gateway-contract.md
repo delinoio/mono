@@ -6,9 +6,9 @@ The web console lives in `apps/delino-gateway/`.
 
 ## Runtime and Language
 
-The private workspace package `@apps/delino-gateway` builds the HTML, CSS and browser JavaScript in `src/` with Rsbuild. The Go handler serves the document at `/` and the scripts and stylesheet under `/console/`. Keep the template and asset URLs identical for both builds. The executable requires no external asset host, Pages deployment or Node.js runtime.
+The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/` and the JavaScript bundle, stylesheet and runtime license notices under `/console/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
 
-With the `gateway_console` build tag, embed only the generated document, stylesheet and single JavaScript bundle. A missing output must fail compilation. Without the tag, Go embeds the same sources as native browser modules so a clean Go checkout can still build and test the entire module. Keep imports compatible with both modes. Never serve directory listings, source maps or package metadata.
+The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 
 ## Users and Operators
 
@@ -40,13 +40,13 @@ Display sanitized errors. Omit request payloads and key material from telemetry.
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./apps/delino-gateway` for the source handler. Check focus, Escape, keyboard and screen reader behavior.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./apps/delino-gateway` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
 
 For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-delino-gateway-contract.md#build-and-test) and the default development address. Open `http://127.0.0.1:13801`. The Rsbuild development and preview servers proxy the management call to `http://127.0.0.1:13800`. To run just the frontend against that listener, use `pnpm --filter @apps/delino-gateway dev` or, after a build, `pnpm --filter @apps/delino-gateway preview`.
 
 ## Dependencies and Integrations
 
-Rsbuild, TypeScript with JavaScript checking, Go embed and the management protocol.
+React, React DOM, TypeScript, Rsbuild, Go embed and the management protocol.
 
 ## Change Triggers
 

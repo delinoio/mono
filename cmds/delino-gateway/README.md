@@ -11,7 +11,7 @@ delino-gateway bootstrap owner@example.org
 delino-gateway serve
 ```
 
-The first command creates the owner and prints the session. Protect this output as a credential. If an owner already exists, sign in instead. The second command starts the gateway with the console. Send SIGTERM or press Ctrl+C to stop it.
+The first command creates the owner and prints the session. Protect this output as a credential. If an owner already exists, sign in instead. The second command starts the gateway. Release binaries include the web console. For a source build, follow the [installation instructions](../../gateway/README.md#start-a-local-installation) to include it. Send SIGTERM or press Ctrl+C to stop it.
 
 ## Sign in
 

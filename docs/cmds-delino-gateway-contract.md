@@ -30,7 +30,7 @@ Use structured stderr events and sanitized request identifiers. Reserve stdout f
 
 ## Build and Test
 
-Run go test ./... and exercise bootstrap and management against a clean installation.
+Run `go test ./...` and exercise bootstrap and management against a clean installation. Follow the [source installation steps](../gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
 
 ## Dependencies and Integrations
 

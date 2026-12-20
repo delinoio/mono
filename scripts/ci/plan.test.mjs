@@ -1125,7 +1125,7 @@ test("task single workspace packages declare tasks and select workspace checks",
   for (const path of [
     "cmds/delino-gateway/main.go",
     "gateway/catalog/providers.csv",
-    "apps/delino-gateway/src/console.js",
+    "apps/delino-gateway/src/main.tsx",
     "apps/delino-gateway/rsbuild.config.ts",
     "protos/delino/gateway/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",

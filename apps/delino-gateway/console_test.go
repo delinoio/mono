@@ -14,12 +14,21 @@ func TestConsoleRoutes(t *testing.T) {
 		"/":                    "text/html",
 		"/console/console.js":  "javascript",
 		"/console/console.css": "text/css",
+		"/console/notices.txt": "text/plain",
 	}
 	missing := []string{"/console/", "/console/index.html", "/console/console.js.map", "/console/console.go", "/console/package.json", "/v1/models", "/delino.gateway.v1.ManagementService/Execute"}
-	if indexFile == "src/index.html" {
-		routes["/console/operations.js"] = "javascript"
-	} else {
-		missing = append(missing, "/console/operations.js")
+	missing = append(missing, "/console/operations.js", "/console/main.tsx")
+	if files == nil {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest("GET", "/", nil))
+		if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "API and CLI only") {
+			t.Fatal("expected an explicit console installation notice")
+		}
+		delete(routes, "/")
+		for path := range routes {
+			missing = append(missing, path)
+		}
+		routes = nil
 	}
 	for path, contentType := range routes {
 		r := httptest.NewRecorder()
@@ -34,7 +43,14 @@ func TestConsoleRoutes(t *testing.T) {
 				}
 			}
 		}
-		if path == "/console/console.js" && indexFile == "dist/index.html" {
+		if path == "/console/notices.txt" {
+			for _, label := range []string{"react@", "react-dom@", "scheduler@", "MIT License"} {
+				if !strings.Contains(r.Body.String(), label) {
+					t.Errorf("missing notice for %s", label)
+				}
+			}
+		}
+		if path == "/console/console.js" {
 			if !strings.Contains(r.Body.String(), "/delino.gateway.v1.ManagementService/Execute") || strings.Contains(r.Body.String(), "./operations.js") {
 				t.Error("expected the management client in the console bundle")
 			}
