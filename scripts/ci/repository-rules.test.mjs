@@ -201,9 +201,9 @@ test("Markdown links must resolve to a file and heading", (t) => {
 test("issue and pull request references are rejected in owned agent text only", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
-      "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in DELI-42.\n",
+      "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in ENG-42.\n",
     "AGENTS.md":
-      "See https://github.com/delinoio/mono/pull/12.\nUse `DELI-<number>`.\n",
+      "See https://github.com/delinoio/mono/pull/12.\nUse `ENG-<number>`.\n",
     ".agents/skills/imported/SKILL.md": "---\nname: imported\n---\nAI-7\n",
     "skills-lock.json": '{"version":1,"skills":{"imported":{}}}\n',
   });
