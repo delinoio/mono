@@ -243,6 +243,7 @@ function run(
     mode,
     psOptions,
     infisical,
+    pgCtl,
     args = [],
   },
 ) {
@@ -250,6 +251,9 @@ function run(
   const ps = createPsFixture(dir, psOptions);
   if (infisical) {
     writeFileSync(join(dir, "bin", "infisical"), infisical, { mode: 0o700 });
+  }
+  if (pgCtl) {
+    writeFileSync(join(dir, "bin", "pg_ctl"), pgCtl, { mode: 0o700 });
   }
   const env = {
     ...shellEnvWithoutPortless(),
@@ -511,7 +515,82 @@ for (const [outcome, status, calls] of [
   );
 }
 
-test("root dev skips both preflights for Turbo inspection flags", (t) => {
+function linkPostgres(dir) {
+  const config = join(dir, ".config", "delino");
+  const data = join(dir, "Postgres data");
+  mkdirSync(config, { recursive: true });
+  mkdirSync(data);
+  symlinkSync(data, join(config, "dev-postgres"), "dir");
+}
+
+function fakePgCtl(status, start = 0) {
+  return `#!/bin/sh
+[ "$1" = "-D" ] && [ "$2" = "$HOME/Postgres data" ] || exit 11
+[ -z "$DATABASE_URL$PGDATA$INFISICAL_TOKEN" ] || exit 12
+[ "$LC_ALL" = C ] || exit 15
+printf '"pg_ctl %s"\\n' "$3" >> "$HOME/record.jsonl"
+case "$3" in
+  status)
+    echo "private server arguments"
+    exit ${status} ;;
+  start)
+    [ "$4" = "-w" ] && [ "$5" = "-l" ] && [ "$6" = "$2/dev-postgres.log" ] || exit 13
+    exit ${start} ;;
+  *) exit 14 ;;
+esac
+`;
+}
+
+for (const [scenario, status, start, expected] of [
+  ["reuses a running cluster", 0, 0, 0],
+  ["starts a stopped cluster", 3, 0, 0],
+  ["stops on a status error", 4, 0, 4],
+  ["stops on failed startup", 3, 1, 1],
+]) {
+  test(`root dev PostgreSQL preflight ${scenario}`, posixCli, (t) => {
+    const { dir } = fixture(t, recordTurboArgs);
+    linkPostgres(dir);
+    const result = run(dir, {
+      script: launcher,
+      portless: "0",
+      pgCtl: fakePgCtl(status, start),
+      mode: {
+        DATABASE_URL: "unused",
+        PGDATA: "other",
+        INFISICAL_TOKEN: "unused",
+      },
+    });
+    assert.equal(result.status, expected, result.stderr);
+    assert.deepEqual(result.calls, [
+      "pg_ctl status",
+      ...(status === 3 ? ["pg_ctl start"] : []),
+    ]);
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /private server arguments/,
+    );
+    if (expected === 0) assert.match(result.stdout, /^\["run","dev"/);
+    else {
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /root_dev_postgres_failed/);
+    }
+  });
+}
+
+test(
+  "root dev requires pg_ctl only for a configured cluster",
+  posixCli,
+  (t) => {
+    const { dir } = fixture(t, recordTurboArgs);
+    linkPostgres(dir);
+    const result = run(dir, { script: launcher, portless: "0" });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /pg_ctl ENOENT/);
+    assert.equal(result.stdout, "");
+  },
+);
+
+test("root dev skips all preflights for Turbo inspection flags", (t) => {
   for (const flag of [
     "--dry=json",
     "--dry-run",
@@ -523,6 +602,7 @@ test("root dev skips both preflights for Turbo inspection flags", (t) => {
   ]) {
     const { dir } = fixture(t, recordTurboArgs);
     writeFileSync(join(dir, ".infisical.yaml"), "");
+    if (process.platform !== "win32") linkPostgres(dir);
     const result = run(dir, { script: launcher, proxyStatus: 3, args: [flag] });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.calls, [], flag);
@@ -1540,6 +1620,7 @@ test(
         cwd: dir,
         env: {
           ...shellEnvWithoutPortless(),
+          HOME: dir,
           PORTLESS: "1",
           PORTLESS_STATE_DIR: stateDir,
           FAKE_PORTLESS_RECORD: record,
@@ -1591,6 +1672,7 @@ for (const { command, signal, group, status } of [
           cwd: dir,
           env: {
             ...shellEnvWithoutPortless(),
+            HOME: dir,
             PORTLESS: "1",
             PORTLESS_STATE_DIR: "state",
             FAKE_PORTLESS_RECORD: record,
@@ -1652,6 +1734,7 @@ for (const { signal, group } of [
           cwd: dir,
           env: {
             ...shellEnvWithoutPortless(),
+            HOME: dir,
             PORTLESS: "0",
             ...createPsFixture(dir).env,
           },

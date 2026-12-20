@@ -21,8 +21,9 @@ import { dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 const fixtureRoot = dirname(fileURLToPath(import.meta.url));
 const lstat = fs.lstatSync;
-fs.lstatSync = (path) => {
-  const stat = lstat(path);
+fs.lstatSync = (path, options) => {
+  const stat = lstat(path, options);
+  if (!stat) return stat;
   // TMPDIR can live in a group-writable checkout. Only fixture-owned paths
   // use their actual permissions in these tests.
   if (fixtureRoot.startsWith(path + sep)) stat.mode &= ~0o022;
