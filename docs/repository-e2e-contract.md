@@ -77,6 +77,7 @@ The root `test:e2e` Turbo task is uncached because results depend on a browser, 
 - The job sets `E2E_TELEMETRY_DISABLED=1`.
 - The job reads the Vercel Remote Cache for the cached dependency builds that `test:e2e` depends on, and writes it only on `refs/heads/main`. The suites themselves stay uncached. See [CI caching](repository-workflow-contract.md#validation).
 - See the [workflow contract](repository-workflow-contract.md#validation) for the planner and the aggregate `ci-result` check.
+- The [nightly workflow](repository-workflow-contract.md#nightly-tests) runs all app suites ten times on `main` with retries and the replay cache disabled. It lists results by round. Each round can incur model charges when `AI_GATEWAY_API_KEY` is available. Without the key it excludes tests tagged `agent`.
 
 ## Security
 
