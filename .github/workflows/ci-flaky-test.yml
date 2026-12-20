@@ -22,7 +22,8 @@ permissions:
 jobs:
   flaky-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Twenty fresh runs of a large browser test file take about two hours.
+    timeout-minutes: ${{ contains(inputs.flakyRunners, 'e2e') && 360 || 60 }}
     outputs:
       result: ${{ job.status }}
     services:
