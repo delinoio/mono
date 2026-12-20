@@ -371,23 +371,24 @@ func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {
 
 // runnerStallWork is a Work service whose GetRunner and ListRunners answer the
 // first call after firstDelay with a valid CREATING runner and then hold every
-// later call until its request context ends or the test ends. It records the
-// deadline each request carried.
+// later call until its request context ends or the test ends. It counts the
+// requests that reached it. It does not record request deadlines: Connect sends
+// the remaining time and the server derives its own deadline from the arrival
+// time, so deadlines read on the server differ by the request transit time.
 type runnerStallWork struct {
 	sandrunv1connect.UnimplementedWorkServiceHandler
 	firstDelay time.Duration
 	release    chan struct{}
 
-	mu        sync.Mutex
-	deadlines []time.Time
+	mu    sync.Mutex
+	calls int
 }
 
 // answer reports whether the call may succeed: the first call after firstDelay.
 func (h *runnerStallWork) answer(ctx context.Context) error {
-	deadline, _ := ctx.Deadline()
 	h.mu.Lock()
-	h.deadlines = append(h.deadlines, deadline)
-	first := len(h.deadlines) == 1
+	h.calls++
+	first := h.calls == 1
 	h.mu.Unlock()
 	if first {
 		select {
@@ -424,12 +425,36 @@ func (h *runnerStallWork) ListRunners(ctx context.Context, _ *connect.Request[sa
 	return connect.NewResponse(&sandrunv1.ListRunnersResponse{Runners: []*sandrunv1.Runner{{RunnerId: "runner", State: sandrunv1.RunnerState_RUNNER_STATE_CREATING}}}), nil
 }
 
-// requestDeadlines returns the deadlines of the requests that reached the
-// handler, in arrival order.
-func (h *runnerStallWork) requestDeadlines() []time.Time {
+// requestCount returns the number of requests that reached the handler.
+func (h *runnerStallWork) requestCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]time.Time(nil), h.deadlines...)
+	return h.calls
+}
+
+// recordDeadlines wraps cond to record the deadline of the context of each
+// observation. The deadline is read on the client, where the wait sets it once,
+// so it does not depend on when a request arrives at the server. The wait polls
+// from one goroutine, so the record needs no lock.
+func recordDeadlines(cond observeCondition) (observeCondition, *[]time.Time) {
+	var deadlines []time.Time
+	return func(ctx context.Context) (bool, error) {
+		deadline, _ := ctx.Deadline()
+		deadlines = append(deadlines, deadline)
+		return cond(ctx)
+	}, &deadlines
+}
+
+// assertSharedDeadline fails unless the first two recorded observations carried
+// the same deadline, which is the one deadline of the whole wait.
+func assertSharedDeadline(t *testing.T, deadlines []time.Time) {
+	t.Helper()
+	if len(deadlines) < 2 {
+		t.Fatalf("%d observations recorded, want at least two", len(deadlines))
+	}
+	if deadlines[0].IsZero() || !deadlines[1].Equal(deadlines[0]) {
+		t.Fatalf("polls carried deadlines %v and %v, want one shared deadline", deadlines[0], deadlines[1])
+	}
 }
 
 // stalledRunnerWorkClient returns a Work client for a runnerStallWork server.
@@ -471,45 +496,39 @@ func TestObservationDeadlineBoundsStalledRunnerRequests(t *testing.T) {
 			const budget = 600 * time.Millisecond
 			work, handler := stalledRunnerWorkClient(t)
 			start := time.Now()
-			err := waitObserved(budget, "runner WARM", func(ctx context.Context) (bool, error) {
+			cond, deadlines := recordDeadlines(func(ctx context.Context) (bool, error) {
 				return tc.observe(ctx, work, sandrunv1.RunnerState_RUNNER_STATE_WARM)
 			})
+			err := waitObserved(budget, "runner WARM", cond)
 			if err == nil || !strings.Contains(err.Error(), "timed out waiting for runner WARM") {
 				t.Fatalf("stalled wait error = %v, want a timeout naming the condition", err)
 			}
 			if elapsed := time.Since(start); elapsed > 3*time.Second {
 				t.Fatalf("stalled wait returned after %s, want it near the %s deadline", elapsed, budget)
 			}
-			deadlines := handler.requestDeadlines()
-			if len(deadlines) != 2 {
-				t.Fatalf("%d requests reached the server, want a nonmatching answer and a stalled poll", len(deadlines))
+			if calls := handler.requestCount(); calls != 2 {
+				t.Fatalf("%d requests reached the server, want a nonmatching answer and a stalled poll", calls)
 			}
-			// The first answer takes firstDelay, so a poll with a fresh deadline
-			// would end at least that much later than the first one.
-			if gap := deadlines[1].Sub(deadlines[0]).Abs(); gap > handler.firstDelay/2 {
-				t.Fatalf("polls carried deadlines %s apart, want one shared deadline", gap)
-			}
+			assertSharedDeadline(t, *deadlines)
 		})
 		t.Run(tc.name+"_stability", func(t *testing.T) {
 			t.Parallel()
 			work, handler := stalledRunnerWorkClient(t)
 			start := time.Now()
-			err := holdObserved(500*time.Millisecond, 300*time.Millisecond, "runner CREATING", func(ctx context.Context) (bool, error) {
+			cond, deadlines := recordDeadlines(func(ctx context.Context) (bool, error) {
 				return tc.observe(ctx, work, sandrunv1.RunnerState_RUNNER_STATE_CREATING)
 			})
+			err := holdObserved(500*time.Millisecond, 300*time.Millisecond, "runner CREATING", cond)
 			if err == nil || !strings.Contains(err.Error(), "observing runner CREATING") {
 				t.Fatalf("stalled stability check error = %v, want an observation error", err)
 			}
 			if elapsed := time.Since(start); elapsed > 3*time.Second {
 				t.Fatalf("stalled stability check returned after %s, want it near the 800ms deadline", elapsed)
 			}
-			deadlines := handler.requestDeadlines()
-			if len(deadlines) < 2 {
-				t.Fatalf("%d requests reached the server, want a timely answer and a stalled poll", len(deadlines))
+			if calls := handler.requestCount(); calls < 2 {
+				t.Fatalf("%d requests reached the server, want a timely answer and a stalled poll", calls)
 			}
-			if gap := deadlines[1].Sub(deadlines[0]).Abs(); gap > handler.firstDelay/2 {
-				t.Fatalf("polls carried deadlines %s apart, want one shared deadline", gap)
-			}
+			assertSharedDeadline(t, *deadlines)
 		})
 	}
 }
