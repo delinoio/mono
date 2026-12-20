@@ -1,0 +1,931 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { ComparisonEvent } from "./comparison.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+
+// Read the workflow's block mapping and keep duplicate event keys.
+function assertWorkflowEvents(workflow) {
+  const lines = workflow
+    .split(/\r?\n/u)
+    .filter((line) => !/^\s*(?:#|$)/u.test(line));
+  const onHeader = /^(["']?)on\1:(?=$|[ \t])/u;
+  const headers = lines.filter((line) => onHeader.test(line));
+  assert.equal(headers.length, 1, "Expected one top-level CI on block");
+  const header = headers[0];
+  assert.match(
+    header.replace(onHeader, ""),
+    /^(?:[ \t]+(?:#.*)?)?$/u,
+    "Expected CI on to use a block mapping",
+  );
+
+  const blockStart = lines.indexOf(header) + 1;
+  const indent = lines[blockStart]?.match(/^ +(?=\S)/u)?.[0].length;
+  assert.ok(indent, "Expected an indented CI event key");
+
+  // The first event sets the indentation of the direct children of on.
+  const events = [];
+  for (const line of lines.slice(blockStart)) {
+    if (!/^\s/u.test(line)) break;
+    const lineIndent = line.match(/^ */u)[0].length;
+    assert.ok(lineIndent >= indent, `Invalid CI on block indentation: ${line}`);
+    if (lineIndent > indent) continue;
+    // YAML lets a block sequence sit at its key's indentation (`schedule:` then
+    // `- cron: ...`). Such an item continues the previous event key; before the
+    // first key it is a sequence directly under `on` and stays rejected.
+    if (events.length > 0 && /^-(?:[ \t]|$)/u.test(line.slice(indent)))
+      continue;
+
+    const key = /^(["']?)([\w-]+)\1:(?=$|[ \t])/u.exec(line.slice(indent));
+    assert.ok(key, `Cannot read CI event key: ${line}`);
+    events.push(key[2]);
+  }
+  assert.deepEqual(events.sort(), Object.values(ComparisonEvent).sort());
+}
+
+test("the trigger check ignores event order, nested settings, and comments", () => {
+  const workflow = `name: CI
+on: # Workflow triggers
+  schedule:
+    - cron: "0 18 * * *"
+
+  # merge_group:
+  workflow_dispatch:
+    inputs:
+      base:
+        type: string
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  merge_group:
+`;
+  assertWorkflowEvents(workflow);
+});
+
+test("the trigger check reads indentless block sequences under an event", () => {
+  const workflow = (schedule) => `on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+${schedule}
+`;
+  const indented = workflow(
+    '    - cron: "0 18 * * *"\n    - cron: "0 6 * * *"',
+  );
+  const indentless = workflow('  - cron: "0 18 * * *"\n  - cron: "0 6 * * *"');
+  assertWorkflowEvents(indented);
+  assertWorkflowEvents(indentless);
+  // A bare item and a comment between items belong to the same sequence.
+  assertWorkflowEvents(workflow("  -\n  # note\n  - cron: x"));
+  // The control still fails for extra, missing and repeated events.
+  const pullRequest = "  pull_request:\n";
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        indentless.replace(pullRequest, `${pullRequest}  merge_group:\n`),
+      ),
+    { operator: "deepStrictEqual", message: /merge_group/u },
+  );
+  assert.throws(
+    () => assertWorkflowEvents(indentless.replace(pullRequest, "")),
+    { operator: "deepStrictEqual" },
+  );
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        indentless.replace(pullRequest, pullRequest.repeat(2)),
+      ),
+    { operator: "deepStrictEqual" },
+  );
+});
+
+test("the trigger check rejects extra, missing, and repeated events", () => {
+  const workflow = `on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+`;
+  const pullRequest = "  pull_request:\n";
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        workflow.replace(pullRequest, `${pullRequest}  merge_group:\n`),
+      ),
+    { operator: "deepStrictEqual", message: /merge_group/u },
+  );
+  assert.throws(() => assertWorkflowEvents(workflow.replace(pullRequest, "")), {
+    operator: "deepStrictEqual",
+  });
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        workflow.replace(pullRequest, pullRequest.repeat(2)),
+      ),
+    { operator: "deepStrictEqual" },
+  );
+});
+
+test("the trigger check fails when it cannot read the on block", () => {
+  assert.throws(
+    () => assertWorkflowEvents("name: CI\n"),
+    /Expected one top-level CI on block/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on: [pull_request, push]\n"),
+    /Expected CI on to use a block mapping/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on:\n  - pull_request\n"),
+    /Cannot read CI event key/u,
+  );
+  // An indentless sequence is only valid under an event key, not as the value
+  // of `on` itself or before the first event.
+  assert.throws(
+    () => assertWorkflowEvents("on:\n- pull_request\n"),
+    /Expected an indented CI event key/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on:\n  - pull_request\n  push:\n"),
+    /Cannot read CI event key/u,
+  );
+});
+
+function assertWorkflowComparisonStep(workflow) {
+  const text = workflow.replaceAll("\r\n", "\n");
+  const start = text.indexOf("      - name: Resolve affected comparison\n");
+  assert.ok(start >= 0, "Expected CI to resolve the affected comparison");
+  const end = text.indexOf("      - name: Select affected validation\n", start);
+  assert.ok(
+    end > start,
+    "Expected CI to select validation after the comparison",
+  );
+
+  const step = text.slice(start, end);
+  assert.match(
+    step,
+    /^        id: comparison$/mu,
+    "Expected the comparison ID",
+  );
+  assert.match(
+    step,
+    /^        run: node scripts\/ci\/comparison\.mjs$/mu,
+    "Expected the comparison command",
+  );
+  assert.doesNotMatch(text, /github\.event\.pull_request\.base\b/u);
+}
+
+const ciWorkflow = readFileSync(
+  join(root, ".github/workflows/CI.yml"),
+  "utf8",
+).replaceAll("\r\n", "\n");
+for (const [name, lineEnding] of [
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+]) {
+  const workflow = ciWorkflow.replaceAll("\n", lineEnding);
+
+  test(`comparison events are the CI.yml triggers (${name})`, () => {
+    assertWorkflowEvents(workflow);
+    const missingEvent = workflow.replace(`  pull_request:${lineEnding}`, "");
+    assert.throws(() => assertWorkflowEvents(missingEvent), {
+      operator: "deepStrictEqual",
+      message: /pull_request/u,
+    });
+  });
+
+  test(`CI resolves the comparison with this script and never reads the payload base (${name})`, () => {
+    assertWorkflowComparisonStep(workflow);
+    for (const [line, error] of [
+      ["        id: comparison", /Expected the comparison ID/u],
+      [
+        "        run: node scripts/ci/comparison.mjs",
+        /Expected the comparison command/u,
+      ],
+    ]) {
+      const missingLine = workflow.replace(`${line}${lineEnding}`, "");
+      assert.throws(() => assertWorkflowComparisonStep(missingLine), error);
+    }
+  });
+}
+
+// Splits CI.yml into its jobs, keyed by job ID, in file order. A job body is
+// every following line that is empty, indented by at least four spaces, or a
+// standalone comment at job-key indentation (two or more spaces, then `#`). A
+// header may carry trailing whitespace or an inline comment after the colon.
+// A job ID may be a plain, double-quoted or single-quoted YAML key; the map
+// key is always the unquoted ID.
+function workflowJobs(
+  workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
+) {
+  const workflow = workflowText.replaceAll("\r\n", "\n");
+  const jobsStart = workflow.indexOf("\njobs:\n");
+  assert.notEqual(jobsStart, -1, "CI.yml has no jobs section");
+  const jobs = new Map();
+  for (const match of workflow
+    .slice(jobsStart)
+    .matchAll(
+      /^ {2}(["']?)([a-z][a-z0-9-]*)\1:[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
+    )) {
+    jobs.set(match[2], match[3]);
+  }
+  return jobs;
+}
+
+test("CI workflow preserves job order and bodies with LF and CRLF", () => {
+  const workflow = [
+    "name: CI",
+    "jobs:",
+    "  z-job:",
+    "    runs-on: ubuntu-latest",
+    "  a-job:",
+    "    needs: z-job",
+    "",
+  ];
+  const expected = [
+    ["z-job", "    runs-on: ubuntu-latest\n"],
+    ["a-job", "    needs: z-job\n"],
+  ];
+  for (const lineEnding of ["\n", "\r\n"]) {
+    assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
+    // Headers with trailing whitespace or an inline comment keep their body,
+    // and standalone comments inside a body stay part of it.
+    const decorated = [
+      "name: CI",
+      "jobs:",
+      "  z-job: # first job",
+      "    # standalone comment",
+      "    runs-on: ubuntu-latest",
+      "  a-job:  ",
+      "    needs: z-job",
+      "  b-job:\t#tight",
+      "    needs: a-job",
+      "",
+    ];
+    assert.deepEqual(
+      [...workflowJobs(decorated.join(lineEnding))],
+      [
+        ["z-job", "    # standalone comment\n    runs-on: ubuntu-latest\n"],
+        ["a-job", "    needs: z-job\n"],
+        ["b-job", "    needs: a-job\n"],
+      ],
+    );
+    assert.throws(() => workflowJobs(`name: CI${lineEnding}`), {
+      code: "ERR_ASSERTION",
+      message: "CI.yml has no jobs section",
+    });
+  }
+});
+
+test("CI workflow parses plain, double-quoted and single-quoted job keys with LF and CRLF", () => {
+  const workflow = [
+    "name: CI",
+    "jobs:",
+    "  plain-job:",
+    "    runs-on: ubuntu-latest",
+    '  "double-job": # quoted',
+    "    needs: plain-job",
+    "  'single-job':  ",
+    "    needs: double-job",
+    "",
+  ];
+  const expected = [
+    ["plain-job", "    runs-on: ubuntu-latest\n"],
+    ["double-job", "    needs: plain-job\n"],
+    ["single-job", "    needs: double-job\n"],
+  ];
+  for (const lineEnding of ["\n", "\r\n"]) {
+    assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
+  }
+  // A key whose opening and closing quotes differ is not a job header, so it
+  // registers no job ID.
+  assert.deepEqual(
+    [
+      ...workflowJobs(
+        [
+          "name: CI",
+          "jobs:",
+          "  a-job:",
+          "    needs: x",
+          "  \"bad':",
+          "    needs: y",
+          "",
+        ].join("\n"),
+      ),
+    ],
+    [["a-job", "    needs: x\n"]],
+  );
+});
+
+test("CI workflow keeps a job body across two-space standalone comments with LF and CRLF", () => {
+  const withoutComment = [
+    "name: CI",
+    "jobs:",
+    "  first-job:",
+    "    runs-on: ubuntu-latest",
+    "    needs: setup",
+    "  second-job:",
+    "    runs-on: macos-latest",
+    "top-level: value",
+    "",
+  ];
+  // Two-space comments sit at job-key indentation. They must not end the job
+  // body, neither before the first field, between fields nor after the last
+  // one. A real job header and a top-level line still end the body.
+  const withComment = [
+    "name: CI",
+    "jobs:",
+    "  first-job:",
+    "  # leading comment",
+    "    runs-on: ubuntu-latest",
+    "  # middle comment",
+    "",
+    "    needs: setup",
+    "  # trailing comment",
+    "  second-job:",
+    "    runs-on: macos-latest",
+    "  # last comment",
+    "top-level: value",
+    "",
+  ];
+  const isStandaloneComment = (line) => /^ {2,}#/.test(line);
+  for (const lineEnding of ["\n", "\r\n"]) {
+    const expected = [...workflowJobs(withoutComment.join(lineEnding))];
+    assert.deepEqual(expected, [
+      ["first-job", "    runs-on: ubuntu-latest\n    needs: setup\n"],
+      ["second-job", "    runs-on: macos-latest\n"],
+    ]);
+    const actual = [...workflowJobs(withComment.join(lineEnding))];
+    assert.deepEqual(
+      actual.map(([id]) => id),
+      expected.map(([id]) => id),
+    );
+    // Dropping the comment and blank lines leaves the parsed fields identical.
+    const fields = actual.map(([id, body]) => [
+      id,
+      body
+        .split("\n")
+        .filter((line) => line !== "" && !isStandaloneComment(line))
+        .join("\n") + "\n",
+    ]);
+    assert.deepEqual(fields, expected);
+    assert.ok(actual[0][1].includes("  # leading comment\n"));
+    assert.ok(actual[0][1].includes("  # trailing comment\n"));
+    assert.ok(actual[1][1].includes("  # last comment\n"));
+  }
+});
+
+// The table value of a job that runs for every event without the planner.
+const ALWAYS_RUN = "always";
+
+// The planner output that selects each validation job, as the `job_outputs`
+// table of `ci-result` records it.
+const expectedJobOutputs = {
+  static: {
+    "repository-rules": ALWAYS_RUN,
+    "go-fmt": ALWAYS_RUN,
+    "rust-fmt": ALWAYS_RUN,
+  },
+  format: { format: "format" },
+  tooling: { tooling: "fixtures" },
+  changesets: { changesets: "changesets" },
+  go: {
+    "go-vet": "go",
+    "go-test": "go",
+    protos: "go",
+    "go-platforms": "goPlatforms",
+  },
+  rust: {
+    "rust-clippy": "rust",
+    "rust-test": "rust",
+    "rust-platforms": "rustPlatforms",
+  },
+  e2e: { e2e: "e2e" },
+  workspace: {
+    "workspace-packages": "workspace",
+    "workspace-servers": "workspace",
+  },
+  "flaky-test": { "flaky-test": "flakyTest" },
+  workflows: { workflows: "workflows" },
+};
+
+function reusableWorkflow(id) {
+  return readFileSync(
+    join(root, `.github/workflows/ci-${id}.yml`),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+}
+
+function validationJobs() {
+  const jobs = new Map([["changes", workflowJobs().get("changes")]]);
+  for (const id of Object.keys(expectedJobOutputs)) {
+    for (const [name, body] of workflowJobs(reusableWorkflow(id))) {
+      assert.ok(!jobs.has(name), name);
+      jobs.set(name, body);
+    }
+  }
+  return jobs;
+}
+
+function ciResultTable(jobs) {
+  const match = /job_outputs='(\{[^']*\})'/.exec(jobs.get("ci-result"));
+  assert.ok(match, "ci-result has no job_outputs table");
+  return JSON.parse(match[1]);
+}
+
+test("CI workflow aggregates every validation job by the planner output that selects it", () => {
+  assertWorkflowAggregates();
+});
+
+function assertWorkflowAggregates(
+  workflowText,
+  readWorkflow = reusableWorkflow,
+  outputs = expectedJobOutputs,
+) {
+  const jobs = workflowJobs(workflowText);
+  const changes = jobs.get("changes");
+  const ciResult = jobs.get("ci-result");
+  const calls = [...jobs.keys()].filter(
+    (id) => id !== "changes" && id !== "ci-result",
+  );
+  const table = ciResultTable(jobs);
+  assert.deepEqual(table, outputs);
+  assert.deepEqual(Object.keys(table).sort(), [...calls].sort());
+  const needs = /^ {4}needs:\s*\[([a-z0-9,\s-]+)\]/m.exec(ciResult);
+  assert.ok(needs, "ci-result has no needs list");
+  assert.deepEqual(needs[1].split(/[\s,]+/).filter(Boolean), [
+    "changes",
+    ...calls,
+  ]);
+  assert.match(ciResult, /^ {4}if: always\(\)$/m);
+  for (const job of [changes, ciResult])
+    assert.match(job, /^ {4}timeout-minutes: \d+$/m);
+  assert.doesNotMatch(changes, new RegExp(`^ {6}${ALWAYS_RUN}:`, "m"));
+  for (const id of calls) {
+    const call = jobs.get(id);
+    const workflow = readWorkflow(id);
+    const children = workflowJobs(workflow);
+    assert.equal(
+      /^ {4}uses: (\S+)/m.exec(call)?.[1],
+      `./.github/workflows/ci-${id}.yml`,
+      id,
+    );
+    assert.deepEqual(
+      [...children.keys()].sort(),
+      Object.keys(table[id]).sort(),
+      id,
+    );
+    assert.equal(
+      call.includes("id-token: write"),
+      ["workspace", "e2e"].includes(id),
+      id,
+    );
+    const usesModelKey = ["e2e", "flaky-test"].includes(id);
+    assert.equal(call.includes("secrets:"), usesModelKey, id);
+    if (usesModelKey)
+      assert.match(
+        call,
+        /AI_GATEWAY_API_KEY: \$\{\{ secrets\.AI_GATEWAY_API_KEY \}\}/,
+      );
+    const flags = [...new Set(Object.values(table[id]))];
+    if (id === "static") {
+      assert.doesNotMatch(call, /^ {4}(needs|if):/m);
+    } else {
+      assert.match(call, /^ {4}needs: changes$/m, id);
+      const conditions = flags.map(
+        (flag) => `needs.changes.outputs.${flag} == 'true'`,
+      );
+      assert.ok(call.includes(`    if: ${conditions.join(" || ")}\n`), id);
+      for (const flag of flags) {
+        assert.ok(
+          changes.includes(
+            `      ${flag}: \${{ steps.plan.outputs.${flag} }}\n`,
+          ),
+          flag,
+        );
+        if (flags.length > 1)
+          assert.ok(
+            call.includes(
+              `      ${flag}: \${{ needs.changes.outputs.${flag} == 'true' }}\n`,
+            ),
+            flag,
+          );
+      }
+      const inputs = ["base", "head"];
+      if (id === "tooling") inputs.push("fixtureTests");
+      if (id === "flaky-test") inputs.push("flakyRunners");
+      for (const input of inputs) {
+        assert.ok(
+          call.includes(
+            `      ${input}: \${{ needs.changes.outputs.${input} }}\n`,
+          ),
+          input,
+        );
+      }
+    }
+    for (const [name, child] of children) {
+      assert.match(child, /^ {4}timeout-minutes: \d+$/m, name);
+      assert.match(
+        child,
+        /^ {4}outputs:\n {6}result: \$\{\{ job\.status \}\}$/m,
+        name,
+      );
+      assert.ok(
+        workflow.includes(
+          `      ${name}:\n        value: \${{ jobs.${name}.outputs.result || 'skipped' }}\n`,
+        ),
+        name,
+      );
+      if (flags.length > 1)
+        assert.ok(child.includes(`    if: inputs.${table[id][name]}\n`), name);
+      else assert.doesNotMatch(child, /^ {4}if:/m, name);
+    }
+  }
+}
+
+test("CI aggregate assertions reject missing calls and missing child results", () => {
+  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  assert.throws(
+    () => assertWorkflowAggregates(main.replace("        go,\n", "")),
+    { code: "ERR_ASSERTION" },
+  );
+  assert.throws(
+    () =>
+      assertWorkflowAggregates(main, (id) =>
+        reusableWorkflow(id).replace(
+          "jobs.go-test.outputs.result",
+          "jobs.go-vet.outputs.result",
+        ),
+      ),
+    { code: "ERR_ASSERTION" },
+  );
+});
+
+test("CI aggregate assertions require every child to report its result and set a timeout", () => {
+  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
+  for (const quote of ["", '"', "'"]) {
+    for (const header of ["", " # extra", "  "]) {
+      const child = `  ${quote}extra-job${quote}:${header}\n    if: inputs.go\n    outputs:\n      result: \${{ job.status }}\n`;
+      const read = (timeout) => (id) =>
+        id !== "go"
+          ? reusableWorkflow(id)
+          : reusableWorkflow(id).replace(
+              "permissions:\n",
+              "      extra-job:\n        value: ${{ jobs.extra-job.outputs.result || 'skipped' }}\npermissions:\n",
+            ) +
+            child +
+            (timeout ? "    timeout-minutes: 5\n" : "");
+      assert.throws(() => assertWorkflowAggregates(main, read(true)), {
+        code: "ERR_ASSERTION",
+      });
+      const wired = main.replace('"go": {', '"go": {"extra-job": "go", ');
+      const outputs = {
+        ...expectedJobOutputs,
+        go: { ...expectedJobOutputs.go, "extra-job": "go" },
+      };
+      assertWorkflowAggregates(wired, read(true), outputs);
+      assert.throws(
+        () => assertWorkflowAggregates(wired, read(false), outputs),
+        { code: "ERR_ASSERTION" },
+      );
+    }
+  }
+});
+
+function ciResultScript(jobs) {
+  const step =
+    /^ {6}- name: Check validation results\n((?: {8}.*\n|\n)*)/m.exec(
+      jobs.get("ci-result"),
+    );
+  assert.ok(step, "ci-result has no Check validation results step");
+  const run = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(step[1]);
+  assert.ok(run, "Check validation results has no run block");
+  return run[1].replace(/^ {10}/gm, "");
+}
+
+function assertCiResult(script, needs, status, label) {
+  const dir = mkdtempSync(join(tmpdir(), "ci-result-"));
+  try {
+    const summary = join(dir, "summary.md");
+    const result = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          BASH_ENV: "",
+          NEEDS_RESULTS: JSON.stringify(needs),
+          VALIDATION_REVISION: "fixture-revision",
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      },
+    );
+    if (result.error) {
+      throw result.error;
+    }
+    assert.equal(
+      result.status,
+      status,
+      `${label}\n${result.stdout}${result.stderr}`,
+    );
+    assert.equal(
+      readFileSync(summary, "utf8").trimEnd().split("\n").at(-1),
+      status === 0 ? "CI result: success" : "CI result: failure",
+      label,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The GitHub-hosted Ubuntu runner provides Bash and jq.
+test("CI aggregate passes only successful or unselected skipped jobs", (t) => {
+  for (const command of ["bash", "jq"]) {
+    const { error } = spawnSync(command, ["--version"]);
+    if (error?.code === "ENOENT") {
+      t.skip(`${command} is not installed`);
+      return;
+    }
+    if (error) {
+      throw error;
+    }
+  }
+  const jobs = workflowJobs();
+  const script = ciResultScript(jobs);
+  const table = ciResultTable(jobs);
+  const needs = { changes: { result: "success", outputs: {} } };
+  for (const [id, children] of Object.entries(table)) {
+    needs[id] = { result: "success", outputs: {} };
+    for (const [name, flag] of Object.entries(children)) {
+      needs[id].outputs[name] = "success";
+      needs.changes.outputs[flag] = "true";
+    }
+  }
+  assertCiResult(script, needs, 0, "all jobs succeeded");
+  for (const [id, children] of Object.entries(table)) {
+    const skipped = structuredClone(needs);
+    skipped[id] = { result: "skipped", outputs: {} };
+    for (const flag of Object.values(children))
+      skipped.changes.outputs[flag] = "false";
+    assertCiResult(
+      script,
+      skipped,
+      id === "static" ? 1 : 0,
+      `${id} unselected`,
+    );
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      assertCiResult(
+        script,
+        { ...needs, [id]: { ...needs[id], result } },
+        1,
+        `${id} ${result}`,
+      );
+    }
+    for (const name of Object.keys(children)) {
+      const incomplete = structuredClone(needs);
+      delete incomplete[id].outputs[name];
+      assertCiResult(script, incomplete, 1, `${name} missing`);
+      incomplete[id].outputs[name] = "skipped";
+      assertCiResult(script, incomplete, 1, `${name} skipped`);
+    }
+  }
+  for (const platformOnly of [true, false]) {
+    const partial = structuredClone(needs);
+    for (const id of ["go", "rust"]) {
+      for (const [name, flag] of Object.entries(table[id])) {
+        if (flag.endsWith("Platforms") === platformOnly) continue;
+        partial.changes.outputs[flag] = "false";
+        partial[id].outputs[name] = "skipped";
+      }
+    }
+    assertCiResult(
+      script,
+      partial,
+      0,
+      platformOnly ? "scheduled platforms" : "main push",
+    );
+  }
+  assertCiResult(
+    script,
+    { ...needs, extra: { result: "success" } },
+    1,
+    "extra call",
+  );
+  const { go: _omitted, ...missing } = needs;
+  assertCiResult(script, missing, 1, "missing call");
+  needs.changes.result = "failure";
+  assertCiResult(script, needs, 1, "failed planner");
+});
+
+// The protos job runs the protobuf drift and breaking-change checks with the
+// planner's comparison base, so it needs the full history.
+test("CI workflow checks protobuf schemas in the protos job", () => {
+  const jobs = validationJobs();
+  assert.doesNotMatch(jobs.get("go-test"), /scripts\/protos\.sh/);
+  const protosJob = jobs.get("protos");
+  assert.match(protosJob, /fetch-depth: 0/);
+  assert.match(protosJob, /scripts\/protos\.sh check/);
+  assert.match(protosJob, /scripts\/protos\.sh breaking "\$COMPARISON_BASE"/);
+  assert.match(protosJob, /COMPARISON_BASE: \$\{\{ inputs\.base \}\}/);
+});
+
+// Read-only text check: each Rust check runs in its own job. The formatting
+// job installs only rustfmt and no build packages; the clippy and test jobs
+// build the workspace with the Rust cache.
+test("CI workflow runs each Rust check in its own job", () => {
+  const jobs = validationJobs();
+  const fmtJob = jobs.get("rust-fmt");
+  assert.match(fmtJob, /^\s+run: cargo fmt --all --check$/m);
+  assert.match(fmtJob, /--profile minimal --component rustfmt$/m);
+  assert.doesNotMatch(fmtJob, /libgtk-4-dev|rust-cache|cargo (clippy|test)/);
+  const clippyJob = jobs.get("rust-clippy");
+  assert.match(
+    clippyJob,
+    /^\s+run: cargo clippy --workspace --all-targets --locked -- -D warnings$/m,
+  );
+  const testJob = jobs.get("rust-test");
+  assert.match(testJob, /^\s+run: cargo test --workspace --locked$/m);
+  for (const job of [clippyJob, testJob]) {
+    assert.match(job, /libgtk-4-dev/);
+    assert.match(job, /Swatinem\/rust-cache@[0-9a-f]{40}/);
+    assert.match(job, /CEF_PATH=\$HOME\/\.cache\/cef/);
+  }
+});
+
+// Read-only text check: each Go check runs in its own job. Only the test job
+// starts Postgres and installs the workspace dependencies that the OwnSand
+// end-to-end suite needs, and only it uses the Linux `go.sum` Go cache.
+test("CI workflow runs each Go check in its own job", () => {
+  const jobs = validationJobs();
+  const fmtJob = jobs.get("go-fmt");
+  assert.match(fmtJob, /gofmt -l/);
+  assert.match(fmtJob, /^\s+cache: false$/m);
+  const vetJob = jobs.get("go-vet");
+  assert.match(vetJob, /^\s+run: go vet \.\/\.\.\.$/m);
+  assert.match(vetJob, /^\s+cache: false$/m);
+  assert.match(vetJob, /golangci\/golangci-lint-action@[0-9a-f]{40} # v/);
+  assert.match(vetJob, /^\s+skip-cache: true$/m);
+  const testJob = jobs.get("go-test");
+  assert.match(testJob, /^\s+run: go test -count=1 \.\/\.\.\.$/m);
+  assert.match(testJob, /^\s+cache: false$/m);
+  assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
+  assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
+  assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
+  assert.match(testJob, /pnpm install --frozen-lockfile --ignore-scripts/);
+  for (const job of [fmtJob, vetJob]) {
+    assert.doesNotMatch(job, /services:|go test|pnpm install/);
+  }
+});
+
+test("the repeat job runs both test groups against the planned comparison", () => {
+  const jobs = validationJobs();
+  const job = jobs.get("flaky-test");
+  assert.match(job, /^ {4}services:\n {6}postgres:$/m);
+  assert.match(
+    workflowJobs().get("changes"),
+    /^ {6}flakyRunners: \$\{\{ steps\.plan\.outputs\.flakyRunners \}\}$/m,
+  );
+  assert.match(job, /fetch-depth: 0/);
+  for (const name of ["base", "head"]) {
+    assert.ok(job.includes(`CI_${name.toUpperCase()}: \${{ inputs.${name} }}`));
+  }
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
+  assert.doesNotMatch(job, /continue-on-error:/);
+});
+
+// Read-only text check: setup-go saves its cache from every ref, so no job
+// enables it. Each job that uses the Go cache restores it in every run and
+// saves it only on main, like the Rust jobs, so pull requests do not save
+// entries that evict the main caches.
+test("CI workflow saves the Go cache only on main", () => {
+  const jobs = validationJobs();
+  for (const [name, job] of jobs) {
+    if (job.includes("actions/setup-go@")) {
+      assert.doesNotMatch(job, /^\s+cache: true$/m, name);
+    }
+  }
+  for (const name of ["go-test", "protos", "go-platforms"]) {
+    const job = jobs.get(name);
+    assert.match(job, /actions\/cache\/restore@[0-9a-f]{40} # v/, name);
+    assert.match(job, /^\s+go env GOCACHE GOMODCACHE$/m, name);
+    const save = job.indexOf("actions/cache/save@");
+    assert.notEqual(save, -1, name);
+    assert.match(job, /actions\/cache\/save@[0-9a-f]{40} # v/, name);
+    const condition = job
+      .slice(0, save)
+      .match(/^\s+if: (.*)$/gm)
+      .at(-1);
+    assert.match(
+      condition,
+      /if: github\.ref == 'refs\/heads\/main' && steps\.go-cache\.outputs\.cache-hit != 'true'$/,
+      name,
+    );
+  }
+});
+
+// Read-only text check: the platform jobs run the Go and Rust checks on macOS
+// and Windows runners, check out the repository line endings on Windows and
+// keep the Go suite without the Linux-only Postgres service.
+test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
+  const jobs = validationJobs();
+  const goJob = jobs.get("go-platforms");
+  const rustJob = jobs.get("rust-platforms");
+  for (const job of [goJob, rustJob]) {
+    assert.match(job, /^ {6}fail-fast: false$/m);
+    assert.match(job, /^\s+runner: macos-latest$/m);
+    assert.match(job, /^\s+runner: windows-latest$/m);
+    assert.match(job, /^ {4}runs-on: \$\{\{ matrix\.runner \}\}$/m);
+    assert.match(job, /^\s+run: git config --global core\.autocrlf false$/m);
+    const lineEndings = job.indexOf("core.autocrlf false");
+    assert.ok(lineEndings < job.indexOf("actions/checkout@"));
+  }
+  assert.match(goJob, /^\s+run: go vet \.\/\.\.\.$/m);
+  assert.match(
+    goJob,
+    /GOARCH="\$other_arch" CGO_ENABLED=1 go vet \.\/\.\.\.$/m,
+  );
+  // Known failing packages leave only the blocking run; the job still tests
+  // them without blocking, and it fails when a listed package is gone.
+  assert.match(
+    goJob,
+    /^\s+go test -count=1 "\$\{tested\[@\]\}" \|\| status=\$\?$/m,
+  );
+  assert.match(goJob, /^\s+if go test -count=1 "\$package"; then$/m);
+  assert.match(goJob, /does not exist; remove it from the list/);
+  // bash 3.2 on macOS runners fails on an empty array expansion under
+  // `set -u`, so an empty list is expanded with the `+` form and skips the
+  // non-blocking run.
+  assert.match(
+    goJob,
+    /^\s+for package in \$\{known_failures\[@\]\+"\$\{known_failures\[@\]\}"\}; do$/m,
+  );
+  assert.match(goJob, /^\s+if \(\(\$\{#skipped\[@\]\} == 0\)\); then$/m);
+  assert.doesNotMatch(goJob, /services:|OWNSAND_E2E: "1"/);
+  assert.match(
+    rustJob,
+    /^\s+run: cargo clippy --workspace --all-targets --locked -- -D warnings$/m,
+  );
+  assert.match(rustJob, /^\s+run: cargo test --workspace --locked$/m);
+  assert.match(rustJob, /Swatinem\/rust-cache@[0-9a-f]{40}/);
+  assert.match(rustJob, /^\s+key: \$\{\{ matrix\.runner \}\}$/m);
+  assert.match(rustJob, /cygpath -w "\$cef_path"/);
+});
+
+test("formatting, tooling and pending changesets run in separate jobs", () => {
+  const jobs = validationJobs();
+  assert.match(
+    jobs.get("changes"),
+    /^ {6}fixtureTests: \$\{\{ steps\.plan\.outputs\.fixtureTests \}\}$/m,
+  );
+  assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);
+  const tooling = jobs.get("tooling");
+  assert.match(tooling, /FIXTURE_TESTS: \$\{\{ inputs\.fixtureTests \}\}/);
+  assert.match(tooling, /node --test "\${tests\[@\]}"/);
+  assert.doesNotMatch(tooling, /run: pnpm test$/m);
+  for (const [id, command] of [
+    ["format", "run: pnpm format:check"],
+    ["tooling", "pnpm test:tooling"],
+    ["changesets", "run: scripts/ci/validate-changesets.sh"],
+  ]) {
+    const owners = [...jobs].filter(([, body]) => body.includes(command));
+    assert.deepEqual(
+      owners.map(([name]) => name),
+      [id],
+      command,
+    );
+  }
+});
+
+// Read-only text check: the workspace-packages and workspace-servers filters
+// are complements, so together they select every workspace package.
+test("CI workflow runs every workspace package in the workspace jobs", () => {
+  const jobs = validationJobs();
+  const command = "pnpm exec turbo run build lint typecheck test --continue";
+  assert.match(
+    jobs.get("workspace-packages"),
+    new RegExp(`^\\s+run: ${command} '--filter=!\\./servers/\\*'$`, "m"),
+  );
+  assert.match(
+    jobs.get("workspace-servers"),
+    new RegExp(`^\\s+run: ${command} '--filter=\\./servers/\\*'$`, "m"),
+  );
+});
+
+// Read-only text check: the workflows job lints and audits the workflows with
+// pinned tools.
+test("CI workflow lints and audits the workflows", () => {
+  const workflowsJob = validationJobs().get("workflows");
+  assert.match(workflowsJob, /actionlint@v\d+\.\d+\.\d+/);
+  assert.match(workflowsJob, /zizmorcore\/zizmor-action@[0-9a-f]{40}/);
+});

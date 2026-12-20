@@ -159,9 +159,10 @@ test("only pull requests with changed test files select the repeat job", (t) => 
 test("planner skips empty comparisons and non-validation paths", (t) => {
   const f = fixture(t);
   assert.deepEqual(plan(f.cwd, f.base, f.base), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -170,9 +171,10 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
   });
   f.write("assets/image.svg");
   assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -191,9 +193,10 @@ test("documentation changes select formatting without fixtures", (t) => {
       : "docs/space name\n한국어.md",
   );
   assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-    quality: true,
     format: true,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -212,9 +215,10 @@ test("documentation and source paths select formatting in any extension case", (
     const f = fixture(t);
     f.write(path);
     assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-      quality: true,
       format: true,
       fixtures: false,
+      fixtureTests: [],
+      changesets: false,
       go: false,
       rust: false,
       e2e: false,
@@ -231,7 +235,6 @@ test("documentation and source paths select formatting in any extension case", (
 test("every shared fixture input selects tests", async (t) => {
   for (const path of [
     ".changeset/config.json",
-    ".changeset/brave-cats-run.md",
     ".github/actionlint.yaml",
     ".github/workflows/CI.yml",
     ".github/workflows/deploy.yml",
@@ -262,10 +265,122 @@ test("every shared fixture input selects tests", async (t) => {
       const f = fixture(t);
       f.write(path);
       const result = plan(f.cwd, f.base, f.commit());
-      assert.equal(result.quality, true);
       assert.equal(result.fixtures, true);
     });
   }
+});
+
+test("skill and rule changes select only their tooling tests", (t) => {
+  const f = fixture(t);
+  for (const path of [
+    ".agents/skills/batch-mode/SKILL.md",
+    "AGENTS.md",
+    "docs/repository-issue-tracker-contract.md",
+    "scripts/ci/repository-rules.mjs",
+    "scripts/ci/repository-rules.test.mjs",
+  ])
+    f.write(path);
+  const head = f.commit();
+  const selected = plan(f.cwd, f.base, head);
+  assert.equal(selected.format, true);
+  assert.equal(selected.changesets, false);
+  assert.equal(selected.fixtures, true);
+  assert.deepEqual(selected.fixtureTests, [
+    "scripts/ci/imported-skills.test.mjs",
+    "scripts/ci/repository-rules.test.mjs",
+  ]);
+  t.mock.method(console, "log", () => {});
+  for (const event of ["pull_request", MAIN_PUSH_EVENT]) {
+    const output = join(f.cwd, event);
+    main(
+      {
+        CI_BASE: f.base,
+        CI_HEAD: head,
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REF: MAIN_REF,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      },
+      f.cwd,
+    );
+    const expected =
+      event === MAIN_PUSH_EVENT ? "" : selected.fixtureTests.join(" ");
+    assert.ok(
+      readFileSync(output, "utf8").includes(`fixtureTests=${expected}\n`),
+    );
+  }
+  f.write(".agents/skills/setup-infisical-dev/SKILL.md");
+  assert.deepEqual(plan(f.cwd, head, f.commit()).fixtureTests, [
+    "scripts/ci/imported-skills.test.mjs",
+    "scripts/dev/setup-infisical-skill.test.mjs",
+  ]);
+  f.write("scripts/ci/new-helper.mjs");
+  const shared = plan(f.cwd, f.base, f.commit());
+  assert.equal(shared.fixtures, true);
+  assert.deepEqual(shared.fixtureTests, []);
+});
+
+test("changesets run independently on adds, renames and deletions", (t) => {
+  const f = fixture(t);
+  f.write(".changeset/first.md");
+  const added = f.commit();
+  f.git("mv", ".changeset/first.md", "first.md");
+  const moved = f.commit();
+  f.git("rm", "first.md");
+  const removed = f.commit();
+  for (const [base, head] of [
+    [added, removed],
+    [f.base, added],
+    [added, moved],
+  ]) {
+    const result = plan(f.cwd, base, head);
+    assert.equal(result.changesets, true);
+    assert.equal(result.fixtures, false);
+  }
+});
+
+test("release validator inputs select pending changeset validation", (t) => {
+  const f = fixture(t);
+  let base = f.base;
+  for (const path of [
+    ".changeset/config.json",
+    ".github/workflows/ci-changesets.yml",
+    ".github/workflows/deploy.yml",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "servers/example/package.json",
+    "scripts/ci/validate-changesets.sh",
+    "scripts/ci/deploy-plan.mjs",
+    "scripts/ci/workspace-packages.mjs",
+    "scripts/ci/entitlements-plist.mjs",
+    "scripts/ci/workspace-node.mjs",
+  ]) {
+    f.write(path);
+    const head = f.commit();
+    assert.equal(plan(f.cwd, base, head).changesets, true, path);
+    base = head;
+  }
+});
+
+test("pull requests run formatting even without formattable files", (t) => {
+  const f = fixture(t);
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: f.base,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+    },
+    f.cwd,
+  );
+  assert.match(
+    readFileSync(output, "utf8"),
+    /^format=true\nfixtures=false\nfixtureTests=\nchangesets=false\n/,
+  );
 });
 
 test("VPS validation selects fixtures for provisioning inputs", async (t) => {
@@ -279,9 +394,10 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: selected,
         format: false,
         fixtures: selected,
+        fixtureTests: [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -336,7 +452,6 @@ test("deleted and renamed turbo.json files select fixtures", (t) => {
   // --no-renames reports a moved file as a deletion plus an addition.
   f.git("mv", "apps/old-app/turbo.json", "docs-only.txt");
   const result = plan(f.cwd, base, f.commit());
-  assert.equal(result.quality, true);
   assert.equal(result.fixtures, true);
 
   const g = fixture(t);
@@ -367,7 +482,6 @@ test("workspace package manifests select fixtures", async (t) => {
       const f = fixture(t);
       f.write(path);
       const result = plan(f.cwd, f.base, f.commit());
-      assert.equal(result.quality, true);
       assert.equal(result.fixtures, true);
     });
   }
@@ -382,7 +496,6 @@ test("deleted and renamed workspace manifests select fixtures", (t) => {
   // --no-renames reports a moved manifest as a deletion plus an addition.
   f.git("mv", "apps/old-app/package.json", "docs-only.txt");
   const result = plan(f.cwd, base, f.commit());
-  assert.equal(result.quality, true);
   assert.equal(result.fixtures, true);
 
   const g = fixture(t);
@@ -429,7 +542,7 @@ function writeReleasePackage(f, deploy = {}) {
   f.write("cmds/ownsand-agent/assets/logo.png");
 }
 
-test("changes to declared release files select fixtures", async (t) => {
+test("changes to declared release files select changesets", async (t) => {
   const cases = [
     [
       "a deleted entitlements file",
@@ -461,8 +574,8 @@ test("changes to declared release files select fixtures", async (t) => {
       const base = f.commit();
       change(f);
       const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.equal(result.quality, true);
+      assert.equal(result.changesets, true);
+      assert.equal(result.fixtures, false);
     });
   }
 });
@@ -493,28 +606,26 @@ test("failed manifest reads preserve other packages' release inputs", async (t) 
           ]) {
             change();
             const result = plan(f.cwd, base, f.commit());
-            assert.equal(result.fixtures, true, path);
-            assert.equal(result.quality, true, path);
+            assert.equal(result.changesets, true, path);
             f.git("reset", "--hard", base);
           }
         }
 
         f.write("unrelated.plist");
         const unrelated = plan(f.cwd, base, f.commit());
-        assert.equal(unrelated.fixtures, false);
-        assert.equal(unrelated.quality, false);
+        assert.equal(unrelated.changesets, false);
 
         if (failingPath === manifestPath) {
           f.git("reset", "--hard", base);
           f.write(manifestPath, "{ still malformed");
-          assert.equal(plan(f.cwd, base, f.commit()).fixtures, true);
+          assert.equal(plan(f.cwd, base, f.commit()).changesets, true);
         }
       });
     }
   }
 });
 
-test("entitlements symlink paths select fixtures even after a link breaks", async (t) => {
+test("entitlements symlink paths select changesets even after a link breaks", async (t) => {
   const dir = "cmds/ownsand-agent";
   const declared = `${dir}/entitlements.plist`;
   const configurations = [
@@ -578,8 +689,7 @@ test("entitlements symlink paths select fixtures even after a link breaks", asyn
         ]) {
           change();
           const result = plan(f.cwd, base, f.commit());
-          assert.equal(result.fixtures, true, path);
-          assert.equal(result.quality, true, path);
+          assert.equal(result.changesets, true, path);
           f.git("reset", "--hard", base);
         }
       }
@@ -662,8 +772,7 @@ test("license inputs include parent links and the physical license path", async 
     await t.test(name, () => {
       change();
       const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.equal(result.quality, true);
+      assert.equal(result.changesets, true);
       f.git("reset", "--hard", base);
     });
   }
@@ -679,8 +788,7 @@ test("license inputs include parent links and the physical license path", async 
 
     f.write("real-notice", "updated\n");
     const result = plan(f.cwd, leafBase, f.commit());
-    assert.equal(result.fixtures, false);
-    assert.equal(result.quality, false);
+    assert.equal(result.changesets, false);
   });
 });
 
@@ -692,15 +800,14 @@ test("release file selection ignores files that no release declares", async (t) 
     f.write("cmds/ownsand-agent/assets/logo.png", "changed\n");
     f.write("cmds/ownsand-agent/other.plist", "other\n");
     const result = plan(f.cwd, base, f.commit());
-    assert.equal(result.fixtures, false);
-    assert.equal(result.quality, false);
+    assert.equal(result.changesets, false);
   });
   await t.test("a file that only a non-release package declares", (t) => {
     const f = fixture(t);
     writeReleasePackage(f, { target: "vps" });
     const base = f.commit();
     f.write("cmds/ownsand-agent/entitlements.plist", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
   await t.test("an invalid declaration declares no path", (t) => {
     const f = fixture(t);
@@ -712,18 +819,18 @@ test("release file selection ignores files that no release declares", async (t) 
     const base = f.commit();
     f.write("LICENSE", "changed\n");
     f.write("outside.plist", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
   await t.test("an unreadable manifest declares nothing", (t) => {
     const f = fixture(t);
     f.write("cmds/ownsand-agent/package.json", "{ not json");
     const base = f.commit();
     f.write("LICENSE", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
 });
 
-test("the repository declares release files that exist and select fixtures", (t) => {
+test("the repository declares release files that exist and select changesets", (t) => {
   const inputs = declaredReleaseInputs(root);
   assert.ok(inputs.has("cmds/ownsand-agent/entitlements.plist"));
   for (const path of inputs) {
@@ -1082,7 +1189,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "protos/delino/accounts/buf.gen.yaml",
     "protos/delino/accounts/package.json",
     "protos/delino/accounts/v1/credit_pb.ts",
-    ".github/workflows/CI.yml",
+    ".github/workflows/ci-go.yml",
     ".nvmrc",
     "package.json",
     "pnpm-lock.yaml",
@@ -1163,7 +1270,6 @@ for (const [path, selectsLauncherChecks] of [
     const selected = plan(f.cwd, f.base, f.commit());
     assert.equal(selected.go, selectsLauncherChecks);
     assert.equal(selected.workspace, selectsLauncherChecks);
-    assert.equal(selected.quality, true);
     assert.equal(selected.fixtures, true);
   });
 }
@@ -1285,7 +1391,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "Cargo.lock",
     "rust-toolchain",
     ".rustfmt.toml",
-    ".github/workflows/CI.yml",
+    ".github/workflows/ci-rust.yml",
   ]) {
     await t.test(path, (t) => {
       const f = fixture(t);
@@ -1321,7 +1427,7 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
     "protos/delino/ownsand/package.json",
     "protos/delino/accounts/v1/credit_pb.ts",
     "protos/delino/accounts/package.json",
-    ".github/workflows/CI.yml",
+    ".github/workflows/ci-e2e.yml",
     ".nvmrc",
     "package.json",
     "pnpm-lock.yaml",
@@ -1479,7 +1585,7 @@ test("workspace package paths and root task inputs select workspace tasks", asyn
     "packages/ownsand-sdk/rstest.config.ts",
     "servers/accounts-api/scripts/dev.test.mjs",
     "servers/ownsand-api/internal/api/server.go",
-    ".github/workflows/CI.yml",
+    ".github/workflows/ci-workspace.yml",
     ".nvmrc",
     "go.mod",
     "go.sum",
@@ -1531,6 +1637,64 @@ test("pnpm patch edits, deletions and renames select workspace tasks and e2e", a
   }
 });
 
+test("CI workflow changes select only their own suites and wiring tests", (t) => {
+  const f = fixture(t);
+  let base = f.base;
+  for (const [name, suite] of [
+    ["CI"],
+    ["ci-static"],
+    ["ci-format"],
+    ["ci-workflows"],
+    ["ci-tooling"],
+    ["ci-changesets", "changesets"],
+    ["ci-go", "go"],
+    ["ci-rust", "rust"],
+    ["ci-e2e", "e2e"],
+    ["ci-workspace", "workspace"],
+  ]) {
+    const path = `.github/workflows/${name}.yml`;
+    for (const contents of ["added", "modified"]) {
+      f.write(path, contents);
+      const head = f.commit();
+      const expected = {
+        format: true,
+        fixtures: true,
+        fixtureTests: ["scripts/ci/ci-workflows.test.mjs"],
+        changesets: false,
+        go: false,
+        rust: false,
+        e2e: false,
+        workspace: false,
+        workflows: true,
+      };
+      if (suite) expected[suite] = true;
+      if (name === "ci-tooling") expected.fixtureTests = [];
+      assert.deepEqual(plan(f.cwd, base, head), expected, path);
+      base = head;
+    }
+  }
+});
+
+test("CI workflow renames, deletions and source changes combine by path", (t) => {
+  const f = fixture(t);
+  const go = ".github/workflows/ci-go.yml";
+  const rust = ".github/workflows/ci-rust.yml";
+  f.write(go);
+  const base = f.commit();
+  f.git("mv", go, rust);
+  const moved = f.commit();
+  const both = plan(f.cwd, base, moved);
+  assert.ok(both.go && both.rust);
+  f.git("rm", rust);
+  const removed = f.commit();
+  assert.equal(plan(f.cwd, moved, removed).rust, true);
+  f.write(".github/workflows/CI.yml");
+  f.write("example.go");
+  const mixed = plan(f.cwd, removed, f.commit());
+  assert.equal(mixed.go, true);
+  assert.equal(mixed.rust, false);
+});
+
 test("workflows and local actions select the workflow lint", async (t) => {
   for (const path of [
     ".github/workflows/CI.yml",
@@ -1562,9 +1726,10 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: true,
         format: true,
         fixtures: selected,
+        fixtureTests: [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -1584,9 +1749,12 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: true,
         format: true,
         fixtures: selected,
+        fixtureTests: selected
+          ? ["scripts/ci/deploy-signing-budget.test.mjs"]
+          : [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -1629,9 +1797,10 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
   f.git("rm", "scripts/ci/old.mjs");
   f.git("mv", "old.txt", "new.md");
   assert.deepEqual(plan(f.cwd, base, f.commit()), {
-    quality: true,
     format: true,
     fixtures: true,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1646,9 +1815,10 @@ test("deleted documentation has no remaining formatting input", (t) => {
   const base = f.commit();
   f.git("rm", "docs/old.md");
   assert.deepEqual(plan(f.cwd, base, f.commit()), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1681,7 +1851,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -1720,9 +1890,10 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
   );
   assert.ok(listed.length > 1024 * 1024);
   assert.deepEqual(plan(f.cwd, f.base, head), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1763,7 +1934,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
       script,
     );
   }
@@ -1845,14 +2016,13 @@ for (const row of eventMatrix) {
       },
       f.cwd,
     );
-    // Only a push to main forces fixtures, go and e2e (and so quality), and
-    // only the scheduled main run forces the platform jobs; format still
-    // follows the comparison for every event.
+    // Only a push to main forces the whole suites. Only the scheduled
+    // main run forces the platform jobs.
     const mainPush = row.main === true;
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
@@ -1865,6 +2035,7 @@ for (const row of eventMatrix) {
     assert.equal(record.goReason, reason);
     assert.equal(record.rustReason, reason);
     assert.equal(record.fixturesReason, reason);
+    assert.equal(record.changesetsReason, reason);
     assert.equal(record.e2eReason, reason);
     assert.equal(record.workspaceReason, reason);
     assert.equal(record.workflowsReason, reason);
@@ -1891,9 +2062,10 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   f.write("docs/example.md");
   const second = f.commit();
   assert.deepEqual(plan(f.cwd, first, second), {
-    quality: true,
     format: true,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1920,11 +2092,11 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "quality=true\nformat=true\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2141,7 +2313,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2163,7 +2335,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=false\nformat=false\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -2226,7 +2398,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
       event,
     );
   }
@@ -2275,496 +2447,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
-  );
-});
-
-// Splits CI.yml into its jobs, keyed by job ID, in file order. A job body is
-// every following line that is empty, indented by at least four spaces, or a
-// standalone comment at job-key indentation (two or more spaces, then `#`). A
-// header may carry trailing whitespace or an inline comment after the colon.
-// A job ID may be a plain, double-quoted or single-quoted YAML key; the map
-// key is always the unquoted ID.
-function workflowJobs(
-  workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
-) {
-  const workflow = workflowText.replaceAll("\r\n", "\n");
-  const jobsStart = workflow.indexOf("\njobs:\n");
-  assert.notEqual(jobsStart, -1, "CI.yml has no jobs section");
-  const jobs = new Map();
-  for (const match of workflow
-    .slice(jobsStart)
-    .matchAll(
-      /^ {2}(["']?)([a-z][a-z0-9-]*)\1:[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
-    )) {
-    jobs.set(match[2], match[3]);
-  }
-  return jobs;
-}
-
-test("CI workflow preserves job order and bodies with LF and CRLF", () => {
-  const workflow = [
-    "name: CI",
-    "jobs:",
-    "  z-job:",
-    "    runs-on: ubuntu-latest",
-    "  a-job:",
-    "    needs: z-job",
-    "",
-  ];
-  const expected = [
-    ["z-job", "    runs-on: ubuntu-latest\n"],
-    ["a-job", "    needs: z-job\n"],
-  ];
-  for (const lineEnding of ["\n", "\r\n"]) {
-    assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
-    // Headers with trailing whitespace or an inline comment keep their body,
-    // and standalone comments inside a body stay part of it.
-    const decorated = [
-      "name: CI",
-      "jobs:",
-      "  z-job: # first job",
-      "    # standalone comment",
-      "    runs-on: ubuntu-latest",
-      "  a-job:  ",
-      "    needs: z-job",
-      "  b-job:\t#tight",
-      "    needs: a-job",
-      "",
-    ];
-    assert.deepEqual(
-      [...workflowJobs(decorated.join(lineEnding))],
-      [
-        ["z-job", "    # standalone comment\n    runs-on: ubuntu-latest\n"],
-        ["a-job", "    needs: z-job\n"],
-        ["b-job", "    needs: a-job\n"],
-      ],
-    );
-    assert.throws(() => workflowJobs(`name: CI${lineEnding}`), {
-      code: "ERR_ASSERTION",
-      message: "CI.yml has no jobs section",
-    });
-  }
-});
-
-test("CI workflow parses plain, double-quoted and single-quoted job keys with LF and CRLF", () => {
-  const workflow = [
-    "name: CI",
-    "jobs:",
-    "  plain-job:",
-    "    runs-on: ubuntu-latest",
-    '  "double-job": # quoted',
-    "    needs: plain-job",
-    "  'single-job':  ",
-    "    needs: double-job",
-    "",
-  ];
-  const expected = [
-    ["plain-job", "    runs-on: ubuntu-latest\n"],
-    ["double-job", "    needs: plain-job\n"],
-    ["single-job", "    needs: double-job\n"],
-  ];
-  for (const lineEnding of ["\n", "\r\n"]) {
-    assert.deepEqual([...workflowJobs(workflow.join(lineEnding))], expected);
-  }
-  // A key whose opening and closing quotes differ is not a job header, so it
-  // registers no job ID.
-  assert.deepEqual(
-    [
-      ...workflowJobs(
-        [
-          "name: CI",
-          "jobs:",
-          "  a-job:",
-          "    needs: x",
-          "  \"bad':",
-          "    needs: y",
-          "",
-        ].join("\n"),
-      ),
-    ],
-    [["a-job", "    needs: x\n"]],
-  );
-});
-
-test("CI workflow keeps a job body across two-space standalone comments with LF and CRLF", () => {
-  const withoutComment = [
-    "name: CI",
-    "jobs:",
-    "  first-job:",
-    "    runs-on: ubuntu-latest",
-    "    needs: setup",
-    "  second-job:",
-    "    runs-on: macos-latest",
-    "top-level: value",
-    "",
-  ];
-  // Two-space comments sit at job-key indentation. They must not end the job
-  // body, neither before the first field, between fields nor after the last
-  // one. A real job header and a top-level line still end the body.
-  const withComment = [
-    "name: CI",
-    "jobs:",
-    "  first-job:",
-    "  # leading comment",
-    "    runs-on: ubuntu-latest",
-    "  # middle comment",
-    "",
-    "    needs: setup",
-    "  # trailing comment",
-    "  second-job:",
-    "    runs-on: macos-latest",
-    "  # last comment",
-    "top-level: value",
-    "",
-  ];
-  const isStandaloneComment = (line) => /^ {2,}#/.test(line);
-  for (const lineEnding of ["\n", "\r\n"]) {
-    const expected = [...workflowJobs(withoutComment.join(lineEnding))];
-    assert.deepEqual(expected, [
-      ["first-job", "    runs-on: ubuntu-latest\n    needs: setup\n"],
-      ["second-job", "    runs-on: macos-latest\n"],
-    ]);
-    const actual = [...workflowJobs(withComment.join(lineEnding))];
-    assert.deepEqual(
-      actual.map(([id]) => id),
-      expected.map(([id]) => id),
-    );
-    // Dropping the comment and blank lines leaves the parsed fields identical.
-    const fields = actual.map(([id, body]) => [
-      id,
-      body
-        .split("\n")
-        .filter((line) => line !== "" && !isStandaloneComment(line))
-        .join("\n") + "\n",
-    ]);
-    assert.deepEqual(fields, expected);
-    assert.ok(actual[0][1].includes("  # leading comment\n"));
-    assert.ok(actual[0][1].includes("  # trailing comment\n"));
-    assert.ok(actual[1][1].includes("  # last comment\n"));
-  }
-});
-
-// The table value of a job that runs for every event without the planner.
-const ALWAYS_RUN = "always";
-
-// The planner output that selects each validation job, as the `job_outputs`
-// table of `ci-result` records it.
-const expectedJobOutputs = {
-  "repository-rules": ALWAYS_RUN,
-  quality: "quality",
-  "go-fmt": ALWAYS_RUN,
-  "go-vet": "go",
-  "go-test": "go",
-  protos: "go",
-  "go-platforms": "goPlatforms",
-  "rust-fmt": ALWAYS_RUN,
-  "rust-clippy": "rust",
-  "rust-test": "rust",
-  "rust-platforms": "rustPlatforms",
-  e2e: "e2e",
-  "workspace-packages": "workspace",
-  "workspace-servers": "workspace",
-  "flaky-test": "flakyTest",
-  workflows: "workflows",
-};
-
-function ciResultTable(jobs) {
-  const match = /job_outputs='(\{[^']*\})'/.exec(jobs.get("ci-result"));
-  assert.ok(match, "ci-result has no job_outputs table");
-  return JSON.parse(match[1]);
-}
-
-// Read-only text check: each validation job runs only when the planner output
-// in the ci-result table selects it, and ci-result needs every validation
-// job. The planner's main-push selection is therefore enforced by ci-result
-// without a workflow edit.
-test("CI workflow aggregates every validation job by the planner output that selects it", () => {
-  assertWorkflowAggregates(undefined, expectedJobOutputs);
-});
-
-function assertWorkflowAggregates(workflowText, outputs) {
-  const jobs = workflowJobs(workflowText);
-  const changes = jobs.get("changes");
-  const ciResult = jobs.get("ci-result");
-  const validationJobs = [...jobs.keys()].filter(
-    (id) => id !== "changes" && id !== "ci-result",
-  );
-  const table = ciResultTable(jobs);
-  assert.deepEqual(table, outputs);
-  assert.deepEqual(Object.keys(table).sort(), [...validationJobs].sort());
-  const needs = /^ {4}needs:\s*\[([a-z0-9,\s-]+)\]/m.exec(ciResult);
-  assert.ok(needs, "ci-result has no needs list");
-  assert.deepEqual(needs[1].split(/[\s,]+/).filter(Boolean), [
-    "changes",
-    ...validationJobs,
-  ]);
-  assert.match(ciResult, /^ {4}if: always\(\)$/m);
-  for (const [id, job] of jobs) {
-    assert.match(job, /^ {4}timeout-minutes: \d+$/m, id);
-  }
-  // The planner must never publish the marker as an output name.
-  assert.doesNotMatch(changes, new RegExp(`^ {6}${ALWAYS_RUN}:`, "m"));
-  for (const id of validationJobs) {
-    const output = table[id];
-    const job = jobs.get(id);
-    if (output === ALWAYS_RUN) {
-      assert.doesNotMatch(job, /^ {4}(needs|if):/m, id);
-      continue;
-    }
-    assert.match(job, /^ {4}needs: changes$/m, id);
-    assert.match(
-      job,
-      new RegExp(
-        `^ {4}if: needs\\.changes\\.outputs\\.${output} == 'true'$`,
-        "m",
-      ),
-      id,
-    );
-    assert.match(
-      changes,
-      new RegExp(
-        `^ {6}${output}: \\$\\{\\{ steps\\.plan\\.outputs\\.${output} \\}\\}$`,
-        "m",
-      ),
-      id,
-    );
-  }
-}
-
-// Appends a validation job that the planner selects through the `go` output.
-// `header` is the text after the job ID colon. When `wired`, the job also
-// joins the ci-result needs list and job_outputs table.
-// `quote` spells the job key plain (empty), double-quoted or single-quoted.
-// `timeout` omits the `timeout-minutes` line when false.
-function withInjectedJob(header, wired, { quote = "", timeout = true } = {}) {
-  let text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  if (wired) {
-    const needsEnd = "        workflows,\n      ]";
-    const tableEnd = '            "workflows": "workflows"\n';
-    assert.ok(text.includes(needsEnd) && text.includes(tableEnd));
-    text = text
-      .replace(needsEnd, "        workflows,\n        extra-job,\n      ]")
-      .replace(
-        tableEnd,
-        '            "workflows": "workflows",\n            "extra-job": "go"\n',
-      );
-  }
-  const timeoutLine = timeout ? "    timeout-minutes: 5\n" : "";
-  return `${text.trimEnd()}\n  ${quote}extra-job${quote}:${header}\n    needs: changes\n    if: needs.changes.outputs.go == 'true'\n${timeoutLine}`;
-}
-
-test("CI aggregate assertions reject an unwired job with any header form", () => {
-  for (const header of ["", " # unwired", "  "]) {
-    assert.throws(
-      () =>
-        assertWorkflowAggregates(withInjectedJob(header, false), {
-          ...expectedJobOutputs,
-        }),
-      { code: "ERR_ASSERTION" },
-      JSON.stringify(header),
-    );
-  }
-});
-
-test("CI aggregate assertions accept a wired job with any header form", () => {
-  for (const header of ["", " # wired", "  "]) {
-    assertWorkflowAggregates(withInjectedJob(header, true), {
-      ...expectedJobOutputs,
-      "extra-job": "go",
-    });
-  }
-});
-
-test("CI aggregate assertions reject an unwired job with a plain or quoted key", () => {
-  for (const quote of ["", '"', "'"]) {
-    assert.throws(
-      () =>
-        assertWorkflowAggregates(withInjectedJob("", false, { quote }), {
-          ...expectedJobOutputs,
-        }),
-      { code: "ERR_ASSERTION" },
-      `quote ${JSON.stringify(quote)}`,
-    );
-  }
-});
-
-test("CI aggregate assertions accept a wired job with a plain or quoted key and a timeout", () => {
-  for (const quote of ["", '"', "'"]) {
-    assertWorkflowAggregates(withInjectedJob("", true, { quote }), {
-      ...expectedJobOutputs,
-      "extra-job": "go",
-    });
-  }
-});
-
-test("CI aggregate assertions reject a wired job with a plain or quoted key and no timeout", () => {
-  for (const quote of ["", '"', "'"]) {
-    assert.throws(
-      () =>
-        assertWorkflowAggregates(
-          withInjectedJob("", true, { quote, timeout: false }),
-          { ...expectedJobOutputs, "extra-job": "go" },
-        ),
-      { code: "ERR_ASSERTION" },
-      `quote ${JSON.stringify(quote)}`,
-    );
-  }
-});
-
-function ciResultScript(jobs) {
-  const step =
-    /^ {6}- name: Check validation results\n((?: {8}.*\n|\n)*)/m.exec(
-      jobs.get("ci-result"),
-    );
-  assert.ok(step, "ci-result has no Check validation results step");
-  const run = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(step[1]);
-  assert.ok(run, "Check validation results has no run block");
-  return run[1].replace(/^ {10}/gm, "");
-}
-
-function assertCiResult(script, needs, status, label) {
-  const dir = mkdtempSync(join(tmpdir(), "ci-result-"));
-  try {
-    const summary = join(dir, "summary.md");
-    const result = spawnSync(
-      "bash",
-      ["--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-      {
-        cwd: dir,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          BASH_ENV: "",
-          NEEDS_RESULTS: JSON.stringify(needs),
-          VALIDATION_REVISION: "fixture-revision",
-          GITHUB_STEP_SUMMARY: summary,
-        },
-      },
-    );
-    if (result.error) {
-      throw result.error;
-    }
-    assert.equal(
-      result.status,
-      status,
-      `${label}\n${result.stdout}${result.stderr}`,
-    );
-    assert.equal(
-      readFileSync(summary, "utf8").trimEnd().split("\n").at(-1),
-      status === 0 ? "CI result: success" : "CI result: failure",
-      label,
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// The GitHub-hosted Ubuntu runner provides Bash and jq.
-test("CI aggregate passes only successful or unselected skipped jobs", (t) => {
-  for (const command of ["bash", "jq"]) {
-    const { error } = spawnSync(command, ["--version"]);
-    if (error?.code === "ENOENT") {
-      t.skip(`${command} is not installed`);
-      return;
-    }
-    if (error) {
-      throw error;
-    }
-  }
-  const jobs = workflowJobs();
-  const script = ciResultScript(jobs);
-  const table = ciResultTable(jobs);
-  // Planner outputs, plus the marker as an output: a skipped job that runs
-  // without the planner must fail even if the planner published the marker.
-  const outputs = [...new Set(Object.values(table))];
-  const needsOf = (results, planned, changes = "success") => ({
-    changes: { result: changes, outputs: planned },
-    ...Object.fromEntries(
-      Object.entries(results).map(([id, result]) => [
-        id,
-        { result, outputs: {} },
-      ]),
-    ),
-  });
-  const allSelected = Object.fromEntries(outputs.map((o) => [o, "true"]));
-  const noneSelected = Object.fromEntries(outputs.map((o) => [o, "false"]));
-  const allSucceeded = Object.fromEntries(
-    Object.keys(table).map((id) => [id, "success"]),
-  );
-  const allSkipped = Object.fromEntries(
-    Object.keys(table).map((id) => [id, "skipped"]),
-  );
-  assertCiResult(
-    script,
-    needsOf(allSucceeded, allSelected),
-    0,
-    "all jobs succeeded",
-  );
-  for (const [id, output] of Object.entries(table)) {
-    if (output === ALWAYS_RUN) {
-      // A job that runs without the planner must succeed even when the
-      // planner selects nothing.
-      assertCiResult(
-        script,
-        needsOf({ ...allSucceeded, [id]: "skipped" }, noneSelected),
-        1,
-        `${id} skipped`,
-      );
-    } else {
-      assertCiResult(
-        script,
-        needsOf(
-          { ...allSucceeded, [id]: "skipped" },
-          { ...allSelected, [output]: "false" },
-        ),
-        0,
-        `${id} skipped without selection`,
-      );
-    }
-    for (const result of ["skipped", "failure", "cancelled"]) {
-      assertCiResult(
-        script,
-        needsOf({ ...allSucceeded, [id]: result }, allSelected),
-        1,
-        `${id} ${result} with selection`,
-      );
-    }
-  }
-  assertCiResult(
-    script,
-    needsOf({ ...allSucceeded, extra: "success" }, allSelected),
-    1,
-    "a needed job without a table entry",
-  );
-  const [firstJob] = Object.keys(table);
-  const { [firstJob]: _omitted, ...missingOne } = allSucceeded;
-  assertCiResult(
-    script,
-    needsOf(missingOne, allSelected),
-    1,
-    "a table entry without a needed job",
-  );
-  assertCiResult(
-    script,
-    needsOf(allSkipped, {}, "failure"),
-    1,
-    "a failed planner",
-  );
-});
-
-// The protos job runs the protobuf drift and breaking-change checks with the
-// planner's comparison base, so it needs the full history.
-test("CI workflow checks protobuf schemas in the protos job", () => {
-  const jobs = workflowJobs();
-  assert.doesNotMatch(jobs.get("go-test"), /scripts\/protos\.sh/);
-  const protosJob = jobs.get("protos");
-  assert.match(protosJob, /fetch-depth: 0/);
-  assert.match(protosJob, /scripts\/protos\.sh check/);
-  assert.match(protosJob, /scripts\/protos\.sh breaking "\$COMPARISON_BASE"/);
-  assert.match(
-    protosJob,
-    /COMPARISON_BASE: \$\{\{ needs\.changes\.outputs\.base \}\}/,
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2809,227 +2492,6 @@ test("Rust changes select rust for every event and keep the diff reason", (t) =>
     );
     t.mock.restoreAll();
   }
-});
-
-// Read-only text check: each Rust check runs in its own job. The formatting
-// job installs only rustfmt and no build packages; the clippy and test jobs
-// build the workspace with the Rust cache.
-test("CI workflow runs each Rust check in its own job", () => {
-  const jobs = workflowJobs();
-  const fmtJob = jobs.get("rust-fmt");
-  assert.match(fmtJob, /^\s+run: cargo fmt --all --check$/m);
-  assert.match(fmtJob, /--profile minimal --component rustfmt$/m);
-  assert.doesNotMatch(fmtJob, /libgtk-4-dev|rust-cache|cargo (clippy|test)/);
-  const clippyJob = jobs.get("rust-clippy");
-  assert.match(
-    clippyJob,
-    /^\s+run: cargo clippy --workspace --all-targets --locked -- -D warnings$/m,
-  );
-  const testJob = jobs.get("rust-test");
-  assert.match(testJob, /^\s+run: cargo test --workspace --locked$/m);
-  for (const job of [clippyJob, testJob]) {
-    assert.match(job, /libgtk-4-dev/);
-    assert.match(job, /Swatinem\/rust-cache@[0-9a-f]{40}/);
-    assert.match(job, /CEF_PATH=\$HOME\/\.cache\/cef/);
-  }
-});
-
-// Read-only text check: each Go check runs in its own job. The test job and
-// the PR repetition job share the Postgres service configuration.
-test("CI workflow runs each Go check in its own job", () => {
-  const jobs = workflowJobs();
-  const fmtJob = jobs.get("go-fmt");
-  assert.match(fmtJob, /gofmt -l/);
-  assert.match(fmtJob, /^\s+cache: false$/m);
-  const vetJob = jobs.get("go-vet");
-  assert.match(vetJob, /^\s+run: go vet \.\/\.\.\.$/m);
-  assert.match(vetJob, /^\s+cache: false$/m);
-  assert.match(vetJob, /golangci\/golangci-lint-action@[0-9a-f]{40} # v/);
-  assert.match(vetJob, /^\s+skip-cache: true$/m);
-  const testJob = jobs.get("go-test");
-  assert.match(testJob, /^\s+run: go test -count=1 \.\/\.\.\.$/m);
-  assert.match(testJob, /^\s+cache: false$/m);
-  assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
-  assert.match(testJob, /^ {4}services: &test-services\n {6}postgres:$/m);
-  assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
-  assert.match(testJob, /pnpm install --frozen-lockfile --ignore-scripts/);
-  for (const job of [fmtJob, vetJob]) {
-    assert.doesNotMatch(job, /services:|go test|pnpm install/);
-  }
-});
-
-test("the repeat job runs both test groups against the planned comparison", () => {
-  const jobs = workflowJobs();
-  const job = jobs.get("flaky-test");
-  assert.match(job, /^    services: \*test-services$/m);
-  assert.match(job, /fetch-depth: 0/);
-  for (const name of ["base", "head"]) {
-    assert.ok(
-      job.includes(
-        `CI_${name.toUpperCase()}: \${{ needs.changes.outputs.${name} }}`,
-      ),
-    );
-  }
-  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
-  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
-  assert.doesNotMatch(job, /continue-on-error:/);
-});
-
-// Read-only text check: setup-go saves its cache from every ref, so no job
-// enables it. Each job that uses the Go cache restores it in every run and
-// saves it only on main, like the Rust jobs, so pull requests do not save
-// entries that evict the main caches.
-test("CI workflow saves the Go cache only on main", () => {
-  const jobs = workflowJobs();
-  for (const [name, job] of jobs) {
-    if (job.includes("actions/setup-go@")) {
-      assert.doesNotMatch(job, /^\s+cache: true$/m, name);
-    }
-  }
-  for (const name of ["go-test", "protos", "go-platforms"]) {
-    const job = jobs.get(name);
-    assert.match(job, /actions\/cache\/restore@[0-9a-f]{40} # v/, name);
-    assert.match(job, /^\s+go env GOCACHE GOMODCACHE$/m, name);
-    const save = job.indexOf("actions/cache/save@");
-    assert.notEqual(save, -1, name);
-    assert.match(job, /actions\/cache\/save@[0-9a-f]{40} # v/, name);
-    const condition = job
-      .slice(0, save)
-      .match(/^\s+if: (.*)$/gm)
-      .at(-1);
-    assert.match(
-      condition,
-      /if: github\.ref == 'refs\/heads\/main' && steps\.go-cache\.outputs\.cache-hit != 'true'$/,
-      name,
-    );
-  }
-});
-
-// Read-only text check: the platform jobs run the Go and Rust checks on macOS
-// and Windows runners, check out the repository line endings on Windows and
-// keep the Go suite without the Linux-only Postgres service.
-test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
-  const jobs = workflowJobs();
-  const goJob = jobs.get("go-platforms");
-  const rustJob = jobs.get("rust-platforms");
-  for (const job of [goJob, rustJob]) {
-    assert.match(job, /^ {6}fail-fast: false$/m);
-    assert.match(job, /^\s+runner: macos-latest$/m);
-    assert.match(job, /^\s+runner: windows-latest$/m);
-    assert.match(job, /^ {4}runs-on: \$\{\{ matrix\.runner \}\}$/m);
-    assert.match(job, /^\s+run: git config --global core\.autocrlf false$/m);
-    const lineEndings = job.indexOf("core.autocrlf false");
-    assert.ok(lineEndings < job.indexOf("actions/checkout@"));
-  }
-  assert.match(goJob, /^\s+run: go vet \.\/\.\.\.$/m);
-  assert.match(
-    goJob,
-    /GOARCH="\$other_arch" CGO_ENABLED=1 go vet \.\/\.\.\.$/m,
-  );
-  // Known failing packages leave only the blocking run; the job still tests
-  // them without blocking, and it fails when a listed package is gone.
-  assert.match(
-    goJob,
-    /^\s+go test -count=1 "\$\{tested\[@\]\}" \|\| status=\$\?$/m,
-  );
-  assert.match(goJob, /^\s+if go test -count=1 "\$package"; then$/m);
-  assert.match(goJob, /does not exist; remove it from the list/);
-  // bash 3.2 on macOS runners fails on an empty array expansion under
-  // `set -u`, so an empty list is expanded with the `+` form and skips the
-  // non-blocking run.
-  assert.match(
-    goJob,
-    /^\s+for package in \$\{known_failures\[@\]\+"\$\{known_failures\[@\]\}"\}; do$/m,
-  );
-  assert.match(goJob, /^\s+if \(\(\$\{#skipped\[@\]\} == 0\)\); then$/m);
-  assert.doesNotMatch(goJob, /services:|OWNSAND_E2E: "1"/);
-  assert.match(
-    rustJob,
-    /^\s+run: cargo clippy --workspace --all-targets --locked -- -D warnings$/m,
-  );
-  assert.match(rustJob, /^\s+run: cargo test --workspace --locked$/m);
-  assert.match(rustJob, /Swatinem\/rust-cache@[0-9a-f]{40}/);
-  assert.match(rustJob, /^\s+key: \$\{\{ matrix\.runner \}\}$/m);
-  assert.match(rustJob, /cygpath -w "\$cef_path"/);
-});
-
-// Read-only text check: the fixtures step runs only when the planner selects
-// fixtures, and it does not repeat the workspace package tests that the
-// workspace-packages and workspace-servers jobs run.
-test("CI workflow runs the fixtures in the quality job", () => {
-  assertQualityRunsFixtures(
-    readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
-  );
-});
-
-// The quality job has other fixtures-gated steps (for example the pending
-// changeset validation), so the `if` condition must belong to the step that
-// runs `pnpm test:tooling`, not merely appear somewhere in the job.
-function assertQualityRunsFixtures(workflowText) {
-  const jobs = workflowJobs(workflowText);
-  assert.match(
-    jobs.get("changes"),
-    /^ {6}fixtures: \$\{\{ steps\.plan\.outputs\.fixtures \}\}$/m,
-  );
-  const qualityJob = jobs.get("quality");
-  const steps = qualityJob
-    .split(/^(?= {6}- )/m)
-    .filter((step) => /^(?: {6}- | {8})run: pnpm test:tooling$/m.test(step));
-  assert.equal(steps.length, 1, "quality has not exactly one tooling step");
-  assert.match(
-    steps[0],
-    /^(?: {6}- | {8})if: needs\.changes\.outputs\.fixtures == 'true'$/m,
-  );
-  assert.doesNotMatch(qualityJob, /run: pnpm test$/m);
-}
-
-test("CI fixtures guard rejects a tooling step gated on another output", () => {
-  const text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  const toolingStep =
-    "        if: needs.changes.outputs.fixtures == 'true'\n        run: pnpm test:tooling\n";
-  assert.ok(text.includes(toolingStep));
-  // The changeset step keeps its fixtures condition, so only the tooling step
-  // condition differs from the checked-in workflow.
-  const mutated = text.replace(
-    toolingStep,
-    toolingStep.replace("outputs.fixtures", "outputs.format"),
-  );
-  assert.notEqual(mutated, text);
-  assert.match(
-    mutated,
-    /if: needs\.changes\.outputs\.fixtures == 'true'\n {8}run: scripts\/ci\/validate-changesets\.sh/,
-  );
-  assert.throws(() => assertQualityRunsFixtures(mutated), {
-    code: "ERR_ASSERTION",
-  });
-  // A condition that only a following step carries is not enough either.
-  const ungated = text.replace(toolingStep, "        run: pnpm test:tooling\n");
-  assert.throws(() => assertQualityRunsFixtures(ungated), {
-    code: "ERR_ASSERTION",
-  });
-});
-
-// Read-only text check: the workspace-packages and workspace-servers filters
-// are complements, so together they select every workspace package.
-test("CI workflow runs every workspace package in the workspace jobs", () => {
-  const jobs = workflowJobs();
-  const command = "pnpm exec turbo run build lint typecheck test --continue";
-  assert.match(
-    jobs.get("workspace-packages"),
-    new RegExp(`^\\s+run: ${command} '--filter=!\\./servers/\\*'$`, "m"),
-  );
-  assert.match(
-    jobs.get("workspace-servers"),
-    new RegExp(`^\\s+run: ${command} '--filter=\\./servers/\\*'$`, "m"),
-  );
-});
-
-// Read-only text check: the workflows job lints and audits the workflows with
-// pinned tools.
-test("CI workflow lints and audits the workflows", () => {
-  const workflowsJob = workflowJobs().get("workflows");
-  assert.match(workflowsJob, /actionlint@v\d+\.\d+\.\d+/);
-  assert.match(workflowsJob, /zizmorcore\/zizmor-action@[0-9a-f]{40}/);
 });
 
 test("planner skips a non-UTF-8 gitlink instead of failing", (t) => {
@@ -3264,7 +2726,7 @@ test("planner defers the verdict for a non-UTF-8 path and skips unsupported ones
   const unsupported = plan(f.cwd, f.base, f.commit());
   assert.equal(unsupported.format, false);
   // A formattable name selects formatting: the planner cannot evaluate the
-  // shared exclusions without Rstack, so the `quality` job's formatter gives
+  // shared exclusions without Rstack, so the `format` job's formatter gives
   // the verdict. It neither throws nor reports a missing path.
   assert.ok(writeRawNames(f, latin1Name(".ts")));
   const head = f.commit();
@@ -3276,9 +2738,10 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
     const f = fixture(t);
     if (!writeRawNames(f, raw)) return t.skip(unsupportedFileSystem);
     assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-      quality: true,
       format: true,
       fixtures: false,
+      fixtureTests: [],
+      changesets: false,
       go: false,
       rust: false,
       e2e: false,
@@ -3294,6 +2757,7 @@ function dependencyFreePlannerArgs(t) {
   for (const file of [
     "plan.mjs",
     "flaky-test.mjs",
+    "comparison.mjs",
     "empty-comparison.mjs",
     "format-changed.mjs",
     "workspace-packages.mjs",
@@ -3332,7 +2796,7 @@ assert.throws(() => createRequire(formatterUrl).resolve(rstackManifest), {
 
 test("planner without installed dependencies defers missing and non-regular entries", (t) => {
   // The planner cannot evaluate the shared exclusions, so it defers these
-  // paths, excluded or not, to the `quality` job's formatter.
+  // paths, excluded or not, to the `format` job's formatter.
   const plannerArgs = dependencyFreePlannerArgs(t);
   for (const name of ["vendor/lib.ts", "src/lib.ts"]) {
     for (const kind of ["missing", "directory", "symbolic link"]) {
@@ -3550,7 +3014,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -3696,12 +3160,12 @@ for (const relative of [true, false]) {
       {
         name: "go file under servers",
         change: () => f.write("servers/x/main.go", "package main\n// change\n"),
-        expected: { go: true, fixtures: false, e2e: false, quality: false },
+        expected: { go: true, fixtures: false, e2e: false, changesets: false },
       },
       {
         name: "shared runtime file at the root",
         change: () => f.write(".nvmrc", "22\n"),
-        expected: { go: true, fixtures: true, e2e: true, quality: true },
+        expected: { go: true, fixtures: true, e2e: true, changesets: true },
       },
       {
         name: "rust and go files in sibling directories",
@@ -3761,7 +3225,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(
