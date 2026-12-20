@@ -115,7 +115,7 @@ function fixture(t, turboCli = fakeTurbo) {
     join(root, "scripts", "ci", "workspace-node.mjs"),
     join(dir, "scripts", "ci", "workspace-node.mjs"),
   );
-  for (const script of [preflight, launcher]) {
+  for (const script of [preflight, launcher, "with-infisical.mjs"]) {
     copyFileSync(
       join(root, "scripts", "dev", script),
       join(dir, "scripts", "dev", script),
@@ -242,11 +242,15 @@ function run(
     probe = "refused",
     mode,
     psOptions,
+    infisical,
     args = [],
   },
 ) {
   const record = join(dir, "record.jsonl");
   const ps = createPsFixture(dir, psOptions);
+  if (infisical) {
+    writeFileSync(join(dir, "bin", "infisical"), infisical, { mode: 0o700 });
+  }
   const env = {
     ...shellEnvWithoutPortless(),
     HOME: home,
@@ -411,7 +415,103 @@ test("root dev exits before Turbo when the proxy preflight fails", (t) => {
   assert.match(result.stderr, /portless_proxy_start_failed/);
 });
 
-test("root dev skips the proxy preflight for Turbo inspection flags", (t) => {
+const fakeInfisical = `#!/bin/sh
+printf '"%s"\\n' "$*" >> "$FAKE_PORTLESS_RECORD"
+[ -f .infisical.yaml ] || exit 11
+[ -z "$INFISICAL_TOKEN$INFISICAL_PROFILE$TOKEN$LOG_LEVEL" ] || exit 12
+case "$*" in
+  "login status --silent")
+    echo "private session details"
+    [ -f session ] ;;
+  login)
+    echo "interactive login"
+    case "$FAKE_LOGIN" in
+      fail) exit 7 ;;
+      cancel) exit 0 ;;
+      interrupt) kill -TERM "$PPID" ;;
+      *) : > session ;;
+    esac ;;
+  *) exit 13 ;;
+esac
+`;
+const loginStatus = "login status --silent";
+const posixCli = {
+  skip: process.platform === "win32" && "needs a POSIX CLI fixture",
+};
+
+test("root dev signs in once before the proxy and Turbo", posixCli, (t) => {
+  const { dir, appDir } = fixture(t, recordTurboArgs);
+  writeFileSync(join(dir, ".infisical.yaml"), "");
+  const result = run(dir, {
+    script: launcher,
+    infisical: fakeInfisical,
+    mode: {
+      INFISICAL_TOKEN: "unused",
+      INFISICAL_PROFILE: "other",
+      TOKEN: "unused",
+      LOG_LEVEL: "debug",
+    },
+    args: ["--", "--help"],
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    loginStatus,
+    "login",
+    loginStatus,
+    ...startOnly(appDir),
+  ]);
+  assert.match(result.stdout, /^interactive login\n\["run","dev"/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private session details/);
+});
+
+test(
+  "root dev reuses the session even with Portless disabled",
+  posixCli,
+  (t) => {
+    const { dir } = fixture(t, recordTurboArgs);
+    writeFileSync(join(dir, ".infisical.yaml"), "");
+    writeFileSync(join(dir, "session"), "");
+    const result = run(dir, {
+      script: launcher,
+      infisical: fakeInfisical,
+      portless: "0",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [loginStatus]);
+    assert.deepEqual(JSON.parse(result.stdout).slice(0, 2), ["run", "dev"]);
+  },
+);
+
+for (const [outcome, status, calls] of [
+  ["fail", 7, [loginStatus, "login"]],
+  ["cancel", 1, [loginStatus, "login", loginStatus]],
+  ["interrupt", 143, [loginStatus, "login"]],
+  ["missing", 1, []],
+]) {
+  test(
+    `root dev stops before the proxy and Turbo on Infisical login failure (${outcome})`,
+    posixCli,
+    (t) => {
+      const { dir } = fixture(t, recordTurboArgs);
+      writeFileSync(join(dir, ".infisical.yaml"), "");
+      const result = run(dir, {
+        script: launcher,
+        infisical: outcome === "missing" ? undefined : fakeInfisical,
+        mode: { FAKE_LOGIN: outcome },
+      });
+      assert.equal(result.status, status, result.stderr);
+      assert.deepEqual(result.calls, calls);
+      assert.doesNotMatch(result.stdout, /"run"/);
+      if (outcome === "missing")
+        assert.match(result.stderr, /infisical ENOENT/);
+      else if (outcome === "interrupt")
+        assert.match(result.stderr, /root_dev_signal/);
+      else assert.match(result.stderr, /root_dev_infisical_login_failed/);
+    },
+  );
+}
+
+test("root dev skips both preflights for Turbo inspection flags", (t) => {
   for (const flag of [
     "--dry=json",
     "--dry-run",
@@ -422,6 +522,7 @@ test("root dev skips the proxy preflight for Turbo inspection flags", (t) => {
     "-h",
   ]) {
     const { dir } = fixture(t, recordTurboArgs);
+    writeFileSync(join(dir, ".infisical.yaml"), "");
     const result = run(dir, { script: launcher, proxyStatus: 3, args: [flag] });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.calls, [], flag);

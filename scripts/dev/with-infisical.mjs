@@ -378,8 +378,8 @@ function fetchVariables(folder) {
     const child = spawn("infisical", exportArguments(folder), {
       cwd: repositoryRoot,
       env: exportEnvironment(process.env),
-      // No standard input: a missing login fails instead of waiting for an
-      // interactive prompt. The CLI writes its errors to standard error.
+      // Package tasks cannot answer terminal prompts. The CLI can still open
+      // a browser, so root dev checks the session before starting Turbo.
       stdio: ["ignore", "pipe", "inherit"],
       shell: false,
     });
