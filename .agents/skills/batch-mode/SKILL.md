@@ -14,19 +14,19 @@ Apply these additional instructions to the current task only when a human explic
 
 The batch contains every Linear issue that matches both filters:
 
-- Team: `DELI` (Mono) or any of its sub-teams at any depth, for example `AI`.
+- Team: `ENG` (Mono) or any of its sub-teams at any depth, for example `AI`.
 - Status: `Todo`.
 
-Do not add issues from teams outside the `DELI` team tree or from other statuses, such as `Backlog`, `In Progress` or `In Review`, to the batch.
+Do not add issues from teams outside the `ENG` team tree or from other statuses, such as `Backlog`, `In Progress` or `In Review`, to the batch.
 
-1. Query Linear with `list_issues` (Linear MCP server), `team: "DELI"`, `includeSubTeams: true` and `state: "Todo"`. Request the `id`, `title`, `priority`, `labels`, `assignee`, `team` and `url` fields. Do not omit `includeSubTeams: true`: without it, the `DELI` key filter excludes the sub-teams.
+1. Query Linear with `list_issues` (Linear MCP server), `team: "ENG"`, `includeSubTeams: true` and `state: "Todo"`. Request the `id`, `title`, `priority`, `labels`, `assignee`, `team` and `url` fields. Do not omit `includeSubTeams: true`: without it, the `ENG` key filter excludes the sub-teams.
 2. When `hasNextPage` is `true`, fetch the next page with the returned `cursor` until all pages are read. Do not assume that the first page is complete.
-3. To confirm the team tree, run `list_teams` with `ancestorTeam: "DELI"`. Each sub-team has its own workflow statuses. If the `Todo` status of a team cannot be resolved, run `list_issue_statuses` for that team and use the status named `Todo`. Do not substitute another status.
-4. Report the batch as a list. For each issue, give the identifier (for example `DELI-<number>` or `AI-<number>`), the title, the team, the priority and the URL. If no issue matches, report that the batch is empty.
+3. To confirm the team tree, run `list_teams` with `ancestorTeam: "ENG"`. Each sub-team has its own workflow statuses. If the `Todo` status of a team cannot be resolved, run `list_issue_statuses` for that team and use the status named `Todo`. Do not substitute another status.
+4. Report the batch as a list. For each issue, give the identifier (for example `ENG-<number>` or `AI-<number>`), the title, the team, the priority and the URL. If no issue matches, report that the batch is empty.
 
 This list is the work list of the batch. Fix every issue in the list. Do not fix issues that are not in the list as part of the batch.
 
-Use the issue identifiers in this list, with their own team keys, for the `Closes <identifier>` and `Refs <identifier>` lines of each PR (for example `Closes DELI-<number>` or `Closes AI-<number>`). Follow [the issue tracker contract](../../../docs/repository-issue-tracker-contract.md).
+Use the issue identifiers in this list, with their own team keys, for the `Closes <identifier>` and `Refs <identifier>` lines of each PR (for example `Closes ENG-<number>` or `Closes AI-<number>`). Follow [the issue tracker contract](../../../docs/repository-issue-tracker-contract.md).
 
 ## Dependency Constraints
 

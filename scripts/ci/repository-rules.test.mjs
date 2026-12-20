@@ -201,9 +201,9 @@ test("Markdown links must resolve to a file and heading", (t) => {
 test("issue and pull request references are rejected in owned agent text only", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
-      "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in DELI-42.\n",
+      "# Demo\n\nOwns `apps/demo/` and `internal/util/`. Fixed in ENG-42.\n",
     "AGENTS.md":
-      "See https://github.com/delinoio/mono/pull/12.\nUse `DELI-<number>`.\n",
+      "See https://github.com/delinoio/mono/pull/12.\nUse `ENG-<number>`.\n",
     ".agents/skills/imported/SKILL.md": "---\nname: imported\n---\nAI-7\n",
     "skills-lock.json": '{"version":1,"skills":{"imported":{}}}\n',
   });
@@ -302,6 +302,20 @@ test("money fields are int64 micro-USD", (t) => {
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:4`,
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:5`,
     `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+  ]);
+});
+
+test("only the original Gateway Hybrid usage field keeps its v1 spelling", (t) => {
+  const path = "protos/delino/gateway/v1/hybrid.proto";
+  const root = fixture(t, {
+    [path]:
+      "// SPDX-License-Identifier: Apache-2.0\nmessage HybridUsage {\n  int64 micro_usd = 5;\n  int64 other_usd = 6;\n}\nmessage Other {\n  int64 micro_usd = 5;\n}\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/gateway/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} ${path}:4`,
+    `${RuleKind.MoneyField} ${path}:7`,
   ]);
 });
 
