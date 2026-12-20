@@ -958,9 +958,12 @@ test("task single workspace packages declare tasks and select workspace checks",
     }
     assert.ok(!releaseOnlyPackageDirs.includes(dir));
   }
-  // Go source and the data files that its Go tests embed both select the Go
-  // checks, because the package tasks run no Go.
+  // Embedded assets and schemas select the Go checks as well as workspace tests.
   for (const path of [
+    "cmds/delino-gateway/main.go",
+    "gateway/catalog/providers.csv",
+    "apps/delino-gateway/console.js",
+    "protos/delino/gateway/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",
     "cmds/sandcrew-bridge/internal/pins/pins.json",
     "cmds/sandcrew-bridge/internal/pins/npm/openai-codex/package-lock.json",

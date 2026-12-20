@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
+	for _, source := range []string{
+		"invalid: [", "a: 1\n---\nb: 2", "A: true\na: false",
+		"x: &x [1,2]\ny: *x", "x: !my-tag hi", "x: {<<: {a: 1}}", "[a,b]",
+		"provider: {API_KEY: do-not-print}", "auth: [{client-secret: do-not-print}]",
+		"url: https://foo:do-not-print@example.com", "url: https://example.com?key=do-not-print",
+		"a: " + strings.Repeat("x", 1<<20),
+	} {
+		if b, err := Parse(source); !errors.Is(err, ErrInvalid) || b != nil {
+			t.Errorf("unexpected result %v", err)
+		}
+	}
+	b, err := Parse("keyID: registered\namount: 9007199254740993\nenabled: true")
+	if err != nil || string(b) != `{"amount":9007199254740993,"enabled":true,"keyID":"registered"}` {
+		t.Fatalf("parse %s, %v", b, err)
+	}
+}
+
+func TestConfirmedRevisions(t *testing.T) {
+	var state State
+	now := time.Now()
+	live := json.RawMessage(`{"aliases":{"a/b":"old"},"limits":100}`)
+	registered := true
+	validate := func(json.RawMessage) error {
+		if !registered {
+			return errors.New("do-not-print")
+		}
+		return nil
+	}
+	run := func(action string, input request) (any, json.RawMessage, error) {
+		b, _ := json.Marshal(input)
+		return state.Execute("a", "config."+action, b, now, live, validate)
+	}
+	req := request{YAML: "aliases: {a/b: new}\nprovider: cloud"}
+	if _, next, err := run("apply", req); err != ErrConfirmation || next != nil {
+		t.Fatal("unconfirmed apply")
+	}
+	result, next, err := run("preview", req)
+	if err != nil || next != nil || len(state.Revisions) != 0 {
+		t.Fatal("preview mutated state", err)
+	}
+	p := result.(Preview)
+	want := []Change{{"/aliases/a~1b", "replace"}, {"/limits", "remove"}, {"/provider", "add"}}
+	if !reflect.DeepEqual(p.Changes, want) || p.Confirmation == "" {
+		t.Fatal(p)
+	}
+	req.Confirmation = p.Confirmation
+	old := live
+	live = json.RawMessage(`{"limits":200}`)
+	if _, next, err := run("apply", req); err != ErrConfirmation || next != nil {
+		t.Fatal("accepted stale confirmation")
+	}
+	live = old
+	registered = false
+	if _, next, err := run("apply", req); err != ErrInvalid || next != nil || len(state.Revisions) != 0 {
+		t.Fatal("accepted revoked credential", err)
+	}
+	registered = true
+	_, next, err = run("apply", req)
+	if err != nil || len(state.Revisions) != 2 || !bytes.Contains(next, []byte("new")) {
+		t.Fatal(err)
+	}
+	live = next
+	b, _ := json.Marshal(state)
+	var restored State
+	if err = json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	state = restored
+	rollback := request{Version: 1}
+	result, next, err = run("rollback", rollback)
+	if err != nil || next != nil {
+		t.Fatal(err)
+	}
+	rollback.Confirmation = result.(Preview).Confirmation
+	_, next, err = run("rollback", rollback)
+	if err != nil || !bytes.Equal(next, old) || len(state.Revisions) != 3 {
+		t.Fatal("rollback", err)
+	}
+	if _, _, err = state.Execute("b", "config.history", []byte("{}"), now, live, validate); err != ErrInvalid {
+		t.Fatal("cross-tenant history")
+	}
+}
+
+func TestImportProposal(t *testing.T) {
+	report, err := Import(`
+model_list:
+  - model_name: coding
+    litellm_params:
+      model: openai/gpt-4
+      api_key: do-not-print
+      api_base: https://example.test/v1
+      rpm: 1
+  - model_name: coding
+    litellm_params: {model: anthropic/claude}
+  - model_name: local
+    litellm_params: {model: openai/org/model}
+  - model_name: excluded
+    litellm_params: {model: test, api_base: "https://example.test?token=do-not-print"}
+router_settings:
+  fallbacks:
+    - coding: [local, coding, unknown]
+    - local: [coding]
+general_settings:
+  master_key: do-not-print
+`)
+	if err != nil || len(report.Routes) != 3 || len(report.Warnings) < 5 {
+		t.Fatal("incomplete report", err)
+	}
+	for _, r := range report.Routes[:2] {
+		if r.Alias != "coding" || !r.RequiresKey || !reflect.DeepEqual(r.Fallbacks, []string{"local"}) {
+			t.Fatal("bad route")
+		}
+	}
+	if len(report.Routes[2].Fallbacks) != 0 {
+		t.Fatal("cycle")
+	}
+	if report.Routes[0].Provider != "openai" || report.Routes[1].Provider != "anthropic" || report.Routes[2].Model != "org/model" {
+		t.Fatal("wrong provider or model")
+	}
+	b, _ := json.Marshal(report)
+	if bytes.Contains(b, []byte("do-not-print")) || !bytes.Contains(b, []byte("Duplicate alias")) {
+		t.Fatal("unsafe or incomplete warnings")
+	}
+}

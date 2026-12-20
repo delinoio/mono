@@ -22,6 +22,15 @@
 
 ## Project catalog
 
+### delino-gateway
+
+- [Project index](project-delino-gateway.md)
+- [Self-hosted gateway](servers-delino-gateway-contract.md)
+- [Operator command](cmds-delino-gateway-contract.md)
+- [Embedded console](apps-delino-gateway-contract.md)
+- [Connect RPC API](protos-delino-gateway-contract.md)
+- [Distribution](packages-delino-gateway-contract.md)
+
 ### delino-site
 
 - [Project index](project-delino-site.md)

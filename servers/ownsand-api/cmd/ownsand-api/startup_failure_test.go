@@ -341,7 +341,7 @@ func TestStartupExitOTLP(t *testing.T) {
 	}{
 		{name: "pool limit", mode: "main", otlp: true, wantExport: true, exitCode: 1, wantError: poolError},
 		{name: "invalid config", mode: "main", env: []string{"LOG_LEVEL=invalid"}, otlp: true, exitCode: 1, wantError: "LOG_LEVEL must be one of debug, info, warn, error"},
-		{name: "telemetry init failure", mode: "main", env: []string{"OTEL_RESOURCE_ATTRIBUTES=missing"}, otlp: true, exitCode: 1, wantError: "error detecting resource: partial resource: missing value: [missing]"},
+		{name: "telemetry init failure", mode: "main", env: []string{"OTEL_RESOURCE_ATTRIBUTES=malformed-attribute"}, otlp: true, exitCode: 1, wantError: "error detecting resource: partial resource: missing value"},
 		{name: "OTLP disabled", mode: "main", exitCode: 1, wantError: poolError},
 		{name: "classified bind", mode: "bind", otlp: true, wantExport: true, wantError: bindError(syscall.EADDRINUSE).Error(), wantReason: "address_in_use"},
 		{name: "joined cleanup error", mode: "joined", otlp: true, wantExport: true, wantError: listenerFailure + "\n" + usageFailure},

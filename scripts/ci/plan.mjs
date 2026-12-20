@@ -156,6 +156,8 @@ const workspaceTaskInputs = new Set([
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
+    // The Gateway workspace test inspects the CLI's transitive Linux imports.
+    path.startsWith("cmds/delino-gateway/") ||
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
@@ -296,6 +298,7 @@ export function isGoInput(path) {
     goWorkspaceInputs.has(path) ||
     path.startsWith(ownsandSdkPackage) ||
     goMigrations.some((prefix) => path.startsWith(prefix)) ||
+    path.startsWith("apps/delino-gateway/") ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
     path === workspaceNodeHelper ||

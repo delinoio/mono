@@ -139,7 +139,7 @@ const DocsFileNamePattern =
   /^(README|project-template|domain-template|repository-defaults|project-[a-z0-9-]+|(apps|cmds|servers|crates|protos|packages)-[a-z0-9-]+|repository-[a-z0-9-]+-contract)\.md$/;
 
 const IssueReferencePatterns = Object.freeze([
-  /\b(?:DELI|AI)-\d+\b/,
+  /\b(?:ENG|AI)-\d+\b/,
   /github\.com\/delinoio\/mono\/(?:pull|issues)\/\d+/,
   /linear\.app\/delinoio\/issue\//,
 ]);
@@ -564,7 +564,7 @@ export function checkIssueReferences(repo) {
             problem(
               RuleKind.IssueReference,
               `${path}:${index + 1}`,
-              `${match[0]}: describe the requirement instead; keep issue and pull request references in pull requests, Linear and CI records (use DELI-<number> for examples)`,
+              `${match[0]}: describe the requirement instead; keep issue and pull request references in pull requests, Linear and CI records (use ENG-<number> for examples)`,
             ),
           );
         }
@@ -819,7 +819,17 @@ export function checkMoneyFields(repo) {
           );
         if (field) {
           name = field[2];
-          valid = field[1] === "int64" && /_usd_micros$/.test(name);
+          // Keep the Gateway v1 name for existing Hybrid clients until v1
+          // retires. The type, field number and precision stay fixed.
+          const hybridUsage =
+            path === "protos/delino/gateway/v1/hybrid.proto" &&
+            line.trim() === "int64 micro_usd = 5;" &&
+            lines
+              .slice(0, index)
+              .findLast((text) => /^(message |})/.test(text)) ===
+              "message HybridUsage {";
+          valid =
+            field[1] === "int64" && (/_usd_micros$/.test(name) || hybridUsage);
         }
       } else {
         const column =
