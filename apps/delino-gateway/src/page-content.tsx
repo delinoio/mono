@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { CopyState, useCopyState } from "./clipboard";
 import type { DialogView } from "./dialog";
 import {
   display,
@@ -132,26 +133,8 @@ function Overview({
   data: Values;
   navigate: (page: Page) => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
+  const { state: copyState, copy } = useCopyState();
   const endpoint = location.origin + "/v1";
-
-  useEffect(() => {
-    return () => {
-      if (timer.current !== undefined) window.clearTimeout(timer.current);
-    };
-  }, []);
-
-  async function copyEndpoint() {
-    try {
-      await navigator.clipboard?.writeText(endpoint);
-      setCopied(true);
-      if (timer.current !== undefined) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  }
 
   return (
     <>
@@ -223,10 +206,20 @@ function Overview({
           </p>
           <div className="endpoint-row">
             <pre className="endpoint-box">{endpoint}</pre>
-            <button type="button" className="small" onClick={copyEndpoint}>
-              {copied ? "Copied" : "Copy"}
+            <button
+              type="button"
+              className="small"
+              onClick={() => copy(endpoint)}
+            >
+              {copyState === CopyState.Copied ? "Copied" : "Copy"}
             </button>
           </div>
+          {copyState === CopyState.Failed && (
+            <p className="notice" role="alert">
+              Could not copy automatically. Select and copy the endpoint
+              manually.
+            </p>
+          )}
           <pre className="code-block">
             {`OPENAI_BASE_URL=${endpoint}\nOPENAI_API_KEY=<your-virtual-key>\n# Use a configured model alias as the model`}
           </pre>

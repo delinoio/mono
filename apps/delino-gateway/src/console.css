@@ -1227,6 +1227,10 @@ strong.value {
   margin-top: 1rem;
 }
 
+.surface-card .endpoint-row + .notice {
+  margin-top: 0.75rem;
+}
+
 .endpoint-box {
   flex: 1;
   min-width: 0;

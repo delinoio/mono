@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from "react";
+import { CopyState, useCopyState } from "./clipboard";
 import { display, type Values } from "./operations";
 
 interface Run {
@@ -81,25 +81,7 @@ interface Props {
 }
 
 export function ResultContent({ method, data, oneTime, inspect }: Props) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-
-  useEffect(() => {
-    return () => {
-      if (timer.current !== undefined) window.clearTimeout(timer.current);
-    };
-  }, []);
-
-  async function copyValue(value: string) {
-    try {
-      await navigator.clipboard?.writeText(value);
-      setCopied(true);
-      if (timer.current !== undefined) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  }
+  const { state: copyState, copy: copyValue } = useCopyState();
 
   if (method === "run.get" && Array.isArray((data as Trace | null)?.Runs)) {
     const trace = data as Trace;
@@ -165,16 +147,23 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
         </p>
       )}
       {token && (
-        <div className="endpoint-row">
-          <pre className="endpoint-box">{token}</pre>
-          <button
-            type="button"
-            className="small"
-            onClick={() => copyValue(token)}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
+        <>
+          <div className="endpoint-row">
+            <pre className="endpoint-box">{token}</pre>
+            <button
+              type="button"
+              className="small"
+              onClick={() => copyValue(token)}
+            >
+              {copyState === CopyState.Copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+          {copyState === CopyState.Failed && (
+            <p className="notice" role="alert">
+              Could not copy automatically. Select and copy the token manually.
+            </p>
+          )}
+        </>
       )}
       <pre className="code-block">{formatted}</pre>
     </>
