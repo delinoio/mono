@@ -141,7 +141,13 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 
 	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
 		t.Run(map[string]string{requestGaugeQuery: "requests held", runnerGaugeQuery: "runners held"}[held], func(t *testing.T) {
-			var calls, heldCalls, heldEnded atomic.Int64
+			var calls, heldEnded atomic.Int64
+			// armed makes the held aggregate's next query pending. The test sets
+			// it only after the held aggregate published a complete sample. A
+			// query count cannot stand in for that: a sample is discarded when it
+			// completes after its own deadline, which a starved goroutine can
+			// cause even for the first query.
+			var armed, heldPending atomic.Bool
 			var fresh atomic.Int64 // sequence number returned to the free aggregate
 			// release ends the held query. The test closes it only after the free
 			// aggregate has published while the held query was still pending.
@@ -149,28 +155,34 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 			var releaseOnce sync.Once
 			releaseHeld := func() { releaseOnce.Do(func() { close(release) }) }
 			pending := make(chan struct{})    // closed when the held query is pending
+			expired := make(chan struct{})    // closed when the held query saw its own deadline pass
 			heldResult := make(chan error, 1) // context error that the held query saw at release
 			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				calls.Add(1)
 				if sql == held {
-					switch heldCalls.Add(1) {
-					case 1:
-						// The first query for the held aggregate completes, so a
-						// last complete sample exists.
+					if !armed.Load() {
+						// Complete samples, so that a last complete sample exists.
 						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
-					case 2:
-						// Stay pending past the query's own deadline, as a driver
-						// that ignores its context would, until the test releases it.
-						close(pending)
-						<-release
-						heldEnded.Add(1)
-						ctxErr := ctx.Err()
-						heldResult <- ctxErr
-						return nil, errors.Join(errors.New("held query released"), ctxErr)
-					default:
+					}
+					if !heldPending.CompareAndSwap(false, true) {
 						<-ctx.Done()
 						return nil, ctx.Err()
 					}
+					// Stay pending past the query's own deadline, as a driver
+					// that ignores its context would, until the test releases it.
+					// The query observes the deadline through ctx.Done() and not
+					// through elapsed time: the context records its expiry when its
+					// timer runs, which can be later than the deadline on a loaded
+					// machine, and the test must release the query only after
+					// that record exists.
+					close(pending)
+					<-ctx.Done()
+					close(expired)
+					<-release
+					heldEnded.Add(1)
+					ctxErr := ctx.Err()
+					heldResult <- ctxErr
+					return nil, errors.Join(errors.New("held query released"), ctxErr)
 				}
 				return gaugeFixtureRows(sql, kind, normal, linux, fresh.Add(1)+1), nil
 			}
@@ -209,13 +221,30 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 			}
 
 			deadline := time.Now().Add(fixtureDeadline)
+			// Arm the held query only once its aggregate published a complete sample.
+			for s := published.Load(); s == nil || heldCount(s) != 1; s = published.Load() {
+				if time.Now().After(deadline) {
+					t.Fatal("held aggregate did not publish a complete sample")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			armed.Store(true)
 			select {
 			case <-pending:
 			case <-time.After(fixtureDeadline):
 				t.Fatal("held query did not become pending")
 			}
-			// Fresh samples are counted from the moment the held query is pending,
-			// and only while it has not ended.
+			// The held query outlives its own deadline. Wait for the query to see
+			// that deadline: the number of fresh samples that the free gauge
+			// published cannot stand in for it, because two samples can be less
+			// than one interval apart, and a context can lag behind its deadline.
+			select {
+			case <-expired:
+			case <-time.After(fixtureDeadline):
+				t.Fatal("held query did not reach its own deadline")
+			}
+			// Fresh samples are counted from the moment the held query has
+			// passed its deadline, and only while it has not ended.
 			var seen int64
 			if s := published.Load(); s != nil {
 				seen = freeCount(s)
@@ -238,7 +267,7 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 				t.Fatal("held query ended before it was released")
 			}
 
-			// Release the pending query. Its own deadline passed while the free
+			// Release the pending query. Its own deadline passed before the free
 			// aggregate published, and the delayed gauge kept its last complete counts.
 			releaseHeld()
 			select {

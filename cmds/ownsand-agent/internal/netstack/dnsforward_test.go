@@ -5,9 +5,13 @@ package netstack
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,26 +107,63 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 	return packed
 }
 
+// Ports of the dynamic range (IANA), from which the retry picks its candidates.
+const (
+	dynamicPortFirst = 49152
+	dynamicPortLast  = 65535
+)
+
+// bindLoopbackPair binds a UDP socket and a TCP listener to one loopback
+// port. The host nameserver list of the code under test has one address for
+// both transports, so the fake nameserver needs the same port number twice.
+//
+// Workaround: the first attempt lets the OS pick the UDP port, and every
+// later attempt tries a random port of the dynamic range. Windows hands out
+// the ports of port 0 binds one after the other from a random start, and the
+// runners reserve blocks of 100 or more TCP ports (Hyper-V and WinNAT; `netsh
+// int ipv4 show excludedportrange protocol=tcp`, for example 49697-49896),
+// which the UDP allocator does not skip. A UDP port inside such a block
+// cannot be bound for TCP (WSAEACCES, "forbidden by its access permissions"),
+// and a loop of port 0 binds then walks along the block, so a plain retry
+// fails every time and parallel tests share the walk. Random candidates leave
+// the block at once. Remove the random retry when the tests need no port
+// shared by UDP and TCP, for example when the forwarder accepts a dialer.
+// listenUDP and listenTCP are the binds, which a test replaces.
+func bindLoopbackPair(
+	listenUDP func(addr string) (net.PacketConn, error),
+	listenTCP func(addr string) (net.Listener, error),
+	attempts int,
+) (net.PacketConn, net.Listener, error) {
+	var failures []error
+	for attempt := range attempts {
+		addr := "127.0.0.1:0"
+		if attempt > 0 {
+			addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(dynamicPortFirst+rand.IntN(dynamicPortLast-dynamicPortFirst+1)))
+		}
+		pc, err := listenUDP(addr)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		ln, err := listenTCP(pc.LocalAddr().String())
+		if err == nil {
+			return pc, ln, nil
+		}
+		pc.Close()
+		failures = append(failures, err)
+	}
+	return nil, nil, errors.Join(failures...)
+}
+
 func startFakeHostDNS(t *testing.T) *fakeHostDNS {
 	t.Helper()
 	f := &fakeHostDNS{}
-	var pc net.PacketConn
-	var ln net.Listener
-	for range 50 {
-		var err error
-		pc, err = net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		ln, err = net.Listen("tcp4", pc.LocalAddr().String())
-		if err == nil {
-			break
-		}
-		pc.Close()
-		pc = nil
-	}
-	if pc == nil {
-		t.Fatal("no loopback port is free for both UDP and TCP")
+	pc, ln, err := bindLoopbackPair(
+		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
+		func(addr string) (net.Listener, error) { return net.Listen("tcp4", addr) },
+		50)
+	if err != nil {
+		t.Fatalf("no loopback port is free for both UDP and TCP: %v", err)
 	}
 	f.addr = pc.LocalAddr().String()
 	t.Cleanup(func() { pc.Close(); ln.Close() })
@@ -165,6 +206,54 @@ func startFakeHostDNS(t *testing.T) *fakeHostDNS {
 		}
 	}()
 	return f
+}
+
+// A UDP port that TCP cannot bind, as inside the reserved port blocks of the
+// Windows runners, does not fail the helper: the retry leaves the block. The
+// fake TCP bind rejects the 200 ports from the first UDP port, which is where
+// a sequential allocator walks, and the helper must still find a free pair.
+func TestBindLoopbackPairLeavesReservedBlock(t *testing.T) {
+	t.Parallel()
+	errReserved := errors.New("bind: an attempt was made to access a socket in a way forbidden by its access permissions")
+	var blockFirst atomic.Int64
+	rejected := 0
+	pc, ln, err := bindLoopbackPair(
+		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
+		func(addr string) (net.Listener, error) {
+			_, portText, _ := net.SplitHostPort(addr)
+			port, _ := strconv.Atoi(portText)
+			blockFirst.CompareAndSwap(0, int64(port))
+			if first := int(blockFirst.Load()); port >= first && port < first+200 {
+				rejected++
+				return nil, errReserved
+			}
+			return net.Listen("tcp4", addr)
+		}, 50)
+	if err != nil {
+		t.Fatalf("bindLoopbackPair: %v", err)
+	}
+	defer pc.Close()
+	defer ln.Close()
+	if rejected == 0 {
+		t.Error("the fake reserved block rejected no port, so the test covered nothing")
+	}
+	if pc.LocalAddr().String() != ln.Addr().String() {
+		t.Errorf("UDP %v and TCP %v use different addresses", pc.LocalAddr(), ln.Addr())
+	}
+}
+
+// When no pair is free, the error carries the cause of every attempt, so a
+// failure on a runner names the bind error and not only the attempt count.
+func TestBindLoopbackPairReportsEveryFailure(t *testing.T) {
+	t.Parallel()
+	errTCP := errors.New("tcp bind refused")
+	_, _, err := bindLoopbackPair(
+		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
+		func(string) (net.Listener, error) { return nil, errTCP },
+		3)
+	if !errors.Is(err, errTCP) || strings.Count(err.Error(), errTCP.Error()) != 3 {
+		t.Fatalf("error = %v, want three tcp bind failures", err)
+	}
 }
 
 // forwardNetwork starts a sandbox network whose gateway forwards the generic

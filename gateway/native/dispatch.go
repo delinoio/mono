@@ -196,6 +196,10 @@ func failure(status int, code string, retryable bool) Result {
 // that callers can select an eligible fallback or write a sanitized envelope.
 func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q Request, t Target) Result {
 	start := time.Now()
+	// Workaround: the Windows clock can report no elapsed time for a response
+	// that arrives at once, and Result.First == 0 means "no output yet". Report
+	// at least one nanosecond. Remove it if Result gains an explicit flag.
+	elapsed := func() time.Duration { return max(time.Since(start), time.Nanosecond) }
 	q, err := q.Resolve(t.Model)
 	if err != nil {
 		return failure(400, "invalid_request", false)
@@ -323,7 +327,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			return interrupted()
 		}
 		reset(0)
-		res.First = time.Since(start)
+		res.First = elapsed()
 		if t.Filter != nil {
 			body, err = t.Filter(body)
 			if err != nil {
@@ -364,7 +368,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		}
 		if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) && !keepalive(payload) {
 			if res.First == 0 {
-				res.First = time.Since(start)
+				res.First = elapsed()
 			}
 			reset(t.Idle)
 		}

@@ -255,11 +255,11 @@ func getRequest(ctx context.Context, work sandrunv1connect.WorkServiceClient, or
 }
 
 // waitRequestState polls a request until it reaches state. Every read runs under
-// the shared budget deadline, so a stalled GetRequest ends the wait with the
-// expected-state timeout report instead of hanging the test.
-func waitRequestState(budget time.Duration, work sandrunv1connect.WorkServiceClient, organizationID, id string, state sandrunv1.RequestState) (*sandrunv1.Request, error) {
+// ctx, the shared deadline of the wait, so a stalled GetRequest ends the wait
+// with the expected-state timeout report instead of hanging the test.
+func waitRequestState(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID, id string, state sandrunv1.RequestState) (*sandrunv1.Request, error) {
 	var r *sandrunv1.Request
-	err := waitObserved(budget, "request "+state.String(), func(ctx context.Context) (bool, error) {
+	err := waitObservedUntil(ctx, "request "+state.String(), func(ctx context.Context) (bool, error) {
 		got, err := getRequest(ctx, work, organizationID, id)
 		if err != nil {
 			return false, err
@@ -272,7 +272,9 @@ func waitRequestState(budget time.Duration, work sandrunv1connect.WorkServiceCli
 
 func (w *agentWorld) waitRequest(t *testing.T, id string, state sandrunv1.RequestState) *sandrunv1.Request {
 	t.Helper()
-	r, err := waitRequestState(observeBudget, w.env.User(w.org.Owner).Work, w.org.ID, id, state)
+	ctx, cancel := context.WithTimeout(t.Context(), observeBudget)
+	defer cancel()
+	r, err := waitRequestState(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id, state)
 	if err != nil {
 		t.Fatal(err)
 	}
