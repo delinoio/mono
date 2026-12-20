@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/delinoio/mono/cmds/sandrun/internal/syncpath"
+	"github.com/delinoio/mono/go/sandrun"
+	"github.com/delinoio/mono/go/uuidv7"
+)
+
+const transferHistoryLimit = 64
+
+// transferDrainTimeout bounds how long Run waits for canceled transfer
+// workers at shutdown. A canceled sync or download releases its guest sync
+// lock and removes its staging directory with a few cleanup RPCs on a
+// context that outlives the cancellation, so the workers need a short grace
+// period before the process exits. A worker that cannot finish (for example,
+// the cleanup RPC hangs) never delays the exit beyond this bound.
+const transferDrainTimeout = 10 * time.Second
+
+// drainTransfers cancels the transfers, rejects new ones and waits up to the
+// drain timeout for the running workers to return.
+func (s *Server) drainTransfers() {
+	s.cancel()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		s.transferWorkers.Wait()
+		close(drained)
+	}()
+	timer := time.NewTimer(s.cfg.drainTimeout)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		s.cfg.Logger.Warn("sandrun mcp transfers did not stop before the shutdown drain ended", "drain_timeout", s.cfg.drainTimeout.String())
+	}
+}
+
+type syncArgs struct {
+	SessionID   string `json:"session_id" jsonschema:"the dev session ID"`
+	LocalPath   string `json:"local_path,omitempty" jsonschema:"local directory in a Git working tree; default: the server's working directory"`
+	Force       bool   `json:"force,omitempty" jsonschema:"remove a sync lock that a stopped sync left"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the end, 0 to 50, default 50"`
+}
+
+type downloadArgs struct {
+	SessionID   string `json:"session_id" jsonschema:"the dev session ID"`
+	GuestPath   string `json:"guest_path" jsonschema:"guest file or directory: absolute, or relative to the workspace path"`
+	LocalPath   string `json:"local_path" jsonschema:"local destination; relative paths start at the server's working directory"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the end, 0 to 50, default 50"`
+}
+
+type transferStatusArgs struct {
+	TransferID  string `json:"transfer_id" jsonschema:"the transfer_id of a sync or download result"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the end, 0 to 50, default 50"`
+}
+
+// Progress is the progress of a running transfer.
+type Progress struct {
+	Phase      string `json:"phase"`
+	BytesDone  int64  `json:"bytes_done"`
+	BytesTotal int64  `json:"bytes_total,omitempty"`
+}
+
+type transferResult struct {
+	TransferID string                  `json:"transfer_id"`
+	Kind       string                  `json:"kind"`
+	Running    bool                    `json:"running"`
+	Progress   *Progress               `json:"progress,omitempty"`
+	Sync       *sandrun.SyncResult     `json:"sync,omitempty"`
+	Download   *sandrun.DownloadResult `json:"download,omitempty"`
+}
+
+// transfer is one sync or download that runs in the server process.
+type transfer struct {
+	id       string
+	kind     string
+	done     chan struct{}
+	mu       sync.Mutex
+	progress sandrun.TransferProgress
+	sync     *sandrun.SyncResult
+	download *sandrun.DownloadResult
+	err      error
+}
+
+func (t *transfer) onProgress(p sandrun.TransferProgress) {
+	t.mu.Lock()
+	t.progress = p
+	t.mu.Unlock()
+}
+
+func (s *Server) startTransfer(kind string, run func(ctx context.Context, t *transfer)) (*transfer, error) {
+	id, err := uuidv7.NewString()
+	if err != nil {
+		return nil, err
+	}
+	t := &transfer{id: id, kind: kind, done: make(chan struct{})}
+	s.mu.Lock()
+	if s.closed || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		// Shutdown cancels the context before it closes admission.
+		return nil, context.Canceled
+	}
+	s.transfers[id] = t
+	s.transferWorkers.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.transferWorkers.Done()
+		defer s.finishTransfer(t)
+		// The transfer runs on the server context, not the tool call, so
+		// it continues after the call returns.
+		run(s.ctx, t)
+	}()
+	return t, nil
+}
+
+// finishTransfer records the outcome and signals waiters under the same
+// lock as registry lookups. A waiter that already has t can still use it.
+func (s *Server) finishTransfer(t *transfer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if oldest := s.completeIDs[s.nextCompleteSlot]; oldest != "" {
+		delete(s.transfers, oldest)
+	}
+	s.completeIDs[s.nextCompleteSlot] = t.id
+	s.nextCompleteSlot = (s.nextCompleteSlot + 1) % transferHistoryLimit
+	close(t.done)
+}
+
+// awaitTransfer waits up to wait and returns the result or the progress.
+func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Duration) (transferResult, error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-t.done:
+	case <-timer.C:
+	case <-ctx.Done():
+	case <-s.ctx.Done():
+	}
+	if s.cfg.afterTransferWait != nil {
+		s.cfg.afterTransferWait()
+	}
+	if err := s.ctx.Err(); err != nil {
+		return transferResult{}, toolError(err)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := transferResult{TransferID: t.id, Kind: t.kind}
+	select {
+	case <-t.done:
+		if t.err != nil {
+			return r, toolError(t.err)
+		}
+		r.Sync, r.Download = t.sync, t.download
+	default:
+		r.Running = true
+		r.Progress = &Progress{Phase: t.progress.Phase.String(), BytesDone: t.progress.BytesDone, BytesTotal: t.progress.BytesTotal}
+		if t.progress.Phase == 0 {
+			r.Progress.Phase = sandrun.TransferPreparing.String()
+		}
+	}
+	return r, nil
+}
+
+func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) (*mcp.CallToolResult, transferResult, error) {
+	wait, err := s.waitDuration(in.WaitSeconds)
+	if err != nil {
+		return nil, transferResult{}, err
+	}
+	c, err := s.client(ctx)
+	if err != nil {
+		return nil, transferResult{}, err
+	}
+	handOffToolDeadline(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
+	dir := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
+	t, err := s.startTransfer("sync", func(tctx context.Context, t *transfer) {
+		res, err := c.Sync(tctx, sandrun.SyncParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, LocalDir: dir, Force: in.Force, Progress: t.onProgress})
+		t.mu.Lock()
+		t.sync, t.err = res, err
+		t.mu.Unlock()
+		s.cfg.Logger.Info("sandrun mcp sync ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
+	})
+	if err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	r, err := s.awaitTransfer(ctx, t, wait)
+	return nil, r, err
+}
+
+func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downloadArgs) (*mcp.CallToolResult, transferResult, error) {
+	wait, err := s.waitDuration(in.WaitSeconds)
+	if err != nil {
+		return nil, transferResult{}, err
+	}
+	if in.GuestPath == "" || in.LocalPath == "" {
+		return nil, transferResult{}, invalid("guest_path and local_path are required")
+	}
+	c, err := s.client(ctx)
+	if err != nil {
+		return nil, transferResult{}, err
+	}
+	handOffToolDeadline(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	wait = remainingWait(ctx, wait)
+	local := syncpath.FromWorkDir(s.cfg.WorkDir, in.LocalPath)
+	t, err := s.startTransfer("download", func(tctx context.Context, t *transfer) {
+		res, err := c.Download(tctx, sandrun.DownloadParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID, GuestPath: in.GuestPath, LocalPath: local, Progress: t.onProgress})
+		t.mu.Lock()
+		t.download, t.err = res, err
+		t.mu.Unlock()
+		s.cfg.Logger.Info("sandrun mcp download ended", "transfer_id", t.id, "dev_session_id", in.SessionID, "code", codeText(err))
+	})
+	if err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	r, err := s.awaitTransfer(ctx, t, wait)
+	return nil, r, err
+}
+
+func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in transferStatusArgs) (*mcp.CallToolResult, transferResult, error) {
+	wait, err := s.waitDuration(in.WaitSeconds)
+	if err != nil {
+		return nil, transferResult{}, err
+	}
+	s.mu.Lock()
+	t := s.transfers[in.TransferID]
+	s.mu.Unlock()
+	if t == nil {
+		// wait_seconds controls polling. The local credential check uses the tool cap.
+		return withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.missingTransferStatus))(ctx, nil, noArgs{})
+	}
+	r, err := s.awaitTransfer(ctx, t, wait)
+	if err != nil {
+		return nil, r, err
+	}
+	// awaitTransfer also wakes when the caller ends. Unlike sync and download,
+	// whose tool deadline hands the started transfer back as a snapshot, a
+	// status poll has no transfer to hand off: report the caller's end, even
+	// with a zero wait. The transfer stays pollable with a fresh context.
+	if err := ctx.Err(); err != nil {
+		return nil, transferResult{}, toolError(err)
+	}
+	return nil, r, nil
+}
+
+func (s *Server) missingTransferStatus(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, transferResult, error) {
+	if _, err := s.client(ctx); err != nil {
+		return nil, transferResult{}, err
+	}
+	return nil, transferResult{}, toolError(connect.NewError(connect.CodeNotFound, fmt.Errorf("no transfer with this transfer_id is available in this server process. The process keeps only the %d most recent sync or download outcomes, including failures", transferHistoryLimit)))
+}
+
+func codeText(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return connect.CodeOf(err).String()
+}
