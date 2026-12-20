@@ -27,7 +27,7 @@ const CodexVersion = "0.173.0-alpha.4"
 // they are).
 //
 // renovate: datasource=node-version depName=node
-const NodeVersion = "24.22.3"
+const NodeVersion = "24.24.0"
 
 // nodeChecksumsVersion is the Node.js version of nodeSHA256.
 const nodeChecksumsVersion = "24.22.3"

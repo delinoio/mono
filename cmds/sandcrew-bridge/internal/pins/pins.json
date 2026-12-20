@@ -3,7 +3,7 @@
   "runtimes": {
     "node": {
       "renovate": "datasource=node-version depName=node",
-      "version": "24.22.3",
+      "version": "24.24.0",
       "checksumsVersion": "24.22.3",
       "reportedVersion": "v24.22.3",
       "targets": {
