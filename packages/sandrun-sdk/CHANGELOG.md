@@ -1,5 +1,16 @@
 # sandrun-sdk
 
+## 0.0.2
+
+### Patch Changes
+
+- 06e0e82: Read the organization of `SandRunClient.watchQueue` when the first stream opens, like the standalone `watchQueue`.
+- 889c67b: Finish a stream read that an external abort interrupted even when the upstream read settles during the abort and the upstream cleanup stalls.
+- 00a4e38: Report the abort reason of the signal that the exec collector followed, even when the caller clears or replaces the `signal` property of the input while the exec runs.
+- 9623c82: Keep request fields that an inherited getter provides, such as a class `pageSize` getter, on every page of a pagination iterator.
+- Updated dependencies [cb314a3]
+  - @delino/sandrun-protos@0.0.2
+
 ## 0.0.1
 
 ### Patch Changes

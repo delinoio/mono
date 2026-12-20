@@ -1,5 +1,44 @@
 # delino-i18n
 
+## 0.1.1
+
+### Patch Changes
+
+- 7e04cad: A line that holds one whitespace-free URL is now compared whole, so a changed path or query after Unicode punctuation such as `。` in the URL is rejected. A URL followed by prose punctuation or text keeps the previous behavior.
+- 2eb03c0: Accept letters of either case in the primary subtag of a registry language tag such as `PT-BR`. The written spelling is kept for catalog and route paths.
+- 2eb03c0: Allow `plural()` calls on a `Translator` that was built without explicit keys, which the wide `string` key type rejected at compile time. An explicit key union still rejects unknown plural groups.
+- 2eb03c0: Match Markdown reference labels with CommonMark case folding and whitespace collapsing, so labels such as `STRASSE` and `Straße` resolve to one definition in the generator and the check.
+- 2eb03c0: Compare the keys of a frontmatter mapping as a set, so a translated page that lists `description` before `title` no longer fails with `Translation changed protected frontmatter fields`.
+- 2eb03c0: Skip YAML block scalar bodies when scanning frontmatter `link:` fields, so a `link:` line inside a literal or folded `description` is no longer route-checked or rewritten with a locale prefix.
+- 9ed3d9e: Read only the selected language's catalog in `delino-i18n translate <lang>`, so a malformed catalog of another language no longer blocks a targeted run.
+- 2eb03c0: Keep one blank line where a source-only section is removed from the translation projection, so a paragraph before it and `---` after it no longer join into a setext heading.
+- 2eb03c0: Keep `logout` successful when the remote token revocation fails or is not confirmed: the local credentials are cleared, one warning is printed and the command exits with code 0. The account lock wait now uses a monotonic clock.
+- 2eb03c0: Treat a backtick in a reference definition title or in a quoted inline HTML attribute as literal text, so it no longer pairs with a real code span and removes that span from the protected ranges.
+- 2eb03c0: Skip a link reference definition that only image references use, such as `[logo]: /icon.svg`, when localizing or route-checking destinations, so an asset path no longer fails with `Unknown document route`.
+- ebd9b31: Treat the outer destination of a link that contains another link as literal text, so route localization and the protected-link check no longer rewrite or protect it.
+- e46a358: A frontmatter `link` value on the line after its key now gets the locale prefix and the document route check in every layout: with CRLF line endings and a following field, and inside a flow mapping. An unknown route in these layouts now fails with the offline diagnostic instead of passing.
+- 2eb03c0: Pair Markdown code spans within one GFM table cell, so an unmatched backtick in a cell no longer pairs with a backtick in the next cell and the real code span stays protected.
+- 2eb03c0: Protect a code span after an angle-bracket autolink whose destination holds a backtick. The scanner now skips the whole autolink, so `validateTranslation` rejects a translation that changes that code span.
+- 2eb03c0: Protect email autolinks and URI autolinks of any scheme, such as `<support@example.test>` and `<tel:+15550100>`, so generation and `check` reject a translation that changes, drops or duplicates them.
+- 6556ba0: Read a doubled quote in a single-quoted YAML `link` value as an escaped quote, so the route check and the locale prefix see the whole route.
+- 2eb03c0: Recognize link reference definitions at any list item depth, such as after a wide ordered marker (`10. `) or inside a nested list item, so the tool protects them, adds the language prefix to their routes and checks their routes.
+- 2eb03c0: Recognize link reference definitions after a block quote or list marker and definitions with a multi-line label, so the tool adds the language prefix to their routes and rejects a changed destination.
+- 6556ba0: Resolve a Markdown link destination with backslash escapes, character references or a literal `%` to its document route, so English-only routes keep their spelling without a locale prefix, source-only validation accepts them, and a lone `%` no longer fails the tool.
+- 2eb03c0: Fix three Markdown scanner mistakes: a link no longer pairs across blocks, a thematic break after a reference definition is no longer a Setext heading, and a line of backticks inside a raw `<pre>` block no longer opens a fence.
+- 2eb03c0: Treat a fence marker line inside an HTML block of type 3 to 7 as HTML content, so it no longer swallows the real code block after the HTML block and translation validation protects that block.
+- 2eb03c0: Treat a line such as `[guide]: /guide incidental prose` as prose, not a link reference definition, so the tool no longer protects, localizes or route-checks it.
+- 1c21145: Reject an English page whose document route equals the route of a generated locale page, such as `ko/index.md` and the generated Korean home `/ko`, so `check` and `translate` fail with `Duplicate document route` that names both pages instead of merging the routes silently.
+- 29abac1: Treat a `{#id}` heading marker inside emphasis, strong emphasis, strikethrough or an inline link or image label as part of the generated anchor, so translation generation and `check` reject a translation that moves an explicit heading ID into such a span.
+- 4f6f13a: Keep the persistence write of the applied language when a later language selection fails to load its catalog.
+- 7236339: A GFM footnote definition such as `[^1]: See the guide.` is now prose, not a link reference definition. The tool no longer protects its first word as a destination or adds a language prefix to it, the source-only route check skips it, and translation validation lets its text change. Links inside the footnote text keep their protection.
+- d09790e: Keep the latest language selection of any tab in the push notification language when queued writes overlap.
+- 940be27: A frontmatter `link:` value on the line after a block key, indented deeper than the key and optionally after a comment, is now a document route. The tool adds the language prefix to a plain or quoted route there and the source-only route check rejects an unknown one, as for a value on the key's line. A block scalar or nested mapping under the key stays unchanged.
+- 19692d9: A link reference definition without a title now covers the spaces and tabs that end its line. An adjacent definition on the next line after such whitespace is now a definition too, so the tool adds the language prefix to its destination and translation validation protects it.
+- 4f6f13a: Resolve a pending language selection whose catalog load fails after its provider unmounted, as the contract states.
+- baf6122: Keep the latest explicit language selection as the language of push notifications when tabs write it out of order.
+- 956d5f7: A Markdown-shaped string in YAML frontmatter, such as a link inside a quoted `description`, is no longer given a language prefix or route-checked. Only the document body is scanned for Markdown routes, while YAML `link` fields still localize.
+- 3291d2f: The text of an HTML comment is no longer scanned for links. A link-like text, reference definition or autolink inside a comment is not protected, route-checked or given a language prefix, so a translation can change it, while a real link next to the comment keeps all three.
+
 ## 0.1.0
 
 ### Minor Changes

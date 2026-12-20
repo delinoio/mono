@@ -1,5 +1,26 @@
 # ownsand-sdk
 
+## 0.0.2
+
+### Patch Changes
+
+- 2eb03c0: Cancel the pending response body of an abandoned `CreateSandbox` attempt or relay stream once, and release its original body lock without waiting for `cancel()`.
+- 2eb03c0: Discard a peer setup that finishes after a relay fallback was committed. The unused session is closed, so the waiting callers and later operations no longer use different data paths.
+- 2eb03c0: Discard a `GetSandbox` reply that arrives after the caller aborted. `Sandbox.get()` and `waitUntilStable()` now reject with the abort reason and leave `sandbox.info` unchanged.
+- 2eb03c0: End a relay stream with the idle error when bytes arrive at or after the 90-second idle cutoff and the consumer holds no event, instead of letting those bytes extend the stream.
+- 1cf77e0: Fail an AuthorizeRelay error reply that arrives at or after the 60-second window cutoff with the documented deadline error, even when the deadline timer has not run yet.
+- 2eb03c0: Keep the system clock sleep until its monotonic deadline. A timer that fires up to 1 ms early no longer ends the sandbox create retry window before its 60-second deadline.
+- 2eb03c0: Keep the signal that `Sandbox.readFile()` was created with. Replacing `options.signal` afterwards no longer detaches the read, and an abort of the original signal rejects it with its exact reason.
+- 57d065f: `Sandbox.waitUntilStable()` now keeps the cancellation signal that the call received. A change to `options.signal` while the poll waits no longer replaces it, so the abort rejects with its exact reason and the wait sends no extra poll.
+- 2eb03c0: Reject a peer session that finishes opening after its ICE connection has failed, so the handle falls back to the relay instead of using a dead peer path.
+- 2eb03c0: Reject a relay write that the caller aborted while the attempt timer was stopping, instead of resolving it when the final acknowledgement is consumed.
+- 64f3614: Reject a sandbox creation response whose sandbox has an empty ID.
+- 2eb03c0: Reject a bearer token that holds whitespace or a control character inside it with a redacted credential error before any request is sent.
+- 0f3846b: A relay response body that wraps the body of a custom `fetch` now releases its lock on the original response body when the source ends or fails, and not only after an abort or a cancel. The original body is unlocked after its last byte, and a failed source read still reports the original error.
+- 6002352: Keep the sandbox placement of the `createSandbox` call across retries, so a later change to the caller's placement does not change the retried request.
+- 2eb03c0: Tolerate an error cause that cannot be read during billing detection. `isBillingError` now returns `false` instead of throwing the getter's exception and losing the original error.
+- 3da71fb: `Sandbox.readFile` now returns the exported `FileReadStream` type, whose iterator is an async generator. The documented `iterator.throw(value)` and `iterator.return()` calls type-check without a non-null assertion. The runtime behavior is unchanged.
+
 ## 0.0.1
 
 ### Patch Changes

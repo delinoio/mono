@@ -1,5 +1,84 @@
 # @servers/sandrun-api
 
+## 0.2.0
+
+### Minor Changes
+
+- 3eb51c1: Push continuous CPU and heap profiles to Grafana Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set. An empty `PYROSCOPE_SERVER_ADDRESS` keeps profiling off. `PYROSCOPE_CF_ACCESS_CLIENT_ID` and `PYROSCOPE_CF_ACCESS_CLIENT_SECRET` set the optional Cloudflare Access service token that the uploads send, and `server_started` records `continuous_profiling`.
+
+### Patch Changes
+
+- 50240d6: Return the context error from the shared retry backoff sleep when the context has already ended, including for zero and short delays.
+- 15c972c: Complete shutdown within the configured drain deadline when lease-loss cleanup is still running, and keep in-process lease reacquisition from overlapping unfinished cleanup.
+- b371f98: Cancel a pending public or metrics listener bind when a stop signal arrives, so SandRun exits promptly instead of waiting for hostname resolution, and keep reporting listener failures that are not the cancellation.
+- c9954aa: Close the PostgreSQL session of the migration lock connection when the advisory unlock fails, so a pooled session never goes back to the pool while it holds the lock.
+- 2eb03c0: Redact the whitespace-trimmed form of the API key in SDK errors, as well as the form the caller gave, because Go's HTTP/1.1 transport trims whitespace at the end of a header value that a server or proxy may echo.
+- 2eb03c0: Keep exponential backoff delays positive when `Max` is omitted or not positive. A nonpositive `Max` now means no cap, so each step doubles with jitter and saturates at the largest duration instead of alternating with zero.
+- df4adf2: Log a daily job failure that is not a cancellation error once, even when it coincides with a shutdown, and keep job errors that are the cancellation itself silent.
+- f834cfb: Log a classification and the HTTP status instead of the error text when a Logto JWKS fetch fails, so the record no longer contains the configured URL, its query values or the key set file path.
+- 2eb03c0: Check an elapsed caller deadline before a peer request sends its first data channel message. The request now returns `context.DeadlineExceeded` without writing a torn frame or retiring the session.
+- 2eb03c0: End the sandbox lookup of a peer exec when the handle closes. A reply that arrives after `Close` is discarded and the exec returns the handle-closed error.
+- 2eb03c0: End relay exec recovery at the recovery cutoff when a stream that the agent did not accept ends cleanly, with a data path error that wraps the last failure. A peer-served attempt now resets the capacity-rejection window, and bytes that arrive after the idle deadline are dropped.
+- 2eb03c0: End an operation with a data path error that wraps the last failure when the recovery window ends on a local relay timeout and the caller context is still live, instead of a bare Connect error.
+- 2eb03c0: End the peer setup deadline wait with the handle-closed error as soon as the sandbox handle closes, instead of waiting for the caller deadline.
+- 2eb03c0: Keep the create sandbox request stable across retries of one idempotency key. The request now owns copies of the labels and the host OS and architecture values, so a caller that changes them after the first attempt no longer makes the control plane reject the retry.
+- 2eb03c0: Log a relay exec, attach or file read stream that ends at its terminal event once, with the RPC name and duration, instead of logging only streams that end with an error or EOF.
+- 2eb03c0: Keep the first failure of a relay file read when an unaccepted continuation ends cleanly at the recovery cutoff. The read now ends with the recovery deadline error that wraps that failure instead of `errNotAccepted`.
+- 2eb03c0: Read the failure error of a peer stream only after its failed signal closes. This fixes a data race and a stale nil that could trigger recovery for a stream that had already recorded an invalid frame.
+- 2eb03c0: Reset the count of consecutive failed peer sessions of an exec when it handles a paused event, so failures before a pause and after the resume no longer add up to a data path error.
+- 30dc54c: Return permission_denied for a guest file system permission denial during a dev session file transfer instead of reporting a rejected OwnSand API key.
+- 4e00a61: Confirm a member removal or leave whose COMMIT reply was lost by its own audit event, so a committed removal returns success and runs the membership end clean-up.
+- 0905201: Reject an empty bracketed host such as `[]:80` in `ADDR`, `STUN_ADDR` and `METRICS_ADDR` at startup, because it silently bound all interfaces like `:80`.
+- b892480: Reject an internationalized hostname in its Unicode spelling in browser origin settings at startup and ask for the Punycode spelling, because a browser sends the Punycode form in the `Origin` header and a Unicode origin never matched it.
+- 4e00a61: Return the owner self-leave error when a concurrent ownership transfer makes the leaving member the owner before the locked membership check.
+- 1d76e9a: Keep the profile name, guest OS and workspace path of a dev session that was canceled while queued after its runner profile is deleted. `CreateDevSession` now stores them on the request, and migration `00029_dev_session_profile_snapshot.sql` fills them for existing dev sessions whose profile still exists.
+- 0f2d5a8: Record the last use of a personal API key one minute after the stored write when another instance already wrote it less than a minute earlier. An instance no longer waits a full minute after its own skipped update, so the stored time no longer lags behind continuous use.
+- a2285d3: Cancel the host lookups and dials of the database pool that have not returned a socket when the pool closes, so a stalled initial preconnect no longer delays shutdown until the connect timeout.
+- ca655d4: Check the unsupported Windows guest OS before any other runner profile field or integration check on create and update, so a Windows profile always gets the guest OS guidance.
+- 9b0d584: Confirm a GitHub runner removal under the current organization login, resolved by installation ID, and with an authenticated organization listing before the removal marker advances, so a renamed organization no longer looks like a removed registration.
+- 7a895c5: Let `SetOwnSandLink` create a link only when none exists with `create_only`, so a stale first-link form cannot replace the key of a competing link, and mark a blocked replacement of a link that SandRun is removing with a typed `OwnSandLinkRemovalInProgress` detail.
+- d550dcc: Reset the shell's command hash before the Cursor installer script probes the newly installed `agent` launcher, so that a broken launcher that is later on `PATH` no longer hides the new one.
+- ad64eff: Keep the Claude agent exit signal and restart backoff independent of a stalled output sink so a blocked log write can no longer delay shutdown.
+- bb941dd: Discard a work gauge sample whose query finishes after its own deadline and keep the last complete counts, instead of publishing the stale sample.
+- c444949: Keep the finished-write cache at its 4096-record limit immediately after each insertion instead of holding one extra record until the next lookup.
+- 9b0d584: Stop the surplus check from counting an idle runner whose GitHub registration is already removed as spare capacity, so it can no longer remove the only usable runner of a pool.
+- 345b37c: Leave out runners with a removed GitHub registration and the reclaim candidate itself when the warm reclaim recount decides whether queued demand needs the candidate.
+- 6b042ce: Recheck the relay cutoff after the file read completion log so a read whose log returns after the cutoff closes with OK and no end message, and the client resumes with the same read ID.
+- 1e04f08: Start no components when the lease worker is canceled while the lease acquisition is logged, and end the context of the lease acquisition callback with the worker, so a shutting-down instance no longer starts components that nothing stops.
+- 1ad27a9: Run the queue expiry of each organization in its own bounded goroutine and keep dispatcher passes from waiting for it, so a stalled Devin status check before an expiry no longer delays the dispatch or expiry of other organizations.
+- c16808a: Keep surplus checks that another worker holds or that cannot be acknowledged from filling every batch, so later due pools are checked.
+- b127216: Expire overdue queued requests in a dispatcher loop of its own, so one organization's long sandbox creates no longer delay the queue expiry of other organizations beyond the 15-second pass interval.
+- 318a4d8: Keep a warm runner when the only queued request is canceled while a sandbox create is rejected for capacity.
+- a0d7fe9: Log the debug event `runner_program_exit_settled` after the exit transaction of a runner program commits, including when the runner already left its active states.
+- 43f6482: Prevent a failed runner start from deadlocking with runner profile deletion. The settlement of a failed exec or a rejected cold sandbox creation now locks the runner profile before the runner and request, in the order that profile deletion uses.
+- ec33e01: Return a settings revision with every organization and advance it when an organization setting changes, so a client can tell which of several settings responses is newest.
+- 91d5ed5: Follow GitHub webhook delivery next-page links whose cursor contains a comma.
+- aa98e9e: Keep the built-in `GET /healthz` readiness route for every host. App construction now fails with an error that names the pattern when an extension route, such as `GET example.com/healthz` or `example.com/`, would take precedence over the readiness route for a host. Unrelated host-qualified routes still register.
+- cff4e1b: Keep the error chain of a vendor event stream callback error that wraps a `*url.Error`, and redact URLs only from connection and response-body errors.
+- 93b9e62: Start the organization deletion intent transaction at read committed, so a database or role default of repeatable read no longer makes an overlapping deletion fail with a serialization error instead of the failed-precondition result.
+- 1ad27a9: Read the GitHub job details of each queue watch batch in the same snapshot as its requests, so an organization deletion that commits during a batch no longer sends a request without its job details.
+- d5c25fc: Treat a GitHub webhook delivery whose COMMIT reply was lost but that PostgreSQL committed as processed, so SandRun answers 204 and runs its follow-up work once.
+- 788c8db: Stop startup when the hostname of `LOGTO_ISSUER` or `LOGTO_JWKS_URL` contains Unicode whitespace, including percent-encoded whitespace. Correct a malformed hostname before upgrading.
+- 91d5ed5: Report an incomplete GitHub installation or runner-group list at the page limit as unavailable instead of a successful partial list.
+- b902cab: Return the created organization when PostgreSQL confirms the commit of CreateOrganization even if the recovery lookup finds no rows, and ask the caller to retry only when PostgreSQL confirms that the transaction aborted.
+- e7e6f08: Resume the vendor watchers of an organization after an organization deletion attempt with an unconfirmed final outcome ends without a commit. The hold of that attempt is released once a fresh read shows the organization gone or its deletion intent cleared or taken by another attempt; a failed read or a newer attempt's hold keeps the watchers stopped.
+- 9b0d584: Commit the removal marker of a first JIT attempt whose runner ID could not be written once GitHub confirms the compensating removal, so the GitHub label is no longer reserved until the runner row is purged.
+- fdf73a5: Admit a newer Cursor pending request observation that arrives while an older observation of the same request is being admitted, instead of dropping it until the request is listed again.
+- 69c4f51: Return the stored microsecond member join time from `AcceptInvitation`, so it matches `ListMembers` and `UpdateMemberRole`.
+- 0e48664: Run the claim poller's admission recovery in its own tracked round, with at most one round in flight, so a slow vendor lookup of a pending admission no longer delays the startup checks of unrelated agent requests.
+- 9b0d584: Make warm reclaim decide again under the profile and pool locks and keep the pool lock through its bounded GitHub removal call, so a job that queues after the first demand check cannot lose its runner, and finish deleting a runner whose removal GitHub already confirmed.
+- 678fe17: Skip starting a lease component when the lease is lost or draining while its startup log record is blocked.
+- e33e9ec: Stop a Devin release retry from sending the operator message again after an uncertain reply to the first message.
+- 2e0e51a: Confirm a lost `TransferOwnership` COMMIT reply by the audit event of the attempt, so a committed transfer returns success.
+- d21625f: Wait for an in-flight final organization deletion transaction to settle before the recovery read classifies its outcome. A deletion that was still committing is no longer treated as a rollback, so its abort steps no longer run. A recovery read that times out stays unconfirmed and runs no abort steps.
+- b032dee: Count the GitHub App webhook secret minimum length in characters instead of UTF-8 bytes.
+- 8b89aaa: Bound the inline cleanup of an earlier pending Devin admission by the watch stream's rotation deadline, so a slow transaction status lookup or vendor release no longer delays the next queue list. The poller settles the unfinished marker.
+- 1cf245f: Bound the exporter cleanup after a failed telemetry initialization to the shutdown timeout, so a metrics collector that does not answer no longer delays the startup error.
+- 1cf245f: Let each concurrent telemetry shutdown call return at its own deadline instead of waiting for the export of another call.
+- 1cf245f: Keep the global OpenTelemetry error handler as it was when telemetry initialization fails, so later SDK errors no longer go to the writer of the failed attempt.
+- 63abaa7: Fall back to the generic OTLP endpoint when the logs endpoint override has an explicit port outside 1-65535.
+- 1cf245f: Stop the error report client when its shutdown flush times out or is canceled, so the SDK releases its workers, and return when the shutdown deadline passes.
+
 ## 0.1.0
 
 ### Minor Changes
