@@ -207,6 +207,7 @@ tmp/
 # Local hidden work directories
 .local/
 .tmp/
+/.claude/worktrees/
 
 .gomodcache/
 .gocache/
