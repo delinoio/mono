@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
@@ -95,5 +98,36 @@ func TestExecRecoveryRelayTimeoutEndsWithDataPathError(t *testing.T) {
 				t.Fatalf("the caller's context ended (%v), the test needs a live caller", ctx.Err())
 			}
 		})
+	}
+}
+
+// TestAuthorizeAfterRecoveryWindowEndsWithDataPathError checks the grant
+// renewal that starts after the recovery window ended. The last failure is a
+// local relay timeout that wraps context.DeadlineExceeded. The renewal must
+// return it inside the recovery deadline error, so the exec ends with a
+// DataPathError and not with a bare error that looks like a cancellation by
+// the caller. A run reaches this state when the window ends while the exec
+// waits for or renews its grant, which depends on timing.
+func TestAuthorizeAfterRecoveryWindowEndsWithDataPathError(t *testing.T) {
+	t.Parallel()
+	const window = 20 * time.Millisecond
+	cp := newFakeCP(t)
+	c := recoveryDeadlineClient(t, cp, window)
+	s := cp.handle(t, c)
+	grant := newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, mustID(t), nil)
+	rec := newRecovery(window)
+	rec.fail(connect.NewError(connect.CodeDeadlineExceeded, errRelayTimeout))
+	time.Sleep(2 * window)
+	err := grant.authorize(t.Context(), rec)
+	if !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, errRelayTimeout) {
+		t.Fatalf("want the recovery deadline that wraps the relay timeout, got %v", err)
+	}
+	op := &execOp{s: s, execID: "exec", needExec: true}
+	var dp *DataPathError
+	if wrapped := op.dpErr(err, false); !errors.As(wrapped, &dp) {
+		t.Fatalf("want a DataPathError, got %T: %v", wrapped, wrapped)
+	}
+	if n := len(cp.authRequests()); n != 0 {
+		t.Fatalf("%d AuthorizeRelay calls after the window ended, want 0", n)
 	}
 }

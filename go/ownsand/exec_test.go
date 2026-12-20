@@ -347,8 +347,8 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 	default:
 	}
 	release()
-	if err := <-done; err != priorErr {
-		t.Fatalf("authorize error = %v, want prior failure %v", err, priorErr)
+	if err := <-done; !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, priorErr) {
+		t.Fatalf("authorize error = %v, want the recovery deadline that wraps the prior failure %v", err, priorErr)
 	}
 	if grant.grantID != "previous-grant" || grant.expiresAt != previousExpiry || grant.idleSince != previousIdle || !grant.stale {
 		t.Fatalf("late success changed previous grant: ID=%q expiry=%v idle=%v stale=%v", grant.grantID, grant.expiresAt, grant.idleSince, grant.stale)
