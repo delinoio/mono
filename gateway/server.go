@@ -27,7 +27,11 @@ func database(ctx context.Context) (*gateway, error) {
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("MASTER_KEY must encode 32 bytes")
 	}
-	db, err := store.Open[state](ctx, os.Getenv("DATABASE_URL"), "delino-gateway", key)
+	return openInstallation(ctx, os.Getenv("DATABASE_URL"), "delino-gateway", key)
+}
+
+func openInstallation(ctx context.Context, url, name string, key []byte) (*gateway, error) {
+	db, err := store.Open[state](ctx, url, name, key)
 	if err != nil {
 		return nil, err
 	}
