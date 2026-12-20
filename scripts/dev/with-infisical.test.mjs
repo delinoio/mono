@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -14,12 +13,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, posix } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { startProcessGroup } from "../ci/fixture-process.mjs";
+import { readWorkspacePackages } from "../ci/workspace-packages.mjs";
 
 import {
   DevelopmentEnvironment,
@@ -355,43 +355,33 @@ test("parseArguments accepts one folder and a command", () => {
   );
 });
 
-// Every package `dev` script that uses the launcher reads the Infisical folder
+// Every package development script that uses the launcher reads the Infisical folder
 // equal to its package directory, so the folder tree mirrors the repository
 // layout. See docs/repository-environment-contract.md#local-development-injection.
 test("each launcher folder is the package directory", () => {
   const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
-  const launcherPrefix = "node ../../scripts/dev/with-infisical.mjs ";
   const found = [];
-  for (const parent of ["apps", "servers", "packages"]) {
-    if (!existsSync(join(repositoryRoot, parent))) continue;
-    for (const entry of readdirSync(join(repositoryRoot, parent), {
-      withFileTypes: true,
-    })) {
-      const manifestPath = join(
-        repositoryRoot,
-        parent,
-        entry.name,
-        "package.json",
-      );
-      if (!entry.isDirectory() || !existsSync(manifestPath)) continue;
-      const dev = JSON.parse(readFileSync(manifestPath, "utf8")).scripts?.dev;
-      if (typeof dev !== "string" || !dev.startsWith(launcherPrefix)) continue;
-      const directory = `${parent}/${entry.name}`;
-      const { folder } = parseArguments(
-        dev.slice(launcherPrefix.length).split(" "),
-      );
-      assert.equal(folder, `/${directory}`, `${directory} dev script`);
-      found.push(directory);
+  for (const { dir, manifest } of readWorkspacePackages(repositoryRoot)) {
+    const launcher = posix.relative(dir, "scripts/dev/with-infisical.mjs");
+    const prefix = `node ${launcher} `;
+    for (const task of ["dev", "dev:gateway"]) {
+      const script = manifest.scripts?.[task];
+      if (!script?.startsWith(prefix)) continue;
+      const { folder } = parseArguments(script.slice(prefix.length).split(" "));
+      assert.equal(folder, `/${dir}`, `${dir} ${task} script`);
+      found.push(`${dir}#${task}`);
     }
   }
   assert.deepEqual(found.sort(), [
-    "apps/delino-accounts",
-    "apps/ownsand",
-    "apps/sandcrew",
-    "apps/sandrun",
-    "servers/accounts-api",
-    "servers/ownsand-api",
-    "servers/sandrun-api",
+    "apps/delino-accounts#dev",
+    "apps/ownsand#dev",
+    "apps/sandcrew#dev",
+    "apps/sandrun#dev",
+    "gateway#dev",
+    "gateway#dev:gateway",
+    "servers/accounts-api#dev",
+    "servers/ownsand-api#dev",
+    "servers/sandrun-api#dev",
   ]);
 });
 

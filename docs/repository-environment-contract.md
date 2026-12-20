@@ -6,7 +6,7 @@ The public repository contains no secret values, Infisical project identifiers o
 
 Servers under `servers/` read their runtime configuration from environment variables without a project or service prefix, for example `DATABASE_URL`, `LOGTO_ISSUER` and `CORS_ORIGINS`, not `OWNSAND_DATABASE_URL`. Each server runs as its own process with its own environment, so a prefix adds no isolation. This rule applies to the configuration that a deployed server reads. It does not apply to command-line tools, device-side programs, SDKs or web app builds, which share an environment with other programs, or to the variables that opt in to tests.
 
-The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. Its `dev` and `dev:gateway` tasks read installation settings from the shell and skip Infisical.
+The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. The Gateway uses the shared Infisical launcher only for local development.
 
 ## Local state
 
@@ -14,21 +14,22 @@ Never commit `.infisical.yaml`, `.infisical.json`, `.dev-environment/`, real `.e
 
 ## Local development injection
 
-Package `dev` scripts that read Delino-hosted service configuration run their development command through the shared launcher `scripts/dev/with-infisical.mjs`:
+The packages below run their development commands through the shared launcher `scripts/dev/with-infisical.mjs`. Packages two directories below the repository root use this command.
 
 ```sh
 node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...]
 ```
 
-| Package                 | Directory              | `dev` command after `--`                               | Infisical folder        |
-| ----------------------- | ---------------------- | ------------------------------------------------------ | ----------------------- |
-| `@servers/accounts-api` | `servers/accounts-api` | `node scripts/dev.mjs`                                 | `/servers/accounts-api` |
-| `@servers/ownsand-api`  | `servers/ownsand-api`  | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`  |
-| `@servers/sandrun-api`  | `servers/sandrun-api`  | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`  |
-| `@apps/delino-accounts` | `apps/delino-accounts` | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts` |
-| `@apps/ownsand`         | `apps/ownsand`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`         |
-| `@apps/sandrun`         | `apps/sandrun`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`         |
-| `@apps/sandcrew`        | `apps/sandcrew`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`        |
+| Package                   | Directory              | `dev` command after `--`                               | Infisical folder        |
+| ------------------------- | ---------------------- | ------------------------------------------------------ | ----------------------- |
+| `@delino-gateway/gateway` | `gateway`              | `node dev.mjs`                                         | `/gateway`              |
+| `@servers/accounts-api`   | `servers/accounts-api` | `node scripts/dev.mjs`                                 | `/servers/accounts-api` |
+| `@servers/ownsand-api`    | `servers/ownsand-api`  | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`  |
+| `@servers/sandrun-api`    | `servers/sandrun-api`  | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`  |
+| `@apps/delino-accounts`   | `apps/delino-accounts` | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts` |
+| `@apps/ownsand`           | `apps/ownsand`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`         |
+| `@apps/sandrun`           | `apps/sandrun`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`         |
+| `@apps/sandcrew`          | `apps/sandcrew`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`        |
 
 The Infisical folder of a package is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
 
@@ -111,7 +112,7 @@ The purpose is that developers open each app by a name and never need to remembe
 | `@apps/delino-site`       | `delino`          | `https://delino.localhost`          | `http://127.0.0.1:13600`   |
 | `@delino-gateway/gateway` | `gateway.delino`  | `https://gateway.delino.localhost`  | `http://127.0.0.1:13800`   |
 
-The Gateway serves its console and API on one HTTP listener. Its `dev` and `dev:gateway` tasks check the [installation settings](servers-delino-gateway-contract.md#build-and-test) before they run the same pinned Portless command. Both tasks pass through `PORTLESS` and `PORTLESS_*`. With a proxy, the launcher sets `ADDR` to `127.0.0.1` and the port that Portless assigns. Without a proxy, an explicit `ADDR` overrides the development default. A shell `PORT` alone has no effect.
+The Gateway serves its console and API on one HTTP listener. Its `dev` and `dev:gateway` tasks load the [installation settings](servers-delino-gateway-contract.md#build-and-test) from `/gateway` when Infisical is configured. Both tasks check the settings before they start Portless. The `dev:gateway` task adds `--required` to `node dev.mjs`. Portless starts `dev:app` with the inherited settings, so it needs no second export. Both tasks pass through `PORTLESS` and `PORTLESS_*`. With a proxy, the launcher sets `ADDR` to `127.0.0.1` and the port that Portless assigns. Without a proxy, an explicit `ADDR` overrides the development default. A shell `PORT` alone has no effect.
 
 The [Gateway console package](apps-delino-gateway-contract.md#build-and-test) also runs an Rsbuild server for live edits on `http://127.0.0.1:13801`. It receives no installation settings. Its management proxy requires the Gateway on the fixed loopback address above. Use `PORTLESS=0` and leave `ADDR` unset for this workflow.
 
