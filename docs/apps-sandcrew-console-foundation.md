@@ -117,6 +117,8 @@ The console sends no logs. Errors appear in the user interface with the Connect 
 
 ## Build and Test
 
+On pull requests, `flaky-test` repeats added or modified browser test files 20 times under the [e2e contract](repository-e2e-contract.md#ci).
+
 - `pnpm exec turbo run build lint typecheck test --filter=sandcrew-console` and `pnpm test` from the repository root, with unit tests for the session list, the new-session form, the chat view (every event kind, permission buttons, cancel, mode switch), the settings and the Web Push opt-in.
 - Package scripts: `dev` (portless, started as `node node_modules/portless/dist/cli.js run --prefix=` through `scripts/dev/with-infisical.mjs` with the Infisical folder `/apps/sandcrew`), `dev:app` (`rsbuild dev`), `build`, `preview`, `lint` and `typecheck` (`tsc --noEmit`), `test` (`delino-i18n check`, then `rstest run` with `happy-dom`), `test:e2e` (`e2e run`), `i18n:check` and `i18n:translate`.
 - `pnpm --filter sandcrew-console preview` serves the existing production build locally with the settings compiled into it. Preview skips validation of the current build-time settings.

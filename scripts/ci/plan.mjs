@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { changedTests } from "./flaky-test.mjs";
 import { ComparisonEvent } from "./comparison.mjs";
 import {
   changedFormatFiles,
@@ -550,6 +551,9 @@ export function main(env = process.env, cwd) {
   // together surfaces within a day, and it saves the main-scoped platform
   // caches that pull requests restore.
   const scheduled = isScheduledMain(env);
+  const runners = pullRequest
+    ? [...changedTests(repositoryRoot(cwd), env.CI_BASE, env.CI_HEAD).keys()]
+    : [];
   const result = {
     ...diffPlan,
     format: diffPlan.format || pullRequest,
@@ -563,6 +567,8 @@ export function main(env = process.env, cwd) {
     workflows: diffPlan.workflows || mainPush,
     goPlatforms: scheduled || (diffPlan.go && !mainPush),
     rustPlatforms: scheduled || (diffPlan.rust && !mainPush),
+    flakyTest: runners.length > 0,
+    flakyRunners: runners.join(","),
   };
   const reasonOf = (selectedByDiff) =>
     mainPush && !selectedByDiff ? OutputReason.MainPush : OutputReason.Diff;
