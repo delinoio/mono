@@ -1,0 +1,155 @@
+name: Nightly tests
+on:
+  schedule:
+    - cron: "17 17 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-tests-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  go-linux:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    services:
+      postgres:
+        image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        env:
+          POSTGRES_PASSWORD: ci
+          # The tests run in parallel, and the dbtestslot package sizes its
+          # limit of concurrent Postgres-backed tests from max_connections.
+          # The default of 100 allows 10 such tests at a time, fewer than the
+          # 16 that `go test` runs on the 4-CPU runner (4 test binaries with 4
+          # parallel tests each). initdb -c (Postgres 16 and later) writes the
+          # setting into postgresql.conf.
+          POSTGRES_INITDB_ARGS: -c max_connections=300
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - &setup-pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - &setup-node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      - &install
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Gateway with the race detector
+        id: gateway
+        env:
+          DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+        run: bash scripts/ci/repeat-tests.sh go test -race -v -count=1 -shuffle=on ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
+      - name: Go with PostgreSQL and OwnSand end-to-end tests
+        # Run after a test failure, but never after cancellation or failed setup.
+        if: "!cancelled() && (steps.gateway.outcome == 'success' || steps.gateway.outcome == 'failure')"
+        env:
+          ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          OWNSAND_E2E: "1"
+        run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on ./...
+  go-platforms:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - &line-endings
+        name: Keep the repository line endings in the Windows checkout
+        # Git for Windows on the runner image sets `core.autocrlf=true`, which
+        # would check out CRLF files that the repository and the Linux jobs
+        # never contain. The repository has no `.gitattributes`.
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - *checkout
+      - *setup-go
+      - run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on ./...
+  rust:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - *line-endings
+      - *checkout
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install "$(tr -d '[:space:]' < rust-toolchain)" --profile minimal
+          cef_path="$HOME/.cache/cef"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cef_path="$(cygpath -w "$cef_path")"
+          fi
+          echo "CEF_PATH=$cef_path" >> "$GITHUB_ENV"
+      - run: bash scripts/ci/repeat-tests.sh cargo test --workspace --locked --no-fail-fast
+  workspace:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tooling, packages, servers, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - *checkout
+      - *setup-go
+      - *setup-pnpm
+      - *setup-node
+      - *install
+      - name: Tooling
+        if: matrix.suite == 'tooling'
+        run: bash scripts/ci/repeat-tests.sh pnpm test:tooling
+      - name: Workspace packages
+        if: matrix.suite == 'packages'
+        run: |
+          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote: '--filter=!./servers/*'
+      - name: Workspace servers
+        if: matrix.suite == 'servers'
+        run: |
+          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote: '--filter=./servers/*'
+      - name: Install Chromium
+        if: matrix.suite == 'browser'
+        run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+      - name: Browser suites
+        if: matrix.suite == 'browser'
+        env:
+          E2E_TELEMETRY_DISABLED: "1"
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+        run: |
+          args=(--retries 0 --no-cache --reporter list)
+          if [[ -z "$AI_GATEWAY_API_KEY" ]]; then
+            echo "::notice::No model key available. Excluding agent-tagged browser tests."
+            args+=(--exclude-tag agent)
+          fi
+          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test:e2e --continue --cache=local:,remote: -- "${args[@]}"

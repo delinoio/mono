@@ -7,12 +7,14 @@ Start with the [local quickstart](README.md). These interfaces describe the deve
 Delino Gateway requires a new installation. It cannot read OpenProxy databases or workspace backups. Startup and bootstrap stop if the previous installation table is visible. Keep the original binary, database, backups and keys for recovery.
 
 1. Drain traffic on the old installation. Reconcile pending requests, charges and Hybrid events. Do not replay requests with an unknown outcome.
-2. Install `delino-gateway` with a separate database and installation key. Replace the `OPENPROXY_` environment prefix with `DELINO_GATEWAY_` in deployment settings, scripts and secret references.
+2. Install `delino-gateway` with a separate database and installation key. Remove the `OPENPROXY_` prefix from server settings and secret references. Replace it with `DELINO_GATEWAY_` for [CLI variables](#cli-and-management-api).
 3. Bootstrap a new owner. Recreate workspaces, grants, routes, provider credentials and spending limits. Account for prior usage before you enable traffic. Issue new service tokens and inference keys.
 4. Update management clients and Hybrid peers to the `delino.gateway.v1` Connect services. Replace `X-OpenProxy-*` with `X-Delino-Gateway-*` in clients, proxies and webhook receivers. Native provider API paths stay the same.
 5. Update dashboards and alerts to use the `delino_gateway_` metric prefix and the `delino-gateway` trace service. Verify readiness, login, Mock inference and delivery before switching clients.
 
 ## Installation and environment
+
+When upgrading an existing Delino Gateway installation, remove the `DELINO_GATEWAY_` prefix from server settings on every replica. For example, rename `DELINO_GATEWAY_DATABASE_URL` to `DATABASE_URL` and keep the same `MASTER_KEY` value. Update deployment scripts and any references to renamed credentials in `SECRET_STORES` and `OPENAI_BILLING`. CLI variables keep their prefix.
 
 Use a dedicated PostgreSQL database. Give replicas the same database URL, installation key and security settings. Do not generate a new key when you restart. Terminate TLS before remote access. Restrict ingress to trusted clients and restrict outbound traffic to approved provider and integration endpoints. Disable body, credential and query logging at intermediaries.
 
@@ -20,23 +22,24 @@ For a Linux archive, verify its SHA-256 digest against the trusted release manif
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e DELINO_GATEWAY_DATABASE_URL -e DELINO_GATEWAY_MASTER_KEY \
+  -e DATABASE_URL -e MASTER_KEY \
   "$DELINO_GATEWAY_IMAGE" serve
 ```
 
 Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
 
-| Setting                                                                                                                | Value and default                                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_DATABASE_URL`                                                                                          | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
-| `DELINO_GATEWAY_MASTER_KEY`                                                                                            | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
-| `DELINO_GATEWAY_ADDR`                                                                                                  | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
-| `DELINO_GATEWAY_OIDC_ISSUER`, `DELINO_GATEWAY_OIDC_CLIENT_ID`                                                          | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
-| `DELINO_GATEWAY_REQUEST_TTL`, `DELINO_GATEWAY_AUDIT_TTL`, `DELINO_GATEWAY_USAGE_TTL`, `DELINO_GATEWAY_IDEMPOTENCY_TTL` | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
-| `DELINO_GATEWAY_SECRET_STORES`, `DELINO_GATEWAY_WEBHOOKS`                                                              | Optional local JSON arrays. See the integration sections below.                                                                                |
-| `DELINO_GATEWAY_STOP_ATTEMPTS`                                                                                         | Set from 1 to 20 for runtime stop notifications.                                                                                               |
-| `DELINO_GATEWAY_HYBRID`, `DELINO_GATEWAY_HYBRID_TOKEN`, `DELINO_GATEWAY_HYBRID_SIGNING_KEY`                            | Optional installation policy sync. Configure all three together.                                                                               |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`                                                    | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
+| Setting                                                             | Value and default                                                                                                                              |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                      | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
+| `MASTER_KEY`                                                        | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
+| `ADDR`                                                              | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                                     | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
+| `REQUEST_TTL`, `AUDIT_TTL`, `USAGE_TTL`, `IDEMPOTENCY_TTL`          | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
+| `SECRET_STORES`, `WEBHOOKS`                                         | Optional local JSON arrays. See the integration sections below.                                                                                |
+| `OPENAI_BILLING`                                                    | Optional JSON array for [daily billing](#daily-billing).                                                                                       |
+| `STOP_ATTEMPTS`                                                     | Set from 1 to 20 for runtime stop notifications.                                                                                               |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY`                      | Optional installation policy sync. Configure all three together.                                                                               |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
 
 Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
 
@@ -83,7 +86,7 @@ Inspect **Provider keys** or call `credential.list` to see the active cooldown a
 
 ### Secret references
 
-Use a separate binding for each workspace and purpose. For example, the following value for `DELINO_GATEWAY_SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
+Use a separate binding for each workspace and purpose. For example, the following value for `SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
 
 ```json
 [
@@ -96,12 +99,12 @@ Use a separate binding for each workspace and purpose. For example, the followin
     "Mount": "kv",
     "Secret": "team/inference",
     "Field": "value",
-    "TokenEnv": "DELINO_GATEWAY_STORE_VAULT_TOKEN"
+    "TokenEnv": "STORE_VAULT_TOKEN"
   }
 ]
 ```
 
-For `pnpm dev` and `pnpm exec turbo run dev:gateway`, export credentials under names beginning with `DELINO_GATEWAY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development tasks receive this prefix. When running the binary directly, you can choose other environment variable names.
+For `pnpm dev` and `pnpm exec turbo run dev:gateway`, export credentials under names beginning with `STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development tasks receive this prefix. When running the binary directly, you can choose other environment variable names.
 
 Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
 
@@ -231,7 +234,7 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 
 ### Daily billing
 
-To compare an OpenAI project with one workspace account, set `DELINO_GATEWAY_OPENAI_BILLING` on all replicas. The feature is off by default. Register the provider at `https://api.openai.com`. Use a dedicated project for the intended account. A workspace with billing access can see the entire project total, including off-proxy charges.
+To compare an OpenAI project with one workspace account, set `OPENAI_BILLING` on all replicas. The feature is off by default. Register the provider at `https://api.openai.com`. Use a dedicated project for the intended account. A workspace with billing access can see the entire project total, including off-proxy charges.
 
 ```json
 [
@@ -240,14 +243,14 @@ To compare an OpenAI project with one workspace account, set `DELINO_GATEWAY_OPE
     "Provider": "primary",
     "Account": "team",
     "Project": "proj_example",
-    "TokenEnv": "DELINO_GATEWAY_STORE_OPENAI_ADMIN",
+    "TokenEnv": "STORE_OPENAI_ADMIN",
     "Days": 7,
     "IntervalMinutes": 120
   }
 ]
 ```
 
-Set `TokenEnv` to the name of an environment variable with the `DELINO_GATEWAY_STORE_` prefix. Supply an OpenAI admin key through that variable. Keep this key separate from inference credentials. Set `Account` to the provider credential's account or, if absent, its name. Configure each workspace, provider and account combination once.
+Set `TokenEnv` to the name of an environment variable with the `STORE_` prefix. Supply an OpenAI admin key through that variable. Keep this key separate from inference credentials. Set `Account` to the provider credential's account or, if absent, its name. Configure each workspace, provider and account combination once.
 
 The gateway queries the [Costs API](https://platform.openai.com/docs/api-reference/usage/costs) for each of the last 1–31 complete UTC days. Set `IntervalMinutes` to the minimum time between attempts for each account and day (15–1440 minutes). The gateway tries new periods first. Among periods due for a refresh, it selects the one with the oldest attempt. Large backlogs or slow responses can delay a refresh. Keep at least one more day of usage than the selected range. Each day leaves the schedule after that range. Use `billing.get` with `Provider` set to `primary`, `Account` set to `primary/team`, `Currency` set to `USD` and consecutive UTC midnights for `From` and `To`. A positive delta means the provider reported a higher cost. Check unpriced usage and off-proxy activity before changing a charge.
 
@@ -255,7 +258,7 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 
 ### Alerts and delivery
 
-Register `DELINO_GATEWAY_WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
+Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
 For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
@@ -263,7 +266,7 @@ Use `status.get` to check private status. Only add approved public labels in `Pu
 
 ### Hybrid installations
 
-Register providers locally before enabling Hybrid. Set `DELINO_GATEWAY_HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
+Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
 
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 

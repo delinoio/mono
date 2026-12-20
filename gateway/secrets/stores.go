@@ -29,7 +29,7 @@ const (
 	azure     backend = "azure"
 )
 
-// DELINO_GATEWAY_SECRET_STORES is a JSON array of local bindings. Use independent
+// SECRET_STORES is a JSON array of local bindings. Use independent
 // service identities with read-only access to provider secrets and write-only
 // access to dedicated delivery secrets. Authentication fields name environment
 // variables. Operator configuration is never accepted over the management API.
@@ -101,7 +101,7 @@ func (s store) valid() bool {
 
 func lookup(workspace, ref string, p purpose) (store, error) {
 	var stores []store
-	decoder := json.NewDecoder(strings.NewReader(os.Getenv("DELINO_GATEWAY_SECRET_STORES")))
+	decoder := json.NewDecoder(strings.NewReader(os.Getenv("SECRET_STORES")))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&stores) != nil || decoder.Decode(new(any)) != io.EOF {
 		return store{}, ErrInvalid

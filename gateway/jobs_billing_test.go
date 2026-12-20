@@ -18,7 +18,7 @@ type costTransport func(*http.Request) (*http.Response, error)
 func (f costTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestOpenAIStatement(t *testing.T) {
-	const env = "DELINO_GATEWAY_STORE_TEST_BILLING"
+	const env = "STORE_TEST_BILLING"
 	t.Setenv(env, "example")
 	src := billingSource{TokenEnv: env, Project: "proj_a"}
 	const page = `{"object":"page","has_more":false,"data":[{"object":"bucket","start_time":86400,"end_time":172800,"results":[{"object":"organization.costs.result","project_id":"proj_a","amount":{"value":0.0000015,"currency":"usd"}}]}]}`
@@ -43,8 +43,8 @@ func TestOpenAIStatement(t *testing.T) {
 }
 
 func TestScheduledBilling(t *testing.T) {
-	const raw = `[{"Workspace":"w","Provider":"ai","Account":"team","Project":"proj_a","TokenEnv":"DELINO_GATEWAY_STORE_TEST_BILLING","Days":1,"IntervalMinutes":60}]`
-	t.Setenv("DELINO_GATEWAY_STORE_TEST_BILLING", "example")
+	const raw = `[{"Workspace":"w","Provider":"ai","Account":"team","Project":"proj_a","TokenEnv":"STORE_TEST_BILLING","Days":1,"IntervalMinutes":60}]`
+	t.Setenv("STORE_TEST_BILLING", "example")
 	for _, bad := range []string{strings.Replace(raw, "60", "0", 1), strings.Replace(raw, "Days", "Unknown", 1), strings.Replace(raw, "proj_a", "", 1), raw[:len(raw)-1] + "," + raw[1:]} {
 		if _, err := billingSources(bad, 48*time.Hour); err == nil {
 			t.Fatal("invalid source")

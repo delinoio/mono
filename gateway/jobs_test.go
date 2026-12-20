@@ -189,7 +189,7 @@ func jobsDatabase(t *testing.T) *store.DB[state] {
 }
 
 func TestScheduledDeliveryFailure(t *testing.T) {
-	t.Setenv("DELINO_GATEWAY_SECRET_STORES", "[]")
+	t.Setenv("SECRET_STORES", "[]")
 	db := jobsDatabase(t)
 	ctx := t.Context()
 	g := gateway{db: db}

@@ -39,10 +39,31 @@ const usage = `usage:
 `
 
 func main() {
-	os.Exit(int(run(os.Args[1:], os.Stdout, os.Stderr)))
+	os.Exit(int(execute(nil)))
 }
 
-func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
+// execute runs the command line of the process and returns the exit code.
+// afterRun, when set, runs after run returned and before execute does; the
+// tests use it to hold the process inside the exit window.
+func execute(afterRun func(ctx context.Context)) bridge.ExitCode {
+	// The stop signals stay handled until the process ends. A signal that
+	// arrives after run decided its exit code, for example while the log sinks
+	// flush and close, would otherwise find the default action again and end
+	// the process by the signal instead of with the documented exit code.
+	// There is nothing to release: the process exits right after, and this is
+	// the only owner of the registration. Do not call stop here.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	_ = stop
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	if afterRun != nil {
+		afterRun(ctx)
+	}
+	return code
+}
+
+// run executes one command. ctx carries the stop signals of the process; the
+// caller owns their registration and keeps it until the process exits.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) bridge.ExitCode {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return bridge.ExitUsage
@@ -108,8 +129,6 @@ func run(args []string, stdout, stderr io.Writer) bridge.ExitCode {
 		logger.Error("unsupported release target", "goos", runtime.GOOS, "goarch", runtime.GOARCH)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	code := bridge.Run(ctx, bridge.Config{
 		StateDir:      dir,
 		Stdout:        stdout,
