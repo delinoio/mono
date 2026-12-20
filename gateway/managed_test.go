@@ -63,3 +63,15 @@ func TestExternalDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestHybridPublisherValidation(t *testing.T) {
+	const policy = `{"ws":{"Providers":{"p":{"Name":"p","RequiresKey":true,"BaseURL":"https://example.org"}},"Aliases":{"m":{"Name":"m","Routes":[{"Provider":"p","Key":"local","Model":"test"}]}}}}`
+	if err := ValidateHybridConfiguration([]byte(policy)); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"{}", `{"ws":null}`, `{"ws":{"Secret":"value"}}`, `{"ws":{"DefaultAlias":"absent"}}`} {
+		if ValidateHybridConfiguration([]byte(input)) == nil {
+			t.Error("accepted invalid policy")
+		}
+	}
+}

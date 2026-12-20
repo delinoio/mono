@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.gateway.v1;
+
+import "delino/gateway/v1/hybrid.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";
+
+// Operators authenticate with Logto. Installations use HybridService only.
+service CloudService {
+  rpc RegisterInstallation(RegisterInstallationRequest) returns (RegisterInstallationResponse);
+  rpc ListInstallations(ListInstallationsRequest) returns (ListInstallationsResponse);
+  rpc GetInstallation(GetInstallationRequest) returns (GetInstallationResponse);
+  rpc PublishPolicy(PublishPolicyRequest) returns (PublishPolicyResponse);
+  rpc RotateInstallation(RotateInstallationRequest) returns (RotateInstallationResponse);
+  rpc RevokeInstallation(RevokeInstallationRequest) returns (RevokeInstallationResponse);
+}
+
+message Installation {
+  string installation_id = 1;
+  string name = 2;
+  uint64 version = 3;
+  bool revoked = 4;
+  HybridStatus status = 5;
+  int64 reported_unix = 6;
+}
+
+// Returned once. signing_key uses standard base64 in Connect JSON.
+message InstallationCredentials {
+  string installation_id = 1;
+  string token = 2;
+  bytes signing_key = 3;
+}
+
+message RegisterInstallationRequest {
+  string name = 1;
+}
+message RegisterInstallationResponse {
+  InstallationCredentials credentials = 1;
+}
+
+message ListInstallationsRequest {}
+message ListInstallationsResponse {
+  repeated Installation installations = 1;
+}
+
+message GetInstallationRequest {
+  string installation_id = 1;
+  // Return the most recent 168 usage hours before this time. Zero selects the latest.
+  int64 before_unix = 2;
+}
+
+message GetInstallationResponse {
+  Installation installation = 1;
+  string configuration_json = 2;
+  repeated HybridUsage usage = 3;
+}
+
+message PublishPolicyRequest {
+  string installation_id = 1;
+  uint64 expected_version = 2;
+  string configuration_json = 3;
+}
+message PublishPolicyResponse {
+  uint64 version = 1;
+}
+
+message RotateInstallationRequest {
+  string installation_id = 1;
+}
+message RotateInstallationResponse {
+  InstallationCredentials credentials = 1;
+}
+
+message RevokeInstallationRequest {
+  string installation_id = 1;
+}
+message RevokeInstallationResponse {}
