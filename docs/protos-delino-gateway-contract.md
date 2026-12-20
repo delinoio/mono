@@ -26,6 +26,8 @@ Do not use transport messages as a plaintext credential store.
 
 ## Security
 
+The embedded console sends `X-Delino-Gateway-Console: login` on a same-origin local login to receive an HttpOnly cookie in place of the bearer token. It sends the returned session ID in that header on later calls. Other clients continue to use bearer authentication.
+
 Authenticate installations separately. Restrict outbound exchanges to operational status and usage aggregates.
 
 ## Logging
