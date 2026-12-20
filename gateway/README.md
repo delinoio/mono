@@ -89,9 +89,13 @@ For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Ru
 ```sh
 pnpm install --frozen-lockfile
 go test ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
-pnpm --filter @apps/delino-gateway test
+pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway --filter=@delino-gateway/gateway
 pnpm check:changed
 ```
+
+For live console edits, run `PORTLESS=0 pnpm dev` with the [installation settings](OPERATIONS.md#installation-and-environment) and the default development address. Open <http://127.0.0.1:13801>. Rsbuild forwards management calls to the local Gateway on port 13800.
+
+A plain `go install` embeds the browser modules directly. To install the same bundle as the Linux release candidates, run `pnpm --filter @apps/delino-gateway build` and then `go install -tags=gateway_console ./cmds/delino-gateway`.
 
 ## Support and licensing
 

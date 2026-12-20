@@ -34,6 +34,7 @@ const shellEnv = {
 // task declares none, so Turbo's strict mode removes every shell variable.
 const expectedPassThroughEnv = {
   // Turbo reports the pass-through list sorted.
+  "@apps/delino-gateway#dev": null,
   "@delino-gateway/gateway#dev": [
     "ADDR",
     "AUDIT_TTL",
@@ -317,7 +318,8 @@ function devTaskProblems(cwd) {
   // library. Such a task never runs, so the contract does not cover it.
   const tasks = new Map(
     dry.tasks
-      .filter((task) => task.command !== "<NONEXISTENT>")
+      // A dev task can depend on a finite build, such as the Gateway console.
+      .filter((task) => task.task === "dev" && task.command !== "<NONEXISTENT>")
       .map((task) => [task.taskId, task]),
   );
   for (const [taskId, expected] of Object.entries(expectedPassThroughEnv)) {
@@ -372,6 +374,7 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
         "apps/delidev",
         "apps/delino-accounts",
         "apps/delino-docs",
+        "apps/delino-gateway",
         "apps/delino-site",
         "apps/ownsand",
         "apps/sandrun",

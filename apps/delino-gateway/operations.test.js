@@ -11,7 +11,7 @@ import {
   execute,
   inputFor,
   operations,
-} from "./operations.js";
+} from "./src/operations.js";
 
 function form(action, data) {
   return inputFor(operations[action], new Map(Object.entries(data)));

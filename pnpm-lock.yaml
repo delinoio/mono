@@ -197,7 +197,17 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  apps/delino-gateway: {}
+  apps/delino-gateway:
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.8
+        version: 2.3.8
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   apps/delino-site:
     dependencies:
@@ -494,10 +504,6 @@ importers:
   cmds/sandrun: {}
 
   gateway:
-    dependencies:
-      '@apps/delino-gateway':
-        specifier: workspace:*
-        version: link:../apps/delino-gateway
     devDependencies:
       portless:
         specifier: 0.18.1

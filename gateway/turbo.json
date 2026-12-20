@@ -2,10 +2,12 @@
   "extends": ["//"],
   "tasks": {
     "test": {
+      "dependsOn": ["@apps/delino-gateway#build"],
       "cache": false,
       "passThroughEnv": ["TMPDIR"]
     },
     "dev": {
+      "dependsOn": ["@apps/delino-gateway#build"],
       "passThroughEnv": [
         "PORTLESS",
         "PORTLESS_*",
@@ -34,6 +36,7 @@
     "dev:gateway": {
       "cache": false,
       "persistent": true,
+      "dependsOn": ["@apps/delino-gateway#build"],
       "passThroughEnv": [
         "PORTLESS",
         "PORTLESS_*",

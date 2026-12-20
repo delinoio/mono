@@ -12,7 +12,7 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 
 - `gateway/` owns the gateway. The `catalog/snapshot/` command refreshes the provider inventory. The `acceptance/` directory owns the two-replica SDK and CLI rehearsal.
 - `cmds/delino-gateway/` owns the operator command.
-- `apps/delino-gateway/` owns the web console.
+- `apps/delino-gateway/` owns the private Rsbuild package `@apps/delino-gateway` and the Go HTTP handler. The console sources live in `src/`. Rsbuild generates `dist/` for the embedded build.
 - `protos/delino/gateway/` owns the API schemas and the Go and TypeScript bindings in `v1/`.
 - `gateway/packaging/` owns the distribution.
 

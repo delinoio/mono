@@ -36,7 +36,7 @@ Check both architecture archives and Docker images, verify contents, run native 
 
 ## Dependencies and Integrations
 
-Build the command with the core, bindings and console from one Git revision. Restrict the build to these source trees and the root Go module files. Check both Linux dependency graphs against the FSL directories before release. Include the Gateway license and notice from that revision and collect third-party terms from the dependencies of each target. Follow the [local build instructions](../gateway/packaging/README.md).
+Build the command with the core, bindings and console from one Git revision. Archive only these source trees, the root Go module files and the workspace manifests, lockfile and patches required for a frozen console install. Install only the console dependencies with lifecycle scripts disabled. Build the console once in the archive and use `gateway_console` for both cross-builds and their dependency checks. Never copy a local `dist/` into the release. Check both Linux dependency graphs against the FSL directories before release. Include the Gateway license and notice from that revision and collect third-party terms from the dependencies of each target. Follow the [local build instructions](../gateway/packaging/README.md).
 
 ## Change Triggers
 

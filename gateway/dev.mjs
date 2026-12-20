@@ -71,6 +71,7 @@ async function main() {
     );
     const status = await run("go", [
       "build",
+      "-tags=gateway_console",
       "-o",
       binary,
       "./cmds/delino-gateway",

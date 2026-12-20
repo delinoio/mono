@@ -632,6 +632,7 @@ export async function execute(session, action, input = {}, signal) {
   return { id, data: JSON.parse(body.resultJson || "null") };
 }
 
+/** @type {Record<string, [action: string, description: string, icon: string, buttons?: string[], columns?: string[]]>} */
 export const pages = {
   Overview: [
     "usage.get",
