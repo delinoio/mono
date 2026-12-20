@@ -104,7 +104,12 @@ function Input({
           {title}
           {optional && " (optional)"}
         </span>
-        <input {...props} type="checkbox" />
+        <input
+          name={key}
+          required={!optional}
+          type="checkbox"
+          defaultChecked={props.defaultValue === "on"}
+        />
       </label>
     );
   }

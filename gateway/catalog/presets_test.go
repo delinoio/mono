@@ -51,3 +51,49 @@ func TestNormalizeSources(t *testing.T) {
 		t.Fatal("merged independent services")
 	}
 }
+
+func TestSetupCoverage(t *testing.T) {
+	ready := 0
+	manual := false
+	for _, p := range Search("") {
+		if p.ProviderDefaults == nil {
+			manual = true
+			if _, ok := required[p.ID]; ok {
+				t.Errorf("missing required setup for %s", p.ID)
+			}
+			continue
+		}
+		ready++
+		if manual {
+			t.Fatalf("setup %s sorted after manual entries", p.ID)
+		}
+		if len(p.Operations) == 0 || !strings.HasPrefix(p.References["Setup"], "https://") {
+			t.Errorf("incomplete setup for %s", p.ID)
+		}
+		if !strings.HasPrefix(p.BaseURL, "http://127.0.0.1:") && (!p.RequiresKey || !strings.HasPrefix(p.BaseURL, "https://")) {
+			t.Errorf("expected HTTPS and a key for %s", p.ID)
+		}
+	}
+	if ready != len(setups) {
+		t.Fatalf("only %d of %d setups are discoverable", ready, len(setups))
+	}
+}
+
+func TestSetupAliases(t *testing.T) {
+	for _, tc := range []struct{ query, id, baseURL, path string }{
+		{"google-ai-studio", "gemini", "https://generativelanguage.googleapis.com", "/v1beta/models/{model}:generateContent"},
+		{"anthropic", "anthropic", "https://api.anthropic.com", "/v1/messages"},
+		{"openrouter", "openrouter", "https://openrouter.ai/api", "/v1/chat/completions"},
+		{"litellm_proxy", "litellm", "http://127.0.0.1:4000", "/v1/chat/completions"},
+		{"fireworks_ai", "fireworks", "https://api.fireworks.ai/inference", "/v1/chat/completions"},
+	} {
+		if !slices.ContainsFunc(Search(tc.query), func(p Preset) bool {
+			return p.ID == tc.id && p.ProviderDefaults != nil && p.BaseURL == tc.baseURL && slices.Contains(p.Operations, tc.path)
+		}) {
+			t.Errorf("missing setup for %s", tc.query)
+		}
+	}
+	if p := Search("vertex_ai")[0]; p.ProviderDefaults != nil {
+		t.Fatalf("unexpected defaults for %s", p.ID)
+	}
+}

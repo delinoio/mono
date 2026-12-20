@@ -122,6 +122,10 @@ Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for read
 | `google`    | Google Secret Manager `Project`.                                                         |
 | `azure`     | Key Vault name in `Vault`.                                                               |
 
+Under **Providers → Preset catalog**, search by provider name or ID. **Use preset** fills in a new provider's name, base URL, key requirement and allowed API paths. Review the paths and remove any you do not need. Loopback addresses refer to the Gateway host. Select **Self-hosted provider** only after verifying where requests are processed. For **Set up manually**, supply your deployment's settings.
+
+For CLI setup, call `catalog.search` with a query such as `{"Query":"anthropic"}`. Check `References.Setup` and copy `BaseURL`, `RequiresKey` and `Operations` into `provider.set` with a unique `Name`. Entries without these fields require manual setup. A listing's URL is for reference only.
+
 The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
 
 Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplied privately in `Secret`. Optional `Users, Keys, Models, Limits` restrict use. Use `Account` to identify an upstream account and `QuotaGroup` for shared capacity. Inspect `credential.list` for refresh status. The gateway checks references at dispatch. A failed refresh removes the credential from consideration. Rotate by setting the same name on the same provider. `credential.revoke` removes dependent routes. Rebind them explicitly after replacement.

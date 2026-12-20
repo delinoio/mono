@@ -25,6 +25,7 @@ type Listing struct {
 type Preset struct {
 	ID, Name string
 	Listings []Listing
+	*ProviderDefaults
 	// Null evidence means unknown. These links point to vendor documentation.
 	// No request may use a preset as proof of a capability or grant.
 	References map[string]string
@@ -126,13 +127,31 @@ func Search(query string) []Preset {
 	}
 	found := []Preset{}
 	for _, p := range presets {
-		for _, l := range p.Listings {
-			if strings.Contains(strings.ToLower(p.ID+" "+l.Name+" "+l.ID), query) {
-				found = append(found, *p)
-				break
-			}
+		if !slices.ContainsFunc(p.Listings, func(l Listing) bool {
+			return strings.Contains(strings.ToLower(p.ID+" "+l.Name+" "+l.ID), query)
+		}) {
+			continue
 		}
+		if setup, ok := setups[p.ID]; ok {
+			p.ProviderDefaults = &ProviderDefaults{
+				BaseURL: setup.baseURL, RequiresKey: setup.requiresKey,
+				Operations: slices.Clone(setup.operations),
+			}
+			if p.References == nil {
+				p.References = make(map[string]string)
+			}
+			p.References["Setup"] = setup.guide
+		}
+		found = append(found, *p)
 	}
-	slices.SortFunc(found, func(a, b Preset) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(found, func(a, b Preset) int {
+		if a.ProviderDefaults != nil && b.ProviderDefaults == nil {
+			return -1
+		}
+		if a.ProviderDefaults == nil && b.ProviderDefaults != nil {
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	return found
 }
