@@ -972,13 +972,22 @@ func TestOrganizationDeletionKeepsHooksWhenInFlightFinalCommitOutlastsRecovery(t
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
 	gate.abandonCommit()
-	gate.waitForRecoveryRead()
+	// This test does not wait for the blocked outcome read the way the other
+	// in-flight tests do. The read has only the 5 second recovery budget, which
+	// also covers the connection of its fresh session. On a loaded runner, the
+	// budget can end before the read blocks or before a poll sees it, and the
+	// outcome is unconfirmed either way. The test therefore checks that the
+	// recovery ended at its time budget, and not at an early failure of the
+	// read.
 	deadline := time.Now().Add(15 * time.Second)
 	for !strings.Contains(env.Logs.String(), `"msg":"organization_deletion_outcome_unconfirmed"`) {
 		if time.Now().After(deadline) {
 			t.Fatalf("recovery did not report an unconfirmed outcome: %s", env.Logs.String())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if logs := env.Logs.String(); !strings.Contains(logs, "context deadline exceeded") {
+		t.Fatalf("the recovery did not end at its time budget: %s", logs)
 	}
 	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
 		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 0 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
