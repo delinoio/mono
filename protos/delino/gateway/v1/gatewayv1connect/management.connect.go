@@ -42,6 +42,7 @@ const (
 
 // ManagementServiceClient is a client for the delino.gateway.v1.ManagementService service.
 type ManagementServiceClient interface {
+	// Execute one command and return Failure details on application errors.
 	Execute(context.Context, *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error)
 }
 
@@ -77,6 +78,7 @@ func (c *managementServiceClient) Execute(ctx context.Context, req *connect.Requ
 
 // ManagementServiceHandler is an implementation of the delino.gateway.v1.ManagementService service.
 type ManagementServiceHandler interface {
+	// Execute one command and return Failure details on application errors.
 	Execute(context.Context, *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error)
 }
 

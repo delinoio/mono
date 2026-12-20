@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
+
 syntax = "proto3";
+
 package delino.gateway.v1;
 
 import "google/protobuf/descriptor.proto";
 
 option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";
+
+// ManagementService serves the console, CLI and other management clients.
+service ManagementService {
+  // Execute one command and return Failure details on application errors.
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+}
 
 // The minimum grant is evaluated before resource-specific checks.
 // Personal actions resolve the scope of the supplied target on the server.
@@ -19,6 +27,7 @@ enum Grant {
   GRANT_MANAGE_KEYS = 7;
 }
 
+// ActionSpec maps a typed operation to its command name and minimum grant.
 message ActionSpec {
   string name = 1;
   Grant grant = 2;
@@ -349,9 +358,6 @@ enum ManagementAction {
   }];
 }
 
-service ManagementService {
-  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
-}
 message ExecuteRequest {
   // Supply the action_spec name or the typed operation. Never supply both.
   string action = 1;
@@ -360,10 +366,13 @@ message ExecuteRequest {
   string input_json = 3;
   ManagementAction operation = 4;
 }
+
 message ExecuteResponse {
   string request_id = 1;
   string result_json = 2;
 }
+
+// Failure carries the request ID and retry guidance in a Connect error.
 message Failure {
   string request_id = 1;
   string code = 2;

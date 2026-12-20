@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+
 syntax = "proto3";
 
 package delino.gateway.v1;
 
 option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";
 
+// HybridService lets an installation fetch configuration and send events.
 // Only the installation initiates RPCs. The peer authenticates each bearer
 // token against the installation ID and never receives inference data.
 service HybridService {
+  // Fetch the configuration revision for this installation.
   // Preserve the published v1 message names in generated clients.
   // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
   // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
