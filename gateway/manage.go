@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/delinoio/mono/gateway/resources"
 	"github.com/delinoio/mono/gateway/secrets"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 )
@@ -131,7 +133,41 @@ func managementTarget(raw json.RawMessage, fallback string) string {
 	return fallback
 }
 
+const consoleHeader = "X-Delino-Gateway-Console"
+
+// Only the embedded console opts into cookie authentication. Require the
+// browser's fetch metadata as well as the tab's explicit session selector.
+func consoleRequest(h http.Header) bool {
+	return len(h.Values(consoleHeader)) == 1 && h.Get("Sec-Fetch-Site") == "same-origin" && len(h.Values("Authorization")) == 0
+}
+
+func consoleCookie(h http.Header, session identity.Session) *http.Cookie {
+	// Use the browser origin so TLS termination at a proxy keeps Secure.
+	secure := true
+	if origin, err := url.Parse(h.Get("Origin")); err == nil && origin.Scheme == "http" {
+		switch origin.Hostname() {
+		case "localhost", "127.0.0.1", "::1":
+			secure = false
+		}
+	}
+	return &http.Cookie{
+		Name: "delino_gateway_" + session.ID, Value: session.Token,
+		Path: gatewayv1connect.ManagementServiceExecuteProcedure, Expires: session.Expires,
+		Secure: secure, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	}
+}
+
 func managementActor(s *state, h http.Header, now time.Time) (string, error) {
+	if id := h.Get(consoleHeader); id != "" {
+		if !consoleRequest(h) {
+			return "", identity.ErrUnauthenticated
+		}
+		cookies := (&http.Request{Header: h}).CookiesNamed("delino_gateway_" + id)
+		if len(cookies) != 1 {
+			return "", identity.ErrUnauthenticated
+		}
+		return s.Identity.AuthenticateSession(id, cookies[0].Value, now)
+	}
 	headers := h.Values("Authorization")
 	if len(headers) != 1 {
 		return "", identity.ErrUnauthenticated
@@ -173,6 +209,7 @@ func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			verified, verifyErr = g.oidc.Verify(ctx, input.Token)
 		}
 	}
+	var cookie *http.Cookie
 	var result []byte
 	var rejected error
 	external := action == "playground" || action == "model.sync"
@@ -235,6 +272,11 @@ func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			if session, ok := value.(identity.Session); ok {
 				entry.Actor = session.Actor
 				entry.Target = session.ID
+				if action == "login" && req.Header().Get(consoleHeader) == "login" && consoleRequest(req.Header()) {
+					cookie = consoleCookie(req.Header(), session)
+					session.Token = ""
+					value = session
+				}
 			}
 			result, e = json.Marshal(value)
 			if e != nil {
@@ -289,6 +331,13 @@ func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	response := connect.NewResponse(&v1.ExecuteResponse{RequestId: entry.ID, ResultJson: string(result)})
 	response.Header().Set("X-Request-ID", entry.ID)
 	response.Header().Set("Cache-Control", "no-store")
+	if action == "session.revoke" && consoleRequest(req.Header()) && req.Header().Get(consoleHeader) == entry.Target {
+		cookie = consoleCookie(req.Header(), identity.Session{ID: entry.Target})
+		cookie.MaxAge = -1
+	}
+	if cookie != nil {
+		response.Header().Set("Set-Cookie", cookie.String())
+	}
 	return response, nil
 }
 
