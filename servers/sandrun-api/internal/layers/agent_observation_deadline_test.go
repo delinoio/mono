@@ -174,26 +174,35 @@ func TestPollStopsWaitingForBackgroundReleaseRound(t *testing.T) {
 	t.Parallel()
 	const sid = "ses-poll-background-round"
 	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
-	var releaseCalls atomic.Int32
+	// armed is false until CancelRequest returns. The cancellation releases its
+	// claim inside CancelRequest, and the background poller can release it
+	// there too, because the poller runs every 50ms. Which of the two makes
+	// the first vendor call is a race, so the fixture cannot tell them apart
+	// by the call count. It tells them apart by time: every release before
+	// CancelRequest returns fails, and the first release after it comes from
+	// the background poller alone, because nothing else releases the claim
+	// then.
+	var armed atomic.Bool
 	roundStarted, roundGate := make(chan struct{}), make(chan struct{})
+	startRound := sync.OnceFunc(func() { close(roundStarted) })
 	openRound := sync.OnceFunc(func() { close(roundGate) })
 	defer openRound()
 	vendor := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+sid+"/release") {
-			switch releaseCalls.Add(1) {
-			case 1:
-				// The cancellation's own release fails, so the claim of the ended
-				// request stays for the background release round.
+			if !armed.Load() {
+				// The release of the cancellation, or of a poller round that
+				// raced it, fails, so the claim of the ended request stays for
+				// the background release round.
 				rw.WriteHeader(http.StatusServiceUnavailable)
 				return
-			case 2:
-				// The background round's release: block it.
-				close(roundStarted)
-				select {
-				case <-roundGate:
-				case <-r.Context().Done():
-					return
-				}
+			}
+			// The background round's release: block it until the test opens
+			// the round.
+			startRound()
+			select {
+			case <-roundGate:
+			case <-r.Context().Done():
+				return
 			}
 		}
 		fake.Server.Config.Handler.ServeHTTP(rw, r)
@@ -210,6 +219,7 @@ func TestPollStopsWaitingForBackgroundReleaseRound(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("CancelRequest: %v", err)
 	}
+	armed.Store(true)
 	select {
 	case <-roundStarted:
 	case <-time.After(observeBudget):
