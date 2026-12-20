@@ -432,7 +432,17 @@ case "$*" in
     case "$FAKE_LOGIN" in
       fail) exit 7 ;;
       cancel) exit 0 ;;
-      interrupt) kill -TERM "$PPID" ;;
+      interrupt)
+        # Stay in login until the launcher relays SIGTERM. An immediate exit
+        # can report success before the launcher handles the signal.
+        exec "$FAKE_LOGIN_NODE" -e '
+          const guard = setTimeout(() => process.exit(1), 5000);
+          process.once("SIGTERM", () => {
+            clearTimeout(guard);
+            console.log("login received SIGTERM");
+          });
+          process.kill(process.ppid, "SIGTERM");
+        ' ;;
       *) : > session ;;
     esac ;;
   *) exit 13 ;;
@@ -501,16 +511,17 @@ for (const [outcome, status, calls] of [
       const result = run(dir, {
         script: launcher,
         infisical: outcome === "missing" ? undefined : fakeInfisical,
-        mode: { FAKE_LOGIN: outcome },
+        mode: { FAKE_LOGIN: outcome, FAKE_LOGIN_NODE: process.execPath },
       });
       assert.equal(result.status, status, result.stderr);
       assert.deepEqual(result.calls, calls);
       assert.doesNotMatch(result.stdout, /"run"/);
       if (outcome === "missing")
         assert.match(result.stderr, /infisical ENOENT/);
-      else if (outcome === "interrupt")
+      else if (outcome === "interrupt") {
         assert.match(result.stderr, /root_dev_signal/);
-      else assert.match(result.stderr, /root_dev_infisical_login_failed/);
+        assert.match(result.stdout, /^login received SIGTERM$/m);
+      } else assert.match(result.stderr, /root_dev_infisical_login_failed/);
     },
   );
 }
