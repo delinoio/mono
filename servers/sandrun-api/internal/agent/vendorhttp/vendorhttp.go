@@ -333,7 +333,7 @@ func (c *Client) Stream(ctx context.Context, op, path string, query url.Values, 
 			return err
 		}
 		if err := fn(event); err != nil {
-			return err
+			return callbackError{err: err}
 		}
 		return ctx.Err()
 	})
@@ -341,10 +341,27 @@ func (c *Client) Stream(ctx context.Context, op, path string, query url.Values, 
 		return ctx.Err()
 	}
 	if err != nil {
+		// A callback error is the caller's own error: keep its whole chain,
+		// because redact would unwrap a *url.Error the callback returned.
+		var cbErr callbackError
+		if errors.As(err, &cbErr) {
+			return fmt.Errorf("%s %s: %w", c.Vendor, op, cbErr.err)
+		}
 		return fmt.Errorf("%s %s: %w", c.Vendor, op, redact(err))
 	}
 	return nil
 }
+
+// callbackError marks an error that the Stream callback returned, so that
+// Stream can tell it from a connection or response-body error and skip URL
+// redaction for it.
+type callbackError struct {
+	err error
+}
+
+func (e callbackError) Error() string { return e.err.Error() }
+
+func (e callbackError) Unwrap() error { return e.err }
 
 // decodeUTF8 decodes b as the WHATWG UTF-8 decoder does: each maximal
 // ill-formed subsequence becomes one U+FFFD. Valid input is returned as is.

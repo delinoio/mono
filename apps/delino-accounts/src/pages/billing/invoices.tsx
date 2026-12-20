@@ -85,10 +85,11 @@ export function InvoicesSection() {
     return () => controller.abort();
   }, [billingAccountId]);
 
-  // Orders the opens: the request of the latest click decides whether the
-  // sign-in notice stays. Requests settle in any order, and a slow success of
-  // an older click must not hide the notice that a newer click's failure
-  // showed.
+  // Orders the opens: the request of the latest click decides the sign-in
+  // notice. Requests settle in any order, so a slow success of an older click
+  // must not hide the notice that a newer click's failure showed, and a slow
+  // failure of an older click must not show a notice after a newer click
+  // succeeded.
   const latestOpen = useRef(0);
 
   const open = async (invoice: Invoice) => {
@@ -103,8 +104,11 @@ export function InvoicesSection() {
       target.navigate(res.invoiceUrl, initiatingView?.aborted === false);
       if (request === latestOpen.current) actionFailure.clear();
     } catch (error) {
+      // The reserved tab of any failed click closes, but only the latest
+      // click reports: a stale failure says nothing about the invoice that
+      // the user asked for last.
       target.close();
-      actionFailure.report(error);
+      if (request === latestOpen.current) actionFailure.report(error);
     }
   };
   return (

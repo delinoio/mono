@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,11 +70,15 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 					_, err = powershell(ctx, script)
 				} else {
 					disk := &attachedDisk{number: 42}
-					mutex := `Local\Delino.OwnSand.Test.HostTool.` + filepath.Base(t.TempDir()) + tc.name
+					// The named mutex is machine-wide, but t.TempDir() base names are
+					// per-process sequence numbers that repeat across test processes.
+					// The process ID separates concurrent test processes and tc.name
+					// separates the parallel subtests of one process.
+					mutex := `Local\Delino.OwnSand.Test.HostTool.` + strconv.Itoa(os.Getpid()) + "." + tc.name
 					err = disk.partitionWith(ctx, scratch, mutex, func() (uint32, error) {
 						return 0, nil
-					}, func(ctx context.Context, _ string, _ ...string) (string, error) {
-						return runTool(ctx, `WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
+					}, func(ctx context.Context, _ string, _ ...string) (string, bool, error) {
+						return runToolStarted(ctx, `WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
 					})
 					if _, statErr := os.Stat(filepath.Join(scratch, "diskpart.txt")); !errors.Is(statErr, os.ErrNotExist) {
 						t.Errorf("check partition script cleanup: %v", statErr)

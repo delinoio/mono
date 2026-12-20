@@ -340,6 +340,12 @@ func (c *Control) cursorCurrent(gen uint64) bool {
 // the time an event was admitted. Data path records use the same generations.
 type channelGenerations struct {
 	first, last uint64
+	// period is the ownership period that admitted the event. A delivery that
+	// can outlive its admission (a delete after a database lookup or a wait
+	// for queue space) publishes only while this period still holds the
+	// confirmed lease. Nil publishes without that check; only tests that
+	// build their own generations leave it unset.
+	period *lease.Period
 }
 
 func (g channelGenerations) contains(generation uint64) bool {
@@ -359,7 +365,7 @@ func (c *Control) admitEvent(period *lease.Period, gen uint64) (channels channel
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if held == period && c.cursorGen == gen {
-			channels = channelGenerations{first: c.firstChannelGen, last: c.S.Hub.LastGeneration()}
+			channels = channelGenerations{first: c.firstChannelGen, last: c.S.Hub.LastGeneration(), period: held}
 			admitted = true
 		}
 	})
@@ -394,7 +400,7 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 	case events.KindSandboxDeleteRequested, events.KindSnapshotDeleted:
 		conn := s.Hub.Get(e.DeviceID)
 		if channels.includes(conn) && c.readyForDelete(conn, e) {
-			return c.deliverDelete(ctx, conn, e)
+			return c.deliverDelete(ctx, conn, channels.period, e)
 		}
 	case events.KindDeviceRemoved:
 		if s.DataPath != nil {
@@ -527,7 +533,7 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period
 			if c.S.Hub.Get(conn.DeviceID) != conn {
 				break
 			}
-			if err := c.deliverDelete(ctx, conn, e); err != nil {
+			if err := c.deliverDelete(ctx, conn, period, e); err != nil {
 				// A canceled period (lease loss or shutdown) stops the batch
 				// silently; the next iteration returns on ctx.Err().
 				if ctx.Err() == nil {
@@ -555,10 +561,23 @@ func (c *Control) requeueDeferred(conn *hub.Conn, gen uint64, pending []events.E
 	}
 }
 
-func (c *Control) deliverDelete(ctx context.Context, conn *hub.Conn, e events.Event) error {
+// errDeleteLeaseEnded reports a deferred delete that was not published
+// because its ownership period no longer holds the confirmed lease.
+var errDeleteLeaseEnded = errors.New("the lease period of the delete delivery ended")
+
+// deliverDelete sends one delete command. period is the ownership period that
+// admitted the delivery. Admission precedes the target lookup and the wait for
+// queue space, and either can cross the confirmed lease deadline before the
+// loss callback runs, so the publication checks the period again and returns
+// errDeleteLeaseEnded instead of queueing a command on the channel of an
+// instance that no longer owns it. The delete stays durable
+// (delete_pending, or the snapshot record's absence), and the next holder
+// sends it when the device's state report lists it.
+func (c *Control) deliverDelete(ctx context.Context, conn *hub.Conn, period *lease.Period, e events.Event) error {
 	if e.Kind == events.KindSnapshotDeleted {
-		c.S.sendDeleteSnapshot(ctx, conn, e.OrganizationID, e.SnapshotID)
-		return nil
+		return c.publishDelete(ctx, conn, period, func() (commandInfo, *ownsandv1.AgentCommand) {
+			return deleteSnapshotCommand(e.OrganizationID, e.SnapshotID)
+		})
 	}
 	c.mu.Lock()
 	load := c.loadDeleteTarget
@@ -577,8 +596,29 @@ func (c *Control) deliverDelete(ctx context.Context, conn *hub.Conn, e events.Ev
 		return err
 	}
 	if !isTerminal(sb.AgentState) && sb.DeletePending {
-		c.S.sendDelete(ctx, conn, e.OrganizationID, pendingDelete{sandboxID: sb.ID, reason: sb.DeleteEndReason})
+		return c.publishDelete(ctx, conn, period, func() (commandInfo, *ownsandv1.AgentCommand) {
+			return deleteSandboxCommand(e.OrganizationID, pendingDelete{sandboxID: sb.ID, reason: sb.DeleteEndReason})
+		})
 	}
+	return nil
+}
+
+// publishDelete queues the command that build returns, fenced by period (see
+// deliverDelete). Any other send failure is only logged, like sendDelete.
+func (c *Control) publishDelete(ctx context.Context, conn *hub.Conn, period *lease.Period, build func() (commandInfo, *ownsandv1.AgentCommand)) error {
+	info, cmd := build()
+	var err error
+	if period == nil {
+		_, err = c.S.sendCommand(ctx, conn, info, cmd)
+	} else {
+		_, err = c.S.sendPeriodCommand(ctx, conn, period, info, cmd, errDeleteLeaseEnded)
+	}
+	if errors.Is(err, errDeleteLeaseEnded) {
+		c.S.Logger.InfoContext(ctx, "control_delete_not_published_lease_ended",
+			slog.String("device_id", conn.DeviceID), slog.String("sandbox_id", info.sandboxID), slog.String("snapshot_id", info.snapshotID))
+		return err
+	}
+	c.S.logDeleteSendFailure(ctx, conn, err)
 	return nil
 }
 

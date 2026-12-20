@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -276,6 +277,77 @@ func TestDoneClosesStdout(t *testing.T) {
 			}
 			if got := handler.count(); got != 10 {
 				t.Fatalf("handled %d updates, want 10", got)
+			}
+		})
+	}
+}
+
+// permissionHandler counts the calls of RequestPermission and the protocol
+// errors.
+type permissionHandler struct {
+	countingHandler
+	requests       int
+	protocolErrors int
+}
+
+func (h *permissionHandler) RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.requests++
+	return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+}
+
+func (h *permissionHandler) ProtocolError(error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.protocolErrors++
+}
+
+func TestHandleRequestRejectsInvalidPermissionRequests(t *testing.T) {
+	t.Parallel()
+
+	const (
+		toolCall = `{"toolCallId":"c1","title":"Run ls"}`
+		options  = `[{"optionId":"once","name":"Once","kind":"allow_once"}]`
+	)
+	cases := []struct {
+		name   string
+		params string
+		valid  bool
+	}{
+		{name: "valid request", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":` + options + `}`, valid: true},
+		{name: "reject-only options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"no","name":"No","kind":"reject_once"}]}`, valid: true},
+		{name: "null params", params: `null`},
+		{name: "empty params", params: `{}`},
+		{name: "not an object", params: `[]`},
+		{name: "missing tool call", params: `{"sessionId":"s","options":` + options + `}`},
+		{name: "null tool call", params: `{"sessionId":"s","toolCall":null,"options":` + options + `}`},
+		{name: "tool call without an ID", params: `{"sessionId":"s","toolCall":{"title":"x"},"options":` + options + `}`},
+		{name: "tool call with an empty ID", params: `{"sessionId":"s","toolCall":{"toolCallId":""},"options":` + options + `}`},
+		{name: "tool call with a non-string title", params: `{"sessionId":"s","toolCall":{"toolCallId":"c1","title":1},"options":` + options + `}`},
+		{name: "missing options", params: `{"sessionId":"s","toolCall":` + toolCall + `}`},
+		{name: "null options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":null}`},
+		{name: "empty options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := &permissionHandler{}
+			h := connHandler{a: &ACPAgent{handler: handler, logger: slog.New(slog.DiscardHandler)}}
+			result, err := h.HandleRequest(t.Context(), acp.MethodRequestPermission, json.RawMessage(tc.params))
+			if tc.valid {
+				if err != nil || result == nil || handler.requests != 1 || handler.protocolErrors != 0 {
+					t.Fatalf("result %v, error %v, %d requests, %d protocol errors; want a handled request", result, err, handler.requests, handler.protocolErrors)
+				}
+				return
+			}
+			var rpcErr *acp.RPCError
+			if !errors.As(err, &rpcErr) || rpcErr.Code != acp.CodeInvalidParams || result != nil {
+				t.Fatalf("result %v, error %v, want JSON-RPC invalid params", result, err)
+			}
+			if handler.requests != 0 || handler.protocolErrors != 1 {
+				t.Fatalf("%d requests and %d protocol errors, want 0 and 1", handler.requests, handler.protocolErrors)
 			}
 		})
 	}

@@ -155,8 +155,26 @@ const portConflictMessages = (port: number): string[] => [
   `Failed to find an available port after 2 attempts, starting from ${port}`,
 ];
 
+// A message matches only when the port is a whole number: the second message
+// ends right after the port, so a plain substring check would accept
+// `starting from 40000` for port 4000. The first message has the ` is occupied`
+// delimiter and is already exact, but shares the same check.
+const includesWholePort = (output: string, message: string): boolean => {
+  let from = output.indexOf(message);
+  while (from !== -1) {
+    const next = output.charAt(from + message.length);
+    if (!/\d/.test(next)) {
+      return true;
+    }
+    from = output.indexOf(message, from + 1);
+  }
+  return false;
+};
+
 const reportsPortConflict = (output: string, port: number): boolean =>
-  portConflictMessages(port).some((message) => output.includes(message));
+  portConflictMessages(port).some((message) =>
+    includesWholePort(output, message),
+  );
 
 describe("development server port", () => {
   test("exits on a conflict at the fixed port instead of moving to another port", async () => {
@@ -219,6 +237,21 @@ describe("port conflict message", () => {
         4000,
       ),
     ).toBe(true);
+  });
+
+  test("rejects a longer port that starts with the expected port", () => {
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Failed to find an available port after 2 attempts, starting from 40000.",
+        4000,
+      ),
+    ).toBe(false);
+    expect(
+      reportsPortConflict(
+        "Error: [rsbuild:server] Port 40000 is occupied, please choose another one.",
+        4000,
+      ),
+    ).toBe(false);
   });
 
   test("rejects another port and a non-strict attempt count", () => {

@@ -1399,8 +1399,8 @@ func stageInvitation(t *testing.T, env *testenv.Env, owner person, accountID, ad
 	rpcCtx, cancel := context.WithTimeout(t.Context(), 3*lockObservationTimeout)
 	t.Cleanup(cancel)
 	// Keep the holder off the application pool so the invitation and the
-	// request behind it can both reach PostgreSQL even when the pool has only
-	// two connections.
+	// request behind it can both reach PostgreSQL. The caller's environment
+	// must have opted in with testenv.WithMinPoolConns(stagedRequestConns).
 	tx := beginDedicatedHolder(t, env)
 	stage := &invitationStage{ctx: rpcCtx, env: env, tx: tx, invited: make(chan error, 1)}
 	if err := tx.QueryRow(rpcCtx, `SELECT pg_backend_pid()`).Scan(&stage.holderPID); err != nil {
@@ -1470,7 +1470,8 @@ func (s *invitationStage) release(t *testing.T, others ...<-chan error) {
 
 func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// The invitation and the request behind it each hold a pooled connection.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	owner := newPerson(env, "owner")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
 	const addr = "guest@example.com"
@@ -1541,7 +1542,8 @@ func accountUpdateTime(t *testing.T, env *testenv.Env, accountID string) time.Ti
 
 func TestUpdateBillingAccountTimestampsAfterInvitation(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// The invitation and the request behind it each hold a pooled connection.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	owner := newPerson(env, "owner")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
 	const addr = "guest@example.com"

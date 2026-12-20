@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation } from "@connectrpc/connect-query";
+import { callUnaryMethod, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
@@ -25,6 +25,13 @@ import { useOrganizations } from "../organizations.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 
+enum LinkPhase {
+  Idle = "idle",
+  Pending = "pending",
+  Failed = "failed",
+  Linked = "linked",
+}
+
 /**
  * Links the captured GitHub App installation and continues to integrations.
  * The page links to a sole eligible organization until it has shown a picker.
@@ -37,25 +44,19 @@ export function GitHubSetupPage({
   const { t } = useI18n();
   const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
-  const link = useMutation(GitHubService.method.linkGitHubInstallation, {
-    // The variables hold the single-use callback `code` and `state`. Drop the
-    // mutation from the shared cache once nothing observes it instead of
-    // keeping those values for the default five minutes.
-    gcTime: 0,
-    onSuccess: (_, { organizationId }) =>
-      refreshWorkSource(
-        queryClient,
-        GitHubService.method.listGitHubInstallations,
-        organizationId,
-      ),
-  });
+  const transport = useTransport();
+  // The single-use callback `code` and `state` are sent through a direct
+  // transport call and stay out of TanStack Query's shared mutation cache. Only
+  // the request phase and a failure live in this page's local state.
+  const [linkPhase, setLinkPhase] = useState<LinkPhase>(LinkPhase.Idle);
+  const [linkError, setLinkError] = useState<unknown>();
   // A cached list may predate a role change, so this visit acts only on a list
   // that its own request has loaded. The request is shared with other readers
   // of the list. `isFetchedAfterMount` also becomes true after a failed
   // request, so the latch below requires a success. It stays set for the rest
   // of the visit, so a later transient refresh failure keeps the loaded choices.
   const orgs = useOrganizations(
-    callback !== undefined && link.isIdle,
+    callback !== undefined && linkPhase === LinkPhase.Idle,
     "always",
   );
   const [hasVisitList, setHasVisitList] = useState(false);
@@ -104,39 +105,59 @@ export function GitHubSetupPage({
   const linkTo = (organizationId: string) => {
     if (callback === undefined || sent.current || !isCurrentVisit()) return;
     sent.current = true;
-    link.mutate(
-      {
+    setLinkPhase(LinkPhase.Pending);
+    // Capture everything the response handling needs now. A response that
+    // arrives after this visit ended still refreshes the submitting
+    // organization's installations through the issuing transport, but it must
+    // not change the navigation or state of a later visit. `isCurrentVisit`
+    // is bound to the visit that rendered this closure.
+    const request = {
+      organizationId,
+      githubInstallationId: callback.githubInstallationId,
+      code: callback.code,
+      state: callback.state,
+    };
+    void (async () => {
+      try {
+        await callUnaryMethod(
+          transport,
+          GitHubService.method.linkGitHubInstallation,
+          request,
+        );
+      } catch (error) {
+        if (!isCurrentVisit()) return;
+        const failure = ConnectError.from(error);
+        if (
+          failure.code === Code.InvalidArgument &&
+          failure.findDetails(GitHubInstallOrganizationMismatchSchema).length >
+            0
+        ) {
+          setSelected(undefined);
+          // Remount and focus the cleared picker even if the response arrived
+          // before React showed the pending state.
+          setOrganizationMismatches((count) => count + 1);
+          sent.current = false;
+          setLinkPhase(LinkPhase.Idle);
+          return;
+        }
+        setLinkError(error);
+        setLinkPhase(LinkPhase.Failed);
+        return;
+      }
+      // The link exists, so refresh even when this visit already ended. The
+      // refresh only invalidates queries; its failure must not turn the
+      // successful link into a failed one.
+      await refreshWorkSource(
+        queryClient,
+        GitHubService.method.listGitHubInstallations,
         organizationId,
-        githubInstallationId: callback.githubInstallationId,
-        code: callback.code,
-        state: callback.state,
-      },
-      {
-        onError: (error) => {
-          if (!isCurrentVisit()) return;
-          const failure = ConnectError.from(error);
-          if (
-            failure.code === Code.InvalidArgument &&
-            failure.findDetails(GitHubInstallOrganizationMismatchSchema)
-              .length > 0
-          ) {
-            setSelected(undefined);
-            // Remount and focus the cleared picker even if the response arrived
-            // before React showed the pending state.
-            setOrganizationMismatches((count) => count + 1);
-            sent.current = false;
-            link.reset();
-          }
-        },
-        onSuccess: () => {
-          if (isCurrentVisit()) {
-            navigate(orgPath(RouteId.Integrations, organizationId), {
-              replace: true,
-            });
-          }
-        },
-      },
-    );
+      ).catch(() => undefined);
+      if (!isCurrentVisit()) return;
+      setLinkPhase(LinkPhase.Linked);
+      navigate(orgPath(RouteId.Integrations, organizationId), {
+        replace: true,
+      });
+    })();
   };
 
   const automaticOrg =
@@ -157,15 +178,15 @@ export function GitHubSetupPage({
         <Link to="/">{t("common.goToOrganizations")}</Link>
       </div>
     );
-  } else if (link.error) {
+  } else if (linkPhase === LinkPhase.Failed) {
     body = (
       <>
-        <ErrorNotice error={link.error} />
+        <ErrorNotice error={linkError} />
         <p className="muted">{t("githubSetup.singleUse")}</p>
         <Link to="/">{t("common.goToOrganizations")}</Link>
       </>
     );
-  } else if (link.isPending || sent.current) {
+  } else if (linkPhase === LinkPhase.Pending || sent.current) {
     body = <Loading label={t("githubSetup.linking")} />;
   } else {
     body = (

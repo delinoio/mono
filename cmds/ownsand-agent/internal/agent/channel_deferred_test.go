@@ -44,6 +44,13 @@ func windowsCapabilities(state string, detail string) vmruntime.Capabilities {
 	return caps
 }
 
+// probeState is the state and detail that a heartbeat fixture publishes to its
+// runtime probe. The probe builds a new capability sample from it on every
+// call, because retainDeferred replaces the entries of the Checks slice in
+// place: a sample that several probes shared would pass the replaced check to
+// the next probe and hide a probe that skips the replacement.
+type probeState struct{ state, detail string }
+
 func TestRetainDeferredKeepsLastWindowsAnswer(t *testing.T) {
 	t.Parallel()
 	last := &ownsandv1.DeviceCapabilities{
@@ -65,11 +72,16 @@ func TestRetainDeferredKeepsLastWindowsAnswer(t *testing.T) {
 
 	// A last report without the image stays without it: deferral never adds
 	// an image.
+	// The sample is new: the first case replaced a check of the first one.
 	lastWithout := &ownsandv1.DeviceCapabilities{HypervisorChecks: []*ownsandv1.HypervisorCheck{{CheckId: windowsImageCheckID, Detail: "not built"}}}
+	sample = windowsCapabilities("deferred", "placeholder")
 	current = &ownsandv1.DeviceCapabilities{BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX}, HypervisorChecks: sample.Checks}
 	retainDeferred(current, lastWithout, sample.Deferred)
 	if slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
 		t.Errorf("deferred probe added BASE_IMAGE_WINDOWS: %v", current.GetBuiltBaseImages())
+	}
+	if got := current.GetHypervisorChecks()[1]; got.GetDetail() != "not built" || got.GetPassed() {
+		t.Errorf("deferred probe check = %v, want the last failed %q check", got, "not built")
 	}
 }
 
@@ -79,15 +91,15 @@ func TestRetainDeferredKeepsLastWindowsAnswer(t *testing.T) {
 func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
 	t.Parallel()
 	const free = 10 << 30
-	var published atomic.Pointer[vmruntime.Capabilities]
-	present := windowsCapabilities("present", "generation-1")
-	published.Store(&present)
+	var published atomic.Pointer[probeState]
+	published.Store(&probeState{"present", "generation-1"})
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, func(opts *Options) {
 		opts.FreeDisk = func() (int64, error) { return free, nil }
 		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
-			return *published.Load()
+			s := published.Load()
+			return windowsCapabilities(s.state, s.detail)
 		}}
 	})
 	t.Cleanup(a.shutdown)
@@ -104,7 +116,7 @@ func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
 		a.setCapabilities(ctx, c, initial.GetCapabilities())
 		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
 
-		publish := func(caps vmruntime.Capabilities) { published.Store(&caps) }
+		publish := func(state, detail string) { published.Store(&probeState{state, detail}) }
 		tick := func(seq uint64) *ownsandv1.CapabilityReport {
 			t.Helper()
 			time.Sleep(a.opts.HeartbeatInterval)
@@ -127,7 +139,7 @@ func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
 
 		// The install holds exclusive access between its renames for three
 		// heartbeats; no report may omit the image and every heartbeat is sent.
-		publish(windowsCapabilities("deferred", "deferred placeholder"))
+		publish("deferred", "deferred placeholder")
 		for seq := uint64(1); seq <= 3; seq++ {
 			if report := tick(seq); report != nil {
 				t.Fatalf("heartbeat %d: a deferred probe sent a capability report: %v", seq, report)
@@ -138,7 +150,7 @@ func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
 		}
 
 		// The install finished: the next probe sees the replacement.
-		publish(windowsCapabilities("present", "generation-2"))
+		publish("present", "generation-2")
 		report := tick(4)
 		if report == nil {
 			t.Fatal("the replacement generation was not reported")
@@ -158,7 +170,7 @@ func TestHeartbeatRetainsWindowsImageWhileProbeDefers(t *testing.T) {
 		}
 
 		// A confirmed missing image still omits the capability.
-		publish(windowsCapabilities("absent", "not built"))
+		publish("absent", "not built")
 		report = tick(5)
 		if report == nil || slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
 			t.Errorf("a confirmed missing image was not reported as missing: %v", report)
@@ -303,7 +315,9 @@ func TestRetainDeferredKeepsLastMacOSAnswerAndModel(t *testing.T) {
 		t.Errorf("deferred probe replaced the last macOS check: %v", got)
 	}
 
-	// A last report without the image adds neither the image nor a model.
+	// A last report without the image adds neither the image nor a model. The
+	// sample is new: the first case replaced a check of the first one.
+	sample = macOSCapabilities("deferred", "")
 	lastWithout := &ownsandv1.DeviceCapabilities{
 		MacosHardwareModels: [][]byte{[]byte("snapshot-model"), []byte("deleted-snapshot-model")},
 		HypervisorChecks:    []*ownsandv1.HypervisorCheck{{CheckId: macOSImageCheckID, Detail: "not built"}},
@@ -314,8 +328,11 @@ func TestRetainDeferredKeepsLastMacOSAnswerAndModel(t *testing.T) {
 		HypervisorChecks:    sample.Checks,
 	}
 	retainDeferred(current, lastWithout, sample.Deferred)
-	if slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) || len(current.GetMacosHardwareModels()) != 1 {
+	if slices.Contains(current.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) || len(current.GetMacosHardwareModels()) != 1 || string(current.GetMacosHardwareModels()[0]) != "snapshot-model" {
 		t.Errorf("deferred probe added the image or a model: %v, %q", current.GetBuiltBaseImages(), current.GetMacosHardwareModels())
+	}
+	if got := current.GetHypervisorChecks()[1]; got.GetDetail() != "not built" || got.GetPassed() {
+		t.Errorf("deferred probe check = %v, want the last failed %q check", got, "not built")
 	}
 }
 
@@ -328,15 +345,15 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 	t.Parallel()
 	var free atomic.Int64
 	free.Store(10 << 30)
-	var published atomic.Pointer[vmruntime.Capabilities]
-	present := macOSCapabilities("present", "model-1")
-	published.Store(&present)
+	var published atomic.Pointer[probeState]
+	published.Store(&probeState{"present", "model-1"})
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	a := newAgent(t, cp, st, id, func(opts *Options) {
 		opts.FreeDisk = func() (int64, error) { return free.Load(), nil }
 		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
-			return *published.Load()
+			s := published.Load()
+			return macOSCapabilities(s.state, s.detail)
 		}}
 	})
 	t.Cleanup(a.shutdown)
@@ -353,7 +370,7 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 		a.setCapabilities(ctx, c, initial.GetCapabilities())
 		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
 
-		publish := func(caps vmruntime.Capabilities) { published.Store(&caps) }
+		publish := func(state, detail string) { published.Store(&probeState{state, detail}) }
 		tick := func(seq uint64) *ownsandv1.CapabilityReport {
 			t.Helper()
 			time.Sleep(a.opts.HeartbeatInterval)
@@ -391,7 +408,7 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 
 		// The install holds exclusive access between its renames: nothing is
 		// reported while the probe only defers, and every heartbeat is sent.
-		publish(macOSCapabilities("deferred", ""))
+		publish("deferred", "")
 		for seq := uint64(1); seq <= 2; seq++ {
 			if report := tick(seq); report != nil {
 				t.Fatalf("heartbeat %d: a deferred probe sent a capability report: %v", seq, report)
@@ -408,6 +425,9 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 		if report == nil {
 			t.Fatal("a free-disk change during deferral sent no report")
 		}
+		if got := report.GetCapabilities().GetFreeDiskBytes(); got != 5<<30 {
+			t.Errorf("report during deferral free disk = %d, want %d", got, int64(5<<30))
+		}
 		if !slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) {
 			t.Errorf("report during deferral omits BASE_IMAGE_MACOS: %v", report.GetCapabilities().GetBuiltBaseImages())
 		}
@@ -419,7 +439,7 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 		}
 
 		// The install finished: the next probe sees the replacement.
-		publish(macOSCapabilities("present", "model-2"))
+		publish("present", "model-2")
 		report = tick(4)
 		if report == nil {
 			t.Fatal("the replacement generation was not reported")
@@ -432,7 +452,7 @@ func TestHeartbeatRetainsMacOSImageWhileProbeDefers(t *testing.T) {
 		}
 
 		// A confirmed missing image still omits the capability and the model.
-		publish(macOSCapabilities("absent", ""))
+		publish("absent", "")
 		report = tick(5)
 		if report == nil || slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_MACOS) || len(models(report)) != 0 {
 			t.Errorf("a confirmed missing image was not reported as missing: %v", report)

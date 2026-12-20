@@ -41,6 +41,13 @@ message Organization {
   // Role of the calling user in the organization.
   Role caller_role = 4;
   OrganizationSettings settings = 5;
+  // Revision of the organization settings. It starts at 1 and increases by one
+  // in the same transaction as each change of a settings value. A save that
+  // changes no value leaves it unchanged. A client that holds several
+  // responses for one organization keeps the settings of the response with the
+  // highest revision. Zero or absent means the server reports no revision, so
+  // the client cannot order the response against others.
+  int64 settings_revision = 6;
 }
 
 message CreateOrganizationRequest {

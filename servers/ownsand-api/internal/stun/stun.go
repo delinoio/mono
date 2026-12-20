@@ -47,6 +47,8 @@ type Server struct {
 	statsStopped func()
 	// statsJoinTimeout overrides statsJoinTimeout when positive (tests).
 	statsJoinTimeout time.Duration
+	// sendFailQueueSize overrides sendFailQueueSize when positive (tests).
+	sendFailQueueSize int
 }
 
 // New returns a server whose responses to one source address stay within
@@ -170,18 +172,27 @@ func unknownRequired(req *pionstun.Message) pionstun.UnknownAttributes {
 	return unknown
 }
 
-// statsJoinTimeout bounds how long Serve waits for the stats logger to exit
-// after it cancels the helpers. The logger calls Server.Logger synchronously,
-// so a stalled log sink would otherwise keep Serve from returning its result.
+// statsJoinTimeout bounds how long Serve waits for its logging helpers (the
+// stats logger and the send-failure logger) to exit after it cancels them.
+// They call Server.Logger synchronously, so a stalled log sink would otherwise
+// keep Serve from returning its result.
 const statsJoinTimeout = 2 * time.Second
+
+// sendFailQueueSize is the capacity of the queue that carries send-failure
+// debug records from the receive loop to the send-failure logger. When the
+// queue is full the record is dropped; the stun_stats send_failed count still
+// includes the failure.
+const sendFailQueueSize = 16
 
 // Serve answers binding requests on pc until ctx ends. It always closes pc
 // and joins the connection closer before it returns, also when a read fails
 // while ctx is still active, so a failed STUN worker does not keep the UDP
-// socket bound. It waits for the stats logger for at most statsJoinTimeout:
-// a logger stuck in a blocked log sink is abandoned, exits on its own once
-// the sink resumes (it checks the cancelled context before it logs again) and
-// must not delay the result. A read error with an active ctx is returned; a
+// socket bound. The receive loop never calls Server.Logger: the stats logger
+// and the send-failure logger do, so a stalled log sink cannot stop the loop
+// from answering requests. Serve waits for both loggers for at most
+// statsJoinTimeout in total: a logger stuck in a blocked log sink is
+// abandoned, exits on its own once the sink resumes (it checks the cancelled
+// context before it logs again) and must not delay the result. A read error with an active ctx is returned; a
 // read error after ctx ended returns nil.
 func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	// The helpers run on a context that Serve owns and cancels on every
@@ -189,6 +200,14 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	var closer sync.WaitGroup
 	statsDone := make(chan struct{})
+	sendFailDone := make(chan struct{})
+	// sendFailures carries the error text of failed writes to the
+	// send-failure logger. The receive loop only does a non-blocking send.
+	queueSize := s.sendFailQueueSize
+	if queueSize <= 0 {
+		queueSize = sendFailQueueSize
+	}
+	sendFailures := make(chan string, queueSize)
 	defer func() {
 		cancel()
 		closer.Wait()
@@ -198,10 +217,14 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 		}
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
-		select {
-		case <-statsDone:
-		case <-timer.C:
-			// Not logged: the blocked sink may be s.Logger itself.
+		// One timer bounds the wait for both loggers.
+		for _, done := range []chan struct{}{statsDone, sendFailDone} {
+			select {
+			case <-done:
+			case <-timer.C:
+				// Not logged: the blocked sink may be s.Logger itself.
+				return
+			}
 		}
 	}()
 	closer.Add(1)
@@ -213,6 +236,10 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	go func() {
 		defer close(statsDone)
 		s.logStats(runCtx)
+	}()
+	go func() {
+		defer close(sendFailDone)
+		s.logSendFailures(runCtx, sendFailures)
 	}()
 	// Read the full UDP datagram before applying the STUN limit. Some
 	// platforms return a read error when the datagram exceeds the buffer.
@@ -250,12 +277,34 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 		if err := conn.write(resp, src, path); err != nil {
 			// Keep serving: one failed write must not stop the listener. The
 			// error is logged at debug level only, because a failing socket
-			// can fail on every request; stun_stats reports the count.
+			// can fail on every request; stun_stats reports the count. The
+			// record goes through a bounded queue without blocking, because
+			// a stalled log sink must not stop the loop from answering the
+			// next request; a full queue drops the record.
 			s.sendFailed.Add(1)
-			s.Logger.Debug("stun_send_failed", slog.String("error", err.Error()))
+			select {
+			case sendFailures <- err.Error():
+			default:
+			}
 			continue
 		}
 		s.responses.Add(1)
+	}
+}
+
+// logSendFailures logs the queued send-failure records at debug level until
+// ctx ends. A record that is dequeued after ctx ended is discarded.
+func (s *Server) logSendFailures(ctx context.Context, failures <-chan string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg := <-failures:
+			if ctx.Err() != nil {
+				return
+			}
+			s.Logger.Debug("stun_send_failed", slog.String("error", msg))
+		}
 	}
 }
 

@@ -54,6 +54,11 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 			})
 			s.assertOneLaunch(t)
 			if tc.progressWhen == waiting {
+				// The retry settles the reservation of the original exec ID in the
+				// same update that saves it, before any webhook can bind a request.
+				if pending := s.pendingID(t); pending != "" {
+					t.Fatalf("pending exec ID after the retry saved the original ID = %s, want NULL", pending)
+				}
 				s.progress(t)
 			}
 			s.assertAttached(t, s.execID)
@@ -189,22 +194,48 @@ func TestRunnerExecIDSaveGuards(t *testing.T) {
 		t.Log("The driver attached with the ID already stored in PostgreSQL.")
 	})
 	t.Run("driver canceled", func(t *testing.T) {
-		s := newExecSaveScenario(t)
+		gate := newRunnerLockGate()
+		s := newExecSaveScenario(t, testenv.WithQueryTracer(t, gate))
+		// Cleanups run last in, first out, so a failed assertion opens the gate
+		// before the fixture shutdown waits for the held driver.
+		t.Cleanup(gate.open)
 		s.progress(t)
 		s.failSave(t, false, true)
-		s.env.Stop()
-		attempts := func() int64 {
-			var count int64
-			if err := s.env.DB.Pool.QueryRow(t.Context(), "SELECT last_value FROM exec_save_attempts").Scan(&count); err != nil {
-				t.Fatal(err)
-			}
-			return count
+		// Hold the driver in the read that starts its next save attempt. The
+		// previous attempt has ended, and this one has written nothing yet.
+		gate.arm(s.runnerID)
+		select {
+		case <-gate.reached:
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the retry to read the runner")
 		}
-		stoppedAt := attempts()
-		stays(t, "no more writes after driver cancellation", func() bool {
-			return attempts() == stoppedAt && s.launches.Load() == 1 && s.storedID(t) == ""
+		attemptsBeforeStop := s.saveAttempts(t)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			s.env.Stop()
+		}()
+		// The held read runs with the driver context, or with a context that
+		// derives from it. Its cancellation shows that the driver is stopping
+		// while the gate still holds it.
+		select {
+		case <-gate.heldCtx.Done():
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the driver context to be canceled")
+		}
+		gate.open()
+		select {
+		case <-stopped:
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the fixture shutdown")
+		}
+		// Every write of the exec ID since the hold raised the counter, even the
+		// ones that PostgreSQL rejected, so a retry after the cancellation or
+		// during the shutdown cannot pass unseen.
+		stays(t, "no write attempt after driver cancellation, empty exec ID and one launch", func() bool {
+			return s.saveAttempts(t) == attemptsBeforeStop && s.launches.Load() == 1 && s.storedID(t) == ""
 		})
-		t.Log("Stopping the SandRun instance ended the retries without another launch.")
+		t.Log("Stopping the SandRun instance ended the retries without another save attempt or launch.")
 	})
 }
 
@@ -237,6 +268,8 @@ type runnerLockGate struct {
 	reached, ended chan struct{}
 	release        chan struct{}
 	once           sync.Once
+	// heldCtx is the context of the held read. It is set before reached closes.
+	heldCtx context.Context
 }
 
 type heldReadKey struct{}
@@ -260,6 +293,7 @@ func (g *runnerLockGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data 
 		!g.holdFor.CompareAndSwap(target, nil) {
 		return ctx
 	}
+	g.heldCtx = ctx
 	close(g.reached)
 	select {
 	case <-g.release:

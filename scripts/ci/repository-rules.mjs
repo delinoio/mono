@@ -1,0 +1,935 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Read-only check of the repository rules that a program can decide. Usage:
+//
+//   node scripts/ci/repository-rules.mjs [--root <dir>] [--untracked]
+//
+// Why this check exists: these rules were prose in the `AGENTS.md` files,
+// and agents and people broke them without noticing. Each rule below is now a
+// check with a stable `RuleKind`, and its prose was removed from the
+// instruction files. A rule that a program cannot decide stays in `AGENTS.md`.
+//
+// The check reads only tracked files (`git ls-files`), so untracked build
+// output and local configuration do not change the result. `--untracked`
+// also reads new files that .gitignore does not exclude; `pnpm check:changed`
+// uses it so that files an agent has not committed yet are checked too. It prints one
+// `repository_rules_problem rule=<kind> path=<path> <message>` line for each
+// problem and exits with 1 when it finds one.
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { join, normalize, posix, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { isWorkspaceCli } from "./workspace-node.mjs";
+
+// Stable identifiers of the rules. A problem names its rule with one of them.
+export const RuleKind = Object.freeze({
+  ClaudeInstructionFile: "claude-instruction-file",
+  ClaudeSkillsLink: "claude-skills-link",
+  TrackedDist: "tracked-dist",
+  LargeFileWithoutLfs: "large-file-without-lfs",
+  NestedGoModule: "nested-go-module",
+  CargoWorkspaceMember: "cargo-workspace-member",
+  SecretConfigFile: "secret-config-file",
+  DocsCatalog: "docs-catalog",
+  DocsFileName: "docs-file-name",
+  UnregisteredComponent: "unregistered-component",
+  ComponentName: "component-name",
+  MarkdownLink: "markdown-link",
+  IssueReference: "issue-reference",
+  SkillInvocationPolicy: "skill-invocation-policy",
+  SpdxHeader: "spdx-header",
+  FslLicenseCopy: "fsl-license-copy",
+  GoImportBoundary: "go-import-boundary",
+  NonEnglishComment: "non-english-comment",
+  MoneyField: "money-field",
+  AgentInstructionBudget: "agent-instruction-budget",
+});
+
+export const GoModulePath = "github.com/delinoio/mono";
+
+// Tracked files at or above this size must be stored with Git LFS.
+export const LfsThresholdBytes = 512 * 1024;
+
+// Byte budgets of the agent instruction files. Every agent session loads the
+// root file, so each byte costs context in every task. A rule that a program
+// can check belongs in this script, not in the file. Scoped files in
+// subdirectories get no budget: in a blinded ablation on two real repository
+// tasks they did not change agent results, because agents that read code
+// through shell commands never load them. Put domain rules in the owning
+// docs/ contract. Raise a budget only with evidence that the added text
+// changes agent results.
+export const RootInstructionBudgetBytes = 6 * 1024;
+export const ScopedInstructionBudgetBytes = 0;
+
+// License zones. Source under these directories is FSL-1.1-ALv2; all other
+// repository source is Apache-2.0.
+export const FslDirectories = Object.freeze([
+  "servers/",
+  "cmds/ownsand-agent/",
+  "cmds/ownsand-guest/",
+]);
+
+export const SpdxLicense = Object.freeze({
+  Apache: "Apache-2.0",
+  Fsl: "FSL-1.1-ALv2",
+});
+
+// The release signing step runs these packages next to the release signing
+// key, so they and the repository packages that they import may import only
+// the standard library.
+export const StandardLibraryOnlyPackages = Object.freeze([
+  "cmds/ownsand-agent/release-manifest",
+  "cmds/ownsand-agent/internal/releasekeys",
+]);
+
+// Source files that carry an SPDX header, by extension.
+const SpdxExtensions = new Set([
+  ".go",
+  ".rs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".sh",
+  ".proto",
+  ".css",
+]);
+
+// Generated files that carry no header of their own.
+const GeneratedSourcePattern = /(\.pb\.go|\.connect\.go|_pb\.ts)$/;
+
+// Line comments in source code (`//`, `/*`, `*`, `#`) are checked for
+// Hangul, kana and Han characters. String literals are not checked, because
+// localization fixtures need non-English text.
+const CommentExtensions = new Set([
+  ".go",
+  ".rs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".sh",
+  ".proto",
+  ".css",
+]);
+const CommentLinePattern = /^\s*(\/\/|\/\*|\*|#(?!!))/;
+const NonEnglishScriptPattern =
+  /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+
+// Top-level directories whose children are components that a project index
+// or a repository contract must name.
+const ComponentRoots = Object.freeze([
+  "apps/",
+  "cmds/",
+  "crates/",
+  "go/",
+  "internal/",
+  "packages/",
+  "protos/delino/",
+  "servers/",
+]);
+
+const DocsFileNamePattern =
+  /^(README|project-template|domain-template|repository-defaults|project-[a-z0-9-]+|(apps|cmds|servers|crates|protos|packages)-[a-z0-9-]+|repository-[a-z0-9-]+-contract)\.md$/;
+
+const IssueReferencePatterns = Object.freeze([
+  /\b(?:DELI|AI)-\d+\b/,
+  /github\.com\/delinoio\/mono\/(?:pull|issues)\/\d+/,
+  /linear\.app\/delinoio\/issue\//,
+]);
+
+export function extensionOf(path) {
+  const base = posix.basename(path);
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot) : "";
+}
+
+export function licenseZone(path) {
+  return FslDirectories.some((directory) => path.startsWith(directory))
+    ? SpdxLicense.Fsl
+    : SpdxLicense.Apache;
+}
+
+// The repository view that the rules read. Tests build one over a fixture
+// repository with `loadRepository`.
+// With `untracked`, files that Git does not track yet but does not ignore
+// count as repository files too, so a check before a commit sees new files.
+// Tracked files that were deleted from the working tree are left out.
+export function loadRepository(root, { untracked = false } = {}) {
+  const run = (args, input) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      input,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+  const listed = untracked
+    ? run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    : run(["ls-files", "-z"]);
+  const files = [...new Set(listed.split("\0").filter(Boolean))].filter(
+    (path) => !untracked || existsSync(join(root, path)),
+  );
+  const tracked = new Set(files);
+  const cache = new Map();
+  const read = (path) => {
+    if (!cache.has(path)) {
+      cache.set(path, readFileSync(join(root, path), "utf8"));
+    }
+    return cache.get(path);
+  };
+  const lfsFiles = (paths) => {
+    if (paths.length === 0) return new Set();
+    const output = run(
+      ["check-attr", "-z", "--stdin", "filter"],
+      `${paths.join("\0")}\0`,
+    );
+    const fields = output.split("\0");
+    const result = new Set();
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+      if (fields[index + 2] === "lfs") result.add(fields[index]);
+    }
+    return result;
+  };
+  return { root, files, tracked, read, lfsFiles };
+}
+
+function problem(rule, path, message) {
+  return { rule, path, message };
+}
+
+// Directory names of imported skills, from the root `skills-lock.json`.
+export function importedSkillNames(repo) {
+  if (!repo.tracked.has("skills-lock.json")) return new Set();
+  const lock = JSON.parse(repo.read("skills-lock.json"));
+  return new Set(Object.keys(lock.skills ?? {}));
+}
+
+function isImportedSkillPath(path, imported) {
+  const match = /^\.agents\/skills\/([^/]+)\//.exec(path);
+  return match !== null && imported.has(match[1]);
+}
+
+// Instruction and documentation Markdown that this repository owns: every
+// `AGENTS.md`, `docs/*.md` and the files of repository-owned skills.
+export function ownedAgentText(repo) {
+  const imported = importedSkillNames(repo);
+  return repo.files.filter(
+    (path) =>
+      path.endsWith(".md") &&
+      !isImportedSkillPath(path, imported) &&
+      (posix.basename(path) === "AGENTS.md" ||
+        /^docs\/[^/]+\.md$/.test(path) ||
+        path.startsWith(".agents/skills/")),
+  );
+}
+
+export function checkClaudeInstructionFiles(repo) {
+  return repo.files
+    .filter((path) => /(^|\/)(CLAUDE|CLAUDE\.local)\.md$/.test(path))
+    .map((path) =>
+      problem(
+        RuleKind.ClaudeInstructionFile,
+        path,
+        "Claude Code ignores AGENTS.md next to or below a CLAUDE.md; put instructions in AGENTS.md",
+      ),
+    );
+}
+
+export function checkClaudeSkillsLink(repo) {
+  const path = ".claude/skills";
+  const absolute = join(repo.root, path);
+  if (!existsSync(join(repo.root, ".agents/skills"))) return [];
+  let target = null;
+  try {
+    if (lstatSync(absolute).isSymbolicLink()) target = readlinkSync(absolute);
+  } catch {
+    target = null;
+  }
+  return target === "../.agents/skills"
+    ? []
+    : [
+        problem(
+          RuleKind.ClaudeSkillsLink,
+          path,
+          "must be a symbolic link to ../.agents/skills; edit skills only in .agents/skills/",
+        ),
+      ];
+}
+
+export function checkTrackedDist(repo) {
+  return repo.files
+    .filter((path) => /(^|\/)dist\//.test(path))
+    .map((path) =>
+      problem(
+        RuleKind.TrackedDist,
+        path,
+        "dist directories are generated output; remove the file from Git",
+      ),
+    );
+}
+
+export function checkLargeFiles(repo) {
+  const large = repo.files.filter((path) => {
+    try {
+      const stat = lstatSync(join(repo.root, path));
+      return stat.isFile() && stat.size >= LfsThresholdBytes;
+    } catch {
+      return false;
+    }
+  });
+  const lfs = repo.lfsFiles(large);
+  return large
+    .filter((path) => !lfs.has(path))
+    .map((path) =>
+      problem(
+        RuleKind.LargeFileWithoutLfs,
+        path,
+        `files of ${LfsThresholdBytes} bytes or more need an exact-path Git LFS attribute in .gitattributes`,
+      ),
+    );
+}
+
+export function checkGoModules(repo) {
+  return repo.files
+    .filter((path) => /(^|\/)go\.(mod|work)$/.test(path) && path !== "go.mod")
+    .map((path) =>
+      problem(
+        RuleKind.NestedGoModule,
+        path,
+        `all Go code belongs to the root module ${GoModulePath}; remove this file`,
+      ),
+    );
+}
+
+// Reads the `members` array of the `[workspace]` table of a Cargo manifest.
+export function cargoWorkspaceMembers(text) {
+  const table = /^\[workspace\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text);
+  if (!table) return null;
+  const members = /^members\s*=\s*\[([\s\S]*?)\]/m.exec(table[1]);
+  if (!members) return [];
+  return [...members[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+}
+
+export function checkCargoWorkspace(repo) {
+  if (!repo.tracked.has("Cargo.toml")) return [];
+  const members = new Set(cargoWorkspaceMembers(repo.read("Cargo.toml")) ?? []);
+  const problems = [];
+  for (const path of repo.files) {
+    if (!path.endsWith("/Cargo.toml")) continue;
+    const text = repo.read(path);
+    const directory = posix.dirname(path);
+    if (/^\[workspace\]\s*$/m.test(text)) {
+      problems.push(
+        problem(
+          RuleKind.CargoWorkspaceMember,
+          path,
+          "nested Cargo workspaces are not allowed; use the root workspace",
+        ),
+      );
+    }
+    if (/^\[package\]\s*$/m.test(text) && !members.has(directory)) {
+      problems.push(
+        problem(
+          RuleKind.CargoWorkspaceMember,
+          path,
+          `add "${directory}" to the members of the root Cargo.toml workspace`,
+        ),
+      );
+    }
+  }
+  for (const member of members) {
+    if (!repo.tracked.has(`${member}/Cargo.toml`)) {
+      problems.push(
+        problem(
+          RuleKind.CargoWorkspaceMember,
+          "Cargo.toml",
+          `workspace member ${member} has no tracked Cargo.toml; add planned crates only when the skeleton exists`,
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+export function checkSecretConfigFiles(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    const base = posix.basename(path);
+    if (path === ".env.example") {
+      problems.push(
+        problem(
+          RuleKind.SecretConfigFile,
+          path,
+          "do not add a root environment example; keep .env.example next to the service that reads it",
+        ),
+      );
+    } else if (
+      (base.startsWith(".env") && base !== ".env.example") ||
+      base === ".infisical.yaml" ||
+      base === ".infisical.json" ||
+      /(^|\/)\.dev-environment\//.test(path)
+    ) {
+      problems.push(
+        problem(
+          RuleKind.SecretConfigFile,
+          path,
+          "local environment and Infisical project files must stay uncommitted",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+// Relative Markdown link targets of a document, without code spans and
+// fenced code blocks.
+export function markdownLinks(text) {
+  const stripped = text
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`[^`\n]*`/g, "");
+  return [...stripped.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)]
+    .map((match) => match[1])
+    .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
+}
+
+// GitHub heading anchors plus explicit HTML anchors of a document.
+export function markdownAnchors(text) {
+  const anchors = new Set();
+  const counts = new Map();
+  const body = text.replace(/```[\s\S]*?```/g, "");
+  for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
+    const slug = match[1]
+      .trim()
+      .toLowerCase()
+      .replace(/<[^>]+>/g, "")
+      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+      .replace(/\s/g, "-");
+    const count = counts.get(slug) ?? 0;
+    counts.set(slug, count + 1);
+    anchors.add(count === 0 ? slug : `${slug}-${count}`);
+  }
+  for (const match of body.matchAll(/<a\s+(?:name|id)="([^"]+)"/g)) {
+    anchors.add(match[1]);
+  }
+  return anchors;
+}
+
+export function checkMarkdownLinks(repo) {
+  const problems = [];
+  const anchorCache = new Map();
+  const anchorsOf = (path) => {
+    if (!anchorCache.has(path))
+      anchorCache.set(path, markdownAnchors(repo.read(path)));
+    return anchorCache.get(path);
+  };
+  for (const path of ownedAgentText(repo)) {
+    for (const target of markdownLinks(repo.read(path))) {
+      const hash = target.indexOf("#");
+      const file = hash === -1 ? target : target.slice(0, hash);
+      const anchor =
+        hash === -1 ? "" : decodeURIComponent(target.slice(hash + 1));
+      const resolved =
+        file === ""
+          ? path
+          : posix.normalize(
+              posix.join(posix.dirname(path), decodeURIComponent(file)),
+            );
+      const exists =
+        repo.tracked.has(resolved) ||
+        repo.files.some((candidate) =>
+          candidate.startsWith(`${resolved.replace(/\/$/, "")}/`),
+        );
+      if (!exists) {
+        problems.push(
+          problem(
+            RuleKind.MarkdownLink,
+            path,
+            `link target ${target} does not exist`,
+          ),
+        );
+        continue;
+      }
+      if (
+        anchor !== "" &&
+        resolved.endsWith(".md") &&
+        !anchorsOf(resolved).has(anchor)
+      ) {
+        problems.push(
+          problem(
+            RuleKind.MarkdownLink,
+            path,
+            `link target ${target} has no such heading`,
+          ),
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+export function checkDocsCatalog(repo) {
+  const problems = [];
+  const docs = repo.files.filter((path) => /^docs\/[^/]+$/.test(path));
+  const catalog = repo.tracked.has("docs/README.md")
+    ? new Set(
+        markdownLinks(repo.read("docs/README.md")).map((target) =>
+          posix.normalize(target.split("#")[0]),
+        ),
+      )
+    : new Set();
+  for (const path of docs) {
+    const name = posix.basename(path);
+    if (!DocsFileNamePattern.test(name)) {
+      problems.push(
+        problem(
+          RuleKind.DocsFileName,
+          path,
+          "name documents project-<id>.md, <domain>-<component>-<contract>.md with an apps, cmds, servers, crates, protos or packages domain, or repository-<topic>-contract.md",
+        ),
+      );
+    }
+    if (name !== "README.md" && !catalog.has(name)) {
+      problems.push(
+        problem(
+          RuleKind.DocsCatalog,
+          path,
+          "add a link to this document in docs/README.md",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+// Every component directory must be named by a project index or a repository
+// contract, so that agents and people can find its owning contract.
+export function checkComponentRegistration(repo) {
+  const registry = repo.files
+    .filter((path) => /^docs\/(project-|repository-)[^/]+\.md$/.test(path))
+    .map((path) => repo.read(path))
+    .join("\n");
+  const components = new Set();
+  for (const path of repo.files) {
+    for (const root of ComponentRoots) {
+      if (!path.startsWith(root)) continue;
+      const rest = path.slice(root.length).split("/");
+      if (rest.length > 1 && !rest[0].startsWith("."))
+        components.add(`${root}${rest[0]}`);
+    }
+  }
+  const problems = [];
+  for (const component of [...components].sort()) {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(posix.basename(component))) {
+      problems.push(
+        problem(
+          RuleKind.ComponentName,
+          component,
+          "use a lowercase kebab-case directory name",
+        ),
+      );
+    }
+    const escaped = component.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const mention = new RegExp(
+      `(^|[^\\w./-])(${GoModulePath.replace(/[./]/g, "\\$&")}/)?${escaped}(?![\\w-])`,
+      "m",
+    );
+    if (!mention.test(registry)) {
+      problems.push(
+        problem(
+          RuleKind.UnregisteredComponent,
+          component,
+          "name this directory in its docs/project-<id>.md index or owning repository contract",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+export function checkIssueReferences(repo) {
+  const problems = [];
+  for (const path of ownedAgentText(repo)) {
+    const lines = repo.read(path).split("\n");
+    lines.forEach((line, index) => {
+      for (const pattern of IssueReferencePatterns) {
+        const match = pattern.exec(line);
+        if (match) {
+          problems.push(
+            problem(
+              RuleKind.IssueReference,
+              `${path}:${index + 1}`,
+              `${match[0]}: describe the requirement instead; keep issue and pull request references in pull requests, Linear and CI records (use DELI-<number> for examples)`,
+            ),
+          );
+        }
+      }
+    });
+  }
+  return problems;
+}
+
+function frontMatter(text) {
+  const match = /^---\n([\s\S]*?)\n---/.exec(text);
+  return match ? match[1] : "";
+}
+
+export function checkSkillInvocationPolicy(repo) {
+  const imported = importedSkillNames(repo);
+  const skills = new Set();
+  for (const path of repo.files) {
+    const match = /^\.agents\/skills\/([^/]+)\//.exec(path);
+    if (match && !imported.has(match[1])) skills.add(match[1]);
+  }
+  const problems = [];
+  for (const skill of [...skills].sort()) {
+    const skillFile = `.agents/skills/${skill}/SKILL.md`;
+    const openaiFile = `.agents/skills/${skill}/agents/openai.yaml`;
+    if (!repo.tracked.has(skillFile)) {
+      problems.push(
+        problem(
+          RuleKind.SkillInvocationPolicy,
+          skillFile,
+          "a skill directory needs SKILL.md",
+        ),
+      );
+      continue;
+    }
+    const claudeExplicit = /^disable-model-invocation:\s*true\s*$/m.test(
+      frontMatter(repo.read(skillFile)),
+    );
+    const openaiExplicit =
+      repo.tracked.has(openaiFile) &&
+      /^\s*allow_implicit_invocation:\s*false\s*$/m.test(repo.read(openaiFile));
+    if (claudeExplicit !== openaiExplicit) {
+      problems.push(
+        problem(
+          RuleKind.SkillInvocationPolicy,
+          `.agents/skills/${skill}`,
+          "a skill that only a human may start sets both `disable-model-invocation: true` in SKILL.md and `policy.allow_implicit_invocation: false` in agents/openai.yaml; a skill that agents may start sets neither",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+export function checkSpdxHeaders(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    if (
+      !SpdxExtensions.has(extensionOf(path)) ||
+      GeneratedSourcePattern.test(path)
+    )
+      continue;
+    if (path.startsWith(".agents/skills/")) continue;
+    const head = repo.read(path).split("\n", 5).join("\n");
+    const match = /SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/.exec(head);
+    const expected = licenseZone(path);
+    if (!match) {
+      problems.push(
+        problem(
+          RuleKind.SpdxHeader,
+          path,
+          `add an \`SPDX-License-Identifier: ${expected}\` header in the first five lines`,
+        ),
+      );
+    } else if (match[1] !== expected) {
+      problems.push(
+        problem(
+          RuleKind.SpdxHeader,
+          path,
+          `has ${match[1]} but its directory is ${expected}; moving code between license zones needs an explicit relicensing decision`,
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+export function checkFslLicenseCopies(repo) {
+  if (!repo.tracked.has("servers/LICENSE")) return [];
+  const source = repo.read("servers/LICENSE");
+  const problems = [];
+  for (const copy of [
+    "cmds/ownsand-agent/LICENSE",
+    "cmds/ownsand-guest/LICENSE",
+  ]) {
+    if (repo.tracked.has(copy) && repo.read(copy) !== source) {
+      problems.push(
+        problem(RuleKind.FslLicenseCopy, copy, "must equal servers/LICENSE"),
+      );
+    }
+  }
+  if (
+    repo.tracked.has("LICENSE-FSL") &&
+    !repo.read("LICENSE-FSL").endsWith(source)
+  ) {
+    problems.push(
+      problem(
+        RuleKind.FslLicenseCopy,
+        "LICENSE-FSL",
+        "the text after the scope statement must equal servers/LICENSE",
+      ),
+    );
+  }
+  return problems;
+}
+
+// Import paths of a Go source file. Reads only the import declarations before
+// the first top-level declaration.
+export function goImports(text) {
+  const withoutComments = text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  const header = withoutComments.split(/^(?:func|type|var|const)\b/m)[0];
+  const imports = [];
+  for (const block of header.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) {
+    for (const spec of block[1].matchAll(/(?:^|\n)\s*(?:[\w.]+\s+)?"([^"]+)"/g))
+      imports.push(spec[1]);
+  }
+  for (const single of header.matchAll(/^import\s+(?:[\w.]+\s+)?"([^"]+)"/gm))
+    imports.push(single[1]);
+  return imports;
+}
+
+export function isStandardLibraryImport(path) {
+  return !path.split("/")[0].includes(".");
+}
+
+export function checkGoImportBoundaries(repo) {
+  const prefix = `${GoModulePath}/`;
+  const problems = [];
+  // Non-test imports of each repository package directory.
+  const packageImports = new Map();
+  for (const path of repo.files) {
+    if (!path.endsWith(".go")) continue;
+    const directory = posix.dirname(path);
+    const imports = goImports(repo.read(path));
+    if (!path.endsWith("_test.go")) {
+      const set = packageImports.get(directory) ?? new Set();
+      for (const target of imports) set.add(target);
+      packageImports.set(directory, set);
+    }
+    for (const target of imports) {
+      if (!target.startsWith(prefix)) continue;
+      const targetDirectory = target.slice(prefix.length);
+      if (
+        licenseZone(`${directory}/`) === SpdxLicense.Apache &&
+        licenseZone(`${targetDirectory}/`) === SpdxLicense.Fsl
+      ) {
+        problems.push(
+          problem(
+            RuleKind.GoImportBoundary,
+            path,
+            `Apache-2.0 code imports FSL-1.1-ALv2 package ${target}; move the shared code to an Apache-2.0 directory`,
+          ),
+        );
+      }
+      if (
+        directory.startsWith("internal/") &&
+        !targetDirectory.startsWith("internal/")
+      ) {
+        problems.push(
+          problem(
+            RuleKind.GoImportBoundary,
+            path,
+            `internal/ packages import only other internal/ packages, the standard library and external modules, not ${target}`,
+          ),
+        );
+      }
+    }
+  }
+  for (const root of StandardLibraryOnlyPackages) {
+    const seen = new Set();
+    const pending = [...packageImports.keys()].filter(
+      (directory) => directory === root || directory.startsWith(`${root}/`),
+    );
+    while (pending.length > 0) {
+      const directory = pending.pop();
+      if (seen.has(directory)) continue;
+      seen.add(directory);
+      for (const target of packageImports.get(directory) ?? []) {
+        if (target.startsWith(prefix)) {
+          pending.push(target.slice(prefix.length));
+        } else if (!isStandardLibraryImport(target)) {
+          problems.push(
+            problem(
+              RuleKind.GoImportBoundary,
+              directory,
+              `${root} runs next to the release signing key and may reach only the standard library, but this package imports ${target}`,
+            ),
+          );
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+export function checkNonEnglishComments(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    if (
+      !CommentExtensions.has(extensionOf(path)) ||
+      GeneratedSourcePattern.test(path)
+    )
+      continue;
+    repo
+      .read(path)
+      .split("\n")
+      .forEach((line, index) => {
+        if (!CommentLinePattern.test(line)) return;
+        if (NonEnglishScriptPattern.test(line.replace(/`[^`]*`/g, ""))) {
+          problems.push(
+            problem(
+              RuleKind.NonEnglishComment,
+              `${path}:${index + 1}`,
+              "write comments in English",
+            ),
+          );
+        }
+      });
+  }
+  return problems;
+}
+
+// Money is integer micro-USD: protobuf fields and SQL columns whose name
+// contains `usd` must be 64-bit integers named `<name>_usd_micros`.
+export function checkMoneyFields(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    const lines =
+      path.endsWith(".proto") || path.endsWith(".sql")
+        ? repo.read(path).split("\n")
+        : null;
+    if (!lines) continue;
+    lines.forEach((line, index) => {
+      let name = null;
+      let valid = false;
+      if (path.endsWith(".proto")) {
+        const field =
+          /^\s*(?:repeated\s+|optional\s+)?([\w.]+)\s+(\w*usd\w*)\s*=\s*\d+/i.exec(
+            line,
+          );
+        if (field) {
+          name = field[2];
+          valid = field[1] === "int64" && /_usd_micros$/.test(name);
+        }
+      } else {
+        const column =
+          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money)\b/i.exec(
+            line,
+          );
+        if (column) {
+          name = column[1];
+          valid =
+            /^(bigint|int8)$/i.test(column[2]) && /_usd_micros$/i.test(name);
+        }
+      }
+      if (name !== null && !valid) {
+        problems.push(
+          problem(
+            RuleKind.MoneyField,
+            `${path}:${index + 1}`,
+            `${name}: store money as a signed 64-bit integer named <name>_usd_micros; never use floating point`,
+          ),
+        );
+      }
+    });
+  }
+  return problems;
+}
+
+export function checkAgentInstructionBudget(repo) {
+  const imported = importedSkillNames(repo);
+  const problems = [];
+  for (const path of repo.files) {
+    if (
+      posix.basename(path) !== "AGENTS.md" ||
+      isImportedSkillPath(path, imported)
+    )
+      continue;
+    const size = Buffer.byteLength(repo.read(path));
+    const budget =
+      path === "AGENTS.md"
+        ? RootInstructionBudgetBytes
+        : ScopedInstructionBudgetBytes;
+    if (size > budget) {
+      problems.push(
+        problem(
+          RuleKind.AgentInstructionBudget,
+          path,
+          path === "AGENTS.md"
+            ? `${size} bytes is over the budget of ${budget}; turn checkable rules into code in scripts/ci/repository-rules.mjs and move reference material to docs/`
+            : "scoped AGENTS.md files did not change agent results; put a checkable rule in scripts/ci/repository-rules.mjs and other domain rules in the owning docs/ contract",
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
+export const Rules = Object.freeze([
+  checkClaudeInstructionFiles,
+  checkClaudeSkillsLink,
+  checkTrackedDist,
+  checkLargeFiles,
+  checkGoModules,
+  checkCargoWorkspace,
+  checkSecretConfigFiles,
+  checkDocsCatalog,
+  checkComponentRegistration,
+  checkMarkdownLinks,
+  checkIssueReferences,
+  checkSkillInvocationPolicy,
+  checkSpdxHeaders,
+  checkFslLicenseCopies,
+  checkGoImportBoundaries,
+  checkNonEnglishComments,
+  checkMoneyFields,
+  checkAgentInstructionBudget,
+]);
+
+export function verifyRepositoryRules(root, options = {}) {
+  const repo = loadRepository(root, options);
+  return Rules.flatMap((rule) => rule(repo));
+}
+
+export function main(
+  argv,
+  { stdout = process.stdout, stderr = process.stderr } = {},
+) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { root: { type: "string" }, untracked: { type: "boolean" } },
+  });
+  const root = values.root
+    ? resolve(values.root)
+    : execFileSync("git", ["rev-parse", "--show-toplevel"], {
+        encoding: "utf8",
+      }).trim();
+  const problems = verifyRepositoryRules(normalize(root), {
+    untracked: values.untracked ?? false,
+  });
+  for (const { rule, path, message } of problems) {
+    stderr.write(
+      `repository_rules_problem rule=${rule} path=${path} ${message}\n`,
+    );
+  }
+  if (problems.length > 0) {
+    stderr.write(`repository_rules_failed problems=${problems.length}\n`);
+    return 1;
+  }
+  stdout.write(`repository_rules_ok rules=${Rules.length}\n`);
+  return 0;
+}
+
+if (isWorkspaceCli(import.meta)) {
+  process.exitCode = main(process.argv.slice(2));
+}

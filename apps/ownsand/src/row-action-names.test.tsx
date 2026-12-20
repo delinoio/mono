@@ -21,8 +21,11 @@ import {
 } from "@testing-library/react";
 import de from "../i18n/messages/de.json";
 import en from "../i18n/messages/en.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
 import ja from "../i18n/messages/ja.json";
 import ko from "../i18n/messages/ko.json";
+import ptBR from "../i18n/messages/pt-BR.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
 import { shortIdText } from "./components/ui.tsx";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
@@ -282,14 +285,28 @@ describe("localized row action names", () => {
       "enrollmentTokens.revoke",
       ["enrollmentTokens.revokeNamed", "enrollmentTokens.revokeNamedWithId"],
     ],
+    ["snapshots.export", ["snapshots.exportNamed"]],
+    ["snapshots.makeTemplate", ["snapshots.makeTemplateNamed"]],
+    [
+      "common.delete",
+      [
+        "snapshots.deleteNamed",
+        "templates.deleteNamed",
+        "templates.deleteNamedWithId",
+      ],
+    ],
   ] as const;
   const placeholders = (text: string) =>
     (text.match(/\{[a-zA-Z]+\}/g) ?? []).sort();
 
   for (const [language, catalog] of [
     ["de", de],
+    ["es", es],
+    ["fr", fr],
     ["ja", ja],
     ["ko", ko],
+    ["pt-BR", ptBR],
+    ["zh-Hans", zhHans],
   ] as const) {
     test(`${language} accessible names start with the visible action text and keep their identifiers`, () => {
       const messages: Record<string, string> = catalog;
@@ -305,17 +322,4 @@ describe("localized row action names", () => {
       }
     });
   }
-  // Scoped to zh-Hans: the ko and ja snapshot template names still put the
-  // snapshot first. Extend this loop to them when those catalogs are fixed.
-  test("zh-Hans snapshot template name starts with the visible action text and keeps the snapshot id", () => {
-    const messages: Record<string, string> = zhHans;
-    const source: Record<string, string> = en;
-    const visible = messages["snapshots.makeTemplate"]!;
-    const name = messages["snapshots.makeTemplateNamed"]!;
-    expect(name.startsWith(visible)).toBe(true);
-    expect(name.length).toBeGreaterThan(visible.length);
-    expect(placeholders(name)).toEqual(
-      placeholders(source["snapshots.makeTemplateNamed"]!),
-    );
-  });
 });

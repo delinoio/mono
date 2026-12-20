@@ -22,6 +22,9 @@ func (group *execGroup) start(_ context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
+// useAnchorResolver is a no-op: this platform starts no process group anchor.
+func (group *execGroup) useAnchorResolver(func() (string, error)) {}
+
 func (group *execGroup) cancel(bool) error { return group.process.Kill() }
 
 func (group *execGroup) close() {}

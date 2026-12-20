@@ -196,7 +196,10 @@ build_static_sites() {
   require_targets SITES "${SITES:-}" name version project output
   local variables="${BUILD_VARIABLES:-}"
   [[ -n "$variables" ]] || variables='{}'
-  if ! jq -e 'type == "object" and all(.[]; type == "string")' <<< "$variables" > /dev/null 2>&1; then
+  # Slurp the input: without `-s`, jq checks every JSON value but reports only
+  # the last one, so `{} {}` or `false {}` would pass and then fail later in
+  # `site_build_env` once the site loop has started.
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object" and all(.[]; type == "string"))' <<< "$variables" > /dev/null 2>&1; then
     echo "::error::BUILD_VARIABLES is not a JSON object of strings." >&2
     exit 1
   fi

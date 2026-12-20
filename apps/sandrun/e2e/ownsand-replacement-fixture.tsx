@@ -12,6 +12,8 @@ import { createQueryOptions } from "@connectrpc/connect-query";
 import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
 import {
   GetOwnSandLinkResponseSchema,
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkRemovalInProgressSchema,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { createRoot } from "react-dom/client";
@@ -27,6 +29,9 @@ const { getOwnSandLink, setOwnSandLink, removeOwnSandLink } =
   OwnSandLinkService.method;
 const writes: string[] = [];
 const replacements: (string | null)[] = [];
+const createOnlyRequests: boolean[] = [];
+/** A conflict that the next SetOwnSandLink request fails with, once. */
+let nextConflict: "removing" | "existing" | undefined;
 function linkResponse(
   ownsandOrganizationId: string | undefined,
   createdAt: bigint,
@@ -76,8 +81,29 @@ const fixture = createRouterTransport((router) => {
   });
   router.rpc(
     setOwnSandLink,
-    ({ ownsandOrganizationId, expectedOwnsandLinkId }) => {
+    ({ ownsandOrganizationId, expectedOwnsandLinkId, createOnly }) => {
       replacements.push(expectedOwnsandLinkId ?? null);
+      createOnlyRequests.push(createOnly);
+      const conflict = nextConflict;
+      nextConflict = undefined;
+      if (conflict === "removing") {
+        throw new ConnectError(
+          "the OwnSand link is being removed",
+          Code.FailedPrecondition,
+          undefined,
+          [{ desc: OwnSandLinkRemovalInProgressSchema, value: {} }],
+        );
+      }
+      if (conflict === "existing") {
+        // Another admin linked the organization after this form opened.
+        response = linkResponse(MOCK_IDS.ownsandAcme, createdAt, replacementId);
+        throw new ConnectError(
+          "the organization already has an OwnSand link; replace its key instead",
+          Code.FailedPrecondition,
+          undefined,
+          [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+        );
+      }
       if (
         expectedOwnsandLinkId !== undefined &&
         response.link?.ownsandLinkId !== expectedOwnsandLinkId
@@ -117,6 +143,10 @@ function cacheRefresh(ownsandOrganizationId: string | undefined) {
   queryClient.setQueryData(queryKey, response);
 }
 
+function failNextWrite(conflict: "removing" | "existing") {
+  nextConflict = conflict;
+}
+
 function currentLinkId() {
   return response.link?.ownsandLinkId ?? null;
 }
@@ -132,6 +162,8 @@ declare global {
       writes: typeof writes;
       removals: typeof removals;
       replacements: typeof replacements;
+      createOnlyRequests: typeof createOnlyRequests;
+      failNextWrite: typeof failNextWrite;
       replacementId: typeof replacementId;
       changeWithoutRefresh: typeof changeWithoutRefresh;
       currentLinkId: typeof currentLinkId;
@@ -145,6 +177,8 @@ window.sandrunOwnSandReplacementFixture = {
   writes,
   removals,
   replacements,
+  createOnlyRequests,
+  failNextWrite,
   replacementId,
   changeWithoutRefresh,
   currentLinkId,

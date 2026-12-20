@@ -183,7 +183,7 @@ func (c *Client) writeCreatedRecord(ctx context.Context, s *sandrunv1.DevSession
 		return localError(connect.CodeFailedPrecondition, fmt.Errorf("sync created-file record exceeds the size limit of %d bytes", limit))
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, createdFilesSuffix), 0o644, bytes.NewReader(record.encode()), nil); err != nil {
-		return fmt.Errorf("write sync created-file record: %w", err)
+		return fmt.Errorf("write sync created-file record: %w", markUnconfirmedWrite(ctx, err))
 	}
 	return nil
 }
@@ -299,8 +299,13 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		stale[rel] = true
 	}
 	selected := make(map[string]localFile, len(local.files))
+	// selectedByKey groups the selected files by guest path key, so that the
+	// unverified case below also finds a file that spells a retained path
+	// differently on a case-insensitive or normalizing guest volume.
+	selectedByKey := make(map[string][]localFile, len(local.files))
 	for _, f := range local.files {
 		selected[f.rel] = f
+		selectedByKey[key(f.rel)] = append(selectedByKey[key(f.rel)], f)
 	}
 
 	// Only evidence for paths outside the published manifest can matter.
@@ -311,8 +316,9 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	for rel := range retained {
 		// Compare by the guest path key: on a case-insensitive guest volume a
 		// differently spelled record names the tracked file itself, and the
-		// manifest already owns it.
-		if trackedKeys[key(rel)] || underSkipped(local.skipped, rel) {
+		// manifest already owns it. Sync does not manage a skipped root or a path
+		// below it, so a record there is not recovered either.
+		if trackedKeys[key(rel)] || atOrUnderSkipped(local.skipped, rel) {
 			delete(retained, rel)
 		}
 	}
@@ -343,12 +349,24 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 
 	hash := slices.Sorted(maps.Keys(retained))
+	// A candidate that spells a retained path differently can name the same
+	// guest entry on a case-insensitive or normalizing volume. Hash it too, so
+	// that the sync can compare it with the retained file below.
+	retainedKeys := make(map[string]bool, len(retained))
+	for rel := range retained {
+		retainedKeys[key(rel)] = true
+	}
+	for _, f := range out.candidates {
+		if retainedKeys[key(f.rel)] {
+			hash = append(hash, f.rel)
+		}
+	}
 	results, sent, err := c.inspectGuest(ctx, s, syncID, hash, nil, cleanupEnv, limit)
 	plan.res.BytesSent += sent
 	if err != nil {
 		return nil, err
 	}
-	for _, rel := range hash {
+	for _, rel := range slices.Sorted(maps.Keys(retained)) {
 		got := results[rel]
 		f, isSelected := selected[rel]
 		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
@@ -364,8 +382,20 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			// the path already has evidence, so a later failure would leave
 			// content that no record covers. Fail before apply changes the
 			// guest; the retry works once the guest can hash again.
-			if regular && !retained.owns(rel, f.entry.SHA256) {
-				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file would be overwritten with unrecorded content; retry after the guest can hash files", rel))
+			//
+			// Apply also replaces the entry through another spelling of the
+			// path, because on a case-insensitive or normalizing guest volume
+			// the incoming file names the same entry. Such an alias is a
+			// candidate that journalCreated cannot record, since the existence
+			// check sees the unverified entry and the incoming digest would
+			// stay uncovered, so the same guard applies to it.
+			for _, in := range selectedByKey[key(rel)] {
+				if in.entry.Mode != modeFile && in.entry.Mode != modeExecutable {
+					continue
+				}
+				if !retained.owns(rel, in.entry.SHA256) {
+					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can hash files", rel, in.rel))
+				}
 			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
@@ -396,7 +426,42 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		}
 	}
 	sort.Strings(out.recovered)
+	out.recordReplacedAliases(key, results)
 	return out, nil
+}
+
+// recordReplacedAliases records the incoming digest of each candidate that
+// replaces a recovered file through another spelling of the same path.
+//
+// The candidate's existence check cannot journal it, because on a
+// case-insensitive or normalizing guest volume the path resolves to the file
+// that this sync deletes before apply creates the incoming file; skipping it
+// would leave a second failed publication with evidence for the old content
+// only. The sync records the digest when the guest holds, at the candidate
+// path, a regular file with the digest of the recovered file that the record
+// owns. Content that the record does not own, such as a replacement or a
+// distinct entry on a case-sensitive volume, never matches, so the existing
+// existence check applies to it. The earlier evidence stays in the record.
+func (p *createdPlan) recordReplacedAliases(key func(string) string, results map[string]inspectedPath) {
+	if len(p.candidates) == 0 || len(p.recovered) == 0 {
+		return
+	}
+	recovered := make(map[string]string, len(p.recovered))
+	for _, rel := range p.recovered {
+		recovered[key(rel)] = rel
+	}
+	kept := p.candidates[:0]
+	for _, f := range p.candidates {
+		if rel, ok := recovered[key(f.rel)]; ok {
+			deleted, incoming := results[rel], results[f.rel]
+			if incoming.state == inspectFile && incoming.digest != "" && incoming.digest == deleted.digest {
+				p.record.add(f.rel, f.entry.SHA256)
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	p.candidates = kept
 }
 
 // unresolvedOutside returns the unresolved evidence for paths that the

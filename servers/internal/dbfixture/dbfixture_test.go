@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const cleanupFixtureName = "fixture_test_0011223344556677"
@@ -379,12 +382,65 @@ func TestNewURLRejectsInvalidPrefix(t *testing.T) {
 	}
 }
 
+func TestNewURLRejectsInvalidTemplateKey(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"Bad-Key", "key;", strings.Repeat("a", 17)} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			f := Fixture{
+				EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_", TemplateKey: key,
+				Migrate: func(context.Context, string, int64) error { return nil },
+			}
+			requireAbort(t, "fatal: dbtest: invalid test database template key", func(tb testing.TB) {
+				f.NewURL(tb)
+			})
+		})
+	}
+}
+
 func TestNewURLSkipsWhenAdminURLIsUnset(t *testing.T) {
 	f := Fixture{EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_"}
 	t.Setenv(f.EnvVar, "")
 	requireAbort(t, "skip: DBFIXTURE_TEST_URL is not set; skipping a Postgres-backed test", func(tb testing.TB) {
 		f.NewURL(tb)
 	})
+}
+
+// TestChildURLKeepsPassfileAuthentication covers an admin URL without a
+// password whose password pgx resolves from a passfile scoped to the admin
+// database.
+// Not parallel: t.Setenv forbids t.Parallel.
+func TestChildURLKeepsPassfileAuthentication(t *testing.T) {
+	const (
+		secret = "fake-admin-secret"
+		admin  = "postgres://fixture@127.0.0.1:5433/postgres?application_name=fixture%20app&sslmode=disable"
+	)
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+	t.Setenv("PGPASSWORD", "")
+	passfile := filepath.Join(t.TempDir(), "admin-pgpass")
+	if err := os.WriteFile(passfile, []byte("127.0.0.1:5433:postgres:fixture:"+secret+"\n*:*:*:*:fake-wildcard-secret\n"), 0o600); err != nil {
+		t.Fatal("write the admin passfile failed")
+	}
+	t.Setenv("PGPASSFILE", passfile)
+
+	adminCfg, err := pgxpool.ParseConfig(admin)
+	if err != nil || adminCfg.ConnConfig.Password != secret {
+		t.Fatal("the admin URL does not resolve the passfile password")
+	}
+	child := childURL(t, "DBFIXTURE_TEST_URL", admin, cleanupFixtureName)
+	childCfg, err := pgxpool.ParseConfig(child)
+	if err != nil {
+		t.Fatal("the child URL is not a valid PostgreSQL URL")
+	}
+	conn := childCfg.ConnConfig
+	if conn.Password != secret || conn.User != "fixture" || conn.Database != cleanupFixtureName ||
+		conn.Host != "127.0.0.1" || conn.Port != 5433 || conn.RuntimeParams["application_name"] != "fixture app" {
+		t.Error("the child URL does not authenticate like the admin URL against the generated database")
+	}
+	if strings.Contains(child, secret) {
+		t.Error("the child URL contains the password")
+	}
 }
 
 type abortRecorder struct {

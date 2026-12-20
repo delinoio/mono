@@ -88,6 +88,83 @@ func parseLogRecords(data string) ([]map[string]any, error) {
 	return records, nil
 }
 
+// recordLeaks returns an error when a decoded string of any record, a key, a
+// value, or an element or member of a nested value, contains one of the
+// forbidden strings. The JSON encoder escapes a backslash, so a check on the
+// raw line cannot find a Windows path; this check looks at the decoded
+// strings instead. An empty forbidden string is ignored.
+func recordLeaks(records []map[string]any, forbidden ...string) error {
+	var check func(path string, v any) error
+	check = func(path string, v any) error {
+		switch v := v.(type) {
+		case string:
+			for _, f := range forbidden {
+				if f != "" && strings.Contains(v, f) {
+					return fmt.Errorf("%s = %q contains %q", path, v, f)
+				}
+			}
+		case map[string]any:
+			for k, e := range v {
+				if err := check(path+".key("+k+")", k); err != nil {
+					return err
+				}
+				if err := check(path+"."+k, e); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for i, e := range v {
+				if err := check(fmt.Sprintf("%s[%d]", path, i), e); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for i, r := range records {
+		if err := check(fmt.Sprintf("record %d", i), r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestRecordLeaksChecksDecodedFields(t *testing.T) {
+	t.Parallel()
+	const state = `C:\Users\x\state`
+	for _, tc := range []struct {
+		name   string
+		record map[string]any
+		leak   bool
+	}{
+		{name: "path-free record", record: map[string]any{"level": "ERROR", "msg": "invalid clock mode"}},
+		{name: "message", record: map[string]any{"msg": "cannot open " + state + `\guest.log`}, leak: true},
+		{name: "attribute", record: map[string]any{"msg": "m", "dir": state}, leak: true},
+		{name: "nested attribute", record: map[string]any{"msg": "m", "group": map[string]any{"dirs": []any{"a", state}}}, leak: true},
+		{name: "key", record: map[string]any{"msg": "m", state: 1}, leak: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Encode as the JSON log handler does: the encoder escapes each
+			// backslash, so the raw line never contains the path.
+			line, err := json.Marshal(tc.record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(line), state) {
+				t.Fatalf("raw line %s contains the unescaped path; the fixture is not a negative control", line)
+			}
+			records, err := parseLogRecords(string(line))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recordLeaks(records, "", state); (err != nil) != tc.leak {
+				t.Fatalf("recordLeaks = %v, want a leak: %t", err, tc.leak)
+			}
+		})
+	}
+}
+
 // appendedLogRecords checks that the log data starts with the seeded old
 // bytes, which the helper must keep unchanged and which need not be JSON,
 // and parses the rest, the output that the helper appended. Every nonempty

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useQuery,
@@ -212,7 +213,18 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         );
       if (current?.state === SandboxState.DELETING) return;
       if (current && sandboxEnded(current)) {
-        void invalidateServices(queryClient, DeviceService);
+        // The delete took effect, so refresh what the normal success path
+        // refreshes. The 10 s query staleness would otherwise keep a list that
+        // the user returns to within it, showing the sandbox as running. The
+        // detail of this sandbox was just read above, so it stays cached
+        // instead of being read a second time.
+        void invalidateServices(queryClient, DeviceService, SnapshotService);
+        void queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: SandboxService.method.listSandboxes,
+            cardinality: undefined,
+          }),
+        });
         return;
       }
       throw error;

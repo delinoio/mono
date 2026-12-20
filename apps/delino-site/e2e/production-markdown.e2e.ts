@@ -184,12 +184,62 @@ const homeSiblingLinks = [
   { bundleDir: "ko/", link: "](https://docs.delino.io/ko/)" },
 ];
 
+/**
+ * Returns the body of the `llms-full.txt` section whose frontmatter is exactly
+ * `url: <url>`, up to the next section frontmatter, or `undefined` when the
+ * bundle has no such section. Sections are separated by a `---`, `url: ...`,
+ * `---` frontmatter block.
+ */
+export function extractBundleSection(
+  bundle: string,
+  url: string,
+): string | undefined {
+  const sections = bundle.split(/^---\nurl: (\S+)\n---\n/m);
+  // split() with one capture group yields [preamble, url, body, url, body, ...].
+  for (let index = 1; index + 1 < sections.length; index += 2) {
+    if (sections[index] === url) {
+      return sections[index + 1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns the problems of the sibling link of one home page in an aggregate
+ * bundle: a missing section for `homeUrl`, or a section without the link. A
+ * link in the section of another page does not count.
+ */
+export function homeSiblingLinkProblems(
+  llmsFull: string,
+  homeUrl: string,
+  link: string,
+): string[] {
+  const section = extractBundleSection(llmsFull, homeUrl);
+  if (section === undefined) {
+    return [`llms-full.txt must have a section for ${homeUrl}`];
+  }
+  if (!section.includes(link)) {
+    return [`the ${homeUrl} section must contain ${link}`];
+  }
+  return [];
+}
+
 async function checkHomeSiblingLinks(outDir: string) {
   for (const { bundleDir, link } of homeSiblingLinks) {
-    for (const file of [`${bundleDir}index.md`, `${bundleDir}llms-full.txt`]) {
-      const text = await readFile(join(outDir, file), "utf8");
-      assert.ok(text.includes(link), `${file} must contain ${link}`);
-    }
+    const page = `${bundleDir}index.md`;
+    assert.ok(
+      (await readFile(join(outDir, page), "utf8")).includes(link),
+      `${page} must contain ${link}`,
+    );
+    assert.deepEqual(
+      homeSiblingLinkProblems(
+        await readFile(join(outDir, `${bundleDir}llms-full.txt`), "utf8"),
+        siteUrl(`/${page}`),
+        link,
+      ),
+      [],
+      `${bundleDir}llms-full.txt must contain ${link} in its home section`,
+    );
   }
 }
 
@@ -620,5 +670,34 @@ describe("discovery hint path extraction", () => {
       ),
       expected,
     );
+  });
+});
+
+describe("home sibling link problems", () => {
+  const enHome = siteUrl("/index.md");
+  const koHome = siteUrl("/ko/index.md");
+  const guideUrl = siteUrl("/ko/guide/index.md");
+  const enLink = "](https://docs.delino.io)";
+  const koLink = "](https://docs.delino.io/ko/)";
+  const section = (url: string, body: string) =>
+    `---\nurl: ${url}\n---\n\n# Title\n\n${body}\n\n`;
+  const hero = (link: string) => `[Docs${link}`;
+
+  test("accepts the expected link in the home section", () => {
+    const bundle =
+      section(enHome, hero(enLink)) + section(koHome, hero(koLink));
+    assert.deepEqual(homeSiblingLinkProblems(bundle, enHome, enLink), []);
+    assert.deepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+
+  test("rejects an unprefixed link in the Korean home section when another section has the Korean link", () => {
+    const bundle =
+      section(koHome, hero(enLink)) + section(guideUrl, hero(koLink));
+    assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+
+  test("rejects a bundle without the home section", () => {
+    const bundle = section(guideUrl, hero(koLink));
+    assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
   });
 });

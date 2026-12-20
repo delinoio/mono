@@ -268,3 +268,64 @@ func TestWindowsGuestOutboundPlacement(t *testing.T) {
 		}
 	}
 }
+
+// TestUnentitledMacOSDeviceIsPermanentMismatch checks that a macOS agent
+// without the virtualization entitlement, whose complete capability report
+// lists no guest OS and a failed virtualization-entitlement check, gets
+// failed_precondition for a pinned create (a permanent mismatch that retries
+// cannot fix) and no create command, and that a device whose record lists
+// no guest OS and no failed check still gets unavailable.
+func TestUnentitledMacOSDeviceIsPermanentMismatch(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	c := org.OwnerClient
+
+	enroll := func(checks []*ownsandv1.HypervisorCheck) *testenv.FakeAgent {
+		dev := env.EnrollDevice(org.ID, c, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
+		if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+			OrganizationId: org.ID, DeviceId: dev.ID,
+			Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 16384, DiskGib: 100, VcpuOvercommitPercent: 100},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		agent := env.NewFakeAgent(dev)
+		agent.HostOS, agent.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
+		agent.Capabilities.GuestOses = nil
+		agent.Capabilities.BuiltBaseImages = nil
+		agent.Capabilities.HypervisorChecks = checks
+		agent.Connect()
+		return agent
+	}
+	unentitled := enroll([]*ownsandv1.HypervisorCheck{
+		{CheckId: "virtualization-framework", Passed: true, Detail: "fixture"},
+		{CheckId: scheduler.CheckVirtualizationEntitlement, Passed: false, Detail: "fixture"},
+	})
+	create := func(agent *testenv.FakeAgent, guestImage ownsandv1.BaseImage) error {
+		req := createReq(org.ID)
+		req.Source = &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: guestImage}}
+		req.Placement = &ownsandv1.Placement{DeviceId: &agent.Device.ID}
+		_, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+		return err
+	}
+	for _, image := range []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX, ownsandv1.BaseImage_BASE_IMAGE_MACOS} {
+		if err := create(unentitled, image); testenv.Code(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("pinned create from %s on the unentitled device: %v, want failed_precondition", image, err)
+		}
+	}
+	// The acknowledgement follows any create command already queued on this channel.
+	const rejectionHeartbeat = 1
+	unentitled.Heartbeat(rejectionHeartbeat)
+	waitHeartbeatAck(unentitled, rejectionHeartbeat)
+	if n := countCreateCommands(unentitled); n != 0 {
+		t.Fatalf("the unentitled device received %d create commands, want 0", n)
+	}
+
+	// A record without guest OS and without a failed check is partial: the
+	// create stays retryable.
+	partial := enroll(nil)
+	if err := create(partial, ownsandv1.BaseImage_BASE_IMAGE_LINUX); testenv.Code(err) != connect.CodeUnavailable {
+		t.Fatalf("pinned create on the device without a guest OS: %v, want unavailable", err)
+	}
+}

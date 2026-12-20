@@ -70,9 +70,11 @@ type QueueEvent struct {
 // QueueEventGap before each reconnect and uses exponential backoff from
 // 1 second to 30 seconds. The backoff resets after a stream delivers its
 // snapshot. After each successful receive, WatchQueue checks ctx before
-// dispatch. If ctx has ended, it closes the stream and returns ctx.Err().
-// It checks ctx again after logging a reconnect. If ctx has ended, it
-// returns ctx.Err() and skips the gap callback and reconnect.
+// dispatch. If ctx has ended, or its absolute deadline has passed before the
+// context reports it, it closes the stream and returns ctx.Err() or
+// [context.DeadlineExceeded]. It checks ctx again after logging a reconnect.
+// If ctx has ended or its deadline has passed, it returns that error and skips
+// the gap callback and reconnect.
 // A callback that has started can finish, and WatchQueue returns its error
 // unchanged. An organization ID that is not valid UTF-8 returns an
 // invalid_argument error at once, before any request or gap callback.
@@ -87,8 +89,8 @@ func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle f
 		if errors.As(err, &he) {
 			return he.err
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cerr := contextEnded(ctx); cerr != nil {
+			return cerr
 		}
 		if err != nil && !transient(ctx, err) {
 			return err
@@ -98,7 +100,7 @@ func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle f
 		}
 		delay := bo.next()
 		c.logger.DebugContext(ctx, "sandrun watch queue reconnects", "attempt", attempt+1, "delay", delay, "code", codeText(err))
-		if err := ctx.Err(); err != nil {
+		if err := contextEnded(ctx); err != nil {
 			return err
 		}
 		if herr := handle(QueueEvent{Kind: QueueEventGap, Err: err, RetryIn: delay}); herr != nil {
@@ -132,7 +134,7 @@ func (c *Client) watchOnce(ctx context.Context, organizationID string, handle fu
 	}
 	defer stream.Close()
 	for stream.Receive() {
-		if err := ctx.Err(); err != nil {
+		if err := contextEnded(ctx); err != nil {
 			return healthy, err
 		}
 		msg := stream.Msg()

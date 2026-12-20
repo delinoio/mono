@@ -89,6 +89,55 @@ describe("mock organization list order and cursor", () => {
     expect(second.nextPageToken).toBe("");
   });
 
+  test("a page size 1 cursor resumes with the next row after its boundary row is deleted", async () => {
+    const client = newClient();
+    const [c1, c2, c3] = await createOrganizations(client, 3);
+    // Walk to the boundary row: the third page ends at the first created row.
+    const first = await listIds(client, { pageSize: 1 });
+    expect(first.ids).toEqual([MOCK_IDS.acme]);
+    const second = await listIds(client, {
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(second.ids).toEqual([MOCK_IDS.northwind]);
+    const boundary = await listIds(client, {
+      pageSize: 1,
+      pageToken: second.nextPageToken,
+    });
+    expect(boundary.ids).toEqual([c1]);
+    expect(boundary.nextPageToken).toBe(tokenOf(c1!));
+    await client.deleteOrganization({ organizationId: c1! });
+    // The boundary row is gone from the list ...
+    expect((await listIds(client, { pageSize: 200 })).ids).toEqual([
+      MOCK_IDS.acme,
+      MOCK_IDS.northwind,
+      c2,
+      c3,
+    ]);
+    // ... and its token is a valid cursor, not a rejected one: it resumes
+    // with the next row in ascending ID order and keeps the continuation
+    // token, because another row follows.
+    const resumed = await listIds(client, {
+      pageSize: 1,
+      pageToken: boundary.nextPageToken,
+    });
+    expect(resumed.ids).toEqual([c2]);
+    expect(resumed.nextPageToken).toBe(tokenOf(c2!));
+    const last = await listIds(client, {
+      pageSize: 1,
+      pageToken: resumed.nextPageToken,
+    });
+    expect(last.ids).toEqual([c3]);
+    // A full page ends with a token, as on the control plane, so the walk
+    // finishes with one empty page.
+    expect(last.nextPageToken).toBe(tokenOf(c3!));
+    const end = await listIds(client, {
+      pageSize: 1,
+      pageToken: last.nextPageToken,
+    });
+    expect(end).toEqual({ ids: [], nextPageToken: "" });
+  });
+
   test("an organization created between pages sorts after the cursor and is listed once", async () => {
     const client = newClient();
     const [c1] = await createOrganizations(client, 1);

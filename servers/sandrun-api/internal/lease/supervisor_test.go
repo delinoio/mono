@@ -88,6 +88,122 @@ func TestSupervisorSkipsRetryAfterCancellation(t *testing.T) {
 	}
 }
 
+// startedGateHandler blocks the gateAt-th lease_component_started record until
+// it receives from release or abort is closed, as a slow diagnostics sink does.
+type startedGateHandler struct {
+	slog.Handler
+	gateAt  int32
+	seen    *atomic.Int32
+	reached chan struct{}
+	release chan struct{}
+	abort   chan struct{}
+}
+
+func (h startedGateHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "lease_component_started" && h.seen.Add(1) == h.gateAt {
+		close(h.reached)
+		select {
+		case <-h.release:
+		case <-h.abort:
+		}
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestSupervisorCancelDuringStartedLog checks that a component never runs when
+// its context ends while the synchronous lease_component_started record is
+// blocked, on the first start and on a restart, and that a live context still
+// starts the component once per record.
+func TestSupervisorCancelDuringStartedLog(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		gateAt   int32 // The lease_component_started record that blocks.
+		cancel   bool  // Whether the context ends while the record is blocked.
+		wantRuns int32
+	}{
+		{name: "first start canceled", gateAt: 1, cancel: true, wantRuns: 0},
+		{name: "restart canceled", gateAt: 2, cancel: true, wantRuns: 1},
+		{name: "first start live", gateAt: 1, cancel: false, wantRuns: 1},
+		{name: "restart live", gateAt: 2, cancel: false, wantRuns: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := startedGateHandler{
+				Handler: slog.NewTextHandler(io.Discard, nil),
+				gateAt:  tt.gateAt,
+				seen:    new(atomic.Int32),
+				reached: make(chan struct{}),
+				release: make(chan struct{}),
+				abort:   make(chan struct{}),
+			}
+			s := &Supervisor{
+				Logger: slog.New(h),
+				// Retry at once so that the restart record is reachable.
+				sleep: func(context.Context, time.Duration) error { return nil },
+			}
+			var runs atomic.Int32
+			s.Add(ComponentFunc{ComponentName: "c", RunFunc: func(ctx context.Context) error {
+				// The first run of the restart cases fails so that the supervisor
+				// logs and starts it again.
+				if runs.Add(1) == 1 && tt.gateAt > 1 {
+					return errors.New("boom")
+				}
+				<-ctx.Done()
+				return nil
+			}})
+			// Cleanup frees a blocked record, then cancels and joins the worker,
+			// so a failed assertion cannot leak the supervisor goroutine.
+			abortGate := sync.OnceFunc(func() { close(h.abort) })
+			t.Cleanup(func() {
+				abortGate()
+				stopped := make(chan struct{})
+				go func() { defer close(stopped); s.Stop() }()
+				select {
+				case <-stopped:
+				case <-time.After(5 * time.Second):
+					t.Error("timed out stopping the component supervisor")
+				}
+			})
+			s.Start()
+			select {
+			case <-h.reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the lease_component_started record did not block")
+			}
+			// The record is blocked: the component of this record has not run yet.
+			if got := runs.Load(); got != tt.gateAt-1 {
+				t.Fatalf("component ran %d times before the record returned, want %d", got, tt.gateAt-1)
+			}
+			var stopped <-chan struct{}
+			if tt.cancel {
+				stopped = s.BeginStop()
+			}
+			close(h.release)
+			if tt.cancel {
+				select {
+				case <-stopped:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the component supervisor did not stop after the record returned")
+				}
+			} else {
+				deadline := time.Now().Add(5 * time.Second)
+				for runs.Load() != tt.wantRuns {
+					if time.Now().After(deadline) {
+						t.Fatalf("component ran %d times, want %d", runs.Load(), tt.wantRuns)
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			s.Stop()
+			if got := runs.Load(); got != tt.wantRuns {
+				t.Fatalf("component ran %d times, want %d", got, tt.wantRuns)
+			}
+		})
+	}
+}
+
 // TestSupervisorWithLease checks that the lease starts the components when
 // it is acquired and stops them when it is released.
 func TestSupervisorWithLease(t *testing.T) {

@@ -34,6 +34,9 @@ func (p *failingLogProcessor) Shutdown(context.Context) error {
 }
 
 func TestUnenrolledAgentBridgesStartupError(t *testing.T) {
+	// The startup opens the state store, which on Windows rejects a state
+	// directory that a standard user owns before it reports the enrollment.
+	requireTrustedStatusFixture(t)
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	// Use SDK defaults so inherited limits cannot drop or truncate the component.
 	t.Setenv("OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT", "128")

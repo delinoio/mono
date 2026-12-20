@@ -103,6 +103,15 @@ func (f *fixture) wantCanceled(acct string, canceled bool) {
 // connection, like a slow transaction of another instance, until release.
 func (f *fixture) lockSubscriptions(ids ...string) (release func()) {
 	f.t.Helper()
+	_, release = f.lockSubscriptionsWithPIDs(ids...)
+	return release
+}
+
+// lockSubscriptionsWithPIDs is lockSubscriptions that also returns the
+// backend PID of the connection that holds each lock, in the order of ids, so
+// that a test can observe an attempt that waits behind it.
+func (f *fixture) lockSubscriptionsWithPIDs(ids ...string) (holderPIDs []int32, release func()) {
+	f.t.Helper()
 	var txs []pgx.Tx
 	var conns []*pgx.Conn
 	release = func() {
@@ -129,8 +138,9 @@ func (f *fixture) lockSubscriptions(ids ...string) (release func()) {
 		if err := lockPaddleSubscription(ctx(), tx, id); err != nil {
 			f.t.Fatal(err)
 		}
+		holderPIDs = append(holderPIDs, int32(conn.PgConn().PID()))
 	}
-	return release
+	return holderPIDs, release
 }
 
 func (f *fixture) cursor() string {
@@ -320,24 +330,36 @@ func TestReconcileCancellationsBudgetIsAPartOfTheRemainingPass(t *testing.T) {
 	}
 }
 
-// Worker stop ends the pass in the attempt that waits for a lock. The row did
-// not get a result, so the cursor stays before it.
+// Worker stop ends the pass in the attempt that waits for a lock. The test
+// stops the worker only after PostgreSQL reports that the attempt waits behind
+// the held lock, so the stop cannot be seen before the attempt starts. The row
+// did not get a result, so the cursor stays before it.
 func TestReconcileCancellationsStopsWithTheWorker(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.pendingCancellation("sub_c1")
-	f.lockSubscriptions("sub_c1")
+	holderPIDs, release := f.lockSubscriptionsWithPIDs("sub_c1")
 	passCtx, cancel := context.WithCancel(ctx())
 	defer cancel()
-	time.AfterFunc(100*time.Millisecond, cancel)
 
-	start := time.Now()
-	err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("pass error = %v, want context.Canceled", err)
-	}
-	if took := time.Since(start); took > subscriptionCancellationTimeout/2 {
-		t.Fatalf("the pass took %v after the worker stopped, want it to stop at once", took)
+	done := make(chan error, 1)
+	go func() { done <- f.s.reconcilePendingSubscriptionCancellations(passCtx) }()
+	f.waitForAccountLockWait(holderPIDs[0])
+
+	stopped := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pass error = %v, want context.Canceled", err)
+		}
+		if took := time.Since(stopped); took > subscriptionCancellationTimeout/2 {
+			t.Fatalf("the pass took %v after the worker stopped, want it to stop at once", took)
+		}
+	case <-time.After(subscriptionCancellationTimeout):
+		release()
+		<-done
+		t.Fatal("the pass did not stop after the worker stopped")
 	}
 	if f.s.subscriptionCancellationCursor != nil {
 		t.Fatalf("cursor = %q after an attempt that the worker stopped, want none", f.cursor())

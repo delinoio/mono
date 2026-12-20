@@ -194,7 +194,9 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 		if err := LockAccount(ctx(), tx, accountID); err != nil {
 			return err
 		}
-		response = startWorker(t, ctx(), nil, func(context.Context) int { return f.deliver(body, signature) })
+		response = startWorker(t, ctx(), nil, func(workerCtx context.Context) int {
+			return f.deliverContext(workerCtx, body, signature)
+		})
 		f.waitForAccountLockWait(int32(tx.Conn().PgConn().PID()))
 		f.clock.Set(*blocked.SuspendTime)
 		if workerSuspends {
@@ -212,7 +214,7 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code := <-response; code != http.StatusOK {
+	if code := awaitWorkerResult(t, response, workerResultTimeout, "webhook delivery after releasing the account lock"); code != http.StatusOK {
 		t.Fatalf("waiting subscription webhook: status %d", code)
 	}
 

@@ -1030,7 +1030,16 @@ func (f *fixture) webhook(eventType string, data any) int {
 
 func (f *fixture) deliver(body []byte, signature string) int {
 	f.t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, "/webhooks/paddle", bytes.NewReader(body))
+	return f.deliverContext(ctx(), body, signature)
+}
+
+// deliverContext is deliver with a request context. The webhook handler
+// processes the event under the request context, so cancelling reqCtx (for
+// example, the context of a worker started by startWorker) ends a delivery
+// that waits for a lock.
+func (f *fixture) deliverContext(reqCtx context.Context, body []byte, signature string) int {
+	f.t.Helper()
+	req, _ := http.NewRequestWithContext(reqCtx, http.MethodPost, "/webhooks/paddle", bytes.NewReader(body))
 	if signature != "" {
 		req.Header.Set(paddle.SignatureHeader, signature)
 	}

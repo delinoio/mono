@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "再開を再試行",
   "chat.state.paused": "セッションは一時停止中で、vCPU やメモリは確保されていません。再開するには、メッセージを送信するか、権限リクエストに応答してください。",
   "chat.state.deletion": "{deletion}。",
-  "chat.state.pausing": "セッションを一時停止しています。一時停止後に新しいメッセージを送信すると再開します。",
+  "chat.state.pausing": "セッションを一時停止しています。今すぐメッセージを送信できます。一時停止が完了すると、セッションが再開します。",
   "chat.state.resumeQueued": "セッションのデバイスに空き容量ができるまで、再開リクエストは SandRun のキューで待機します。",
   "chat.state.resuming": "セッションを再開しています。",
   "chat.state.disconnected": "セッションのデバイスがオフラインです。デバイスがオンラインに戻るとセッションが再開します。",

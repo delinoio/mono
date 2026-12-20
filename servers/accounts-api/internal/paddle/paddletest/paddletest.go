@@ -7,6 +7,7 @@ package paddletest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -390,13 +391,20 @@ func (s *Server) Charges() []Request {
 }
 
 // isChargeRoute reports whether the request is a one-time charge, which is
-// exactly `POST /subscriptions/{id}/charge` with a non-empty ID.
+// exactly `POST /subscriptions/{id}/charge` with a non-empty ID that has no
+// slash. The path is not trimmed, so a leading, doubled or trailing slash is
+// not a charge route; Paddle does not serve such a path either, and the
+// fake must not apply the charge failure or record a charge for it.
 func isChargeRoute(method, path string) bool {
 	if method != http.MethodPost {
 		return false
 	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	return len(parts) == 3 && parts[0] == "subscriptions" && parts[1] != "" && parts[2] == "charge"
+	rest, ok := strings.CutPrefix(path, "/subscriptions/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/charge")
+	return ok && id != "" && !strings.Contains(id, "/")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -445,8 +453,8 @@ func longestMatchingRule[T any](rules map[string]T, requestMethod, path string) 
 }
 
 // readJSONBody reads a request body that is empty or a JSON object. It
-// returns an error when the body cannot be read completely or is not valid
-// JSON, and never returns a partly read body.
+// returns an error when the body cannot be read completely, is not valid
+// JSON or is the JSON value `null`, and never returns a partly read body.
 func readJSONBody(r io.Reader) (map[string]any, error) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
@@ -458,6 +466,12 @@ func readJSONBody(r io.Reader) (map[string]any, error) {
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("decode request body: %w", err)
+	}
+	// Unmarshal accepts `null`, with or without surrounding whitespace, into
+	// a map and leaves it nil, which a handler cannot tell from an empty
+	// body. Paddle rejects it because a body must be an object.
+	if body == nil {
+		return nil, errors.New("decode request body: JSON null is not an object")
 	}
 	return body, nil
 }

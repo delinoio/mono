@@ -23,22 +23,33 @@ const buildDeadlineSkew = time.Second
 // endedBuildContextError returns the error of the build context ctx when the
 // build ended, so that a caller reports an interrupted build and not the
 // failure of the call that the end of the build caused. err is the error
-// that the call returned.
+// that the call returned, and callCtx is the context of that call, derived
+// from ctx (for example with a per-command timeout).
 //
 // ctx.Err() alone is not enough: when the guest reports deadline_exceeded for
 // the deadline of ctx before the timer of ctx has fired, ctx.Err() is still
-// nil (see buildDeadlineSkew). In that case, and only when the deadline of ctx
-// is at most buildDeadlineSkew away, this waits for ctx to end, which takes
-// at most buildDeadlineSkew. It returns nil when the build has not ended and
-// err has another cause, for example the per-command timeout.
-func endedBuildContextError(ctx context.Context, err error) error {
+// nil (see buildDeadlineSkew). In that case, and only when the call carried
+// the deadline of ctx and that deadline is at most buildDeadlineSkew away,
+// this waits for ctx to end, which takes at most buildDeadlineSkew.
+//
+// A call whose callCtx has a deadline earlier than the deadline of ctx (a
+// per-command timeout) ends with the same deadline_exceeded status for its
+// own deadline, so the status says nothing about the build deadline. This
+// returns nil without a wait then, and the caller reports the call failure
+// with the original error. It also returns nil when the build has not ended
+// and err has another cause.
+func endedBuildContextError(ctx, callCtx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		return nil
 	}
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > buildDeadlineSkew {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > buildDeadlineSkew {
+		return nil
+	}
+	if callDeadline, ok := callCtx.Deadline(); ok && callDeadline.Before(deadline) {
 		return nil
 	}
 	<-ctx.Done()

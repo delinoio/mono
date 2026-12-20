@@ -122,6 +122,11 @@ func (r *Resend) Send(ctx context.Context, msg Message) error {
 		// error keeps its network or canceled kind; an invalid body is a
 		// provider failure.
 		err = outcome.acknowledgementErr
+	} else if err != nil && outcome.responseBodyErr != nil {
+		// The SDK swallows a read error of a non-2xx body and reports only
+		// the status text. Keep the read failure visible to errorKind; the
+		// status alone still decides whether Resend rejected the request.
+		err = errors.Join(err, outcome.responseBodyErr)
 	}
 	if err != nil || resp == nil || strings.TrimSpace(resp.Id) == "" {
 		kind := "provider"
@@ -180,7 +185,7 @@ func errorKind(ctx context.Context, err error) string {
 		return "rate_limited"
 	case ctx.Err() != nil:
 		return "canceled"
-	case errors.As(err, &urlErr), errors.Is(err, errAcknowledgementRead):
+	case errors.As(err, &urlErr), errors.Is(err, errAcknowledgementRead), errors.Is(err, errResponseBodyRead):
 		return "network"
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
 		// The resend client returns a body read or decode error without

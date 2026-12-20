@@ -64,7 +64,16 @@ func TestReplacePathSerializesNestedDestinations(t *testing.T) {
 			t.Fatalf("descendant publication did not reach the rename barrier: %v", err)
 		}
 		go func() {
-			_, err := replacePath(t.Context(), stagedAncestor, ancestor, os.Rename)
+			_, err := replacePath(t.Context(), stagedAncestor, ancestor, func(from, to string) error {
+				// The first rename moves the old ancestor tree aside, so the
+				// descendant's failed publication must already be restored.
+				if from == ancestor {
+					if got, err := os.ReadFile(descendant); err != nil || string(got) != "old" {
+						t.Errorf("descendant when the ancestor starts publishing = %q, %v, want the original bytes", got, err)
+					}
+				}
+				return os.Rename(from, to)
+			})
 			ancestorDone <- err
 		}()
 		go func() {

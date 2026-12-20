@@ -202,11 +202,15 @@ func TestRelayBodyDeadline(t *testing.T) {
 	for _, tc := range relayCases() {
 		t.Run(tc.name+"/stalled upload", func(t *testing.T) {
 			// Authorize first and start the stopwatch after the grant setup, so
-			// that the measured time covers the upload call alone.
+			// that the measured time covers the upload call alone. The call and
+			// the stream drain share one client-side backstop, so a server that
+			// never ends the call fails this subtest instead of waiting for the
+			// package timeout.
 			grant, invoke := tc.prepare(t, env, org, sandboxID, 5*time.Second)
-			start := time.Now()
-			err := invoke(context.Background())
-			took := time.Since(start)
+			took, err := runBackstopped(t.Context(), uploadBackstop, invoke)
+			if errors.Is(err, errServerDidNotEndCall) {
+				t.Fatalf("stalled upload: %v after %v", err, took)
+			}
 			if testenv.Code(err) != connect.CodeDeadlineExceeded {
 				t.Fatalf("stalled upload: %v after %v, want deadline_exceeded", err, took)
 			}
@@ -226,9 +230,11 @@ func TestRelayBodyDeadline(t *testing.T) {
 			waitRelayRPC(t, env, grant, connect.CodeDeadlineExceeded)
 		})
 		t.Run(tc.name+"/slow upload within the budget", func(t *testing.T) {
-			grant, err := tc.call(t, env, org, sandboxID, 200*time.Millisecond)
+			grant, invoke := tc.prepare(t, env, org, sandboxID, 200*time.Millisecond)
+			took, err := runBackstopped(t.Context(), uploadBackstop, invoke)
+			// A backstop expiry is an error too and reports errServerDidNotEndCall.
 			if err != nil {
-				t.Fatalf("slow upload: %v", err)
+				t.Fatalf("slow upload: %v after %v", err, took)
 			}
 			id := streamOf(t, r, grant)
 			if got := countRequestFrames(r, id); got != 1 {
@@ -353,7 +359,13 @@ func relayRPCLines(env *testenv.Env, grant string) []string {
 // grant when no such record appears.
 func waitRelayRPC(t *testing.T, env *testenv.Env, grant string, code connect.Code) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	waitRelayRPCWithin(t, env, grant, code, 10*time.Second)
+}
+
+// waitRelayRPCWithin is waitRelayRPC with an explicit wait bound.
+func waitRelayRPCWithin(t *testing.T, env *testenv.Env, grant string, code connect.Code, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
 		for _, rec := range relayRPCRecords(env) {
 			if rec.GrantID == grant && rec.Code == code.String() {
@@ -361,8 +373,8 @@ func waitRelayRPC(t *testing.T, env *testenv.Env, grant string, code connect.Cod
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for one relay_rpc log record with grant_id %s and code %s; relay_rpc records of the grant:\n%s",
-				grant, code, strings.Join(relayRPCLines(env, grant), "\n"))
+			t.Fatalf("timed out after %v waiting for one relay_rpc log record with grant_id %s and code %s; relay_rpc records of the grant:\n%s",
+				within, grant, code, strings.Join(relayRPCLines(env, grant), "\n"))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

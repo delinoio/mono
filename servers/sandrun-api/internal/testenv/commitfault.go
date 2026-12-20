@@ -32,6 +32,13 @@ type SessionCommitFault struct {
 	// message containing this text is dropped. Use it when a layer's hooks add
 	// transactions to the session and make the COMMIT count unstable.
 	AfterStatement string
+	// AbandonWhen, when set, makes the client give up on the selected COMMIT
+	// without a response: the read of that session blocks until the channel
+	// closes and then fails with EOF. PostgreSQL still executes the COMMIT,
+	// so a transaction that blocks while it commits (for example in a
+	// deferred trigger) stays in flight after the client session closed.
+	// Acknowledged does not count it.
+	AbandonWhen <-chan struct{}
 	// FailLaterSessions makes every session opened after the drop fail, so a
 	// follow-up read on a fresh session cannot confirm the outcome.
 	FailLaterSessions bool
@@ -138,6 +145,10 @@ func (c *sessionCommitFaultConn) Read(p []byte) (int, error) {
 	}
 	if !c.dropResponse {
 		return c.reader.Read(p)
+	}
+	if c.spec.AbandonWhen != nil {
+		<-c.spec.AbandonWhen
+		return 0, io.EOF
 	}
 	msg, err := pgproto3.NewFrontend(c.reader, io.Discard).Receive()
 	if err != nil {

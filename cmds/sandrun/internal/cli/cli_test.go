@@ -1958,7 +1958,7 @@ func TestSessionDownloadEscapesGuestEntryNames(t *testing.T) {
 
 	const progress = "download: preparing\ndownload: downloading\ndownload: applying\n"
 	rejected := f.run("", "session", "download", id, "rejected", "rejected-output")
-	want := progress + "error: sandrun: the archive entry " + escaped + " is a symbolic link that points outside the destination\n"
+	want := progress + "error: sandrun: the archive entry " + escaped + " is a symbolic link that resolves outside the destination\n"
 	if rejected.code != ExitError || rejected.stderr != want {
 		t.Fatalf("rejected exit = %d, stderr = %q, want exit %d and %q", rejected.code, rejected.stderr, ExitError, want)
 	}

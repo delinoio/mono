@@ -21,10 +21,12 @@ describe("development mock work pagination", () => {
         const before = await work.listRequests(resume);
         await work.cancelRequest({ organizationId, requestId });
         const after = await work.listRequests(resume);
+        const freshAfter = await work.listRequests(page);
         return {
           first: requestId,
           before: before.requests.map((request) => request.requestId),
           after: after.requests.map((request) => request.requestId),
+          freshAfter: freshAfter.requests.map((request) => request.requestId),
         };
       },
       { organizationId: MOCK_IDS.acme, queued: RequestState.QUEUED },
@@ -33,6 +35,7 @@ describe("development mock work pagination", () => {
       first: MOCK_IDS.queuedJob,
       before: [MOCK_IDS.queuedAgent],
       after: [MOCK_IDS.queuedAgent],
+      freshAfter: [MOCK_IDS.queuedAgent],
     });
   });
 
@@ -50,16 +53,19 @@ describe("development mock work pagination", () => {
       const before = await work.listRunners(resume);
       await work.deleteRunner({ organizationId, runnerId });
       const after = await work.listRunners(resume);
+      const freshAfter = await work.listRunners(page);
       return {
         first: runnerId,
         before: before.runners.map((runner) => runner.runnerId),
         after: after.runners.map((runner) => runner.runnerId),
+        freshAfter: freshAfter.runners.map((runner) => runner.runnerId),
       };
     }, MOCK_IDS.acme);
     expect(result).toEqual({
       first: MOCK_IDS.busyRunner,
       before: [MOCK_IDS.warmRunner],
       after: [MOCK_IDS.warmRunner],
+      freshAfter: [MOCK_IDS.warmRunner],
     });
   });
 

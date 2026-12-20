@@ -194,6 +194,30 @@ func sslMode(cfg *pgconn.Config) string {
 	}
 }
 
+// fixtureEndpoints returns the comma-separated host and port lists of a parsed
+// fixture connection, in connection-attempt order. pgx expresses every extra
+// host and every TLS retry as a Fallbacks entry, so one endpoint can appear in
+// consecutive entries (its TLS and plaintext attempts). A consecutive repeat is
+// that retry, which sslMode already carries, so it is listed once.
+func fixtureEndpoints(cfg *pgconn.Config) (hosts, ports string) {
+	var hostList, portList []string
+	last := ""
+	add := func(host string, port uint16) {
+		endpoint := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		if endpoint == last {
+			return
+		}
+		last = endpoint
+		hostList = append(hostList, host)
+		portList = append(portList, strconv.Itoa(int(port)))
+	}
+	add(cfg.Host, cfg.Port)
+	for _, fallback := range cfg.Fallbacks {
+		add(fallback.Host, fallback.Port)
+	}
+	return strings.Join(hostList, ","), strings.Join(portList, ",")
+}
+
 // writeFixtureService writes a temporary pg_service.conf that describes the
 // fixture database, selects it with PGSERVICEFILE for the test, and returns a
 // URL that carries only the service name.
@@ -204,8 +228,9 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 		t.Fatal("parse fixture URL: invalid database configuration")
 	}
 	file := filepath.Join(t.TempDir(), "pg_service.conf")
-	settings := fmt.Sprintf("host=%s\nport=%d\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
-		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
+	hosts, ports := fixtureEndpoints(cfg)
+	settings := fmt.Sprintf("host=%s\nport=%s\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
+		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
 	content := "[accounts_direct]\n" + settings
 	// An externally selected PGSERVICE also applies to the unreachable pool
 	// URL. Redefine it here because PGSERVICEFILE now points at this file.
@@ -267,6 +292,75 @@ func TestFixtureServicePreservesSSLMode(t *testing.T) {
 			}
 			if tc.tlsOnly && (service.TLSConfig == nil || len(service.Fallbacks) != 0) {
 				t.Fatal("service-backed URL allows a plaintext connection, want TLS required")
+			}
+		})
+	}
+}
+
+func TestFixtureServiceKeepsFallbackHosts(t *testing.T) {
+	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
+	// This test needs no PostgreSQL server: it only parses connection settings.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSERVICE", "")
+
+	type endpoint struct {
+		host string
+		port uint16
+	}
+	endpointsOf := func(cfg *pgconn.Config) []endpoint {
+		out := []endpoint{{cfg.Host, cfg.Port}}
+		for _, fallback := range cfg.Fallbacks {
+			out = append(out, endpoint{fallback.Host, fallback.Port})
+		}
+		return slices.Compact(out)
+	}
+
+	for _, tc := range []struct {
+		name string
+		url  string
+		want []endpoint
+	}{
+		{
+			name: "primary and fallback hosts keep order and ports",
+			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=disable",
+			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
+		},
+		{
+			name: "TLS retries do not duplicate hosts",
+			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=prefer",
+			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
+		},
+		{
+			name: "single host stays identical without fallbacks",
+			url:  "postgres://fixture:secret@127.0.0.1:5432/accounts_fixture?sslmode=disable",
+			want: []endpoint{{"127.0.0.1", 5432}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			explicit, err := pgconn.ParseConfig(tc.url)
+			if err != nil {
+				t.Fatal("parse explicit fixture URL: invalid database configuration")
+			}
+			if got := endpointsOf(explicit); !slices.Equal(got, tc.want) {
+				t.Fatalf("explicit endpoints = %v, want %v", got, tc.want)
+			}
+
+			service, err := pgconn.ParseConfig(writeFixtureService(t, tc.url))
+			if err != nil {
+				t.Fatal("parse service-backed fixture URL: invalid database configuration")
+			}
+			if got := endpointsOf(service); !slices.Equal(got, tc.want) {
+				t.Fatalf("service-backed endpoints = %v, want %v", got, tc.want)
+			}
+			if got, want := sslMode(service), sslMode(explicit); got != want {
+				t.Fatalf("service-backed sslmode = %q, want %q", got, want)
+			}
+			if len(service.Fallbacks) != len(explicit.Fallbacks) {
+				t.Fatalf("service-backed fallbacks = %d, want %d", len(service.Fallbacks), len(explicit.Fallbacks))
+			}
+			if len(tc.want) == 1 && (len(service.Fallbacks) != 0 || service.TLSConfig != nil) {
+				t.Fatalf("single-host sslmode=disable service has fallbacks=%d tls=%v, want none",
+					len(service.Fallbacks), service.TLSConfig != nil)
 			}
 		})
 	}
@@ -1112,6 +1206,98 @@ func TestInvoiceMigrationKeepsExistingGrant(t *testing.T) {
 	}
 	if id != grantID || kind != "manual_top_up" || amount != 5000000 || !date.Equal(created) {
 		t.Fatalf("migrated invoice = %s, %s, %d at %v", id, kind, amount, date)
+	}
+}
+
+// TestPendingReversalMigrationMovesLegacyRows is the two-version fixture of
+// migration 00018. The database is at migration 00017, whose release stores a
+// pending `chargeback_reverse` in pending_credit_adjustments next to an
+// ordinary pending refund. Migration 00018 moves the reversal to
+// pending_credit_reversals, keeps the refund, keeps the 00017 INSERT working
+// and leaves nothing for the unfiltered drain of the release before 00017.
+func TestPendingReversalMigrationMovesLegacyRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 17))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	created := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	for _, row := range []struct {
+		id, transaction, action string
+		amount                  int64
+		at                      time.Time
+	}{
+		{"adj_refund", "txn_a", "refund", 3000000, created},
+		{"adj_chargeback", "txn_a", "chargeback", 4000000, created.Add(time.Second)},
+		{"adj_reversal", "txn_a", "chargeback_reverse", 5000000, created.Add(2 * time.Second)},
+		{"adj_reversal_other", "txn_b", "chargeback_reverse", 6000000, created.Add(3 * time.Second)},
+	} {
+		if _, err := d.Pool.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
+			action, amount_usd_micros, create_time) VALUES ($1, $2, $3, $4, $5)`,
+			row.id, row.transaction, row.action, row.amount, row.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("migrate with pending reversals: %v", err)
+	}
+
+	// The reversals moved with their transaction, amount and creation time.
+	rows, err := d.Pool.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, amount_usd_micros, create_time
+		FROM pending_credit_reversals ORDER BY create_time`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type reversal struct {
+		ID, Transaction string
+		Amount          int64
+		At              time.Time
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reversal])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []reversal{
+		{"adj_reversal", "txn_a", 5000000, created.Add(2 * time.Second)},
+		{"adj_reversal_other", "txn_b", 6000000, created.Add(3 * time.Second)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("pending reversals = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i].ID != want[i].ID || got[i].Transaction != want[i].Transaction ||
+			got[i].Amount != want[i].Amount || !got[i].At.Equal(want[i].At) {
+			t.Fatalf("pending reversal %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// The release before 00017 drains pending_credit_adjustments with an
+	// unfiltered SELECT and applies every row as a debit. It finds the refund
+	// and the chargeback only, and the reversals stay.
+	rows, err = d.Pool.Query(ctx, `SELECT paddle_adjustment_id FROM pending_credit_adjustments ORDER BY create_time`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(drain) != 2 || drain[0] != "adj_refund" || drain[1] != "adj_chargeback" {
+		t.Fatalf("legacy drain sees %v, want the refund and the chargeback", drain)
+	}
+
+	// A 00017 release that still runs keeps its INSERT working, because the
+	// action constraint keeps the value until no such release can run. The
+	// current release reads that row from either table.
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
+		action, amount_usd_micros, create_time) VALUES ('adj_late', 'txn_c', 'chargeback_reverse', 1, $1)`, created); err != nil {
+		t.Fatalf("00017 release INSERT after migration 00018: %v", err)
+	}
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("second migrate: %v", err)
 	}
 }
 

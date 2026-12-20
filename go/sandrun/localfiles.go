@@ -484,6 +484,7 @@ func hashLocalFile(ctx context.Context, src io.Reader) (int64, string, error) {
 
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off"}, args...)...)
+	cmd.Env = gitEnvironment(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -495,6 +496,47 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: git %s: %v: %s", args[0], err, msg))
 	}
 	return out, nil
+}
+
+// gitRepositorySelectors lists the environment variables that make Git use a
+// specific repository, index or object store instead of the one that "-C dir"
+// selects. A Git hook that calls Sync inherits them for the repository that
+// runs the hook, so they must not reach the SDK's Git subprocesses. The list is
+// a subset of "git rev-parse --local-env-vars". It leaves out global
+// configuration (GIT_CONFIG_*) and discovery policy (GIT_CEILING_DIRECTORIES,
+// GIT_DISCOVERY_ACROSS_FILESYSTEM), which the caller may set on purpose.
+var gitRepositorySelectors = map[string]struct{}{
+	"GIT_DIR":                          {},
+	"GIT_WORK_TREE":                    {},
+	"GIT_IMPLICIT_WORK_TREE":           {},
+	"GIT_COMMON_DIR":                   {},
+	"GIT_INDEX_FILE":                   {},
+	"GIT_OBJECT_DIRECTORY":             {},
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": {},
+	"GIT_NAMESPACE":                    {},
+	"GIT_PREFIX":                       {},
+	"GIT_QUARANTINE_PATH":              {},
+	"GIT_GRAFT_FILE":                   {},
+	"GIT_SHALLOW_FILE":                 {},
+	"GIT_NO_REPLACE_OBJECTS":           {},
+	"GIT_REPLACE_REF_BASE":             {},
+}
+
+// gitEnvironment returns env without the repository selectors. Windows
+// environment names are case-insensitive, so the match folds case there.
+func gitEnvironment(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		if _, drop := gitRepositorySelectors[name]; drop {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 func splitNUL(b []byte) []string {

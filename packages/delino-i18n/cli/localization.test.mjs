@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs, {
   chmod,
   mkdir,
@@ -220,13 +221,114 @@ test("translate reports zero work for current targets without provider access", 
     message: "Unknown target language.",
   });
 
+  // A stray message under an unselected locale does not block a targeted run;
+  // `check` and the all-locale run still report it.
   await writeJson(join(root, "i18n/messages/fr.json"), { obsolete: "Old" });
-  const obsolete = translate("ko");
+  expectCurrent("ko");
+  const obsolete = translate();
   assert.equal(obsolete.status, 1);
   assert.equal(obsolete.stdout, "");
   const failure = JSON.parse(obsolete.stderr);
   assert.equal(failure.event, "localization_failed");
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
+  assert.match(
+    (await inspect(await loadProject(root))).obsolete.join("\n"),
+    /fr: obsolete translation messages\/obsolete/u,
+  );
+
+  // State of an unregistered locale is registry-wide and still blocks a targeted run.
+  await rm(join(root, "i18n/messages/fr.json"));
+  const statePath = join(root, "i18n/state.json");
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  state.de = { greeting: "stale" };
+  await writeJson(statePath, state);
+  const unregistered = translate("ko");
+  assert.equal(unregistered.status, 1);
+  assert.match(
+    JSON.parse(unregistered.stderr).message,
+    /de: obsolete translation state in i18n\/state\.json/u,
+  );
+});
+
+test("targeted translate ignores a malformed catalog of another locale", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  const french = join(root, "i18n/messages/fr.json");
+
+  for (const content of ["null", "{", "[]"]) {
+    await writeFile(french, content);
+    // The selected locale is current: no read of fr and no provider call.
+    const targeted = translate("ko");
+    assert.equal(targeted.status, 0, `${content}: ${targeted.stderr}`);
+    assert.deepEqual(JSON.parse(targeted.stdout.trim()), {
+      event: "translations_up_to_date",
+      result: "passed",
+      language: "ko",
+      units: 0,
+    });
+    // The all-locale run and the check still read every catalog.
+    assert.equal(translate().status, 1, content);
+    assert.equal(
+      await inspect(await loadProject(root)).then(
+        () => 0,
+        () => 1,
+      ),
+      1,
+      content,
+    );
+  }
+
+  // Targeted generation translates the selected locale beside a malformed catalog.
+  await writeFile(french, "{");
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    added: "New source",
+  });
+  const requested = [];
+  assert.equal(
+    await generate(
+      await loadProject(root),
+      async (locale, input) => {
+        requested.push(locale.lang);
+        return Object.fromEntries(
+          Object.entries(input).map(([key, value]) => [key, `T ${value}`]),
+        );
+      },
+      "ko",
+    ),
+    1,
+  );
+  assert.deepEqual(requested, ["ko"]);
+  await assert.rejects(
+    generate(await loadProject(root), async () => ({})),
+    {
+      name: "SyntaxError",
+    },
+  );
+
+  // A malformed catalog of the selected locale still fails.
+  await writeFile(french, "{");
+  await writeFile(join(root, "i18n/messages/ko.json"), "[]");
+  const selected = translate("ko");
+  assert.equal(selected.status, 1);
+  assert.equal(JSON.parse(selected.stderr).event, "localization_failed");
 });
 
 test("translate rejects an empty target language before any work", async (t) => {
@@ -1048,6 +1150,66 @@ test("Markdown keeps inline links and images as the same kind of node", () => {
   }
 });
 
+test("Markdown links do not contain links, so an outer literal destination stays prose", () => {
+  // CommonMark: when a link forms, every earlier `[` opener goes inactive, so
+  // the outer `(/not-a-link/)` is literal text and only the inner link counts.
+  const source = "See [see [inner](/guide/)](/not-a-link/) end.\n";
+  assert.equal(
+    localizeLinks(source, "fr", "en"),
+    "See [see [inner](/fr/guide/)](/not-a-link/) end.\n",
+  );
+  // The literal outer path can change; the real inner link cannot.
+  validateTranslation(
+    source,
+    "Voir [voir [interne](/guide/)](/autre/) fin.\n",
+    true,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        "Voir [voir [interne](/other/)](/not-a-link/) fin.\n",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // Every earlier `[` opener goes inactive, not only the nearest one.
+  assert.equal(
+    localizeLinks("[a [b [c](/c/)](/b/)](/a/)", "fr", "en"),
+    "[a [b [c](/fr/c/)](/b/)](/a/)",
+  );
+  // A reference link also deactivates earlier `[` openers, and an inactive
+  // opener's `]` is not a shortcut or collapsed reference either.
+  for (const label of ["[inner]", "[inner][]", "[inner][inner]"]) {
+    assert.equal(
+      localizeLinks(`[see ${label}](/not/)\n\n[inner]: /guide/\n`, "fr", "en"),
+      `[see ${label}](/not/)\n\n[inner]: /fr/guide/\n`,
+    );
+  }
+  validateTranslation(
+    "[see [inner]](/not/)\n\n[inner]: /guide/\n",
+    "[voir [inner]](/autre/)\n\n[inner]: /guide/\n",
+    true,
+  );
+  // Sibling links, and an image or a link inside an image, keep their nodes.
+  assert.equal(
+    localizeLinks("[a](/a/) [b](/b/)", "fr", "en"),
+    "[a](/fr/a/) [b](/fr/b/)",
+  );
+  assert.equal(
+    localizeLinks("[![img](/i.png)](/p/) [x ![i](/i.png)](/q/)", "fr", "en"),
+    "[![img](/i.png)](/fr/p/) [x ![i](/i.png)](/fr/q/)",
+  );
+  assert.equal(
+    localizeLinks("![alt [inner](/guide/)](/img.png)", "fr", "en"),
+    "![alt [inner](/fr/guide/)](/img.png)",
+  );
+  assert.equal(
+    localizeLinks("[a ![b](/b.png) [c](/c/)](/a/)", "fr", "en"),
+    "[a ![b](/b.png) [c](/fr/c/)](/a/)",
+  );
+});
+
 test("Markdown treats an escaped closing bracket before a parenthesis as prose", () => {
   validateTranslation(
     "A literal bracket \\](notes) is here.",
@@ -1652,6 +1814,73 @@ test("Markdown preserves explicit heading IDs in document order", () => {
   );
 });
 
+// Rspress 2.1.3 reads `{#id}` only from a direct text child of the heading and
+// flattens the text of emphasis, strong, strikethrough and link labels, so a
+// marker inside one of them is not an explicit anchor.
+test("Markdown rejects moving an explicit heading ID into emphasis", () => {
+  const source = "## Install {#install}\n";
+  for (const wrapped of [
+    "## **Installer {#install}**\n",
+    "## *Installer {#install}*\n",
+    "## _Installer {#install}_\n",
+    "## ***Installer {#install}***\n",
+    "## ~~Installer {#install}~~\n",
+  ])
+    assert.throws(
+      () => validateTranslation(source, wrapped, true),
+      /Translation changed protected heading IDs/u,
+      wrapped,
+    );
+  assert.throws(
+    () =>
+      validateTranslation(
+        "## [Install](/guide) {#install}\n",
+        "## [Installer {#install}](/guide)\n",
+        true,
+      ),
+    /Translation changed protected heading IDs/u,
+  );
+  validateTranslation(
+    "## [Install](/guide) {#install}\n",
+    "## [Installer](/guide) {#install}\n",
+    true,
+  );
+  // An ID in direct text keeps the anchor, next to emphasis or after it.
+  for (const direct of [
+    "## **Installer** {#install}\n",
+    "## *Install* er {#install}\n",
+    "## Installer **maintenant** {#install}\n",
+  ])
+    validateTranslation(source, direct, true);
+  validateTranslation(
+    "## `*` Install {#install}\n",
+    "## `*` **Installer** {#install}\n",
+    true,
+  );
+  // An ID that the source already wraps stays wrapped, and a literal marker in
+  // code or a delimiter that does not pair never hides a direct ID.
+  validateTranslation(
+    "## **Install {#install}**\n",
+    "## **Installer {#install}**\n",
+    true,
+  );
+  validateTranslation(
+    "## snake_case_name {#install}\n",
+    "## nom_en_serpent {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## a ** b {#install}\n",
+    "## un ** deux {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## **Install `x**` {#install}\n",
+    "## **Installer `x**` {#install}\n",
+    true,
+  );
+});
+
 test("generation and route checks preserve indented Markdown code", async (t) => {
   const { root } = await project(t);
   const sourcePath = join(root, "docs/en/index.md");
@@ -2039,6 +2268,82 @@ test("link with title containing one backtick followed by a real code span", () 
   );
   const text = 'A [x `y](/shared "t`") z';
   assert.equal(localizeLinks(text, "ko", "en"), text);
+});
+
+// A route is the destination that a Markdown renderer makes of the written
+// spelling, and the localizer keeps the written spelling.
+test("route identity reads Markdown escapes, character references and percent escapes", () => {
+  const cases = [
+    ["/a\\(b\\)c", "/a(b)c"],
+    ["/a&amp;b", "/a&b"],
+    ["/a&#38;b", "/a&b"],
+    ["/a&#x26;b", "/a&b"],
+    ["/a&lpar;b&rpar;c", "/a(b)c"],
+    ["/pricing/100%", "/pricing/100%"],
+    ["/pricing/100%25", "/pricing/100%"],
+    ["/a%20b", "/a b"],
+    // A backslash before `&` keeps the `&amp;` text, so it names another route.
+    ["/a\\&amp;b", "/a&amp;b"],
+    // A reference that the table or the syntax does not know stays literal.
+    ["/a&unknown;b", "/a&unknown;b"],
+    // An invalid UTF-8 percent run stays literal instead of throwing.
+    ["/a%FFb", "/a%FFb"],
+    // The renderer reads a numeric reference to a NUL as U+FFFD.
+    ["/a&#0;b", "/a�b"],
+  ];
+  for (const [written, route] of cases) {
+    const preserved = new Set([route]);
+    for (const link of [
+      `[A](${written})`,
+      `[A](<${written}>)`,
+      `[A]: ${written}\n`,
+      `[A]: <${written}>\n`,
+      `[A](${written}?q=1#top "T")`,
+    ]) {
+      assert.equal(localizeLinks(link, "ko", "en", preserved), link, link);
+      assert.equal(
+        localizeLinks(link, "ko", "en"),
+        link.replace(written, `/ko${written}`),
+        link,
+      );
+    }
+  }
+  // A route that the escapes do not reach is localized with its spelling kept.
+  const unknown = "[A](/other\\(b\\)) [B](/other&amp;b) [C](/pricing/100%)";
+  assert.equal(
+    localizeLinks(unknown, "ko", "en", new Set(["/a(b)c", "/a&b"])),
+    "[A](/ko/other\\(b\\)) [B](/ko/other&amp;b) [C](/ko/pricing/100%)",
+  );
+  assert.equal(
+    localizeLinks("[A](/a\\(b\\)c)", "ko", "en", new Set(["/a\\(b\\)c"])),
+    "[A](/ko/a\\(b\\)c)",
+  );
+  // A frontmatter value is YAML, not Markdown: only percent escapes decode.
+  const yamlLink = "---\nhero:\n  actions:\n    - { link: /a&amp;b }\n---\n";
+  assert.equal(
+    localizeLinks(yamlLink, "ko", "en", new Set(["/a&b"])),
+    yamlLink.replace("/a&amp;b", "/ko/a&amp;b"),
+  );
+  assert.equal(
+    localizeLinks(yamlLink, "ko", "en", new Set(["/a&amp;b"])),
+    yamlLink,
+  );
+});
+
+test("literal backticks in link destinations stay in the localized destination", () => {
+  for (const [source, localized] of [
+    ["[A](/`a`)", "[A](/ko/`a`)"],
+    ["[A](</`a`>)", "[A](</ko/`a`>)"],
+    ["[A](/a`b`c)", "[A](/ko/a`b`c)"],
+    ["[A](</a`b`c>)", "[A](</ko/a`b`c>)"],
+    ["[A]: </`a`>\n", "[A]: </ko/`a`>\n"],
+    // A real code span stays code, so the link inside it is not rewritten.
+    ["`[A](/guide)` [B](/guide)", "`[A](/guide)` [B](/ko/guide)"],
+  ]) {
+    const result = localizeLinks(source, "ko", "en");
+    assert.equal(result, localized, source);
+    assert.equal(result.includes("\u0000"), false, source);
+  }
 });
 
 test("link destination scanning composes with reference definitions", () => {
@@ -3723,12 +4028,26 @@ test(
   { timeout: 5000 },
   async (t) => {
     const data = await batchProject(t);
+    const catalogPath = join(data.root, "i18n/messages/ko.json");
+    const statePath = join(data.root, "i18n/state.json");
     const secondStarted = Promise.withResolvers();
+    const requested = [];
+    let thirdStart;
     let requests = 0;
     let active = 0;
     let maximum = 0;
     const generation = generate(data, async (_locale, input) => {
       const number = ++requests;
+      requested.push(Object.keys(input));
+      if (number === 3) {
+        // The third group starts only after both earlier batches completed, so
+        // their results must already be published to the catalog and state.
+        // Read the files synchronously so no later write can change them.
+        thirdStart = {
+          catalog: JSON.parse(readFileSync(catalogPath, "utf8")),
+          state: JSON.parse(readFileSync(statePath, "utf8")),
+        };
+      }
       maximum = Math.max(maximum, ++active);
       if (number === 1) await secondStarted.promise;
       if (number === 2) secondStarted.resolve();
@@ -3743,13 +4062,44 @@ test(
     assert.equal(await generation, 81);
     assert.equal(maximum, 2);
     assert.equal(requests, 3);
-    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
-    const messages = JSON.parse(
-      await readFile(join(data.root, "i18n/messages/ko.json"), "utf8"),
+    assert.deepEqual(
+      requested.map((keys) => keys.length),
+      [40, 40, 1],
     );
-    assert.equal(messages.greeting, "Translated {name}");
-    assert.equal(messages.added0, "Translated Text 0");
-    assert.equal(messages.added80, "Translated Text 80");
+    const firstGroup = [...requested[0], ...requested[1]].map((id) =>
+      id.replace(/^messages\//u, ""),
+    );
+    const [pending] = requested[2];
+    assert.equal(firstGroup.length, 80);
+    assert.equal(
+      firstGroup.includes(pending.replace(/^messages\//u, "")),
+      false,
+    );
+    assert.notEqual(thirdStart, undefined);
+    assert.deepEqual(
+      Object.keys(thirdStart.catalog).sort(),
+      ["greeting", ...firstGroup].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(thirdStart.state.ko).sort(),
+      ["messages/greeting", ...requested[0], ...requested[1]].sort(),
+    );
+    assert.equal(pending in thirdStart.state.ko, false);
+    assert.equal(
+      pending.replace(/^messages\//u, "") in thirdStart.catalog,
+      false,
+    );
+    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+    const messages = JSON.parse(await readFile(catalogPath, "utf8"));
+    assert.deepEqual(messages, {
+      greeting: "Translated {name}",
+      ...Object.fromEntries(
+        Array.from({ length: 81 }, (_, index) => [
+          `added${index}`,
+          `Translated Text ${index}`,
+        ]),
+      ),
+    });
   },
 );
 
@@ -3759,11 +4109,30 @@ test("failed parallel batches preserve successful peers and resume remaining wor
   await assert.rejects(
     generate(data, async (_locale, input) => {
       if (++calls === 1) throw new Error("Usage limit");
-      return input;
+      return Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [
+          key,
+          `Translated ${value}`,
+        ]),
+      );
     }),
     /Usage limit/u,
   );
   assert.equal(calls, 2);
+  // The rejected first batch (added0..added39) must stay absent while the
+  // successful second batch (added40..added79) persists its exact translations.
+  const saved = JSON.parse(
+    await readFile(join(data.root, "i18n/messages/ko.json"), "utf8"),
+  );
+  assert.deepEqual(saved, {
+    greeting: "Translated {name}",
+    ...Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [
+        `added${index + 40}`,
+        `Translated Text ${index + 40}`,
+      ]),
+    ),
+  });
   let next = await loadProject(data.root);
   assert.equal((await inspect(next)).pending.length, 41);
   assert.equal(await generate(next, async (_locale, input) => input), 41);
@@ -3829,6 +4198,55 @@ test("feature details and image alt text are translatable frontmatter fields", (
       validateTranslation(source, source.replace("/icon.svg", "/x.svg"), true),
     /frontmatter values/u,
   );
+});
+
+test("an unchanged blank translatable frontmatter field stays valid", () => {
+  const frontmatterOf = (alt, text) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      `  text: ${text}`,
+      "  image:",
+      "    src: /icon.svg",
+      `    alt: ${alt}`,
+      "---",
+      "",
+    ].join("\n");
+  // The blank alt text stays unchanged while another field is translated.
+  for (const alt of ['""', '"  "']) {
+    validateTranslation(
+      frontmatterOf(alt, "Fast"),
+      frontmatterOf(alt, "빠름"),
+      true,
+    );
+  }
+  // A nonempty alt text cannot become blank, whitespace or a non-string.
+  for (const alt of ['""', '"  "', "null", "5", "[]"]) {
+    assert.throws(
+      () =>
+        validateTranslation(
+          frontmatterOf("Delino logo", "Fast"),
+          frontmatterOf(alt, "빠름"),
+          true,
+        ),
+      /Invalid translated frontmatter text/u,
+      alt,
+    );
+  }
+  // A blank alt text cannot change to different whitespace or a non-string.
+  for (const alt of ['"   "', "null", "5"]) {
+    assert.throws(
+      () =>
+        validateTranslation(
+          frontmatterOf('""', "Fast"),
+          frontmatterOf(alt, "빠름"),
+          true,
+        ),
+      /Invalid translated frontmatter text/u,
+      alt,
+    );
+  }
 });
 
 test("the registry context is optional and must be nonempty text", async (t) => {

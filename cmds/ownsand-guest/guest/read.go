@@ -300,9 +300,44 @@ func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, act
 		err = chtimes(path, at, at)
 	}
 	if err != nil && created {
-		m.deleteReadIDMarker(readID)
+		// The cleanup is a new marker call: start none after close, because a
+		// replacement helper can own the state directory and the marker of this
+		// read_id. A stale marker only makes a retry fail with aborted until the
+		// replacement prunes it.
+		if m.markerOpsClosed() {
+			m.logger.Warn("keep read marker of a failed publication after close", "read_id", readID)
+		} else {
+			m.deleteReadIDMarker(readID)
+		}
 	}
 	return err
+}
+
+// admitMarkerOp atomically checks the close fence and registers one marker
+// call in m.wg, so that close either rejects the call before it starts or
+// waits for it within its grace. Without this registration a close between a
+// check of m.stop and the file system call lets a new marker call start after
+// the fence, and a call that no worker registered is invisible to close. The
+// caller runs the file system call outside m.mu and calls the returned release
+// function when it ends. It reports false, and returns no release function,
+// when the manager is closed.
+func (m *readManager) admitMarkerOp() (release func(), ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, false
+	}
+	// Add under mu, so that close never waits while a call is added.
+	m.wg.Add(1)
+	return m.wg.Done, true
+}
+
+// markerOpsClosed reports whether close fenced marker calls. It takes m.mu
+// briefly: never call it with m.mu held.
+func (m *readManager) markerOpsClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
 }
 
 // settleMarkerRemoval finishes the marker removal that expiry queued for
@@ -341,11 +376,13 @@ func (m *readManager) settleMarkerRemoval(readID string) error {
 // update, which expiry supersedes, and waits for a call of the worker that
 // already runs, so the removal never overlaps a time refresh of the same
 // marker (on Windows an open file cannot be deleted) and no refresh runs after
-// it (only end queues one, and an expired read has no entry). After close it
-// starts no call and leaves the marker: a replacement helper can own the
-// state directory, and a stale marker only makes a retry fail with aborted
-// until the replacement prunes it. It performs file system calls: never call
-// it with m.mu held.
+// it (only end queues one, and an expired read has no entry). The removal is
+// registered in m.wg under m.mu before the wait, so that close gives it the
+// read grace like any other marker call. After close it starts no call and
+// leaves the marker, also when close came while it waited for a busy marker: a
+// replacement helper can own the state directory, and a stale marker only
+// makes a retry fail with aborted until the replacement prunes it. It performs
+// file system calls: never call it with m.mu held.
 func (m *readManager) removeMarkerNow(readID string) {
 	m.mu.Lock()
 	if m.closed {
@@ -354,13 +391,21 @@ func (m *readManager) removeMarkerNow(readID string) {
 	}
 	delete(m.markerQueue, readID)
 	busy := m.markerBusy[readID]
+	// Add under mu, so that close never waits while a call is added.
+	m.wg.Add(1)
 	m.mu.Unlock()
+	defer m.wg.Done()
 	if busy != nil {
 		select {
 		case <-busy:
 		case <-m.stop:
-			return
 		}
+	}
+	// Check the fence after the wait, whichever case ended it: a ready busy
+	// channel and a closed stop channel can both be ready, and select then picks
+	// either one.
+	if m.markerOpsClosed() {
+		return
 	}
 	m.deleteReadIDMarker(readID)
 }
@@ -740,7 +785,8 @@ func (m *readManager) prepare(readID string, e *readEntry, removal *readRemoval)
 // snapshot is published, so that no call reads a snapshot whose read_id a
 // restart could not recognize. A preparation that fails serves nothing and
 // leaves no marker, so a retry may snapshot again. A preparation that close
-// ended after the marker was written keeps the marker: the helper cannot
+// ends before it admits the marker call writes no marker. A preparation that
+// close ended after the marker call was admitted keeps the marker: the helper cannot
 // remove it without the risk of deleting the marker of a replacement helper,
 // and a stale marker only makes a retry fail with aborted.
 func (m *readManager) prepareSnapshot(readID string, e *readEntry) (kind SnapshotKind, size int64, created bool, err error) {
@@ -763,14 +809,20 @@ func (m *readManager) prepareSnapshot(readID string, e *readEntry) (kind Snapsho
 	if err != nil {
 		return kind, size, created, err
 	}
-	select {
-	case <-m.stop:
-		// Start no marker call after close: a replacement helper can own the
-		// state directory.
+	// Admit the marker call atomically with the close fence: start no marker
+	// call after close, because a replacement helper can own the state
+	// directory. A close before the admission leaves no marker, so a retry
+	// snapshots again.
+	// Read the clock first: it is not part of the marker call, and a close that
+	// comes while it runs must still reject the call.
+	at := m.now()
+	release, ok := m.admitMarkerOp()
+	if !ok {
 		return kind, size, true, errReadsClosed()
-	default:
 	}
-	if markErr := m.writeReadIDMarker(readID, m.now(), true, true); markErr != nil {
+	markErr := m.writeReadIDMarker(readID, at, true, true)
+	release()
+	if markErr != nil {
 		return kind, size, true, fsError("read snapshot", markErr)
 	}
 	return kind, size, created, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,33 @@ type sessionQuery struct {
 
 func (q sessionQuery) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return q.rows, nil
+}
+
+// routedQuery serves independent rows for the runner and profile lookups of
+// complete and records which lookups ran. A shared row stream would let the
+// profile Err check hide a dropped runner Err check.
+type routedQuery struct {
+	db.Querier
+	runnerRows  pgx.Rows
+	profileRows pgx.Rows
+	calls       []string
+}
+
+const (
+	runnerQueryCall  = "runners"
+	profileQueryCall = "runner_profiles"
+)
+
+func (q *routedQuery) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	switch {
+	case strings.Contains(sql, "FROM runner_profiles"):
+		q.calls = append(q.calls, profileQueryCall)
+		return q.profileRows, nil
+	case strings.Contains(sql, "FROM runners"):
+		q.calls = append(q.calls, runnerQueryCall)
+		return q.runnerRows, nil
+	}
+	return nil, errors.New("unexpected dev session query: " + sql)
 }
 
 type sessionTx struct {
@@ -67,10 +95,19 @@ var errSessionRows = errors.New("dev session row iteration failed")
 func TestDevSessionCompleteRows(t *testing.T) {
 	h := &Handler{}
 	t.Run("runner iteration fails", func(t *testing.T) {
-		q := sessionQuery{rows: &sessionRows{iteration: errSessionRows}}
+		// The profile rows are healthy, so only the runner Err check can fail.
+		runnerRows := &sessionRows{iteration: errSessionRows}
+		profileRows := &sessionRows{}
+		q := &routedQuery{runnerRows: runnerRows, profileRows: profileRows}
 		sessions, err := h.complete(t.Context(), q, []*work.Request{{RunnerID: "runner"}})
 		if sessions != nil || !errors.Is(err, errSessionRows) {
 			t.Fatalf("complete = %v, %v", sessions, err)
+		}
+		if !slices.Equal(q.calls, []string{runnerQueryCall}) {
+			t.Fatalf("queries = %v, want exactly one runner query and no profile query", q.calls)
+		}
+		if !runnerRows.closed || profileRows.closed {
+			t.Fatalf("closed: runner %t, profile %t", runnerRows.closed, profileRows.closed)
 		}
 	})
 	for _, iterationErr := range []error{nil, errSessionRows} {

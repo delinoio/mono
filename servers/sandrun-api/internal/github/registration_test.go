@@ -169,6 +169,32 @@ func TestJITRegistrationRollback(t *testing.T) {
 			if reg.JIT == "" || strings.Contains(logs, reg.JIT) || strings.Contains(w.ghLogs.String(), reg.JIT) {
 				t.Error("the fixture did not generate a JIT configuration or it appeared in the logs")
 			}
+			if !tc.onCommit {
+				// The first JIT attempt wrote no ID. A confirmed removal (an
+				// accepted or already absent registration) commits the removal
+				// marker with the reservation, so the label is free for another
+				// profile. A failed DELETE keeps the reservation.
+				released := tc.deleteStatus != http.StatusInternalServerError
+				var marker bool
+				var id *int64
+				if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed, github_runner_id FROM github_runners WHERE runner_id = $1", runnerID).Scan(&marker, &id); err != nil {
+					t.Fatal(err)
+				}
+				if marker != released || id != nil {
+					t.Fatalf("reservation: removal marker = %v, runner ID = %v, want marker %v and no ID", marker, id, released)
+				}
+				renameGitHubProfile(t, w, w.runner(t, runnerID).GetRunnerProfileId())
+				_, err := claimLinuxLabel(t, w, "")
+				if released && err != nil {
+					t.Fatalf("claim of the label after a confirmed removal: %v", err)
+				}
+				if !released {
+					wantCode(t, "claim of the label after a failed DELETE", err, connect.CodeUnavailable)
+					if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed FROM github_runners WHERE runner_id = $1", runnerID).Scan(&marker); err != nil || marker {
+						t.Fatalf("the failed claim marked the reservation removed (%v, error %v)", marker, err)
+					}
+				}
+			}
 			if tc.commitUncertain {
 				profileID := w.runner(t, runnerID).GetRunnerProfileId()
 				renameGitHubProfile(t, w, profileID)

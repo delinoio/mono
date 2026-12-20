@@ -152,11 +152,21 @@ export function hasRepeatedToken(
  * Keep waiting for the user's retry while the cached query has a failed later
  * page. TanStack Query marks that failure with the `forward` direction of
  * `fetchMore`, as it does for `isFetchNextPageError`.
+ *
+ * A chain that ended with a repeated token is a successful query, but it shows
+ * the same continuation notice, whose retry reads the list again. A lifecycle
+ * refetch would replace the loaded rows and clear the notice without the
+ * user's choice, so that chain waits for the retry too. `endsRepeated` reports
+ * whether the cached data of the query ended with a repeated token.
  */
-function canRefetchListOnLifecycle(query: Query): boolean {
+function canRefetchListOnLifecycle(
+  query: Query,
+  endsRepeated: (data: unknown) => boolean,
+): boolean {
   return !(
-    query.state.status === "error" &&
-    query.state.fetchMeta?.fetchMore?.direction === "forward"
+    (query.state.status === "error" &&
+      query.state.fetchMeta?.fetchMore?.direction === "forward") ||
+    endsRepeated(query.state.data)
   );
 }
 
@@ -176,6 +186,13 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   read: (response: MessageShape<O>) => ListPage<Item>,
   itemKey: (item: Item) => string,
 ): AllPages<Item> {
+  const canRefetchOnLifecycle = (cached: Query) =>
+    canRefetchListOnLifecycle(cached, (cachedData) => {
+      const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
+      return hasRepeatedToken(
+        chain && { pages: chain.pages.map(read), pageParams: chain.pageParams },
+      );
+    });
   const query = (useInfiniteQuery as unknown as PageTokenInfiniteQuery)(
     schema,
     { ...scope, pageSize: LIST_PAGE_SIZE, pageToken: "" },
@@ -188,9 +205,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
           ? undefined
           : token;
       },
-      refetchOnMount: canRefetchListOnLifecycle,
-      refetchOnReconnect: canRefetchListOnLifecycle,
-      refetchOnWindowFocus: canRefetchListOnLifecycle,
+      refetchOnMount: canRefetchOnLifecycle,
+      refetchOnReconnect: canRefetchOnLifecycle,
+      refetchOnWindowFocus: canRefetchOnLifecycle,
     },
   );
   // The rows of a chain that failed with a repeated token while its

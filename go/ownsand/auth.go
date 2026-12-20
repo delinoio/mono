@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -255,12 +256,29 @@ func (c *Client) logRPC(ctx context.Context, procedure string, start time.Time, 
 // alone neither expires a live stream nor extends the limit of a stalled one.
 // Do not rebuild base from a Unix time or call Round(0), Truncate(0) or
 // UTC/Local conversions that strip the monotonic reading.
+//
+// The idle limit is enforced by the byte that arrives, not only by a sampling
+// watcher: touch compares the arrival with the previous activity under the
+// lock, so a read that finishes at or after the idle deadline can neither
+// refresh the stream nor deliver its bytes, also when the watcher has not
+// run yet. Expiry is final.
 type activity struct {
 	base time.Time
 	// elapsed returns the monotonic time since base. Tests replace it with a
 	// controlled clock; production code leaves it nil and uses time.Since.
 	elapsed func() time.Duration
-	last    atomic.Int64 // nanoseconds since base of the last received byte
+	// stall is the idle limit. Zero disables the check of touch, which then
+	// only records the time (the watcher alone decides). stallContext sets it
+	// and onExpire before the tracker is shared.
+	stall time.Duration
+	// onExpire runs once, without the lock, when touch finds the idle limit
+	// passed. stallContext cancels the attempt with errStall there, so the
+	// failed read and the cancellation cause agree.
+	onExpire func()
+
+	mu      sync.Mutex
+	last    time.Duration // elapsed time since base of the last received byte
+	expired bool
 }
 
 func newActivity() *activity {
@@ -276,10 +294,32 @@ func (a *activity) now() time.Duration {
 	return time.Since(a.base)
 }
 
-func (a *activity) touch() { a.last.Store(int64(a.now())) }
+// touch records a received byte and reports whether the stream is still live.
+// It returns false, and records nothing, when the idle limit had passed
+// before the byte arrived (or an earlier touch found it passed): the byte
+// belongs to an expired stream and the caller must discard it.
+func (a *activity) touch() bool {
+	a.mu.Lock()
+	now := a.now()
+	if a.expired || (a.stall > 0 && now-a.last >= a.stall) {
+		first := !a.expired
+		a.expired = true
+		a.mu.Unlock()
+		if first && a.onExpire != nil {
+			a.onExpire()
+		}
+		return false
+	}
+	a.last = now
+	a.mu.Unlock()
+	return true
+}
 
 func (a *activity) idle() time.Duration {
-	return max(a.now()-time.Duration(a.last.Load()), 0)
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return max(now-a.last, 0)
 }
 
 type activityKey struct{}
@@ -300,7 +340,11 @@ func (t *activityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return res, err
 	}
 	if a, ok := req.Context().Value(activityKey{}).(*activity); ok && res.Body != nil {
-		a.touch()
+		if !a.touch() {
+			// The response headers arrived after the idle limit.
+			_ = res.Body.Close()
+			return nil, errStall
+		}
 		res.Body = &activityBody{ReadCloser: res.Body, a: a}
 	}
 	return res, nil
@@ -313,8 +357,11 @@ type activityBody struct {
 
 func (b *activityBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
-		b.a.touch()
+	if n > 0 && !b.a.touch() {
+		// The bytes arrived at or after the idle deadline. Deliver none of
+		// them: the attempt counts as stalled, and the operation resumes
+		// from the last offset that it delivered.
+		return 0, errStall
 	}
 	return n, err
 }

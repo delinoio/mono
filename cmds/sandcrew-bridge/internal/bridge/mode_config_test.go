@@ -107,17 +107,17 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 				case "wrong-list":
 					h.agent.reply(id, map[string]any{"configOptions": "synthetic-adapter-payload"})
 				case "boolean-missing-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean"}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "name": "Fast", "type": "boolean"}))
 				case "boolean-null-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean", "currentValue": nil}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": nil}))
 				case "boolean-wrong-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "type": "boolean", "currentValue": "false"}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": "false"}))
 				case "select-missing-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select"}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "name": "Mode", "type": "select", "options": []any{}}))
 				case "select-null-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": nil}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "name": "Mode", "type": "select", "currentValue": nil, "options": []any{}}))
 				case "select-wrong-value":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": false}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "name": "Mode", "type": "select", "currentValue": false, "options": []any{}}))
 				case "select-missing-options":
 					h.agent.reply(id, configSnapshot(selectWithoutChoices("select", "quick", false)))
 				case "select-null-options":
@@ -129,7 +129,7 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 				case "select-null-grouped-choice":
 					h.agent.reply(id, configSnapshot(selectWithNullChoice("quick", true)))
 				case "wrong-entry":
-					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "currentValue": 3}))
+					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "name": "Payload", "currentValue": 3, "options": []any{}}))
 				case "rejected":
 					h.agent.replyError(id, acp.CodeInvalidParams, "synthetic-adapter-payload")
 				case "populated":
@@ -246,6 +246,23 @@ func optionsMissingLabels() map[string]map[string]any {
 	}
 }
 
+// optionsMissingLabelErrors returns, for each option of optionsMissingLabels,
+// the diagnostic of the branch that rejects it. The choices are quiet at index
+// 0 and the fixture choice at index 1, directly or in a group.
+func optionsMissingLabelErrors() map[string]string {
+	return map[string]string{
+		"option without name":       "config option mode without name",
+		"option with null name":     "config option mode without name",
+		"option with numeric name":  "config option: json: cannot unmarshal number",
+		"choice without name":       "config option mode values: choice 1 without name",
+		"choice with null name":     "config option mode values: choice 1 without name",
+		"choice without value":      "config option mode values: choice 1 without value",
+		"choice with null value":    "config option mode values: choice 1 without value",
+		"grouped choice no name":    "config option mode values: group 1: choice 0 without name",
+		"grouped choice null value": "config option mode values: group 1: choice 0 without value",
+	}
+}
+
 // selectWithNullChoice returns a MODE option with a valid choice and a JSON
 // null choice, either directly or inside a group.
 func selectWithNullChoice(current string, grouped bool) map[string]any {
@@ -278,7 +295,17 @@ func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
 		"null choice":                     selectWithNullChoice("quick", false),
 		"null choice in a group":          selectWithNullChoice("quick", true),
 	}
+	// The diagnostic of the branch that rejects each option: the options are
+	// valid in every other way, so the name check is not the one that fires.
+	wantErrors := map[string]string{
+		"select without options":          "config option mode values: select options array is required",
+		"select with null options":        "config option mode values: select options array is required",
+		"typeless select without options": "config option mode values: select options array is required",
+		"null choice":                     "config option mode values: choice 1 must be an object",
+		"null choice in a group":          "config option mode values: group 0: choice 1 must be an object",
+	}
 	maps.Copy(malformed, optionsMissingLabels())
+	maps.Copy(wantErrors, optionsMissingLabelErrors())
 	for name, option := range malformed {
 		h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{option}})
 		failed := h.waitKind(last+1, "bridge_error")
@@ -287,6 +314,13 @@ func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
 		}
 		if got := h.events()[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 			t.Fatalf("%s: error kind = %s, want ACP_PROTOCOL_ERROR", name, got)
+		}
+		want, ok := wantErrors[name]
+		if !ok {
+			t.Fatalf("%s: no expected diagnostic", name)
+		}
+		if got := h.events()[failed].GetBridgeError().GetMessage(); !strings.Contains(got, want) {
+			t.Fatalf("%s: error message = %q, want it to contain %q", name, got, want)
 		}
 		last = failed
 	}
@@ -317,6 +351,13 @@ func TestSessionNewMissingLabelsKeepModeProjection(t *testing.T) {
 			failed := h.waitKind(0, "bridge_error")
 			if got := h.events()[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
 				t.Fatalf("error kind = %s, want ACP_PROTOCOL_ERROR", got)
+			}
+			want, ok := optionsMissingLabelErrors()[name]
+			if !ok {
+				t.Fatalf("no expected diagnostic for %s", name)
+			}
+			if got := h.events()[failed].GetBridgeError().GetMessage(); !strings.Contains(got, want) {
+				t.Fatalf("error message = %q, want it to contain %q", got, want)
 			}
 			for i, event := range h.events() {
 				if event.GetConfigOptions() != nil {

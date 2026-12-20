@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
@@ -325,7 +326,11 @@ describe("sandbox create replies", () => {
       await expect(dialog).toBeHidden();
       const opener = screen.getByRole("button", "Create sandbox");
       await expect(opener).toBeFocused();
+      // The closing modal's backdrop swallows taps until its exit ends.
+      await waitForDialogExit(browser);
       await opener.tap();
+      // The new draft must be open before the previous response is released.
+      await expect(dialog).toBeVisible();
       await dialog.getByLabel("Labels").fill("team=new-draft");
       await browser.evaluate(() => {
         window.dispatchEvent(new Event("ownsand-e2e-release-create"));

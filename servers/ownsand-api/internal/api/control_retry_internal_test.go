@@ -14,6 +14,7 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
 
 var errInjectedDelivery = errors.New("injected delivery failure")
@@ -179,8 +180,11 @@ func TestControlHandleDeleteLookup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newCursorHarness(t, 0)
+			// conn stays nil for the offline device, which has no channel.
+			var conn *hub.Conn
 			if !tc.offline {
-				h.c.S.Hub.Register(context.Background(), "dev-1", "org-1").SetReconciled()
+				conn = h.c.S.Hub.Register(context.Background(), "dev-1", "org-1")
+				conn.SetReconciled()
 			}
 			lookups := 0
 			h.c.loadDeleteTarget = func(context.Context, string, string) (*sandboxRow, error) {
@@ -193,6 +197,14 @@ func TestControlHandleDeleteLookup(t *testing.T) {
 			}
 			if lookups != tc.lookups {
 				t.Fatalf("lookups = %d, want %d", lookups, tc.lookups)
+			}
+			// A skipped or retried delete must not queue a command for the
+			// agent: a regression that sends after the lookup regardless of
+			// the row would otherwise go unnoticed.
+			if conn != nil {
+				if got := conn.PendingOutbound(); got != 0 {
+					t.Fatalf("pending outbound commands = %d, want 0", got)
+				}
 			}
 		})
 	}

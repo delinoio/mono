@@ -40,6 +40,11 @@ func TestControlBaselinePreservesLimitsDuringAcquisition(t *testing.T) {
 		}
 		return id
 	}
+	// Commit the first limits event only after the lease is held and the
+	// startup baseline is published. An event that commits between the
+	// baseline read and its publication kicks the event worker while it has
+	// no cursor, and the one-hour EventPoll never polls again.
+	env.WaitForChannelAdmission()
 	baselineID := replaceLimits(6)
 	testenv.Eventually(t, "the first lease period to reach the baseline event", func() bool {
 		id, ok := control.ProcessedCursor()

@@ -471,15 +471,28 @@ func checkExecReattach(
 		return errors.New("missing exec ID after detach")
 	}
 
+	// The reattached stream must be lossless: contiguous offsets starting at
+	// the requested offset, with no truncation event and no incomplete result.
 	var rest bytes.Buffer
-	res, err := attach(ctx, execID, ownsand.AttachParams{StdoutOffset: int64(len(firstMarker)), OnEvent: func(e ownsand.ExecEvent) error {
-		if e.Kind == ownsand.ExecEventStdout {
+	nextOffset := int64(len(firstMarker))
+	res, err := attach(ctx, execID, ownsand.AttachParams{StdoutOffset: nextOffset, OnEvent: func(e ownsand.ExecEvent) error {
+		switch e.Kind {
+		case ownsand.ExecEventOutputTruncated:
+			return errors.New("output truncated during reattach")
+		case ownsand.ExecEventStdout:
+			if e.Offset != nextOffset {
+				return fmt.Errorf("stdout offset %d after reattach, want %d", e.Offset, nextOffset)
+			}
+			nextOffset += int64(len(e.Data))
 			rest.Write(e.Data)
 		}
 		return nil
 	}})
 	if err != nil {
 		return fmt.Errorf("AttachExec: %w", err)
+	}
+	if res != nil && res.Incomplete {
+		return errors.New("AttachExec result is incomplete")
 	}
 	if rest.String() != "two\n" || exitCode(res) != 3 {
 		return fmt.Errorf("AttachExec = (%q, %+v), want (%q, exit status 3)", rest.String(), res, "two\n")
@@ -494,12 +507,62 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 		chunks       []string
 		wantConsumed int
 		wantError    string
+		// attachEvents replaces the default single reattached stdout event
+		// ("two\n" at offset 4).
+		attachEvents     []ownsand.ExecEvent
+		attachIncomplete bool
+		// wantAttached is true when the expected error comes from the
+		// reattached stream, so AttachExec runs once; a prefix failure before
+		// detach never reaches it.
+		wantAttached bool
 	}{
 		{name: "separate", chunks: []string{"one\n", "two\n"}, wantConsumed: 1},
 		{name: "coalesced", chunks: []string{"one\ntwo\n"}, wantConsumed: 1},
 		{name: "split", chunks: []string{"o", "ne\ntwo\n"}, wantConsumed: 2},
 		{name: "incomplete", chunks: []string{"on"}, wantConsumed: 1, wantError: "incomplete stdout prefix"},
 		{name: "incorrect", chunks: []string{"zero\n"}, wantConsumed: 1, wantError: "unexpected stdout prefix"},
+		{
+			name: "split reattach", chunks: []string{"one\n", "two\n"}, wantConsumed: 1,
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 6, Data: []byte("o\n")},
+			},
+		},
+		{
+			name: "reattach gap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 7 after reattach, want 6",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 7, Data: []byte("o\n")},
+			},
+		},
+		{
+			name: "reattach overlap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 5 after reattach, want 6",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("wo\n")},
+			},
+		},
+		{
+			name: "reattach wrong first offset", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 5 after reattach, want 4",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("two\n")},
+			},
+		},
+		{
+			name: "reattach truncation", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "output truncated during reattach",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventOutputTruncated},
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")},
+			},
+		},
+		{
+			name: "reattach incomplete", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "AttachExec result is incomplete", attachIncomplete: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const execID = "fixture-exec"
@@ -523,11 +586,17 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 				if id != execID || p.StdoutOffset != 4 {
 					t.Errorf("AttachExec ID and stdout offset = (%q, %d), want (%q, 4)", id, p.StdoutOffset, execID)
 				}
-				if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}); err != nil {
-					return nil, err
+				events := tc.attachEvents
+				if events == nil {
+					events = []ownsand.ExecEvent{{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}}
+				}
+				for _, e := range events {
+					if err := p.OnEvent(e); err != nil {
+						return nil, err
+					}
 				}
 				code := int64(3)
-				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code, Incomplete: tc.attachIncomplete}, nil
 			}
 
 			err := checkExecReattach(t.Context(), exec, attach)
@@ -538,8 +607,12 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Errorf("checkExecReattach error = %v, want %q", err, tc.wantError)
 				}
-				if attachCalls != 0 {
-					t.Errorf("called AttachExec %d times after a prefix failure, want 0", attachCalls)
+				wantCalls := 0
+				if tc.wantAttached {
+					wantCalls = 1
+				}
+				if attachCalls != wantCalls {
+					t.Errorf("called AttachExec %d times, want %d", attachCalls, wantCalls)
 				}
 				return
 			}
@@ -566,6 +639,7 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	var stdout strings.Builder
 	var result *event
+	started := false
 	lines := bufio.NewScanner(bytes.NewReader(output))
 	for line := 1; lines.Scan(); line++ {
 		var record event
@@ -575,8 +649,20 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 		if result != nil {
 			return fmt.Errorf("exec event %q on line %d follows the terminal result", record.Kind, line)
 		}
+		// The CLI prints exactly one started event before any output or
+		// result, so a stream without it or with it out of order is a defect.
+		if record.Kind == ownsand.ExecEventStarted.String() {
+			if started {
+				return fmt.Errorf("duplicate started event on line %d", line)
+			}
+			started = true
+			continue
+		}
+		if !started {
+			return fmt.Errorf("exec event %q on line %d precedes the started event", record.Kind, line)
+		}
 		switch record.Kind {
-		case ownsand.ExecEventStarted.String(), ownsand.ExecEventStderr.String():
+		case ownsand.ExecEventStderr.String():
 		case ownsand.ExecEventStdout.String():
 			if record.Data == nil {
 				return fmt.Errorf("stdout event on line %d has no data", line)
@@ -590,6 +676,9 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	if err := lines.Err(); err != nil {
 		return fmt.Errorf("read exec events: %w", err)
+	}
+	if !started {
+		return errors.New("missing started event")
 	}
 	if result == nil {
 		return errors.New("missing terminal exited event")
@@ -699,11 +788,22 @@ func TestCLIExecJSON(t *testing.T) {
 		exited = `{"event":"exited","exit_code":0,"transport":"relay"}` + "\n"
 	)
 	for _, tc := range []struct {
-		name    string
-		output  string
-		wantErr string
+		name string
+		// transport defaults to the relay.
+		transport   ownsand.Transport
+		output      string
+		emptyStdout bool // want no stdout instead of "json\n"
+		wantErr     string
 	}{
 		{name: "success", output: output + exited},
+		{name: "success on the peer-to-peer transport", transport: ownsand.TransportPeerToPeer, output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`},
+		{name: "started and exited without output", output: `{"event":"started"}` + "\n" + exited, emptyStdout: true},
+		{name: "empty output", output: "", wantErr: "missing started event"},
+		{name: "missing started", output: strings.TrimPrefix(output, `{"event":"started"}`+"\n") + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
+		{name: "exited without started", output: exited, wantErr: `exec event "exited" on line 1 precedes the started event`},
+		{name: "duplicate started", output: `{"event":"started"}` + "\n" + output + exited, wantErr: "duplicate started event on line 2"},
+		{name: "started after stdout", output: `{"event":"stdout","data":"json\n"}` + "\n" + `{"event":"started"}` + "\n" + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
+		{name: "stderr before started", output: `{"event":"stderr","data":"ignored"}` + "\n" + output + exited, wantErr: `exec event "stderr" on line 1 precedes the started event`},
 		{name: "malformed NDJSON", output: output + "{broken}\n" + exited, wantErr: "decode exec event on line 5"},
 		{name: "guest exits 7", output: output + `{"event":"exited","exit_code":7,"transport":"relay"}`, wantErr: "guest exit code = 7"},
 		{name: "missing terminal result", output: output, wantErr: "missing terminal exited event"},
@@ -716,11 +816,19 @@ func TestCLIExecJSON(t *testing.T) {
 		{name: "timed out false", output: output + `{"event":"exited","exit_code":0,"timed_out":false,"transport":"relay"}`},
 		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
 		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
-		{name: "missing stdout data", output: `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 1 has no data"},
-		{name: "wrong stdout", output: exited, wantErr: "exec stdout"},
+		{name: "missing stdout data", output: `{"event":"started"}` + "\n" + `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 2 has no data"},
+		{name: "wrong stdout", output: `{"event":"started"}` + "\n" + exited, wantErr: "exec stdout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkCLIExecJSON([]byte(tc.output), ownsand.TransportRelay, "json\n")
+			tr := tc.transport
+			if tr == ownsand.TransportAuto {
+				tr = ownsand.TransportRelay
+			}
+			wantStdout := "json\n"
+			if tc.emptyStdout {
+				wantStdout = ""
+			}
+			err := checkCLIExecJSON([]byte(tc.output), tr, wantStdout)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)

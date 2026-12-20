@@ -21,6 +21,11 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
+// restoreClockBudget is the guest clock RPC budget that the memory-restore
+// contract promises. It is deliberately independent of the production
+// constant so a change to that constant fails TestRestoreClock.
+const restoreClockBudget = 10 * time.Second
+
 func TestRestoreClock(t *testing.T) {
 	clockFailure := errors.New("clock RPC failed")
 	for _, tc := range []struct {
@@ -31,11 +36,15 @@ func TestRestoreClock(t *testing.T) {
 		parentLimit time.Duration
 		want        error
 		wantWarning bool
+		// wantClockLimit, when positive, is the exact time the clock RPC
+		// context must be allowed to run from the start of the call, and
+		// the exact fake time that must elapse before the call returns.
+		wantClockLimit time.Duration
 	}{
 		{name: "parent canceled", cancel: true, rpcError: context.Canceled, want: context.Canceled},
 		{name: "parent canceled as clock succeeds", cancel: true, want: context.Canceled},
 		{name: "parent deadline", wait: true, parentLimit: time.Second, want: context.DeadlineExceeded},
-		{name: "clock deadline only", wait: true, wantWarning: true},
+		{name: "clock deadline only", wait: true, wantWarning: true, wantClockLimit: restoreClockBudget},
 		{name: "clock error only", rpcError: clockFailure, wantWarning: true},
 		{name: "clock succeeds"},
 	} {
@@ -50,9 +59,24 @@ func TestRestoreClock(t *testing.T) {
 				}
 				var logs bytes.Buffer
 				logger := slog.New(slog.NewTextHandler(&logs, nil))
-				err := syncRestoreClock(ctx, logger, "sandbox", func(clockCtx context.Context, _ time.Time) error {
+				// The fake clock inside the synctest bubble does not advance
+				// between this read and the production time.Now call.
+				start := time.Now()
+				err := syncRestoreClock(ctx, logger, "sandbox", func(clockCtx context.Context, now time.Time) error {
 					if ctx.Err() != nil {
 						t.Fatal("create context ended before the RPC")
+					}
+					if !now.Equal(start) {
+						t.Fatalf("guest clock timestamp = %v, want the host time %v", now, start)
+					}
+					if tc.wantClockLimit > 0 {
+						deadline, ok := clockCtx.Deadline()
+						if !ok {
+							t.Fatal("clock RPC context has no deadline")
+						}
+						if want := start.Add(tc.wantClockLimit); !deadline.Equal(want) {
+							t.Fatalf("clock RPC deadline = %v, want %v", deadline, want)
+						}
 					}
 					if tc.cancel {
 						cancel()
@@ -63,6 +87,11 @@ func TestRestoreClock(t *testing.T) {
 					}
 					return tc.rpcError
 				})
+				if tc.wantClockLimit > 0 {
+					if elapsed := time.Since(start); elapsed != tc.wantClockLimit {
+						t.Fatalf("clock RPC ran for %v, want %v", elapsed, tc.wantClockLimit)
+					}
+				}
 				if !errors.Is(err, tc.want) || !errors.Is(ctx.Err(), tc.want) {
 					t.Fatalf("clock and parent errors = %v and %v, want %v", err, ctx.Err(), tc.want)
 				}

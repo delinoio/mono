@@ -8,8 +8,8 @@ import (
 )
 
 // TestNoSandboxProcessRuntimeSkip checks that a stack that creates no sandbox
-// is skipped only on hosts without the process runtime, so Linux and macOS
-// hosts still run it.
+// is skipped on every host without the process runtime, so only Linux and
+// macOS hosts run it.
 func TestNoSandboxProcessRuntimeSkip(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -19,6 +19,8 @@ func TestNoSandboxProcessRuntimeSkip(t *testing.T) {
 		{goos: "linux"},
 		{goos: "darwin"},
 		{goos: "windows", reason: "windows host"},
+		{goos: "freebsd", reason: "freebsd host"},
+		{goos: "openbsd", reason: "openbsd host"},
 	} {
 		got := noSandboxProcessRuntimeSkip(tc.goos)
 		if (tc.reason == "") != (got == "") || !strings.Contains(got, tc.reason) {

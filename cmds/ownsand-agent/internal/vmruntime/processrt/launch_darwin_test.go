@@ -30,12 +30,6 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 	if err != nil {
 		t.Fatalf("startHelper: %v", err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		wait()
-		close(exited)
-	}()
-
 	// The supervisor is the parent of the helper.
 	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(helper.pid)).Output()
 	if err != nil {
@@ -45,18 +39,34 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 	if err != nil {
 		t.Fatalf("parse the supervisor PID %q: %v", out, err)
 	}
+	// Record the helper's identity while it is owned, so that the check after
+	// the reap does not trust the bare PID.
+	helperIdentity, err := processIdentity(helper.pid)
+	if err != nil || helperIdentity == "" {
+		t.Fatalf("identify helper %d: identity %q, err %v", helper.pid, helperIdentity, err)
+	}
+
+	supervisor := newFrozenSupervisor(supervisorPID)
+	exited := make(chan struct{})
+	go func() {
+		wait()
+		// Mark the reap before the test can observe it: from here on the
+		// supervisor's PID is released and the test must not signal it.
+		supervisor.markReaped()
+		close(exited)
+	}()
 
 	// A signal that the supervisor answers works before the freeze, so the
 	// failure below is the freeze and not the fixture.
 	if err := helper.signal(sigCont); err != nil {
 		t.Fatalf("signal before the freeze: %v", err)
 	}
-	if err := syscall.Kill(supervisorPID, syscall.SIGSTOP); err != nil {
+	if err := supervisor.freeze(); err != nil {
 		t.Fatalf("stop the supervisor: %v", err)
 	}
-	// Continue the supervisor on every exit path. When it was already killed,
-	// the error is irrelevant.
-	t.Cleanup(func() { _ = syscall.Kill(supervisorPID, sigCont) })
+	// Continue the supervisor on an early failure. The cleanup does nothing
+	// once the supervisor was reaped, because its PID is then released.
+	supervisor.cleanupResume(t)
 
 	start := time.Now()
 	err = helper.signal(syscall.SIGSTOP)
@@ -78,20 +88,43 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 	// Let the supervisor see EOF on its control pipe: it kills the helper and
 	// exits, which the runtime observes through wait. If it stays stuck, the
 	// abandon path kills it after supervisorReapGrace.
-	_ = syscall.Kill(supervisorPID, sigCont)
+	supervisor.resume()
 	select {
 	case <-exited:
 	case <-time.After(supervisorReapGrace + 15*time.Second):
 		t.Fatal("the supervisor was not reaped after its signal channel broke")
 	}
 	// The helper died with its supervisor, or the supervisor was killed and
-	// init reaps the helper; give that a moment before checking.
+	// init reaps the helper; give that a moment before checking. The
+	// supervisor is reaped, so the helper is checked by its recorded identity
+	// and not by PID alone: a PID that now names another process is gone.
 	deadline := time.Now().Add(5 * time.Second)
-	for syscall.Kill(helper.pid, 0) == nil && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		if identity, err := processIdentity(helper.pid); err == nil && identity != helperIdentity {
+			return
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := syscall.Kill(helper.pid, 0); err == nil {
+	// Re-check the identity right before the kill, so that the cleanup of a
+	// failed run never signals an unrelated process that reused the PID.
+	if identity, err := processIdentity(helper.pid); err == nil && identity == helperIdentity {
 		_ = syscall.Kill(helper.pid, syscall.SIGKILL)
 		t.Fatalf("helper %d is still running after the channel broke", helper.pid)
 	}
+}
+
+// processIdentity returns the start time that identifies the process with pid,
+// or "" when no such process exists. A PID alone does not identify a process
+// after its parent released it: the kernel can reuse the number.
+func processIdentity(pid int) (string, error) {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		// ps exits non-zero when the process does not exist.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return "", nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }

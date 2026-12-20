@@ -362,6 +362,46 @@ describe("create attempt settlement", () => {
   });
 });
 
+describe("a successful create response without a usable sandbox", () => {
+  test.each([
+    ["without a sandbox message", {}, "CreateSandbox returned no sandbox"],
+    [
+      "with an omitted sandbox ID",
+      { sandbox: { state: SandboxState.CREATING } },
+      "CreateSandbox returned a sandbox without an ID",
+    ],
+    [
+      "with an empty sandbox ID",
+      { sandbox: { sandboxId: "", state: SandboxState.CREATING } },
+      "CreateSandbox returned a sandbox without an ID",
+    ],
+  ])("rejects a response %s", async (_name, response, message) => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => response as never);
+
+    await expect(h.client.createSandbox(validCreate)).rejects.toThrow(message);
+
+    // The create is not retried and no call uses the empty ID.
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+    expect(h.api.calls).toHaveLength(1);
+  });
+
+  test("returns a handle for a response with a sandbox ID", async () => {
+    const h = setup();
+    h.api.unary(
+      SandboxService,
+      "CreateSandbox",
+      () =>
+        ({
+          sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+        }) as never,
+    );
+
+    expect((await h.client.createSandbox(validCreate)).sandboxId).toBe(SANDBOX);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+  });
+});
+
 function setupHeldFetch(hold: (response: Response) => Promise<Response>) {
   const clock = new VirtualClock();
   const api = new FakeApi(clock);

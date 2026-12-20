@@ -445,14 +445,7 @@ export async function createSandboxWithinBudget<S>(
   } catch (failure) {
     const sent = request;
     if (sent !== undefined && isUncertainCreate(failure)) {
-      const [error] = await runCleanup(
-        [(signal) => recoverCreatedSandbox(sent, options, clock, signal)],
-        {
-          clock,
-          stepTimeoutMs: options.lookupBudgetMs + options.deleteBudgetMs,
-        },
-      );
-      if (error !== undefined) {
+      for (const error of await recoverCreatedSandbox(sent, options, clock)) {
         try {
           options.onCleanupError?.(error);
         } catch {
@@ -464,21 +457,48 @@ export async function createSandboxWithinBudget<S>(
   }
 }
 
+/**
+ * Looks the sandbox up and deletes it, and returns the recovery errors. The
+ * lookup and the delete are separate cleanup steps with their own signal and
+ * allowance: a lookup that ends after `lookupBudgetMs` starts no delete, and
+ * a confirmed sandbox gets a fresh `deleteBudgetMs` for its delete.
+ */
 async function recoverCreatedSandbox<S>(
   request: CreateSandboxRequest,
   options: CreateWithinBudgetOptions<S>,
   clock: Clock,
+): Promise<unknown[]> {
+  let sandboxId: string | undefined;
+  const [lookupError] = await runCleanup(
+    [
+      async (signal) => {
+        sandboxId = (
+          await lookupCreatedSandbox(request, options, clock, signal)
+        ).sandboxId;
+      },
+    ],
+    { clock, stepTimeoutMs: options.lookupBudgetMs },
+  );
+  if (lookupError !== undefined) return [lookupError];
+  const confirmed = sandboxId as string;
+  // A delete error, including `not_found`, is a cleanup failure of a sandbox
+  // that the lookup confirmed. It never restarts the lookup.
+  return runCleanup([(signal) => options.remove(confirmed, signal)], {
+    clock,
+    stepTimeoutMs: options.deleteBudgetMs,
+  });
+}
+
+async function lookupCreatedSandbox<S>(
+  request: CreateSandboxRequest,
+  options: CreateWithinBudgetOptions<S>,
+  clock: Clock,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<{ sandboxId: string }> {
   const lookupDeadline = clock.now() + options.lookupBudgetMs;
   for (;;) {
     try {
-      const { sandboxId } = await options.lookup(request, signal);
-      await abortable(
-        Promise.resolve(options.remove(sandboxId, signal)),
-        signal,
-      );
-      return;
+      return await options.lookup(request, signal);
     } catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof ConnectError) || error.code !== Code.NotFound) {

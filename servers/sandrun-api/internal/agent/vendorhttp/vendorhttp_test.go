@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -411,6 +412,107 @@ func TestStreamBufferedEvents(t *testing.T) {
 				t.Errorf("body reads = %d, want %d, closed = %t, want true", body.reads, tc.wantReads, body.closed)
 			}
 		})
+	}
+}
+
+// failingBody returns err from every Read call.
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+
+func (failingBody) Close() error { return nil }
+
+func sseClient(body io.ReadCloser) *Client {
+	return &Client{
+		Vendor: "TEST", BaseURL: "https://vendor.example",
+		HTTP: &http.Client{Transport: streamTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       body,
+			}, nil
+		})},
+	}
+}
+
+func TestStreamPreservesCallbackURLErrors(t *testing.T) {
+	urlErr := &url.Error{Op: "parse", URL: "fixture", Err: errors.New("invalid fixture value")}
+	for _, tc := range []struct {
+		name        string
+		callbackErr error
+	}{
+		{name: "direct url error", callbackErr: urlErr},
+		{name: "wrapped url error", callbackErr: fmt.Errorf("handle event: %w", urlErr)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := sseClient(io.NopCloser(strings.NewReader("data: sample\n\n")))
+			err := c.Stream(t.Context(), "watch", "/stream", nil, nil, func(Event) error { return tc.callbackErr })
+			if !errors.Is(err, tc.callbackErr) {
+				t.Fatalf("stream returned %v, want an error matching the callback error", err)
+			}
+			var got *url.Error
+			if !errors.As(err, &got) || got != urlErr {
+				t.Errorf("errors.As recovered %v, want the callback's *url.Error", got)
+			}
+			if !strings.HasPrefix(err.Error(), "TEST watch: ") {
+				t.Errorf("stream error %q lost the vendor and operation prefix", err)
+			}
+		})
+	}
+}
+
+func TestStreamRedactsTransportAndBodyURLErrors(t *testing.T) {
+	const marker = "marker=fixture-only"
+	sentinel := errors.New("fixture failure")
+	for _, tc := range []struct {
+		name   string
+		client func() *Client
+	}{
+		{name: "transport error", client: func() *Client {
+			return &Client{
+				Vendor: "TEST", BaseURL: "https://vendor.example",
+				HTTP: &http.Client{Transport: streamTransport(func(*http.Request) (*http.Response, error) {
+					return nil, sentinel
+				})},
+			}
+		}},
+		{name: "response body error", client: func() *Client {
+			return sseClient(failingBody{err: &url.Error{
+				Op: "Get", URL: "https://vendor.example/stream?" + marker, Err: sentinel,
+			}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.client().Stream(t.Context(), "watch", "/stream", url.Values{"marker": {"fixture-only"}}, nil, func(Event) error {
+				t.Error("failed stream dispatched an event")
+				return nil
+			})
+			if !errors.Is(err, sentinel) {
+				t.Fatalf("stream returned %v, want an error matching the underlying cause", err)
+			}
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				t.Errorf("stream error still exposes %v", ue)
+			}
+			for _, leaked := range []string{"vendor.example", "marker", marker} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Errorf("diagnostic %q contains %q", err, leaked)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamCallbackCancelingContextWithURLError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := sseClient(io.NopCloser(strings.NewReader("data: sample\n\n")))
+	err := c.Stream(ctx, "watch", "/stream", nil, nil, func(Event) error {
+		cancel()
+		return &url.Error{Op: "parse", URL: "fixture", Err: errors.New("invalid fixture value")}
+	})
+	if err != context.Canceled {
+		t.Errorf("stream returned %v, want context.Canceled", err)
 	}
 }
 

@@ -41,6 +41,9 @@ async function serveBillingPages(
   await seedFixtureSession(browser, appOrigin);
   await captureFixtureRequestBytes(browser, appOrigin, ["ListBillingAccounts"]);
   const requestedTokens: string[] = [];
+  // Every ListBillingAccounts POST that the fixture rejects with a 400, so a
+  // test fails when the app sends an out-of-range token or a wrong page size.
+  const rejectedRequests: string[] = [];
   const retryPage = failPage;
   let firstPageRequests = 0;
   await browser.route(`${API_ORIGIN}/**/ListBillingAccounts`, async (route) => {
@@ -70,6 +73,7 @@ async function serveBillingPages(
         throw new Error(`Unexpected page token ${JSON.stringify(pageToken)}`);
       }
     } catch (error) {
+      rejectedRequests.push(String(error));
       await route.fulfill({
         status: 400,
         contentType: "application/json",
@@ -123,7 +127,7 @@ async function serveBillingPages(
       body: toBinary(ListBillingAccountsResponseSchema, response),
     });
   });
-  return requestedTokens;
+  return { requestedTokens, rejectedRequests };
 }
 
 describe("billing account pagination", () => {
@@ -131,7 +135,11 @@ describe("billing account pagination", () => {
     app,
     browser,
   }) => {
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 2);
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      2,
+    );
     await app.open("/");
 
     const url = `${API_ORIGIN}/delino.accounts.v1.BillingAccountService/ListBillingAccounts`;
@@ -161,9 +169,11 @@ describe("billing account pagination", () => {
     expect(await list([0x08, 0xc8, 0x01, 0x12, 0x01, 0x78])).toBe(400); // x
     expect(await list([0x08, 0xc8, 0x01, 0x12, 0x02, 0x70, 0x32])).toBe(400); // p2
     expect(requestedTokens).toEqual([]);
+    expect(rejectedRequests).toHaveLength(5);
 
     expect(await list([0x08, 0xc8, 0x01, ...continuation])).toBe(200);
     expect(requestedTokens).toEqual(["p1"]);
+    expect(rejectedRequests).toHaveLength(5);
   });
 
   test("reads four immediate pages in order", async ({
@@ -171,7 +181,11 @@ describe("billing account pagination", () => {
     browser,
     screen,
   }) => {
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 4);
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      4,
+    );
     await app.open("/billing");
 
     const rows = screen
@@ -185,6 +199,7 @@ describe("billing account pagination", () => {
     }
     await expect(screen.getByText("Loading more")).toBeHidden();
     expect(requestedTokens).toEqual(tokens);
+    expect(rejectedRequests).toEqual([]);
     await app.screenshot("billing-all-pages");
   });
 
@@ -193,12 +208,17 @@ describe("billing account pagination", () => {
     browser,
     screen,
   }) => {
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 1);
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      1,
+    );
     await app.open("/billing");
 
     await expect(screen.getByRole("link", "Acme Owner")).toBeVisible();
     await expect(screen.getByText("Loading more")).toBeHidden();
     expect(requestedTokens).toEqual([""]);
+    expect(rejectedRequests).toEqual([]);
     await app.screenshot("billing-first-page-terminal");
   });
 
@@ -306,9 +326,14 @@ describe("billing account pagination", () => {
     browser,
     screen,
   }) => {
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 4, {
-      failPage: 2,
-    });
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      4,
+      {
+        failPage: 2,
+      },
+    );
     await app.open("/billing");
 
     const rows = screen
@@ -327,6 +352,7 @@ describe("billing account pagination", () => {
     await expect(errorMessage).toBeHidden();
     await expect(loading).toBeHidden();
     expect(requestedTokens).toEqual(["", "p1", "p2", "p2", "p3"]);
+    expect(rejectedRequests).toEqual([]);
     await app.screenshot("billing-continuation-recovered");
   });
 
@@ -349,7 +375,7 @@ describe("billing account pagination", () => {
       screen,
     }) => {
       const nextTokens: Record<number, string> = { ...cycle.next };
-      const requestedTokens = await serveBillingPages(
+      const { requestedTokens, rejectedRequests } = await serveBillingPages(
         browser,
         app.baseUrl,
         cycle.pages,
@@ -378,6 +404,7 @@ describe("billing account pagination", () => {
         ...tokens.slice(0, cycle.pages),
         ...tokens.slice(0, cycle.pages),
       ]);
+      expect(rejectedRequests).toEqual([]);
       await app.screenshot("billing-repeated-token-recovered");
     });
   }
@@ -389,18 +416,23 @@ describe("billing account pagination", () => {
   }) => {
     let failRetry!: () => void;
     let completeRetry!: () => void;
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 2, {
-      failPage: 1,
-      firstPageSize: 200,
-      retryResponses: [
-        new Promise((resolve) => {
-          failRetry = () => resolve("fail");
-        }),
-        new Promise((resolve) => {
-          completeRetry = () => resolve("succeed");
-        }),
-      ],
-    });
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      2,
+      {
+        failPage: 1,
+        firstPageSize: 200,
+        retryResponses: [
+          new Promise((resolve) => {
+            failRetry = () => resolve("fail");
+          }),
+          new Promise((resolve) => {
+            completeRetry = () => resolve("succeed");
+          }),
+        ],
+      },
+    );
     await app.open("/billing");
 
     const rows = screen
@@ -449,6 +481,7 @@ describe("billing account pagination", () => {
       ).toBeVisible();
       await expect(notice).toBeHidden();
       expect(requestedTokens).toEqual(["", "p1", "p1", "p1"]);
+      expect(rejectedRequests).toEqual([]);
       await app.screenshot("billing-after-continuation-retry");
     } finally {
       failRetry();
@@ -480,10 +513,15 @@ for (const event of ["reconnect", "remount"] as const) {
     browser,
     screen,
   }) => {
-    const requestedTokens = await serveBillingPages(browser, app.baseUrl, 2, {
-      failPage: 1,
-      firstPageSize: 200,
-    });
+    const { requestedTokens, rejectedRequests } = await serveBillingPages(
+      browser,
+      app.baseUrl,
+      2,
+      {
+        failPage: 1,
+        firstPageSize: 200,
+      },
+    );
     await app.open("/billing");
 
     const rows = screen
@@ -511,6 +549,7 @@ for (const event of ["reconnect", "remount"] as const) {
     await expect(rows).toHaveCount(201);
     await expect(notice).toBeHidden();
     expect(requestedTokens).toEqual(["", "p1", "p1"]);
+    expect(rejectedRequests).toEqual([]);
     await app.screenshot(`billing-continuation-recovered-after-${event}`);
   });
 }
@@ -520,9 +559,14 @@ test("healthy stale lists refresh after reconnect and remount", async ({
   browser,
   screen,
 }) => {
-  const requestedTokens = await serveBillingPages(browser, app.baseUrl, 2, {
-    firstPageSize: 200,
-  });
+  const { requestedTokens, rejectedRequests } = await serveBillingPages(
+    browser,
+    app.baseUrl,
+    2,
+    {
+      firstPageSize: 200,
+    },
+  );
   await app.open("/billing");
 
   const rows = screen
@@ -543,4 +587,5 @@ test("healthy stale lists refresh after reconnect and remount", async ({
   await expect(screen.getByRole("link", "Bravo refresh 2 Owner")).toBeVisible();
   await expect(rows).toHaveCount(201);
   expect(requestedTokens).toEqual(["", "p1", "", "p1", "", "p1"]);
+  expect(rejectedRequests).toEqual([]);
 });

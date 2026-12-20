@@ -124,12 +124,7 @@ func TestGitHubLabelReuseDuringPendingJIT(t *testing.T) {
 	})
 	releaseJIT()
 	eventually(t, "late registration ID and cleanup request", func() bool {
-		var pending bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT r.sandbox_cleanup AND g.github_runner_id IS NOT NULL AND NOT g.registration_removed
-			FROM runners r JOIN github_runners g USING (runner_id) WHERE r.runner_id = $1`, oldID).Scan(&pending); err != nil {
-			t.Fatal(err)
-		}
-		return pending
+		return lateRegistrationCleanupPending(t, w.env.DB.Pool, oldID)
 	})
 	_, err = claimLinuxLabel(t, w, "")
 	wantCode(t, "reuse while late registration removal fails", err, connect.CodeUnavailable)
@@ -629,10 +624,7 @@ func TestStartRetryRegistersCurrentLabelAfterConfirmedRemoval(t *testing.T) {
 	t.Parallel()
 	w, runnerID := interruptedStartWorld(t, true)
 	eventually(t, "registration with the current label", func() bool {
-		var label string
-		var githubID *int64
-		err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT github_label, github_runner_id FROM github_runners WHERE runner_id = $1", runnerID).Scan(&label, &githubID)
-		return err == nil && label == renamedLabel && githubID != nil
+		return registrationHasLabel(t, w.env.DB.Pool, runnerID, renamedLabel)
 	})
 	assertRegistrationLabel(t, w, runnerID, renamedLabel, "acme")
 }

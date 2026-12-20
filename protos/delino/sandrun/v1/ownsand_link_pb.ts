@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file delino/sandrun/v1/ownsand_link.proto.
  */
 export const file_delino_sandrun_v1_ownsand_link: GenFile = /*@__PURE__*/
-  fileDesc("CiRkZWxpbm8vc2FuZHJ1bi92MS9vd25zYW5kX2xpbmsucHJvdG8SEWRlbGluby5zYW5kcnVuLnYxIpQCCgtPd25TYW5kTGluaxIXCg9vcmdhbml6YXRpb25faWQYASABKAkSHwoXb3duc2FuZF9vcmdhbml6YXRpb25faWQYAiABKAkSMgoFc3RhdGUYAyABKA4yIy5kZWxpbm8uc2FuZHJ1bi52MS5Pd25TYW5kTGlua1N0YXRlEhYKDmNyZWRlbnRpYWxfc2V0GAQgASgIEjUKEWNyZWRlbnRpYWxfc2V0X2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtjcmVhdGVfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPb3duc2FuZF9saW5rX2lkGAcgASgJIq4BChVTZXRPd25TYW5kTGlua1JlcXVlc3QSFwoPb3JnYW5pemF0aW9uX2lkGAEgASgJEh8KF293bnNhbmRfb3JnYW5pemF0aW9uX2lkGAIgASgJEhcKD293bnNhbmRfYXBpX2tleRgDIAEoCRIlChhleHBlY3RlZF9vd25zYW5kX2xpbmtfaWQYBCABKAlIAIgBAUIbChlfZXhwZWN0ZWRfb3duc2FuZF9saW5rX2lkIkYKFlNldE93blNhbmRMaW5rUmVzcG9uc2USLAoEbGluaxgBIAEoCzIeLmRlbGluby5zYW5kcnVuLnYxLk93blNhbmRMaW5rIjAKFUdldE93blNhbmRMaW5rUmVxdWVzdBIXCg9vcmdhbml6YXRpb25faWQYASABKAkiRgoWR2V0T3duU2FuZExpbmtSZXNwb25zZRIsCgRsaW5rGAEgASgLMh4uZGVsaW5vLnNhbmRydW4udjEuT3duU2FuZExpbmsidwoYUmVtb3ZlT3duU2FuZExpbmtSZXF1ZXN0EhcKD29yZ2FuaXphdGlvbl9pZBgBIAEoCRIlChhleHBlY3RlZF9vd25zYW5kX2xpbmtfaWQYAiABKAlIAIgBAUIbChlfZXhwZWN0ZWRfb3duc2FuZF9saW5rX2lkIhsKGVJlbW92ZU93blNhbmRMaW5rUmVzcG9uc2Uy0gIKEk93blNhbmRMaW5rU2VydmljZRJlCg5TZXRPd25TYW5kTGluaxIoLmRlbGluby5zYW5kcnVuLnYxLlNldE93blNhbmRMaW5rUmVxdWVzdBopLmRlbGluby5zYW5kcnVuLnYxLlNldE93blNhbmRMaW5rUmVzcG9uc2USZQoOR2V0T3duU2FuZExpbmsSKC5kZWxpbm8uc2FuZHJ1bi52MS5HZXRPd25TYW5kTGlua1JlcXVlc3QaKS5kZWxpbm8uc2FuZHJ1bi52MS5HZXRPd25TYW5kTGlua1Jlc3BvbnNlEm4KEVJlbW92ZU93blNhbmRMaW5rEisuZGVsaW5vLnNhbmRydW4udjEuUmVtb3ZlT3duU2FuZExpbmtSZXF1ZXN0GiwuZGVsaW5vLnNhbmRydW4udjEuUmVtb3ZlT3duU2FuZExpbmtSZXNwb25zZUI9WjtnaXRodWIuY29tL2RlbGlub2lvL21vbm8vcHJvdG9zL2RlbGluby9zYW5kcnVuL3YxO3NhbmRydW52MWIGcHJvdG8z", [file_delino_sandrun_v1_common, file_google_protobuf_timestamp]);
+  fileDesc("CiRkZWxpbm8vc2FuZHJ1bi92MS9vd25zYW5kX2xpbmsucHJvdG8SEWRlbGluby5zYW5kcnVuLnYxIpQCCgtPd25TYW5kTGluaxIXCg9vcmdhbml6YXRpb25faWQYASABKAkSHwoXb3duc2FuZF9vcmdhbml6YXRpb25faWQYAiABKAkSMgoFc3RhdGUYAyABKA4yIy5kZWxpbm8uc2FuZHJ1bi52MS5Pd25TYW5kTGlua1N0YXRlEhYKDmNyZWRlbnRpYWxfc2V0GAQgASgIEjUKEWNyZWRlbnRpYWxfc2V0X2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtjcmVhdGVfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPb3duc2FuZF9saW5rX2lkGAcgASgJIsMBChVTZXRPd25TYW5kTGlua1JlcXVlc3QSFwoPb3JnYW5pemF0aW9uX2lkGAEgASgJEh8KF293bnNhbmRfb3JnYW5pemF0aW9uX2lkGAIgASgJEhcKD293bnNhbmRfYXBpX2tleRgDIAEoCRIlChhleHBlY3RlZF9vd25zYW5kX2xpbmtfaWQYBCABKAlIAIgBARITCgtjcmVhdGVfb25seRgFIAEoCEIbChlfZXhwZWN0ZWRfb3duc2FuZF9saW5rX2lkIhoKGE93blNhbmRMaW5rQWxyZWFkeUV4aXN0cyIeChxPd25TYW5kTGlua1JlbW92YWxJblByb2dyZXNzIkYKFlNldE93blNhbmRMaW5rUmVzcG9uc2USLAoEbGluaxgBIAEoCzIeLmRlbGluby5zYW5kcnVuLnYxLk93blNhbmRMaW5rIjAKFUdldE93blNhbmRMaW5rUmVxdWVzdBIXCg9vcmdhbml6YXRpb25faWQYASABKAkiRgoWR2V0T3duU2FuZExpbmtSZXNwb25zZRIsCgRsaW5rGAEgASgLMh4uZGVsaW5vLnNhbmRydW4udjEuT3duU2FuZExpbmsidwoYUmVtb3ZlT3duU2FuZExpbmtSZXF1ZXN0EhcKD29yZ2FuaXphdGlvbl9pZBgBIAEoCRIlChhleHBlY3RlZF9vd25zYW5kX2xpbmtfaWQYAiABKAlIAIgBAUIbChlfZXhwZWN0ZWRfb3duc2FuZF9saW5rX2lkIhsKGVJlbW92ZU93blNhbmRMaW5rUmVzcG9uc2Uy0gIKEk93blNhbmRMaW5rU2VydmljZRJlCg5TZXRPd25TYW5kTGluaxIoLmRlbGluby5zYW5kcnVuLnYxLlNldE93blNhbmRMaW5rUmVxdWVzdBopLmRlbGluby5zYW5kcnVuLnYxLlNldE93blNhbmRMaW5rUmVzcG9uc2USZQoOR2V0T3duU2FuZExpbmsSKC5kZWxpbm8uc2FuZHJ1bi52MS5HZXRPd25TYW5kTGlua1JlcXVlc3QaKS5kZWxpbm8uc2FuZHJ1bi52MS5HZXRPd25TYW5kTGlua1Jlc3BvbnNlEm4KEVJlbW92ZU93blNhbmRMaW5rEisuZGVsaW5vLnNhbmRydW4udjEuUmVtb3ZlT3duU2FuZExpbmtSZXF1ZXN0GiwuZGVsaW5vLnNhbmRydW4udjEuUmVtb3ZlT3duU2FuZExpbmtSZXNwb25zZUI9WjtnaXRodWIuY29tL2RlbGlub2lvL21vbm8vcHJvdG9zL2RlbGluby9zYW5kcnVuL3YxO3NhbmRydW52MWIGcHJvdG8z", [file_delino_sandrun_v1_common, file_google_protobuf_timestamp]);
 
 /**
  * The OwnSand link. It never carries the API key.
@@ -96,6 +96,18 @@ export type SetOwnSandLinkRequest = Message<"delino.sandrun.v1.SetOwnSandLinkReq
    * @generated from field: optional string expected_ownsand_link_id = 4;
    */
   expectedOwnsandLinkId?: string | undefined;
+
+  /**
+   * If true, create the link only when the organization has no link. When a
+   * link exists, even one that SandRun is removing, or appears before the
+   * write commits, the RPC returns failed_precondition with the
+   * OwnSandLinkAlreadyExists detail and changes nothing. Cannot be combined
+   * with expected_ownsand_link_id. If false, the RPC creates the link or
+   * replaces the key of the current link.
+   *
+   * @generated from field: bool create_only = 5;
+   */
+  createOnly: boolean;
 };
 
 /**
@@ -104,6 +116,39 @@ export type SetOwnSandLinkRequest = Message<"delino.sandrun.v1.SetOwnSandLinkReq
  */
 export const SetOwnSandLinkRequestSchema: GenMessage<SetOwnSandLinkRequest> = /*@__PURE__*/
   messageDesc(file_delino_sandrun_v1_ownsand_link, 1);
+
+/**
+ * SetOwnSandLink failed_precondition detail for a create_only request that
+ * found an existing link for the organization.
+ *
+ * @generated from message delino.sandrun.v1.OwnSandLinkAlreadyExists
+ */
+export type OwnSandLinkAlreadyExists = Message<"delino.sandrun.v1.OwnSandLinkAlreadyExists"> & {
+};
+
+/**
+ * Describes the message delino.sandrun.v1.OwnSandLinkAlreadyExists.
+ * Use `create(OwnSandLinkAlreadyExistsSchema)` to create a new message.
+ */
+export const OwnSandLinkAlreadyExistsSchema: GenMessage<OwnSandLinkAlreadyExists> = /*@__PURE__*/
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 2);
+
+/**
+ * SetOwnSandLink failed_precondition detail for a request that targets a link
+ * that SandRun is removing. It tells the caller to wait for the removal to
+ * finish instead of refreshing a changed link.
+ *
+ * @generated from message delino.sandrun.v1.OwnSandLinkRemovalInProgress
+ */
+export type OwnSandLinkRemovalInProgress = Message<"delino.sandrun.v1.OwnSandLinkRemovalInProgress"> & {
+};
+
+/**
+ * Describes the message delino.sandrun.v1.OwnSandLinkRemovalInProgress.
+ * Use `create(OwnSandLinkRemovalInProgressSchema)` to create a new message.
+ */
+export const OwnSandLinkRemovalInProgressSchema: GenMessage<OwnSandLinkRemovalInProgress> = /*@__PURE__*/
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 3);
 
 /**
  * @generated from message delino.sandrun.v1.SetOwnSandLinkResponse
@@ -120,7 +165,7 @@ export type SetOwnSandLinkResponse = Message<"delino.sandrun.v1.SetOwnSandLinkRe
  * Use `create(SetOwnSandLinkResponseSchema)` to create a new message.
  */
 export const SetOwnSandLinkResponseSchema: GenMessage<SetOwnSandLinkResponse> = /*@__PURE__*/
-  messageDesc(file_delino_sandrun_v1_ownsand_link, 2);
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 4);
 
 /**
  * @generated from message delino.sandrun.v1.GetOwnSandLinkRequest
@@ -137,7 +182,7 @@ export type GetOwnSandLinkRequest = Message<"delino.sandrun.v1.GetOwnSandLinkReq
  * Use `create(GetOwnSandLinkRequestSchema)` to create a new message.
  */
 export const GetOwnSandLinkRequestSchema: GenMessage<GetOwnSandLinkRequest> = /*@__PURE__*/
-  messageDesc(file_delino_sandrun_v1_ownsand_link, 3);
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 5);
 
 /**
  * @generated from message delino.sandrun.v1.GetOwnSandLinkResponse
@@ -156,7 +201,7 @@ export type GetOwnSandLinkResponse = Message<"delino.sandrun.v1.GetOwnSandLinkRe
  * Use `create(GetOwnSandLinkResponseSchema)` to create a new message.
  */
 export const GetOwnSandLinkResponseSchema: GenMessage<GetOwnSandLinkResponse> = /*@__PURE__*/
-  messageDesc(file_delino_sandrun_v1_ownsand_link, 4);
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 6);
 
 /**
  * @generated from message delino.sandrun.v1.RemoveOwnSandLinkRequest
@@ -180,7 +225,7 @@ export type RemoveOwnSandLinkRequest = Message<"delino.sandrun.v1.RemoveOwnSandL
  * Use `create(RemoveOwnSandLinkRequestSchema)` to create a new message.
  */
 export const RemoveOwnSandLinkRequestSchema: GenMessage<RemoveOwnSandLinkRequest> = /*@__PURE__*/
-  messageDesc(file_delino_sandrun_v1_ownsand_link, 5);
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 7);
 
 /**
  * @generated from message delino.sandrun.v1.RemoveOwnSandLinkResponse
@@ -193,7 +238,7 @@ export type RemoveOwnSandLinkResponse = Message<"delino.sandrun.v1.RemoveOwnSand
  * Use `create(RemoveOwnSandLinkResponseSchema)` to create a new message.
  */
 export const RemoveOwnSandLinkResponseSchema: GenMessage<RemoveOwnSandLinkResponse> = /*@__PURE__*/
-  messageDesc(file_delino_sandrun_v1_ownsand_link, 6);
+  messageDesc(file_delino_sandrun_v1_ownsand_link, 8);
 
 /**
  * OwnSandLinkService manages the link of a SandRun organization to one OwnSand

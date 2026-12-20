@@ -278,6 +278,14 @@ func waitServing(t *testing.T, sock string, code <-chan int, diagnostic func() s
 	}
 }
 
+// probeTimeout caps one CheckReady call. The overall deadline of the wait
+// still applies when it is shorter.
+const probeTimeout = 2 * time.Second
+
+// retryInterval is the pause after a failed probe. The remaining budget caps
+// it.
+const retryInterval = 20 * time.Millisecond
+
 // awaitServing waits until the helper on sock answers CheckReady. A dial
 // alone is not enough: the listener accepts connections before the helper
 // owns its state directory.
@@ -287,29 +295,67 @@ func waitServing(t *testing.T, sock string, code <-chan int, diagnostic func() s
 // leaving the test to wait for timeout; the failed wait consumes the status,
 // so a caller that reads code later must not read it after an error.
 // diagnostic returns the captured diagnostic of the helper (its log) and may
-// be nil when the fixture captures none. timeout bounds the wait for a helper
-// that is still starting.
+// be nil when the fixture captures none. timeout bounds the whole wait for a
+// helper that is still starting, including each probe and each retry pause.
 func awaitServing(sock string, code <-chan int, diagnostic func() string, timeout time.Duration) error {
 	client := unixClient(sock)
+	probe := func(ctx context.Context) error {
+		_, err := client.CheckReady(ctx, connectrpc.NewRequest(&ownsandv1.CheckReadyRequest{}))
+		return err
+	}
+	return awaitProbe(probe, code, diagnostic, timeout)
+}
+
+// awaitProbe runs probe until it succeeds before the overall deadline. The
+// deadline binds each probe and each retry pause:
+//   - A probe that succeeds at or after the deadline counts as a timeout.
+//   - A probe that stalls, even one that ignores its context, ends the wait
+//     at the deadline with the timeout diagnostic.
+//   - The pause after a failed probe never runs past the deadline.
+//   - Each probe also has its own probeTimeout cap.
+func awaitProbe(probe func(ctx context.Context) error, code <-chan int, diagnostic func() string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
+	overall, cancelOverall := context.WithDeadline(context.Background(), deadline)
+	defer cancelOverall()
+	exited := func(c int) error {
+		return fmt.Errorf("helper exited with status %d before it started serving%s", c, diagnosticSuffix(diagnostic))
+	}
 	var lastErr error
 	for time.Now().Before(deadline) {
 		select {
 		case c := <-code:
-			return fmt.Errorf("helper exited with status %d before it started serving%s", c, diagnosticSuffix(diagnostic))
+			return exited(c)
 		default:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, err := client.CheckReady(ctx, connectrpc.NewRequest(&ownsandv1.CheckReadyRequest{}))
+		ctx, cancel := context.WithTimeout(overall, probeTimeout)
+		// The buffer lets a probe that ignores ctx finish after the wait
+		// returned, without leaking a blocked goroutine.
+		result := make(chan error, 1)
+		go func() { result <- probe(ctx) }()
+		var err error
+		select {
+		case err = <-result:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 		cancel()
 		if err == nil {
-			return nil
+			if time.Now().Before(deadline) {
+				return nil
+			}
+			err = context.DeadlineExceeded
 		}
 		lastErr = err
+		wait := min(retryInterval, time.Until(deadline))
+		if wait <= 0 {
+			break
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case c := <-code:
-			return fmt.Errorf("helper exited with status %d before it started serving%s", c, diagnosticSuffix(diagnostic))
-		case <-time.After(20 * time.Millisecond):
+			timer.Stop()
+			return exited(c)
+		case <-timer.C:
 		}
 	}
 	return fmt.Errorf("helper did not start serving within %v (last CheckReady error: %v)%s", timeout, lastErr, diagnosticSuffix(diagnostic))
@@ -492,6 +538,113 @@ func TestAwaitServingTimesOutForAHelperThatIsStillStarting(t *testing.T) {
 	err := awaitServing(sock, make(chan int), nil, 200*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "did not start serving") {
 		t.Fatalf("error %v, want the start timeout", err)
+	}
+}
+
+// TestAwaitProbeEnforcesTheOverallDeadline checks that the overall deadline
+// binds each probe and each retry pause.
+func TestAwaitProbeEnforcesTheOverallDeadline(t *testing.T) {
+	const budget = 300 * time.Millisecond
+	const timeoutDiagnostic = "did not start serving"
+	// The slack covers scheduling delay, not a probe or a pause.
+	const slack = 150 * time.Millisecond
+
+	tests := []struct {
+		name    string
+		probe   func(ctx context.Context) error
+		wantErr bool
+		maxTime time.Duration
+	}{
+		{
+			name: "success before the deadline",
+			probe: func(context.Context) error {
+				time.Sleep(50 * time.Millisecond)
+				return nil
+			},
+			maxTime: budget,
+		},
+		{
+			name: "success after the deadline",
+			probe: func(context.Context) error {
+				time.Sleep(budget + 100*time.Millisecond)
+				return nil
+			},
+			wantErr: true,
+			maxTime: budget + slack,
+		},
+		{
+			name: "stalled probe that observes cancellation",
+			probe: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			wantErr: true,
+			maxTime: budget + slack,
+		},
+		{
+			name: "stalled probe that ignores its context",
+			probe: func(context.Context) error {
+				time.Sleep(5 * time.Second)
+				return nil
+			},
+			wantErr: true,
+			maxTime: budget + slack,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			err := awaitProbe(tc.probe, make(chan int), nil, budget)
+			elapsed := time.Since(start)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), timeoutDiagnostic) {
+					t.Fatalf("error %v, want the start timeout", err)
+				}
+			} else if err != nil {
+				t.Fatalf("error %v, want success", err)
+			}
+			if elapsed > tc.maxTime {
+				t.Fatalf("the wait took %v, want at most %v", elapsed, tc.maxTime)
+			}
+		})
+	}
+}
+
+// TestAwaitProbeCapsTheRetryPauseByTheRemainingBudget checks that a failed
+// probe near the deadline does not leave the wait pausing past it.
+func TestAwaitProbeCapsTheRetryPauseByTheRemainingBudget(t *testing.T) {
+	// The budget is shorter than the retry interval, so a fixed pause would
+	// overrun it by at least retryInterval-budget.
+	const budget = 5 * time.Millisecond
+	probe := func(context.Context) error { return errors.New("not ready") }
+	start := time.Now()
+	err := awaitProbe(probe, make(chan int), nil, budget)
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "did not start serving") || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("error %v, want the start timeout with the last probe error", err)
+	}
+	if elapsed >= retryInterval {
+		t.Fatalf("the wait took %v, want less than the %v retry interval", elapsed, retryInterval)
+	}
+}
+
+// TestAwaitProbeKeepsTheProbeTimeoutCap checks that one probe is cut off at
+// probeTimeout when the overall deadline is far away.
+func TestAwaitProbeKeepsTheProbeTimeoutCap(t *testing.T) {
+	var limit time.Duration
+	probe := func(ctx context.Context) error {
+		d, ok := ctx.Deadline()
+		if !ok {
+			return errors.New("the probe context has no deadline")
+		}
+		limit = time.Until(d)
+		return nil
+	}
+	if err := awaitProbe(probe, make(chan int), nil, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if limit <= 0 || limit > probeTimeout {
+		t.Fatalf("probe deadline %v away, want within %v", limit, probeTimeout)
 	}
 }
 

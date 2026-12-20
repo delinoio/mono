@@ -551,6 +551,123 @@ func TestPublicKeyMatchesKeygen(t *testing.T) {
 	}
 }
 
+var errInjected = errors.New("injected failure")
+
+// failingKeyFile writes through to a real file and then fails Write or Close
+// as a full disk does.
+type failingKeyFile struct {
+	*os.File
+	writeErr error
+	closeErr error
+}
+
+func (f failingKeyFile) Write(b []byte) (int, error) {
+	if f.writeErr != nil {
+		f.File.Write(b[:len(b)/2])
+		return len(b) / 2, f.writeErr
+	}
+	return f.File.Write(b)
+}
+
+func (f failingKeyFile) Close() error {
+	err := f.File.Close()
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	return err
+}
+
+func failingKeygenOps(writeErr, closeErr error) keygenOps {
+	ops := osKeygenOps
+	ops.create = func(name string) (keyFile, error) {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		return failingKeyFile{File: f, writeErr: writeErr, closeErr: closeErr}, nil
+	}
+	return ops
+}
+
+func TestKeygenRemovesKeyFileOnWriteOrCloseFailure(t *testing.T) {
+	for name, tc := range map[string]struct{ writeErr, closeErr error }{
+		"write": {writeErr: errInjected},
+		"close": {closeErr: errInjected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "release.pem")
+			var out bytes.Buffer
+			err := runKeygenWith([]string{path}, &out, quietLogger(), failingKeygenOps(tc.writeErr, tc.closeErr))
+			if !errors.Is(err, errInjected) {
+				t.Fatalf("error %v, want the injected failure", err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("keygen printed %q after a failure", out.String())
+			}
+			if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("key file after failure: %v, want it removed", statErr)
+			}
+			// A retry at the same path succeeds.
+			if err := runKeygen([]string{path}, &out, quietLogger()); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+				t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+			}
+			if strings.TrimSpace(out.String()) == "" {
+				t.Fatal("retry printed no public key")
+			}
+		})
+	}
+}
+
+func TestKeygenReportsCleanupFailure(t *testing.T) {
+	errRemove := errors.New("remove failed")
+	path := filepath.Join(t.TempDir(), "release.pem")
+	ops := failingKeygenOps(errInjected, nil)
+	ops.remove = func(string) error { return errRemove }
+	err := runKeygenWith([]string{path}, io.Discard, quietLogger(), ops)
+	if !errors.Is(err, errInjected) || !errors.Is(err, errRemove) {
+		t.Fatalf("error %v, want both the write and the cleanup failure", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Fatalf("error %q does not name %s", err, path)
+	}
+}
+
+func TestKeygenKeepsExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "release.pem")
+	if err := os.WriteFile(path, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runKeygenWith([]string{path}, io.Discard, quietLogger(), failingKeygenOps(errInjected, nil)); err == nil {
+		t.Fatal("keygen overwrote an existing file")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "existing" {
+		t.Fatalf("existing key file is %q, %v; want it untouched", got, err)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errInjected }
+
+func TestKeygenKeepsKeyFileOnStdoutFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "release.pem")
+	err := runKeygen([]string{path}, failingWriter{}, quietLogger())
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("error %v, want the stdout failure", err)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("key file after a stdout failure: %v, want it kept", statErr)
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	var usage usageError
 	for _, args := range [][]string{
@@ -582,7 +699,6 @@ func (f failingTempFile) Write(b []byte) (int, error) {
 }
 
 func TestWriteFileAtomicKeepsExistingBytesOnFailure(t *testing.T) {
-	errInjected := errors.New("injected failure")
 	cases := map[string]func(*fileOps){
 		"write": func(o *fileOps) {
 			o.createTemp = func(dir, pattern string) (tempFile, error) {
@@ -664,7 +780,6 @@ func TestWriteFileAtomicLongBasename(t *testing.T) {
 		}
 	}
 
-	errInjected := errors.New("injected failure")
 	ops := osFileOps
 	ops.rename = func(string, string) error { return errInjected }
 	if err := writeFileAtomic(path, []byte("failed write"), 0o600, ops); !errors.Is(err, errInjected) {

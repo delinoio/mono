@@ -123,7 +123,16 @@ func (h *BillingAccountHandler) CreateBillingAccount(ctx context.Context, req *c
 	}
 	now := h.timestamp()
 	audit := &auditLog{}
+	// callbackDone is set after the last statement of the transaction, so an
+	// error with callbackDone set comes from COMMIT and an error without it
+	// is a definite rollback.
+	callbackDone := false
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockBillingAccountCreate(ctx, tx, id); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
 			VALUES ($1, $2, $3, $3)`, id, name, now); err != nil {
 			return err
@@ -132,17 +141,90 @@ func (h *BillingAccountHandler) CreateBillingAccount(ctx context.Context, req *c
 			VALUES ($1, $2, $3, $4)`, id, userID, string(RoleOwner), now); err != nil {
 			return err
 		}
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		if err := h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: id, Kind: AuditBillingAccountCreated, ActorUserID: userID,
 			Details: map[string]string{"name": name},
-		})
+		}); err != nil {
+			return err
+		}
+		callbackDone = true
+		return nil
 	})
+	created := now
 	if err != nil {
-		return nil, h.internal(ctx, "create_billing_account", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The generated ID identifies this
+		// request's account, and the caller cannot learn it from an error, so
+		// a retry would create a second account. Resolve the outcome by ID.
+		var committed bool
+		if callbackDone && db.IsCommitOutcomeUnknown(err) {
+			created, committed = h.resolveBillingAccountCreateCommit(ctx, id, err)
+		}
+		if !committed {
+			return nil, h.internal(ctx, "create_billing_account", err)
+		}
 	}
 	h.flushAudit(ctx, audit)
-	account := billingAccount{ID: id, Name: name, CreateTime: now, CallerRole: RoleOwner}
+	account := billingAccount{ID: id, Name: name, CreateTime: created, CallerRole: RoleOwner}
 	return connect.NewResponse(&accountsv1.CreateBillingAccountResponse{BillingAccount: account.proto()}), nil
+}
+
+// createCommitRecoveryTimeout bounds the lookup that CreateBillingAccount runs
+// after a COMMIT whose outcome is unknown. The lookup waits for a COMMIT that
+// is still settling on the server, so the bound also ends that wait.
+const createCommitRecoveryTimeout = 10 * time.Second
+
+// lockBillingAccountCreate takes the transaction-scoped advisory lock that
+// serializes the create of one billing account ID with the recovery of its
+// commit outcome. CreateBillingAccount takes it before the first insert, and
+// resolveBillingAccountCreateCommit takes it before it reads the row. The ID
+// is generated for one request, so the lock never delays another create.
+func lockBillingAccountCreate(ctx context.Context, tx pgx.Tx, accountID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('billing_account_create:' || $1::text, 0))`, accountID)
+	return err
+}
+
+// resolveBillingAccountCreateCommit looks up the billing account that a
+// CreateBillingAccount transaction inserted when its COMMIT outcome is
+// unknown. The lookup ignores request cancellation, because the caller may
+// have lost its connection, and is bounded by createCommitRecoveryTimeout. It
+// returns the stored create time and committed=true when the row exists,
+// whatever its deletion state: PostgreSQL confirmed the commit, and a later
+// deletion by another request does not undo the create. committed=false means
+// that no row is visible or that the lookup failed, and the caller reports the
+// original error.
+//
+// The original COMMIT can still be settling on the server when the error
+// reaches the caller, for example when the connection dropped before the
+// reply, so a plain read could see no row although the transaction commits a
+// moment later. The original transaction holds the advisory lock of the ID
+// until it ends, so the lookup first takes the same lock, which waits for the
+// outcome, and then reads the row in a new READ COMMITTED statement that sees
+// every commit made before the lock was granted. A wait that outlasts the
+// budget ends the lookup and is logged as billing_account_create_commit_lookup_failed
+// with the outcome unresolved, never as a rollback.
+func (s *Service) resolveBillingAccountCreateCommit(ctx context.Context, accountID string, commitErr error) (created time.Time, committed bool) {
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createCommitRecoveryTimeout)
+	defer cancel()
+	attrs := []any{slog.String("billing_account_id", accountID), slog.Any("commit_error", commitErr)}
+	err := s.db.InTx(dbCtx, func(tx pgx.Tx) error {
+		if err := lockBillingAccountCreate(dbCtx, tx, accountID); err != nil {
+			return err
+		}
+		return tx.QueryRow(dbCtx, `SELECT create_time FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&created)
+	})
+	switch {
+	case err == nil:
+		s.logger.WarnContext(ctx, "billing_account_create_commit_recovered", attrs...)
+		return created, true
+	case errors.Is(err, pgx.ErrNoRows):
+		s.logger.WarnContext(ctx, "billing_account_create_commit_not_found", attrs...)
+		return time.Time{}, false
+	default:
+		s.logger.ErrorContext(ctx, "billing_account_create_commit_lookup_failed",
+			append(attrs, slog.String("outcome", "unresolved"), slog.Any("error", err))...)
+		return time.Time{}, false
+	}
 }
 
 // GetBillingAccount reads one billing account. Every member may call it.

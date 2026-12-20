@@ -26,6 +26,14 @@ export function isTerminalStreamError(error: unknown): boolean {
   );
 }
 
+/**
+ * How long a stream may stay silent before the console closes it and connects
+ * again. The server sends a keepalive at least every 30 s, so a silence of
+ * twice that is a connection that no longer delivers frames, for example after
+ * a network change or a proxy that holds the response open.
+ */
+export const STREAM_IDLE_TIMEOUT_MS = 60_000;
+
 /** The delay before reconnect attempt `n` (from 0): 1 s doubling up to 30 s. */
 export function reconnectDelayMs(attempt: number): number {
   return Math.min(30_000, 1_000 * 2 ** attempt);
@@ -57,9 +65,19 @@ export function usePageVisible(): boolean {
  * opens it again at once. After a retryable error it waits with backoff;
  * after a terminal error it stops and reports the error. `retry` starts it
  * again after a terminal error.
+ *
+ * `open` calls `onActivity` for every frame it receives, including keepalives.
+ * A stream that shows no activity for `STREAM_IDLE_TIMEOUT_MS`, counted from
+ * its start, is cancelled through the signal and handled like a retryable
+ * failure: status `Reconnecting`, then backoff and a new stream. The idle
+ * timer stops when the stream ends, the page is hidden or the owner leaves.
  */
 export function useStream(
-  open: (signal: AbortSignal, onLive: () => void) => Promise<void>,
+  open: (
+    signal: AbortSignal,
+    onLive: () => void,
+    onActivity: () => void,
+  ) => Promise<void>,
   options: { enabled: boolean; key: string },
 ) {
   const [status, setStatus] = useState(StreamStatus.Connecting);
@@ -86,17 +104,43 @@ export function useStream(
       setStatus(StreamStatus.Connecting);
       while (!signal.aborted) {
         const started = Date.now();
+        // Each attempt has its own signal, so an idle stream can be cancelled
+        // without ending the loop.
+        const attemptController = new AbortController();
+        const abortAttempt = () => attemptController.abort();
+        signal.addEventListener("abort", abortAttempt, { once: true });
+        let idle = false;
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const armIdleTimer = () => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            idle = true;
+            attemptController.abort();
+          }, STREAM_IDLE_TIMEOUT_MS);
+        };
+        armIdleTimer();
         try {
-          await openRef.current(signal, () => {
-            attempt = 0;
-            setError(undefined);
-            setStatus(StreamStatus.Live);
-          });
+          await openRef.current(
+            attemptController.signal,
+            () => {
+              attempt = 0;
+              setError(undefined);
+              setStatus(StreamStatus.Live);
+            },
+            armIdleTimer,
+          );
+          // A callback usually returns quietly when it sees the abort, so the
+          // cancelled attempt is not a clean end.
+          if (idle) throw new ConnectError("stream idle", Code.Unavailable);
+          // The owner left or the page was hidden: no timer may outlive it.
+          if (signal.aborted) return;
           // A clean end: connect again at once, but not in a tight loop
           // when a server ends every stream right away.
           if (Date.now() - started < 1_000) await wait(1_000);
         } catch (e) {
           if (signal.aborted) return;
+          // The abort that the idle timer caused surfaces as an abort error.
+          if (idle) e = new ConnectError("stream idle", Code.Unavailable);
           if (isTerminalStreamError(e)) {
             setError(e);
             setStatus(StreamStatus.Failed);
@@ -106,6 +150,9 @@ export function useStream(
           setStatus(StreamStatus.Reconnecting);
           await wait(reconnectDelayMs(attempt));
           attempt++;
+        } finally {
+          clearTimeout(idleTimer);
+          signal.removeEventListener("abort", abortAttempt);
         }
       }
     })();

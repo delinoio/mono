@@ -12,9 +12,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // glitchTipServer records the events of the envelopes that the Sentry SDK
@@ -339,4 +341,93 @@ func TestErrorReportsGroupHTTPPanics(t *testing.T) {
 			t.Errorf("message lost the stack: %q", msg)
 		}
 	}
+}
+
+// countGoroutines returns the number of goroutines whose stack holds needle.
+func countGoroutines(needle string) int {
+	var stacks bytes.Buffer
+	_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+	var n int
+	for stack := range strings.SplitSeq(stacks.String(), "\n\n") {
+		if strings.Contains(stack, needle) {
+			n++
+		}
+	}
+	return n
+}
+
+// reportSchedulerWorker is in the stack of the SDK scheduler goroutine that
+// Client.Close ends.
+const reportSchedulerWorker = "internal/telemetry.(*Scheduler).run("
+
+func waitForGoroutines(t *testing.T, needle string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for countGoroutines(needle) > want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines still run %s, want at most %d", countGoroutines(needle), needle, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestCloseReportClientStopsClientWhenFlushTimesOut(t *testing.T) {
+	clearSentryEnv(t)
+	baseline := countGoroutines(reportSchedulerWorker)
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-gate
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	defer release()
+
+	client, err := newReportClient(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.CaptureMessage("stalled_delivery", nil, nil)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = closeReportClient(ctx, client)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("closeReportClient error = %v, want the deadline error", err)
+	}
+	// While the delivery stalls, Client.Close waits for its own flush and
+	// scheduler timeouts, five seconds each. The caller must not wait for them.
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("closeReportClient took %v, want a return near the 200ms deadline", elapsed)
+	}
+	// Let the stalled delivery end. The client must then stop: without the
+	// Close call its scheduler goroutine runs for the life of the process.
+	release()
+	waitForGoroutines(t, reportSchedulerWorker, baseline)
+}
+
+func TestCloseReportClientStopsClientAfterFlush(t *testing.T) {
+	clearSentryEnv(t)
+	baseline := countGoroutines(reportSchedulerWorker)
+	collector := &glitchTipServer{}
+	srv := httptest.NewServer(collector)
+	defer srv.Close()
+
+	client, err := newReportClient(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.CaptureMessage("delivered", nil, nil)
+	if err := closeReportClient(t.Context(), client); err != nil {
+		t.Fatalf("closeReportClient error = %v", err)
+	}
+	collector.mu.Lock()
+	events := len(collector.events)
+	collector.mu.Unlock()
+	if events != 1 {
+		t.Errorf("delivered events = %d, want 1", events)
+	}
+	waitForGoroutines(t, reportSchedulerWorker, baseline)
 }

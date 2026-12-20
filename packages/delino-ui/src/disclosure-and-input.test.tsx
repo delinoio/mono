@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
@@ -64,8 +65,19 @@ import {
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
 import {
+  BACKGROUND_PARTS,
+  BORDER_COLOR_PARTS,
+  BORDER_PARTS,
+  OUTLINE_PARTS,
+  PADDING_PARTS,
+  declaresAny,
+  effectiveFlexShrink,
+  effectiveValue,
+} from "./declaration-source.ts";
+import {
   block,
   css,
+  effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
 } from "./stylesheet-source.ts";
@@ -132,11 +144,18 @@ describe("Accordion", () => {
   test("puts each trigger in a heading of the chosen level", () => {
     render(<Example />);
 
+    const shipping = screen.getByRole("heading", {
+      level: 3,
+      name: "Shipping",
+    });
+    const returns = screen.getByRole("heading", { level: 2, name: "Returns" });
+    // Scope each trigger query to its heading so a trigger outside its heading
+    // fails independently.
     expect(
-      screen.getByRole("heading", { level: 3, name: "Shipping" }),
+      within(shipping).getByRole("button", { name: "Shipping" }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Returns" }),
+      within(returns).getByRole("button", { name: "Returns" }),
     ).toBeTruthy();
   });
 
@@ -219,8 +238,12 @@ describe("Popover", () => {
   // scroll inside, as the menu and select popups do.
   test("is bounded by the available height and scrolls inside", () => {
     const rule = block(".dui-popover");
-    expect(rule).toContain("max-height: var(--available-height)");
-    expect(rule).toContain("overflow-y: auto");
+    // The last declaration of the exact property is the effective one, so a
+    // custom property such as `--max-height` or a later override cannot pass.
+    expect(effectiveDeclaration(rule, "max-height")).toBe(
+      "var(--available-height)",
+    );
+    expect(effectiveDeclaration(rule, "overflow-y")).toBe("auto");
   });
 
   test("closes with the Escape key", async () => {
@@ -358,13 +381,13 @@ describe("Drawer", () => {
   });
 
   test.each([
-    { modal: undefined, backdrop: true },
-    { modal: true, backdrop: true },
-    { modal: false, backdrop: false },
-    { modal: "trap-focus" as const, backdrop: false },
+    { modal: undefined, backdrop: true, ariaModal: "true" },
+    { modal: true, backdrop: true, ariaModal: "true" },
+    { modal: false, backdrop: false, ariaModal: null },
+    { modal: "trap-focus" as const, backdrop: false, ariaModal: null },
   ])(
     "renders the backdrop only for a modal drawer (modal=$modal)",
-    async ({ modal, backdrop }) => {
+    async ({ modal, backdrop, ariaModal }) => {
       render(
         <Drawer modal={modal}>
           <DrawerTrigger>Filters</DrawerTrigger>
@@ -376,13 +399,14 @@ describe("Drawer", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Filters" }));
       });
-      expect(
-        screen.getByRole("dialog", { name: "Filter results" }),
-      ).toBeTruthy();
+      const dialog = screen.getByRole("dialog", { name: "Filter results" });
       // SDK popups can portal, so query the document.
       expect(document.querySelector(".dui-drawer-backdrop") !== null).toBe(
         backdrop,
       );
+      // The wrapper must also forward `modal` to the SDK root, which sets
+      // `aria-modal` on a modal dialog only.
+      expect(dialog.getAttribute("aria-modal")).toBe(ariaModal);
     },
   );
 
@@ -519,6 +543,7 @@ describe("Slider", () => {
     const maximum = screen.getByRole("slider", { name: "Maximum price" });
     expect((minimum as HTMLInputElement).value).toBe("20");
     expect((maximum as HTMLInputElement).value).toBe("80");
+    expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
   test("names each range thumb by the label and its position without thumbLabels", () => {
@@ -535,11 +560,18 @@ describe("Slider", () => {
   test("numbers the fallback names of a range of three thumbs", () => {
     render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
 
-    for (const position of [1, 2, 3]) {
-      expect(
-        screen.getByRole("slider", { name: `Price ${position} of 3` }),
-      ).toBeTruthy();
+    // Pair each positional name with its own value so that swapped label
+    // references cannot pass.
+    const valuesByName = {
+      "Price 1 of 3": "10",
+      "Price 2 of 3": "50",
+      "Price 3 of 3": "90",
+    };
+    for (const [name, value] of Object.entries(valuesByName)) {
+      const thumb = screen.getByRole("slider", { name });
+      expect((thumb as HTMLInputElement).value).toBe(value);
     }
+    expect(screen.getAllByRole("slider").length).toBe(3);
   });
 
   test("keeps an explicit thumb name and names the other thumb by position", () => {
@@ -618,6 +650,7 @@ describe("Slider", () => {
       fireEvent.keyDown(thumb, { key: "ArrowRight" });
     });
     expect(values).toEqual([41]);
+    expect((thumb as HTMLInputElement).value).toBe("41");
   });
 
   test("keeps the step grid for 16-digit values with a step above one", async () => {
@@ -702,7 +735,7 @@ describe("Slider", () => {
     }
 
     const thumbs = () => screen.getAllByRole<HTMLInputElement>("slider");
-    const formValue = () => new FormData(thumbs()[0].form!).get("price");
+    const formValue = () => new FormData(thumbs()[0].form!).getAll("price");
 
     test.each([
       { scenario: "a controlled NaN", props: { value: NaN }, expected: "0" },
@@ -739,7 +772,7 @@ describe("Slider", () => {
       const { rerender } = render(price({ value: NaN, min: 10 }));
       const thumb = thumbs()[0];
       expect(thumb.value).toBe("10");
-      expect(formValue()).toBe("10");
+      expect(formValue()).toEqual(["10"]);
 
       rerender(price({ value: 40, min: 10 }));
       expect(thumb.value).toBe("40");
@@ -747,12 +780,12 @@ describe("Slider", () => {
       rerender(price({ value: NaN, min: 15 }));
       expect(thumbs()).toEqual([thumb]);
       expect(thumb.value).toBe("15");
-      expect(formValue()).toBe("15");
+      expect(formValue()).toEqual(["15"]);
       expect(screen.getByText("15")).toBeTruthy();
 
       rerender(price({ value: [], defaultValue: NaN, min: 15 }));
       expect(thumbs()[0].value).toBe("15");
-      expect(formValue()).toBe("15");
+      expect(formValue()).toEqual(["15"]);
     });
 
     test("preserves the native reset target when a scalar default becomes NaN", async () => {
@@ -761,14 +794,14 @@ describe("Slider", () => {
       await act(async () => {
         fireEvent.keyDown(thumb, { key: "ArrowRight" });
       });
-      expect(formValue()).toBe("41");
+      expect(formValue()).toEqual(["41"]);
 
       rerender(price({ defaultValue: NaN }));
       expect(thumb.value).toBe("41");
       await act(async () => {
         thumb.form!.reset();
       });
-      await waitFor(() => expect(formValue()).toBe("40"));
+      await waitFor(() => expect(formValue()).toEqual(["40"]));
       expect(thumb.value).toBe("40");
       expect(screen.getByText("40")).toBeTruthy();
     });
@@ -784,7 +817,7 @@ describe("Slider", () => {
       expect(thumbs()).toEqual([thumb]);
       expect(thumb.value).toBe("40");
       expect(document.activeElement).toBe(thumb);
-      expect(formValue()).toBe("40");
+      expect(formValue()).toEqual(["40"]);
 
       rerender(price({ value: [50] }));
       expect(thumb.value).toBe("50");
@@ -810,7 +843,7 @@ describe("Slider", () => {
           upper,
         );
         expect(document.activeElement).toBe(upper);
-        expect(formValue()).toBe("20/50/80");
+        expect(formValue()).toEqual(["20/50/80"]);
       }
 
       rerender(price({ value: [25, 75] }));
@@ -821,7 +854,7 @@ describe("Slider", () => {
       expect(thumbs().map((thumb) => thumb.value)).toEqual(["0"]);
       rerender(price({ value: 30 }));
       expect(screen.getByRole("slider", { name: "Price" })).toBeTruthy();
-      expect(formValue()).toBe("30");
+      expect(formValue()).toEqual(["30"]);
     });
 
     test.each([
@@ -852,7 +885,7 @@ describe("Slider", () => {
         expect(screen.getByRole("slider", { name: upperName })).toBe(upper);
         expect(document.activeElement).toBe(upper);
         expect(screen.getByText(value.join(" – "))).toBeTruthy();
-        expect(formValue()).toBe(value.join("/"));
+        expect(formValue()).toEqual([value.join("/")]);
 
         await act(async () => {
           fireEvent.keyDown(upper, { key: "ArrowRight" });
@@ -862,7 +895,7 @@ describe("Slider", () => {
           edited.map(String),
         );
         expect(screen.getByText(edited.join(" – "))).toBeTruthy();
-        expect(formValue()).toBe(edited.join("/"));
+        expect(formValue()).toEqual([edited.join("/")]);
       },
     );
 
@@ -902,7 +935,7 @@ describe("Slider", () => {
           expect(container.querySelector("output")?.textContent).toBe(
             values.join(" – "),
           );
-          expect(formValue()).toBe(values.join("/"));
+          expect(formValue()).toEqual([values.join("/")]);
           expect(onValueChange).toHaveBeenCalledTimes(changes);
         };
         const pressRight = async () => {
@@ -939,7 +972,7 @@ describe("Slider", () => {
         expect(thumbs()).toHaveLength(1);
         expect(thumbs()[0]).not.toBe(first);
         expect(document.activeElement).not.toBe(first);
-        expect(formValue()).toBe("0");
+        expect(formValue()).toEqual(["0"]);
         expect(container.querySelector("output")?.textContent).toBe("0");
         expect(onValueChange).toHaveBeenCalledTimes(5);
       },
@@ -956,7 +989,7 @@ describe("Slider", () => {
       await act(async () => {
         fireEvent.keyDown(lower, { key: "ArrowRight" });
       });
-      expect(formValue()).toBe("21/80");
+      expect(formValue()).toEqual(["21/80"]);
 
       await act(async () => {
         lower.form!.reset();
@@ -964,7 +997,7 @@ describe("Slider", () => {
       await waitFor(() =>
         expect(thumbs().map((thumb) => thumb.value)).toEqual(["10", "90"]),
       );
-      expect(formValue()).toBe("10/90");
+      expect(formValue()).toEqual(["10/90"]);
     });
   });
 
@@ -1005,7 +1038,7 @@ describe("Slider", () => {
         expect(document.activeElement).toBe(thumb);
         expect(thumb.value).toBe(displayed);
         expect(screen.getByText(displayed)).toBeTruthy();
-        expect(new FormData(form).get("price")).toBe(displayed);
+        expect(new FormData(form).getAll("price")).toEqual([displayed]);
       }
 
       for (const value of rejected) {
@@ -1117,14 +1150,14 @@ describe("Slider", () => {
         expect(
           indicator.style.getPropertyValue("--slider-indicator-size"),
         ).toBe("60%");
-        expect(new FormData(form).get("price")).toBe("20/50/80");
+        expect(new FormData(form).getAll("price")).toEqual(["20/50/80"]);
       }
 
       await act(async () => {
         expect(controller.setValue([25, 75])).toBe(true);
       });
       expect(thumbValues()).toEqual(["25", "75"]);
-      expect(new FormData(form).get("price")).toBe("25/75");
+      expect(new FormData(form).getAll("price")).toEqual(["25/75"]);
     });
 
     test("keeps explicit thumb names and numbers the other thumbs by the new total", async () => {
@@ -1162,9 +1195,11 @@ describe("Slider", () => {
         />,
       );
 
+      let accepted = false;
       await act(async () => {
-        controller.setValue([20, 50, 80]);
+        accepted = controller.setValue([20, 50, 80]);
       });
+      expect(accepted).toBe(true);
       expect(values).toEqual([[20, 50, 80]]);
 
       rerender(
@@ -1182,12 +1217,16 @@ describe("Slider", () => {
 
     test("keeps the thumbs, names and values when the update is canceled", async () => {
       const controller = createSliderController();
+      const changes: unknown[] = [];
       render(
         <Slider
           label="Price"
           defaultValue={[20, 80]}
           controller={controller}
-          onValueChange={(_value, details) => details.cancel()}
+          onValueChange={(value, details) => {
+            changes.push([value, details.reason]);
+            details.cancel();
+          }}
         />,
       );
 
@@ -1197,6 +1236,7 @@ describe("Slider", () => {
       });
 
       expect(accepted).toBe(false);
+      expect(changes).toEqual([[[20, 50, 80], "imperative"]]);
       expect(thumbValues()).toEqual(["20", "80"]);
       expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
       expect(screen.getByRole("slider", { name: "Price 2 of 2" })).toBeTruthy();
@@ -1383,14 +1423,16 @@ describe("Slider", () => {
           expect(screen.getByRole("slider", { name: firstName })).toBe(first);
           expect(document.activeElement).toBe(first);
           expect(sliderValues()).toEqual(edited);
-          expect(new FormData(form).get("price")).toBe(edited.join("/"));
+          expect(new FormData(form).getAll("price")).toEqual([
+            edited.join("/"),
+          ]);
         }
 
         await act(async () => {
           form.reset();
         });
         await waitFor(() => expect(sliderValues()).toEqual(reset));
-        expect(new FormData(form).get("price")).toBe(reset.join("/"));
+        expect(new FormData(form).getAll("price")).toEqual([reset.join("/")]);
         expect(changes.at(-1)).toEqual([nextDefault, "reset"]);
       },
     );
@@ -1637,6 +1679,7 @@ describe("Slider", () => {
       await act(async () => {});
 
       const element = container.querySelector(".dui-text-field-description");
+      expect(element?.hasAttribute("hidden")).toBe(false);
       expect(element?.textContent).toBe(String(description));
       expect(describedByIds(container)).toContain(element?.id);
       unmount();
@@ -1671,6 +1714,9 @@ describe("NumberInput", () => {
     expect(control).toMatch(/height: auto;/);
     expect(control).toContain("margin-inline: 0;");
     expect(block(".dui-number-input-button")).toMatch(/height: auto;/);
+    // height: auto only fills the 44px group when the group stretches its
+    // parts across the cross axis.
+    expect(block(".dui-number-input-group")).toContain("align-items: stretch;");
   });
 
   test("keeps the group as wide as its parts inside a flex root", () => {
@@ -1702,6 +1748,39 @@ describe("NumberInput", () => {
       fireEvent.click(increase);
     });
     expect(values).toEqual([2]);
+  });
+
+  test("steps back to the minimum with a zero-detail Decrease click", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={1}
+        min={1}
+        max={3}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Tickets" });
+    const increase = screen.getByRole("button", { name: "Increase" });
+    const decrease = screen.getByRole("button", { name: "Decrease" });
+    expect(decrease.hasAttribute("data-disabled")).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(increase);
+    });
+    expect(values).toEqual([2]);
+    expect(decrease.hasAttribute("data-disabled")).toBe(false);
+
+    // fireEvent.click dispatches a click event whose detail is 0, the shape of
+    // a keyboard-activated or assistive-technology click.
+    await act(async () => {
+      fireEvent.click(decrease);
+    });
+    expect(values).toEqual([2, 1]);
+    expect((input as HTMLInputElement).value).toBe("1");
+    expect(decrease.hasAttribute("data-disabled")).toBe(true);
   });
 
   test("keeps exact step offsets for 16-digit values with a step above one", async () => {
@@ -2039,6 +2118,8 @@ describe("NumberInput", () => {
       { locale: "fr-FR", value: "1024.0000000000000001" },
       { locale: "ar-EG", value: "1024.0000000000000001" },
       { locale: "fr-FR", value: "1024,0000000000000001" },
+      { locale: "fr-FR", value: `${"9".repeat(309)}.5` },
+      { locale: "fr-FR", value: `${"9".repeat(309)},5` },
       { locale: "ar-EG", value: "١٠٢٤٫٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠١" },
       { locale: "fr-FR", value: "1024.000", committed: 1024 },
       { locale: "de-DE", value: "1.024", committed: 1024 },
@@ -2077,6 +2158,7 @@ describe("NumberInput", () => {
       if (committed === undefined) {
         expect(input.value).toBe(value);
         expect(draftRef.current?.hasFraction()).toBe(true);
+        expect(draftRef.current?.isInvalid()).toBe(true);
         expect(onValueCommit).not.toHaveBeenCalled();
       } else {
         expect(input.value).toBe(
@@ -2088,6 +2170,40 @@ describe("NumberInput", () => {
           expect.anything(),
         );
       }
+    },
+  );
+
+  test.each(["Enter", "blur"] as const)(
+    "reports no fraction for a long draft with several dots on %s",
+    async (action) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          defaultValue={1}
+          step={1}
+          locale="fr-FR"
+          draftRef={draftRef}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      const value = `${"9".repeat(309)}.5.5`;
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(false);
+      expect(draftRef.current?.isInvalid()).toBe(false);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+      expect(draftRef.current?.hasFraction()).toBe(false);
     },
   );
 
@@ -2516,17 +2632,25 @@ describe("NumberInput", () => {
 
   test("puts a caller aria-label and aria-labelledby on the input, not the root", async () => {
     const { container } = render(
-      <NumberInput
-        label="Tickets"
-        aria-label="Pass code"
-        aria-labelledby="x"
-      />,
+      <>
+        <span id="x">Caller label target</span>
+        <NumberInput
+          label="Tickets"
+          aria-label="Pass code"
+          aria-labelledby="x"
+        />
+      </>,
     );
     await act(async () => {});
 
     const input = container.querySelector("input");
     expect(input?.getAttribute("aria-label")).toBe("Pass code");
-    expect(input?.getAttribute("aria-labelledby")).toContain("x");
+    // The SDK may append its own label ID, so require "x" as a whole
+    // whitespace-delimited token instead of a substring such as "x-other".
+    expect(input?.getAttribute("aria-labelledby")?.split(/\s+/)).toContain("x");
+    expect(screen.getByRole("textbox", { name: /Caller label target/ })).toBe(
+      input,
+    );
     const root = container.querySelector("[data-slot=number-input]");
     expect(root?.hasAttribute("aria-label")).toBe(false);
     expect(root?.hasAttribute("aria-labelledby")).toBe(false);
@@ -2554,6 +2678,7 @@ describe("NumberInput", () => {
 
       const element = container.querySelector(".dui-text-field-description");
       expect(element?.textContent).toBe(String(description));
+      expect(element?.hasAttribute("hidden")).toBe(false);
       expect(describedByIds(container)).toContain(element?.id);
       unmount();
     }
@@ -2715,6 +2840,10 @@ describe("SegmentedControl", () => {
       </SegmentedControl>,
     );
 
+    const group = screen.getByRole("radiogroup", { name: "View" });
+    expect(
+      group.querySelectorAll(".dui-segmented-control-indicator").length,
+    ).toBe(1);
     const list = screen.getByRole("radio", { name: "List" });
     const grid = screen.getByRole("radio", { name: "Grid" });
     expect(list.getAttribute("aria-checked")).toBe("true");
@@ -2813,17 +2942,32 @@ describe("Forced colors", () => {
 
   test("tells the on Switch from the off Switch", () => {
     const forced = forcedColorsStyles();
-    const track = findRuleBlock(forced, ".dui-switch");
-    expect(track).toContain("border: 2px solid CanvasText;");
-    // The 2px border plus 1px padding keeps the 3px inset of the default.
-    expect(track).toContain("padding: 1px;");
-    const on = findRuleBlock(forced, ".dui-switch[data-checked]");
-    expect(on).toContain("border-color: Highlight;");
-    expect(on).toContain("background: Highlight;");
-    expect(findRuleBlock(forced, ".dui-switch-thumb")).toContain(
-      "background: CanvasText;",
+    // The effective declaration of the exact property is checked, so neither a
+    // custom property that carries the text nor a later declaration of the
+    // same rule (`border: 0`, `border-width: 0`) can satisfy a check.
+    const track = findRuleBlock(forced, ".dui-switch") ?? "";
+    expect(effectiveValue(track, "border", BORDER_PARTS)).toBe(
+      "2px solid CanvasText",
     );
-    expect(block(".dui-switch")).toContain("border: 0;");
+    // The 2px border plus 1px padding keeps the 3px inset of the default.
+    expect(effectiveValue(track, "padding", PADDING_PARTS)).toBe("1px");
+    const on = findRuleBlock(forced, ".dui-switch[data-checked]") ?? "";
+    expect(effectiveValue(on, "border-color", BORDER_COLOR_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(effectiveValue(on, "background", BACKGROUND_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(
+      effectiveValue(
+        findRuleBlock(forced, ".dui-switch-thumb") ?? "",
+        "background",
+        BACKGROUND_PARTS,
+      ),
+    ).toBe("CanvasText");
+    expect(effectiveValue(block(".dui-switch"), "border", BORDER_PARTS)).toBe(
+      "0",
+    );
   });
 
   test("fills the pressed Toggle and the current page without a border", () => {
@@ -2858,11 +3002,14 @@ describe("Forced colors", () => {
       ".dui-toggle:focus-visible",
       ".dui-pagination-link:focus-visible, .dui-pagination-step:focus-visible",
     ]) {
+      // The forced-colors rule above only overrides the color, so the base
+      // rule must still resolve to the 2px solid outline: a custom property
+      // that carries the text or a later `outline-style: none` fails.
       const focus = block(selector);
-      expect(focus).toContain(
-        "outline: 2px solid var(--dui-color-focus-ring);",
+      expect(effectiveValue(focus, "outline", OUTLINE_PARTS)).toBe(
+        "2px solid var(--dui-color-focus-ring)",
       );
-      expect(focus).toContain("outline-offset: 2px;");
+      expect(effectiveValue(focus, "outline-offset")).toBe("2px");
     }
   });
 });
@@ -2907,12 +3054,19 @@ describe("Toggle", () => {
   // which raises its specificity above the pressed rule unless it also
   // excludes the pressed state.
   test("keeps the pressed surface while hovered", () => {
-    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-    const hoverRule = /\.dui-toggle:hover[^{]*\{/.exec(css)?.[0] ?? "";
-    expect(hoverRule).toContain(":not([data-disabled])");
-    expect(hoverRule).toContain(":not([data-pressed])");
-    expect(css).toMatch(
-      /\.dui-toggle\[data-pressed\]\s*\{[^}]*background: var\(--dui-color-neutral-hover\)/,
+    // The helpers read active declarations only, so a stale comment cannot
+    // satisfy either check.
+    const hoverSelector =
+      ".dui-toggle:hover:not([data-disabled]):not([data-pressed])";
+    expect(findRuleBlock(css, hoverSelector)).not.toBeNull();
+    // Hover rules without the pressed exclusion would repaint the pressed
+    // surface on hover.
+    expect(findRuleBlock(css, ".dui-toggle:hover")).toBeNull();
+    expect(
+      findRuleBlock(css, ".dui-toggle:hover:not([data-disabled])"),
+    ).toBeNull();
+    expect(block(".dui-toggle[data-pressed]")).toContain(
+      "background: var(--dui-color-neutral-hover)",
     );
   });
 });
@@ -2954,6 +3108,18 @@ describe("Pagination", () => {
     // happy-dom cannot match :dir(), so the rule is checked as stylesheet text.
     // The chevron paths are fixed (left for Previous, right for Next) while the
     // flex list reverses under dir="rtl", so the icons must mirror with it.
+    render(
+      <div dir="rtl">
+        <Pagination aria-label="Pages" pageCount={3} defaultPage={2} />
+      </div>,
+    );
+    // Both rendered steps must carry the class that the stylesheet rule mirrors
+    // and contain the chevron icon that the rule transforms.
+    for (const name of ["Previous page", "Next page"]) {
+      const step = screen.getByRole("button", { name });
+      expect(step.classList.contains("dui-pagination-step")).toBe(true);
+      expect(step.querySelector("svg")).not.toBeNull();
+    }
     expect(block(".dui-pagination-step svg")).not.toContain("scale");
     expect(block(".dui-pagination-step:dir(rtl) svg")).toContain("scale: -1 1");
   });
@@ -3125,9 +3291,13 @@ describe("Skeleton", () => {
     // happy-dom computes no layout, so the stylesheet text is checked. A flex
     // item has `flex-shrink: 1` and a zero automatic minimum width, so a row
     // with less room than the diameter would narrow the circle below its size.
-    expect(block(".dui-skeleton[data-circle]")).toContain("flex-shrink: 0");
+    // The effective factor is a numeric zero: `0.0` passes, `0.5` and a later
+    // `flex-shrink` or `flex` declaration that raises it fail.
+    expect(effectiveFlexShrink(block(".dui-skeleton[data-circle]"))).toBe(0);
     // A rectangular Skeleton keeps the default and can still shrink.
-    expect(block(".dui-skeleton")).not.toContain("flex-shrink");
+    expect(declaresAny(block(".dui-skeleton"), ["flex-shrink", "flex"])).toBe(
+      false,
+    );
   });
 
   test("lets the caller style win over the circle diameter", () => {

@@ -117,24 +117,91 @@ type isoProcess struct {
 
 const isoCancellationWait = 500 * time.Millisecond
 
+// isoPipes holds both ends of the helper process's stdin and stdout pipes.
+type isoPipes struct {
+	stdinReader, stdinWriter   *os.File
+	stdoutReader, stdoutWriter *os.File
+}
+
+// closeAll closes every end; ends that are already closed only return an ignored error.
+func (p *isoPipes) closeAll() {
+	for _, f := range []*os.File{p.stdinReader, p.stdinWriter, p.stdoutReader, p.stdoutWriter} {
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+}
+
+// openISOPipes opens the stdin pipe and then the stdout pipe. When the second
+// open fails it closes both ends of the stdin pipe before returning the error,
+// so a failed setup never leaks the first pipe.
+func openISOPipes(open func() (*os.File, *os.File, error)) (*isoPipes, error) {
+	stdinReader, stdinWriter, err := open()
+	if err != nil {
+		return nil, fmt.Errorf("open the helper stdin pipe: %w", err)
+	}
+	stdoutReader, stdoutWriter, err := open()
+	if err != nil {
+		_ = stdinReader.Close()
+		_ = stdinWriter.Close()
+		return nil, fmt.Errorf("open the helper stdout pipe: %w", err)
+	}
+	return &isoPipes{stdinReader, stdinWriter, stdoutReader, stdoutWriter}, nil
+}
+
+func TestOpenISOPipesClosesStdinPipeWhenStdoutPipeFails(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("injected stdout pipe failure")
+	var opened []*os.File
+	calls := 0
+	_, err := openISOPipes(func() (*os.File, *os.File, error) {
+		calls++
+		if calls == 2 {
+			return nil, nil, failure
+		}
+		r, w, err := os.Pipe()
+		if err == nil {
+			opened = append(opened, r, w)
+			t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+		}
+		return r, w, err
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("openISOPipes error = %v, want %v", err, failure)
+	}
+	if len(opened) != 2 {
+		t.Fatalf("opened %d stdin pipe ends, want 2", len(opened))
+	}
+	for i, f := range opened {
+		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("stdin pipe end %d was left open after the failed setup (Close error = %v)", i, err)
+		}
+	}
+}
+
 func startISOProcess(t *testing.T, dir, path string, wait time.Duration) *isoProcess {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMountISOWindowsProcessHelper$")
 	cmd.Env = append(os.Environ(), isoProcessPath+"="+path, "OWNSAND_TEST_ISO_LOCK_DIR="+dir, "OWNSAND_TEST_ISO_WAIT="+wait.String())
-	stdin, err := cmd.StdinPipe()
+	pipes, err := openISOPipes(os.Pipe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stderr = cmd.Stdout
+	// Every end stays owned by this helper instead of exec.Cmd, so each one is
+	// closed exactly once on every path below; closing twice only returns an error.
+	t.Cleanup(pipes.closeAll)
+	stdin, stdout := pipes.stdinWriter, pipes.stdoutReader
+	cmd.Stdin = pipes.stdinReader
+	cmd.Stdout = pipes.stdoutWriter
+	cmd.Stderr = pipes.stdoutWriter
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// The child owns its copies now; closing ours lets the reader see EOF when it exits.
+	_ = pipes.stdinReader.Close()
+	_ = pipes.stdoutWriter.Close()
 	lines := make(chan string, 32)
 	go func() {
 		defer close(lines)
@@ -294,19 +361,20 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 		first.finish(lockTestLogger())
 		t.Fatal("start the test with the ISO detached")
 	}
+	// The fixture detaches only an attachment that it owns, under the ISO path
+	// lock. After the lock is released, another build can attach the same ISO,
+	// and the cleanup must leave that attachment in place.
+	fixture := &isoFixtureMedia{path: path, run: powershell, lock: lockWindowsISO}
 	t.Cleanup(func() {
 		first.finish(lockTestLogger())
+		// A failed final detach leaves the attachment with the fixture.
+		fixture.adopt(first)
 		// The ISO started detached. Restore that state if a helper stopped
 		// before it completed cleanup or the pre-attached case failed.
-		ctx, cancel := context.WithTimeout(context.Background(), isoDismountTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), isoFixtureCleanupTimeout)
 		defer cancel()
-		attached, err := first.queryAttached(ctx)
-		if err != nil {
-			t.Errorf("query the test ISO during cleanup: %v", err)
-		} else if attached {
-			if _, err := powershell(ctx, isoDismountScript, "OWNSAND_ISO="+path); err != nil {
-				t.Errorf("detach the test ISO during cleanup: %v", err)
-			}
+		if err := fixture.cleanup(ctx); err != nil {
+			t.Errorf("restore the detached state of the test ISO: %v", err)
 		}
 	})
 	waiter := startISOProcess(t, "", strings.ToUpper(path), time.Minute)
@@ -323,7 +391,9 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 	if err != nil || attached {
 		t.Fatalf("final attach state = %t, err = %v", attached, err)
 	}
-	if _, err := powershell(ctx, isoMountScript, "OWNSAND_ISO="+path); err != nil {
+	// The fixture owns this attachment from before the command runs, so the
+	// cleanup also detaches a partial attach.
+	if err := fixture.attach(ctx); err != nil {
 		t.Fatal(err)
 	}
 	preAttached, err := mountISO(ctx, path)

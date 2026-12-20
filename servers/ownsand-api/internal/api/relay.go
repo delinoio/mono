@@ -747,6 +747,8 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// The agent can reply before the writer reports the send.
 				// Publish acceptance only after forwarding succeeded.
 				if uploadDone != nil {
+					// Test-only observation point; a no-op without a probe.
+					c.stream.NoteConfirmationWait()
 					if err := <-uploadDone; err != nil {
 						if uploadStreamClosed(err) {
 							// The stream closed before forwarding was
@@ -999,11 +1001,22 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 	}
 }
 
+// writeResponseError reports why a WriteFile call can no longer accept the
+// agent's result or return its credit: the caller left, the call deadline
+// passed or a newer connection replaced the relay connection, in that order.
+//
+// The call deadline is compared with the wall clock as well as through
+// call.Err. A context deadline ends the context from a timer, so the timer can
+// fire after the handler dequeued a result that arrived at or after the
+// deadline and call.Err is still nil at that moment. Without the clock check
+// the handler would count and consume that late result and answer with
+// success after the absolute cutoff. The comparison uses time.Now like the
+// request gate, which derives the deadline from the same clock.
 func (c *relayCall) writeResponseError(caller, call context.Context) error {
 	if err := caller.Err(); err != nil {
 		return err
 	}
-	if call.Err() != nil {
+	if deadline, ok := call.Deadline(); call.Err() != nil || (ok && !time.Now().Before(deadline)) {
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the write did not finish within the call deadline"))
 	}
 	if c.stream.Replaced() {

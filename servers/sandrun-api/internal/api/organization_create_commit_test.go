@@ -35,15 +35,7 @@ func TestCreateOrganizationUncertainCommit(t *testing.T) {
 			fault := dbtest.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(t, fault))
 			ctx := t.Context()
-			// The notice marks the CreateOrganization transaction for the fault.
-			for _, stmt := range []string{
-				`CREATE FUNCTION announce_organization() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '` + marker + `'; RETURN NEW; END $$`,
-				`CREATE TRIGGER announce_organization AFTER INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION announce_organization()`,
-			} {
-				if _, err := env.DB.Pool.Exec(ctx, stmt); err != nil {
-					t.Fatal(err)
-				}
-			}
+			announceOrganizationTrigger(t, env, marker)
 			alice := env.User("alice")
 			fault.Arm(tc.mode)
 			resp, err := alice.Organization.CreateOrganization(ctx, connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: "Acme"}))
@@ -107,11 +99,14 @@ func (h lookupHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.T
 func (lookupHook) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // announceOrganizationTrigger makes the CreateOrganization transaction visible
-// to the commit fault, which selects it by this notice.
+// to the commit fault, which selects it by this notice. The function sets
+// client_min_messages itself, because the notice would otherwise follow the
+// connection's threshold and a fixture URL that starts at warning would hide
+// the marker from the fault wrapper.
 func announceOrganizationTrigger(t *testing.T, env *testenv.Env, marker string) {
 	t.Helper()
 	for _, stmt := range []string{
-		`CREATE FUNCTION announce_organization() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '` + marker + `'; RETURN NEW; END $$`,
+		`CREATE FUNCTION announce_organization() RETURNS trigger LANGUAGE plpgsql SET client_min_messages TO notice AS $$ BEGIN RAISE NOTICE '` + marker + `'; RETURN NEW; END $$`,
 		`CREATE TRIGGER announce_organization AFTER INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION announce_organization()`,
 	} {
 		if _, err := env.DB.Pool.Exec(t.Context(), stmt); err != nil {

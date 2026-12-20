@@ -102,6 +102,10 @@ type FakeAgent struct {
 	// stallAfter, when set, arms the read stall of the stream whose read loop
 	// received an envelope that it matches (see StallReadsAfter).
 	stallAfter func(*ownsandv1.AgentEnvelope) bool
+	// authorization is the Authorization header of the stream that
+	// OpenChannel opened last. The write observation (WriteInFlight,
+	// HoldServerWrites) identifies the stream by it.
+	authorization string
 }
 
 // readStall is the read stall of one stream. Only the read loop of that stream
@@ -408,6 +412,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	cred := a.Env.SessionCredentialT(a.T, a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
+	a.authorization = "Bearer " + cred
 	a.openMark = len(a.received)
 	a.mu.Unlock()
 	a.T.Cleanup(a.Close)
@@ -614,6 +619,38 @@ func (a *FakeAgent) StallReadsAfter(match func(*ownsandv1.AgentEnvelope) bool) {
 	a.stallAfter = match
 }
 
+// WriteInFlight returns the number of the response write that the server
+// has started on the current channel of the agent and has not finished, or 0.
+// The server writer is the only goroutine that writes the response, so while
+// a write is in flight the writer cannot take another envelope from its
+// queue. Over HTTP/2 a write that does not finish is blocked by the
+// flow-control credit that a stalled agent withholds. The same number at two
+// observations means that this one write stayed in flight in between.
+func (a *FakeAgent) WriteInFlight() uint64 {
+	a.mu.Lock()
+	key := a.authorization
+	a.mu.Unlock()
+	return a.Env.writes.inFlight(key)
+}
+
+// HoldServerWrites delays every response write of the server on the channel
+// of the agent until the returned function runs, which models a writer that
+// the scheduler does not run. A held write is not in flight yet. The hold also
+// ends with the channel's request and when the test ends, so a stream never
+// stays held after cleanup.
+func (a *FakeAgent) HoldServerWrites() (release func()) {
+	a.T.Helper()
+	a.mu.Lock()
+	key := a.authorization
+	a.mu.Unlock()
+	if key == "" {
+		a.T.Fatal("HoldServerWrites needs an opened channel")
+	}
+	release = a.Env.writes.hold(key)
+	a.T.Cleanup(release)
+	return release
+}
+
 // ResumeReads lets a stalled agent read its channel again. It releases the
 // stall of every stream of the agent that is stalled, including a stream that
 // a reconnect superseded, so that no stream stays wedged after the test
@@ -741,6 +778,20 @@ func (a *FakeAgent) SetOnOffer(fn func(o *ownsandv1.SignalingOffer) *ownsandv1.S
 	a.mu.Lock()
 	a.OnOffer = fn
 	a.mu.Unlock()
+}
+
+// SendCapabilityReport sends a capability report with a copy of the current
+// Capabilities, as a later free-disk sample of the agent. A test sets
+// Capabilities.FreeDiskBytes and DiskSetupCompleteSandboxIds before it calls
+// this and waits for the server with a heartbeat acknowledgement.
+func (a *FakeAgent) SendCapabilityReport() {
+	a.mu.Lock()
+	caps := proto.Clone(a.Capabilities).(*ownsandv1.DeviceCapabilities)
+	a.mu.Unlock()
+	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
+		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: caps,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
+	}}})
 }
 
 // SetOnCommand replaces the command hook while the agent runs.
@@ -963,9 +1014,9 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotResult{Parts: parts, SizeBytes: 2 << 20}}}
 	case *ownsandv1.AgentCommand_ImportSnapshot:
 		entry := proto.Clone(c.ImportSnapshot.GetSnapshot()).(*ownsandv1.SnapshotStateEntry)
-		a.mu.Lock()
-		a.snapshots[entry.SnapshotId] = entry
-		a.mu.Unlock()
+		// AddSnapshot stores its own clone, so that an edit of the returned
+		// result does not change the inventory that later state reports use.
+		a.AddSnapshot(entry)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{Snapshot: entry}}}
 	case *ownsandv1.AgentCommand_DeleteSnapshot:
 		a.mu.Lock()

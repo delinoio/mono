@@ -427,6 +427,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	if len(pending) > previousCount {
 		if err := c.writePendingUpdates(ctx, s, pending, metadataLimit); err != nil {
+			cleanupOnError = c.cleanupAfterJournalWriteFailure(ctx, s, err, "pending update list")
 			return nil, err
 		}
 	}
@@ -438,6 +439,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	writtenCreated := false
 	if created.record.extends(storedCreated) {
 		if err := c.writeCreatedRecord(ctx, s, created.record, metadataLimit); err != nil {
+			cleanupOnError = c.cleanupAfterJournalWriteFailure(ctx, s, err, "created-file record")
 			return nil, err
 		}
 		writtenCreated = true
@@ -464,12 +466,18 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 		if ar.exitCode != 0 {
-			if len(plan.stale) > 0 && len(prunes)+len(aliasPrunes) > 0 {
+			if len(plan.stale) > 0 && len(prunes)+len(aliasPrunes) > 0 && !ar.pruneDone {
 				// The guest removes the paths that an earlier failed sync
 				// created and then removes their directories. Data that
 				// the sync did not create keeps a directory from being
 				// removed, so the original file cannot be restored. The
 				// wrapped guest error names the directory that stayed.
+				// The guest reports pruneDoneLine after the prune steps, so
+				// a failure after them (extraction, link creation) is not
+				// retained data. The line is also absent when the failure
+				// came earlier or when the exec lost output; the SDK then
+				// keeps this diagnostic, because the guest cannot confirm
+				// that the prune passed.
 				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf(
 					"sandrun: the sync cannot restore a file that an earlier failed sync replaced with a directory, because the guest may hold data that the sync did not create under the directories (%s); remove that data in the guest or keep the directory locally: %w",
 					strings.Join(pruneTargets(prunes, aliasPrunes), ", "), ar.failure(opApply)))
@@ -495,7 +503,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, manifestSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		if manifestWriteOutcomeUnknown(ctx, err) {
+		if finalWriteOutcomeUnknown(ctx, err) {
 			// The guest may still apply the admitted write after this sync
 			// returns. Releasing the lock would let a later sync publish its
 			// manifest first and the late write replace it, so keep the lock
@@ -507,7 +515,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
-	res.Deleted = len(deleted) + len(plan.recovered)
+	res.Deleted = len(deleted) + distinctPaths(plan.recovered, syncPathKey(s.GetGuestOs()))
 	for _, rel := range plan.ambiguousDeletes {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
 	}
@@ -614,14 +622,49 @@ func (c *Client) syncLockAcquired(ctx context.Context, s *sandrunv1.DevSession, 
 		(*result.ExitCode == 0 || *result.ExitCode == exitWorkspaceMissing)
 }
 
-// manifestWriteOutcomeUnknown reports whether the guest may still apply the
-// final manifest write after writeGuestFile returned err. A definitive
+// distinctPaths counts the paths that differ by the guest path key. Two
+// recorded spellings of one file on a case-insensitive guest volume name one
+// guest entry, which the sync deletes once.
+func distinctPaths(paths []string, key func(string) string) int {
+	seen := make(map[string]struct{}, len(paths))
+	for _, rel := range paths {
+		seen[key(rel)] = struct{}{}
+	}
+	return len(seen)
+}
+
+// cleanupAfterJournalWriteFailure reports whether the deferred cleanup of a
+// failed sync still runs after a recovery journal write failed with err. The pending
+// update list and the created-file record are shared by every sync of the
+// workspace. When the guest may still publish the failed write, releasing the
+// lock would let a later sync save its own journal first and the late write
+// replace it, so the sync keeps the lock and the records until the caller
+// forces a new sync. A local rejection, such as a size limit, and a definitive
+// server rejection before admission leave the journal as it was.
+func (c *Client) cleanupAfterJournalWriteFailure(ctx context.Context, s *sandrunv1.DevSession, err error, journal string) bool {
+	var unconfirmed *unconfirmedWriteError
+	if !errors.As(err, &unconfirmed) {
+		return true
+	}
+	c.logger.DebugContext(ctx, "sandrun sync kept the lock and inputs after an unconfirmed journal write",
+		"dev_session_id", s.GetDevSessionId(), "journal", journal, "code", codeText(err))
+	return false
+}
+
+// finalWriteOutcomeUnknown reports whether the guest may still publish the
+// final chunk of a write after writeGuestFile returned err. A definitive
 // rejection by the server (a wire error that the server returns before it
-// admits the write) leaves the previous manifest in place. A canceled or
-// expired caller, an exhausted retry budget, a transport failure without a
-// server status, an acknowledgement that does not match the request and the
-// server statuses that can follow admission leave the outcome unknown.
-func manifestWriteOutcomeUnknown(ctx context.Context, err error) bool {
+// admits the write) leaves the destination as it was, unless an earlier
+// attempt of the same chunk may have been admitted: writeGuestChunk marks
+// that case with unconfirmedWriteError. A canceled or expired caller, an
+// exhausted retry budget, a transport failure without a server status, an
+// acknowledgement that does not match the request and the server statuses
+// that can follow admission leave the outcome unknown.
+func finalWriteOutcomeUnknown(ctx context.Context, err error) bool {
+	var unconfirmed *unconfirmedWriteError
+	if errors.As(err, &unconfirmed) {
+		return true
+	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTransferBudget) {
 		return true
 	}
@@ -712,7 +755,7 @@ func (c *Client) writePendingUpdates(ctx context.Context, s *sandrunv1.DevSessio
 	}
 	body := pathList(slices.Sorted(maps.Keys(pending)), false)
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, pendingUpdatesSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		return fmt.Errorf("write sync pending updates: %w", err)
+		return fmt.Errorf("write sync pending updates: %w", markUnconfirmedWrite(ctx, err))
 	}
 	return nil
 }
@@ -853,18 +896,14 @@ func planSync(local *localList, old manifest, pending map[string]struct{}, osys 
 			plan.changedTotal += f.entry.Size
 		}
 	}
-	skippedDirs := map[string]bool{}
-	for _, d := range local.skipped {
-		skippedDirs[d] = true
-	}
 	for rel, entry := range old.Files {
 		if current[rel] {
 			continue
 		}
 		// Sync does not manage a skipped directory or anything below it, so
 		// the guest keeps these files and the new manifest carries them over.
-		// underSkipped checks the path boundary: "sub-other" is not below "sub".
-		if skippedDirs[rel] || underSkipped(local.skipped, rel) {
+		// atOrUnderSkipped checks the path boundary: "sub-other" is not below "sub".
+		if atOrUnderSkipped(local.skipped, rel) {
 			if plan.kept == nil {
 				plan.kept = map[string]manifestEntry{}
 			}
@@ -942,6 +981,14 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 	}
 	sort.Strings(stale)
 	return stale
+}
+
+// atOrUnderSkipped reports whether rel is a skipped root or lies below one.
+// Sync manages neither, so the ordinary planner and the created-file
+// reconciliation both leave such a path on the guest. The comparison checks the
+// path boundary: "sub-other" is not at or below "sub".
+func atOrUnderSkipped(skipped []string, rel string) bool {
+	return slices.Contains(skipped, rel) || underSkipped(skipped, rel)
 }
 
 func underSkipped(skipped []string, rel string) bool {

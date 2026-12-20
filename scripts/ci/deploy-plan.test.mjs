@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +25,7 @@ import {
   plan,
   readWorkspacePackages,
 } from "./deploy-plan.mjs";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { taskPackageDirs } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -547,6 +548,15 @@ test("string deployable names that fail the pattern still fail", () => {
   }
 });
 
+// A complete `github-release` deploy field.
+const githubRelease = (binary, fields = {}) => ({
+  target: DeployTarget.GithubRelease,
+  binary,
+  platforms: ["linux-amd64", "darwin-arm64", "windows-arm64"],
+  licenseFiles: ["LICENSE"],
+  ...fields,
+});
+
 // A deployable of each kind with the package name, for the name rule tests.
 const namedDeployables = (name) => ({
   [DeployTarget.VPS]: pkg("servers/api", {
@@ -556,6 +566,10 @@ const namedDeployables = (name) => ({
   [DeployTarget.CloudflarePages]: pkg("apps/web", {
     name,
     deploy: { target: DeployTarget.CloudflarePages, project: "web" },
+  }),
+  [DeployTarget.GithubRelease]: pkg("cmds/tool", {
+    name,
+    deploy: githubRelease("tool"),
   }),
 });
 
@@ -620,12 +634,18 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
   const cases = [
     ["servers/a..b", vps("api")],
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
+    // Workspace discovery reads `cmds/` packages only from fixed directories,
+    // so the binary package uses one of them and takes the name `a..b`.
+    ["cmds/sandrun", githubRelease("tool")],
   ];
   for (const [dir, deploy] of cases) {
     const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dots-"));
     try {
       mkdirSync(join(workDir, ".changeset"));
       writeFileSync(join(workDir, ".changeset", "brave-cats.md"), "---\n---\n");
+      // `check` reads the license file of a binary release, so a regular file
+      // keeps the name rule the only failure.
+      writeFileSync(join(workDir, "LICENSE"), "license\n");
       mkdirSync(join(workDir, dir), { recursive: true });
       writeFileSync(
         join(workDir, dir, "package.json"),
@@ -646,6 +666,30 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
+  }
+});
+
+test("check and the --check CLI accept a binary deployable name with a single dot", () => {
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dot-"));
+  try {
+    mkdirSync(join(workDir, ".changeset"));
+    writeFileSync(join(workDir, ".changeset", "brave-cats.md"), "---\n---\n");
+    writeFileSync(join(workDir, "LICENSE"), "license\n");
+    // Workspace discovery reads `cmds/` packages only from fixed directories.
+    mkdirSync(join(workDir, "cmds", "sandrun"), { recursive: true });
+    writeFileSync(
+      join(workDir, "cmds", "sandrun", "package.json"),
+      JSON.stringify({ name: "a.b", deploy: githubRelease("tool") }),
+    );
+    assert.doesNotThrow(() => check(workDir));
+    const run = spawnSync(process.execPath, [cli, "--check", workDir], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(JSON.parse(run.stdout.trim()).event, "deploy_plan_check");
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
   }
 });
 
@@ -1748,15 +1792,6 @@ test("repository deployables use the documented targets", () => {
   );
 });
 
-// A complete `github-release` deploy field.
-const githubRelease = (binary, fields = {}) => ({
-  target: DeployTarget.GithubRelease,
-  binary,
-  platforms: ["linux-amd64", "darwin-arm64", "windows-arm64"],
-  licenseFiles: ["LICENSE"],
-  ...fields,
-});
-
 const binaryWorkspace = (fields = {}, name = "tool") => [
   pkg(`cmds/${name}`, { name, deploy: githubRelease(name, fields) }),
 ];
@@ -2259,11 +2294,98 @@ test("main writes GitHub outputs and a summary", () => {
       { name: "accounts-api", version: "0.1.0" },
     ]);
     assert.equal(JSON.parse(outputs.servers)[0].service, "accounts-api");
-    assert.match(readFileSync(summaryPath, "utf8"), /accounts-api@0\.1\.0/);
+    const summary = readFileSync(summaryPath, "utf8");
+    assert.match(
+      summary,
+      /^Planned version bumps and tags: accounts-api@0\.1\.0$/m,
+    );
+    // The plan runs before any deployment, so it must not claim a completed one.
+    assert.doesNotMatch(summary, /Versioned and tagged/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Returns the shell body of the `Record the planned revision` step of the
+// deploy workflow, which the later jobs of the plan read through `steps.revision`.
+function revisionStepScript() {
+  const workflow = readFileSync(
+    join(root, ".github/workflows/deploy.yml"),
+    "utf8",
+  );
+  const match =
+    /^      - name: Record the planned revision\n        id: revision\n        run: \|\n((?:          .*\n)+)/m.exec(
+      workflow,
+    );
+  assert.ok(match, "deploy.yml has the revision step");
+  return match[1].replaceAll(/^ {10}/gm, "");
+}
+
+test(
+  "the plan summary records a planned revision, not a completed deployment",
+  {
+    skip: process.platform === "win32" && "the workflow step is a bash script",
+  },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const env = isolateGitEnvironment({ ...process.env });
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "planned revision",
+    );
+    const sha = git("rev-parse", "HEAD");
+    const outputPath = join(dir, "output");
+    const summaryPath = join(dir, "summary");
+    writeFileSync(outputPath, "");
+    writeFileSync(summaryPath, "");
+    execFileSync("bash", ["-c", revisionStepScript()], {
+      cwd: dir,
+      env: {
+        ...env,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_STEP_SUMMARY: summaryPath,
+      },
+    });
+    // An empty plan, as for a `main` without pending changesets.
+    const statusPath = join(dir, "status.json");
+    const planOutputPath = join(dir, "plan-output");
+    writeFileSync(statusPath, JSON.stringify({ changesets: [], releases: [] }));
+    writeFileSync(planOutputPath, "");
+    main({
+      argv: [statusPath],
+      env: { GITHUB_OUTPUT: planOutputPath, GITHUB_STEP_SUMMARY: summaryPath },
+      repoRoot: root,
+    });
+
+    assert.equal(readFileSync(outputPath, "utf8"), `sha=${sha}\n`);
+    const planOutputs = readFileSync(planOutputPath, "utf8");
+    for (const output of [
+      "has_changesets",
+      "has_servers",
+      "has_static_sites",
+      "has_binaries",
+      "has_cgo_binaries",
+      "has_darwin_binaries",
+    ]) {
+      assert.match(planOutputs, new RegExp(`^${output}=false$`, "m"));
+    }
+    const summary = readFileSync(summaryPath, "utf8");
+    assert.match(summary, new RegExp(`^Planned revision: ${sha}$`, "m"));
+    assert.match(summary, /Nothing to deploy\./);
+    assert.doesNotMatch(summary, /Deployed revision/);
+  },
+);
 
 test("main writes the binary outputs", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
@@ -2682,6 +2804,64 @@ test("check validates the content of the entitlements plist", async (t) => {
       name: "empty file",
       content: "",
       message: `${prefix}is not a well-formed XML property list (expected a <plist> root element)`,
+    },
+    {
+      name: "valid single-quoted attribute and scalar forms",
+      content: `<?xml version="1.0" encoding="UTF-8"?>\n<plist version='1.0'><dict>${key}<true/><key>n</key><integer>+4</integer><key>r</key><real>-1.5e3</real><key>d</key><date>2026-12-07T10:20:30Z</date><key>b</key><data>\n  AAEC\n  Aw==\n</data><key>e</key><data/><key>s</key><string/></dict></plist>\n`,
+    },
+    {
+      name: "unquoted attribute",
+      content: `<plist version=1.0><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version=1.0>)`,
+    },
+    {
+      name: "attribute without value",
+      content: `<plist version><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version>)`,
+    },
+    {
+      name: "repeated attribute",
+      content: `<plist version="1.0" version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <plist version="1.0" version="1.0">)`,
+    },
+    {
+      name: "attribute on a closing tag",
+      content: `<plist version="1.0"><dict>${key}<true/></dict foo="1"></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag </dict foo="1">)`,
+    },
+    {
+      name: "junk after the tag name",
+      content: `<plist version="1.0"><dict>${key}<true$x/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid attributes in tag <true$x/>)`,
+    },
+    {
+      name: "invalid integer with the entitlement set",
+      content: wrap(
+        `<dict>${key}<true/><key>n</key><integer>four</integer></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <integer> value "four")`,
+    },
+    {
+      name: "empty integer",
+      content: wrap(`<dict>${key}<true/><key>n</key><integer/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <integer> value "")`,
+    },
+    {
+      name: "invalid real",
+      content: wrap(`<dict>${key}<true/><key>r</key><real>1.2.3</real></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <real> value "1.2.3")`,
+    },
+    {
+      name: "invalid date",
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>2026-02-30T00:00:00Z</date></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <date> value "2026-02-30T00:00:00Z")`,
+    },
+    {
+      name: "invalid data",
+      content: wrap(`<dict>${key}<true/><key>b</key><data>AAE</data></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid <data> value "AAE")`,
     },
     {
       name: "binary",

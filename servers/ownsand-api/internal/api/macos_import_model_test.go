@@ -178,6 +178,13 @@ func TestMacOSFirstImportWithUnreportedModel(t *testing.T) {
 
 	t.Run("an unsupported model fails the import and sends no create", func(t *testing.T) {
 		devB, agentB := macAgent(t, env, org, macModelB)
+		// The import deadline must not end the create: only the rejection from
+		// the agent may fail it. The manual expiry replaces the ImportWait
+		// deadline of every later import flow and the test never expires it, so
+		// a rejection that does not reach the server leaves the sandbox
+		// CREATING and the bounded waitState below fails. The empty sandbox ID
+		// means the test observes no create send wait.
+		env.App.Service.UseManualImportExpiryForTest(func() string { return "" })
 		agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 			if cmd.GetImportSnapshot() != nil {
 				return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "the Mac does not support the hardware model"}}
@@ -233,6 +240,13 @@ func TestMacOSReuseAfterImportBeforeCapabilityReport(t *testing.T) {
 
 	t.Run("a rejected import records no model", func(t *testing.T) {
 		devB, agentB := macAgent(t, env, org, macModelB)
+		// The import deadline must not end the create: only the rejection from
+		// the agent may fail it. The manual expiry replaces the ImportWait
+		// deadline of every later import flow and the test never expires it, so
+		// a rejection that does not reach the server leaves the sandbox
+		// CREATING and the bounded waitState below fails. The empty sandbox ID
+		// means the test observes no create send wait.
+		env.App.Service.UseManualImportExpiryForTest(func() string { return "" })
 		agentB.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 			if cmd.GetImportSnapshot() != nil {
 				return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "the Mac does not support the hardware model"}}
