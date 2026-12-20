@@ -56,6 +56,9 @@ func TestMigrationStoppedByShutdown(t *testing.T) {
 		{"cleanup deadline", canceledContext(nil), multiError{context.Canceled, context.DeadlineExceeded}, false},
 		{"unrelated error", canceledContext(nil), unlockErr, false},
 		{"empty multi error", canceledContext(nil), multiError{}, false},
+		{"cause with the last lock-busy error", canceledContext(signalCause), fmt.Errorf("apply migrations: failed to initialize: %w", fmt.Errorf("%w: last error: %w", signalCause, errors.New("failed to acquire lock"))), true},
+		{"lock-busy error without a shutdown leaf", canceledContext(signalCause), fmt.Errorf("apply migrations: %w", errors.New("failed to acquire lock")), false},
+		{"lock-busy error and cleanup error", canceledContext(signalCause), fmt.Errorf("%w: last error: %w", signalCause, multiError{errors.New("failed to acquire lock"), unlockErr}), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
