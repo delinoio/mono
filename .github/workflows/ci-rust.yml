@@ -1,0 +1,214 @@
+name: Rust
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      rust:
+        required: true
+        type: boolean
+      rustPlatforms:
+        required: true
+        type: boolean
+    outputs:
+      rust-clippy:
+        value: ${{ jobs.rust-clippy.outputs.result || 'skipped' }}
+      rust-test:
+        value: ${{ jobs.rust-test.outputs.result || 'skipped' }}
+      rust-platforms:
+        value: ${{ jobs.rust-platforms.outputs.result || 'skipped' }}
+permissions:
+  contents: read
+jobs:
+  rust-clippy:
+    name: Rust clippy
+    if: inputs.rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build packages
+        # Tauri and `tauri-runtime-cef` link GTK 4 on Linux. The `cef` crate
+        # build script downloads the CEF distribution itself.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal --component clippy
+          rustc --version
+          cargo --version
+          # The `cef-dll-sys` build script downloads the CEF distribution into
+          # `$CEF_PATH/<version>` when that directory is missing, and reuses it
+          # otherwise. Keep it outside `target/` so the Rust cache stores it.
+          echo "CEF_PATH=$HOME/.cache/cef" >> "$GITHUB_ENV"
+      - name: Restore Rust and CEF cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-directories: ~/.cache/cef
+          # The cache key includes the job ID, so the clippy and test jobs,
+          # which write different `target/` content, keep separate entries.
+          # Only main pushes save the cache. Pull requests restore the main
+          # cache and do not use the repository cache quota for their builds.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Lint Rust workspace with clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands in the root Cargo workspace: cargo clippy --workspace --all-targets --locked -- -D warnings'
+            echo "Result: $RESULT"
+            echo 'Scope: Linux desktop target only. Tauri bundles, macOS, Windows, Android, iOS, app launch and release acceptance: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  rust-test:
+    name: Rust tests
+    if: inputs.rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build packages
+        # Tauri and `tauri-runtime-cef` link GTK 4 on Linux. The `cef` crate
+        # build script downloads the CEF distribution itself.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustc --version
+          cargo --version
+          # The `cef-dll-sys` build script downloads the CEF distribution into
+          # `$CEF_PATH/<version>` when that directory is missing, and reuses it
+          # otherwise. Keep it outside `target/` so the Rust cache stores it.
+          echo "CEF_PATH=$HOME/.cache/cef" >> "$GITHUB_ENV"
+      - name: Restore Rust and CEF cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-directories: ~/.cache/cef
+          # The cache key includes the job ID, so the clippy and test jobs,
+          # which write different `target/` content, keep separate entries.
+          # Only main pushes save the cache. Pull requests restore the main
+          # cache and do not use the repository cache quota for their builds.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test Rust workspace
+        run: cargo test --workspace --locked
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands in the root Cargo workspace: cargo test --workspace --locked'
+            echo "Result: $RESULT"
+            echo 'Scope: Linux desktop target only. Tauri bundles, macOS, Windows, Android, iOS, app launch and release acceptance: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  rust-platforms:
+    name: Rust on ${{ matrix.platform }}
+    # The delidev desktop app links CEF on macOS and Windows differently from
+    # Linux (a framework on macOS, import libraries and runtime DLLs on
+    # Windows), so the Linux rust-clippy and rust-test jobs do not cover them.
+    # Pull requests, manual dispatches and the scheduled main run select it;
+    # main pushes do not.
+    if: inputs.rustPlatforms
+    strategy:
+      # Report the failures of every platform in one run.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-latest
+          - platform: Windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - name: Keep the repository line endings in the Windows checkout
+        # Git for Windows on the runner image sets `core.autocrlf=true`; Tauri
+        # compiles the checked-out configuration and capabilities into the
+        # binary, so keep the bytes that the Linux jobs build.
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        # The macOS and Windows runner images include CMake and Ninja, which
+        # the `cef-dll-sys` build script uses for the CEF C++ wrapper.
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal --component clippy
+          rustc --version
+          cargo --version
+          cmake --version
+          ninja --version
+          # The `cef-dll-sys` build script downloads the CEF distribution into
+          # `$CEF_PATH/<version>` when that directory is missing, and reuses it
+          # otherwise. Keep it outside `target/` so the Rust cache stores it.
+          # The build script is a native Windows program, so pass it a Windows
+          # path instead of the MSYS path of Git Bash.
+          cef_path="$HOME/.cache/cef"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cef_path="$(cygpath -w "$cef_path")"
+          fi
+          echo "CEF_PATH=$cef_path" >> "$GITHUB_ENV"
+      - name: Restore Rust and CEF cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The job ID is the same for every matrix entry, so add the runner
+          # to the key. Only runs on main save the cache; for this job that is
+          # the scheduled run.
+          key: ${{ matrix.runner }}
+          cache-directories: ~/.cache/cef
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Lint Rust workspace with clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test Rust workspace
+        run: cargo test --workspace --locked
+      - name: Record validation result
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ job.status }}
+          PLATFORM: ${{ matrix.platform }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Platform: $PLATFORM desktop target"
+            echo 'Commands in the root Cargo workspace: cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked'
+            echo "Result: $RESULT"
+            echo 'Scope: host desktop target only. Tauri bundles, code signing, notarization, Android, iOS, app launch and release acceptance: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"

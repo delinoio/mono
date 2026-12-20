@@ -173,7 +173,16 @@ test("shared workspace inputs run the tasks of every package", () => {
   assert.deepEqual(workspaceFilter(["cmds/ownsand/package.json"], "b"), [
     "--filter=...[b]",
   ]);
-  for (const path of ["go.mod", "pnpm-lock.yaml", "turbo.json"]) {
+  assert.deepEqual(
+    workspaceFilter([".github/workflows/ci-e2e.yml"], "b", true),
+    [],
+  );
+  for (const path of [
+    "go.mod",
+    "pnpm-lock.yaml",
+    "turbo.json",
+    ".github/workflows/ci-workspace.yml",
+  ]) {
     assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", path], "b"), [], path);
   }
   const steps = selectSteps(

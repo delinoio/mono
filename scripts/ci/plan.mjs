@@ -30,7 +30,7 @@ const fixtureInputs = new Set([
   // deploy workflow calls the scripts that they cover.
   ".changeset/config.json",
   ".github/workflows/deploy.yml",
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-tooling.yml",
   // The deploy fixtures check the single `queue` exception.
   ".github/actionlint.yaml",
   ".nvmrc",
@@ -55,7 +55,7 @@ const fixtureInputs = new Set([
 // Workspace manifests, pending changesets and declared release files are
 // discovered separately. A tooling test change alone needs no release dry run.
 const changesetInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-changesets.yml",
   ".github/workflows/deploy.yml",
   ".nvmrc",
   "package.json",
@@ -101,6 +101,11 @@ function planFixtures(paths) {
       isWorkspaceManifest(path)
     ) {
       return { fixtures: true, fixtureTests: [] };
+    } else if (
+      path === ".github/workflows/CI.yml" ||
+      (path.startsWith(".github/workflows/ci-") && path.endsWith(".yml"))
+    ) {
+      tests.add("scripts/ci/ci-workflows.test.mjs");
     }
   }
   return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
@@ -108,7 +113,7 @@ function planFixtures(paths) {
 
 // Shared runtime and workspace inputs that change every app e2e suite.
 const e2eInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-e2e.yml",
   ".nvmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -185,7 +190,7 @@ const workspaceNodeHelper = "scripts/ci/workspace-node.mjs";
 // workspace manifests and lockfile, the Turbo task configuration, the root Go
 // module that the server packages build, and this workflow.
 const workspaceTaskInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-workspace.yml",
   ".nvmrc",
   "go.mod",
   "go.sum",
@@ -256,7 +261,7 @@ const ownsandSdkPackage = "packages/ownsand-sdk/";
 // change what the TypeScript SDK end-to-end test and the protobuf generators
 // run with. The workflow defines the jobs' steps, services and caches.
 const goWorkspaceInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-go.yml",
   ".nvmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -366,7 +371,7 @@ export function isGoInput(path) {
 // Root Rust toolchain and formatter configuration, and the workflow that
 // defines the Rust job's packages, toolchain installation and caches.
 const rustInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-rust.yml",
   "rust-toolchain",
   ".rustfmt.toml",
 ]);

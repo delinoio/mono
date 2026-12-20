@@ -1,0 +1,50 @@
+name: Changesets
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+    outputs:
+      changesets:
+        value: ${{ jobs.changesets.outputs.result || 'skipped' }}
+permissions:
+  contents: read
+jobs:
+  changesets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # Changesets reads the commit that added each pending entry.
+          # A shallow checkout would need authenticated fetches to deepen it.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate pending changesets
+        # Changeset version rewrites files only in this disposable checkout.
+        run: scripts/ci/validate-changesets.sh
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; scripts/ci/validate-changesets.sh'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
