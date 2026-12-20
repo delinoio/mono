@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import {
+  asArray,
+  asRecord,
+  BadgeTone,
+  formatCell,
+  redactValue,
+} from "./format";
+import {
   canOperate,
   confirmationAction,
-  display,
   execute,
   friendly,
   inputFor,
@@ -17,6 +23,7 @@ import {
   type Values,
 } from "./operations";
 import { ResultContent } from "./result";
+import { Badge, RawJsonDetails } from "./ui";
 
 type Method = Action | "config.apply";
 interface Confirmation {
@@ -28,7 +35,16 @@ export type DialogView =
   | { action: Action; initial?: Record<string, string> }
   | { method: Method; result: Result; confirmation?: Confirmation };
 
-const keyActions: Action[] = ["policy.get", "key.rotate", "key.revoke"];
+const keyActions: Action[] = [
+  "policy.get",
+  "key.derive",
+  "key.update",
+  "key.rotate",
+  "key.schedule",
+  "key.cancel",
+  "key.revoke",
+];
+
 const confirmLabels = {
   "config.apply": "Apply revision",
   "config.rollback": "Roll back configuration",
@@ -51,12 +67,16 @@ const destructiveMethods = new Set<Method>([
 
 function isWide(view: DialogView) {
   if ("row" in view) return true;
+  if ("action" in view) {
+    return view.action === "alias.set" || view.action === "policy.set";
+  }
   if ("result" in view) {
     return (
       view.method === "run.get" ||
       view.method === "playground" ||
       view.method === "model.compare" ||
       view.method === "config.preview" ||
+      view.method === "config.import" ||
       view.method === "backup.restore"
     );
   }
@@ -115,6 +135,867 @@ function Input({
         />
       )}
     </label>
+  );
+}
+
+interface RouteDraft {
+  Provider: string;
+  Key: string;
+  Model: string;
+  Context: string;
+  Features: string;
+  InputUSD: string;
+  OutputUSD: string;
+  Free: boolean;
+}
+
+function emptyRoute(): RouteDraft {
+  return {
+    Provider: "",
+    Key: "",
+    Model: "",
+    Context: "8192",
+    Features: "",
+    InputUSD: "",
+    OutputUSD: "",
+    Free: false,
+  };
+}
+
+function parseInitialRoutes(initial?: Record<string, string>): RouteDraft[] {
+  if (!initial) return [emptyRoute()];
+  const primary: RouteDraft = {
+    Provider: initial.Provider ?? "",
+    Key: initial["Key?"] ?? "",
+    Model: initial.Model ?? "",
+    Context: initial.Context ?? "8192",
+    Features: initial["Features?"] ?? "",
+    InputUSD: initial["InputUSD?"] ?? "",
+    OutputUSD: initial["OutputUSD?"] ?? "",
+    Free: initial["Free?"] === "on",
+  };
+  const fallbacks: RouteDraft[] = [];
+  if (initial["Fallbacks?"]) {
+    try {
+      const parsed = JSON.parse(initial["Fallbacks?"]) as Values[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          fallbacks.push({
+            Provider: String(item.Provider ?? ""),
+            Key: String(item.Key ?? ""),
+            Model: String(item.Model ?? ""),
+            Context: item.Context != null ? String(item.Context) : "8192",
+            Features: Array.isArray(item.Features)
+              ? item.Features.join(", ")
+              : "",
+            InputUSD: String(item.InputUSD ?? ""),
+            OutputUSD: String(item.OutputUSD ?? ""),
+            Free: Boolean(item.Free),
+          });
+        }
+      }
+    } catch {
+      // Ignore invalid preset JSON and fall back to primary route only.
+    }
+  }
+  return [primary, ...fallbacks];
+}
+
+function AliasRouteBuilder({
+  initial,
+  pending,
+  statusFeedback,
+  onCancel,
+  onSubmitParams,
+}: {
+  initial?: Record<string, string>;
+  pending: boolean;
+  statusFeedback: React.ReactNode;
+  onCancel: () => void;
+  onSubmitParams: (params: Values) => void;
+}) {
+  const [name, setName] = useState(initial?.Name ?? "");
+  const [routes, setRoutes] = useState<RouteDraft[]>(() =>
+    parseInitialRoutes(initial),
+  );
+  const [localError, setLocalError] = useState("");
+
+  function updateRoute(index: number, patch: Partial<RouteDraft>) {
+    setRoutes((current) =>
+      current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    );
+  }
+
+  function moveRoute(index: number, delta: number) {
+    setRoutes((current) => {
+      const target = index + delta;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setLocalError("Check Name.");
+      return;
+    }
+    const built: Values[] = [];
+    for (let i = 0; i < routes.length; i++) {
+      const r = routes[i];
+      if (!r.Provider.trim() || !r.Model.trim()) {
+        setLocalError(
+          `Route ${i + 1} requires both Provider and Upstream model.`,
+        );
+        return;
+      }
+      const ctx = Number(r.Context.trim() || "8192");
+      if (!Number.isSafeInteger(ctx) || ctx < 0) {
+        setLocalError(`Route ${i + 1} needs a whole number for Context limit.`);
+        return;
+      }
+      const entry: Values = {
+        Provider: r.Provider.trim(),
+        Model: r.Model.trim(),
+        Context: ctx,
+      };
+      if (r.Key.trim()) entry.Key = r.Key.trim();
+      if (r.Features.trim()) {
+        const parts = r.Features.split(",").map((s) => s.trim());
+        if (parts.includes("")) {
+          setLocalError(`Remove empty entries in Route ${i + 1} Features.`);
+          return;
+        }
+        entry.Features = parts;
+      }
+      if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
+      if (r.OutputUSD.trim()) entry.OutputUSD = r.OutputUSD.trim();
+      if (r.Free) entry.Free = true;
+      built.push(entry);
+    }
+    onSubmitParams({ Name: trimmedName, Routes: built });
+  }
+
+  return (
+    <form autoComplete="off" onSubmit={handleSubmit}>
+      <label>
+        <span>Alias name</span>
+        <input
+          name="Name"
+          required
+          spellCheck={false}
+          placeholder="coding-primary"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <div className="route-builder-list">
+        {routes.map((route, index) => (
+          <fieldset className="route-builder-card" key={index}>
+            <div className="route-builder-head">
+              <div className="row">
+                <Badge
+                  tone={index === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                >
+                  {index === 0 ? "1 · Primary" : `${index + 1} · Fallback`}
+                </Badge>
+              </div>
+              <div className="row">
+                {index > 0 && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => moveRoute(index, -1)}
+                  >
+                    Move up
+                  </button>
+                )}
+                {index < routes.length - 1 && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => moveRoute(index, 1)}
+                  >
+                    Move down
+                  </button>
+                )}
+                {routes.length > 1 && (
+                  <button
+                    type="button"
+                    className="danger-subtle small"
+                    onClick={() =>
+                      setRoutes((curr) => curr.filter((_, i) => i !== index))
+                    }
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <label>
+                <span>Provider name</span>
+                <input
+                  required
+                  spellCheck={false}
+                  placeholder="openai"
+                  value={route.Provider}
+                  onChange={(e) =>
+                    updateRoute(index, { Provider: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>Upstream model</span>
+                <input
+                  required
+                  spellCheck={false}
+                  placeholder="gpt-5"
+                  value={route.Model}
+                  onChange={(e) =>
+                    updateRoute(index, { Model: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>Provider key name (optional)</span>
+                <input
+                  spellCheck={false}
+                  placeholder="prod-openai"
+                  value={route.Key}
+                  onChange={(e) => updateRoute(index, { Key: e.target.value })}
+                />
+              </label>
+              <label>
+                <span>Context limit in tokens</span>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={route.Context}
+                  onChange={(e) =>
+                    updateRoute(index, { Context: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>Input USD per token (optional)</span>
+                <input
+                  spellCheck={false}
+                  placeholder="0.0000025"
+                  value={route.InputUSD}
+                  onChange={(e) =>
+                    updateRoute(index, { InputUSD: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>Output USD per token (optional)</span>
+                <input
+                  spellCheck={false}
+                  placeholder="0.00001"
+                  value={route.OutputUSD}
+                  onChange={(e) =>
+                    updateRoute(index, { OutputUSD: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <div className="form-grid-2">
+              <label>
+                <span>Features, comma-separated (optional)</span>
+                <input
+                  spellCheck={false}
+                  placeholder="tools, vision"
+                  value={route.Features}
+                  onChange={(e) =>
+                    updateRoute(index, { Features: e.target.value })
+                  }
+                />
+              </label>
+              <label className="field-check">
+                <span>This model is free (optional)</span>
+                <input
+                  type="checkbox"
+                  checked={route.Free}
+                  onChange={(e) =>
+                    updateRoute(index, { Free: e.target.checked })
+                  }
+                />
+              </label>
+            </div>
+          </fieldset>
+        ))}
+      </div>
+      <div>
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => setRoutes((curr) => [...curr, emptyRoute()])}
+        >
+          + Add fallback route
+        </button>
+      </div>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
+      {statusFeedback}
+      <div className="dialog-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button className="primary" disabled={pending}>
+          Bind alias
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function CredentialForm({
+  initial,
+  pending,
+  statusFeedback,
+  onCancel,
+  onSubmitParams,
+}: {
+  initial?: Record<string, string>;
+  pending: boolean;
+  statusFeedback: React.ReactNode;
+  onCancel: () => void;
+  onSubmitParams: (params: Values) => void;
+}) {
+  const [sourceMode, setSourceMode] = useState<"secret" | "ref">("secret");
+  const [localError, setLocalError] = useState("");
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    try {
+      const formData = new FormData(event.currentTarget);
+      if (sourceMode === "secret") formData.delete("Ref?");
+      else formData.delete("Secret?");
+      const params = inputFor(operations["credential.set"], formData);
+      onSubmitParams(params);
+    } catch (error) {
+      setLocalError(
+        error instanceof Error ? error.message : "Check your input.",
+      );
+    }
+  }
+
+  return (
+    <form autoComplete="off" onSubmit={handleSubmit}>
+      <p className="dialog-help">{operations["credential.set"].help}</p>
+      <div className="form-grid-2">
+        <Input
+          field={["Provider", "Provider name"]}
+          initial={initial?.Provider}
+        />
+        <Input field={["Name", "Name"]} initial={initial?.Name} />
+      </div>
+      <div
+        className="segmented-inline"
+        role="group"
+        aria-label="Credential source"
+      >
+        <button
+          type="button"
+          className={
+            sourceMode === "secret" ? "seg-btn seg-btn-active" : "seg-btn"
+          }
+          aria-pressed={sourceMode === "secret"}
+          onClick={() => setSourceMode("secret")}
+        >
+          Direct secret
+        </button>
+        <button
+          type="button"
+          className={
+            sourceMode === "ref" ? "seg-btn seg-btn-active" : "seg-btn"
+          }
+          aria-pressed={sourceMode === "ref"}
+          onClick={() => setSourceMode("ref")}
+        >
+          Secret reference
+        </button>
+      </div>
+      {sourceMode === "secret" ? (
+        <label>
+          <span>New secret</span>
+          <input
+            name="Secret?"
+            type="password"
+            required
+            autoComplete="off"
+            placeholder="sk-…"
+          />
+        </label>
+      ) : (
+        <label>
+          <span>Secret reference</span>
+          <input
+            name="Ref?"
+            type="text"
+            required
+            spellCheck={false}
+            placeholder="team-inference"
+          />
+        </label>
+      )}
+      <details className="raw-details">
+        <summary>
+          Optional account, quota group &amp; scope restrictions
+        </summary>
+        <div className="section-stack">
+          <div className="form-grid-2">
+            <Input
+              field={["Account?", "Upstream account"]}
+              initial={initial?.["Account?"]}
+            />
+            <Input
+              field={["QuotaGroup?", "Shared quota group"]}
+              initial={initial?.["QuotaGroup?"]}
+            />
+          </div>
+          <Input
+            field={["Users?", "Allowed user IDs, comma-separated", "list"]}
+            initial={initial?.["Users?"]}
+          />
+          <Input
+            field={[
+              "Keys?",
+              "Allowed virtual key IDs, comma-separated",
+              "list",
+            ]}
+            initial={initial?.["Keys?"]}
+          />
+          <Input
+            field={["Models?", "Allowed models, comma-separated", "list"]}
+            initial={initial?.["Models?"]}
+          />
+        </div>
+      </details>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
+      {statusFeedback}
+      <div className="dialog-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button className="primary" disabled={pending}>
+          Save provider key
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PolicyForm({
+  initial,
+  pending,
+  statusFeedback,
+  onCancel,
+  onSubmitParams,
+}: {
+  initial?: Record<string, string>;
+  pending: boolean;
+  statusFeedback: React.ReactNode;
+  onCancel: () => void;
+  onSubmitParams: (params: Values) => void;
+}) {
+  const [advanced, setAdvanced] = useState(false);
+  const [keyId, setKeyId] = useState(initial?.["Key?"] ?? "");
+  const [budget, setBudget] = useState(initial?.Budget ?? "1000000");
+  const [rpm, setRpm] = useState(initial?.RPM ?? "60");
+  const [concurrency, setConcurrency] = useState(initial?.Concurrency ?? "5");
+  const [requestsCap, setRequestsCap] = useState(initial?.Requests ?? "");
+  const [tokensCap, setTokensCap] = useState(initial?.Tokens ?? "");
+  const [models, setModels] = useState(initial?.Models ?? "");
+  const [providers, setProviders] = useState(initial?.Providers ?? "");
+  const [limitsJson, setLimitsJson] = useState(
+    initial?.Limits ?? '{"Budget":1000000,"RPM":60,"Concurrency":5}',
+  );
+  const [accessJson, setAccessJson] = useState(initial?.Access ?? "{}");
+  const [guardJson, setGuardJson] = useState(initial?.Guard ?? "{}");
+  const [confirmed, setConfirmed] = useState(false);
+  const [localError, setLocalError] = useState("");
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    if (!confirmed) {
+      setLocalError("Check Replace the selected policy.");
+      return;
+    }
+    try {
+      let Limits: Values;
+      let Access: Values;
+      const Guard = JSON.parse(guardJson || "{}") as Values;
+      if (advanced) {
+        Limits = JSON.parse(limitsJson || "{}") as Values;
+        Access = JSON.parse(accessJson || "{}") as Values;
+      } else {
+        Limits = {};
+        for (const [k, raw] of [
+          ["Budget", budget],
+          ["RPM", rpm],
+          ["Concurrency", concurrency],
+          ["Requests", requestsCap],
+          ["Tokens", tokensCap],
+        ] as const) {
+          if (raw.trim() !== "") {
+            const n = Number(raw.trim());
+            if (!Number.isSafeInteger(n) || n < 0)
+              throw Error(`Enter a whole number for ${k}.`);
+            Limits[k] = n;
+          }
+        }
+        Access = {};
+        if (models.trim()) {
+          Access.Models = models
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        if (providers.trim()) {
+          Access.Providers = providers
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      }
+      const params: Values = { Limits, Access, Guard };
+      if (keyId.trim()) params.Key = keyId.trim();
+      onSubmitParams(params);
+    } catch (error) {
+      setLocalError(
+        error instanceof Error ? error.message : "Check the JSON values.",
+      );
+    }
+  }
+
+  return (
+    <form autoComplete="off" onSubmit={handleSubmit}>
+      <p className="dialog-help">{operations["policy.set"].help}</p>
+      <div className="heading">
+        <label className="grow">
+          <span>Virtual key ID (optional — blank for workspace policy)</span>
+          <input
+            name="Key?"
+            spellCheck={false}
+            placeholder="Leave blank for workspace default"
+            value={keyId}
+            onChange={(e) => setKeyId(e.target.value)}
+          />
+        </label>
+        <div
+          className="segmented-inline"
+          role="group"
+          aria-label="Policy editor mode"
+        >
+          <button
+            type="button"
+            className={!advanced ? "seg-btn seg-btn-active" : "seg-btn"}
+            aria-pressed={!advanced}
+            onClick={() => setAdvanced(false)}
+          >
+            Guided
+          </button>
+          <button
+            type="button"
+            className={advanced ? "seg-btn seg-btn-active" : "seg-btn"}
+            aria-pressed={advanced}
+            onClick={() => setAdvanced(true)}
+          >
+            Advanced JSON
+          </button>
+        </div>
+      </div>
+
+      {!advanced ? (
+        <>
+          <div className="form-grid-3">
+            <label>
+              <span>Budget (micro-USD)</span>
+              <input
+                type="number"
+                min={0}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Requests / min (RPM)</span>
+              <input
+                type="number"
+                min={0}
+                value={rpm}
+                onChange={(e) => setRpm(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Concurrency</span>
+              <input
+                type="number"
+                min={0}
+                value={concurrency}
+                onChange={(e) => setConcurrency(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-grid-2">
+            <label>
+              <span>Request cap (optional)</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={requestsCap}
+                onChange={(e) => setRequestsCap(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Token cap (optional)</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Unlimited"
+                value={tokensCap}
+                onChange={(e) => setTokensCap(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-grid-2">
+            <label>
+              <span>Allowed models, comma-separated (optional)</span>
+              <input
+                spellCheck={false}
+                placeholder="coding-primary, fast-triage"
+                value={models}
+                onChange={(e) => setModels(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Allowed providers, comma-separated (optional)</span>
+              <input
+                spellCheck={false}
+                placeholder="openai, anthropic"
+                value={providers}
+                onChange={(e) => setProviders(e.target.value)}
+              />
+            </label>
+          </div>
+          <label>
+            <span>Content and tool rules (JSON)</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              value={guardJson}
+              onChange={(e) => setGuardJson(e.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <label>
+            <span>Limits (JSON)</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              value={limitsJson}
+              onChange={(e) => setLimitsJson(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Access rules (JSON)</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              value={accessJson}
+              onChange={(e) => setAccessJson(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Content and tool rules (JSON)</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              value={guardJson}
+              onChange={(e) => setGuardJson(e.target.value)}
+            />
+          </label>
+        </>
+      )}
+
+      <label className="field-check">
+        <span>Replace the selected policy</span>
+        <input
+          type="checkbox"
+          required
+          checked={confirmed}
+          onChange={(e) => setConfirmed(e.target.checked)}
+        />
+      </label>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
+      {statusFeedback}
+      <div className="dialog-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button className="primary" disabled={pending}>
+          Replace policy
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function RowInspector({
+  row,
+  page,
+  permissions,
+  onOpen,
+}: {
+  row: Values;
+  page: Page;
+  permissions: string[];
+  onOpen: (view: DialogView) => void;
+}) {
+  const safe = redactValue(row);
+  const scalars = Object.entries(safe).filter(
+    ([, v]) => v === null || typeof v !== "object",
+  );
+  const versions =
+    page === "Virtual keys" ? asArray<Values>(safe.Versions) : [];
+  const isChildKey = Boolean(safe.ParentID);
+
+  return (
+    <div className="section-stack">
+      {page === "Virtual keys" && (
+        <div className="row">
+          {keyActions
+            .filter((action) => {
+              if (!canOperate(action, permissions)) return false;
+              if (
+                isChildKey &&
+                [
+                  "key.update",
+                  "key.rotate",
+                  "key.schedule",
+                  "key.cancel",
+                ].includes(action)
+              ) {
+                return false;
+              }
+              return true;
+            })
+            .map((action) => (
+              <button
+                key={action}
+                type="button"
+                className={
+                  destructiveMethods.has(action)
+                    ? "danger-subtle small"
+                    : "small"
+                }
+                onClick={() =>
+                  onOpen({
+                    action,
+                    initial: {
+                      KeyID: String(row.ID ?? ""),
+                      "Key?": String(row.ID ?? ""),
+                    },
+                  })
+                }
+              >
+                {operations[action].title}
+              </button>
+            ))}
+        </div>
+      )}
+      {scalars.length > 0 && (
+        <dl className="kv-grid">
+          {scalars.map(([k, v]) => (
+            <div className="kv-item" key={k}>
+              <dt>{k}</dt>
+              <dd>{formatCell(k, v)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {versions.length > 0 && (
+        <div className="section-stack">
+          <h3>Key versions ({versions.length})</h3>
+          <div className="version-list">
+            {versions.map((ver, idx) => {
+              const verId = String(ver.ID ?? idx);
+              const revoked = Boolean(
+                ver.RevokedAt && !String(ver.RevokedAt).startsWith("0001-"),
+              );
+              return (
+                <div className="version-row" key={verId}>
+                  <span className="cell-mono">{verId}</span>
+                  <div className="row">
+                    <Badge
+                      tone={revoked ? BadgeTone.Danger : BadgeTone.Success}
+                    >
+                      {revoked ? "Revoked" : "Active"}
+                    </Badge>
+                    {!revoked && canOperate("key.revoke", permissions) && (
+                      <button
+                        type="button"
+                        className="danger-subtle small"
+                        onClick={() =>
+                          onOpen({
+                            action: "key.revoke",
+                            initial: {
+                              KeyID: String(row.ID ?? ""),
+                              "VersionID?": verId,
+                            },
+                          })
+                        }
+                      >
+                        Revoke version
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <RawJsonDetails value={row} summary="View raw JSON" />
+    </div>
   );
 }
 
@@ -209,10 +1090,12 @@ export function OperationDialog({
       if (method === "session.revoke" && params.ID === session.ID)
         return onReset();
       const apply = confirmationAction(method, params);
-      const token = (result.data as Values | null)?.Confirmation;
+      const token = asRecord(result.data).Confirmation;
       // Retain the exact preview input only until the operator confirms or closes.
       const next: Confirmation | undefined =
-        apply && permissions.includes("manage_keys") && token
+        apply &&
+        permissions.includes("manage_keys") &&
+        typeof token === "string"
           ? { method: apply, params: { ...params, Confirmation: token } }
           : undefined;
       onOpen({ method, result, confirmation: next });
@@ -273,77 +1156,77 @@ export function OperationDialog({
       </div>
       <div id="modal-body">
         {"row" in view && (
-          <>
-            {view.page === "Virtual keys" && (
-              <div className="row">
-                {keyActions
-                  .filter((action) => canOperate(action, permissions))
-                  .map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      className={
-                        destructiveMethods.has(action)
-                          ? "danger-subtle small"
-                          : "small"
-                      }
-                      onClick={() =>
-                        onOpen({
-                          action,
-                          initial: {
-                            KeyID: String(view.row.ID),
-                            "Key?": String(view.row.ID),
-                          },
-                        })
-                      }
-                    >
-                      {operations[action].title}
-                    </button>
-                  ))}
+          <RowInspector
+            row={view.row}
+            page={view.page}
+            permissions={permissions}
+            onOpen={onOpen}
+          />
+        )}
+        {"action" in view &&
+          (view.action === "alias.set" ? (
+            <AliasRouteBuilder
+              initial={view.initial}
+              pending={pending}
+              statusFeedback={statusFeedback}
+              onCancel={() => dialog.current?.close()}
+              onSubmitParams={(params) => void perform("alias.set", params)}
+            />
+          ) : view.action === "credential.set" ? (
+            <CredentialForm
+              initial={view.initial}
+              pending={pending}
+              statusFeedback={statusFeedback}
+              onCancel={() => dialog.current?.close()}
+              onSubmitParams={(params) =>
+                void perform("credential.set", params)
+              }
+            />
+          ) : view.action === "policy.set" ? (
+            <PolicyForm
+              initial={view.initial}
+              pending={pending}
+              statusFeedback={statusFeedback}
+              onCancel={() => dialog.current?.close()}
+              onSubmitParams={(params) => void perform("policy.set", params)}
+            />
+          ) : (
+            <form key={view.action} autoComplete="off" onSubmit={submit}>
+              {operations[view.action].help && (
+                <p className="dialog-help">{operations[view.action].help}</p>
+              )}
+              {operations[view.action].fields.map((field) => (
+                <Input
+                  key={field[0]}
+                  field={field}
+                  initial={view.initial?.[field[0]]}
+                />
+              ))}
+              {statusFeedback}
+              <div className="dialog-footer">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={pending}
+                  onClick={() => dialog.current?.close()}
+                >
+                  Cancel
+                </button>
+                <button
+                  className={
+                    destructiveMethods.has(view.action) ? "danger" : "primary"
+                  }
+                  disabled={pending}
+                >
+                  {operations[view.action].title}
+                </button>
               </div>
-            )}
-            <pre className="code-block">{display(view.row)}</pre>
-          </>
-        )}
-        {"action" in view && (
-          <form key={view.action} autoComplete="off" onSubmit={submit}>
-            {operations[view.action].help && (
-              <p className="dialog-help">{operations[view.action].help}</p>
-            )}
-            {operations[view.action].fields.map((field) => (
-              <Input
-                key={field[0]}
-                field={field}
-                initial={view.initial?.[field[0]]}
-              />
-            ))}
-            {statusFeedback}
-            <div className="dialog-footer">
-              <button
-                type="button"
-                className="secondary"
-                disabled={pending}
-                onClick={() => dialog.current?.close()}
-              >
-                Cancel
-              </button>
-              <button
-                className={
-                  destructiveMethods.has(view.action) ? "danger" : "primary"
-                }
-                disabled={pending}
-              >
-                {operations[view.action].title}
-              </button>
-            </div>
-          </form>
-        )}
+            </form>
+          ))}
         {"result" in view && (
           <>
             <div className="result-meta">
-              <span className="badge mono">
-                Request ID {view.result.id || "unavailable"}
-              </span>
+              <Badge mono>Request ID {view.result.id || "unavailable"}</Badge>
             </div>
             <ResultContent
               method={view.method}

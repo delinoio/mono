@@ -7,10 +7,25 @@ export interface Session {
 
 interface Scope {
   ID: string;
+  Name?: string;
+  Email?: string;
+  Organization?: string;
+  Team?: string;
+  Owner?: string;
+  Scope?: string;
+  Role?: string;
+  Permissions?: string[];
+}
+export interface Binding {
+  User: string;
+  Scope: string;
+  Role: string;
 }
 export interface Directory {
   Actor: string;
   Users?: Scope[];
+  Services?: Scope[];
+  Bindings?: Binding[];
   Workspaces?: (Scope & { Name: string })[];
   Organizations?: Scope[];
   Teams?: Scope[];

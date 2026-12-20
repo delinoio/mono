@@ -14,7 +14,7 @@ import { Workspace } from "./workspace";
 const modes = {
   login: [
     "Sign in",
-    "Use your installation account to manage your workspaces.",
+    "Use your installation account to manage workspaces.",
     "Email address",
     "owner@example.org",
   ],
@@ -36,7 +36,7 @@ const modes = {
     "Recovery token",
     "Paste your recovery token",
   ],
-};
+} as const;
 type Mode = keyof typeof modes;
 
 function SignIn({
@@ -47,6 +47,7 @@ function SignIn({
   onEnter: (session: Session) => void;
 }) {
   const [mode, setMode] = useState<Mode>("login");
+  const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState(message);
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -54,11 +55,18 @@ function SignIn({
   const password = useRef<HTMLInputElement>(null);
   const [label, hint, field, placeholder] = modes[mode];
   const login = mode === "login";
+  const primaryFlow = mode === "login" || mode === "oidc.login";
 
   useEffect(() => {
     document.title = "Delino Gateway console";
     return () => request.current?.abort();
   }, []);
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setShowPassword(false);
+    setNotice("");
+  }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,45 +101,49 @@ function SignIn({
       <Welcome />
       <section className="access-pane" aria-labelledby="entry-title">
         <div className="access">
+          {!primaryFlow && !pending && (
+            <button
+              type="button"
+              className="text-link back-link"
+              onClick={() => switchMode("login")}
+            >
+              ← Back to sign in
+            </button>
+          )}
           <div className="access-header">
             <h1 id="entry-title">
-              {login ? "Sign in to Delino Gateway" : label}
+              {primaryFlow ? "Sign in to Delino Gateway" : label}
             </h1>
             <p id="hint">{hint}</p>
           </div>
-          <div
-            id="access-modes"
-            role="group"
-            aria-label="Authentication mode"
-            hidden={pending}
-          >
-            {(Object.keys(modes) as Mode[]).map((key) =>
-              key === mode ? (
-                <span
-                  key={key}
-                  className="mode-tab mode-tab-active"
-                  aria-current="true"
-                >
-                  {modes[key][0]}
-                </span>
-              ) : (
-                <button
-                  key={key}
-                  type="button"
-                  className="mode-tab"
-                  onClick={() => {
-                    setMode(key);
-                    setNotice("");
-                  }}
-                >
-                  {modes[key][0]}
-                </button>
-              ),
-            )}
-          </div>
+          {primaryFlow && (
+            <div
+              id="access-modes"
+              role="group"
+              aria-label="Authentication mode"
+              hidden={pending}
+            >
+              <button
+                type="button"
+                className={login ? "mode-tab mode-tab-active" : "mode-tab"}
+                aria-pressed={login}
+                onClick={() => switchMode("login")}
+              >
+                Password
+              </button>
+              <button
+                type="button"
+                className={!login ? "mode-tab mode-tab-active" : "mode-tab"}
+                aria-pressed={!login}
+                onClick={() => switchMode("oidc.login")}
+              >
+                OIDC
+              </button>
+            </div>
+          )}
           <form key={mode} id="signin" method="post" onSubmit={submit}>
             <label>
-              {field}
+              <span>{field}</span>
               <input
                 ref={user}
                 name={login ? "Email" : "Token"}
@@ -143,20 +155,42 @@ function SignIn({
               />
             </label>
             {mode !== "oidc.login" && (
-              <label>
-                Password
-                <input
-                  ref={password}
-                  name="Password"
-                  type="password"
-                  placeholder={
-                    login ? "Enter your password" : "At least 12 characters"
-                  }
-                  autoComplete={login ? "current-password" : "new-password"}
-                  minLength={login ? 1 : 12}
-                  required
-                />
-              </label>
+              <div className="field-group">
+                <label htmlFor="signin-password">Password</label>
+                <div className="password-wrap">
+                  <input
+                    id="signin-password"
+                    ref={password}
+                    name="Password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder={
+                      login ? "Enter your password" : "At least 12 characters"
+                    }
+                    autoComplete={login ? "current-password" : "new-password"}
+                    minLength={login ? 1 : 12}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    aria-label="Show password"
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((value) => !value)}
+                  >
+                    <svg
+                      className="icon"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      {showPassword ? (
+                        <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.7 10.7 0 0 1 12 5c5 0 9.3 3.1 11 7-1 2.2-2.6 4.1-4.6 5.3M6.6 6.6C4.4 8 2.7 9.9 1 12c1.7 3.9 6 7 11 7 1.5 0 2.9-.3 4.2-.8" />
+                      ) : (
+                        <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Zm11 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
+                      )}
+                    </svg>
+                  </button>
+                </div>
+              </div>
             )}
             {pending && (
               <p className="notice notice-info" role="status">
@@ -172,6 +206,24 @@ function SignIn({
               {pending ? "Signing in…" : label}
             </button>
           </form>
+          {primaryFlow && !pending && (
+            <div className="access-secondary">
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => switchMode("accept")}
+              >
+                Accept an invitation token
+              </button>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => switchMode("reset")}
+              >
+                Reset password with recovery token
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </main>

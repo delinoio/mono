@@ -34,9 +34,18 @@ afterEach(() => {
 
 const directory = {
   Actor: "owner",
-  Users: [{ ID: "owner" }],
+  InstallationOwner: true,
+  Users: [{ ID: "owner", Email: "owner@example.org" }],
+  Organizations: [{ ID: "org-1", Name: "Acme Org" }],
+  Teams: [{ ID: "team-1", Name: "Platform" }],
   Workspaces: [{ ID: "w", Name: "Workspace one" }],
-  Permissions: { w: ["manage_keys", "manage", "view", "use"] },
+  Services: [],
+  Bindings: [{ User: "owner", Scope: "org-1", Role: "owner" }],
+  Permissions: {
+    w: ["manage_keys", "manage", "view", "use"],
+    "org-1": ["view", "manage", "manage_roles"],
+    "team-1": ["view", "manage", "manage_roles"],
+  },
 };
 
 function mockGateway(responses: Values = {}) {
@@ -45,6 +54,12 @@ function mockGateway(responses: Values = {}) {
     login: { ID: "local" },
     "identity.list": directory,
     "usage.get": { Requests: 3, Tokens: 12, MicroUSD: 812500 },
+    "provider.list": [],
+    "credential.list": [],
+    "alias.list": [],
+    "key.list": [],
+    "status.get": [],
+    "monitor.get": { Config: { Rules: [], Publish: [] }, Deliveries: [] },
     ...responses,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -68,20 +83,30 @@ function enter(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-test("local sign-in loads current grants and sign-out clears the tab session", async () => {
+test("local sign-in modes, password visibility toggle, and sign-out clear the tab session", async () => {
   const calls = mockGateway();
   render(<Console />);
   expect(document.activeElement).toBe(screen.getByLabelText("Email address"));
-  fireEvent.click(button("Use OIDC"));
+  const passwordInput = screen.getByLabelText("Password") as HTMLInputElement;
+  expect(passwordInput.type).toBe("password");
+  fireEvent.click(button("Show password"));
+  expect(passwordInput.type).toBe("text");
+
+  fireEvent.click(button("OIDC"));
   expect(document.activeElement).toBe(screen.getByLabelText("ID token"));
   expect(screen.queryByLabelText("Password")).toBeNull();
-  fireEvent.click(button("Sign in"));
+
+  fireEvent.click(button("Accept an invitation token"));
+  expect(screen.getByLabelText("Invitation token")).toBeTruthy();
+  fireEvent.click(button("← Back to sign in"));
+
+  fireEvent.click(button("Password"));
   enter("Email address", "owner@example.org");
   enter("Password", "example password");
   fireEvent.click(button("Sign in"));
   await screen.findByText("$0.8125");
   expect(restoreSession(window)).toEqual({ ID: "local" });
-  expect(calls.map((call) => call.action)).toEqual([
+  expect(calls.slice(0, 3).map((call) => call.action)).toEqual([
     "login",
     "identity.list",
     "usage.get",
@@ -96,8 +121,20 @@ test("local sign-in loads current grants and sign-out clears the tab session", a
 test("a restored session can inspect records and submit a provider form", async () => {
   const calls = mockGateway({
     "provider.list": [
-      { Name: "Demo", Secret: "hidden-value" },
-      { Name: "Second" },
+      {
+        Name: "Demo",
+        BaseURL: "https://api.example.org/v1",
+        Secret: "hidden-value",
+        Models: {
+          "gpt-5": {
+            Status: "healthy",
+            SuccessRate: 0.999,
+            MeanLatencyMS: 142,
+            Attempts: 42,
+          },
+        },
+      },
+      { Name: "Second", BaseURL: "https://second.example.org/v1" },
     ],
     "provider.set": { Name: "Local" },
   });
@@ -108,6 +145,7 @@ test("a restored session can inspect records and submit a provider form", async 
     within(screen.getByRole("navigation")).getByText("Providers"),
   );
   await screen.findByText("Demo");
+  expect(screen.getByText("gpt-5")).toBeTruthy();
   enter("Filter providers", "demo");
   expect(screen.queryByText("Second")).toBeNull();
   fireEvent.click(button("Inspect Demo"));
@@ -130,6 +168,7 @@ test("a restored session can inspect records and submit a provider form", async 
 
 test("configuration confirmation submits exactly the previewed input", async () => {
   const calls = mockGateway({
+    "config.get": { DefaultAlias: "coding-primary", TimeoutSeconds: 60 },
     "config.preview": { Confirmation: "preview-token" },
   });
   rememberSession(window, { ID: "local" });
@@ -173,7 +212,9 @@ test("an expired restored session returns to sign-in without exposing server det
 });
 
 test("history restoration discards open forms and reloads the current directory", async () => {
-  const calls = mockGateway();
+  const calls = mockGateway({
+    "config.get": { DefaultAlias: "coding-primary" },
+  });
   rememberSession(window, { ID: "local" });
   render(<Console />);
   await screen.findByText("$0.8125");
@@ -186,7 +227,7 @@ test("history restoration discards open forms and reloads the current directory"
   const before = calls.length;
   fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
   await screen.findByText("$0.8125");
-  expect(calls.slice(before).map((call) => call.action)).toEqual([
+  expect(calls.slice(before, before + 2).map((call) => call.action)).toEqual([
     "identity.list",
     "usage.get",
   ]);
@@ -200,7 +241,11 @@ test("personal actions remain available without a workspace and self-revocation 
   rememberSession(window, { ID: "local" });
   render(<Console />);
   await screen.findByText(/No workspace selected/);
-  fireEvent.click(button("Access"));
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByRole("button", {
+      name: "Access",
+    }),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "Revoke session" }),
   );
@@ -237,11 +282,13 @@ test("grouped navigation covers every page and overview setup and copy work", as
   await screen.findByText("No records yet");
 });
 
-test("structured sections mask secrets and one-time tokens expose a copy control", async () => {
+test("policies mask secrets and virtual key issuance exposes one-time copy control", async () => {
   mockGateway({
     "policy.get": {
       Secret: "top-secret",
       Limits: { Budget: 1000000, RPM: 60 },
+      Direct: { Guard: { RedactSecrets: true } },
+      Effective: { Models: ["coding-primary"], Providers: ["openai"] },
       Rules: [{ Name: "default", Secret: "nested-secret", Enabled: true }],
     },
     "key.list": [],
@@ -256,7 +303,7 @@ test("structured sections mask secrets and one-time tokens expose a copy control
   render(<Console />);
   await screen.findByText("$0.8125");
   fireEvent.click(button("Policies"));
-  await screen.findByText("Limits");
+  await screen.findByText("Effective limits");
   expect(document.body.textContent).not.toContain("top-secret");
   expect(document.body.textContent).not.toContain("nested-secret");
   fireEvent.click(button("Virtual keys"));
@@ -329,4 +376,127 @@ test("copy controls report failure instead of success when clipboard is unavaila
     "Select and copy the token manually.",
   );
   expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
+});
+
+test("redesigned Models multi-select comparison, Requests trace waterfall, and Health services work end-to-end", async () => {
+  const calls = mockGateway({
+    "model.list": [
+      {
+        Provider: "openai",
+        ID: "gpt-5",
+        Context: 128000,
+        InputUSD: "0.0000025",
+        OutputUSD: "0.00001",
+        Features: ["tools", "vision"],
+        Stale: false,
+      },
+      {
+        Provider: "anthropic",
+        ID: "claude-sonnet-4",
+        Context: 200000,
+        InputUSD: "0.000003",
+        OutputUSD: "0.000015",
+        Features: ["tools"],
+        Stale: false,
+      },
+    ],
+    "model.compare": [
+      { Provider: "openai", ID: "gpt-5", Context: 128000 },
+      { Provider: "anthropic", ID: "claude-sonnet-4", Context: 200000 },
+    ],
+    "request.list": [
+      {
+        ID: "req_1",
+        Alias: "coding-primary",
+        Model: "gpt-5",
+        Provider: "openai",
+        Status: "200",
+        DurationMS: 1420,
+        MicroUSD: 4200,
+        Attempts: [
+          {
+            Provider: "anthropic",
+            Model: "claude-sonnet-4",
+            Status: 429,
+            DurationMS: 180,
+            Reason: "rate_limited",
+          },
+          {
+            Provider: "openai",
+            Model: "gpt-5",
+            Status: 200,
+            DurationMS: 1240,
+          },
+        ],
+      },
+    ],
+    "request.get": {
+      ID: "req_1",
+      Alias: "coding-primary",
+      Model: "gpt-5",
+      Provider: "openai",
+      Status: "200",
+      FirstMS: 310,
+      DurationMS: 1420,
+      MicroUSD: 4200,
+      Tokens: 1284,
+      Attempts: [
+        {
+          Provider: "anthropic",
+          Model: "claude-sonnet-4",
+          Status: 429,
+          DurationMS: 180,
+          Reason: "rate_limited",
+        },
+        {
+          Provider: "openai",
+          Model: "gpt-5",
+          Status: 200,
+          DurationMS: 1240,
+        },
+      ],
+    },
+    "status.get": [
+      {
+        Provider: "openai",
+        Model: "gpt-5",
+        Health: "healthy",
+        Updated: new Date().toISOString(),
+        Availability: { [new Date().toISOString().slice(0, 10)]: 99.98 },
+      },
+    ],
+  });
+
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+
+  // Models multi-select compare without JSON typing
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Models"));
+  await screen.findByText("gpt-5");
+  fireEvent.click(screen.getByLabelText("Select gpt-5 for comparison"));
+  fireEvent.click(
+    screen.getByLabelText("Select claude-sonnet-4 for comparison"),
+  );
+  fireEvent.click(button("Compare selected (2)"));
+  await screen.findByText("Request ID request-1");
+  expect(calls.find((call) => call.action === "model.compare")?.input).toEqual({
+    Models: [
+      { Provider: "openai", ID: "gpt-5" },
+      { Provider: "anthropic", ID: "claude-sonnet-4" },
+    ],
+  });
+  fireEvent.click(button("Close"));
+
+  // Requests live trace inspector
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Requests"));
+  await screen.findByText("req_1");
+  fireEvent.click(button("Inspect req_1"));
+  await screen.findByText("TTFT 310 ms");
+  expect(screen.getByText("Attempts (2)")).toBeTruthy();
+
+  // Health renders structured service cards instead of "0" indexed cards
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Health"));
+  await screen.findByText("openai / gpt-5");
+  expect(screen.getByText("Healthy")).toBeTruthy();
 });
