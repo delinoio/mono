@@ -976,6 +976,11 @@ test(
 // that the descendant was still a zombie. It prints how long after the build
 // published the descendant the fake server started. The launcher must not wait
 // for the zombie: that time stays far below the five-second grace period.
+// The launcher exits as soon as the fake server exits, and the wrapper polls
+// only every 10 ms. A fake server that exited right after it started could end
+// the launcher before the wrapper saw the start, and the wrapper then printed
+// nothing. The fake server therefore stays alive until the wrapper has printed
+// the measurement and reaped the descendant, and then it exits.
 const subreaperWrapper = `
 import ctypes, os, signal, subprocess, sys, time
 PR_SET_PDEATHSIG = 1
@@ -983,9 +988,9 @@ PR_SET_CHILD_SUBREAPER = 36
 libc = ctypes.CDLL(None, use_errno=True)
 if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
     sys.exit(97)
-pids_file, started_file = sys.argv[1], sys.argv[2]
+pids_file, started_file, released_file = sys.argv[1], sys.argv[2], sys.argv[3]
 launcher = subprocess.Popen(
-    sys.argv[3:],
+    sys.argv[4:],
     # The launcher must not outlive a wrapper that a test cleanup killed.
     preexec_fn=lambda: libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0),
 )
@@ -1005,6 +1010,7 @@ while launcher.poll() is None:
             os.waitpid(descendant, 0)
         except ChildProcessError:
             pass
+        open(released_file, "w").close()
         break
     time.sleep(0.01)
 sys.exit(launcher.wait())
@@ -1013,6 +1019,13 @@ const zombieRecordingServerProgram = `#!/bin/sh
 pid=$(cat "$PIDS_FILE")
 ps -o stat= -p "$pid" > "$PIDS_FILE.descendant-state" 2>/dev/null
 echo started > "$PIDS_FILE.started"
+# Stay alive until the wrapper released this server. The bound keeps a dead
+# wrapper from leaving the server running: 1000 polls of 10 ms.
+i=0
+while [ ! -e "$PIDS_FILE.released" ] && [ "$i" -lt 1000 ]; do
+  sleep 0.01
+  i=$((i + 1))
+done
 exit 0
 `;
 const zombieRecordingBuildScript = [
@@ -1042,10 +1055,18 @@ test(
     const wrapperFile = join(wrapperDir, "subreaper.py");
     writeFileSync(wrapperFile, subreaperWrapper);
     const startedFile = `${pidsFile}.started`;
+    const releasedFile = `${pidsFile}.released`;
     const { code, output, tmp } = await runLauncher(t, {
       env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
       goScript: zombieRecordingBuildScript,
-      wrapper: ["python3", "-I", wrapperFile, pidsFile, startedFile],
+      wrapper: [
+        "python3",
+        "-I",
+        wrapperFile,
+        pidsFile,
+        startedFile,
+        releasedFile,
+      ],
     });
 
     assert.equal(code, 0, output);

@@ -68,7 +68,13 @@ func isTransientDBError(err error) bool {
 	if errors.As(err, &connectErr) {
 		return true
 	}
-	if pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	// pgx 5.13 no longer marks a "conn closed" error that it meets while it
+	// receives a response as safe to retry, because the request may already
+	// have reached the server. The error still matches pgconn.ErrConnClosed.
+	// A retry of a guarded transaction is safe after it, so the check does
+	// not depend on SafeToRetry. Remove SafeToRetry above when no supported
+	// pgx version needs it.
+	if pgconn.SafeToRetry(err) || errors.Is(err, pgconn.ErrConnClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	var netErr net.Error
