@@ -3,8 +3,9 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
+    "dev": "node dev.mjs",
     "dev:gateway": "go run -C .. ./cmds/delino-gateway serve",
-    "test": "node --test packaging/dependencies.test.mjs"
+    "test": "node --test dev.test.mjs packaging/dependencies.test.mjs"
   },
   "dependencies": {
     "@delino-gateway/console": "workspace:*"
