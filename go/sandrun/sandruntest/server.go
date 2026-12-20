@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -355,4 +356,18 @@ func (s *Server) requireOrg(id string) (*sandrunv1.Organization, error) {
 		}
 	}
 	return nil, notFound("organization")
+}
+
+// cloneMessages deep-copies every message of a stored history so that callers
+// cannot mutate the fake's state through a returned slice. A nil or empty input
+// keeps its nil or empty form. The caller holds the mutex that guards history.
+func cloneMessages[M proto.Message](history []M) []M {
+	if history == nil {
+		return nil
+	}
+	out := make([]M, len(history))
+	for i, m := range history {
+		out[i] = proto.CloneOf(m)
+	}
+	return out
 }
