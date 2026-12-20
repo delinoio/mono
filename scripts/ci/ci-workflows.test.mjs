@@ -773,7 +773,8 @@ test("CI workflow runs each Go check in its own job", () => {
   assert.match(vetJob, /golangci\/golangci-lint-action@[0-9a-f]{40} # v/);
   assert.match(vetJob, /^\s+skip-cache: true$/m);
   const testJob = jobs.get("go-test");
-  assert.match(testJob, /^\s+run: go test -count=1 \.\/\.\.\.$/m);
+  assert.match(testJob, /^ {6}fail-fast: false$/m);
+  assert.match(testJob, /race detector\n +if: matrix.shard == 'core'/);
   assert.match(testJob, /^\s+cache: false$/m);
   assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
   assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
@@ -782,6 +783,70 @@ test("CI workflow runs each Go check in its own job", () => {
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
+});
+
+test("Linux Go jobs test each package once and propagate errors", (t) => {
+  if (spawnSync("bash", ["--version"]).error?.code === "ENOENT")
+    return t.skip("bash is not installed");
+  const job = validationJobs().get("go-test");
+  const step = job
+    .split("      - name: Test Go module\n")[1]
+    .split("      - name:")[0];
+  const script = step.split("        run: |\n")[1];
+  assert.match(step, /SHARD: \$\{\{ matrix\.shard \}\}/);
+  const prefix = "github.com/delinoio/mono/";
+  const groups = {
+    core: ["cmds/ownsand-agent", "new/pkg"],
+    ownsand: ["servers/ownsand-api", "servers/ownsand-api/internal/api"],
+    servers: [
+      "servers/ownsand-api-next",
+      "servers/sandrun-api/internal/layers",
+    ],
+  };
+  const packages = Object.values(groups)
+    .flat()
+    .map((path) => prefix + path);
+  const run = (shard, listStatus = 0, testStatus = 0) =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `
+      go() {
+        case "$1" in
+          list) printf '%s\\n' "$PACKAGES"; return "$LIST_STATUS" ;;
+          test) printf '%s\\n' "$@"; return "$TEST_STATUS" ;;
+          *) exit 99 ;;
+        esac
+      }
+      ${script}`,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          BASH_ENV: "",
+          SHARD: shard,
+          PACKAGES: packages.join("\n"),
+          LIST_STATUS: String(listStatus),
+          TEST_STATUS: String(testStatus),
+        },
+      },
+    );
+  const shards = /shard: \[([^\]]+)\]/.exec(job)[1].split(", ");
+  assert.deepEqual(shards, Object.keys(groups));
+  for (const shard of shards) {
+    const result = run(shard);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
+      "test",
+      "-count=1",
+      ...groups[shard].map((path) => prefix + path),
+    ]);
+  }
+  assert.equal(run("unknown").status, 1);
+  assert.equal(run("core", 3).status, 3);
+  assert.equal(run("servers", 0, 4).status, 4);
 });
 
 // Read-only text check: setup-go saves its cache from every ref, so no job
@@ -806,9 +871,12 @@ test("CI workflow saves the Go cache only on main", () => {
       .slice(0, save)
       .match(/^\s+if: (.*)$/gm)
       .at(-1);
+    if (name === "go-test")
+      assert.match(condition, /if: matrix\.shard == 'core' && github\.ref/);
+    else assert.match(condition, /if: github\.ref/);
     assert.match(
       condition,
-      /if: github\.ref == 'refs\/heads\/main' && steps\.go-cache\.outputs\.cache-hit != 'true'$/,
+      /github\.ref == 'refs\/heads\/main' && steps\.go-cache\.outputs\.cache-hit != 'true'$/,
       name,
     );
   }
@@ -830,6 +898,18 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
     const lineEndings = job.indexOf("core.autocrlf false");
     assert.ok(lineEndings < job.indexOf("actions/checkout@"));
   }
+  assert.match(goJob, /platform: \[macOS, Windows\]/);
+  assert.ok(
+    goJob.includes(
+      `fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["vet","test"]')`,
+    ),
+  );
+  assert.match(goJob, /Vet Go module\n +if: matrix\.check != 'test'/);
+  assert.match(
+    goJob,
+    /Vet the other build configurations of the host OS\n +if: matrix\.check != 'test'/,
+  );
+  assert.match(goJob, /Test Go module\n +if: matrix\.check != 'vet'/);
   assert.match(goJob, /^\s+run: go vet \.\/\.\.\.$/m);
   assert.match(
     goJob,
