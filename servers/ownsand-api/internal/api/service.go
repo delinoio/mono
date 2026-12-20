@@ -168,6 +168,13 @@ type Service struct {
 	// expires without waiting on the wall clock. It is nil in production.
 	importContext atomic.Pointer[func(parent context.Context) (context.Context, context.CancelFunc)]
 
+	// nextCommandWait is a test hook that replaces Timing.CommandWait for the
+	// result wait of the next PauseSandbox or ResumeSandbox command that
+	// reaches it, and is consumed by that wait. It lets a test expire one
+	// deliberately unanswered command quickly while every other command keeps
+	// the normal wait. It is nil in production.
+	nextCommandWait atomic.Pointer[time.Duration]
+
 	// afterSandboxWaitRead is a test hook for the nonterminal read before a
 	// sandbox waiter blocks. It is nil in production.
 	afterSandboxWaitRead atomic.Pointer[func(context.Context, string)]
@@ -182,6 +189,10 @@ type Service struct {
 	// undispatchedResumes holds the automatic resume attempts whose marker
 	// write failed before dispatch (see enqueueBillingResume).
 	undispatchedResumes undispatchedResumes
+	// undispatchedCallerPauses holds the caller pause attempts that never
+	// reached dispatch and whose marker clean-up failed (see
+	// releaseUndispatchedCallerPause).
+	undispatchedCallerPauses undispatchedCallerPauses
 }
 
 // LeaseHolder reports whether this instance holds the instance lease.
@@ -463,6 +474,20 @@ func errRateLimited(retry time.Duration) error {
 func (s *Service) internal(ctx context.Context, op string, err error) error {
 	if ce := new(connect.Error); errors.As(err, &ce) {
 		return err
+	}
+	// A connection attempt that reached its own connect timeout carries
+	// context.DeadlineExceeded as its cause, but the request deadline did not
+	// run out. While the request context is live it is an internal failure
+	// that operators must see in the log. Once the request context has ended,
+	// that end is the status of the request, so fall through to the checks
+	// below with the request context error.
+	if isConnectTimeout(err) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		} else {
+			s.Logger.ErrorContext(ctx, "internal_error", slog.String("op", op), slog.Any("error", err))
+			return connect.NewError(connect.CodeInternal, errors.New("internal error"))
+		}
 	}
 	// A deadline that ran out is not a cancellation: report it as
 	// deadline_exceeded so callers can tell a slow request from an abandoned

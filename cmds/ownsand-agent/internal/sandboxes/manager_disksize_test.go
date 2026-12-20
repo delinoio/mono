@@ -3,9 +3,13 @@
 package sandboxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,5 +50,35 @@ func TestCreateReportsRequestedAndMinimumDiskSize(t *testing.T) {
 				t.Fatalf("pending clean-ups = %d, want 1", got)
 			}
 		})
+	}
+}
+
+// TestCreateKeepsLinuxBaseImageLookupCauseInLogOnly checks that a base image
+// lookup failure that is not an absent image reaches the agent log with its
+// cause, while the command result stays a generic internal failure without the
+// host path.
+func TestCreateKeepsLinuxBaseImageLookupCauseInLogOnly(t *testing.T) {
+	t.Parallel()
+	logs := &bytes.Buffer{}
+	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	e.rt.createErr = fmt.Errorf("the Linux base image lookup failed: %w",
+		&fs.PathError{Op: "stat", Path: "/secret/rootfs.ext4", Err: errors.New("too many levels of symbolic links")})
+
+	_, err := e.m.Create(context.Background(), cmd)
+	var commandErr *CommandError
+	if !errors.As(err, &commandErr) || commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+		t.Fatalf("create error = %v, want INTERNAL", err)
+	}
+	if commandErr.Message != "sandbox VM could not start" {
+		t.Fatalf("message = %q, want the generic message", commandErr.Message)
+	}
+	if strings.Contains(commandErr.Message, "/secret") {
+		t.Fatalf("message %q carries a host path", commandErr.Message)
+	}
+	for _, want := range []string{"sandbox create failed", "lookup failed", "too many levels of symbolic links"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log %q lacks %q", logs.String(), want)
+		}
 	}
 }

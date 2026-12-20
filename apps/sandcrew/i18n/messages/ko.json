@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "재개 다시 시도",
   "chat.state.paused": "세션이 일시 중지되어 vCPU와 메모리가 할당되어 있지 않습니다. 세션을 재개하려면 메시지를 보내거나 권한 요청에 응답하세요.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "세션을 일시 중지하는 중입니다. 일시 중지된 후 새 메시지를 보내면 세션이 재개됩니다.",
+  "chat.state.pausing": "세션을 일시 중지하는 중입니다. 지금 메시지를 보낼 수 있습니다. 일시 중지가 완료되면 세션이 재개됩니다.",
   "chat.state.resumeQueued": "세션이 실행되는 기기에 여유 용량이 생길 때까지 SandRun 대기열에서 재개를 기다립니다.",
   "chat.state.resuming": "세션을 재개하는 중입니다.",
   "chat.state.disconnected": "세션이 실행되는 기기가 오프라인입니다. 기기가 다시 온라인 상태가 되면 세션이 계속됩니다.",

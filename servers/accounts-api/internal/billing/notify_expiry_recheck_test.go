@@ -4,9 +4,12 @@ package billing
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // expiryNoticeState returns the number of credit expiry notifications of a
@@ -179,5 +182,78 @@ func TestExpireGrantsUsesPostLockTime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// expiryNoticeAmount returns the amount in the queued expiry notification of a
+// grant.
+func (f *fixture) expiryNoticeAmount(grantID string) string {
+	f.t.Helper()
+	var amount string
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT details->>$2 FROM billing_notifications WHERE dedup_key = $1`,
+		"credit_expiry/"+grantID, notifyDetailAmount).Scan(&amount); err != nil {
+		f.t.Fatal(err)
+	}
+	return amount
+}
+
+// TestQueueExpiryNoticesKeepsConsumedGrantEligibleForRestoredCredit checks that
+// a notice job that selected a grant and finds its credit consumed after the
+// lock wait queues no notice and sets no marker. When a reversal then restores
+// credit before the expiry, two later runs queue exactly one notice with the
+// restored amount.
+func TestQueueExpiryNoticesKeepsConsumedGrantEligibleForRestoredCredit(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	grantID := f.grant(acct, LedgerSubscriptionCredit, 10*usd)
+	expire := GrantExpireTime(f.clock.Now())
+	f.clock.Set(expire.Add(-time.Hour))
+
+	holderPID, release := f.holdAccountLock(acct)
+	result := startWorker(t, ctx(), release, f.s.QueueExpiryNotices)
+	f.waitForAccountLockWait(holderPID)
+	// Usage consumes the credit after the job selected the grant. The grant
+	// row is not locked yet, because the job waits for the account lock. The
+	// balance changes after the job, because the holder locks the account row.
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE credit_grants SET remaining_usd_micros = 0 WHERE credit_grant_id = $1`,
+		grantID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = 0 WHERE billing_account_id = $1`,
+		acct); err != nil {
+		t.Fatal(err)
+	}
+	if notices, marked := f.expiryNoticeState(grantID); notices != 0 || marked {
+		t.Fatalf("consumed grant: %d notices, marked %v; want none", notices, marked)
+	}
+
+	// A reversal restores part of the credit before the expiry.
+	f.clock.Set(expire.Add(-time.Minute))
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		a, err := lockAccount(ctx(), tx, acct)
+		if err != nil {
+			return err
+		}
+		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", 4*usd, f.clock.Now())
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []string{"first run", "second run"} {
+		if err := f.s.QueueExpiryNotices(ctx()); err != nil {
+			t.Fatal(err)
+		}
+		if notices, marked := f.expiryNoticeState(grantID); notices != 1 || !marked {
+			t.Fatalf("%s: got %d notices and marked=%v, want 1 notice and marked=true", run, notices, marked)
+		}
+		if got, want := f.expiryNoticeAmount(grantID), fmt.Sprint(4*usd); got != want {
+			t.Fatalf("%s: notice amount %s, want %s", run, got, want)
+		}
 	}
 }

@@ -42,6 +42,8 @@ import {
 import {
   type GetOwnSandLinkResponse,
   type OwnSandLink,
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkRemovalInProgressSchema,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
@@ -120,8 +122,15 @@ function credentialText(
     : t("integrations.credential.notSet");
 }
 
+/**
+ * The OwnSand key dialog. The last three kinds are read-only outcomes of a
+ * conflict: the key is cleared, the form is disabled and the dialog explains
+ * why, while the link query refreshes behind it.
+ */
 type OwnSandLinkDialog =
-  | { kind: "link" | "stale-replacement" }
+  | {
+      kind: "link" | "stale-replacement" | "removal-blocked" | "existing-link";
+    }
   | { kind: "replace"; target: OwnSandLinkIdentity };
 
 type OwnSandLinkIdentity = Pick<
@@ -202,11 +211,14 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   );
   const getCachedLink = () =>
     queryClient.getQueryData<GetOwnSandLinkResponse>(linkQueryKey)?.link;
-  const markReplacementStale = () => {
-    setDialog({ kind: "stale-replacement" });
+  const showConflict = (
+    kind: "stale-replacement" | "removal-blocked" | "existing-link",
+  ) => {
+    setDialog({ kind });
     setApiKey("");
     setErrors({});
   };
+  const markReplacementStale = () => showConflict("stale-replacement");
   const close = () => {
     setDialog(undefined);
     // Credential inputs are cleared, so the value exists only until it is sent.
@@ -232,8 +244,19 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   ) {
     markReplacementStale();
   }
-  const replacementUnavailable = dialog?.kind === "stale-replacement";
-  const replacing = dialog?.kind === "replace" || replacementUnavailable;
+  const conflictNotice: MessageKey | undefined =
+    dialog?.kind === "stale-replacement"
+      ? "integrations.ownSand.dialog.stale"
+      : dialog?.kind === "removal-blocked"
+        ? "integrations.ownSand.dialog.removalBlocked"
+        : dialog?.kind === "existing-link"
+          ? "integrations.ownSand.dialog.linkExists"
+          : undefined;
+  const replacementUnavailable = conflictNotice !== undefined;
+  const replacing =
+    dialog?.kind === "replace" ||
+    dialog?.kind === "stale-replacement" ||
+    dialog?.kind === "removal-blocked";
 
   return (
     <section className="section" aria-labelledby="ownsand-title">
@@ -336,12 +359,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
         }
         submitDisabled={replacementUnavailable}
         onSubmit={async (opening) => {
-          if (
-            !admin ||
-            dialog === undefined ||
-            dialog.kind === "stale-replacement"
-          )
-            return;
+          if (!admin || dialog === undefined || replacementUnavailable) return;
           // A refresh may update the cache before React displays the result.
           if (
             dialog.kind === "replace" &&
@@ -380,6 +398,10 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                   dialog.kind === "replace"
                     ? dialog.target.ownsandLinkId
                     : undefined,
+                // The first link must not replace a link that another admin
+                // committed after this form opened. An older server ignores
+                // the field and keeps its create-or-replace behavior.
+                createOnly: dialog.kind === "link",
               },
             );
             await refreshAfterLinkChange(
@@ -388,13 +410,29 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
               issuingTransport,
             );
           } catch (err) {
-            if (
-              dialog.kind !== "replace" ||
-              ConnectError.from(err).code !== Code.FailedPrecondition
+            const failure = ConnectError.from(err);
+            if (failure.code !== Code.FailedPrecondition) throw err;
+            let conflict:
+              | "stale-replacement"
+              | "removal-blocked"
+              | "existing-link"
+              | undefined;
+            if (dialog.kind === "replace") {
+              // Only the typed detail separates a removal in progress from a
+              // missing or different link; both use failed_precondition.
+              conflict =
+                failure.findDetails(OwnSandLinkRemovalInProgressSchema).length >
+                0
+                  ? "removal-blocked"
+                  : "stale-replacement";
+            } else if (
+              dialog.kind === "link" &&
+              failure.findDetails(OwnSandLinkAlreadyExistsSchema).length > 0
             ) {
-              throw err;
+              conflict = "existing-link";
             }
-            if (opening.isCurrent()) markReplacementStale();
+            if (conflict === undefined) throw err;
+            if (opening.isCurrent()) showConflict(conflict);
             await queryClient.invalidateQueries({
               queryKey: linkQueryKey,
               exact: true,
@@ -404,9 +442,9 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
           if (opening.isCurrent()) close();
         }}
       >
-        {replacementUnavailable ? (
+        {conflictNotice !== undefined ? (
           <div className="notice notice-error" role="alert">
-            <p>{t("integrations.ownSand.dialog.stale")}</p>
+            <p>{t(conflictNotice)}</p>
           </div>
         ) : null}
         {dialog?.kind === "link" ? (

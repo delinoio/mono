@@ -103,6 +103,12 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
+	// withheld is set when updateIfRecheck saved a pause or resume that it
+	// did not publish, because the maximum TTL passed during the save. It
+	// holds the last record that the control plane received. The saved record
+	// stays unpublished until the end that took precedence supersedes it, so
+	// every report to the control plane uses reportedRecordLocked.
+	withheld *withheldRecord
 	// runtimeStateUncertain requires Pause or Resume to confirm the live
 	// state before the manager can admit another snapshot.
 	runtimeStateUncertain bool
@@ -138,6 +144,28 @@ type sandbox struct {
 	endState       ownsandv1.SandboxState
 	idleDirty      bool
 	lastIdleReport time.Time
+}
+
+// withheldRecord pairs an unpublished saved revision with the last record that
+// the control plane received for the same sandbox.
+type withheldRecord struct {
+	// revision is the revision of the saved record that was not published.
+	revision uint64
+	// published is the record as the control plane last saw it.
+	published Record
+}
+
+// reportedRecordLocked returns the record that the control plane may see for
+// sb. It is sb.rec, unless the current revision was saved without being
+// published: then it is the last published record. A newer revision, such as
+// the DELETING record of the end that took precedence, supersedes the withheld
+// one without a reset, because the comparison uses the revision. The caller
+// holds m.mu.
+func (sb *sandbox) reportedRecordLocked() *Record {
+	if w := sb.withheld; w != nil && sb.rec.Revision == w.revision {
+		return &w.published
+	}
+	return &sb.rec
 }
 
 type cleanupSource uint8
@@ -549,6 +577,7 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, 
 		return nil, errSandboxGone
 	}
 	before := sb.rec.State
+	published := *sb.reportedRecordLocked()
 	err := m.commitLocked(&sb.rec, change)
 	if err == nil {
 		if recheck {
@@ -558,7 +587,10 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, 
 			if !guard() {
 				// Keep pauseResumeSavePending as the change set it: the
 				// saved record is not published, and the Tick that ends the
-				// sandbox does not save it again.
+				// sandbox does not save it again. Reports to the control
+				// plane keep the last published record until that end
+				// commits a newer revision.
+				sb.withheld = &withheldRecord{revision: sb.rec.Revision, published: published}
 				m.mu.Unlock()
 				return nil, errSandboxGone
 			}
@@ -661,6 +693,33 @@ func (m *Manager) touch(id string, keepElapsed bool) {
 	}
 	sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
 	sb.idleDirty = true
+}
+
+// DiskSetupCompleteSandboxIDs lists, in ascending order, the base-image
+// sandboxes that are still CREATING in the published state but whose runtime
+// create has returned, so the runtime finished their disk setup. A free-disk
+// sample that the agent takes after this call already accounts for those
+// disks; the capability report sends the list together with the sample so
+// that the control plane can stop deducting those reservations. A sandbox
+// whose runtime create is still running, and a create from a snapshot (the
+// snapshot clone is outside this accounting), is not listed.
+func (m *Manager) DiskSetupCompleteSandboxIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.diskSetupCompleteLocked()
+}
+
+// diskSetupCompleteLocked is DiskSetupCompleteSandboxIDs for a caller that
+// holds m.mu.
+func (m *Manager) diskSetupCompleteLocked() []string {
+	var ids []string
+	for id, sb := range m.sandboxes {
+		if sb.vm != nil && sb.rec.SnapshotID == "" && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // SetLimits records the device limits of a configuration message.
@@ -1388,6 +1447,7 @@ func (m *Manager) commitEndStart(sb *sandbox, reason ownsandv1.SandboxEndReason)
 	sb.rec.State, sb.rec.EndReason, sb.rec.PausedAtEnd = rec.State, rec.EndReason, rec.PausedAtEnd
 	sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
 	sb.pauseResumeSavePending = false
+	sb.withheld = nil
 	sb.snapshotPausedVM = nil
 	sb.vmExitPending = false
 	entry := sb.rec.Entry(m.epoch)
@@ -1539,7 +1599,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	if !pause {
 		from, to = to, from
 	}
-	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.rec.Entry(m.epoch)
+	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.reportedRecordLocked().Entry(m.epoch)
 	uncertain := sb.runtimeStateUncertain
 	switch {
 	case state != from && state != to:
@@ -1592,11 +1652,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 	}
 	if !pause {
-		clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := guest.SetClock(clockCtx, m.now()); err != nil {
-			m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)
-		}
-		cancel()
+		m.setGuestClockAfterResume(ctx, id, guest)
 	}
 	// A resumed VM can exit after the runtime reported the resume, while the
 	// exit watcher still waits for the command lock that this command holds.
@@ -1643,6 +1699,24 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	return updated, err
 }
 
+// setGuestClockAfterResume sets the guest clock from the host clock after the
+// runtime resumed the VM of a sandbox. The guest clock stands still while the
+// VM is paused, so every successful resume must follow with this call: the
+// explicit resume and both recoveries that resume a VM after a failed pause.
+// It samples the host time after the resume, bounds the call with its own
+// timeout under parent and never holds m.mu. The update is best effort: a
+// failure only logs a warning, because the VM is already running.
+func (m *Manager) setGuestClockAfterResume(parent context.Context, id string, guest *guestclient.Client) {
+	if guest == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	if err := guest.SetClock(ctx, m.now()); err != nil {
+		m.logger.Warn("set guest clock after resume failed", "sandbox_id", id, "error", err)
+	}
+}
+
 // pauseResumeAdmissionLocked checks the queued command with m.mu held.
 func (m *Manager) pauseResumeAdmissionLocked(ctx context.Context, sb *sandbox) error {
 	if err := ctx.Err(); err != nil {
@@ -1687,13 +1761,14 @@ func (m *Manager) saveCurrentRecordLocked(sb *sandbox) error {
 //
 // The undo calls the runtime directly and uses a fresh bounded context: the
 // request context can already be canceled, and the undo must not depend on it.
+// An undo that resumes the VM also sets the guest clock, like an explicit resume.
 func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.SandboxState, updateErr error) error {
 	m.mu.Lock()
 	if sb.rec.State != from {
 		m.mu.Unlock()
 		return updateErr
 	}
-	vm := sb.vm
+	vm, guest := sb.vm, sb.guest
 	sb.runtimeStateUncertain = true
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1713,6 +1788,11 @@ func (m *Manager) undoRuntimeMove(sb *sandbox, id string, from ownsandv1.Sandbox
 	sb.runtimeStateUncertain = false
 	m.mu.Unlock()
 	m.logger.Warn("undid the runtime move after a failed record update", "sandbox_id", id, "state", from.String(), "error", updateErr)
+	if from == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		// The undo resumed the VM: the guest clock stood still while it was
+		// paused. A failed clock update never changes the returned error.
+		m.setGuestClockAfterResume(context.WithoutCancel(ctx), id, guest)
+	}
 	return updateErr
 }
 
@@ -1731,7 +1811,7 @@ func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 		m.mu.Unlock()
 		return
 	}
-	id, vm, state := sb.rec.SandboxID, sb.vm, sb.rec.State
+	id, vm, guest, state := sb.rec.SandboxID, sb.vm, sb.guest, sb.rec.State
 	m.mu.Unlock()
 	var move func(context.Context, vmruntime.VM) error
 	switch state {
@@ -1755,6 +1835,12 @@ func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 	}
 	m.mu.Unlock()
 	m.logger.Info("restored the recorded sandbox state", "sandbox_id", id, "state", state.String())
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		// The move resumed the VM: the guest clock stood still while it was
+		// paused. The update runs outside m.mu on its own bounded context and
+		// leaves the record, its revision and the idle deadline unchanged.
+		m.setGuestClockAfterResume(context.WithoutCancel(ctx), id, guest)
+	}
 }
 
 // endReasonAt applies paused TTL rules even while the confirmed pause waits
@@ -1894,7 +1980,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				if resend && !sb.rec.Acked {
 					// The retry may fail to save, so keep the last saved
 					// record visible to the control plane meanwhile.
-					unacked = append(unacked, sb.rec.Entry(m.epoch))
+					unacked = append(unacked, sb.reportedRecordLocked().Entry(m.epoch))
 				}
 				continue
 			}
@@ -1929,7 +2015,7 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			sb.lastIdleReport = now
 		}
 		if resend && !sb.rec.Acked {
-			unacked = append(unacked, sb.rec.Entry(m.epoch))
+			unacked = append(unacked, sb.reportedRecordLocked().Entry(m.epoch))
 		}
 	}
 	// A live record owns its VM. Its end calls runtime Delete, so the
@@ -2162,7 +2248,7 @@ func (m *Manager) StateEntry(id string) *ownsandv1.SandboxStateEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if sb := m.sandboxes[id]; sb != nil {
-		return sb.rec.Entry(m.epoch)
+		return sb.reportedRecordLocked().Entry(m.epoch)
 	}
 	return nil
 }
@@ -2181,7 +2267,7 @@ func (m *Manager) PauseResumeFenceEntry(id string) (*ownsandv1.SandboxStateEntry
 	if (sb.runtimeStateUncertain || sb.snapshotPausedVM != nil) && sb.rec.Live() {
 		return nil, true
 	}
-	return sb.rec.Entry(m.epoch), true
+	return sb.reportedRecordLocked().Entry(m.epoch), true
 }
 
 // StateReport returns the full state of the device for a new channel.
@@ -2202,8 +2288,9 @@ func (m *Manager) StateReport(seq uint64, builtImages []ownsandv1.BaseImage) *ow
 	slices.Sort(ids)
 	for _, id := range ids {
 		if sb := m.sandboxes[id]; sb != nil {
-			report.Sandboxes = append(report.Sandboxes, sb.rec.Entry(m.epoch))
-			revs[id] = sb.rec.Revision
+			reported := sb.reportedRecordLocked()
+			report.Sandboxes = append(report.Sandboxes, reported.Entry(m.epoch))
+			revs[id] = reported.Revision
 		} else {
 			// Counter zero precedes every saved revision in this epoch.
 			// A receipt has no record to acknowledge.
@@ -2298,7 +2385,7 @@ func (m *Manager) Entries() []*ownsandv1.SandboxStateEntry {
 	defer m.mu.Unlock()
 	var out []*ownsandv1.SandboxStateEntry
 	for _, sb := range m.sandboxes {
-		out = append(out, sb.rec.Entry(m.epoch))
+		out = append(out, sb.reportedRecordLocked().Entry(m.epoch))
 	}
 	return out
 }

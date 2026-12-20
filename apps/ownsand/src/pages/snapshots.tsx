@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
@@ -9,6 +9,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type ListSnapshotsResponse,
   type Snapshot,
   SnapshotService,
   type Template,
@@ -407,6 +408,18 @@ export function SnapshotsPage() {
         submitDisabled={sourceUnavailable}
         onSubmit={async (opening) => {
           if (!templateFrom || sourceUnavailable) return;
+          // The list cache can change before the dialog rerenders, so read the
+          // source row again at submit time. Only a cached row that is present
+          // and not READY blocks; an omitted row keeps the render-time rule.
+          const cachedSource = queryClient
+            .getQueryData<InfiniteData<ListSnapshotsResponse>>(
+              snapshotListOptions(transport, organizationId, "management")
+                .queryKey,
+            )
+            ?.pages.flatMap((page) => page.snapshots)
+            .find((row) => row.snapshotId === templateFrom.snapshotId);
+          if (cachedSource && cachedSource.state !== SnapshotState.READY)
+            return;
           // The API limit counts UTF-8 bytes of the trimmed name, so a native
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.
@@ -507,7 +520,7 @@ function ShowMore({
   list: ReturnType<typeof useSnapshots> | ReturnType<typeof useTemplates>;
 }) {
   const { t } = useI18n();
-  const { boundary, pages, hasNextPage, fetchNextPage } = list;
+  const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage } = list;
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
   if (!hasNextPage) return <MorePagesNotice noun={noun} pages={pages} />;
 
@@ -522,7 +535,11 @@ function ShowMore({
       <Button
         variant={ButtonVariant.Secondary}
         aria-label={t(SHOW_MORE_LABELS[noun])}
-        disabled={boundary.isFetching}
+        // A refresh that waits for the network (`fetchStatus: "paused"`) is
+        // not `isFetching`, and `fetchNextPage({ cancelRefetch: false })`
+        // would join it instead of requesting the current continuation token.
+        // The button stays disabled until the query is idle.
+        disabled={boundary.isFetching || isRefreshPaused}
         onClick={() => void fetchNextPage({ cancelRefetch: false })}
       >
         {t("common.showMore")}

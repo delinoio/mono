@@ -78,6 +78,11 @@ type writeEntry struct {
 	target string // path that the finish renames to
 	tmp    string
 	file   *os.File
+	// stageDir is the pinned destination directory of a live write on Unix.
+	// It is nil for recovered writes and on other platforms. Cleanup removes
+	// the staging name through it, so a renamed destination directory does
+	// not leave the link behind. See pinStagingDir.
+	stageDir *os.Root
 	// modeFile keeps the original Unix object accessible after a failed
 	// finish, even if its mode denies read and write access.
 	modeFile   *os.File
@@ -128,8 +133,24 @@ type writeManager struct {
 	reservationName string
 	// unreadableRecords holds canonical names that a new write must not replace.
 	unreadableRecords map[string]struct{}
-	// removeFile removes a staging file; tests replace it to fail a cleanup.
+	// removeFile removes a staging file by path; tests replace it to fail a
+	// cleanup. Production leaves it nil: cleanup then removes the staging name
+	// through the pinned directory, or by path when no directory is pinned.
 	removeFile func(string) error
+	// removeRecord removes a write record at the end of a cleanup; tests
+	// replace it to hold the cleanup at that step. Production uses
+	// removeWriteRecord.
+	removeRecord func(string) error
+	// entryContended is nil in production. Tests set it to observe that a
+	// call for an existing write found the entry lock held by another call and
+	// is about to block on it.
+	entryContended func(writeID string)
+	// publishHook is nil in production. A test sets it before it admits a
+	// write to replace the publication step of this manager only, so the test
+	// need not replace the package-level publishStaging that other servers in
+	// the process read. Set it before the first write is admitted: the
+	// manager reads it without a lock.
+	publishHook func(e *writeEntry, identity fileIdentity) error
 }
 
 // newWriteManager returns a manager that keeps its write records in stateDir and
@@ -143,7 +164,7 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		retention:         OperationRetention,
 		logger:            logger,
 		unreadableRecords: make(map[string]struct{}),
-		removeFile:        os.Remove,
+		removeRecord:      removeWriteRecord,
 	}
 	if stateDir != "" {
 		statePath, err := filepath.Abs(stateDir)
@@ -265,6 +286,18 @@ func (m *writeManager) initialize(e *writeEntry, path string) error {
 	return nil
 }
 
+// lockEntry locks the entry of an existing write. A test probe observes a call
+// that has to wait for another call on the entry.
+func (m *writeManager) lockEntry(e *writeEntry) {
+	if m.entryContended != nil {
+		if e.mu.TryLock() {
+			return
+		}
+		m.entryContended(e.id)
+	}
+	e.mu.Lock()
+}
+
 // apply handles one WriteFile call.
 func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
 	if len(req.GetData()) > datapath.MaxFileChunkSize {
@@ -278,7 +311,7 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 		return nil, err
 	}
 	if !initialize {
-		e.mu.Lock()
+		m.lockEntry(e)
 	}
 	defer e.mu.Unlock()
 	if initialize {
@@ -304,6 +337,16 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	if e.recovered {
 		// The earlier helper process lost the written ranges and open file.
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write was lost in a helper restart")
+	}
+	// Enforce the retention deadline at admission. The sweep only runs
+	// periodically, so a continuation or an identical finish replay can reach
+	// an entry that is already past its deadline but not yet swept. Such a call
+	// must not write, refresh lastChunk or return the cached receipt. Marking
+	// the entry gone keeps later calls on the same answer; the next sweep
+	// cleans up the staging files and the entry (expire handles gone entries).
+	if m.pastRetention(e) {
+		e.gone = true
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
 	}
 	if req.GetPath() != "" && nativePath(req.GetPath()) != e.path {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write_id is bound to another path")
@@ -354,6 +397,17 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	e.result = resp
 	m.logger.Info("write finished", "write_id", req.GetWriteId(), "size_bytes", finish.GetSizeBytes())
 	return resp, nil
+}
+
+// pastRetention reports whether the write reached its retention deadline: the
+// retention time since the last accepted chunk, or since the finish for a
+// finished write. It runs with e locked.
+func (m *writeManager) pastRetention(e *writeEntry) bool {
+	now := m.now()
+	if e.finished {
+		return now.Sub(e.finishedAt) >= m.retention
+	}
+	return now.Sub(e.lastChunk) >= m.retention
 }
 
 func fieldsOf(req *ownsandv1.WriteFileRequest) finishFields {
@@ -447,7 +501,7 @@ func (e *writeEntry) ensureOpen() error {
 	}
 	f, err := openStagingFile(e.tmp, stagingReopenFlags, 0)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if isAbsentError(err) {
 			return e.retire()
 		}
 		if e.modeFile != nil {
@@ -478,7 +532,7 @@ func (e *writeEntry) ensureOpen() error {
 func (e *writeEntry) checkStagingPath() error {
 	current, err := identityOfPath(e.tmp)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case isAbsentError(err):
 		return e.retire()
 	case err != nil:
 		return fsError("write", err)
@@ -493,6 +547,13 @@ func (e *writeEntry) closeFile() {
 	if e.file != nil {
 		e.file.Close()
 		e.file = nil
+	}
+}
+
+func (e *writeEntry) closeStageDir() {
+	if e.stageDir != nil {
+		e.stageDir.Close()
+		e.stageDir = nil
 	}
 }
 
@@ -562,7 +623,11 @@ func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish
 		}
 		e.publication = true
 	}
-	if err := publishStaging(e, identity); err != nil {
+	publish := publishStaging
+	if m.publishHook != nil {
+		publish = m.publishHook
+	}
+	if err := publish(e, identity); err != nil {
 		if errors.Is(err, errUnverifiedStaging) {
 			e.closeModeFile()
 			return e.retire()
@@ -584,6 +649,7 @@ func (m *writeManager) closeStagingFiles() {
 	for _, e := range m.entries {
 		e.closeFile()
 		e.closeModeFile()
+		e.closeStageDir()
 	}
 }
 
@@ -618,6 +684,15 @@ func (m *writeManager) sweep(now time.Time) {
 // expire runs with e locked. No other goroutine can retire or replace this
 // entry between the identity check and eviction.
 func (m *writeManager) expire(e *writeEntry, now time.Time) {
+	if !e.gone && e.finished && !e.stagingCleaned && now.Sub(e.finishedAt) < m.retention {
+		// The finish succeeded but its staging cleanup failed. The receipt
+		// stays live for the retention time, so retry the cleanup on this
+		// sweep and keep the entry, its files and its fence unchanged.
+		if err := m.cleanStaging(e); err != nil {
+			m.logger.Warn("clean up finished write failed", "write_id", e.id, "error", sanitizedError(err))
+		}
+		return
+	}
 	if !e.gone && ((!e.finished && now.Sub(e.lastChunk) < m.retention) ||
 		(e.finished && now.Sub(e.finishedAt) < m.retention)) {
 		return

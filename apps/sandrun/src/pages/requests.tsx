@@ -32,6 +32,7 @@ import {
   invalidateServices,
   PAGE_SIZE,
 } from "../api.ts";
+import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
 import {
   canceledDevSession,
   endCachedDevSession,
@@ -173,7 +174,14 @@ export function RequestsPage() {
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
-  const list = useInfiniteQuery(listOptions);
+  // A failed continuation keeps its loaded rows and retry until the person
+  // retries it. An automatic refresh would restart at the first page.
+  const list = useInfiniteQuery({
+    ...listOptions,
+    refetchOnMount: refetchUnlessContinuationFailed,
+    refetchOnReconnect: refetchUnlessContinuationFailed,
+    refetchOnWindowFocus: refetchUnlessContinuationFailed,
+  });
   const cancel = useMutation(WorkService.method.cancelRequest, {
     onSuccess: async (response) => {
       // Hide the canceled dev session in the cached Dev Sessions lists before

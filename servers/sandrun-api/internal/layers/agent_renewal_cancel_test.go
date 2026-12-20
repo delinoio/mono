@@ -165,7 +165,7 @@ func TestDevinRenewalRacesCancellationOnAnotherReplica(t *testing.T) {
 	default:
 	}
 	openClaim()
-	eventually(t, "the renewal to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
+	eventuallyCtx(t, "the renewal to settle", noPendingAdmission(w.env.DB.Pool, w.org.ID))
 	openRelease()
 	select {
 	case err := <-canceled:
@@ -176,17 +176,30 @@ func TestDevinRenewalRacesCancellationOnAnotherReplica(t *testing.T) {
 		t.Fatal("CancelRequest did not return")
 	}
 
-	eventually(t, "the canceled request's claim to be released", func() bool {
-		claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+	eventuallyCtx(t, "the canceled request's claim to be released", claimObservation(w.l.Agents, req.GetRequestId(), func(claim *agent.Claim) bool {
 		phase, acceptor := fake.State(sid)
-		if err != nil {
-			return false
-		}
 		if phase == "claimed" && acceptor == workerID && claim.State == agent.ClaimReleased {
 			t.Fatalf("the stored claim is released while the vendor claim %q is active", acceptor)
 		}
 		return phase == "pending" && claim.State == agent.ClaimReleased
-	})
+	}))
 	assertNoPendingAdmission(t, w.env, w.org.ID)
 	t.Log("A cancellation on another replica raced the renewal. The vendor claim ended and the stored claim is released, with no marker left.")
+}
+
+// claimObservation is an eventuallyCtx observation of a stored claim. It reads
+// the claim under the observation context and retries a read that fails while
+// the observation is active. Once the observation ended, it reports the read
+// error, so the wait names the condition that timed out.
+func claimObservation(agents *agent.Hub, requestID string, holds func(*agent.Claim) bool) observeCondition {
+	return func(ctx context.Context) (bool, error) {
+		claim, err := agents.Claim(ctx, requestID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, err
+			}
+			return false, nil
+		}
+		return holds(claim), nil
+	}
 }

@@ -122,6 +122,9 @@ func TestRunUsageErrorUsesConfigErrorHandler(t *testing.T) {
 }
 
 func TestCLIEnrollStatusReset(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	// Inherited OWNSAND_AGENT_* variables of the caller must not reach run.
 	clearAgentEnv(t)
 	cp := testcp.New(t)
@@ -163,6 +166,9 @@ func TestCLIEnrollStatusReset(t *testing.T) {
 }
 
 func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	t.Setenv("NO_COLOR", "1")
 	dir := t.TempDir()
@@ -245,6 +251,9 @@ func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 }
 
 func TestCLIEnrollRejectsMissingOrganizationIDAndRetries(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	t.Setenv("NO_COLOR", "1")
 	dir := t.TempDir()
@@ -289,6 +298,9 @@ func TestCLIEnrollRejectsMissingOrganizationIDAndRetries(t *testing.T) {
 }
 
 func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	cp := testcp.New(t)
 	for _, tc := range []struct {
@@ -417,6 +429,56 @@ func TestCLIVersionIgnoresInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestCLIVersionUsageIgnoresStateDirEnvironment(t *testing.T) {
+	clearAgentEnv(t)
+	dirs := []string{filepath.Join(t.TempDir(), "state-a"), filepath.Join(t.TempDir(), "state-b")}
+	for _, args := range [][]string{{"version", "--help"}, {"version", "--bogus"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var usages []string
+			for _, dir := range dirs {
+				t.Setenv("OWNSAND_AGENT_STATE_DIR", dir)
+				var stdout, stderr bytes.Buffer
+				if code := run(args, nil, &stdout, &stderr); code != exitUsage {
+					t.Fatalf("exit code = %d, stderr = %q; want %d", code, stderr.String(), exitUsage)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("stdout = %q; want empty", stdout.String())
+				}
+				if strings.Contains(stderr.String(), dir) {
+					t.Errorf("usage = %q; must not contain the state directory %q", stderr.String(), dir)
+				}
+				usages = append(usages, stderr.String())
+			}
+			if usages[0] != usages[1] {
+				t.Errorf("usage differs between state directories:\n%q\n%q", usages[0], usages[1])
+			}
+			if !strings.Contains(usages[0], "-state-dir") {
+				t.Errorf("usage = %q; want it to still describe the flags", usages[0])
+			}
+		})
+	}
+}
+
+func TestCLIVersionAcceptsExplicitStateDir(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("OWNSAND_AGENT_STATE_DIR", filepath.Join(t.TempDir(), "ignored"))
+	for _, args := range [][]string{
+		{"version"},
+		{"version", "--state-dir=/synthetic/explicit", "--"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, nil, &stdout, &stderr); code != exitOK {
+			t.Fatalf("%v: exit code = %d, stderr = %q; want %d", args, code, stderr.String(), exitOK)
+		}
+		if got, want := stdout.String(), version.Version+"\n"; got != want {
+			t.Errorf("%v: stdout = %q; want %q", args, got, want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%v: stderr = %q; want empty", args, stderr.String())
+		}
+	}
+}
+
 type cliOutputErrorWriter struct {
 	output bytes.Buffer
 	accept int
@@ -491,19 +553,30 @@ func TestCLIMisc(t *testing.T) {
 			}
 		})
 	}
-	t.Setenv("OWNSAND_AGENT_STATE_DIR", t.TempDir())
-	if code := run([]string{"run"}, nil, &out, &errb); code != exitNotEnrolled {
-		t.Fatalf("run without enrollment: %d", code)
-	}
-	// Under launchd (hidden marker flag) a missing enrollment exits 0, so
-	// that KeepAlive SuccessfulExit=false does not restart the agent; the
-	// public exit code of plain `run` stays 3 (checked above).
-	if code := run([]string{"run", "--service-manager", "launchd"}, nil, &out, &errb); code != exitOK {
-		t.Fatalf("launchd run without enrollment: %d", code)
-	}
-	if code := run([]string{"run", "--service-manager", "bogus"}, nil, &out, &errb); code != exitUsage {
-		t.Fatalf("unknown service manager: %d", code)
-	}
+	t.Run("run without enrollment", func(t *testing.T) {
+		// run opens the state store, which on Windows rejects a state
+		// directory that a standard user owns, with the same exit code as a
+		// failure that this case does not expect.
+		requireTrustedStatusFixture(t)
+		t.Setenv("OWNSAND_AGENT_STATE_DIR", t.TempDir())
+		var out, errb bytes.Buffer
+		if code := run([]string{"run"}, nil, &out, &errb); code != exitNotEnrolled {
+			t.Fatalf("run without enrollment: %d (%q)", code, errb.String())
+		}
+		// Under launchd (hidden marker flag) a missing enrollment exits 0, so
+		// that KeepAlive SuccessfulExit=false does not restart the agent; the
+		// public exit code of plain `run` stays 3 (checked above).
+		if code := run([]string{"run", "--service-manager", "launchd"}, nil, &out, &errb); code != exitOK {
+			t.Fatalf("launchd run without enrollment: %d", code)
+		}
+	})
+	t.Run("unknown service manager", func(t *testing.T) {
+		t.Setenv("OWNSAND_AGENT_STATE_DIR", t.TempDir())
+		var out, errb bytes.Buffer
+		if code := run([]string{"run", "--service-manager", "bogus"}, nil, &out, &errb); code != exitUsage {
+			t.Fatalf("unknown service manager: %d", code)
+		}
+	})
 }
 
 // A configuration that does not parse ends `run` with the usage exit code
@@ -524,6 +597,9 @@ func TestRunWithInvalidConfiguration(t *testing.T) {
 }
 
 func TestRunWithInvalidConfigurationControlPlaneURL(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	cp := testcp.New(t)
 	dir := t.TempDir()
@@ -702,19 +778,48 @@ func TestIdentityReadFailureIsNotNotEnrolled(t *testing.T) {
 			if !tc.wantEnrol && (!strings.HasPrefix(errb.String(), "ownsand-agent: ") || out.Len() != 0) {
 				t.Fatalf("status error output %q / %q", out.String(), errb.String())
 			}
-			out.Reset()
-			errb.Reset()
-			if code := run([]string{"run"}, nil, &out, &errb); code != tc.wantRun {
-				t.Fatalf("run: %d, want %d", code, tc.wantRun)
-			}
-			if code := run([]string{"run", "--service-manager", "launchd"}, nil, &out, &errb); code != tc.wantLD {
-				t.Fatalf("launchd run: %d, want %d", code, tc.wantLD)
-			}
+			// status reads the files without a store check and needs no
+			// privilege. run opens the store, which on Windows rejects a state
+			// directory that a standard user owns, and that rejection has the
+			// same exit code as the expected identity read errors.
+			t.Run("run", func(t *testing.T) {
+				requireTrustedStatusFixture(t)
+				var out, errb bytes.Buffer
+				// The agent writes its startup diagnostics to os.Stderr. The
+				// exit code alone cannot tell the identity outcome from another
+				// startup failure, so check the diagnostic too.
+				log, err := os.Create(filepath.Join(t.TempDir(), "agent.log"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer log.Close()
+				stderr := os.Stderr
+				os.Stderr = log
+				defer func() { os.Stderr = stderr }()
+				code := run([]string{"run"}, nil, &out, &errb)
+				data, err := os.ReadFile(log.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantDiagnostic := "read device identity failed"
+				if tc.wantEnrol {
+					wantDiagnostic = "the device is not enrolled"
+				}
+				if code != tc.wantRun || !strings.Contains(string(data), wantDiagnostic) {
+					t.Fatalf("run: %d, want %d with diagnostic %q (%q / %q)", code, tc.wantRun, wantDiagnostic, errb.String(), data)
+				}
+				if code := run([]string{"run", "--service-manager", "launchd"}, nil, &out, &errb); code != tc.wantLD {
+					t.Fatalf("launchd run: %d, want %d", code, tc.wantLD)
+				}
+			})
 		})
 	}
 }
 
 func TestCLIEnrollRejectsNullIdentity(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	cp := testcp.New(t)
 	dir := t.TempDir()
@@ -841,22 +946,31 @@ func TestStatusControlPlaneURL(t *testing.T) {
 		name          string
 		snapshot      string
 		enrollmentURL string
-		wantURL       string
-		wantConn      string
+		// removal writes an agent record with a removal notice, even when
+		// enrollmentURL is empty.
+		removal bool
+		// wantURL is empty when no Control plane line must print.
+		wantURL  string
+		wantConn string
 	}{
-		{"runtime URL", runtimeSnapshot, enrollmentURL, runtimeURL, connected},
-		{"runtime URL without enrollment URL", runtimeSnapshot, "", runtimeURL, connected},
-		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, enrollmentURL, connected},
-		{"absent snapshot", "", enrollmentURL, enrollmentURL, "unknown (the agent has not run)"},
+		{"runtime URL", runtimeSnapshot, enrollmentURL, true, runtimeURL, connected},
+		{"runtime URL without enrollment URL", runtimeSnapshot, "", false, runtimeURL, connected},
+		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"absent snapshot", "", enrollmentURL, true, enrollmentURL, "unknown (the agent has not run)"},
+		{"empty snapshot URL falls back to the saved URL", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"no URL in either file", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", false, "", connected},
+		{"no URL in either file with a removal notice", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", true, "", connected},
+		{"no URL, absent snapshot and absent agent record", "", "", false, "", "unknown (the agent has not run)"},
+		{"no URL, absent snapshot, removal notice", "", "", true, "", "unknown (the agent has not run)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := statusFixture(t)
 			t.Setenv("OWNSAND_AGENT_API_URL", "https://shell.example.test")
-			if tt.enrollmentURL != "" {
+			if tt.enrollmentURL != "" || tt.removal {
 				if _, err := st.UpdateAgent(func(a *store.AgentState) error {
 					a.APIURL = tt.enrollmentURL
-					a.Removal.NoticeReceived = true
+					a.Removal.NoticeReceived = tt.removal
 					return nil
 				}); err != nil {
 					t.Fatal(err)
@@ -871,11 +985,16 @@ func TestStatusControlPlaneURL(t *testing.T) {
 			if code := run([]string{"status", "--no-color"}, nil, &out, &errb); code != exitOK || errb.Len() != 0 {
 				t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
 			}
-			if got := out.String(); strings.Count(got, "Control plane:") != 1 || !strings.Contains(got, "Control plane: "+tt.wantURL+"\n") || !strings.Contains(got, "Connection: "+tt.wantConn+"\n") {
-				t.Fatalf("stdout = %q, want control plane %q and connection %q", got, tt.wantURL, tt.wantConn)
+			got := out.String()
+			wantLines := 1
+			if tt.wantURL == "" {
+				wantLines = 0
 			}
-			if tt.enrollmentURL != "" && !strings.Contains(out.String(), "Removal: in progress\n") {
-				t.Fatalf("stdout = %q, want removal in progress", out.String())
+			if strings.Count(got, "Control plane:") != wantLines || (wantLines == 1 && !strings.Contains(got, "Control plane: "+tt.wantURL+"\n")) || !strings.Contains(got, "Connection: "+tt.wantConn+"\n") {
+				t.Fatalf("stdout = %q, want %d control plane line (%q) and connection %q", got, wantLines, tt.wantURL, tt.wantConn)
+			}
+			if hasRemoval := strings.Contains(got, "Removal: in progress\n"); hasRemoval != tt.removal {
+				t.Fatalf("stdout = %q, removal line present = %v, want %v", got, hasRemoval, tt.removal)
 			}
 		})
 	}

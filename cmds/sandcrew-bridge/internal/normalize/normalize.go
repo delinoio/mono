@@ -216,11 +216,15 @@ func parseToolCall(raw json.RawMessage) (toolCallJSON, error) {
 	return call, nil
 }
 
-// ToolCall maps an ACP `tool_call` update.
+// ToolCall maps an ACP `tool_call` update. ACP requires a title string on
+// the initial tool call; an empty string is a string and is accepted.
 func ToolCall(raw json.RawMessage) (*sandcrewv1.ToolCall, error) {
 	call, err := parseToolCall(raw)
 	if err != nil {
 		return nil, err
+	}
+	if !present(call.Title) {
+		return nil, errors.New("normalize: tool call without title")
 	}
 	out := &sandcrewv1.ToolCall{ToolCallId: *call.ToolCallID}
 	if out.Title, err = optionalString(call.Title); err != nil {

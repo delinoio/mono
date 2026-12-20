@@ -138,6 +138,9 @@ let balanceReadStarted = deferred<void>();
 let holdFirstBalance = params.get("first-balance") === "held";
 const firstBalanceStarted = deferred<void>();
 const firstBalanceRelease = deferred<void>();
+// Resolves once the held first read has returned to its caller, recording
+// whether the caller had already aborted it by then.
+const firstBalanceSettled = deferred<boolean>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
 let scriptReady = deferred<HTMLScriptElement>();
@@ -178,6 +181,9 @@ const transport: Transport = {
       const read = await response;
       firstBalanceStarted.resolve();
       await firstBalanceRelease.promise;
+      // The signal is the first call argument; read it before returning so the
+      // test can tell a cancelled stale read from one that was still wanted.
+      firstBalanceSettled.resolve(args[0]?.aborted === true);
       return read;
     }
     if (
@@ -304,6 +310,18 @@ const fixture = {
   },
   releaseFirstBalanceRead() {
     firstBalanceRelease.resolve();
+  },
+  /**
+   * Resolves after the released first read has returned and the page has
+   * rendered two frames, so a stale response that the client admitted would
+   * already be on screen. The value tells whether the client had aborted it.
+   */
+  async waitForFirstBalanceSettled() {
+    const aborted = await firstBalanceSettled.promise;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    return aborted;
   },
   /** The server credits the payment, as the verified webhook does. */
   creditPayment() {

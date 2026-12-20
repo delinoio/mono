@@ -160,6 +160,12 @@ func Parse(data []byte) (*Pins, error) {
 		if vendor.Adapter.Name == "" || vendor.Adapter.Version == "" || vendor.Adapter.Entry == "" {
 			return nil, fmt.Errorf("pins: vendor %s has an incomplete adapter", name)
 		}
+		// The agent pin is what the install step compares with the
+		// resolved agent version, so an empty name or version would make
+		// that comparison meaningless.
+		if vendor.Agent.Name == "" || vendor.Agent.Version == "" {
+			return nil, fmt.Errorf("pins: vendor %s has an incomplete agent pin", name)
+		}
 		p.vendorsByEnum[sandcrewv1.AgentVendor(value)] = vendor
 	}
 	return &p, nil

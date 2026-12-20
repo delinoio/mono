@@ -3,10 +3,14 @@
 package sandrun
 
 import (
+	"archive/tar"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -159,5 +163,156 @@ func TestDirectoryLinkRepairOrder(t *testing.T) {
 	want := []string{"c", "d", "h9", "b", "h8", "a", "h7", "h6", "h5", "h4", "h3", "h2", "h1"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("directoryLinkRepairOrder = %v, want %v", got, want)
+	}
+}
+
+// TestExtractAcceptsLinksThatResolveInsideOnUnix checks that a relative link
+// whose ".." follows another link is judged by the filesystem resolution of the
+// staged tree, as the operating system resolves it, and not by cleaning the
+// target text. Windows resolves ".." lexically, so the text check still
+// applies there and these archives are rejected.
+func TestExtractAcceptsLinksThatResolveInsideOnUnix(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. lexically and rejects these targets")
+	}
+	dir := filepath.Join(t.TempDir(), "dest")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000}
+	_, err := extractor.extractArchive(t.Context(), tarOf(t,
+		&tar.Header{Typeflag: tar.TypeReg, Name: "notes.txt", Mode: 0o644, Size: 5},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "projects/", Mode: 0o755},
+		&tar.Header{Typeflag: tar.TypeDir, Name: "projects/current/", Mode: 0o755},
+		&tar.Header{Typeflag: tar.TypeSymlink, Name: "shortcut", Linkname: "projects/current"},
+		&tar.Header{Typeflag: tar.TypeSymlink, Name: "result", Linkname: "shortcut/../../notes.txt"},
+		&tar.Header{Typeflag: tar.TypeSymlink, Name: "hop", Linkname: "shortcut"},
+		&tar.Header{Typeflag: tar.TypeSymlink, Name: "result2", Linkname: "hop/../../notes.txt"},
+	), dir)
+	if err != nil {
+		t.Fatalf("extraction of links that resolve inside = %v", err)
+	}
+	for _, link := range []struct{ name, target string }{
+		{"result", "shortcut/../../notes.txt"},
+		{"hop", "shortcut"},
+		{"result2", "hop/../../notes.txt"},
+		{"shortcut", "projects/current"},
+	} {
+		if got, err := os.Readlink(filepath.Join(dir, link.name)); err != nil || got != link.target {
+			t.Errorf("Readlink(%q) = %q, %v, want %q", link.name, got, err, link.target)
+		}
+	}
+	for _, name := range []string{"result", "result2"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != "xxxxx" {
+			t.Errorf("reading %s = %q, %v, want the content of notes.txt", name, data, err)
+		}
+	}
+}
+
+// TestExtractStillRejectsUnverifiableLinks checks the links that must fail
+// before publication on every system: targets that are empty or absolute,
+// targets that leave the root once the tree resolves, and chains that the
+// resolution cannot finish.
+func TestExtractStillRejectsUnverifiableLinks(t *testing.T) {
+	t.Parallel()
+
+	long := []*tar.Header{{Typeflag: tar.TypeDir, Name: "logs/", Mode: 0o755}}
+	for i := 0; i <= maxLinkHops; i++ {
+		target := fmt.Sprintf("h%d", i+1)
+		if i == maxLinkHops {
+			target = "logs"
+		}
+		long = append(long, &tar.Header{Typeflag: tar.TypeSymlink, Name: fmt.Sprintf("h%d", i), Linkname: target})
+	}
+	for name, entries := range map[string][]*tar.Header{
+		"empty target":    {{Typeflag: tar.TypeSymlink, Name: "l", Linkname: ""}},
+		"absolute target": {{Typeflag: tar.TypeSymlink, Name: "l", Linkname: "/etc/passwd"}},
+		"parent target":   {{Typeflag: tar.TypeSymlink, Name: "l", Linkname: "../x"}},
+		"parent of root through a link": {
+			{Typeflag: tar.TypeDir, Name: "d/", Mode: 0o755},
+			{Typeflag: tar.TypeSymlink, Name: "d/up", Linkname: ".."},
+			{Typeflag: tar.TypeSymlink, Name: "l", Linkname: "d/up/../../x"},
+		},
+		"link cycle": {
+			{Typeflag: tar.TypeSymlink, Name: "a", Linkname: "b"},
+			{Typeflag: tar.TypeSymlink, Name: "b", Linkname: "a"},
+			{Typeflag: tar.TypeSymlink, Name: "c", Linkname: "a/../x"},
+		},
+		"chain longer than the limit": long,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "dest")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// extractArchive stages in a separate directory in the download
+			// path, so extract into an empty one here and keep dir apart.
+			staged := filepath.Join(parent, "staged")
+			if err := os.Mkdir(staged, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000}
+			if _, err := extractor.extractArchive(t.Context(), tarOf(t, entries...), staged); err == nil {
+				t.Fatal("extraction accepted a link that the SDK cannot verify")
+			}
+			if data, err := os.ReadFile(filepath.Join(dir, "keep")); err != nil || !strings.HasPrefix(string(data), "old") {
+				t.Errorf("the existing destination changed: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+// TestDownloadAcceptsLinksThatResolveInsideOnUnix runs the public download
+// path on a guest directory whose link only resolves inside the directory in
+// filesystem order, and on one whose link leaves it.
+func TestDownloadAcceptsLinksThatResolveInsideOnUnix(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, posixGuestOS())
+	for name, escape := range map[string]bool{"inside": false, "outside": true} {
+		guest := filepath.Join(ds.GetWorkspacePath(), name)
+		if err := os.MkdirAll(filepath.Join(guest, "projects", "current"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(guest, "notes.txt"), []byte("notes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resultTarget := "shortcut/../../notes.txt"
+		if escape {
+			resultTarget = "shortcut/../../../notes.txt"
+		}
+		for link, target := range map[string]string{"shortcut": "projects/current", "result": resultTarget} {
+			if err := os.Symlink(target, filepath.Join(guest, link)); err != nil {
+				t.Skipf("the guest does not support symbolic links: %v", err)
+			}
+		}
+		local := filepath.Join(t.TempDir(), "result")
+		_, err := c.Download(t.Context(), DownloadParams{
+			OrganizationID: org, DevSessionID: ds.GetDevSessionId(),
+			GuestPath: name, LocalPath: local,
+		})
+		if escape {
+			if err == nil {
+				t.Errorf("%s: the download accepted a link that leaves the destination", name)
+			}
+			if _, statErr := os.Lstat(local); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("%s: a rejected download published the destination: %v", name, statErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: download = %v", name, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(local, "result")); err != nil || string(data) != "notes" {
+			t.Errorf("%s: reading result = %q, %v, want the content of notes.txt", name, data, err)
+		}
 	}
 }

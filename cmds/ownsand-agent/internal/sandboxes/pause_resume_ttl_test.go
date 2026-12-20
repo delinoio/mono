@@ -96,9 +96,11 @@ func TestPauseResumeRechecksMaxTTLAfterSave(t *testing.T) {
 				if stored.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || stored.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 					t.Fatalf("stored record state %v end reason %v, want DELETED MAX_TTL_EXPIRED", stored.State, stored.EndReason)
 				}
-				if last := e.out.lastEntry(id); last.GetRevision().GetCounter() != stored.Revision {
-					t.Fatalf("last update revision %v, stored revision %v", last.GetRevision(), stored.Revision)
-				}
+				// The manager saves the terminal record before it sends the
+				// update of the same revision, and the state turns DELETED
+				// between the two. Wait for the update instead of reading
+				// the outbox at once.
+				waitFor(t, func() bool { return e.out.lastEntry(id).GetRevision().GetCounter() == stored.Revision })
 			})
 		}
 	}

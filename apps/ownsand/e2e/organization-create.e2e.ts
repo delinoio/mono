@@ -203,13 +203,21 @@ describe("display name byte limits", () => {
           target,
         );
       const initial = await names();
-      const accepted = ["a".repeat(100), mixedBoundary];
+      // The mock stores a valid name exactly as sent, padding included.
+      const accepted = ["a".repeat(100), mixedBoundary, "  Padded  "];
       for (const name of accepted) {
-        expect(await create(`  ${name}  `)).toEqual({ name });
+        expect(await create(name)).toEqual({ name });
       }
       expect(await names()).toEqual([...initial, ...accepted]);
 
-      for (const name of [" ", "a".repeat(101), overlongMultibyte]) {
+      // The byte limit applies to the raw name, so padding that pushes a
+      // boundary-length name over 100 bytes is rejected without trimming.
+      for (const name of [
+        " ",
+        "a".repeat(101),
+        overlongMultibyte,
+        `  ${mixedBoundary}  `,
+      ]) {
         expect(await create(name)).toEqual({ code: Code.InvalidArgument });
         expect(await names()).toEqual([...initial, ...accepted]);
       }

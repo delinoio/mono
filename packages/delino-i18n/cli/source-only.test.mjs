@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import yaml from "js-yaml";
 import {
   fingerprint,
   generate,
@@ -137,6 +138,34 @@ test("obsolete source-only translations and state are rejected without deleting 
   );
 });
 
+// The fingerprint ID has no catalog key and no translated file, so only the
+// state entry makes it obsolete. The overlapping case above cannot detect a
+// generator that stops collecting obsolete state entries, because its
+// translated file reports the same ID.
+test("an obsolete state entry without a translation is rejected before generation and preserved", async (t) => {
+  const { root } = await fixture(t);
+  const statePath = join(root, "i18n/state.json");
+  const catalogPath = join(root, "i18n/messages/ko.json");
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  state.ko["messages/orphan"] = fingerprint("Orphan");
+  await writeJson(statePath, state);
+  const stateBytes = await readFile(statePath);
+  const catalogBytes = await readFile(catalogPath);
+  const data = await loadProject(root);
+  const diagnostic =
+    "ko: obsolete translation messages/orphan; remove it and its state entry explicitly.";
+  assert.deepEqual((await inspect(data)).issues, [diagnostic]);
+  await assert.rejects(
+    generate(data, () => assert.fail("no inference")),
+    (error) => {
+      assert.equal(error.message, diagnostic);
+      return true;
+    },
+  );
+  assert.deepEqual(await readFile(statePath), stateBytes);
+  assert.deepEqual(await readFile(catalogPath), catalogBytes);
+});
+
 test("declarations reject stale paths, keys, duplicates, glob patterns, and malformed sections", async (t) => {
   const { root, registry, english } = await fixture(t);
   for (const policy of [
@@ -180,6 +209,44 @@ test("MDX, empty pages, duplicate routes and broken English links cannot bypass 
   await rm(join(root, "docs/en/services/perfine.md"));
   await writeFile(path, "# Broken\n\n[Missing](/services/perfine/missing)\n");
   await assert.rejects(loadProject(root), /Unknown document route/u);
+});
+
+test("an English page under a locale prefix cannot share a route with a generated locale page", async (t) => {
+  const { root, registry } = await fixture(t);
+  const declare = (page) =>
+    writeJson(join(root, "i18n/locales.json"), {
+      ...registry,
+      sourceOnly: {
+        ...registry.sourceOnly,
+        pages: [...registry.sourceOnly.pages, page],
+      },
+    });
+  // Control: a distinct English-only route passes loading and inspection.
+  await mkdir(join(root, "docs/en/help"), { recursive: true });
+  await writeFile(join(root, "docs/en/help/index.md"), "# Help\n");
+  await declare("help/index.md");
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  await rm(join(root, "docs/en/help"), { recursive: true });
+  // `ko/index.md` and the generated Korean home both map to `/ko`.
+  await mkdir(join(root, "docs/en/ko"), { recursive: true });
+  await writeFile(join(root, "docs/en/ko/index.md"), "# Korean\n");
+  await declare("ko/index.md");
+  await assert.rejects(
+    loadProject(root),
+    (error) =>
+      error.message ===
+      "Duplicate document route: /ko (source page docs/en/ko/index.md, generated page docs/ko/index.md)",
+  );
+  // The collision does not depend on the page being declared English-only.
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await assert.rejects(loadProject(root), /Duplicate document route: \/ko /u);
+  // The diagnostic for two source pages keeps its original wording.
+  await rm(join(root, "docs/en/ko"), { recursive: true });
+  await writeFile(join(root, "docs/en/services/perfine.md"), "# Duplicate\n");
+  await assert.rejects(
+    loadProject(root),
+    (error) => error.message === "Duplicate document route: /services/perfine",
+  );
 });
 
 test("route checks ignore bracket notation that spans Markdown blocks", async (t) => {
@@ -532,6 +599,100 @@ test("flow and block YAML frontmatter links are localized and validated", async 
   );
 });
 
+test("a doubled quote in a single-quoted YAML link is part of the validated route", async (t) => {
+  const { root } = await fixture(t);
+  const frontmatter = (link) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      "  actions:",
+      `    - { text: Start, link: ${link} }`,
+      "---",
+      "# Home",
+      "",
+    ].join("\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  const single = frontmatter("'/guide''s/'");
+  await writeFile(sourcePath, single);
+
+  // Only the route that the YAML scalar decodes to satisfies the link.
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/guide''s\//u,
+  );
+  await rm(join(root, "docs/en/guide.md"));
+  await writeFile(join(root, "docs/en/guide's.md"), "# Guide\n");
+  await loadProject(root);
+  // The double-quoted equivalent names the same route.
+  await writeFile(sourcePath, frontmatter('"/guide\'s/"'));
+  await loadProject(root);
+
+  // The rewrite keeps the escape, so the scalar still decodes to the route.
+  await writeFile(sourcePath, single);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/home.md"), "utf8");
+  assert.equal(localized, single.replace("'/guide''s/'", "'/ko/guide''s/'"));
+  const [, front] = localized.split("---\n");
+  assert.equal(yaml.load(front).hero.actions[0].link, "/ko/guide's/");
+
+  // A preserved route is compared as a whole, in decoded form.
+  const route = new Set(["/guide's"]);
+  assert.equal(localizeLinks(single, "ko", "en", route), single);
+  assert.equal(
+    localizeLinks(single, "ko", "en", new Set(["/guide"])),
+    single.replace("'/guide''s/'", "'/ko/guide''s/'"),
+  );
+});
+
+test("source-only validation reads Markdown escapes, character references and percent escapes", async (t) => {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.pages.push("a(b)c.md", "a&b.md", "pricing/100%.md");
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await mkdir(join(root, "docs/en/pricing"), { recursive: true });
+  await writeFile(join(root, "docs/en/a(b)c.md"), "# Parens\n");
+  await writeFile(join(root, "docs/en/a&b.md"), "# Ampersand\n");
+  await writeFile(join(root, "docs/en/pricing/100%.md"), "# Percent\n");
+  const body = (...links) => `# Home\n\n${links.join("\n")}\n`;
+  const sourcePath = join(root, "docs/en/home.md");
+  const known = body(
+    "[A](/a\\(b\\)c)",
+    "[B](/a&amp;b)",
+    "[C](</a&#38;b#top>)",
+    "[D](/pricing/100%)",
+    "[E](/pricing/100%25?q=1)",
+    "[F]: /a&#x26;b",
+  );
+  await writeFile(sourcePath, known);
+  await loadProject(root);
+
+  // The English-only routes keep their written spelling when the page is
+  // localized.
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(await readFile(join(root, "docs/ko/home.md"), "utf8"), known);
+
+  // Unknown routes are still rejected, in every spelling.
+  for (const unknown of [
+    "[X](/missing\\(b\\))",
+    "[X](/missing&amp;b)",
+    "[X](/pricing/200%)",
+    "[X](/a\\&amp;b)",
+  ]) {
+    await writeFile(sourcePath, body("[A](/a&amp;b)", unknown));
+    await assert.rejects(
+      loadProject(root),
+      new RegExp(
+        `Unknown document route in home\\.md: ${unknown
+          .slice(4, -1)
+          .replace(/[\\^$*+?.()|[\]{}]/gu, "\\$&")}`,
+        "u",
+      ),
+      unknown,
+    );
+  }
+});
+
 // A block `link:` key can take its scalar from the next indented line, after
 // an optional comment. The same-line, block scalar and nested mapping forms
 // around it are the controls.
@@ -634,6 +795,85 @@ test("a block link value on the next line is localized and validated", async (t)
       /Unknown document route in home\.md: \/missing/u,
       unknown,
     );
+  }
+});
+
+// The next-line value keeps its place when CRLF line endings, following
+// fields, comments and flow mappings surround it.
+test("a next-line link value is localized and validated in every layout", async (t) => {
+  const cases = [
+    {
+      name: "CRLF with a following field",
+      source: "---\r\nlink:\r\n  /guide\r\ntitle: Home\r\n---\r\n",
+      expected: "---\r\nlink:\r\n  /ko/guide\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "LF with a following field",
+      source: "---\nlink:\n  /guide\ntitle: Home\n---\n",
+      expected: "---\nlink:\n  /ko/guide\ntitle: Home\n---\n",
+    },
+    {
+      name: "nested CRLF with a following field",
+      source:
+        "---\r\nhero:\r\n  link:\r\n    /guide?a=1#top\r\n  title: x\r\n---\r\n",
+      expected:
+        "---\r\nhero:\r\n  link:\r\n    /ko/guide?a=1#top\r\n  title: x\r\n---\r\n",
+    },
+    {
+      name: "quoted CRLF with a following field",
+      source: "---\r\nlink:\r\n  '/guide'\r\ntitle: Home\r\n---\r\n",
+      expected: "---\r\nlink:\r\n  '/ko/guide'\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "comment after the colon, CRLF",
+      source:
+        "---\r\nlink: # c\r\n  # note\r\n\r\n  /guide # tail\r\ntitle: Home\r\n---\r\n",
+      expected:
+        "---\r\nlink: # c\r\n  # note\r\n\r\n  /ko/guide # tail\r\ntitle: Home\r\n---\r\n",
+    },
+    {
+      name: "flow mapping, LF",
+      source: '---\nhero: { link:\n  "/guide", text: x }\n---\n',
+      expected: '---\nhero: { link:\n  "/ko/guide", text: x }\n---\n',
+    },
+    {
+      name: "flow mapping, CRLF, plain value and comment",
+      source:
+        "---\r\nhero: { text: x, link: # c\r\n  /guide?q=1, other: 1 }\r\n---\r\n",
+      expected:
+        "---\r\nhero: { text: x, link: # c\r\n  /ko/guide?q=1, other: 1 }\r\n---\r\n",
+    },
+    {
+      name: "flow sequence of mappings",
+      source:
+        "---\nactions: [{ link:\n  '/guide' }, { link:\n  /guide }]\n---\n",
+      expected:
+        "---\nactions: [{ link:\n  '/ko/guide' }, { link:\n  /ko/guide }]\n---\n",
+    },
+  ];
+  for (const { name, source, expected } of cases)
+    assert.equal(localizeLinks(source, "ko", "en"), expected, name);
+
+  // A flow value that is not a route on the next line stays untouched.
+  for (const source of [
+    "---\nhero: { link:\n  other, text: /guide }\n---\n",
+    '---\nhero: { link:\n  "/a": 1 }\n---\n',
+  ])
+    assert.equal(localizeLinks(source, "ko", "en"), source, source);
+
+  // The route check reads the same layouts: an unknown route fails.
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  for (const { name, source } of cases) {
+    await writeFile(sourcePath, source.replace("/guide", "/missing"));
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in home\.md: \/missing/u,
+      name,
+    );
+    await writeFile(sourcePath, source);
+    await loadProject(root);
   }
 });
 
@@ -1052,4 +1292,166 @@ test("the boundary does not change the fingerprint of a page without adjacent sh
   assert.equal(unit.text, "# Home\n\nShared text.\n");
   assert.equal(fingerprint(unit.text), fingerprint("# Home\n\nShared text.\n"));
   assert.deepEqual((await inspect(project)).issues, []);
+});
+
+// The top-level lists of a Markdown text, as a CommonMark renderer separates
+// them: an item marker at the left margin joins the open list of the same kind,
+// and a block at the left margin that is not an item (a paragraph, a heading
+// or an HTML comment) ends it. It handles only the fixtures below.
+function topLevelLists(markdown) {
+  const lists = [];
+  let open = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const marker = /^( {0,3})([-+*]|(\d{1,9})([.)]))\s/u.exec(line);
+    if (marker) {
+      const kind = marker[4] ?? marker[2];
+      if (!open || open.kind !== kind) {
+        open = { kind, start: marker[3] ? Number(marker[3]) : null, items: 0 };
+        lists.push(open);
+      }
+      open.items++;
+    } else if (line.trim() && !/^\s/u.test(line)) {
+      open = null;
+    }
+  }
+  return lists.map(({ start, items }) => ({ start, items }));
+}
+
+async function generatedPage(t, source, sections = ["perfine"]) {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.sections = { "index.md": sections };
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await writeFile(join(root, "docs/en/index.md"), source);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const project = await loadProject(root);
+  assert.deepEqual((await inspect(project)).issues, []);
+  return readFile(join(root, "docs/ko/index.md"), "utf8");
+}
+
+test("removing a source-only section between two lists keeps them separate", async (t) => {
+  const cases = [
+    {
+      name: "ordered lists with blank lines on both sides",
+      source: `# Home\n\n1. One\n\n${SECTION}\n\n1. Two\n`,
+      page: "# Home\n\n1. One\n\n<!-- -->\n\n1. Two\n",
+      lists: [
+        { start: 1, items: 1 },
+        { start: 1, items: 1 },
+      ],
+    },
+    {
+      name: "ordered lists that keep their start numbers",
+      source: `3. One\n4. Two\n\n${SECTION}\n\n3. Three\n`,
+      page: "3. One\n4. Two\n\n<!-- -->\n\n3. Three\n",
+      lists: [
+        { start: 3, items: 2 },
+        { start: 3, items: 1 },
+      ],
+    },
+    {
+      name: "bullet lists without blank lines around the section",
+      source: `- One\n${SECTION}\n- Two\n`,
+      page: "- One\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+    },
+    {
+      name: "a lazy continuation line does not close the first list",
+      source: `- One\ncontinued\n${SECTION}\n- Two\n`,
+      page: "- One\ncontinued\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+    },
+    {
+      name: "CRLF line endings",
+      source: `1. One\r\n\r\n${SECTION.replaceAll("\n", "\r\n")}\r\n\r\n1. Two\r\n`,
+      page: "1. One\r\n\r\n<!-- -->\r\n\r\n1. Two\r\n",
+      lists: [
+        { start: 1, items: 1 },
+        { start: 1, items: 1 },
+      ],
+    },
+    {
+      name: "consecutive sections between the lists",
+      source: `- One\n\n<!-- i18n:source-only a -->\nOne\n<!-- i18n:end -->\n${SECTION}\n- Two\n`,
+      page: "- One\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+      sections: ["a", "perfine"],
+    },
+  ];
+  for (const { name, source, page, lists, sections } of cases) {
+    const generated = await generatedPage(t, source, sections);
+    assert.equal(generated, page, name);
+    assert.deepEqual(topLevelLists(generated), lists, name);
+    assert.equal(generated.includes("Secret"), false, name);
+  }
+});
+
+test("a removed section keeps indented text out of the list item before it", async (t) => {
+  const text = await projectionOf(t, `- One\n\n${SECTION}\n\n  Aside\n`);
+  assert.equal(text, "- One\n\n<!-- -->\n\n  Aside\n");
+});
+
+test("the list separator is added only where the next block would join the list", async (t) => {
+  const cases = [
+    [
+      "a list, a section, then a paragraph",
+      `- One\n\n${SECTION}\n\nTail\n`,
+      "- One\n\nTail\n",
+    ],
+    [
+      "a list, a section, then a heading",
+      `- One\n${SECTION}\n# Title\n`,
+      "- One\n\n# Title\n",
+    ],
+    [
+      "a list, a section, then a thematic break",
+      `- One\n${SECTION}\n---\n`,
+      "- One\n\n---\n",
+    ],
+    [
+      "a bullet list, a section, then an ordered list",
+      `- One\n\n${SECTION}\n\n1. Two\n`,
+      "- One\n\n1. Two\n",
+    ],
+    [
+      "bullet lists with different markers",
+      `- One\n\n${SECTION}\n\n* Two\n`,
+      "- One\n\n* Two\n",
+    ],
+    [
+      "a paragraph that closed the list before the section",
+      `- One\n\nTail\n\n${SECTION}\n\n- Two\n`,
+      "- One\n\nTail\n\n- Two\n",
+    ],
+    [
+      "a thematic break that closed the list before the section",
+      `- One\n\n---\n\n${SECTION}\n\n- Two\n`,
+      "- One\n\n---\n\n- Two\n",
+    ],
+    [
+      "a list after a section at the start of the page",
+      `${SECTION}\n\n- One\n`,
+      "- One\n",
+    ],
+    ["a section at the end of the page", `- One\n\n${SECTION}\n`, "- One\n\n"],
+  ];
+  for (const [name, source, projection] of cases) {
+    assert.equal(await projectionOf(t, source), projection, name);
+  }
+});
+
+test("the list separator does not change the fingerprint of a page without adjacent lists", async (t) => {
+  const source = `- One\n\n${SECTION}\n\nTail\n`;
+  assert.equal(
+    fingerprint(await projectionOf(t, source)),
+    fingerprint("- One\n\nTail\n"),
+  );
 });

@@ -7,7 +7,7 @@ package guest
 import (
 	"errors"
 	"os"
-	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -32,7 +32,7 @@ func mkdirPrivateAll(dir string) error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if parent := filepath.Dir(dir); parent != dir {
+	if parent := textualParentDir(dir); parent != dir {
 		if err := mkdirPrivateAll(parent); err != nil {
 			return err
 		}
@@ -46,6 +46,33 @@ func mkdirPrivateAll(dir string) error {
 	}
 	// Mkdir applied the umask, so restore the owner access it may have removed.
 	return os.Chmod(dir, privateDirMode)
+}
+
+// textualParentDir returns dir without its last path element and without
+// resolving or cleaning the remaining elements. filepath.Dir cleans its result,
+// which folds `link/..` lexically, so a parent derived with it names a
+// different directory than the one the operating system reaches when it
+// resolves the `..` through a symlink. mkdirPrivateAll must create each missing
+// component at the location that the final os.Mkdir will use, so it derives the
+// parent by cutting the text. A dir with a single element has parent ".", and a
+// dir that consists only of separators is its own parent.
+func textualParentDir(dir string) string {
+	trimmed := strings.TrimRight(dir, "/")
+	if trimmed == "" {
+		if dir == "" {
+			return "."
+		}
+		return dir
+	}
+	i := strings.LastIndexByte(trimmed, '/')
+	if i < 0 {
+		return "."
+	}
+	parent := strings.TrimRight(trimmed[:i], "/")
+	if parent == "" {
+		return "/"
+	}
+	return parent
 }
 
 // privateFileMode is the mode of every file that the helper creates for its

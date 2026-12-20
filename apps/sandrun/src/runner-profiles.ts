@@ -35,6 +35,7 @@ export function useRunnerProfiles(organizationId: string) {
     queryFn: ({ signal }) =>
       collect(
         paginate(
+          listRunnerProfiles.input,
           (request, options) =>
             callUnaryMethod(transport, listRunnerProfiles, request, options),
           { organizationId, pageSize: MAX_PAGE_SIZE },

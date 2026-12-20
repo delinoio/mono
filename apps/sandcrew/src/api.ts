@@ -94,18 +94,32 @@ export function createQueryClient(): QueryClient {
   });
 }
 
-/** Invalidates every cached query of the given services. */
-export function invalidateServices(
+/**
+ * Invalidates every cached query of the given services. A query that is
+ * loading its first result is restarted: Query reuses a fetch that has no data
+ * yet, so the plain invalidation would keep a read that began before the
+ * change that prompted it, and that read can lack the change.
+ */
+export async function invalidateServices(
   queryClient: QueryClient,
   ...services: DescService[]
 ): Promise<void> {
-  return Promise.all(
-    services.map((schema) =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema, cardinality: undefined }),
+  const queryKeys = services.map((schema) =>
+    createConnectQueryKey({ schema, cardinality: undefined }),
+  );
+  await Promise.all(
+    queryKeys.map((queryKey) =>
+      queryClient.cancelQueries({
+        queryKey,
+        predicate: (query) =>
+          query.state.data === undefined &&
+          query.state.fetchStatus === "fetching",
       }),
     ),
-  ).then(() => undefined);
+  );
+  await Promise.all(
+    queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
 }
 
 /** A page of a list response: its items and the continuation token. */

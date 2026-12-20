@@ -173,3 +173,62 @@ func TestFixtureMigrationModes(t *testing.T) {
 		})
 	}
 }
+
+// Not parallel: t.Setenv, see TestPoolOptionQuerySeparators. The parse needs no
+// network or database.
+func TestWithMinPoolConns(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+	const base = "postgres://u:p@localhost:5432/db?sslmode=disable"
+	// pgx derives the default pool limit from the CPU count (at least four), so
+	// the expectation reads it from the parsed default instead of hard-coding a
+	// value that only holds on one machine.
+	defaultConfig, err := pgxpool.ParseConfig(base)
+	if err != nil {
+		t.Fatalf("parse the default URL failed: %v", err)
+	}
+	defaultMaxConns := defaultConfig.MaxConns
+	for _, tc := range []struct {
+		name string
+		url  string
+		min  int
+		want int32
+	}{
+		{"one connection rises to two", base + "&pool_max_conns=1", 2, 2},
+		{"higher limit stays", base + "&pool_max_conns=4", 2, 4},
+		{"equal limit stays", base + "&pool_max_conns=2", 2, 2},
+		{"unset limit keeps the pgx default", base, 2, defaultMaxConns},
+		{"zero minimum keeps one connection", base + "&pool_max_conns=1", 0, 1},
+		{"a later pool_max_conns of the URL is overridden", base + "&pool_max_conns=1&application_name=a", 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := WithMinPoolConns(tc.url, tc.min)
+			if err != nil {
+				t.Fatalf("WithMinPoolConns failed: %v", err)
+			}
+			if !strings.HasPrefix(got, tc.url) {
+				t.Errorf("WithMinPoolConns changed the existing bytes: %q", got)
+			}
+			config, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("parse the URL failed: %v", err)
+			}
+			if config.MaxConns != tc.want {
+				t.Errorf("MaxConns = %d, want %d", config.MaxConns, tc.want)
+			}
+			if got := config.ConnConfig.RuntimeParams["application_name"]; strings.Contains(tc.url, "application_name") && got != "a" {
+				t.Errorf("application_name = %q, want a", got)
+			}
+		})
+	}
+	t.Run("invalid URL error omits the URL", func(t *testing.T) {
+		const secret = "hunter2"
+		_, err := WithMinPoolConns("postgres://u:"+secret+"@localhost:5432/db?pool_max_conns=notanumber", 2)
+		if err == nil {
+			t.Fatal("WithMinPoolConns accepted an invalid pool_max_conns")
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error leaks the URL: %v", err)
+		}
+	})
+}

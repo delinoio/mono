@@ -96,8 +96,8 @@ func (r *Runtime) createMacOS(ctx context.Context, spec vmruntime.Spec, ops vmCr
 			r.logger.Info("macOS VM restored from memory state", "sandbox_id", v.id, "total_ms", time.Since(start).Milliseconds())
 			return v, nil
 		}
-		if err := finishFailedRestore(ctx, func() error { return ops.stopRestore(v) }, cleanup); err != nil {
-			return nil, err
+		if cleanupErr := finishFailedRestore(ctx, err, func() error { return ops.stopRestore(v) }, cleanup); cleanupErr != nil {
+			return nil, cleanupErr
 		}
 		r.logger.Warn("macOS memory-state restore failed; booting the snapshot disk cold", "sandbox_id", v.id, "error", err)
 		r.mu.Lock()

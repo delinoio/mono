@@ -285,7 +285,7 @@ func decodeListResult(body []byte) (listResult, error) {
 
 // ListPrefix lists the objects under prefix (ListObjectsV2, following the
 // continuation tokens) and implements Store. An invalid page fails the entire
-// listing.
+// listing, and so does a context that ends while the final page is processed.
 func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 	var objects []Object
 	seenTokens := make(map[string]struct{})
@@ -352,6 +352,12 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 		if !truncated {
 			if list.NextContinuationToken != "" {
 				return nil, errors.New("objectstore: continuation token on a list page without IsTruncated=true")
+			}
+			// The request only observes ctx during network I/O. Report a
+			// cancellation or deadline that ended during the local processing
+			// of the final page instead of a success, and discard every page.
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("objectstore: list canceled before the final page was applied: %w", err)
 			}
 			return objects, nil
 		}

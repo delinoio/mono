@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { useMemo } from "react";
 import { PAGE_SIZE } from "../api.ts";
+import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   Empty,
@@ -33,6 +34,11 @@ export function AuditPage() {
   const list = useInfiniteQuery(AuditService.method.listAuditEvents, input, {
     pageParamKey: "pageToken",
     getNextPageParam: (last) => last.nextPageToken || undefined,
+    // A failed continuation keeps its loaded rows and Start over until the
+    // person acts. An automatic refresh would restart at the first page.
+    refetchOnMount: refetchUnlessContinuationFailed,
+    refetchOnReconnect: refetchUnlessContinuationFailed,
+    refetchOnWindowFocus: refetchUnlessContinuationFailed,
   });
 
   // An expired page token cannot succeed on retry, so drop the loaded pages

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,6 +176,8 @@ func TestPublicLockPathsOpenAfterOwnerMaskingUmask(t *testing.T) {
 	helper := startLockHelper(t, dir, "build", 0o600)
 	if _, err := TryLock(dir); !errors.Is(err, ErrLocked) {
 		t.Fatalf("TryLock while held = %v, want ErrLocked", err)
+	} else if strings.Contains(err.Error(), "another process") {
+		t.Fatalf("ErrLocked text names another process: %v", err)
 	}
 	if err := helper.finish(); err != nil {
 		t.Fatal(err)

@@ -134,6 +134,11 @@ func (s *Supervisor) supervise(ctx context.Context, c Component) {
 	}
 	for ctx.Err() == nil {
 		s.Logger.Info("lease_component_started", slog.String("component", c.Name()))
+		// The synchronous log can block across lease loss or drain, which
+		// cancels ctx. Check again so that no Run starts after cancellation.
+		if ctx.Err() != nil {
+			break
+		}
 		err := c.Run(ctx)
 		if ctx.Err() != nil {
 			break

@@ -36,6 +36,7 @@ import {
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
+  ListSessionEventsResponseSchema,
   SessionSchema,
   SessionService,
   TranscriptEventSchema,
@@ -49,7 +50,11 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import {
   afterEach,
@@ -88,7 +93,7 @@ import {
   readSelectedOrganization,
   writeSelectedOrganization,
 } from "./storage.ts";
-import { usePageVisible } from "./streams.ts";
+import { STREAM_IDLE_TIMEOUT_MS, usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -1350,6 +1355,79 @@ describe("session list", () => {
     }
   });
 
+  test("keeps an offline-paused continuation when a change reconciles the list", async () => {
+    const base = createMockTransport({ singleRowListPages: true });
+    const client = createClient(SessionService, base);
+    const queryClient = testQueryClient();
+    const pageTokens: string[] = [];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessions") {
+          const input = rest[3] as Partial<ListSessionsRequest>;
+          if (input.pageToken) pageTokens.push(input.pageToken);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const queryKey = createConnectQueryKey({
+      schema: SessionService.method.listSessions,
+      input: { organizationId: ACME },
+      transport,
+      cardinality: "infinite",
+    });
+    const listQuery = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false });
+    try {
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      const list = await screen.findByRole("list", { name: "Sessions" });
+      await waitFor(() => expect(listQuery()?.state.fetchStatus).toBe("idle"));
+      expect(within(list).getAllByRole("link")).toHaveLength(1);
+
+      // The browser goes offline: the click pauses the continuation fetch.
+      await act(async () => onlineManager.setOnline(false));
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() =>
+        expect(listQuery()?.state.fetchStatus).toBe("paused"),
+      );
+      expect(pageTokens).toHaveLength(0);
+      // A new session is not in the cached pages, so the list reconciles.
+      await act(async () => {
+        await client.createSession({
+          organizationId: ACME,
+          runnerProfileId: MOCK_IDS.linuxProfile,
+          label: "Offline continuation",
+          firstMessage: "hello",
+          vendor: AgentVendor.CLAUDE_CODE,
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The reconciliation did not cancel the paused continuation.
+      expect(listQuery()?.state.fetchStatus).toBe("paused");
+      expect(listQuery()?.state.fetchMeta).toMatchObject({
+        fetchMore: { direction: "forward" },
+      });
+
+      await act(async () => onlineManager.setOnline(true));
+      await waitFor(() => expect(listQuery()?.state.fetchStatus).toBe("idle"));
+      // The continuation used the held next token ...
+      expect(pageTokens.length).toBeGreaterThan(0);
+      // ... and the list was refreshed after the page settled.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("list", { name: "Sessions" }).textContent,
+        ).toContain("Offline continuation"),
+      );
+      expect(
+        within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+          "link",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
   test("reloads the list when its first change stream starts", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -1396,6 +1474,57 @@ describe("session list", () => {
       expect(watches).toBe(2);
       await advance(1);
       expect(watches).toBe(3);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
+  test("reconnects a change stream that stops delivering frames", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let watches = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, ...rest) {
+        const response = await base.stream(method, signal, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        if (++watches > 1) return response;
+        // The first stream confirms the subscription and then goes silent.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              await new Promise<void>((resolve) =>
+                signal?.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+              return;
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(100);
+      expect(watches).toBe(1);
+      expect(screen.queryByText("Reconnecting to live updates…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS - 100);
+      expect(screen.getByText("Reconnecting to live updates…")).toBeTruthy();
+      expect(watches).toBe(1);
+
+      await advance(1_000);
+      expect(watches).toBe(2);
     } finally {
       cleanup();
       rs.useRealTimers();
@@ -1625,6 +1754,106 @@ describe("session list", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions`);
     expect(await screen.findByText("You have no sessions yet")).toBeTruthy();
   });
+});
+
+describe("session list after a pending first read", () => {
+  // The first list read starts before the session mutation replies, so its
+  // snapshot lacks the new session. The watch is unavailable, so only the
+  // invalidation after the mutation can reload the list.
+  test.each(["create", "restart"] as const)(
+    "reloads an uncached list whose first read began before a %s reply",
+    async (scenario) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const mutationName =
+        scenario === "create"
+          ? "CreateSession"
+          : "RestartSessionFromTranscript";
+      const mutationGate = holdResponse();
+      const listGate = holdResponse();
+      const listSnapshotTaken = holdResponse();
+      const mutationDone = holdResponse();
+      let listRequests = 0;
+      let firstRowCount = -1;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          if (method.name === mutationName) {
+            await mutationGate.promise;
+            const response = await base.unary(method, ...args);
+            mutationDone.resolve();
+            return response;
+          }
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...args);
+          const request = ++listRequests;
+          const response = await base.unary(method, ...args);
+          if (request === 1) {
+            firstRowCount = (response.message as ListSessionsResponse).sessions
+              .length;
+            listSnapshotTaken.resolve();
+            await listGate.promise;
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          if (method.name === "WatchSessions") {
+            throw new ConnectError("watch is unavailable", Code.Unavailable);
+          }
+          return base.stream(method, ...args);
+        },
+      };
+      try {
+        if (scenario === "create") {
+          renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+          await type(
+            await screen.findByRole("textbox", { name: "First message" }),
+            "Clone the repository",
+          );
+          await click(screen.getByRole("button", { name: "Start session" }));
+        } else {
+          renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+            transport,
+          });
+          const ended = await screen.findByRole("region", {
+            name: "Session ended",
+          });
+          await type(
+            within(ended).getByRole("textbox", {
+              name: "First message of the new session",
+            }),
+            "Continue",
+          );
+          await click(
+            within(ended).getByRole("button", {
+              name: "Start new session from transcript",
+            }),
+          );
+        }
+        const nav = await screen.findByRole("navigation", {
+          name: "Organization",
+        });
+        await click(within(nav).getByRole("link", { name: "Sessions" }));
+        await listSnapshotTaken.promise;
+        expect(listRequests).toBe(1);
+
+        await act(async () => mutationGate.resolve());
+        await mutationDone.promise;
+        await settle();
+        await act(async () => listGate.resolve());
+
+        const list = await screen.findByRole("list", { name: "Sessions" });
+        await waitFor(() =>
+          expect(within(list).getAllByRole("link")).toHaveLength(
+            firstRowCount + 1,
+          ),
+        );
+        expect(listRequests).toBe(2);
+      } finally {
+        mutationGate.resolve();
+        listGate.resolve();
+      }
+    },
+  );
 });
 
 describe("new-session form", () => {
@@ -2269,6 +2498,84 @@ describe("chat view", () => {
     ).toBeTruthy();
     expect(messages()).toEqual(before);
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  });
+
+  test("reconnects a chat stream that stops delivering frames and resumes after the last sequence", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const requested: bigint[] = [];
+    let stalledEvents = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, timeout, header, input, contextValues) {
+        // The request is the first item of the input stream.
+        const seen = (async function* () {
+          for await (const request of input) {
+            if (method.name === "WatchSession") {
+              requested.push(
+                (request as { afterSequence: bigint }).afterSequence,
+              );
+            }
+            yield request;
+          }
+        })();
+        const response = await base.stream(
+          method,
+          signal,
+          timeout,
+          header,
+          seen as typeof input,
+          contextValues,
+        );
+        if (method.name !== "WatchSession") return response;
+        if (requested.length > 1) return response;
+        // The first stream catches up and then goes silent without ending.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                stalledEvents++;
+                await new Promise<void>((resolve) =>
+                  signal?.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return;
+              }
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await advance(100);
+      expect(stalledEvents).toBe(1);
+      expect(requested).toHaveLength(1);
+      expect(screen.queryByText("Reconnecting to the session…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS);
+      expect(screen.getByText("Reconnecting to the session…")).toBeTruthy();
+      expect(requested).toHaveLength(1);
+
+      await advance(1_000);
+      expect(requested).toHaveLength(2);
+      // The loaded transcript sets the cursor. The new stream resumes there
+      // and does not replay the transcript from the start.
+      expect(requested[0]).toBeGreaterThan(0n);
+      expect(requested[1]).toBe(requested[0]);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
   });
 
   test("reloads the session after the first stream catches up", async () => {
@@ -3118,6 +3425,125 @@ describe("chat view", () => {
     await waitFor(() => expect(mode.textContent).toContain("Mode review"));
   });
 
+  test.each([
+    { name: "a page read that fails", outcome: "failed" as const },
+    { name: "a page read that is still pending", outcome: "pending" as const },
+  ])(
+    "keeps the session metadata options while the history has $name",
+    async ({ outcome }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const secondPage = holdResponse();
+      // The sequences lie beyond the seeded transcript, so the live watch
+      // replays nothing over them. The first page ends with older snapshots than the session metadata:
+      // other modes and options, and the other permission mode.
+      const staleEvents = [
+        create(TranscriptEventSchema, {
+          sequence: 100_000n,
+          event: {
+            case: "modeChanged",
+            value: {
+              currentModeId: "stale",
+              availableModes: [{ modeId: "stale", name: "Stale mode" }],
+              permissionMode: PermissionMode.AUTO_APPROVE,
+            },
+          },
+        }),
+        create(TranscriptEventSchema, {
+          sequence: 100_001n,
+          event: {
+            case: "configOptions",
+            value: {
+              options: [
+                {
+                  configOptionId: "stale",
+                  name: "Stale option",
+                  currentValueId: "a",
+                  values: [{ valueId: "a", name: "A" }],
+                },
+              ],
+            },
+          },
+        }),
+      ];
+      let pages = 0;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessionEvents") {
+            return base.unary(method, ...rest);
+          }
+          pages++;
+          if (pages === 1) {
+            const response = await base.unary(method, ...rest);
+            return {
+              ...response,
+              message: create(ListSessionEventsResponseSchema, {
+                events: staleEvents,
+                nextSequence: 100_001n,
+              }),
+            } as never;
+          }
+          await secondPage.promise;
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events: [],
+              nextSequence: 0n,
+            }),
+          } as never;
+        },
+      };
+      renderConsole(chatPath, { transport });
+      await click(
+        await screen.findByRole("button", { name: "Mode and model" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Mode and model",
+      });
+      await waitFor(() => expect(pages).toBe(2));
+      if (outcome === "failed") {
+        secondPage.reject(new ConnectError("unavailable", Code.Unavailable));
+      }
+      if (outcome === "failed") {
+        await screen.findByRole("button", { name: "Try again" });
+      }
+      // The metadata supplies the controls, and the prefix does not.
+      const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+      expect(mode.textContent).not.toContain("Stale mode");
+      expect(
+        within(dialog).getByRole("combobox", { name: "Model" }),
+      ).toBeTruthy();
+      expect(
+        within(dialog).queryByRole("combobox", { name: "Stale option" }),
+      ).toBeNull();
+      expect(
+        within(dialog).getByRole("combobox", { name: "Permissions" })
+          .textContent,
+      ).toContain("Ask before tools run");
+
+      if (outcome === "pending") {
+        // A complete history makes the transcript snapshots current.
+        await act(async () => secondPage.resolve());
+        await waitFor(() =>
+          expect(
+            within(dialog).getByRole("combobox", { name: "Stale option" }),
+          ).toBeTruthy(),
+        );
+        expect(
+          within(dialog).queryByRole("combobox", { name: "Model" }),
+        ).toBeNull();
+        expect(
+          within(dialog).getByRole("combobox", { name: "Mode" }).textContent,
+        ).toContain("Stale mode");
+        expect(
+          within(dialog).getByRole("combobox", { name: "Permissions" })
+            .textContent,
+        ).toContain("Auto-approve");
+      }
+    },
+  );
+
   test("offers Resume again after a resume waited too long", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -3737,11 +4163,194 @@ describe("chat view", () => {
     },
   );
 
+  test("shows only the feedback of the latest mode or option change in the options dialog", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: running } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const nextPermission =
+      running!.permissionMode === PermissionMode.ASK
+        ? "Auto-approve"
+        : "Ask before tools run";
+    let modeFails = true;
+    let optionFails = true;
+    // The fixture never changes the session, so the same controls stay
+    // selectable for every attempt.
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async setSessionMode() {
+          if (modeFails) {
+            throw new ConnectError(
+              "mode change rejected",
+              Code.FailedPrecondition,
+            );
+          }
+          return { session: running };
+        },
+        async setSessionConfigOption() {
+          if (optionFails) {
+            throw new ConnectError(
+              "model change rejected",
+              Code.InvalidArgument,
+            );
+          }
+          return { session: running };
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return ["SetSessionMode", "SetSessionConfigOption"].includes(
+          method.name,
+        )
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream: (...args) => base.stream(...args),
+    };
+    const modeError = "mode change rejected (failed_precondition)";
+    const optionError = "model change rejected (invalid_argument)";
+
+    renderConsole(
+      `/orgs/${target.organizationId}/sessions/${target.sessionId}`,
+      {
+        transport,
+      },
+    );
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const changePermission = () =>
+      choose(
+        within(dialog).getByRole("combobox", { name: "Permissions" }),
+        nextPermission,
+      );
+    const changeModel = () =>
+      choose(within(dialog).getByRole("combobox", { name: "Model" }), "Opus");
+
+    // A failed mode change shows its own message and code.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+
+    // A later failed option change replaces it, not the other way around.
+    await changeModel();
+    expect(await within(dialog).findByText(optionError)).toBeTruthy();
+    expect(within(dialog).queryByText(modeError)).toBeNull();
+
+    // A later failed mode change replaces the option failure in turn.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    expect(within(dialog).queryByText(optionError)).toBeNull();
+
+    // A later success clears the failure of the other change.
+    optionFails = false;
+    await changeModel();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    // A later success of the same kind clears its own failure.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    modeFails = false;
+    await changePermission();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+
+    // Closing and reopening the dialog starts clean.
+    modeFails = true;
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    await click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Mode and model" }),
+      ).toBeNull(),
+    );
+    await click(screen.getByRole("button", { name: "Mode and model" }));
+    const reopened = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    expect(within(reopened).queryByText(modeError)).toBeNull();
+  });
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
       await screen.findByText(/The device of the session is offline/),
     ).toBeTruthy();
+  });
+
+  test("tells the user that a message can be sent while the session is pausing", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const pausing: Session = {
+      ...paused!,
+      state: SessionState.PAUSING,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    // The session stays PAUSING: the fixture never sends a later state.
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession: () => ({ session: pausing }),
+        async *watchSession(_request, { signal }) {
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return method.name === "GetSession"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, { transport });
+    const banner = await screen.findByRole("status", { name: "Session state" });
+    expect(banner.textContent).toBe(
+      "The session is pausing. You can send a message now. The session resumes after the pause completes.",
+    );
+    // The composer stays usable and keeps the plain label: only PAUSED says
+    // "Send and resume".
+    expect(
+      (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Send and resume" }),
+    ).toBeNull();
   });
 
   test("replaces the composer of an ended session with a restart from the transcript", async () => {

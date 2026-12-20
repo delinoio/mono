@@ -186,6 +186,7 @@ type Conn struct {
 	windowUpdateWait atomic.Pointer[windowUpdateWaitProbe]
 	creditWait       atomic.Pointer[creditWaitProbe]
 	execSend         atomic.Pointer[execSendProbe]
+	confirmWait      atomic.Pointer[confirmWaitProbe]
 }
 
 type windowUpdateWaitProbe struct {
@@ -199,6 +200,22 @@ type windowUpdateWaitProbe struct {
 func (c *Conn) WatchWindowUpdateWaitForTest(streamID uint64) <-chan struct{} {
 	probe := &windowUpdateWaitProbe{streamID: streamID, reached: make(chan struct{})}
 	c.windowUpdateWait.Store(probe)
+	return probe.reached
+}
+
+type confirmWaitProbe struct {
+	streamID uint64
+	reached  chan struct{}
+}
+
+// WatchConfirmationWaitForTest signals the first time the RPC handler of
+// streamID reports, through Stream.NoteConfirmationWait, that it consumed the
+// agent's acceptance while the forwarding confirmation is still pending and
+// that it is about to wait for that confirmation. It only observes: the
+// handler takes the same path as without the probe.
+func (c *Conn) WatchConfirmationWaitForTest(streamID uint64) <-chan struct{} {
+	probe := &confirmWaitProbe{streamID: streamID, reached: make(chan struct{})}
+	c.confirmWait.Store(probe)
 	return probe.reached
 }
 
@@ -1105,6 +1122,18 @@ func (s *Stream) fail(err error) {
 	s.notify = make(chan struct{})
 	s.mu.Unlock()
 	close(ch)
+}
+
+// NoteConfirmationWait is called by an RPC handler right before it blocks on
+// the forwarding confirmation of its request after it received the agent's
+// acceptance. It is a no-op unless a test installed
+// Conn.WatchConfirmationWaitForTest for this stream, so it has no effect in
+// production.
+func (s *Stream) NoteConfirmationWait() {
+	if probe := s.conn.confirmWait.Load(); probe != nil &&
+		probe.streamID == s.ID && s.conn.confirmWait.CompareAndSwap(probe, nil) {
+		close(probe.reached)
+	}
 }
 
 // Replaced reports whether a newer connection replaced the stream's connection.

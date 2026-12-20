@@ -26,13 +26,82 @@ import (
 // tests send the uppercase spelling and check every place that compares or
 // stores the identifier as text.
 
+// Fixed UUID v7 values for the identifiers that these tests choose
+// themselves: idempotency keys, operation, authorization and exec IDs, and
+// the sandbox ID of an unknown sandbox. Every value has hex letters, so its
+// uppercase spelling differs from its lowercase text whatever the wall clock
+// and the random bits of a generated ID are. The values differ from each
+// other, so one test can use several of them in one organization.
+//
+// The IDs that the server assigns (organization, device, sandbox, snapshot
+// and grant IDs) are not in this list: a test cannot choose them without a
+// hook in the production ID generation. The tests spell those in uppercase
+// through mustUpper, which fails the test with a clear message when an ID
+// has no hex letter. A UUID v7 from the system clock between 2026-08-14 and
+// 2039-09-07 always has a hex letter in its timestamp.
+const (
+	caseSandboxKey       = "01900000-0000-7000-8000-00000000c0a1"
+	caseReadID           = "01900000-0000-7000-8000-00000000c0a2"
+	caseReadAuthID       = "01900000-0000-7000-8000-00000000c0a3"
+	caseWriteID          = "01900000-0000-7000-8000-00000000c0a4"
+	caseExecID           = "01900000-0000-7000-8000-00000000c0a5"
+	caseUnknownSandboxID = "01900000-0000-7000-8000-00000000c0a6"
+)
+
+// upperSpelling returns the uppercase spelling of id and whether it differs
+// from id. It does not differ when id has no hex letter.
+func upperSpelling(id string) (string, bool) {
+	upper := strings.ToUpper(id)
+	return upper, upper != id
+}
+
 func mustUpper(t *testing.T, id string) string {
 	t.Helper()
-	upper := strings.ToUpper(id)
-	if upper == id {
+	upper, differs := upperSpelling(id)
+	if !differs {
 		t.Fatalf("id %q has no hex letter to uppercase", id)
 	}
 	return upper
+}
+
+// TestCaseFixtureIDsHaveUppercaseSpelling checks the fixed IDs of the case
+// tests without a database: each is a valid UUID v7 in lowercase, is distinct
+// and has an uppercase spelling that differs and names the same UUID. A
+// digits-only UUID v7, which a generated ID can be, has no such spelling, so
+// the tests must not depend on generated values for caller-chosen IDs.
+func TestCaseFixtureIDsHaveUppercaseSpelling(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for _, id := range []string{caseSandboxKey, caseReadID, caseReadAuthID, caseWriteID, caseExecID, caseUnknownSandboxID} {
+		if !uuidv7.Valid(id) || id != strings.ToLower(id) {
+			t.Fatalf("fixed id %q is not a lowercase UUID v7", id)
+		}
+		if seen[id] {
+			t.Fatalf("fixed id %q is used twice", id)
+		}
+		seen[id] = true
+		upper, differs := upperSpelling(id)
+		if !differs {
+			t.Fatalf("fixed id %q has no uppercase spelling", id)
+		}
+		parsed, err := uuidv7.Parse(upper)
+		if err != nil || parsed.String() != id {
+			t.Fatalf("uppercase spelling %q of %q does not name the same UUID: %v", upper, id, err)
+		}
+	}
+
+	// The control: a digits-only UUID v7 is valid but has no uppercase
+	// spelling, and a UUID v7 with a hex letter has one.
+	const digitsOnly = "01900000-0000-7000-8000-000000000000"
+	if !uuidv7.Valid(digitsOnly) {
+		t.Fatalf("control id %q is not a UUID v7", digitsOnly)
+	}
+	if _, differs := upperSpelling(digitsOnly); differs {
+		t.Fatalf("a digits-only id %q has an uppercase spelling", digitsOnly)
+	}
+	if got := mustUpper(t, caseSandboxKey); got != strings.ToUpper(caseSandboxKey) {
+		t.Fatalf("mustUpper(%q) = %q", caseSandboxKey, got)
+	}
 }
 
 // TestUppercaseIDsInDeletionCleanupPrefixes checks that the R2 clean-up jobs
@@ -108,7 +177,7 @@ func TestUppercaseIDsInSandboxRPCs(t *testing.T) {
 
 	upper := createReq(org.ID)
 	upper.OrganizationId = mustUpper(t, org.ID)
-	upper.IdempotencyKey = mustUpper(t, upper.IdempotencyKey)
+	upper.IdempotencyKey = mustUpper(t, caseSandboxKey)
 	upper.Placement = &ownsandv1.Placement{DeviceId: proto.String(mustUpper(t, dev.ID))}
 	first, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(upper))
 	if err != nil {
@@ -269,10 +338,10 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	// ReadFile: authorized with the uppercase spelling, called with the
 	// uppercase spelling. The digest binds the lowercase text that the agent
 	// receives.
-	readID, _ := uuidv7.NewString()
+	readID := caseReadID
 	salt, _ := relaybinding.NewSalt()
 	read := &ownsandv1.ReadFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, ReadId: readID, Path: "/etc/x", BindingSalt: salt}
-	authID, _ := uuidv7.NewString()
+	authID := caseReadAuthID
 	grant, err := key.DataPath.AuthorizeRelay(ctx, connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
 		OrganizationId: upperOrg, SandboxId: upperSandbox, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE,
 		OperationId: mustUpper(t, readID), RequestDigest: relaybinding.ReadFileDigest(read), AuthorizationId: mustUpper(t, authID),
@@ -324,7 +393,7 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	}
 
 	// WriteFile with uppercase ids.
-	writeID, _ := uuidv7.NewString()
+	writeID := caseWriteID
 	write := &ownsandv1.WriteFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, WriteId: writeID, Path: "/tmp/x", BindingSalt: salt, Data: []byte("chunk")}
 	wAuth := authorize(t, key, upperOrg, upperSandbox, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, mustUpper(t, writeID), relaybinding.WriteFileDigest(write))
 	upperWrite := proto.Clone(write).(*ownsandv1.WriteFileRequest)
@@ -339,6 +408,7 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	// Exec: the organization and sandbox match by value, exec_id stays
 	// lowercase-only.
 	execReq := newExec(org.ID, sandboxID)
+	execReq.ExecId = caseExecID
 	execGrant, err := authorizeExec(t, key, execReq)
 	if err != nil {
 		t.Fatal(err)
@@ -659,10 +729,7 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 			afterStale.epoch, afterStale.counter, beforeStale.epoch, beforeStale.counter)
 	}
 
-	unknownID, err := uuidv7.NewString()
-	if err != nil {
-		t.Fatal(err)
-	}
+	unknownID := caseUnknownSandboxID
 	unknown := withUpperID(t, current)
 	unknown.SandboxId = mustUpper(t, unknownID)
 	unknown.Revision.Counter = current.GetRevision().GetCounter() + 100

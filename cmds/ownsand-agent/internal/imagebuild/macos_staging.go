@@ -151,6 +151,17 @@ func checkMacOSBuildMount(ctx context.Context, mount string, buildInfo os.FileIn
 	}
 
 	if statErr == nil {
+		// Every parent of the reported path is readable and none is staging.
+		// A symlink in the path can still lead below the staging root, where
+		// the parent chain never reaches staging, so resolve the path before
+		// accepting it as unrelated. Fail closed when it cannot be resolved.
+		resolvedMount, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("verify host mount point %q: %w", mount, err)
+		}
+		if macOSMountWithinStaging(resolvedMount, stagingPaths) {
+			return fmt.Errorf("host mount %q is still active; unmount it before retrying", mount)
+		}
 		return nil
 	}
 	if readableParent == "" {

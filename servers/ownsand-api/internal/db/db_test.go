@@ -986,17 +986,69 @@ func withSingleTimeZone(t *testing.T, databaseURL, timezoneKey, zone string) str
 	if err != nil {
 		t.Fatalf("parse test database URL: %v", err)
 	}
-	query := parsed.Query()
-	for key := range query {
-		if strings.EqualFold(key, "timezone") {
-			delete(query, key)
+	parsed.RawQuery = replaceTimeZoneQuery(parsed.RawQuery, timezoneKey, zone)
+	return parsed.String()
+}
+
+// replaceTimeZoneQuery drops every time zone pair from rawQuery and appends
+// timezoneKey=zone when timezoneKey is not empty. It splits rawQuery on "&"
+// and keeps every other pair byte for byte and in order, repeated keys
+// included. Decoding and re-encoding the query with url.Values would turn
+// %20 into "+", and pgx sends such a startup parameter value with a literal
+// plus, so a base URL with default_transaction_isolation=repeatable%20read
+// would fail at db.Open.
+func replaceTimeZoneQuery(rawQuery, timezoneKey, zone string) string {
+	var pairs []string
+	if rawQuery != "" {
+		for _, pair := range strings.Split(rawQuery, "&") {
+			rawKey, _, _ := strings.Cut(pair, "=")
+			// A key that does not decode cannot name a time zone parameter.
+			if key, err := url.QueryUnescape(rawKey); err == nil && strings.EqualFold(key, "timezone") {
+				continue
+			}
+			pairs = append(pairs, pair)
 		}
 	}
 	if timezoneKey != "" {
-		query.Set(timezoneKey, zone)
+		pairs = append(pairs, url.QueryEscape(timezoneKey)+"="+url.QueryEscape(zone))
 	}
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	return strings.Join(pairs, "&")
+}
+
+// TestReplaceTimeZoneQuery checks that the time zone fixture changes no pair
+// except the time zone ones, in every mode of the migration backfill test.
+func TestReplaceTimeZoneQuery(t *testing.T) {
+	t.Parallel()
+	const (
+		zone   = "Pacific/Kiritimati"
+		others = "sslmode=disable&default_transaction_isolation=repeatable%20read&options=-c%20statement_timeout%3D5s&application_name=a+b&x=1&x=2&empty&=v&bad%zz=1"
+	)
+	for _, tc := range []struct {
+		name  string
+		query string
+		key   string
+		want  string
+	}{
+		{name: "database_default", query: others, want: others},
+		{name: "lowercase", query: others, key: "timezone", want: others + "&timezone=Pacific%2FKiritimati"},
+		{name: "mixed_case", query: others, key: "TimeZone", want: others + "&TimeZone=Pacific%2FKiritimati"},
+		{
+			name:  "existing_zone_pairs_removed_in_any_position",
+			query: "TimeZone=UTC&sslmode=disable&timezone=Asia%2FSeoul&TIMEZONE=x&default_transaction_isolation=repeatable%20read&%74imezone=y",
+			key:   "timezone",
+			want:  "sslmode=disable&default_transaction_isolation=repeatable%20read&timezone=Pacific%2FKiritimati",
+		},
+		{name: "existing_zone_removed_for_database_default", query: "timezone=UTC&a=b%20c", want: "a=b%20c"},
+		{name: "empty_query", key: "timezone", want: "timezone=Pacific%2FKiritimati"},
+		{name: "empty_query_default", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := replaceTimeZoneQuery(tc.query, tc.key, zone); got != tc.want {
+				t.Fatalf("replaceTimeZoneQuery(%q, %q) = %q, want %q", tc.query, tc.key, got, tc.want)
+			}
+		})
+	}
 }
 
 // requireSessionTimeZone fails the test unless a session of d runs in want.

@@ -6,8 +6,12 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,28 +209,172 @@ func TestArtifactTimeoutUsesTheSingleRetry(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-func TestArtifactCancellationInterruptsRequestWithoutRetry(t *testing.T) { //nolint:paralleltest // Not parallel: the timeouts are package variables.
-	setRequestTimeouts(t, time.Minute, time.Minute)
-	r, srv, gets := newStalledRelease(t, "/agent", stallBody, 0)
-	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-	u.opts.HTTP, u.opts.ManifestURL = srv.Client(), srv.URL+"/manifest.json"
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- u.Handle(ctx, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for gets.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+// Limits of the cancellation fixture. Each wait is bounded so that a fixture
+// failure reports itself instead of hanging until the package timeout.
+const (
+	// bodyReadWait bounds the wait for the updater to enter the read of the
+	// withheld artifact bytes.
+	bodyReadWait = 5 * time.Second
+	// cancelResultWait bounds the wait for the update to return after the
+	// cancellation.
+	cancelResultWait = 5 * time.Second
+)
+
+// artifactPath is the path of the artifact request of the stalled fixtures.
+const artifactPath = "/agent"
+
+// bodyReadSignal reports when the updater enters a read of an artifact
+// response body after it received the first bytes. A server-side request count
+// or flush does not prove this: the count is taken before the response headers
+// are written, and the client may still be in HTTP.Do.
+type bodyReadSignal struct {
+	entered   chan struct{}
+	once      sync.Once
+	artifacts atomic.Int32 // Artifact requests that reached the client transport.
+}
+
+// bodyReadTransport wraps only the artifact response body of its base
+// transport, so every other request, and the original body, behave as usual.
+type bodyReadTransport struct {
+	base   http.RoundTripper
+	signal *bodyReadSignal
+}
+
+func (tr *bodyReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := tr.base.RoundTrip(req)
+	if err != nil || req.URL.Path != artifactPath {
+		return resp, err
 	}
-	cancel()
+	tr.signal.artifacts.Add(1)
+	resp.Body = &signalingBody{ReadCloser: resp.Body, signal: tr.signal}
+	return resp, nil
+}
+
+// signalingBody delegates reads and close to the original body, so the request
+// context still controls cancellation. It signals when a Read starts after an
+// earlier Read returned data, which is the read for the withheld bytes.
+type signalingBody struct {
+	io.ReadCloser
+	signal *bodyReadSignal
+	got    bool
+}
+
+func (b *signalingBody) Read(p []byte) (int, error) {
+	if b.got {
+		b.signal.once.Do(func() { close(b.signal.entered) })
+	}
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.got = true
+	}
+	return n, err
+}
+
+// cancelFixture is one running update against a stalled artifact.
+type cancelFixture struct {
+	cancel context.CancelFunc
+	done   chan error
+	exited chan struct{} // Closed when the update worker has returned.
+	signal *bodyReadSignal
+	gets   *atomic.Int32
+}
+
+// startCancelFixture starts an update whose artifact response stalls in mode.
+// Cleanup cancels the command and waits, bounded, for the worker to return, so
+// a failed subtest leaves neither the worker nor a stalled request behind. It
+// runs before the server cleanups, which were registered earlier.
+func startCancelFixture(t *testing.T, mode int) *cancelFixture {
+	t.Helper()
+	setRequestTimeouts(t, time.Minute, time.Minute)
+	r, srv, gets := newStalledRelease(t, artifactPath, mode, 0)
+	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
+	signal := &bodyReadSignal{entered: make(chan struct{})}
+	client := *srv.Client()
+	client.Transport = &bodyReadTransport{base: srv.Client().Transport, signal: signal}
+	u.opts.HTTP, u.opts.ManifestURL = &client, srv.URL+"/manifest.json"
+	ctx, cancel := context.WithCancel(t.Context())
+	fx := &cancelFixture{cancel: cancel, done: make(chan error, 1), exited: make(chan struct{}), signal: signal, gets: gets}
+	go func() {
+		defer close(fx.exited)
+		fx.done <- u.Handle(ctx, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-fx.exited:
+		case <-time.After(cancelResultWait):
+			t.Error("stalled fixture: the update worker did not return after cleanup cancelled it")
+		}
+	})
+	return fx
+}
+
+// awaitBodyRead waits up to wait for the updater to enter the read of the
+// withheld artifact bytes. It fails with a fixture-specific error when the
+// update returns first or the wait expires.
+func (fx *cancelFixture) awaitBodyRead(wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	select {
-	case err := <-done:
+	case <-fx.signal.entered:
+		return nil
+	case err := <-fx.done:
+		return fmt.Errorf("stalled fixture: the update returned (%v) before it entered the read of the withheld artifact bytes", err)
+	case <-timer.C:
+		return fmt.Errorf("stalled fixture: the update did not enter the read of the withheld artifact bytes within %v (%d requests so far, %d artifact responses received)",
+			wait, fx.gets.Load(), fx.signal.artifacts.Load())
+	}
+}
+
+func TestArtifactCancellationInterruptsRequestWithoutRetry(t *testing.T) { //nolint:paralleltest // Not parallel: the timeouts are package variables.
+	fx := startCancelFixture(t, stallBody)
+	if err := fx.awaitBodyRead(bodyReadWait); err != nil {
+		t.Fatal(err)
+	}
+	fx.cancel()
+	select {
+	case err := <-fx.done:
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("update error = %v, want cancellation", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(cancelResultWait):
 		t.Fatal("cancellation did not interrupt the stalled download")
 	}
-	if got := gets.Load(); got != 3 {
+	if got := fx.gets.Load(); got != 3 {
 		t.Fatalf("requests = %d, want 3 (no retry after cancellation)", got)
+	}
+	if got := fx.signal.artifacts.Load(); got != 1 {
+		t.Fatalf("artifact requests = %d, want 1 (no retry after cancellation)", got)
+	}
+}
+
+// TestCancellationFixtureReportsMissingBodyRead is the negative control of the
+// readiness wait: when the artifact headers are withheld, the server counts the
+// third request but the updater never reads the body, so the wait must fail
+// instead of the cancellation test passing through HTTP.Do.
+func TestCancellationFixtureReportsMissingBodyRead(t *testing.T) { //nolint:paralleltest // Not parallel: the timeouts are package variables.
+	fx := startCancelFixture(t, stallHeaders)
+	deadline := time.Now().Add(bodyReadWait)
+	for fx.gets.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := fx.gets.Load(); got != 3 {
+		t.Fatalf("requests = %d, want 3 before the readiness wait", got)
+	}
+	err := fx.awaitBodyRead(200 * time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "did not enter the read of the withheld artifact bytes") {
+		t.Fatalf("readiness wait error = %v, want a missing body read failure", err)
+	}
+	if got := fx.signal.artifacts.Load(); got != 0 {
+		t.Fatalf("artifact responses = %d, want 0 while the headers are withheld", got)
+	}
+	fx.cancel()
+	select {
+	case err := <-fx.done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("update error = %v, want cancellation", err)
+		}
+	case <-time.After(cancelResultWait):
+		t.Fatal("cancellation did not release the request with withheld headers")
 	}
 }

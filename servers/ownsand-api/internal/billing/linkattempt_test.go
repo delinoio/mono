@@ -4,6 +4,7 @@ package billing_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -38,8 +39,8 @@ func TestLinkCallBudget(t *testing.T) {
 }
 
 // TestLinkAttemptRunning checks that only an attempt that still owns its row
-// with a running call is admitted for dispatch: an ownership transfer, a
-// release of the call and a missing row all end it.
+// with a running call is admitted for dispatch: an ownership transfer and a
+// missing row end it (TestLinkAttemptRunningAfterRelease covers the release).
 func TestLinkAttemptRunning(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -89,5 +90,49 @@ func TestLinkAttemptRunning(t *testing.T) {
 	}
 	if guard == nil || !guard.Equal(deadline) {
 		t.Fatalf("unlink_not_before = %v, want the call deadline %v", guard, deadline)
+	}
+}
+
+// TestLinkAttemptRunningAfterRelease checks that a released attempt is not
+// running: ReleaseLinkAttempt clears the call deadline but keeps the attempt
+// ID for reconciliation, so a check on the ID alone would admit a call that
+// must not start.
+func TestLinkAttemptRunningAfterRelease(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.New(t)
+	const orgID, attempt = "0190f3a4-0000-7000-8000-0000000000d2", "0190f3a4-0000-7000-8000-0000000000e3"
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	if err := d.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := billing.BeginLinkAttemptTx(ctx, tx, orgID, attempt, accountA, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	running := func() bool {
+		t.Helper()
+		ok, err := billing.LinkAttemptRunning(ctx, d.Pool, orgID, attempt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !running() {
+		t.Fatal("a recorded attempt is not running")
+	}
+	statuses := billing.NewStatuses(billing.StatusOptions{DB: d, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return now.Add(time.Second) }})
+	if err := statuses.ReleaseLinkAttempt(ctx, orgID, attempt); err != nil {
+		t.Fatal(err)
+	}
+	var storedAttempt *string
+	var storedDeadline *time.Time
+	if err := d.Pool.QueryRow(ctx, "SELECT link_attempt_id, link_call_deadline FROM billing_pending_unlinks WHERE organization_id = $1", orgID).Scan(&storedAttempt, &storedDeadline); err != nil {
+		t.Fatal(err)
+	}
+	if storedAttempt == nil || *storedAttempt != attempt || storedDeadline != nil {
+		t.Fatalf("released row = attempt %v, deadline %v, want the attempt ID kept and no deadline", storedAttempt, storedDeadline)
+	}
+	if running() {
+		t.Fatal("a released attempt whose ID still matches is running")
 	}
 }

@@ -158,6 +158,7 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		restart:    make(chan struct{}, 1),
 		removal:    make(chan struct{}),
 	}
+	a.status.LastConnected = a.loadLastConnected()
 	a.Sandboxes, err = sandboxes.New(ctx, sandboxes.Options{
 		Store: opts.Store, Runtime: opts.Runtime, Logger: opts.Logger, FreeDisk: opts.FreeDisk,
 	})
@@ -196,6 +197,27 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		a.dataPath.Configure(st.STUNURLs)
 	}
 	return a, nil
+}
+
+// loadLastConnected returns the last_connected time of the status file that
+// the previous run of this device left, so that the first status write after
+// a restart keeps it (connected stays false until the first channel
+// response). It returns the zero time, and the agent starts normally, when
+// the file is absent, cannot be decoded or belongs to another device: a
+// snapshot without a device ID (a legacy file) counts as another device. Only
+// the time is taken over; every other field is rebuilt by this process.
+func (a *Agent) loadLastConnected() time.Time {
+	var prev Status
+	if err := a.st.LoadStatus(&prev); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			a.logger.Warn("ignoring the previous status file", "error", err)
+		}
+		return time.Time{}
+	}
+	if prev.DeviceID == "" || prev.DeviceID != a.DeviceID() {
+		return time.Time{}
+	}
+	return prev.LastConnected
 }
 
 // updateGate maps update errors to command errors.

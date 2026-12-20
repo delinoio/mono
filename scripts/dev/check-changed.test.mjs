@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
+import {
+  changedGoPackages,
+  changedPaths,
+  selectSteps,
+  snapshotCommit,
+  snapshotGoFiles,
+  Step,
+  workspaceFilter,
+} from "./check-changed.mjs";
+
+const none = {
+  format: false,
+  fixtures: false,
+  go: false,
+  rust: false,
+  e2e: false,
+  workspace: false,
+  workflows: false,
+};
+
+test("repository rules always run, other steps follow the planner", () => {
+  assert.deepEqual(
+    selectSteps(none, { base: "b", paths: [], goPackages: [] }).map(
+      (s) => s.step,
+    ),
+    [Step.RepositoryRules, Step.ChangeCoverage],
+  );
+  const all = {
+    format: true,
+    fixtures: true,
+    go: true,
+    rust: true,
+    e2e: true,
+    workspace: true,
+    workflows: true,
+  };
+  const steps = selectSteps(all, {
+    base: "b",
+    head: "h",
+    paths: [".changeset/x.md", "protos/delino/x/v1/x.proto"],
+    goPackages: ["./cmds/x"],
+  });
+  assert.deepEqual(
+    steps.map((s) => s.step),
+    [
+      Step.RepositoryRules,
+      Step.ChangeCoverage,
+      Step.Format,
+      Step.Tooling,
+      Step.Changesets,
+      Step.GoFormat,
+      Step.GoVet,
+      Step.GoLint,
+      Step.GoTest,
+      Step.Protos,
+      Step.RustFormat,
+      Step.RustClippy,
+      Step.RustTest,
+      Step.Workspace,
+      Step.Workflows,
+    ],
+  );
+  assert.deepEqual(steps.find((s) => s.step === Step.Format).command, [
+    "pnpm",
+    "format:check",
+    "--base",
+    "b",
+    "--head",
+    "h",
+  ]);
+  assert.deepEqual(steps.find((s) => s.step === Step.GoTest).command, [
+    "go",
+    "test",
+    "-count=1",
+    "./cmds/x",
+  ]);
+  assert.ok(
+    steps
+      .find((s) => s.step === Step.Workspace)
+      .command.includes("--filter=...[b]"),
+  );
+  assert.ok(
+    selectSteps(all, { base: "b", paths: [], goPackages: [], e2e: true }).some(
+      (s) => s.step === Step.E2e,
+    ),
+  );
+});
+
+test("Go steps without changed packages keep only the format check", () => {
+  const steps = selectSteps(
+    { ...none, go: true },
+    { base: "b", paths: ["scripts/ci/x.mjs"], goPackages: [] },
+  );
+  assert.deepEqual(
+    steps.map((s) => s.step),
+    [Step.RepositoryRules, Step.ChangeCoverage, Step.GoFormat],
+  );
+  const untested = selectSteps(none, {
+    base: "b",
+    head: "h",
+    paths: [],
+    goPackages: [],
+    allowUntested: true,
+  });
+  assert.deepEqual(
+    untested.find((s) => s.step === Step.ChangeCoverage).command.at(-1),
+    "--allow-untested",
+  );
+});
+
+test("changed Go files select their packages", () => {
+  const packages = changedGoPackages(
+    ["cmds/a/main.go", "cmds/a/main_test.go", "main.go", "README.md"],
+    () => true,
+  );
+  assert.deepEqual(packages, [".", "./cmds/a"]);
+});
+
+test("other Go inputs and deleted packages select the whole module", () => {
+  for (const path of [
+    "go.mod",
+    "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
+    "servers/sandrun-api/internal/db/migrations/0001_init.sql",
+  ]) {
+    assert.deepEqual(
+      changedGoPackages(["cmds/a/main.go", path], () => true),
+      ["./..."],
+      path,
+    );
+  }
+  assert.deepEqual(
+    changedGoPackages(
+      ["cmds/a/main.go", "cmds/gone/old.go"],
+      (directory) => directory !== "cmds/gone",
+    ),
+    ["./..."],
+  );
+});
+
+test("shared workspace inputs run the tasks of every package", () => {
+  assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", "README.md"], "b"), [
+    "--filter=...[b]",
+  ]);
+  assert.deepEqual(workspaceFilter(["cmds/ownsand/package.json"], "b"), [
+    "--filter=...[b]",
+  ]);
+  for (const path of ["go.mod", "pnpm-lock.yaml", "turbo.json"]) {
+    assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", path], "b"), [], path);
+  }
+  const steps = selectSteps(
+    { ...none, workspace: true, e2e: true },
+    { base: "b", paths: ["go.mod"], goPackages: [], e2e: true },
+  );
+  for (const step of [Step.Workspace, Step.E2e]) {
+    assert.ok(
+      !steps
+        .find((s) => s.step === step)
+        .command.some((part) => part.startsWith("--filter")),
+      step,
+    );
+  }
+});
+
+test("the Go format check reads the snapshot file list on standard input", () => {
+  const step = selectSteps(
+    { ...none, go: true },
+    { base: "b", paths: [], goPackages: [], goFiles: ["a.go", "b/c.go"] },
+  ).find((s) => s.step === Step.GoFormat);
+  assert.equal(step.input, "a.go\0b/c.go");
+  assert.ok(!step.command.join(" ").includes("ls-files"));
+});
+
+test("the snapshot commit includes uncommitted and untracked files", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "check-changed-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The isolation removes every GIT_* variable, so set the identity after it.
+  const env = {
+    ...isolateGitEnvironment({ ...process.env }),
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const run = (args) =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  writeFileSync(join(root, "a.txt"), "a\n");
+  writeFileSync(join(root, "gone.go"), "package a\n");
+  writeFileSync(join(root, ".gitignore"), "ignored.txt\nignored.go\n");
+  run(["init", "-q"]);
+  run(["add", "-A"]);
+  run(["commit", "-qm", "init"]);
+  const base = run(["rev-parse", "HEAD"]).trim();
+  writeFileSync(join(root, "a.txt"), "changed\n");
+  writeFileSync(join(root, "new.txt"), "new\n");
+  writeFileSync(join(root, "ignored.txt"), "x\n");
+  writeFileSync(join(root, "ignored.go"), "package a\n");
+  rmSync(join(root, "gone.go"));
+  mkdirSync(join(root, "b"));
+  writeFileSync(join(root, "b", "new.go"), "package b\n");
+  const head = snapshotCommit(root, env);
+  assert.deepEqual(changedPaths(root, base, head, env).sort(), [
+    "a.txt",
+    "b/new.go",
+    "gone.go",
+    "new.txt",
+  ]);
+  // gofmt gets the untracked Go file and not the unstaged deletion.
+  assert.deepEqual(snapshotGoFiles(root, head, env), ["b/new.go"]);
+  // The real index stays untouched: nothing is staged and new.txt stays untracked.
+  assert.equal(run(["diff", "--cached", "--name-only"]), "");
+  assert.equal(
+    run(["ls-files", "--others", "--exclude-standard"]),
+    "b/new.go\nnew.txt\n",
+  );
+});

@@ -66,6 +66,12 @@ func (r *reportSink) waitReports(t *testing.T, n int, within time.Duration) []Wi
 	}
 }
 
+// connectEnvelopeBytes is the Connect and gRPC message envelope that precedes
+// each message: one flag byte and a 4-byte big-endian length. The test keeps
+// its own copy so that a wrong envelopePrefix in production code fails the
+// fallback case instead of being mirrored by the expectation.
+const connectEnvelopeBytes = 1 + 4
+
 // TestSendMeteredReportsWireBytes checks that a metered frame reports the
 // bytes that its send wrote on the connection, exactly once, and only that
 // frame.
@@ -107,7 +113,7 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 		waitWrote(t, wrote, f, time.Second)
 		want := 7 + int64(proto.Size(f))
 		if !withMeter {
-			want = int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + envelopePrefix
+			want = int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + connectEnvelopeBytes
 		}
 		reports := sink.waitReports(t, 1, time.Second)
 		if len(reports) != 1 {

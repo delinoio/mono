@@ -119,25 +119,46 @@ func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
 }
 
 // TestRemoveAllWaitEndsWithItsContext checks that a RemoveAll that waits for
-// an import returns the context error, keeps the fence, and that a retry
-// finishes once the import ended.
+// an import returns the context error and keeps the fence, and that a retry
+// with a fresh context keeps waiting for the original import (it does not
+// return early) and finishes only once that import ended.
 func TestRemoveAllWaitEndsWithItsContext(t *testing.T) {
-	e := newEnv(t)
-	end, err := e.m.BeginSnapshotImport()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := e.m.RemoveAll(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("RemoveAll = %v, want the context error", err)
-	}
-	_, err = e.m.BeginSnapshotImport()
-	requireFailedPrecondition(t, err)
-	end()
-	if err := e.m.RemoveAll(context.Background()); err != nil {
-		t.Fatalf("retry = %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		end, err := e.m.BeginSnapshotImport()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer end()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if err := e.m.RemoveAll(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("RemoveAll = %v, want the context error", err)
+		}
+		// The failed removal keeps the fence while the original import is
+		// still registered.
+		_, err = e.m.BeginSnapshotImport()
+		requireFailedPrecondition(t, err)
+
+		// Retry with a fresh bounded context: it must stay pending until the
+		// original import ends.
+		retryCtx, retryCancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer retryCancel()
+		retried := make(chan error, 1)
+		go func() { retried <- e.m.RemoveAll(retryCtx) }()
+		synctest.Wait()
+		select {
+		case err := <-retried:
+			t.Fatalf("retry finished while the original import was registered: %v", err)
+		default:
+		}
+
+		end()
+		if err := <-retried; err != nil {
+			t.Fatalf("retry = %v", err)
+		}
+	})
 }
 
 // TestSnapshotImportRegistrationWithoutRemoval checks that imports register

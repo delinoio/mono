@@ -116,25 +116,35 @@ func (c writeWaitContext) Done() <-chan struct{} {
 }
 
 // expiringContext follows its parent until expire ends it with a chosen error.
-// The parent is set before the context is shared, so it needs no lock.
+// The parent is set before the context is shared, so it needs no lock. Every
+// Done call returns the same channel, as the context contract requires. The
+// channel closes when expire runs or when the parent ends, whichever is first.
 type expiringContext struct {
 	context.Context
-	done chan struct{}
-	mu   sync.Mutex
-	err  error
+	done      chan struct{}
+	watch     sync.Once
+	closeDone sync.Once
+	mu        sync.Mutex
+	err       error
 }
 
 func (c *expiringContext) Done() <-chan struct{} {
-	// Merge the parent's cancellation with the explicit expiry.
-	merged := make(chan struct{})
-	go func() {
-		select {
-		case <-c.Context.Done():
-		case <-c.done:
-		}
-		close(merged)
-	}()
-	return merged
+	// The parent is assigned after construction, so the watcher starts on the
+	// first Done call, which happens only after the parent is set.
+	c.watch.Do(func() {
+		go func() {
+			select {
+			case <-c.Context.Done():
+				c.close()
+			case <-c.done:
+			}
+		}()
+	})
+	return c.done
+}
+
+func (c *expiringContext) close() {
+	c.closeDone.Do(func() { close(c.done) })
 }
 
 func (c *expiringContext) Err() error {
@@ -151,8 +161,81 @@ func (c *expiringContext) expire(err error) {
 	defer c.mu.Unlock()
 	if c.err == nil {
 		c.err = err
-		close(c.done)
+		c.close()
 	}
+}
+
+func TestExpiringContextKeepsOneDoneChannel(t *testing.T) {
+	t.Parallel()
+	newContext := func(parent context.Context) *expiringContext {
+		return &expiringContext{Context: parent, done: make(chan struct{})}
+	}
+	closed := func(c <-chan struct{}) bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
+	}
+	t.Run("every Done returns the same open channel", func(t *testing.T) {
+		t.Parallel()
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := newContext(parent)
+		first := c.Done()
+		if second := c.Done(); first != second {
+			t.Fatal("Done returned a different channel on the second call")
+		}
+		if closed(first) || c.Err() != nil {
+			t.Fatalf("a live context is closed: err = %v", c.Err())
+		}
+	})
+	for _, expiry := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run("expire with "+expiry.Error(), func(t *testing.T) {
+			t.Parallel()
+			parent, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := newContext(parent)
+			before := c.Done()
+			c.expire(expiry)
+			// The channel is closed when expire returns, not after a relay
+			// goroutine runs.
+			if !closed(before) || !closed(c.Done()) {
+				t.Fatal("the done channel is open right after expire")
+			}
+			if c.Done() != before {
+				t.Fatal("Done returned a different channel after expire")
+			}
+			if err := c.Err(); !errors.Is(err, expiry) {
+				t.Fatalf("Err() = %v, want %v", err, expiry)
+			}
+			// A later expiry or parent cancellation keeps the first error.
+			c.expire(errors.New("later"))
+			cancel()
+			if err := c.Err(); !errors.Is(err, expiry) {
+				t.Fatalf("Err() after a later expiry = %v, want %v", err, expiry)
+			}
+		})
+	}
+	t.Run("parent cancellation closes the same channel", func(t *testing.T) {
+		t.Parallel()
+		parent, cancel := context.WithCancel(t.Context())
+		c := newContext(parent)
+		done := c.Done()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("parent cancellation did not close the done channel")
+		}
+		if c.Done() != done {
+			t.Fatal("Done returned a different channel after parent cancellation")
+		}
+		if err := c.Err(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Err() = %v, want context.Canceled", err)
+		}
+	})
 }
 
 func TestDevSessionFileWriteWaitHonorsContext(t *testing.T) {

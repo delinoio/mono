@@ -103,6 +103,15 @@ type DispatchChecker interface {
 	CheckDispatch(ctx context.Context, req *Request) (bool, error)
 }
 
+// RemoteDispatchChecker is an optional interface of an Adapter with a
+// DispatchChecker whose check can wait for a remote service. When
+// ChecksRemotely reports true, a dispatcher pass leaves the expiry of the
+// adapter's overdue requests to the expiry loop, because the source check that
+// precedes an expiry must not delay the pass of any organization.
+type RemoteDispatchChecker interface {
+	ChecksRemotely() bool
+}
+
 // WarmPooler is an optional interface of an Adapter without
 // BindsAtDispatch. WarmPools lists the runner pools of an organization in
 // which the dispatcher keeps the warm count of each profile of the kind

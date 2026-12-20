@@ -174,7 +174,7 @@ type organizationDeletionOutcome uint8
 
 const (
 	// organizationDeletionOutcomeRolledBack means the organization row still
-	// exists, so the final transaction did not commit.
+	// exists after the final transaction settled, so it did not commit.
 	organizationDeletionOutcomeRolledBack organizationDeletionOutcome = iota
 	// organizationDeletionOutcomeCommitted means the row is gone and the
 	// ORGANIZATION_DELETED audit event exists.
@@ -186,10 +186,17 @@ const (
 
 // confirmOrganizationDeletionOutcome resolves a failed final transaction on a
 // separate session, because the dedicated deletion session may be closed and a
-// lost COMMIT reply leaves its result unknown. The organization row is read
-// first. A present row proves a rollback, because the same transaction deletes
-// it. An absent row counts as committed only with the ORGANIZATION_DELETED
-// audit event, which the same transaction writes and which outlives the row.
+// lost COMMIT reply leaves its result unknown. The final transaction can still
+// be in flight when its client gave up: a plain read of the organization row
+// does not see its uncommitted DELETE and would report a rollback. The
+// recovery read therefore takes FOR KEY SHARE on the organization row first.
+// That lock conflicts with the DELETE, so the read waits until PostgreSQL
+// settles the final transaction, within the 5 second budget of this function.
+// After the wait, a present row proves a rollback, because the same
+// transaction deletes it. An absent row counts as committed only with the
+// ORGANIZATION_DELETED audit event, which the same transaction writes and
+// which outlives the row. If the wait or a read fails, the outcome stays
+// unconfirmed and the caller runs no abort hook.
 func (s *Service) confirmOrganizationDeletionOutcome(ctx context.Context, d OrganizationDeletion) organizationDeletionOutcome {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -199,25 +206,35 @@ func (s *Service) confirmOrganizationDeletionOutcome(ctx context.Context, d Orga
 		return organizationDeletionOutcomeUnconfirmed
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	var present bool
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM organizations WHERE organization_id = $1)", d.OrganizationID).Scan(&present); err != nil {
+	outcome := organizationDeletionOutcomeUnconfirmed
+	// The fresh session inherits the server or role default isolation. Under
+	// REPEATABLE READ, a lock wait that ends with a concurrent DELETE fails
+	// with a serialization error instead of returning no row, so request
+	// READ COMMITTED explicitly.
+	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := LockOrganizationShare(ctx, tx, d.OrganizationID); err == nil {
+			// The row survived the wait, so the final transaction rolled back.
+			outcome = organizationDeletionOutcomeRolledBack
+			return nil
+		} else if connect.CodeOf(err) != connect.CodeNotFound {
+			return err
+		}
+		var audited bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND action = $2)",
+			d.OrganizationID, int16(sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED)).Scan(&audited); err != nil {
+			return err
+		}
+		if !audited {
+			return errors.New("organization row absent without deletion audit event")
+		}
+		outcome = organizationDeletionOutcomeCommitted
+		return nil
+	})
+	if err != nil {
 		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, err)
 		return organizationDeletionOutcomeUnconfirmed
 	}
-	if present {
-		return organizationDeletionOutcomeRolledBack
-	}
-	var audited bool
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND action = $2)",
-		d.OrganizationID, int16(sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED)).Scan(&audited); err != nil {
-		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, err)
-		return organizationDeletionOutcomeUnconfirmed
-	}
-	if !audited {
-		s.logOrganizationDeletionOutcomeUnconfirmed(ctx, d, errors.New("organization row absent without deletion audit event"))
-		return organizationDeletionOutcomeUnconfirmed
-	}
-	return organizationDeletionOutcomeCommitted
+	return outcome
 }
 
 func (s *Service) logOrganizationDeletionOutcomeUnconfirmed(ctx context.Context, d OrganizationDeletion, err error) {

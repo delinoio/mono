@@ -226,6 +226,12 @@ func (m *writeManager) loadRecords() error {
 	if err := mkdirPrivateAll(m.dir); err != nil {
 		return fmt.Errorf("guest: create write record directory: %w", pathFree(err))
 	}
+	// The state directory holds the name of writes/. Flush it before the first
+	// write is admitted, on every start, so a restart after a crash between
+	// the creation and the flush completes the flush.
+	if err := syncRecordDirectory(filepath.Dir(m.dir)); err != nil {
+		return fmt.Errorf("guest: sync write record parent directory: %w", pathFree(err))
+	}
 	// Settle the temporary records first: ReadDir sorts "<hash>.json" before
 	// "<hash>.json.tmp", so a record that this pass promotes would be missed by
 	// a single pass over the directory.
@@ -482,10 +488,14 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 			return err
 		}
 	}
+	// The staging name is gone or kept for good, so the directory needs no
+	// further pin. A failed cleanup returned above and keeps the pin for the
+	// retry.
+	e.closeStageDir()
 	if err := e.removeReservation(); err != nil {
 		return err
 	}
-	return removeWriteRecord(e.recordPath)
+	return m.removeRecord(e.recordPath)
 }
 
 // removeStaging removes the staging file of e. A file at the staging path
@@ -496,6 +506,9 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 		if err != nil || !owned {
 			return err
 		}
+	}
+	if e.stageDir != nil && m.removeFile == nil {
+		return e.removePinnedStaging()
 	}
 	if e.identity != nil {
 		current, err := identityOfPath(e.tmp)
@@ -509,7 +522,11 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			return nil
 		}
 	}
-	if err := m.removeFile(e.tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	remove := m.removeFile
+	if remove == nil {
+		remove = os.Remove
+	}
+	if err := remove(e.tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,6 +16,71 @@ import (
 )
 
 type pauseFenceSupportKey struct{}
+
+// undispatchedCallerPauses remembers, per sandbox, the ID of a caller pause
+// attempt that never reached an agent but whose marker could not be cleared
+// within callerPauseFinishTimeout. The attempt either failed its marker write
+// with an unknown outcome or had its command rejected by the queue, so no agent
+// holds its command ID. An agent answers a fence for such an ID with the
+// current sandbox state, and that state can be the PAUSED state of an earlier
+// billing pause. Without this record, that answer is indistinguishable from a
+// confirmed caller pause and would transfer the pause ownership from billing
+// to the caller.
+//
+// The record is process-local, like undispatchedResumes. It is lost when the
+// instance restarts or the lease moves; a marker that outlives it follows the
+// ordinary result and fence path, as it did before the record existed. Remove
+// the record only together with a durable never-dispatched marker.
+type undispatchedCallerPauses struct{ ids sync.Map } // sandbox ID -> command ID
+
+func (u *undispatchedCallerPauses) record(sandboxID, commandID string) {
+	u.ids.Store(sandboxID, commandID)
+}
+
+// recorded reports whether commandID is the recorded undispatched attempt of
+// the sandbox. It keeps the record.
+func (u *undispatchedCallerPauses) recorded(sandboxID, commandID string) bool {
+	id, ok := u.ids.Load(sandboxID)
+	return ok && id.(string) == commandID
+}
+
+// forget drops the record of the sandbox when it still holds commandID.
+func (u *undispatchedCallerPauses) forget(sandboxID, commandID string) {
+	u.ids.CompareAndDelete(sandboxID, commandID)
+}
+
+// take returns the recorded ID of the sandbox and forgets it.
+func (u *undispatchedCallerPauses) take(sandboxID string) (string, bool) {
+	id, ok := u.ids.LoadAndDelete(sandboxID)
+	if !ok {
+		return "", false
+	}
+	return id.(string), true
+}
+
+// retireUndispatchedCallerPause clears the marker of a caller pause attempt
+// that never reached dispatch and that releaseUndispatchedCallerPause could
+// not clear, and returns the pending ID that remains. The caller holds the
+// sandbox ordering lock. The write matches the exact command ID, so it keeps
+// paused_by_billing and any marker of a later attempt. A marker that does not
+// match the record belongs to a command that may have reached the device and
+// keeps the ordinary result and fence handling.
+func (s *Service) retireUndispatchedCallerPause(ctx context.Context, conn *pgx.Conn, sandboxID, pending string) (string, error) {
+	recorded, ok := s.undispatchedCallerPauses.take(sandboxID)
+	if !ok || recorded != pending {
+		return pending, nil
+	}
+	if _, err := conn.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = NULL
+		WHERE sandbox_id = $1 AND caller_pause_command_id = $2`, sandboxID, recorded); err != nil {
+		// The write did not commit, or its outcome is unknown. Keep the
+		// record so that the next pass retries the exact clear.
+		s.undispatchedCallerPauses.record(sandboxID, recorded)
+		return pending, err
+	}
+	s.Logger.InfoContext(ctx, "caller_pause_undispatched_marker_retired",
+		slog.String("sandbox_id", sandboxID), slog.String("command_id", recorded))
+	return "", nil
+}
 
 // enqueueCallerPause records the attempt before the agent can receive it.
 // Billing cannot act on the sandbox while the attempt is unresolved. Keep any
@@ -51,8 +117,10 @@ func (s *Service) enqueueCallerPause(ctx context.Context, conn *pgx.Conn, orgID,
 // transient database error is retried until callerPauseFinishTimeout ends.
 // The context keeps the values of ctx but not its cancellation, because a
 // canceled request is a common cause of the failure. When the budget ends
-// the marker stays, and the next result, fence or restart handling applies
-// to it; the caller's own error is returned either way.
+// the marker stays and the attempt is recorded as undispatched, so the next
+// billing pass clears it and a fence answer for it settles as a rejection
+// (see undispatchedCallerPauses); the caller's own error is returned either
+// way.
 func (s *Service) releaseUndispatchedCallerPause(ctx context.Context, sandboxID, commandID, event string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
 	defer cancel()
@@ -63,8 +131,11 @@ func (s *Service) releaseUndispatchedCallerPause(ctx context.Context, sandboxID,
 		return err
 	})
 	if err != nil {
+		s.undispatchedCallerPauses.record(sandboxID, commandID)
 		s.Logger.WarnContext(cleanupCtx, event, append(attrs, slog.Int("attempts", attempts), slog.Any("error", err))...)
+		return
 	}
+	s.undispatchedCallerPauses.forget(sandboxID, commandID)
 }
 
 // settleCallerPause applies the state and releases the attempt atomically.
@@ -88,6 +159,12 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 			return err
 		}
 		matched = true
+		// A fence answer reports the current state of the VM, which can be
+		// the PAUSED state of an earlier billing pause. An attempt that never
+		// reached dispatch took no ownership, so it settles as a rejection.
+		if s.undispatchedCallerPauses.recorded(sandboxID, commandID) {
+			rejected = true
+		}
 		if entry != nil {
 			if !uuidv7.Valid(entry.GetSandboxId()) || canonicalUUID(entry.GetSandboxId()) != sandboxID {
 				return nil
@@ -104,6 +181,9 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 	})
 	if err != nil {
 		return matched, err
+	}
+	if matched {
+		s.undispatchedCallerPauses.forget(sandboxID, commandID)
 	}
 	if applied.applied {
 		s.watch.fire(sandboxID)

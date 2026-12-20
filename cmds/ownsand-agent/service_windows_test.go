@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -373,9 +375,92 @@ func TestConfigErrorStateDir(t *testing.T) {
 	}
 }
 
+// serviceLogGate holds the service log setup of a fixture until the test
+// releases it. The test owns the gate, not the fake dispatcher: the setup
+// reports a test-local failure and releases the gate itself when it starts
+// before the service was dispatched, so the fixture never blocks on a gate
+// that only the dispatcher would close. A Cleanup closes the gate too.
+type serviceLogGate struct {
+	report       func(format string, args ...any)
+	dispatched   atomic.Bool
+	setupStarted chan struct{}
+	releaseSetup chan struct{}
+	startedOnce  sync.Once
+	releaseOnce  sync.Once
+}
+
+func newServiceLogGate(report func(format string, args ...any)) *serviceLogGate {
+	return &serviceLogGate{report: report, setupStarted: make(chan struct{}), releaseSetup: make(chan struct{})}
+}
+
+// release opens the gate. It is safe to call more than once.
+func (g *serviceLogGate) release() { g.releaseOnce.Do(func() { close(g.releaseSetup) }) }
+
+// markDispatched records that the service control manager was reached.
+func (g *serviceLogGate) markDispatched() { g.dispatched.Store(true) }
+
+// enterSetup is the start of the substituted log setup. After dispatch it
+// holds the setup until release. Before dispatch it reports the ordering
+// failure, opens the gate and returns, so that the caller does not block.
+func (g *serviceLogGate) enterSetup(wait time.Duration) {
+	g.startedOnce.Do(func() { close(g.setupStarted) })
+	if !g.dispatched.Load() {
+		g.report("the log setup started before the service was dispatched")
+		g.release()
+		return
+	}
+	select {
+	case <-g.releaseSetup:
+	case <-time.After(wait):
+		g.report("the held log setup was not released within %v", wait)
+		g.release()
+	}
+}
+
+// TestServiceLogGateReportsSetupBeforeDispatch is the local control of the
+// fixture below: a setup that starts before dispatch must fail the fixture
+// without blocking, and must release the gate.
+func TestServiceLogGateReportsSetupBeforeDispatch(t *testing.T) {
+	var mu sync.Mutex
+	var reports []string
+	gate := newServiceLogGate(func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		reports = append(reports, fmt.Sprintf(format, args...))
+	})
+	t.Cleanup(gate.release)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		gate.enterSetup(time.Minute)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		gate.release()
+		t.Fatal("the setup before dispatch blocked on the gate")
+	}
+	select {
+	case <-gate.setupStarted:
+	default:
+		t.Error("the setup start was not recorded")
+	}
+	select {
+	case <-gate.releaseSetup:
+	default:
+		t.Error("the setup before dispatch did not release the gate")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reports) != 1 || !strings.Contains(reports[0], "before the service was dispatched") {
+		t.Errorf("reports = %q, want one ordering failure", reports)
+	}
+}
+
 // TestServiceLogSetupRunsAfterDispatch holds the log setup and checks that the
 // handler reached the service control manager and reported Running first: a
-// blocking state directory must not end in a start timeout.
+// blocking state directory must not end in a start timeout. A setup that
+// starts before dispatch fails the case without blocking the test.
 func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -390,14 +475,14 @@ func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logPath := filepath.Join(t.TempDir(), "agent.log")
-			setupStarted := make(chan struct{})
-			releaseSetup := make(chan struct{})
+			// t.Errorf is safe from the goroutines that run the setup.
+			gate := newServiceLogGate(t.Errorf)
+			t.Cleanup(gate.release)
 			prev := prepareServiceLog
 			t.Cleanup(func() { prepareServiceLog = prev })
 			var opened *os.File
 			prepareServiceLog = func(string) (*os.File, string) {
-				close(setupStarted)
-				<-releaseSetup
+				gate.enterSetup(10 * time.Second)
 				if tc.failure != "" {
 					return nil, tc.failure
 				}
@@ -409,9 +494,8 @@ func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 				opened = f
 				return f, ""
 			}
-			dispatched := make(chan struct{})
 			dispatch := func(name string, h svc.Handler) error {
-				close(dispatched)
+				gate.markDispatched()
 				status := make(chan svc.Status, 8)
 				done := make(chan struct{})
 				go func() {
@@ -430,11 +514,11 @@ func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 					}
 				}
 				select {
-				case <-setupStarted:
+				case <-gate.setupStarted:
 				case <-time.After(10 * time.Second):
 					t.Error("log setup did not start after dispatch")
 				}
-				close(releaseSetup)
+				gate.release()
 				select {
 				case <-done:
 				case <-time.After(10 * time.Second):
@@ -445,16 +529,26 @@ func TestServiceLogSetupRunsAfterDispatch(t *testing.T) {
 			var events []string
 			prevStderr := os.Stderr
 			var stderrDuringRun *os.File
-			code := runUnderServiceManager(config.Config{StateDir: "ignored"}, tc.cfgErr, dispatch, func(message string) error {
-				events = append(events, message)
-				return nil
-			}, func(context.Context, config.Config, *os.File) (int, bool) {
-				stderrDuringRun = os.Stderr
-				return exitOK, false
-			})
+			// The service runs in a goroutine, so that a setup that starts
+			// before dispatch cannot block the test goroutine.
+			finished := make(chan int, 1)
+			go func() {
+				finished <- runUnderServiceManager(config.Config{StateDir: "ignored"}, tc.cfgErr, dispatch, func(message string) error {
+					events = append(events, message)
+					return nil
+				}, func(context.Context, config.Config, *os.File) (int, bool) {
+					stderrDuringRun = os.Stderr
+					return exitOK, false
+				})
+			}()
+			var code int
 			select {
-			case <-dispatched:
-			default:
+			case code = <-finished:
+			case <-time.After(30 * time.Second):
+				gate.release()
+				t.Fatal("the service did not finish")
+			}
+			if !gate.dispatched.Load() {
 				t.Fatal("the service was never dispatched")
 			}
 			if code != tc.wantCode {

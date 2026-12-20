@@ -434,12 +434,7 @@ func TestRenamedProfileWhileJITRegistrationIsPending(t *testing.T) {
 	releaseJIT()
 
 	eventually(t, "recording and removal of the late GitHub registration", func() bool {
-		var removed bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT github_runner_id IS NOT NULL AND registration_removed FROM github_runners WHERE runner_id = $1", id).
-			Scan(&removed); err != nil {
-			t.Fatal(err)
-		}
-		return removed
+		return lateRegistrationRemoved(t, w.env.DB.Pool, id)
 	})
 	if _, ok := w.gh.RunnerByName("sandrun-" + id); ok {
 		t.Fatal("late GitHub registration was retained")
@@ -476,11 +471,7 @@ func TestRenamedProfileKeepsBusyAndOtherPool(t *testing.T) {
 		t.Fatal("the two installations did not get separate runners")
 	}
 	eventually(t, "initial cleanup checks acknowledged", func() bool {
-		var pending bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE organization_id = $1)", w.org.ID).Scan(&pending); err != nil {
-			t.Fatal(err)
-		}
-		return !pending
+		return !surplusChecksPending(t, w.env.DB.Pool, w.org.ID)
 	})
 	w.gh.SetBusy("sandrun-"+busy.GetRunnerId(), true)
 	renameGitHubProfile(t, w, profileID)
@@ -516,11 +507,7 @@ func TestRenamedProfileSingleNewLabelJobStartsReplacement(t *testing.T) {
 	eventually(t, "old-label runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
 	old := w.runnersIn(t, waiting)[0]
 	eventually(t, "initial cleanup checks acknowledged", func() bool {
-		var pending bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE organization_id = $1)", w.org.ID).Scan(&pending); err != nil {
-			t.Fatal(err)
-		}
-		return !pending
+		return !surplusChecksPending(t, w.env.DB.Pool, w.org.ID)
 	})
 
 	// GitHub already assigned a job to the old runner, so it refuses the

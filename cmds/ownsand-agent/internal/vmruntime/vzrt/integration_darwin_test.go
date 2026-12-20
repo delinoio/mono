@@ -54,6 +54,13 @@ const (
 	envOutbound = "OWNSAND_VZ_TEST_OUTBOUND"
 )
 
+// outboundEnabled reports whether the OUTBOUND network policy checks are
+// opted in. Only the exact value 1 enables them, so an unset variable, 0 and
+// any other value skip them.
+func outboundEnabled() bool {
+	return os.Getenv(envOutbound) == "1"
+}
+
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
 type sink struct {
@@ -356,6 +363,19 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and sign the test binary to boot real VMs", envKernel, envRootfs)
 	}
+	// The growth check below proves a guest resize only when the image is
+	// smaller than the capacity it requires, so refuse a larger image before
+	// any VM boots.
+	rootfsInfo, err := os.Stat(rootfs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rootfsInfo.Mode().IsRegular() {
+		t.Fatalf("%s %s is not a regular file", envRootfs, rootfs)
+	}
+	if err := requireRootfsBelowGrowthThreshold(rootfsInfo.Size()); err != nil {
+		t.Fatalf("%s %s: %v", envRootfs, rootfs, err)
+	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -496,7 +516,7 @@ func TestVirtualizationIntegration(t *testing.T) {
 		}
 	}
 
-	if os.Getenv(envOutbound) != "" {
+	if outboundEnabled() {
 		ob := e.create("", 512, ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND, false)
 		ids = append(ids, ob.GetSandboxId())
 		out, ex := e.exec(ob.GetSandboxId(), "/bin/sh", "-c", "cat /etc/resolv.conf; wget -q -T 10 -O /dev/null http://example.com/ && echo INTERNET_OK")

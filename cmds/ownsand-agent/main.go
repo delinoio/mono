@@ -153,11 +153,14 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	if launch {
 		cmd, rest = "run", rest[1:]
 	}
-	cfg, cfgErr := config.FromEnv(os.LookupEnv)
-	if cmd == "version" {
+	var cfg config.Config
+	var cfgErr error
+	if cmd != "version" {
 		// version only prints the embedded build version and reads no
-		// configuration, so an invalid runtime environment must not block it.
-		cfgErr = nil
+		// configuration. It skips the environment, so neither an invalid value
+		// blocks it nor a valid one (the state directory) leaks into the usage
+		// text that the shared flag set prints.
+		cfg, cfgErr = config.FromEnv(os.LookupEnv)
 	}
 	if cfgErr != nil && cmd != "run" {
 		fmt.Fprintln(stderr, "ownsand-agent:", cfgErr)
@@ -498,7 +501,7 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	}
 	if statusErr == nil && s.APIURL != "" {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), s.APIURL)
-	} else if agentErr == nil {
+	} else if agentErr == nil && a.APIURL != "" {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), a.APIURL)
 	}
 	if agentErr == nil && a.Removal.NoticeReceived {

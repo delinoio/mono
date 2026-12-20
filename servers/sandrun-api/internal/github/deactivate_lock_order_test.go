@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,11 +121,17 @@ func testDeactivationLockOrder(t *testing.T, action, contention string) {
 	// Add two idle runners after Prepare so both final transactions can
 	// lock them. Leave them unregistered so unlink reaches its final transaction
 	// before trying either runner lock.
-	lowRunner := addLateUnregisteredRunner(t, ctx, w, profileID, pool)
-	highRunner := addLateUnregisteredRunner(t, ctx, w, profileID, pool)
+	// Allocate both IDs first and sort them: api.NewID is time-ordered, so the
+	// call order alone does not define the ID order. Insert the higher ID
+	// first so that a heap scan does not visit the rows in ascending ID order.
+	runnerIDs := []string{api.NewID(), api.NewID()}
+	slices.Sort(runnerIDs)
+	lowRunner, highRunner := runnerIDs[0], runnerIDs[1]
 	if lowRunner >= highRunner {
-		t.Fatalf("expected ascending fixture runner IDs, got %s and %s", lowRunner, highRunner)
+		t.Fatalf("expected distinct fixture runner IDs, got %s and %s", lowRunner, highRunner)
 	}
+	addLateUnregisteredRunner(t, ctx, w, profileID, pool, highRunner)
+	addLateUnregisteredRunner(t, ctx, w, profileID, pool, lowRunner)
 
 	var queuedIDs []string
 	lockSQL := "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE"
@@ -204,6 +211,20 @@ func testDeactivationLockOrder(t *testing.T, action, contention string) {
 		waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{blocker, pid}, deactivationQuery)
 	}
 
+	if contention == "runners" {
+		// Both operations wait for the lower-ID barrier. Production locks the
+		// rows in ascending ID order, so neither operation can hold the
+		// higher-ID row yet. An operation that locked the higher-ID row first
+		// would make this probe fail. NOWAIT reports that without waiting.
+		probe := beginGitHubTestBarrier(t, ctx, w, "higher-ID runner probe")
+		defer rollbackGitHubTestBarrier(t, probe)
+		var locked int
+		if err := probe.QueryRow(ctx, "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE NOWAIT", highRunner).Scan(&locked); err != nil {
+			t.Fatalf("lock higher-ID runner %s while the lower-ID runner %s is blocked: %v; an operation took the runner locks out of ascending ID order", highRunner, lowRunner, err)
+		}
+		// Release the probe lock before the barrier so it cannot block either operation.
+		rollbackGitHubTestBarrier(t, probe)
+	}
 	if refused != nil {
 		// The 422 retirement transaction has finished. Keep this runner locked
 		// while final unlink commits to prove the final scan and cleanup skip it.
@@ -290,9 +311,11 @@ func testDeactivationLockOrder(t *testing.T, action, contention string) {
 	t.Logf("Both operations committed. Two idle sandboxes were released. The busy runner survived. Queued requests: %d, expected end reason: %s.", len(queuedIDs), wantReason)
 }
 
-func addLateUnregisteredRunner(t *testing.T, ctx context.Context, w *ghWorld, profileID, pool string) string {
+// addLateUnregisteredRunner inserts an unregistered PREPARING runner with the
+// given ID and a fresh OwnSand sandbox.
+func addLateUnregisteredRunner(t *testing.T, ctx context.Context, w *ghWorld, profileID, pool, id string) {
 	t.Helper()
-	id, key := api.NewID(), api.NewID()
+	key := api.NewID()
 	client, err := w.os.New(w.osOrg, "osk_"+strings.Repeat("a", 43))
 	if err != nil {
 		t.Fatal(err)
@@ -309,5 +332,4 @@ func addLateUnregisteredRunner(t *testing.T, ctx context.Context, w *ghWorld, pr
 		int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING), pool, key, sandbox.GetSandboxId()); err != nil {
 		t.Fatal(err)
 	}
-	return id
 }

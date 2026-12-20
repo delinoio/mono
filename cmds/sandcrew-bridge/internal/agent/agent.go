@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	"github.com/delinoio/mono/internal/procgroup"
 )
 
@@ -542,11 +543,35 @@ func (h connHandler) HandleRequest(ctx context.Context, method string, params js
 		h.a.handler.ProtocolError(fmt.Errorf("agent: malformed session/request_permission"))
 		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
 	}
+	// A request that names no valid tool call or offers no option cannot be
+	// shown or answered: the user would wait on a request with no selectable
+	// answer, and answerPermission rejects every option of it. Reject it
+	// here, before the handler records a pending request or an event.
+	if err := validatePermissionRequest(request); err != nil {
+		h.a.handler.ProtocolError(err)
+		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
+	}
 	outcome, err := h.a.handler.RequestPermission(ctx, request)
 	if err != nil {
 		return nil, err
 	}
 	return acp.RequestPermissionResponse{Outcome: outcome}, nil
+}
+
+// validatePermissionRequest checks the params that the bridge needs to show a
+// permission request and to answer it: a tool call with an ID and at least one
+// option. The error text never repeats agent content.
+func validatePermissionRequest(request acp.RequestPermissionRequest) error {
+	if len(request.ToolCall) == 0 {
+		return errors.New("agent: session/request_permission without a tool call")
+	}
+	if _, err := normalize.ToolCallUpdate(request.ToolCall); err != nil {
+		return fmt.Errorf("agent: session/request_permission with an invalid tool call: %w", err)
+	}
+	if len(request.Options) == 0 {
+		return errors.New("agent: session/request_permission without options")
+	}
+	return nil
 }
 
 func (h connHandler) HandleMalformed(err error) {

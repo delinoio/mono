@@ -68,6 +68,35 @@ jobs:
           CI_BASE: ${{ steps.comparison.outputs.base }}
           CI_HEAD: ${{ steps.comparison.outputs.head }}
         run: node scripts/ci/plan.mjs
+  repository-rules:
+    name: Repository rules
+    # The rules read every tracked file, build nothing and take seconds. Any
+    # path can break one of them (a CLAUDE.md, a dist file, a large file), so
+    # this job does not wait for the planner. It runs for every event, and
+    # ci-result requires it to succeed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check repository rules
+        run: node scripts/ci/repository-rules.mjs
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          VALIDATION_REVISION: ${{ github.sha }}
+        run: |
+          {
+            echo "Validation revision: $VALIDATION_REVISION"
+            echo 'Commands: node scripts/ci/repository-rules.mjs'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
   quality:
     needs: changes
     if: needs.changes.outputs.quality == 'true'
@@ -1126,6 +1155,7 @@ jobs:
     needs:
       [
         changes,
+        repository-rules,
         quality,
         go-fmt,
         go-vet,
@@ -1158,6 +1188,7 @@ jobs:
           # not select its output. `always` marks a job that runs without the
           # planner; that job must succeed.
           job_outputs='{
+            "repository-rules": "always",
             "quality": "quality",
             "go-fmt": "always",
             "go-vet": "go",

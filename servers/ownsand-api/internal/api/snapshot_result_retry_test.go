@@ -183,16 +183,22 @@ func TestSnapshotResultAbandonedClosesChannelAndReconciles(t *testing.T) {
 // TestSnapshotResultRetryKeepsOtherWriters checks that a retry after another
 // writer changed the record does not overwrite it: a snapshot that was
 // deleted stays deleted, and a snapshot that left CREATING keeps its state.
-// Neither ends with a close of the channel.
+// Neither ends with a close of the channel. For the deleted snapshot, the
+// result handler also tells the reporting agent to remove its local copy, even
+// though the retry resolved the missing row after the first attempt failed.
 func TestSnapshotResultRetryKeepsOtherWriters(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		act   func(t *testing.T, env *testenv.Env, snapID string)
 		check func(t *testing.T, env *testenv.Env, snapID string)
+		// wantCleanup makes the case require a delete-snapshot command for the
+		// snapshot on the reporting agent's stream, and the removal of the copy.
+		wantCleanup bool
 	}{
 		{
-			name: "deleted",
+			name:        "deleted",
+			wantCleanup: true,
 			act: func(t *testing.T, env *testenv.Env, snapID string) {
 				if _, err := env.DB.Pool.Exec(context.Background(), "DELETE FROM snapshots WHERE snapshot_id = $1", snapID); err != nil {
 					t.Fatal(err)
@@ -225,16 +231,27 @@ func TestSnapshotResultRetryKeepsOtherWriters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A long backoff leaves time to change the row before the next attempt.
-			env, org, sandboxID, _, conn := snapshotResultEnv(t, 10*time.Second, 600*time.Millisecond)
+			env, org, sandboxID, agent, conn := snapshotResultEnv(t, 10*time.Second, 600*time.Millisecond)
 			fault := snapshotReadyFault(t, env)
 			fault.on("40001", 1<<30)
 			snapID := startSnapshot(t, org, sandboxID)
 			waitLog(t, env, `"msg":"snapshot_result_apply_retry"`)
+			if tc.wantCleanup && !agent.HasSnapshot(snapID) {
+				t.Fatal("the agent holds no local copy before the row is deleted")
+			}
 
+			// Fixture SQL changes the row, so the usual snapshot deletion
+			// dispatch cannot send the cleanup command that the case expects.
 			tc.act(t, env, snapID)
 			fault.off()
 			waitLog(t, env, `"msg":"snapshot_result_apply_recovered"`)
 			tc.check(t, env, snapID)
+			if tc.wantCleanup {
+				agent.WaitFor("delete-snapshot cleanup command", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetCommand().GetDeleteSnapshot().GetSnapshotId() == snapID
+				})
+				agent.Eventually("the local copy to be removed", func() bool { return !agent.HasSnapshot(snapID) })
+			}
 			if strings.Contains(env.Logs.String(), `"msg":"snapshot_result_apply_abandoned"`) {
 				t.Fatal("the result was abandoned")
 			}
@@ -260,9 +277,10 @@ func snapshotResultLogged(logs, event, commandID, channelID string) bool {
 	return false
 }
 
-// TestSnapshotResultRetryStopsOnReplacedChannel checks that closing the old
-// channel ends its retry and that the replacement's initial state report
-// makes the snapshot ready.
+// TestSnapshotResultRetryStopsOnReplacedChannel checks that admitting a new
+// channel stops the original channel's active create-snapshot result retry,
+// while the write fault stays active, and that the successor's first state
+// report then makes the snapshot ready.
 func TestSnapshotResultRetryStopsOnReplacedChannel(t *testing.T) {
 	t.Parallel()
 	env, org, sandboxID, agent, conn := snapshotResultEnv(t, 10*time.Second, 300*time.Millisecond)
@@ -276,11 +294,34 @@ func TestSnapshotResultRetryStopsOnReplacedChannel(t *testing.T) {
 	testenv.Eventually(t, "the create-snapshot result to retry", func() bool {
 		return snapshotResultLogged(env.Logs.String(), "snapshot_result_apply_retry", commandID, "")
 	})
+	// The original channel and its retry are active when the successor opens.
+	connStaysOpen(t, conn)
+	if live := env.App.Service.Hub.Live(agent.Device.ID); live != conn {
+		t.Fatal("the original channel lost ownership before replacement")
+	}
 
-	// Keep the write fault active until the old result leaves the retry loop.
-	agent.Close()
+	// Hold the successor's first report and keep the fault active until
+	// replacement ends the original retry. The successor reports the running
+	// sandbox and the ready snapshot, as the agent of the device would.
+	successor := env.NewFakeAgent(agent.Device)
+	successor.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
+	successor.AddSnapshot(readySnapshotEntry(snapID))
+	successor.OpenChannelWithoutStateReport()
+	successor.WaitFor("successor configuration", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetConfiguration() != nil
+	})
+	replacement := env.App.Service.Hub.Get(agent.Device.ID)
+	if replacement == nil || replacement.Generation <= conn.Generation {
+		t.Fatal("the successor did not take ownership with a newer generation")
+	}
+	if replacement.Reconciled() {
+		t.Fatal("the successor reconciled before its first report")
+	}
 	waitConnClosed(t, conn)
-	testenv.Eventually(t, "the old channel's create-snapshot result to stop retrying", func() bool {
+	if cause := causeText(conn); cause != "replaced by a newer agent channel" {
+		t.Fatalf("original channel close cause = %q, want replacement", cause)
+	}
+	testenv.Eventually(t, "the old channel's create-snapshot result handler to exit", func() bool {
 		logs := env.Logs.String()
 		for _, event := range []string{"snapshot_result_apply_recovered", "snapshot_result_apply_abandoned"} {
 			if snapshotResultLogged(logs, event, commandID, "") {
@@ -289,21 +330,28 @@ func TestSnapshotResultRetryStopsOnReplacedChannel(t *testing.T) {
 		}
 		return snapshotResultLogged(logs, "agent_command_result_apply_failed", commandID, conn.ID)
 	})
+	select {
+	case <-agent.Closed():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the original channel handler did not end the stream")
+	}
 	if got := snapshotStateOf(t, org.OwnerClient, org.ID, snapID); got != ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING {
-		t.Fatalf("snapshot state before replacement = %v, want CREATING", got)
+		t.Fatalf("snapshot state before the successor's first report = %v, want CREATING", got)
 	}
 	fault.off()
 
-	// Connect waits for the acknowledgement of the replacement's initial report.
-	agent.Connect()
+	seq := successor.SendStateReport()
+	successor.WaitFor("successor state report acknowledgement", func(e *ownsandv1.AgentEnvelope) bool {
+		ack := e.GetStateAck().GetStateReport()
+		return ack != nil && ack.GetReportSequence() == seq
+	})
 	if got := snapshotStateOf(t, org.OwnerClient, org.ID, snapID); got != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("snapshot state after the acknowledged report = %v, want READY", got)
 	}
-	replacement := env.App.Service.Hub.Live(agent.Device.ID)
-	if replacement == nil || replacement == conn {
-		t.Fatal("no live replacement channel")
+	if live := env.App.Service.Hub.Live(agent.Device.ID); live != replacement {
+		t.Fatal("the successor generation is not live and reconciled")
 	}
-	agent.Heartbeat(1)
-	waitHeartbeatAck(agent, 1)
+	successor.Heartbeat(1)
+	waitHeartbeatAck(successor, 1)
 	connStaysOpen(t, replacement)
 }

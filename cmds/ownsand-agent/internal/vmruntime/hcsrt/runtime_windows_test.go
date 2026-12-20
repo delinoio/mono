@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/bits"
@@ -556,45 +557,61 @@ func TestCopyFileEndsWithItsContext(t *testing.T) {
 	t.Run("long_paths", func(t *testing.T) {
 		// Without Win32 long-path opt-in, CopyFileExW rejects paths of
 		// MAX_PATH or more unless they carry the extended-length prefix.
-		longDir := func(t *testing.T) string {
+		//
+		// Win32 counts UTF-16 code units, not the UTF-8 bytes that len reports,
+		// so the fixture measures units and runs for an ASCII and for a
+		// multibyte root: a byte-length measure leaves a multibyte path under
+		// the limit.
+		const margin = 40
+		roots := []struct {
+			name, dir, segment string
+		}{
+			{"ascii_root", "root", strings.Repeat("d", 50)},
+			{"multibyte_root", strings.Repeat("한", 40) + "🙂", strings.Repeat("글", 50)},
+		}
+		longDir := func(t *testing.T, rootDir, segment, leaf string) string {
 			t.Helper()
-			dir := t.TempDir()
-			for len(dir) < windows.MAX_PATH+40 {
-				dir = filepath.Join(dir, strings.Repeat("d", 50))
-			}
+			dir := longPathDir(t, filepath.Join(t.TempDir(), rootDir), segment, leaf, margin)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if got := filepath.Join(dir, leaf); !exceedsWin32Limit(got) {
+				t.Fatalf("fixture path %q has %d UTF-16 units plus NUL, which fits in MAX_PATH", got, utf16Units(got))
+			}
 			return dir
 		}
-		for _, tc := range []struct {
-			name             string
-			longSrc, longDst bool
-		}{
-			{"source", true, false},
-			{"destination", false, true},
-			{"both", true, true},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				srcDir, dstDir := t.TempDir(), t.TempDir()
-				if tc.longSrc {
-					srcDir = longDir(t)
-				}
-				if tc.longDst {
-					dstDir = longDir(t)
-				}
-				src, dst := filepath.Join(srcDir, "src"), filepath.Join(dstDir, "dst")
-				want := []byte("long path contents")
-				if err := os.WriteFile(src, want, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := copyFile(t.Context(), src, dst); err != nil {
-					t.Fatalf("copy = %v", err)
-				}
-				if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, want) {
-					t.Fatalf("destination = %q, %v, want %q", got, err, want)
-				}
-			})
+		for _, root := range roots {
+			for _, tc := range []struct {
+				name             string
+				longSrc, longDst bool
+			}{
+				{"source", true, false},
+				{"destination", false, true},
+				{"both", true, true},
+			} {
+				t.Run(root.name+"/"+tc.name, func(t *testing.T) {
+					srcDir, dstDir := t.TempDir(), t.TempDir()
+					if tc.longSrc {
+						srcDir = longDir(t, root.dir, root.segment, "src")
+					}
+					if tc.longDst {
+						dstDir = longDir(t, root.dir, root.segment, "dst")
+					}
+					src, dst := filepath.Join(srcDir, "src"), filepath.Join(dstDir, "dst")
+					t.Logf("source: %d UTF-16 units, %d bytes; destination: %d UTF-16 units, %d bytes",
+						utf16Units(src), len(src), utf16Units(dst), len(dst))
+					want := []byte("long path contents")
+					if err := os.WriteFile(src, want, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := copyFile(t.Context(), src, dst); err != nil {
+						t.Fatalf("copy = %v", err)
+					}
+					if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, want) {
+						t.Fatalf("destination = %q, %v, want %q", got, err, want)
+					}
+				})
+			}
 		}
 	})
 	t.Run("already_canceled", func(t *testing.T) {
@@ -706,10 +723,17 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Truncate(rootfs, 2<<30); err != nil {
-		t.Fatal(err)
+	// The base image stays an empty file: the check hook reports a 2 GiB
+	// base image, so the test allocates no GiB-scale file. The size check
+	// itself has fake-FileInfo coverage in package vmruntime.
+	var checked []string
+	r := &Runtime{
+		opts: Options{Kernel: kernel, Rootfs: rootfs, VMsDir: dir},
+		checkLinuxBaseDiskFn: func(path string, requestedGiB int64) error {
+			checked = append(checked, fmt.Sprintf("%s:%d", path, requestedGiB))
+			return &vmruntime.DiskSizeError{Kind: vmruntime.DiskSizeLinuxBase, RequestedGiB: requestedGiB, RequiredGiB: 2}
+		},
 	}
-	r := &Runtime{opts: Options{Kernel: kernel, Rootfs: rootfs, VMsDir: dir}}
 	// A path under a regular file cannot be prepared. The disk-size error
 	// must occur before the runtime reaches that step.
 	spec := vmruntime.Spec{
@@ -722,6 +746,9 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 	if vm != nil || !errors.Is(err, vmruntime.ErrUnsupported) ||
 		!strings.Contains(err.Error(), "needs at least 2 GiB of disk (requested 1 GiB)") {
 		t.Fatalf("Create = %v, %v, want the disk-size error", vm, err)
+	}
+	if want := []string{rootfs + ":1"}; !slices.Equal(checked, want) {
+		t.Fatalf("checked base disks = %v, want %v", checked, want)
 	}
 }
 
@@ -896,13 +923,117 @@ func TestResetVMDirStopsLeftoverSystemBeforeRemovingDir(t *testing.T) {
 	}
 }
 
+// TestResetVMDirWaitsForConfirmedExitBeforeRemovingDir covers the successful
+// open of a leftover compute system: one terminate request is sent, and the
+// directory stays intact until the exit is confirmed.
+//
+// Not parallel: it replaces openSystemFunc and resetRemoveAllFunc, which the
+// other tests of this package replace too.
+//
+//nolint:paralleltest // Not parallel: shares package-level hooks with serial tests.
+func TestResetVMDirWaitsForConfirmedExitBeforeRemovingDir(t *testing.T) {
+	r := &Runtime{
+		opts:   Options{VMsDir: t.TempDir()},
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		vms:    map[string]*vm{},
+	}
+	dir := r.vmDir("sb")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "disk.vhd")
+	if err := os.WriteFile(marker, []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var terminates atomic.Int32
+	terminated := make(chan struct{}, 1)
+	sys := fakeSystem(func(*system) error {
+		// The HCS acknowledges the request; the exit follows later.
+		terminates.Add(1)
+		select {
+		case terminated <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	registerFakeCallback(t, sys)
+	// A query by ID must not confirm the exit before the test releases it.
+	sys.verifyExitFn = func(string, time.Time) (bool, error) { return false, nil }
+	var opened atomic.Int32
+	openFakeSystem(t, func() (*system, error) { opened.Add(1); return sys, nil })
+
+	type removal struct {
+		terminates int32
+		exited     bool
+	}
+	removals := make(chan removal, 4)
+	origRemove := resetRemoveAllFunc
+	resetRemoveAllFunc = func(d string) error {
+		removals <- removal{terminates: terminates.Load(), exited: sys.exitConfirmed()}
+		return origRemove(d)
+	}
+	t.Cleanup(func() { resetRemoveAllFunc = origRemove })
+
+	done := make(chan error, 1)
+	go func() { done <- r.resetVMDir("sb", dir) }()
+
+	select {
+	case <-terminated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the leftover compute system was not terminated")
+	}
+	// The terminate request is acknowledged and the exit is pending: the
+	// directory stays untouched and the reset has not finished.
+	select {
+	case err := <-done:
+		t.Fatalf("resetVMDir returned %v before the exit was confirmed", err)
+	case <-removals:
+		t.Fatal("the VM directory removal started before the exit was confirmed")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("disk.vhd was touched while the exit was pending: %v", err)
+	}
+
+	// The exit event releases the stop.
+	sys.markExited()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("resetVMDir = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("resetVMDir did not finish after the exit was confirmed")
+	}
+	if len(removals) != 1 {
+		t.Fatalf("%d removal attempts, want 1", len(removals))
+	}
+	if got := <-removals; got.terminates != 1 || !got.exited {
+		t.Errorf("first removal saw %d terminate requests and exit confirmed %v, want 1 and true", got.terminates, got.exited)
+	}
+	if got := opened.Load(); got != 1 {
+		t.Errorf("the leftover system was opened %d times, want once", got)
+	}
+	if got := terminates.Load(); got != 1 {
+		t.Errorf("%d terminate requests, want 1", got)
+	}
+	waitForSignal(t, sys.closed, "handle closed")
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("the old VM directory content was not removed: %v", err)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Errorf("the VM directory was not recreated: %v", err)
+	}
+}
+
 // stubInventory supplies the HCS load and owner inventory results for tests
 // without a Hyper-V host.
 func stubInventory(t *testing.T, loadErr error, systems []systemProperties, enumErr error) {
 	t.Helper()
 	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
 	hcsLoadFunc = func() error { return loadErr }
-	enumerateSystemsFunc = func(owner string) ([]systemProperties, error) {
+	enumerateSystemsFunc = func(_ context.Context, owner string) ([]systemProperties, error) {
 		if owner != Owner {
 			t.Errorf("enumerated owner %q, want %q", owner, Owner)
 		}
@@ -977,7 +1108,7 @@ func TestRunningEmptyEnumeration(t *testing.T) {
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("Running = %v, %v, want no IDs and no error", ids, err)
 	}
-	passed, detail := hyperVCheck(func() bool { return true })
+	passed, detail := hyperVCheck(t.Context(), func() bool { return true })
 	if !passed || !strings.Contains(detail, "0 compute systems") {
 		t.Errorf("hyperVCheck = %t, %q, want success with zero compute systems", passed, detail)
 	}
@@ -1007,7 +1138,7 @@ func TestMissingInventory(t *testing.T) {
 			if len(ids) != 0 || !errors.Is(err, errMissingSystemList) {
 				t.Errorf("Running = %v, %v, want no IDs and an error wrapping %v", ids, err, errMissingSystemList)
 			}
-			passed, detail := hyperVCheck(func() bool { return true })
+			passed, detail := hyperVCheck(t.Context(), func() bool { return true })
 			if passed || !strings.Contains(detail, errMissingSystemList.Error()) {
 				t.Errorf("hyperVCheck = %t, %q, want failure with %v", passed, detail, errMissingSystemList)
 			}

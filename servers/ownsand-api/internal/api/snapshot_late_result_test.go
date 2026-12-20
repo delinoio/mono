@@ -57,8 +57,6 @@ func TestLateCreateSnapshotResultAfterDelete(t *testing.T) {
 		{name: "failed capture", failCreate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
 			gate := &insertCommitGate{
 				matches:   func(q pgx.TraceQueryStartData) bool { return strings.HasPrefix(q.SQL, "INSERT INTO snapshots ") },
 				committed: make(chan struct{}),
@@ -80,12 +78,19 @@ func TestLateCreateSnapshotResultAfterDelete(t *testing.T) {
 			org := env.NewOrg("alice")
 			dev, agent := setupAgent(t, env, org, nil)
 			client := org.OwnerClient
+			// Start the scenario deadline only now: testenv.New, NewOrg and
+			// setupAgent can wait for a database test slot, and that wait must
+			// not consume the budget of the scenario itself.
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
 			sandbox, err := client.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			sandboxID := sandbox.Msg.GetSandbox().GetSandboxId()
-			waitState(t, client, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+			if _, err := pollSandboxState(ctx, channelPollTimeout, client.Sandbox, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING); err != nil {
+				t.Fatalf("waiting for sandbox state %s: %v", ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, err)
+			}
 			conn := env.App.Service.Hub.Get(dev.ID)
 
 			// Let the test process the create result after verifying command order.
@@ -122,7 +127,7 @@ func TestLateCreateSnapshotResultAfterDelete(t *testing.T) {
 				t.Fatalf("ListSnapshots during create = %v, want one CREATING snapshot", snapshots)
 			}
 			snapID := snapshots[0].GetSnapshotId()
-			deleteSnapshotRPC(t, org, snapID)
+			deleteSnapshotRPCContext(ctx, t, org, snapID)
 			firstDelete := agent.WaitFor("initial snapshot delete", func(e *ownsandv1.AgentEnvelope) bool {
 				return e.GetCommand().GetDeleteSnapshot().GetSnapshotId() == snapID
 			}).GetCommand()

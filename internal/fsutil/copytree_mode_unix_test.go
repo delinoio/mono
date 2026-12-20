@@ -391,6 +391,74 @@ func TestReadTarPopulatesThroughConfinedDirectoryLinkUnderUmask(t *testing.T) {
 	}
 }
 
+// A file or link directly below a dangling in-root directory link creates the
+// missing link target, like a deeper path does, with owner-only access until a
+// later directory header for the target sets its mode.
+func TestReadTarPopulatesDirectLinkParentForFileAndSymlink(t *testing.T) {
+	requireSymlinks(t)
+	for _, tc := range []struct {
+		name  string
+		entry tarEntry
+	}{
+		{"file", tarEntry{hdr: tar.Header{Name: "alias/file", Typeflag: tar.TypeReg, Mode: 0o640}, data: "contents"}},
+		{"symlink", tarEntry{hdr: tar.Header{Name: "alias/l", Typeflag: tar.TypeSymlink, Linkname: "file"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := t.TempDir()
+			archive := buildTar(t, []tarEntry{
+				{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "missing/target"}},
+				tc.entry,
+			})
+			setUmask(t, 0o277)
+			if err := ReadTar(archive, dst); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"missing", "missing/target"} {
+				requireMode(t, filepath.Join(dst, name), 0o700)
+			}
+			if tc.name == "file" {
+				if got, err := os.ReadFile(filepath.Join(dst, "missing", "target", "file")); err != nil || string(got) != "contents" {
+					t.Fatalf("extracted file = %q, %v", got, err)
+				}
+			} else if got, err := os.Readlink(filepath.Join(dst, "missing", "target", "l")); err != nil || got != "file" {
+				t.Fatalf("Readlink = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReadTarAppliesLaterTargetDirectoryModeAfterDirectLinkParent(t *testing.T) {
+	requireSymlinks(t)
+	dst := t.TempDir()
+	t.Cleanup(func() { makeDirsWritable(dst) })
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "missing/target"}},
+		{hdr: tar.Header{Name: "alias/file", Typeflag: tar.TypeReg, Mode: 0o640}, data: "contents"},
+		{hdr: tar.Header{Name: "missing/target/", Typeflag: tar.TypeDir, Mode: 0o750}},
+	})
+	if err := ReadTar(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	requireMode(t, filepath.Join(dst, "missing", "target"), 0o750)
+	if got, err := os.ReadFile(filepath.Join(dst, "missing", "target", "file")); err != nil || string(got) != "contents" {
+		t.Fatalf("extracted file = %q, %v", got, err)
+	}
+}
+
+// A directory header for a dangling link stays an error: only a parent of a
+// file or link entry populates the link target.
+func TestReadTarRejectsDirectoryHeaderAtDanglingDirectoryLink(t *testing.T) {
+	requireSymlinks(t)
+	dst := t.TempDir()
+	archive := buildTar(t, []tarEntry{
+		{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "missing/target"}},
+		{hdr: tar.Header{Name: "alias/", Typeflag: tar.TypeDir, Mode: 0o755}},
+	})
+	if err := ReadTar(archive, dst); err == nil {
+		t.Fatal("ReadTar accepted a directory header at a dangling link")
+	}
+}
+
 func TestCopyTreeCopiesReadOnlySourceRoot(t *testing.T) {
 	setUmask(t, 0o022)
 	src := filepath.Join(t.TempDir(), "src")

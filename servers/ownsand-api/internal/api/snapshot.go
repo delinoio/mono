@@ -322,13 +322,45 @@ func (o snapshotExportOutcome) log(ctx context.Context, logger *slog.Logger) {
 	logger.InfoContext(ctx, "export_completed", slog.String("snapshot_id", o.snapshotID), slog.String("command_id", o.commandID), slog.Int("parts", o.parts))
 }
 
+// state is the export state that the transaction of the outcome stored.
+func (o snapshotExportOutcome) state() ownsandv1.SnapshotExportState {
+	if o.reason != "" {
+		return ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED
+	}
+	return ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
+}
+
+// exportCommitPending carries the outcome of an application attempt whose
+// COMMIT reply was lost from one attempt of applyExportResultWithRetry to the
+// next. The COMMIT can have succeeded, and the retry then finds the row in
+// the terminal state of the same attempt. The retry recognizes that row as
+// the result of its own earlier attempt, logs the outcome once and applies
+// nothing again, instead of logging the row as stale. A nil outcome means
+// that no attempt ended with an unknown commit outcome.
+type exportCommitPending struct {
+	outcome *snapshotExportOutcome
+}
+
 // applyExportResult applies the result of an export command. Only the result
 // of the attempt that the snapshot row names (its export command ID) in the
 // EXPORTING state changes the row: a result of an earlier attempt that
 // arrives late is ignored and leaves the state and the part manifest of the
 // current attempt as they are.
-func (s *Service) applyExportResult(ctx context.Context, info commandInfo, commandID string, res *ownsandv1.AgentCommandResult) error {
+//
+// When the COMMIT of the application fails with an error that can hide a
+// successful commit (db.IsCommitOutcomeUnknown), the outcome of the attempt
+// stays in pending. A later call with the same pending that finds the row in
+// the terminal state that the outcome set, still owned by the same attempt,
+// logs that outcome once and changes nothing. A row of another attempt, in
+// another state or deleted keeps the export_result_stale log, and a row that
+// is still EXPORTING shows that the commit was rolled back, so the call
+// applies the result again. A row that another writer moved to the same
+// terminal state of the same attempt before the retry is indistinguishable
+// from the lost commit, so the outcome of this result is logged for it; that
+// window is limited to the retry delay.
+func (s *Service) applyExportResult(ctx context.Context, info commandInfo, commandID string, res *ownsandv1.AgentCommandResult, pending *exportCommitPending) error {
 	var outcome *snapshotExportOutcome
+	var callbackDone bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var export int16
 		var owner string
@@ -339,11 +371,23 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		if err != nil {
 			return err
 		}
-		if ownsandv1.SnapshotExportState(export) != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || owner != commandID {
+		state := ownsandv1.SnapshotExportState(export)
+		if p := pending.outcome; p != nil && owner == commandID && state == p.state() {
+			// The COMMIT of an earlier attempt succeeded and only its reply
+			// was lost. Nothing is applied again, and the outcome is logged
+			// once after this read-only transaction commits.
+			outcome = p
+			callbackDone = true
+			return nil
+		}
+		if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || owner != commandID {
 			s.Logger.InfoContext(ctx, "export_result_stale", slog.String("snapshot_id", info.snapshotID), slog.String("command_id", commandID),
 				slog.String("current_command_id", owner), slog.String("export_state", ownsandv1.SnapshotExportState(export).String()))
 			return nil
 		}
+		// The row is still EXPORTING for this attempt, so an earlier commit of
+		// it with an unknown outcome was rolled back.
+		pending.outcome = nil
 		result := res.GetExportSnapshot()
 		reason := ""
 		switch {
@@ -382,6 +426,7 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		}
 		if reason != "" {
 			outcome, err = s.failExportTx(ctx, tx, info.orgID, info.snapshotID, commandID, reason)
+			callbackDone = err == nil
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM snapshot_parts WHERE snapshot_id = $1", info.snapshotID); err != nil {
@@ -408,11 +453,19 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 			return err
 		}
 		outcome = &snapshotExportOutcome{snapshotID: info.snapshotID, commandID: commandID, parts: len(parts)}
+		callbackDone = true
 		return nil
 	})
 	if err != nil {
+		if callbackDone && outcome != nil && db.IsCommitOutcomeUnknown(err) {
+			// The COMMIT reply can be lost after PostgreSQL committed the
+			// result. The caller retries on a transient error, and the retry
+			// resolves the outcome from the stored row (see above).
+			pending.outcome = outcome
+		}
 		return err
 	}
+	pending.outcome = nil
 	if outcome != nil {
 		outcome.log(ctx, s.Logger)
 	}
@@ -471,12 +524,13 @@ func (s *Service) exportApplyRetryBackoff() time.Duration {
 // and an explicit retry of the export sends a new command.
 func (s *Service) applyExportResultWithRetry(ctx context.Context, conn *hub.Conn, info commandInfo, res *ownsandv1.AgentCommandResult) error {
 	commandID := res.GetCommandId()
+	var pending exportCommitPending
 	return s.applyResultWithRetry(ctx, conn, resultApplyEvents{
 		retry:     "export_result_apply_retry",
 		recovered: "export_result_apply_recovered",
 		abandoned: "export_result_apply_abandoned",
 	}, errExportResultNotApplied, []any{slog.String("snapshot_id", info.snapshotID), slog.String("command_id", commandID)},
-		func(ctx context.Context) error { return s.applyExportResult(ctx, info, commandID, res) })
+		func(ctx context.Context) error { return s.applyExportResult(ctx, info, commandID, res, &pending) })
 }
 
 // errExportClaimNotReleased is the cause that closes a channel whose unsent

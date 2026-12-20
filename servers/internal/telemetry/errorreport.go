@@ -39,15 +39,30 @@ func newReportClient(dsn string, failureLogger *slog.Logger) (*sentry.Client, er
 
 // closeReportClient sends the queued error reports and stops the client. It
 // returns when ctx is done at the latest.
+//
+// It stops the client even when the flush fails, so that the SDK releases its
+// scheduler and transport workers. Client.Close can take longer than ctx: it
+// flushes the queue again and waits for the scheduler, each for up to five
+// seconds (sentry-go v0.50.0). It therefore runs in a goroutine that keeps going
+// after ctx is done, for at most the SDK's own bound.
 func closeReportClient(ctx context.Context, client *sentry.Client) error {
-	if !client.FlushWithContext(ctx) {
-		if err := ctx.Err(); err != nil {
-			return err
+	flushed := client.FlushWithContext(ctx)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		client.Close()
+	}()
+	select {
+	case <-closed:
+		if flushed {
+			return nil
 		}
-		return context.DeadlineExceeded
+	case <-ctx.Done():
 	}
-	client.Close()
-	return nil
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return context.DeadlineExceeded
 }
 
 // reportTransport records failed deliveries of error reports at error level

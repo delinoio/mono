@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// ErrLocked reports that another handle holds the lock of an image
-// destination. A build holds it from before it removes the staging directory
+// ErrLocked reports that another handle, in this or another process, holds
+// the lock of an image destination. A build holds it from before it removes the staging directory
 // until its install and cleanup are done.
-var ErrLocked = errors.New("images: the image destination is locked by another process")
+var ErrLocked = errors.New("images: the image destination is locked")
 
 // Lock is a cross-process file lock. The operating system releases it when
 // the holder closes the file or the process ends.

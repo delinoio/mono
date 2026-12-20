@@ -159,6 +159,22 @@ func (a *app) logout(args []string) error {
 	return nil
 }
 
+// loadForRequest reads the stored credentials for a request in flight. The
+// wait for the store lock and the retries of a sharing violation end at the
+// caller's deadline or the store wait limit, whichever comes first, and a
+// canceled caller returns its context error.
+func loadForRequest(ctx context.Context, st credstore.Store) (*credstore.Credentials, error) {
+	return st.LoadContext(ctx, requestLoadDeadline(ctx, time.Now()))
+}
+
+func requestLoadDeadline(ctx context.Context, now time.Time) time.Time {
+	deadline := now.Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return deadline
+}
+
 func firstNonEmpty(vs ...string) string {
 	for _, v := range vs {
 		if v != "" {
@@ -172,13 +188,15 @@ func firstNonEmpty(vs ...string) string {
 // refreshes it shortly before it expires, storing the rotated refresh token.
 // Before it refreshes, it reloads the stored credentials, so a refresh that
 // another process finished is used instead of repeated; it publishes the result
-// only over the refresh token it sent.
+// only over the refresh token it sent. Every read of the stored credentials
+// ends at the cancellation or the deadline of the invocation context, so an
+// interrupt does not wait for a store lock that another process holds.
 func (a *app) tokenSource() (ownsand.TokenSource, error) {
 	st, err := a.store()
 	if err != nil {
 		return nil, err
 	}
-	creds, err := st.Load()
+	creds, err := loadForRequest(a.invocationContext(), st)
 	if errors.Is(err, credstore.ErrNotFound) {
 		return nil, fmt.Errorf("not signed in: run 'ownsand login' or set %s", ownsand.EnvAPIKey)
 	}
@@ -236,11 +254,11 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 		stored, err := st.LoadContext(ctx, deadline)
 		return applyStored(ctx, stored, err)
 	}
-	// adopt uses the ordinary store read for checks outside the bounded
-	// invalid_grant recovery wait.
-	adopt := func() (bool, error) {
-		stored, err := st.Load()
-		return applyStored(context.Background(), stored, err)
+	// adopt reads the store for checks outside the bounded invalid_grant
+	// recovery wait. The read ends at the cancellation or the deadline of ctx.
+	adopt := func(ctx context.Context) (bool, error) {
+		stored, err := loadForRequest(ctx, st)
+		return applyStored(ctx, stored, err)
 	}
 	return func(ctx context.Context) (string, error) {
 		mu.Lock()
@@ -255,7 +273,7 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 			// Another process may have refreshed the tokens since this
 			// source loaded them. Logto rotates the refresh token, so the
 			// cached one may be spent: use the stored generation first.
-			if _, err := adopt(); err != nil {
+			if _, err := adopt(ctx); err != nil {
 				return "", err
 			}
 			if fresh() {
@@ -322,7 +340,7 @@ func (a *app) tokenSource() (ownsand.TokenSource, error) {
 				// session. Keep it: this result derives from an older
 				// refresh token and must not replace it.
 				a.logger.Debug("ownsand discarded a refreshed Logto token: another process stored a newer one")
-				if _, aerr := adopt(); aerr != nil {
+				if _, aerr := adopt(ctx); aerr != nil {
 					return "", aerr
 				}
 				if fresh() {

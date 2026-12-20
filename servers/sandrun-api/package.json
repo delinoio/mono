@@ -17,6 +17,6 @@
     "build": "go build -buildvcs=false -o dist/sandrun-api ./cmd/sandrun-api",
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/sandrun-api -- node scripts/dev.mjs",
     "lint": "go vet ./...",
-    "test": "go test ./... && node --test \"scripts/*.test.mjs\""
+    "test": "go test -count=1 ./... && node --test \"scripts/*.test.mjs\""
   }
 }

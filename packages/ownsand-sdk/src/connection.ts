@@ -666,8 +666,9 @@ function loggingInterceptor(
  * a custom fetch that stays pending after its headers). The listener is
  * removed when the body ends, fails or is canceled.
  *
- * The wrapper owns the lock of the original body. It releases that lock as
- * soon as it has asked the source to cancel, and it never waits for the
+ * The wrapper owns the lock of the original body. It releases that lock when
+ * the source ends or fails, and as soon as it has asked the source to cancel
+ * (after an abort or a cancel of the wrapper). It never waits for the
  * `cancel()` promise: a source whose cancellation never settles must neither
  * delay the abort nor keep the original body locked.
  */
@@ -721,12 +722,14 @@ function abortableBody(
           if (done) {
             finish();
             controller.close();
+            release();
           } else {
             controller.enqueue(value);
           }
         } catch (error) {
           if (finish()) {
             controller.error(error);
+            release();
           }
         }
       },

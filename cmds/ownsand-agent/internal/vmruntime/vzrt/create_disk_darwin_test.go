@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -52,12 +50,27 @@ func TestVirtualizationRejectsOversizedCopiedBaseDisk(t *testing.T) {
 		Resources: &ownsandv1.Resources{DiskGib: 1},
 	}
 	ops := vmCreateOps{
-		cloneFile: func(src, dst string, flags int) error {
+		cloneFile: func(src, dst string, _ int) error {
 			if err := os.Rename(replacement, rootfs); err != nil {
 				t.Fatal(err)
 			}
-			if err := unix.Clonefile(src, dst, flags); err != nil {
-				t.Fatalf("clone replacement (set TMPDIR to an APFS volume): %v", err)
+			// Build the copy without clonefile(2) so the fixture does not depend
+			// on TMPDIR living on an APFS volume: a sparse file of the source
+			// size is equivalent for the size check under test.
+			st, err := os.Stat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := out.Truncate(st.Size()); err != nil {
+				out.Close()
+				t.Fatal(err)
+			}
+			if err := out.Close(); err != nil {
+				t.Fatal(err)
 			}
 			return nil
 		},

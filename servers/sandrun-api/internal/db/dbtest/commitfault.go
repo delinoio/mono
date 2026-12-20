@@ -5,10 +5,13 @@ package dbtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -61,25 +64,91 @@ func (f *CommitFault) Arm(mode CommitFaultMode) { f.mode.Store(int32(mode)) }
 // Fired returns how many COMMITs the fault disrupted.
 func (f *CommitFault) Fired() int { return int(f.fired.Load()) }
 
-// Install makes every new connection of cfg pass through the fault.
+// Install makes every new connection of cfg pass through the fault. It works
+// with plaintext and TLS connections: the fault wraps the connection in
+// pgconn.Config.AfterNetConnect, which pgx calls after the TLS handshake, so
+// the fault sees the PostgreSQL protocol and not TLS records. Install keeps the
+// TLS settings of cfg and runs an AfterNetConnect hook that cfg already has
+// before the fault wraps the connection.
 func (f *CommitFault) Install(cfg *pgxpool.Config) {
+	prevAfter := cfg.ConnConfig.AfterNetConnect
+	cfg.ConnConfig.AfterNetConnect = func(ctx context.Context, pc *pgconn.Config, conn net.Conn) (net.Conn, error) {
+		if prevAfter != nil {
+			var err error
+			if conn, err = prevAfter(ctx, pc, conn); err != nil {
+				return nil, err
+			}
+		}
+		return &faultConn{Conn: conn, f: f}, nil
+	}
+
+	// pgx opens the connection of a cancel request with DialFunc and never calls
+	// AfterNetConnect for it, so DialFunc is the place to discard cancel
+	// requests; see CommitFaultDropAfterSend.
 	dial := cfg.ConnConfig.DialFunc
 	if dial == nil {
 		dialer := &net.Dialer{KeepAlive: -1}
 		dial = dialer.DialContext
 	}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if real, ok := strings.CutPrefix(network, cancelNetworkPrefix); ok {
+			if f.swallowCancel.Load() {
+				return nil, errCancelDiscarded
+			}
+			network = real
+		}
 		c, err := dial(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
-		return &faultConn{Conn: c, f: f}, nil
+		if network == "unix" {
+			// A Unix socket is never TLS and pgx dials the cancel connection with
+			// the same network as the main connection (see faultConn.RemoteAddr),
+			// so recognize the cancel request itself.
+			return &unixCancelConn{Conn: c, f: f}, nil
+		}
+		return c, nil
 	}
 }
+
+// errCancelDiscarded is the dial error of a discarded cancel request. pgx
+// ignores the error of a cancel request that it sent while it closed a failed
+// connection.
+var errCancelDiscarded = errors.New("dbtest: cancel request discarded by the commit fault")
+
+// cancelNetworkPrefix marks the network of a cancel request dial. pgx dials a
+// cancel request to the network and address that RemoteAddr of the failed
+// connection returns. TLS hides the cancel request message from the connection
+// that DialFunc returns, so faultConn.RemoteAddr adds this prefix to the
+// network (except for Unix sockets), and the DialFunc of Install removes it.
+const cancelNetworkPrefix = "commit-fault-cancel:"
+
+// cancelAddr is the remote address of a faultConn. It marks dials that pgx
+// makes for a cancel request.
+type cancelAddr struct{ net.Addr }
+
+func (a cancelAddr) Network() string { return cancelNetworkPrefix + a.Addr.Network() }
 
 // cancelRequestPrefix starts the 16-byte CancelRequest message: its length and
 // the request code 80877102.
 var cancelRequestPrefix = []byte{0, 0, 0, 16, 0x04, 0xd2, 0x16, 0x2e}
+
+// unixCancelConn discards a cancel request that arrives on a Unix socket, where
+// the message is plaintext and pgx dials with the same network as for the main
+// connection.
+type unixCancelConn struct {
+	net.Conn
+	f *CommitFault
+}
+
+func (c *unixCancelConn) Write(p []byte) (int, error) {
+	if c.f.swallowCancel.Load() && bytes.HasPrefix(p, cancelRequestPrefix) {
+		// A cancel request arrives on its own connection; pretend that it was sent.
+		_ = c.Conn.Close()
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
 
 // readyForQueryIdle is the ReadyForQuery message of an idle session.
 var readyForQueryIdle = []byte{'Z', 0, 0, 0, 5, 'I'}
@@ -95,18 +164,21 @@ type faultConn struct {
 	dropped  bool
 }
 
+// RemoteAddr marks the address so that the DialFunc of Install recognizes the
+// dial of a cancel request; see cancelNetworkPrefix.
+func (c *faultConn) RemoteAddr() net.Addr {
+	addr := c.Conn.RemoteAddr()
+	if addr == nil || addr.Network() == "unix" {
+		return addr
+	}
+	return cancelAddr{addr}
+}
+
 func (c *faultConn) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	if c.dropped {
 		c.mu.Unlock()
 		return 0, net.ErrClosed
-	}
-	if c.f.swallowCancel.Load() && bytes.HasPrefix(p, cancelRequestPrefix) {
-		// A cancel request arrives on its own connection; pretend that it was sent.
-		c.dropped = true
-		c.mu.Unlock()
-		_ = c.Conn.Close()
-		return len(p), nil
 	}
 	if sql, ok := simpleQuery(p); ok {
 		switch {
