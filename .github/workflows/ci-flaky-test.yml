@@ -91,6 +91,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the embedded console for the Gateway dependency tests
+        if: contains(inputs.flakyRunners, 'node')
+        run: pnpm exec turbo run build --filter=@apps/delino-gateway
       - name: Build workspace test dependencies
         if: contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'e2e')
         run: pnpm exec turbo run build '--filter=./packages/*' '--filter=./protos/delino/*'

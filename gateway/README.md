@@ -8,7 +8,15 @@ If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-open
 
 ## Start a local installation
 
-Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26.1 or later, run `go install ./cmds/delino-gateway` at the repository root. Put the Go installation directory for executables on your `PATH`.
+Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec turbo run build --filter=@apps/delino-gateway
+go install -tags=gateway_console ./cmds/delino-gateway
+```
+
+The executable runs without Node.js. For the API and CLI alone, `go install ./cmds/delino-gateway` skips the console. In that build, use the CLI to sign in and skip the browser step below.
 
 1. Set `DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
 2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
@@ -89,9 +97,11 @@ For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Ru
 ```sh
 pnpm install --frozen-lockfile
 go test ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
-pnpm --filter @apps/delino-gateway test
+pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway --filter=@delino-gateway/gateway
 pnpm check:changed
 ```
+
+For live console edits, run `PORTLESS=0 pnpm dev` with the [installation settings](OPERATIONS.md#installation-and-environment) and the default development address. Open <http://127.0.0.1:13801>. Rsbuild forwards management calls to the local Gateway on port 13800.
 
 ## Support and licensing
 

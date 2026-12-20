@@ -16,7 +16,7 @@ for (const arch of ["amd64", "arm64"]) {
       [
         "list",
         "-mod=readonly",
-        "-tags=timetzdata",
+        "-tags=timetzdata,gateway_console",
         "-deps",
         "-f",
         "{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}",

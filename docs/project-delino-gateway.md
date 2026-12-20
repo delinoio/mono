@@ -12,7 +12,7 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 
 - `gateway/` owns the gateway. The `catalog/snapshot/` command refreshes the provider inventory. The `acceptance/` directory owns the two-replica SDK and CLI rehearsal.
 - `cmds/delino-gateway/` owns the operator command.
-- `apps/delino-gateway/` owns the web console.
+- `apps/delino-gateway/` owns the private Rsbuild package `@apps/delino-gateway` and the Go HTTP handler. The React components and TypeScript management client live in `src/`. Rsbuild generates `dist/` for the embedded build.
 - `protos/delino/gateway/` owns the API schemas and the Go and TypeScript bindings in `v1/`.
 - `gateway/packaging/` owns the distribution.
 
@@ -38,7 +38,7 @@ Use `delino-gateway` for the executable and distribution, `delino.gateway.v1` fo
 
 Manage all client surfaces through the same versioned Connect service. Separate authority to manage a scope from consumption within a workspace. Preserve request identity and logical key identity across retries and rotations. Keep content and credentials local. Never execute model tools. Only explicit authorization permits sharing upstream capacity.
 
-The console ships inside the binary to support self-hosting. Providers retain original media and the gateway mediates access without R2 replication. No stored objects require migration. Expired or deleted originals cannot be recovered through the proxy.
+The console ships inside the release binary to support self-hosting. Providers retain original media and the gateway mediates access without R2 replication. No stored objects require migration. Expired or deleted originals cannot be recovered through the proxy.
 
 ## Change Policy
 

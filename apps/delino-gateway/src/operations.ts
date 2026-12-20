@@ -1,29 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
+export interface Session {
+  ID: string;
+  Token?: string;
+  Workspace?: string;
+}
+
+interface Scope {
+  ID: string;
+}
+export interface Directory {
+  Actor: string;
+  Users?: Scope[];
+  Workspaces?: (Scope & { Name: string })[];
+  Organizations?: Scope[];
+  Teams?: Scope[];
+  Permissions?: Record<string, string[]>;
+  InstallationOwner?: boolean;
+}
+
+export type Values = Record<string, unknown>;
+type Kind =
+  | "text"
+  | "area"
+  | "check"
+  | "date"
+  | "email"
+  | "json"
+  | "list"
+  | "number"
+  | "password"
+  | "url"
+  | string[];
+export type Field = [key: string, label: string, kind?: Kind, preset?: string];
+interface Operation {
+  title: string;
+  fields: Field[];
+  help?: string;
+  action?: "provider.set";
+  permission?: "manage" | "manage_keys" | "use" | "view" | "manage_roles";
+  build?: (data: Values) => Values;
+}
+
 // Only form definitions can set action names or input paths. User-provided
 // JSON is a value, never a property path or a template.
-const name = ["Name", "Name"];
-const key = ["KeyID", "Virtual key ID"];
-const model = [
+const name: Field = ["Name", "Name"];
+const key: Field = ["KeyID", "Virtual key ID"];
+const model: Field[] = [
   ["Key", "Virtual key ID"],
   ["Model", "Model alias"],
   ["Text", "Input", "area"],
 ];
-const limits = [
+const limits: Field[] = [
   ["Requests?", "Request cap", "number"],
   ["Tokens?", "Token cap", "number"],
   ["MicroUSD?", "Budget in micro-USD", "number"],
 ];
-const grants = [
+const grants: Field[] = [
   ["Models?", "Models, comma-separated", "list"],
   ["Providers?", "Providers, comma-separated", "list"],
 ];
-const role = [
+const role: Field[] = [
   ["Scope", "Team or organization ID"],
   ["Role", "Role", ["viewer", "member", "admin", "owner"]],
 ];
-const overlap = ["OverlapSeconds?", "Overlap in seconds", "number"];
-const run = ["RunID", "Run ID"];
-const route = [
+const overlap: Field = ["OverlapSeconds?", "Overlap in seconds", "number"];
+const run: Field = ["RunID", "Run ID"];
+const route: Field[] = [
   ["Provider", "Provider name"],
   ["Key?", "Provider key name"],
   ["Model", "Upstream model"],
@@ -33,19 +75,19 @@ const route = [
   ["OutputUSD?", "Output USD per token"],
   ["Free?", "This model is free", "check"],
 ];
-const provider = ["Provider", "Provider name"];
-const period = [
+const provider: Field = ["Provider", "Provider name"];
+const period: Field[] = [
   ["From?", "From", "date"],
   ["To?", "Until (exclusive)", "date"],
 ];
-const statement = [
+const statement: Field[] = [
   ["Account", "Account as shown in usage records"],
   ["Provider?", "Provider name"],
   ["From", "From", "date"],
   ["To", "Until (exclusive)", "date"],
   ["Currency", "Currency", ["USD"]],
 ];
-const usage = [
+const usage: Field[] = [
   ...period,
   ["Provider?", "Provider name"],
   ["Account?", "Account"],
@@ -56,7 +98,12 @@ const usage = [
   ["Run?", "Run ID"],
   ["Tags?", "Cost tags (JSON object)", "json"],
 ];
-function confirmed(title, fields, confirmation, permission = "manage") {
+function confirmed(
+  title: string,
+  fields: Field[],
+  confirmation: string,
+  permission: Operation["permission"] = "manage",
+): Operation {
   return {
     title,
     permission,
@@ -64,11 +111,11 @@ function confirmed(title, fields, confirmation, permission = "manage") {
     build: ({ Confirm, ...data }) => data,
   };
 }
-function read(title, fields = []) {
+function read(title: string, fields: Field[] = []): Operation {
   return { title, permission: "view", fields };
 }
 
-export const operations = {
+const definitions = {
   "provider.delete": confirmed(
     "Delete provider",
     [name],
@@ -269,10 +316,11 @@ export const operations = {
       ...route,
       ["Fallbacks?", "Additional routes (JSON array)", "json"],
     ],
-    build: ({ Name, Fallbacks = [], ...primary }) => ({
-      Name,
-      Routes: [primary, ...Fallbacks],
-    }),
+    build: ({ Name, Fallbacks = [], ...primary }) => {
+      if (!Array.isArray(Fallbacks))
+        throw Error("Enter fallbacks as a JSON array.");
+      return { Name, Routes: [primary, ...Fallbacks] };
+    },
   },
   simulate: {
     title: "Simulate routing",
@@ -478,9 +526,12 @@ export const operations = {
       ["SourceWorkspace?", "Source workspace ID for an empty destination"],
     ],
   },
-};
+} satisfies Record<string, Operation>;
 
-export function canOperate(action, permissions) {
+export type Action = keyof typeof definitions;
+export const operations: Record<Action, Operation> = definitions;
+
+export function canOperate(action: Action, permissions: string[]) {
   const required = operations[action].permission || "manage";
   if (!permissions.includes(required)) return false;
   if (["backup.restore", "config.rollback"].includes(action))
@@ -491,16 +542,18 @@ export function canOperate(action, permissions) {
     return permissions.includes("use");
   return true;
 }
-export function confirmationAction(method, params) {
+export function confirmationAction(method: string, params: Values) {
   if (params.Confirmation) return null;
   if (method === "config.preview") return "config.apply";
-  return ["backup.restore", "config.rollback"].includes(method) ? method : null;
+  return method === "backup.restore" || method === "config.rollback"
+    ? method
+    : null;
 }
 
-export function canAccess(action, directory) {
+export function canAccess(action: Action, directory: Directory) {
   if (!directory.Users?.some((user) => user.ID === directory.Actor))
     return false;
-  const has = (scopes, permission) =>
+  const has = (scopes: Scope[] | undefined, permission: string) =>
     scopes?.some(({ ID }) =>
       directory.Permissions?.[ID]?.includes(permission),
     ) ?? false;
@@ -531,10 +584,12 @@ export function canAccess(action, directory) {
   }
 }
 
-export function inputFor(op, form) {
-  const data = {};
+export function inputFor(op: Operation, form: FormData): Values {
+  const data: Values = {};
   for (const [field, label, type] of op.fields) {
     const raw = form.get(field);
+    if (typeof raw !== "string" && raw !== null)
+      throw Error("Check " + label + ".");
     const value = type === "password" ? raw : raw?.trim();
     if (!value && field.endsWith("?")) continue;
     if (!value) throw Error("Check " + label + ".");
@@ -550,11 +605,13 @@ export function inputFor(op, form) {
         data[key] = n;
         break;
       }
-      case "list":
-        data[key] = value.split(",").map((part) => part.trim());
-        if (data[key].includes(""))
+      case "list": {
+        const parts = value.split(",").map((part) => part.trim());
+        if (parts.includes(""))
           throw Error("Remove empty entries in " + label + ".");
+        data[key] = parts;
         break;
+      }
       case "json":
         try {
           data[key] = JSON.parse(value);
@@ -572,7 +629,7 @@ export function inputFor(op, form) {
   return op.build ? op.build(data) : data;
 }
 
-export function display(value, oneTime = false) {
+export function display(value: unknown, oneTime = false) {
   return JSON.stringify(
     value,
     (key, item) => {
@@ -592,7 +649,10 @@ export function display(value, oneTime = false) {
 const sessionKey = "delino.gateway.session";
 
 // The ID only selects an HttpOnly cookie. Bearer sessions stay in memory.
-export function rememberSession(browser, session) {
+export function rememberSession(
+  browser: Pick<Window, "sessionStorage">,
+  session: Session | null,
+) {
   try {
     if (session?.ID && !session.Token)
       browser.sessionStorage.setItem(sessionKey, session.ID);
@@ -602,7 +662,9 @@ export function rememberSession(browser, session) {
   }
 }
 
-export function restoreSession(browser) {
+export function restoreSession(
+  browser: Pick<Window, "sessionStorage">,
+): Session | null {
   try {
     const ID = browser.sessionStorage.getItem(sessionKey);
     return ID ? { ID } : null;
@@ -611,8 +673,32 @@ export function restoreSession(browser) {
   }
 }
 
-export async function execute(session, action, input = {}, signal) {
-  const headers = {
+export interface Result<T = unknown> {
+  id?: string;
+  data: T;
+}
+
+export class ManagementError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function friendly(error: unknown) {
+  return error instanceof ManagementError
+    ? error.message
+    : "Could not verify the result. Check your connection and the current state before retrying.";
+}
+
+export async function execute<T = unknown>(
+  session: Partial<Session>,
+  action: string,
+  input: Values = {},
+  signal?: AbortSignal,
+): Promise<Result<T>> {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "Connect-Protocol-Version": "1",
   };
@@ -632,7 +718,12 @@ export async function execute(session, action, input = {}, signal) {
     redirect: "error",
     signal,
   });
-  const body = await response.json();
+  const body: {
+    code?: string;
+    requestId?: string;
+    details?: { debug?: { requestId?: string } }[];
+    resultJson?: string;
+  } = await response.json();
   const id =
     response.headers.get("X-Request-ID") ||
     body.requestId ||
@@ -649,14 +740,22 @@ export async function execute(session, action, input = {}, signal) {
           : body.code === "invalid_argument"
             ? "Check your input and try again."
             : "Request failed. Check its status before retrying.";
-    throw Object.assign(Error(reason + (id ? " Request ID " + id : "")), {
-      code: body.code || "failed",
-    });
+    throw new ManagementError(
+      body.code || "failed",
+      reason + (id ? " Request ID " + id : ""),
+    );
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
 }
 
-export const pages = {
+type PageDefinition = [
+  method: string,
+  description: string,
+  icon: string,
+  buttons?: Action[],
+  columns?: string[],
+];
+const navigation = {
   Overview: [
     "usage.get",
     "Workspace totals and setup",
@@ -791,4 +890,6 @@ export const pages = {
       "backup.restore",
     ],
   ],
-};
+} satisfies Record<string, PageDefinition>;
+export type Page = keyof typeof navigation;
+export const pages: Record<Page, PageDefinition> = navigation;

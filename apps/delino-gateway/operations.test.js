@@ -13,10 +13,12 @@ import {
   operations,
   rememberSession,
   restoreSession,
-} from "./operations.js";
+} from "./src/operations.ts";
 
 function form(action, data) {
-  return inputFor(operations[action], new Map(Object.entries(data)));
+  const fields = new FormData();
+  for (const [key, value] of Object.entries(data)) fields.set(key, value);
+  return inputFor(operations[action], fields);
 }
 test("mock defaults and alias order remain usable", () => {
   const steps = operations.mock.fields[1][3];

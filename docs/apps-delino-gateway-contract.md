@@ -6,7 +6,9 @@ The web console lives in `apps/delino-gateway/`.
 
 ## Runtime and Language
 
-Embed static HTML, CSS and browser JavaScript in Go. No separate Pages deployment or client build is needed.
+The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/` and the JavaScript bundle, stylesheet and runtime license notices under `/console/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
+
+The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 
 ## Users and Operators
 
@@ -38,11 +40,13 @@ Display sanitized errors. Omit request payloads and key material from telemetry.
 
 ## Build and Test
 
-Run pnpm test in the app and at the root. Check focus, Escape, keyboard and screen reader behavior.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./apps/delino-gateway` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
+
+For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-delino-gateway-contract.md#build-and-test) and the default development address. Open `http://127.0.0.1:13801`. The Rsbuild development and preview servers proxy the management call to `http://127.0.0.1:13800`. To run just the frontend against that listener, use `pnpm --filter @apps/delino-gateway dev` or, after a build, `pnpm --filter @apps/delino-gateway preview`.
 
 ## Dependencies and Integrations
 
-Go embed and the management protocol.
+React, React DOM, TypeScript, Rsbuild, Go embed and the management protocol.
 
 ## Change Triggers
 

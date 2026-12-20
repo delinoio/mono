@@ -6,14 +6,11 @@
     "dev": "node dev.mjs",
     "dev:gateway": "node dev.mjs --required",
     "dev:app": "node dev.mjs --serve",
-    "test": "node --test dev.test.mjs packaging/dependencies.test.mjs"
+    "test": "node --test dev.test.mjs packaging/dependencies.test.mjs && go test -tags=gateway_console ../apps/delino-gateway"
   },
   "portless": {
     "name": "gateway.delino",
     "script": "dev:app"
-  },
-  "dependencies": {
-    "@apps/delino-gateway": "workspace:*"
   },
   "devDependencies": {
     "portless": "0.18.1"

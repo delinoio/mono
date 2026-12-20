@@ -16,6 +16,14 @@ function launch(env, ...args) {
   });
 }
 
+test("Gateway development and tests require the console bundle", () => {
+  for (const task of ["dev", "dev:gateway", "test"]) {
+    assert.deepEqual(turbo.tasks[task].dependsOn, [
+      "@apps/delino-gateway#build",
+    ]);
+  }
+});
+
 test("both Gateway development tasks receive the same installation settings", () => {
   assert.deepEqual(
     turbo.tasks.dev.passThroughEnv,
@@ -62,9 +70,9 @@ test(
       join(dir, "go"),
       `#!/bin/sh
 set -eu
-test "$1 $2 $4" = "build -o ./cmds/delino-gateway"
-test -f "$4/main.go"
-cat > "$3" <<'SH'
+test "$1 $2 $3 $5" = "build -tags=gateway_console -o ./cmds/delino-gateway"
+test -f "$5/main.go"
+cat > "$4" <<'SH'
 #!/bin/sh
 set -eu
 test "$1" = serve
@@ -73,7 +81,7 @@ test "$MASTER_KEY" = key
 echo "$ADDR"
 exit 42
 SH
-chmod +x "$3"
+chmod +x "$4"
 `,
       { mode: 0o755 },
     );
