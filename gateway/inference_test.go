@@ -3,7 +3,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -241,16 +240,27 @@ func TestDispatchRevalidatesResourceGrants(t *testing.T) {
 }
 
 func TestServerConfiguration(t *testing.T) {
+	t.Setenv("REQUEST_TTL", "1h")
+	t.Setenv("USAGE_TTL", "2h")
+	t.Setenv("AUDIT_TTL", "3h")
+	t.Setenv("IDEMPOTENCY_TTL", "4h")
+	var g gateway
+	if err := g.configureServer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if g.requestTTL != time.Hour || g.usageTTL != 2*time.Hour || g.auditTTL != 3*time.Hour || g.idempotencyTTL != 4*time.Hour {
+		t.Fatalf("unexpected TTLs: request=%v usage=%v audit=%v idempotency=%v", g.requestTTL, g.usageTTL, g.auditTTL, g.idempotencyTTL)
+	}
 	for _, v := range []string{"0s", "-1h", "1"} {
-		t.Setenv("DELINO_GATEWAY_REQUEST_TTL", v)
-		if (&gateway{}).configureServer(context.Background()) == nil {
+		t.Setenv("REQUEST_TTL", v)
+		if (&gateway{}).configureServer(t.Context()) == nil {
 			t.Error("invalid TTL accepted")
 		}
 	}
 }
 
 func TestStopAttemptsConfiguration(t *testing.T) {
-	const name = "DELINO_GATEWAY_STOP_ATTEMPTS"
+	const name = "STOP_ATTEMPTS"
 	t.Setenv(name, "")
 	if err := os.Unsetenv(name); err != nil {
 		t.Fatal(err)

@@ -80,7 +80,7 @@ func configure(t *testing.T, s ...store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("DELINO_GATEWAY_SECRET_STORES", string(raw))
+	t.Setenv("SECRET_STORES", string(raw))
 	t.Setenv("STORE_TEST_TOKEN", "fixture-auth")
 	t.Setenv("STORE_TEST_ACCESS", "fixture-id")
 	t.Setenv("STORE_TEST_SECRET", "fixture-secret")

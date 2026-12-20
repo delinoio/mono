@@ -40,6 +40,8 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       e2e: ${{ steps.plan.outputs.e2e }}
       workspace: ${{ steps.plan.outputs.workspace }}
+      flakyTest: ${{ steps.plan.outputs.flakyTest }}
+      flakyRunners: ${{ steps.plan.outputs.flakyRunners }}
       workflows: ${{ steps.plan.outputs.workflows }}
       goPlatforms: ${{ steps.plan.outputs.goPlatforms }}
       rustPlatforms: ${{ steps.plan.outputs.rustPlatforms }}
@@ -136,6 +138,16 @@ jobs:
     with:
       base: ${{ needs.changes.outputs.base }}
       head: ${{ needs.changes.outputs.head }}
+  flaky-test:
+    needs: changes
+    if: needs.changes.outputs.flakyTest == 'true'
+    uses: ./.github/workflows/ci-flaky-test.yml # zizmor: ignore[self-repository]
+    with:
+      base: ${{ needs.changes.outputs.base }}
+      head: ${{ needs.changes.outputs.head }}
+      flakyRunners: ${{ needs.changes.outputs.flakyRunners }}
+    secrets:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
   workflows:
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
@@ -156,6 +168,7 @@ jobs:
         rust,
         e2e,
         workspace,
+        flaky-test,
         workflows,
       ]
     runs-on: ubuntu-latest
@@ -180,6 +193,7 @@ jobs:
             "rust": {"rust-clippy": "rust", "rust-test": "rust", "rust-platforms": "rustPlatforms"},
             "e2e": {"e2e": "e2e"},
             "workspace": {"workspace-packages": "workspace", "workspace-servers": "workspace"},
+            "flaky-test": {"flaky-test": "flakyTest"},
             "workflows": {"workflows": "workflows"}
           }'
           echo "Validation revision: $VALIDATION_REVISION" >> "$GITHUB_STEP_SUMMARY"
