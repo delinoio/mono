@@ -773,19 +773,34 @@ func startHelper(t *testing.T, bin, dir, id string) *exec.Cmd {
 		}
 	})
 
-	// The child can still have an empty /proc cmdline when cmd.Start returns.
+	waitForCmdlineID(t, newLinuxProcs(), cmd.Process.Pid, id)
+	return cmd
+}
+
+// waitForCmdlineID waits until /proc/<pid>/cmdline of a child that
+// exec.Cmd.Start just returned for shows the sandbox ID.
+//
+// Start returns once the child has replaced its image with exec, but the
+// kernel fills in the argument range that /proc/<pid>/cmdline reads only
+// after that point (the parent resumes when the old address space is
+// released, before the new argument vector is set up). In that short window
+// the file reads as empty although the process exists with its final start
+// time. verifyLaunch compares the command line, so it reports
+// process_mismatch for a live child that it reads inside the window. The
+// poll ends as soon as the argument vector is visible, and the deadline only
+// bounds a child that never shows it.
+func waitForCmdlineID(t *testing.T, procs procHost, pid int, id string) {
+	t.Helper()
 	const readyTimeout = 5 * time.Second
 	deadline := time.Now().Add(readyTimeout)
-	procs := newLinuxProcs()
-	pid := cmd.Process.Pid
 	for {
 		args, err := procs.cmdline(pid)
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			t.Fatalf("helper %d did not show sandbox ID %q within %s (last cmdline %q, read error %v)", pid, id, readyTimeout, args, err)
+			t.Fatalf("process %d did not show sandbox ID %q within %s (last cmdline %q, read error %v)", pid, id, readyTimeout, args, err)
 		}
 		if err == nil && cmdlineHasID(args, id) {
-			return cmd
+			return
 		}
 		time.Sleep(min(5*time.Millisecond, remaining))
 	}
@@ -1142,6 +1157,10 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 	if rec.PID != v.cmd.Process.Pid {
 		t.Fatalf("record PID %d, child %d", rec.PID, v.cmd.Process.Pid)
 	}
+	// The launcher returns right after exec, when /proc/<pid>/cmdline of the
+	// child can still be empty; wait for the arguments before the check
+	// compares them.
+	waitForCmdlineID(t, r.host, v.cmd.Process.Pid, "sb1")
 	if p, reason, err := verifyLaunch(r.host, dir, "sb1"); p == nil {
 		t.Fatalf("record of the live child not verified: %q %v", reason, err)
 	} else {
