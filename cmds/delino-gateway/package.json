@@ -1,0 +1,18 @@
+{
+  "name": "delino-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "deploy": {
+    "target": "github-release",
+    "binary": "delino-gateway",
+    "platforms": [
+      "linux-amd64",
+      "linux-arm64"
+    ],
+    "licenseFiles": [
+      "gateway/LICENSE",
+      "gateway/NOTICE"
+    ]
+  }
+}

@@ -231,6 +231,25 @@ function binaryFields(name, deploy, dir) {
     }
     manifest = { objectKey, publicUrl };
   }
+  // The Gateway packager owns the archive layout and builds both images
+  // from the same console. Never fall back to a CLI-only Go build.
+  if (
+    dir === "cmds/delino-gateway" &&
+    (name !== "delino-gateway" ||
+      deploy.binary !== name ||
+      platforms.length !== 2 ||
+      !platforms.includes(ReleasePlatform.LinuxAmd64) ||
+      !platforms.includes(ReleasePlatform.LinuxArm64) ||
+      versionVariable ||
+      deploy.updateManifest !== undefined ||
+      licenseFiles.length !== 2 ||
+      !licenseFiles.includes("gateway/LICENSE") ||
+      !licenseFiles.includes("gateway/NOTICE"))
+  ) {
+    throw new DeployPlanError(
+      `${name}: the delino-gateway package must match the Gateway Linux archive and image build`,
+    );
+  }
   return {
     binary: deploy.binary,
     platforms,
@@ -1037,6 +1056,7 @@ export function main({
         `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
+        `gateway_version=${result.binaries.find((d) => d.dir === "cmds/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
         `has_cgo_binaries=${result.binaries.some((d) => d.cgoPlatforms.length > 0)}`,

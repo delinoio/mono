@@ -99,6 +99,15 @@ func TestInspectRejectsCorruptArchive(t *testing.T) {
 	if _, err := inspect(dir, "another"); err == nil {
 		t.Fatal("accepted stale release revision")
 	}
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspect(dir, "fixture"); err == nil {
+		t.Fatal("accepted a stale checksum file")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(c.sums()), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, c.name("amd64")), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}

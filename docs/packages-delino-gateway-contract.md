@@ -2,7 +2,7 @@
 
 ## Scope
 
-The distribution lives in `gateway/packaging/`.
+The distribution lives in `gateway/packaging/`. The release-only workspace package `delino-gateway` in `cmds/delino-gateway/` owns the version and release metadata.
 
 ## Runtime and Language
 
@@ -14,7 +14,9 @@ Self-hosting operators and release maintainers.
 
 ## Interfaces and Contracts
 
-Ship the versioned binary with the console, CLI, Apache-2.0 terms and required notices.
+Select `delino-gateway` in a changeset for the [Deploy workflow](repository-workflow-contract.md#binary-releases). A version bump publishes the GitHub Release `delino-gateway@<version>` with both Linux archives, the Gateway license and notice, and checksums. Each archive includes the executable with its console and CLI, Apache-2.0 terms and required notices. The executable reports `v<version>`.
+
+Publish the same archives as Linux amd64 and arm64 images at `ghcr.io/delinoio/mono/delino-gateway:v<version>`. Keep installations, credentials and databases under operator control.
 
 ## Storage
 
@@ -22,7 +24,7 @@ Use external PostgreSQL and separately protected backup and encryption keys. Ret
 
 ## Security
 
-Never embed installation or publishing credentials. Build locally without registry writes. Require explicit release credentials for publication.
+Never embed installation or publishing credentials. Build locally without registry writes. Only the publication jobs use the workflow token for GitHub Releases and GHCR.
 
 ## Logging
 
