@@ -10,6 +10,7 @@ packages:
   - cmds/sandrun
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
+  - gateway
 
 patchedDependencies:
   "@logto/browser@3.1.2": patches/@logto__browser@3.1.2.patch

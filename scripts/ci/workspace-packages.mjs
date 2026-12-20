@@ -28,13 +28,12 @@ export const releaseOnlyPackageDirs = [
   "cmds/sandrun",
 ];
 
-// Task single workspace packages: Go command packages under `cmds/` whose
-// manifests declare package tasks (for example the tests of the SandCrew guest
-// bridge build script). The Go source is checked by the Go jobs, not by
-// package tasks; plan.test.mjs checks that they declare no `build` or `lint`
-// script. Every path inside them is a workspace input, like a package under a
+// Task single workspace packages: Go packages whose manifests declare
+// package tasks for the SandCrew bridge build script or Gateway license
+// checks. The Go jobs compile and test the code. The planner tests reject
+// duplicate `build` or `lint` scripts. Every path inside them is a workspace input, like a package under a
 // workspace root.
-export const taskPackageDirs = ["cmds/sandcrew-bridge"];
+export const taskPackageDirs = ["cmds/sandcrew-bridge", "gateway"];
 
 // Single workspace packages outside the workspace roots. plan.test.mjs checks
 // that `pnpm-workspace.yaml` lists exactly these directories.
