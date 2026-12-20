@@ -156,7 +156,9 @@ func TestLinuxLeaderStaysReservedUntilTheGroupIsGone(t *testing.T) {
 	killGrace = time.Second
 	defer func() { killGrace = old }()
 
-	script := `(trap '' TERM; echo ready; exec sleep 60 2>/dev/null) & exit 5`
+	// The leader's exit starts group cleanup automatically. Keep it blocked
+	// on stdin until the tool has installed its SIGTERM trap.
+	script := `(trap '' TERM; echo ready; exec sleep 60 2>/dev/null) & read -r _; exit 5`
 	process, err := ExecProcess("sh", []string{"-c", script}, t.TempDir(), nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -164,12 +166,14 @@ func TestLinuxLeaderStaysReservedUntilTheGroupIsGone(t *testing.T) {
 	output := process.Stdout().(*os.File)
 	defer output.Close()
 	pid := process.(*execHandle).backend.(linuxBackend).pid
-	// The tool prints "ready" only after `trap '' TERM` took effect. Wait for
-	// it before the stop: a SIGTERM that arrives earlier kills the tool, the
-	// group empties, and the stop ends before the grace period.
-	_ = output.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := bufio.NewReader(output).ReadString('\n'); err != nil {
-		t.Fatalf("read tool readiness: %v", err)
+	if err := output.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		process.Stdin().Close()
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(output).ReadString('\n')
+	process.Stdin().Close()
+	if err != nil || line != "ready\n" {
+		t.Fatalf("tool readiness = %q, %v", line, err)
 	}
 	if exit := process.Wait(); exit != (Exit{Code: 5}) {
 		t.Fatalf("exit = %+v, want code 5", exit)
