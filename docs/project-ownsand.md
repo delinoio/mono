@@ -18,7 +18,7 @@ Paths marked `planned` do not exist yet. Create each path, its workspace members
 - `cmds/ownsand-agent/`: Go device agent that runs on each enrolled host.
 - `cmds/ownsand-guest/`: Go helper that runs inside each sandbox guest and serves exec and file requests from the device agent.
 - `cmds/ownsand/`: Go command-line interface for people and programs.
-- `apps/ownsand/`: Rsbuild React web console (workspace package `ownsand-console`) served at `https://ownsand.delino.io`.
+- `apps/ownsand/`: Rsbuild React web console (workspace package `@apps/ownsand`) served at `https://ownsand.delino.io`.
 - `protos/delino/ownsand/v1/`: Connect RPC schemas and the committed Go and TypeScript bindings.
 - `protos/delino/ownsand/`: TypeScript binding package (workspace package `@delino/ownsand-protos`, not published) that the TypeScript SDK and the web console depend on.
 - `packages/ownsand-sdk/`: TypeScript SDK (workspace package `ownsand-sdk`, not published).

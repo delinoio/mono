@@ -5,7 +5,7 @@ import { gateway } from "ai";
 import { rspressBin } from "./e2e/rspress-bin";
 
 export default {
-  projectId: "delino-docs",
+  projectId: "@apps/delino-docs",
   tests: "e2e/**/*.e2e.ts",
   targets: [
     {

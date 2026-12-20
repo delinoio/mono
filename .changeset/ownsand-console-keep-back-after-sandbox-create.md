@@ -1,5 +1,5 @@
 ---
-"ownsand-console": patch
+"@apps/ownsand": patch
 ---
 
 Keep the page the user went Back to when a sandbox create reply arrives before the route change renders.

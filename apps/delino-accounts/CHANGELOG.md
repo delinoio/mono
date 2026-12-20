@@ -1,4 +1,4 @@
-# delino-accounts
+# @apps/delino-accounts
 
 ## 0.1.0
 

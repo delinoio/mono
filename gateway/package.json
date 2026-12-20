@@ -8,6 +8,6 @@
     "test": "node --test dev.test.mjs packaging/dependencies.test.mjs"
   },
   "dependencies": {
-    "@delino-gateway/console": "workspace:*"
+    "@apps/delino-gateway": "workspace:*"
   }
 }

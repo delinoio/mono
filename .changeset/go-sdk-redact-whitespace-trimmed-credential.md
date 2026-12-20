@@ -1,6 +1,6 @@
 ---
 "ownsand-cli": patch
-"sandrun-api": patch
+"@servers/sandrun-api": patch
 "sandrun-cli": patch
 ---
 

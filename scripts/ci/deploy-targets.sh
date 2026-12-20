@@ -14,8 +14,8 @@
 # Environment:
 #   SHA                  deployed revision.
 #   CHANGESET_PLAN_FILE  path to the revision-bound changeset plan JSON.
-#   RUNNER_TEMP          directory with the `servers/<name>.tar.gz` images
-#                        that `build-servers` saved as `<name>:<SHA>`, and
+#   RUNNER_TEMP          directory with the `servers/<imageName>.tar.gz` images
+#                        that `build-servers` saved as `<imageName>:<SHA>`, and
 #                        room for scratch files.
 #   VPS_REGISTRY     container registry repository prefix for `servers`,
 #                        for example `ghcr.io/<owner>/<repository>`.
@@ -110,7 +110,7 @@ check_plan() {
 # stores the snapshot. The fourth argument is the `hostnames` field of the
 # plan: every host name of the server, comma-separated, the primary first.
 deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" name dir version service hostnames port upstreamProtocol udpPorts
+  require_targets SERVERS "${SERVERS:-}" name imageName dir version service hostnames port upstreamProtocol udpPorts
   if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
     echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
     exit 1
@@ -123,10 +123,10 @@ deploy_servers() {
   source "$here/changeset-plan.sh"
   validate_changeset_plan
   echo "## Servers" >> "$summary"
-  local name dir version service hostnames port protocol udp_ports ref digest image origins
+  local name image_name dir version service hostnames port protocol udp_ports ref digest image origins
   local env_content env_digest env_payload rows
-  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv')" || exit 1
-  while IFS=$'\t' read -r -u 3 name dir version service hostnames port protocol udp_ports; do
+  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .imageName, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv')" || exit 1
+  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports; do
     echo "::group::Deploy $name@$version to VPS service $service"
     # Read the configuration first, so that a missing or invalid secret stops
     # the run before the image push. The Infisical folder mirrors the package
@@ -137,9 +137,9 @@ deploy_servers() {
     env_digest="sha256:$(printf '%s\n' "$env_content" | sha256sum | cut -d ' ' -f 1)"
     env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
     env_content=""
-    docker load --quiet --input "$RUNNER_TEMP/servers/$name.tar.gz" < /dev/null
+    docker load --quiet --input "$RUNNER_TEMP/servers/$image_name.tar.gz" < /dev/null
     ref="$VPS_REGISTRY/$service:$SHA"
-    docker tag "$name:$SHA" "$ref" < /dev/null
+    docker tag "$image_name:$SHA" "$ref" < /dev/null
     docker push --quiet "$ref" < /dev/null
     # Deploy by digest, so the VPS runs exactly the pushed image even
     # when the tag moves.
@@ -208,7 +208,7 @@ build_static_sites() {
   rows="$(plan_rows SITES "$SITES" '.[] | [.name, .version, .project, .output] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name version project output; do
     echo "::group::Build $name@$version"
-    build_env="$RUNNER_TEMP/build-env-$name"
+    build_env="$RUNNER_TEMP/build-env-$project"
     site_build_env "$name" "$variables" > "$build_env"
     mapfile -d '' -t env_args < "$build_env"
     rm -f -- "$build_env"
@@ -240,7 +240,7 @@ deploy_static_sites() {
       exit 1
     fi
     check_plan
-    result="$RUNNER_TEMP/wrangler-$name.ndjson"
+    result="$RUNNER_TEMP/wrangler-$project.ndjson"
     WRANGLER_OUTPUT_FILE_PATH="$result" pnpm exec wrangler pages deploy "$output" \
       --project-name "$project" --branch main --commit-hash "$SHA" \
       --commit-message "$name@$version" < /dev/null

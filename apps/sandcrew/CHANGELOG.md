@@ -1,4 +1,4 @@
-# sandcrew-console
+# @apps/sandcrew
 
 ## 0.0.1
 

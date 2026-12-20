@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Development launcher for ownsand-api (`pnpm --filter ownsand-api dev`).
+// Development launcher for ownsand-api (`pnpm --filter @servers/ownsand-api dev`).
 //
 // It follows the accounts-api launcher: it builds the server into a
 // temporary directory, runs the binary, handles SIGINT, SIGTERM and SIGQUIT,

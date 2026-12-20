@@ -56,7 +56,7 @@ const expectedPassThroughEnv = {
     "USAGE_TTL",
     "WEBHOOKS",
   ],
-  "accounts-api#dev": [
+  "@servers/accounts-api#dev": [
     "ADDR",
     "CORS_ORIGINS",
     "DATABASE_URL",
@@ -83,7 +83,7 @@ const expectedPassThroughEnv = {
     "USAGE_SERVICE_CLIENTS",
     "WEB_ORIGIN",
   ],
-  "delino-accounts#dev": [
+  "@apps/delino-accounts#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",
@@ -92,13 +92,13 @@ const expectedPassThroughEnv = {
     "PUBLIC_PADDLE_CLIENT_TOKEN",
     "PUBLIC_PADDLE_ENVIRONMENT",
   ],
-  "delidev#dev": ["TAURI_DEV_HOST"],
+  "@apps/delidev#dev": ["TAURI_DEV_HOST"],
   // The frontend `dev` scripts run portless, which reads only its own
   // `PORTLESS` and `PORTLESS_*` settings from the shell. portless sets `PORT`
   // for the dev server itself, so `PORT` from the shell must not pass through.
-  "delino-docs#dev": ["PORTLESS", "PORTLESS_*"],
+  "@apps/delino-docs#dev": ["PORTLESS", "PORTLESS_*"],
   // Turbo reports the pass-through list sorted.
-  "ownsand-api#dev": [
+  "@servers/ownsand-api#dev": [
     "ACCOUNTS_API_ORIGIN",
     "ACCOUNTS_M2M_CLIENT_ID",
     "ACCOUNTS_M2M_CLIENT_SECRET",
@@ -133,8 +133,8 @@ const expectedPassThroughEnv = {
     "STUN_URLS",
     "TRUST_PROXY_CLIENT_ADDRESS",
   ],
-  "delino-site#dev": ["PORTLESS", "PORTLESS_*"],
-  "sandrun-api#dev": [
+  "@apps/delino-site#dev": ["PORTLESS", "PORTLESS_*"],
+  "@servers/sandrun-api#dev": [
     "ADDR",
     "ALLOW_DIRECT_CLIENT_ADDRESS",
     "CORS_ORIGINS",
@@ -172,7 +172,7 @@ const expectedPassThroughEnv = {
     "https_proxy",
     "no_proxy",
   ],
-  "ownsand-console#dev": [
+  "@apps/ownsand#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",
@@ -181,7 +181,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_LOGTO_SCOPES",
     "PUBLIC_OWNSAND_MOCK_API",
   ],
-  "sandrun-console#dev": [
+  "@apps/sandrun#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",
@@ -190,7 +190,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_LOGTO_SCOPES",
     "PUBLIC_SANDRUN_MOCK_API",
   ],
-  "sandcrew-console#dev": [
+  "@apps/sandcrew#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",
@@ -409,7 +409,7 @@ test("an explicit workspace entry reaches dev pass-through validation", (t) => {
   writeFileSync(file, JSON.stringify(config));
 
   assert.deepEqual(devTaskProblems(cwd), [
-    'delidev#dev passThroughEnv is ["ADDR","TAURI_DEV_HOST"], expected ["TAURI_DEV_HOST"]',
+    '@apps/delidev#dev passThroughEnv is ["ADDR","TAURI_DEV_HOST"], expected ["TAURI_DEV_HOST"]',
   ]);
 });
 
@@ -442,37 +442,37 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
     {
       path: "servers/accounts-api/turbo.json",
       entry: "ADDR",
-      taskId: "accounts-api#dev",
+      taskId: "@servers/accounts-api#dev",
     },
     {
       path: "servers/accounts-api/turbo.json",
       entry: "LOG_LEVEL",
-      taskId: "accounts-api#dev",
+      taskId: "@servers/accounts-api#dev",
     },
     {
       path: "servers/ownsand-api/turbo.json",
       entry: "RELAY_ORIGIN",
-      taskId: "ownsand-api#dev",
+      taskId: "@servers/ownsand-api#dev",
     },
     {
       path: "apps/delino-accounts/turbo.json",
       entry: "PUBLIC_API_ORIGIN",
-      taskId: "delino-accounts#dev",
+      taskId: "@apps/delino-accounts#dev",
     },
     {
       path: "apps/ownsand/turbo.json",
       entry: "PUBLIC_OWNSAND_MOCK_API",
-      taskId: "ownsand-console#dev",
+      taskId: "@apps/ownsand#dev",
     },
     {
       path: "apps/delino-docs/turbo.json",
       entry: "PORTLESS",
-      taskId: "delino-docs#dev",
+      taskId: "@apps/delino-docs#dev",
     },
     {
       path: "apps/delino-site/turbo.json",
       entry: "PORTLESS_*",
-      taskId: "delino-site#dev",
+      taskId: "@apps/delino-site#dev",
     },
   ]) {
     await t.test(`${path} without ${entry}`, (t) => {

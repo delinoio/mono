@@ -6,7 +6,7 @@
   "format": false,
   "fixed": [],
   "linked": [],
-  "ignore": ["delidev"],
+  "ignore": ["@apps/delidev"],
   "updateInternalDependencies": "patch",
   "privatePackages": {
     "version": true,

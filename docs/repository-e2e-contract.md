@@ -21,7 +21,7 @@ Each app that has e2e tests owns these paths:
 | `apps/<app>/e2e/`          | Test files named `*.e2e.ts`.                                    |
 | `apps/<app>/.e2e/`         | Ignored run output: report, results, logs and the replay cache. |
 
-- `projectId` is the app's package name.
+- `projectId` is the app's package name, `@apps/<app>`.
 - The config and the tests are part of the app's TypeScript project. Include `e2e` and `e2e.config.ts` in the app `tsconfig.json`, so `typecheck` covers them.
 - Every app exposes the suite as the `test:e2e` package script (`e2e run`). Root `pnpm test:e2e` runs `turbo run test:e2e` for every app.
 
@@ -61,10 +61,10 @@ The replay cache is local state under `.e2e/cache/` and is not committed. Local 
 
 Run from the repository root after `pnpm install --frozen-lockfile`:
 
-- `pnpm exec turbo run test:e2e --filter=<app>`: run one app suite. Missing browsers download on first run.
+- `pnpm exec turbo run test:e2e --filter=@apps/<app>`: run one app suite. Missing browsers download on first run.
 - `pnpm test:e2e`: run every app suite.
 - `pnpm test:e2e -- --exclude-tag agent`: run without agent-tagged tests, for example without a model key.
-- `pnpm --filter <app> exec e2e-web install chromium`: install Chromium once before parallel runs, so several suites do not download it at the same time.
+- `pnpm --filter @apps/<app> exec e2e-web install chromium`: install Chromium once before parallel runs, so several suites do not download it at the same time.
 
 The root `test:e2e` Turbo task is uncached because results depend on a browser, a model and network access. It passes `AI_GATEWAY_API_KEY`, `VERCEL_OIDC_TOKEN`, `CI`, `E2E_*` and `PLAYWRIGHT_BROWSERS_PATH` through Turbo strict environment mode.
 

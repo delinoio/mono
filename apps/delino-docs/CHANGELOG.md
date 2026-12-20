@@ -1,4 +1,4 @@
-# delino-docs
+# @apps/delino-docs
 
 ## 0.1.0
 

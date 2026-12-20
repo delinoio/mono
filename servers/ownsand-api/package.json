@@ -1,5 +1,5 @@
 {
-  "name": "ownsand-api",
+  "name": "@servers/ownsand-api",
   "version": "0.1.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -16,7 +16,7 @@
       3478
     ],
     "needs": [
-      "accounts-api"
+      "@servers/accounts-api"
     ]
   },
   "scripts": {

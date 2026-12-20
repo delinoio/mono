@@ -122,7 +122,7 @@ jobs:
 
   build-servers:
     # The artifact selector matches this job name for each server in the plan.
-    name: Build server ${{ matrix.server.name }}
+    name: Build server ${{ matrix.server.imageName }}
     needs: plan
     if: needs.plan.outputs.has_servers == 'true'
     runs-on: ubuntu-latest
@@ -163,7 +163,7 @@ jobs:
         # receives only the saved image.
         env:
           DIR: ${{ matrix.server.dir }}
-          NAME: ${{ matrix.server.name }}
+          NAME: ${{ matrix.server.imageName }}
           SHA: ${{ needs.plan.outputs.sha }}
         shell: bash
         run: |
@@ -190,8 +190,8 @@ jobs:
           docker save "$NAME:$SHA" | gzip > "$RUNNER_TEMP/$NAME.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.name }}
-          path: ${{ runner.temp }}/${{ matrix.server.name }}.tar.gz
+          name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.imageName }}
+          path: ${{ runner.temp }}/${{ matrix.server.imageName }}.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -281,7 +281,7 @@ jobs:
         shell: bash
         run: |
           # The download action can succeed when it found only some IDs.
-          jq -r '.[].name' <<< "$SERVERS" | while IFS= read -r name; do
+          jq -r '.[].imageName' <<< "$SERVERS" | while IFS= read -r name; do
             archive="$RUNNER_TEMP/servers/$name.tar.gz"
             if [[ ! -f "$archive" || ! -s "$archive" || -L "$archive" ]]; then
               echo "::error::Missing server archive for $name." >&2

@@ -495,7 +495,7 @@ importers:
 
   gateway:
     dependencies:
-      '@delino-gateway/console':
+      '@apps/delino-gateway':
         specifier: workspace:*
         version: link:../apps/delino-gateway
 

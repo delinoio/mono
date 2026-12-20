@@ -34,6 +34,7 @@ export const RuleKind = Object.freeze({
   DocsFileName: "docs-file-name",
   UnregisteredComponent: "unregistered-component",
   ComponentName: "component-name",
+  WorkspacePackageName: "workspace-package-name",
   MarkdownLink: "markdown-link",
   IssueReference: "issue-reference",
   SkillInvocationPolicy: "skill-invocation-policy",
@@ -552,6 +553,24 @@ export function checkComponentRegistration(repo) {
   return problems;
 }
 
+export function checkWorkspacePackageNames(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    if (!/^(apps|servers)\/[^/]+\/package\.json$/.test(path)) continue;
+    const expected = `@${posix.dirname(path)}`;
+    if (JSON.parse(repo.read(path))?.name !== expected) {
+      problems.push(
+        problem(
+          RuleKind.WorkspacePackageName,
+          path,
+          `set the package name to ${expected}`,
+        ),
+      );
+    }
+  }
+  return problems;
+}
+
 export function checkIssueReferences(repo) {
   const problems = [];
   for (const path of ownedAgentText(repo)) {
@@ -895,6 +914,7 @@ export const Rules = Object.freeze([
   checkSecretConfigFiles,
   checkDocsCatalog,
   checkComponentRegistration,
+  checkWorkspacePackageNames,
   checkMarkdownLinks,
   checkIssueReferences,
   checkSkillInvocationPolicy,

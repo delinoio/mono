@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Development launcher for accounts-api (`pnpm --filter accounts-api dev`).
+// Development launcher for accounts-api (`pnpm --filter @servers/accounts-api dev`).
 //
 // It replaces `go run ./cmd/accounts-api`. `go run` forwards only SIGINT and
 // SIGQUIT to the compiled server and does not tie the server's lifetime to its

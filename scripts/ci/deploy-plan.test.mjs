@@ -196,6 +196,7 @@ test("deployables follow workspace dependency order within each kind", () => {
     dir: "servers/api",
     kind: DeployKind.Server,
     target: DeployTarget.VPS,
+    imageName: "api",
     service: "api-svc",
     hostname: "api-svc.example.com",
     hostnames: "api-svc.example.com",
@@ -490,7 +491,7 @@ test("a deploy target outside its workspace root fails", () => {
   );
 });
 
-test("a scoped deployable package name fails", () => {
+test("a deployable scope must match its workspace directory", () => {
   const scoped = [
     pkg("servers/api", {
       name: "@delino/api",
@@ -501,6 +502,14 @@ test("a scoped deployable package name fails", () => {
     () => plan(status(["@delino/api", "1.0.0"]), scoped),
     /deployable package name/,
   );
+});
+
+test("server image names must be unique after removing the scope", () => {
+  const packages = [
+    pkg("servers/api", { name: "@servers/api", deploy: vps("first") }),
+    pkg("servers/other", { name: "api", deploy: vps("second") }),
+  ];
+  assert.throws(() => plan(status(), packages), /both deploy to image:api/);
 });
 
 test("a non-string deployable package name fails with the package directory", () => {
@@ -1677,7 +1686,7 @@ test("repository deployables use the documented targets", () => {
     ]),
     [
       [
-        "accounts-api",
+        "@servers/accounts-api",
         "accounts-api",
         "accounts.api.delino.io",
         "8080",
@@ -1685,7 +1694,7 @@ test("repository deployables use the documented targets", () => {
         "none",
       ],
       [
-        "ownsand-api",
+        "@servers/ownsand-api",
         "ownsand-api",
         // The relay host stays DNS-only, so the API host can use a proxy.
         "ownsand.api.delino.io,ownsand-relay.api.delino.io",
@@ -1694,7 +1703,7 @@ test("repository deployables use the documented targets", () => {
         "3478",
       ],
       [
-        "sandrun-api",
+        "@servers/sandrun-api",
         "sandrun-api",
         "sandrun.api.delino.io",
         "8080",
@@ -1705,25 +1714,25 @@ test("repository deployables use the documented targets", () => {
   );
   // The billing rollout deploys accounts-api before ownsand-api.
   assert.deepEqual(
-    packages.find((p) => p.manifest.name === "ownsand-api").manifest.deploy
-      .needs,
-    ["accounts-api"],
+    packages.find((p) => p.manifest.name === "@servers/ownsand-api").manifest
+      .deploy.needs,
+    ["@servers/accounts-api"],
   );
   // sandrun-api calls ownsand-api, so ownsand-api deploys first.
   assert.deepEqual(
-    packages.find((p) => p.manifest.name === "sandrun-api").manifest.deploy
-      .needs,
-    ["ownsand-api"],
+    packages.find((p) => p.manifest.name === "@servers/sandrun-api").manifest
+      .deploy.needs,
+    ["@servers/ownsand-api"],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
-      ["delino-accounts", "delino-accounts", "apps/delino-accounts/dist"],
-      ["delino-docs", "delino-docs", "apps/delino-docs/dist"],
-      ["delino-site", "delino-site", "apps/delino-site/dist"],
-      ["ownsand-console", "ownsand-console", "apps/ownsand/dist"],
-      ["sandcrew-console", "sandcrew-console", "apps/sandcrew/dist"],
-      ["sandrun-console", "sandrun-console", "apps/sandrun/dist"],
+      ["@apps/delino-accounts", "delino-accounts", "apps/delino-accounts/dist"],
+      ["@apps/delino-docs", "delino-docs", "apps/delino-docs/dist"],
+      ["@apps/delino-site", "delino-site", "apps/delino-site/dist"],
+      ["@apps/ownsand", "ownsand-console", "apps/ownsand/dist"],
+      ["@apps/sandcrew", "sandcrew-console", "apps/sandcrew/dist"],
+      ["@apps/sandrun", "sandrun-console", "apps/sandrun/dist"],
     ],
   );
   assert.deepEqual(
@@ -2259,7 +2268,7 @@ test("main writes GitHub outputs and a summary", () => {
     const summaryPath = join(dir, "summary");
     writeFileSync(
       statusPath,
-      JSON.stringify(status(["accounts-api", "0.1.0"])),
+      JSON.stringify(status(["@servers/accounts-api", "0.1.0"])),
     );
     writeFileSync(outputPath, "");
     writeFileSync(summaryPath, "");
@@ -2291,13 +2300,14 @@ test("main writes GitHub outputs and a summary", () => {
     assert.equal(outputs.has_darwin_binaries, "false");
     assert.deepEqual(JSON.parse(outputs.binaries), []);
     assert.deepEqual(JSON.parse(outputs.releases), [
-      { name: "accounts-api", version: "0.1.0" },
+      { name: "@servers/accounts-api", version: "0.1.0" },
     ]);
+    assert.equal(JSON.parse(outputs.servers)[0].imageName, "accounts-api");
     assert.equal(JSON.parse(outputs.servers)[0].service, "accounts-api");
     const summary = readFileSync(summaryPath, "utf8");
     assert.match(
       summary,
-      /^Planned version bumps and tags: accounts-api@0\.1\.0$/m,
+      /^Planned version bumps and tags: @servers\/accounts-api@0\.1\.0$/m,
     );
     // The plan runs before any deployment, so it must not claim a completed one.
     assert.doesNotMatch(summary, /Versioned and tagged/);
