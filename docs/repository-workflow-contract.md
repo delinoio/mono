@@ -162,6 +162,16 @@ The `ci-result` job aggregates validation through `needs`, including `changes`, 
 
 Manual DeliDev builds that embed CEF in Debian packages use the [pinned Tauri CLI backport](apps-delidev-foundation.md#build-and-test). These builds use the published CLI Cargo lockfile.
 
+## Nightly tests
+
+GitHub Actions schedules [Nightly tests](../.github/workflows/nightly-tests.yml) at 17:17 UTC each day (02:17 in Korea the next day). A maintainer can also start it manually. All jobs require `refs/heads/main`. This workflow has its own concurrency group and does not affect the required `ci-result` check.
+
+Each suite runs ten times at the same commit. Go and Rust run on Linux, macOS and Windows. Go disables test result caching and shuffles the test order. Linux also runs the PostgreSQL tests, the OwnSand end-to-end tests and a separate Gateway suite with the race detector. Linux runs the tooling tests, both groups of workspace tests (servers and other packages) and the [browser suites](repository-e2e-contract.md#ci). Turbo reads and writes no task cache during these runs.
+
+Each round starts a new process. The step summary records the command, commit and exit status of every completed round. A failed round leaves the step red even if later rounds pass. Other rounds and matrix jobs continue after a test failure. Cancellation or a job timeout can leave an incomplete set of results.
+
+A separate T3 Code task checks completed scheduled runs from the past 72 hours daily at 07:17 in Korea. It compares results for the same test at the same commit and distinguishes intermittent failures from regressions and infrastructure errors. For each reproducible cause it checks for duplicate work, verifies the fix with at least 20 fresh runs and `pnpm check:changed`, then opens a separate pull request for review. It never merges a fix.
+
 ## Deployment environments
 
 The repository allows exactly three GitHub deployment environments. Do not create more environments, and do not split an environment by app, server, binary, stage or branch.
