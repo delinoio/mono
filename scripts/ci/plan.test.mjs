@@ -23,6 +23,7 @@ import {
   tryNamedEntry,
   writeNamedEntry,
 } from "./fixture-named-entry.mjs";
+import { changedTests } from "./flaky-test.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   declaredReleaseInputs,
@@ -99,6 +100,61 @@ function fixture(t) {
   const base = commit();
   return { cwd, git, write, commit, base };
 }
+
+test("only pull requests with changed test files select the repeat job", (t) => {
+  const f = fixture(t);
+  f.write("old.test.js");
+  f.write("removed_test.go");
+  f.write("apps/a/src/page.test.tsx");
+  const base = f.commit();
+  f.git("rm", "removed_test.go");
+  f.write("src/lib.rs", "fn unrelated() {}");
+  f.write("src/testdata/example_test.go");
+  const deleted = f.commit();
+  assert.equal(changedTests(f.cwd, base, deleted).size, 0);
+  f.git("mv", "old.test.js", "new name.test.js");
+  f.write("apps/a/src/page.test.tsx", "modified");
+  f.write("apps/a/e2e/page.e2e.ts");
+  f.write("src/one_test.go");
+  f.write("src/unit.rs", "#[test] fn example() {}");
+  f.write("packages/ownsand-sdk/src/e2e.test.ts");
+  const head = f.commit();
+  assert.deepEqual(Object.fromEntries(changedTests(f.cwd, base, head)), {
+    node: ["new name.test.js"],
+    rstest: ["apps/a/src/page.test.tsx"],
+    e2e: ["apps/a/e2e/page.e2e.ts"],
+    go: ["packages/ownsand-sdk/src/e2e.test.ts", "src/one_test.go"],
+    rust: ["src/unit.rs"],
+  });
+  t.mock.method(console, "log", () => {});
+  for (const event of [
+    "pull_request",
+    "push",
+    "workflow_dispatch",
+    "schedule",
+  ]) {
+    const output = join(f.cwd, event);
+    main(
+      {
+        CI_BASE: base,
+        CI_HEAD: head,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REF: MAIN_REF,
+      },
+      f.cwd,
+    );
+    const selected = event === "pull_request";
+    const published = readFileSync(output, "utf8");
+    assert.ok(published.includes(`flakyTest=${selected}\n`));
+    assert.ok(
+      published.includes(
+        `flakyRunners=${selected ? "e2e,rstest,node,go,rust" : ""}\n`,
+      ),
+    );
+  }
+});
 
 test("planner skips empty comparisons and non-validation paths", (t) => {
   const f = fixture(t);
@@ -1625,7 +1681,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -1707,7 +1763,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+      "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
       script,
     );
   }
@@ -1796,7 +1852,7 @@ for (const row of eventMatrix) {
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\n`,
+      `quality=true\nformat=true\nfixtures=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
@@ -1864,11 +1920,11 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "quality=true\nformat=true\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=true\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2085,7 +2141,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2107,7 +2163,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=false\nformat=false\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\n",
+    "quality=false\nformat=false\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -2170,7 +2226,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\n`,
+      `quality=true\nformat=true\nfixtures=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
       event,
     );
   }
@@ -2219,7 +2275,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2409,6 +2465,7 @@ const expectedJobOutputs = {
   e2e: "e2e",
   "workspace-packages": "workspace",
   "workspace-servers": "workspace",
+  "flaky-test": "flakyTest",
   workflows: "workflows",
 };
 
@@ -2777,9 +2834,8 @@ test("CI workflow runs each Rust check in its own job", () => {
   }
 });
 
-// Read-only text check: each Go check runs in its own job. Only the test job
-// starts Postgres and installs the workspace dependencies that the OwnSand
-// end-to-end suite needs, and only it uses the Linux `go.sum` Go cache.
+// Read-only text check: each Go check runs in its own job. The test job and
+// the PR repetition job share the Postgres service configuration.
 test("CI workflow runs each Go check in its own job", () => {
   const jobs = workflowJobs();
   const fmtJob = jobs.get("go-fmt");
@@ -2794,12 +2850,29 @@ test("CI workflow runs each Go check in its own job", () => {
   assert.match(testJob, /^\s+run: go test -count=1 \.\/\.\.\.$/m);
   assert.match(testJob, /^\s+cache: false$/m);
   assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
-  assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
+  assert.match(testJob, /^ {4}services: &test-services\n {6}postgres:$/m);
   assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
   assert.match(testJob, /pnpm install --frozen-lockfile --ignore-scripts/);
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
+});
+
+test("the repeat job runs both test groups against the planned comparison", () => {
+  const jobs = workflowJobs();
+  const job = jobs.get("flaky-test");
+  assert.match(job, /^    services: \*test-services$/m);
+  assert.match(job, /fetch-depth: 0/);
+  for (const name of ["base", "head"]) {
+    assert.ok(
+      job.includes(
+        `CI_${name.toUpperCase()}: \${{ needs.changes.outputs.${name} }}`,
+      ),
+    );
+  }
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
+  assert.doesNotMatch(job, /continue-on-error:/);
 });
 
 // Read-only text check: setup-go saves its cache from every ref, so no job
@@ -3220,6 +3293,7 @@ function dependencyFreePlannerArgs(t) {
   t.after(() => rmSync(bare, { recursive: true, force: true }));
   for (const file of [
     "plan.mjs",
+    "flaky-test.mjs",
     "empty-comparison.mjs",
     "format-changed.mjs",
     "workspace-packages.mjs",
@@ -3476,7 +3550,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -3687,7 +3761,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\n",
+      "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(

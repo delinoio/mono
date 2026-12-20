@@ -39,6 +39,8 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       e2e: ${{ steps.plan.outputs.e2e }}
       workspace: ${{ steps.plan.outputs.workspace }}
+      flakyTest: ${{ steps.plan.outputs.flakyTest }}
+      flakyRunners: ${{ steps.plan.outputs.flakyRunners }}
       workflows: ${{ steps.plan.outputs.workflows }}
       goPlatforms: ${{ steps.plan.outputs.goPlatforms }}
       rustPlatforms: ${{ steps.plan.outputs.rustPlatforms }}
@@ -202,7 +204,8 @@ jobs:
           # cannot restore without saving, so its cache would save an entry
           # from every pull request under a key of its own.
           cache: false
-      - name: Resolve Go cache paths and key
+      - &go-cache-key
+        name: Resolve Go cache paths and key
         id: go-cache-key
         shell: bash
         env:
@@ -218,7 +221,8 @@ jobs:
             go env GOCACHE GOMODCACHE
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
-      - name: Restore the go-test module and build caches
+      - &go-cache-restore
+        name: Restore the go-test module and build caches
         # Restore only: the go-test job saves this cache on main. The build
         # cache skips most compilation; without it this job compiles every
         # package from scratch.
@@ -259,7 +263,7 @@ jobs:
     # Gateway runs first with disposable installation IDs in the default
     # database. The hosted services and OwnSand end-to-end suite create
     # uniquely named databases. The credentials exist only inside this job.
-    services:
+    services: &test-services
       postgres:
         image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
@@ -1120,6 +1124,69 @@ jobs:
             echo "Result: $RESULT"
             echo 'Scope: package build output, lint, typecheck and unit tests without a database. Deployment, Tauri bundles, app launch and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"
+  flaky-test:
+    needs: changes
+    if: needs.changes.outputs.flakyTest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services: *test-services
+    env:
+      CI_BASE: ${{ needs.changes.outputs.base }}
+      CI_HEAD: ${{ needs.changes.outputs.head }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - *go-cache-key
+      - *go-cache-restore
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build workspace test dependencies
+        if: contains(needs.changes.outputs.flakyRunners, 'rstest') || contains(needs.changes.outputs.flakyRunners, 'e2e')
+        run: pnpm exec turbo run build '--filter=./packages/*' '--filter=./protos/delino/*'
+      - name: Install Rust and Linux build packages
+        if: contains(needs.changes.outputs.flakyRunners, 'rust')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev
+          rustup toolchain install "$(tr -d '[:space:]' < rust-toolchain)" --profile minimal
+          echo "CEF_PATH=$HOME/.cache/cef" >> "$GITHUB_ENV"
+      - name: Repeat changed tests
+        env:
+          DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+          OWNSAND_E2E: "1"
+        run: node scripts/ci/flaky-test.mjs
+      - name: Install Chromium
+        if: contains(needs.changes.outputs.flakyRunners, 'e2e')
+        run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+      - name: Repeat changed browser tests
+        if: contains(needs.changes.outputs.flakyRunners, 'e2e')
+        env:
+          E2E_TELEMETRY_DISABLED: "1"
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+        run: node scripts/ci/flaky-test.mjs --browser
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "Comparison: $CI_BASE..$CI_HEAD"
+            echo 'Commands: node scripts/ci/flaky-test.mjs [--browser] (20 runs, stop on first failure)'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
   workflows:
     needs: changes
     if: needs.changes.outputs.workflows == 'true'
@@ -1176,6 +1243,7 @@ jobs:
         e2e,
         workspace-packages,
         workspace-servers,
+        flaky-test,
         workflows,
       ]
     runs-on: ubuntu-latest
@@ -1209,6 +1277,7 @@ jobs:
             "e2e": "e2e",
             "workspace-packages": "workspace",
             "workspace-servers": "workspace",
+            "flaky-test": "flakyTest",
             "workflows": "workflows"
           }'
           echo "Validation revision: $VALIDATION_REVISION" >> "$GITHUB_STEP_SUMMARY"

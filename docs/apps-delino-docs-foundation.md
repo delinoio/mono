@@ -112,6 +112,8 @@ The site has no runtime server logs. Build diagnostics come from the Rspress CLI
 
 ## Build and Test
 
+On pull requests, `flaky-test` repeats added or modified browser test files 20 times under the [e2e contract](repository-e2e-contract.md#ci).
+
 Run from the repository root:
 
 - `pnpm install --frozen-lockfile`
