@@ -11,6 +11,8 @@ import {
   execute,
   inputFor,
   operations,
+  rememberSession,
+  restoreSession,
 } from "./operations.js";
 
 function form(action, data) {
@@ -79,7 +81,7 @@ test("one-time disclosure never exposes provider secrets", () => {
   assert.match(display(data, true), /one-time/);
   assert.doesNotMatch(display(data, true), /provider|value/);
 });
-test("management actions use same-origin Connect without browser credentials or caching", async (t) => {
+test("bearer actions use same-origin Connect without browser credentials or caching", async (t) => {
   const session = { Workspace: "w", Token: "session" };
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(url, "/delino.gateway.v1.ManagementService/Execute");
@@ -101,6 +103,57 @@ test("management actions use same-origin Connect without browser credentials or 
     data: { ID: "id" },
   });
 });
+test("local login restores only the session ID and asks for current grants", async (t) => {
+  const tab = new Map();
+  const browser = {
+    sessionStorage: {
+      setItem: (key, value) => tab.set(key, value),
+      getItem: (key) => tab.get(key),
+      removeItem: (key) => tab.delete(key),
+    },
+  };
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.headers.Authorization, undefined);
+    assert.equal(init.cache, "no-store");
+    requests.push([
+      JSON.parse(init.body).action,
+      init.headers["X-Delino-Gateway-Console"],
+    ]);
+    return Response.json({
+      resultJson: '{"ID":"tab-id","Workspace":"workspace","Actor":"user"}',
+    });
+  });
+  const { data } = await execute({}, "login");
+  rememberSession(browser, data);
+  assert.deepEqual([...tab.values()], ["tab-id"]);
+  const restored = restoreSession(browser);
+  assert.deepEqual(restored, { ID: "tab-id" });
+  await execute(restored, "identity.list");
+  rememberSession(browser, null);
+  assert.equal(restoreSession(browser), null);
+  await execute(restored, "session.revoke", { ID: restored.ID });
+  assert.deepEqual(requests, [
+    ["login", "login"],
+    ["identity.list", "tab-id"],
+    ["session.revoke", "tab-id"],
+  ]);
+  rememberSession(browser, { ID: "other", Token: "bearer" });
+  assert.equal(tab.size, 0);
+});
+
+test("blocked tab storage leaves sign-in usable without persistence", () => {
+  const browser = {
+    get sessionStorage() {
+      throw Error("blocked");
+    },
+  };
+  rememberSession(browser, { ID: "tab-id" });
+  assert.equal(restoreSession(browser), null);
+  rememberSession(browser, null);
+});
+
 test("denials preserve correlation and never echo diagnostic payloads", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(

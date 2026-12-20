@@ -262,9 +262,24 @@ func (s *State) Authorize(actor, workspace string, p Permission) bool {
 	return ok && s.AuthorizeScope(actor, w.Team, p)
 }
 
+func (s *State) personalSession(hash string, now time.Time) (Session, bool) {
+	session, ok := s.Sessions[hash]
+	return session, ok && now.Before(session.Expires) && s.Accounts[session.Actor].ID != ""
+}
+
+// AuthenticateSession binds a console tab to one personal session. A service
+// token or a cookie for a different session cannot select its actor.
+func (s *State) AuthenticateSession(id, token string, now time.Time) (string, error) {
+	session, ok := s.personalSession(digest(token), now)
+	if !ok || session.ID != id {
+		return "", ErrUnauthenticated
+	}
+	return session.Actor, nil
+}
+
 func (s *State) Authenticate(token string, now time.Time) (string, error) {
 	hash := digest(token)
-	if session, ok := s.Sessions[hash]; ok && now.Before(session.Expires) && s.Accounts[session.Actor].ID != "" {
+	if session, ok := s.personalSession(hash, now); ok {
 		return session.Actor, nil
 	}
 	if actor, ok := s.ServiceTokens[hash]; ok && s.Services[actor].ID != "" {

@@ -65,6 +65,8 @@ Read `requestId` and decode `resultJson` once. On failure check the Connect code
 
 ### Console navigation
 
+After you sign in with your installation email and password, you can reload the same tab without signing in again. This requires cookies and tab storage. Reloading does not extend the 12-hour session. Use **Sign out** to revoke it.
+
 Use **Models** to sync a catalog, compare models and check retirements. Use **Usage** to filter records, group costs, compare statements or settle a verified charge. Date and time inputs use the browser's local time zone. **Health** includes budget alerts, the audit log and webhook delivery. Installation owners can check Hybrid and retry held deliveries under **Access**.
 
 Under **Configuration**, review LiteLLM import warnings and preview the corrected YAML before you apply it. For rollback, inspect the revision history and preview a version. For a restore, supply the archive and password. Review the changes in the dialog before confirming. Closing the preview leaves the current settings in place.

@@ -24,7 +24,9 @@ Keep the navigation and forms in sync with every v1 management action. Offer Hyb
 
 ## Storage
 
-Keep temporary secrets in memory only. Never cache authenticated responses.
+For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
+
+Keep bearer tokens and temporary secrets in memory only. Never cache authenticated responses.
 
 ## Security
 

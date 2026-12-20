@@ -8,6 +8,8 @@ import {
   execute,
   inputFor,
   operations,
+  rememberSession,
+  restoreSession,
 } from "./operations.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -48,7 +50,22 @@ function friendly(err) {
     ? err.message
     : "Could not verify the result. Check your connection and the current state before retrying.";
 }
+function enter(data) {
+  session = data;
+  $("#entry").hidden = true;
+  $("#shell").hidden = false;
+  navigate("Overview");
+}
+function start() {
+  const previous = restoreSession(window);
+  if (previous) enter(previous);
+  else showLogin("login");
+}
 function reset(message = "") {
+  rememberSession(window, null);
+  clearView(message);
+}
+function clearView(message = "") {
   activeRead?.abort();
   session = {};
   permissions = [];
@@ -118,12 +135,10 @@ function showLogin(action) {
     $("#signin .notice").textContent = "Signing in…";
     try {
       const { data } = await execute({}, action, fields);
-      if (!data?.Token) throw Error();
-      session = data;
+      if (!data?.ID || (!data.Token && action !== "login")) throw Error();
+      rememberSession(window, data);
       form.reset();
-      $("#entry").hidden = true;
-      $("#shell").hidden = false;
-      navigate("Overview");
+      enter(data);
     } catch (err) {
       $("#signin .notice").textContent = friendly(err);
       password.value = "";
@@ -140,9 +155,9 @@ $("#signout").onclick = async () => {
   reset("Signing out…");
   try {
     await execute(previous, "session.revoke", { ID: previous.ID });
-    if (!session.Token) $("#signin .notice").textContent = "";
+    if (!session.ID) $("#signin .notice").textContent = "";
   } catch (err) {
-    if (!session.Token)
+    if (!session.ID)
       $("#signin .notice").textContent =
         "Local session cleared. Server revocation failed. " + friendly(err);
   }
@@ -222,6 +237,10 @@ function openForm(action, initial = {}) {
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        if (method === "session.revoke" && params.ID === session.ID) {
+          reset();
+          return;
+        }
         const apply = confirmationAction(method, params);
         renderResult(
           method,
@@ -611,5 +630,8 @@ window.setInterval(() => {
     activity.textContent = "Stale data. Refresh to check for changes.";
   }
 }, 5000);
-window.addEventListener("pagehide", () => reset());
-showLogin("login");
+window.addEventListener("pagehide", () => clearView());
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) start();
+});
+start();

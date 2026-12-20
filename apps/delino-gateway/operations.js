@@ -589,12 +589,36 @@ export function display(value, oneTime = false) {
   );
 }
 
+const sessionKey = "delino.gateway.session";
+
+// The ID only selects an HttpOnly cookie. Bearer sessions stay in memory.
+export function rememberSession(browser, session) {
+  try {
+    if (session?.ID && !session.Token)
+      browser.sessionStorage.setItem(sessionKey, session.ID);
+    else browser.sessionStorage.removeItem(sessionKey);
+  } catch {
+    // Storage can be unavailable in a restricted browser context.
+  }
+}
+
+export function restoreSession(browser) {
+  try {
+    const ID = browser.sessionStorage.getItem(sessionKey);
+    return ID ? { ID } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function execute(session, action, input = {}, signal) {
   const headers = {
     "Content-Type": "application/json",
     "Connect-Protocol-Version": "1",
   };
+  const selector = action === "login" ? "login" : session.ID;
   if (session.Token) headers.Authorization = "Bearer " + session.Token;
+  else if (selector) headers["X-Delino-Gateway-Console"] = selector;
   const response = await fetch("/delino.gateway.v1.ManagementService/Execute", {
     method: "POST",
     headers,
@@ -604,7 +628,7 @@ export async function execute(session, action, input = {}, signal) {
       inputJson: JSON.stringify(input),
     }),
     cache: "no-store",
-    credentials: "omit",
+    credentials: headers["X-Delino-Gateway-Console"] ? "same-origin" : "omit",
     redirect: "error",
     signal,
   });

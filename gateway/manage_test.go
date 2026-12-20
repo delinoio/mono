@@ -5,6 +5,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -189,4 +190,87 @@ func TestManagementConnect(t *testing.T) {
 			t.Fatal("sensitive data in audit")
 		}
 	}
+	t.Run("console login and sign-out", func(t *testing.T) {
+		login := connect.NewRequest(&v1.ExecuteRequest{Action: "login", InputJson: `{"Email":"owner@example.test","Password":"a test password"}`})
+		login.Header().Set(consoleHeader, "login")
+		login.Header().Set("Sec-Fetch-Site", "same-origin")
+		login.Header().Set("Origin", "https://gateway.example.test")
+		response, err := client.Execute(ctx, login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var session identity.Session
+		if json.Unmarshal([]byte(response.Msg.ResultJson), &session) != nil || session.Token != "" || session.ID == "" {
+			t.Fatal("expected a session ID without a bearer token")
+		}
+		cookie, err := http.ParseSetCookie(response.Header().Get("Set-Cookie"))
+		if err != nil || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode ||
+			cookie.Path != gatewayv1connect.ManagementServiceExecuteProcedure || cookie.Domain != "" || !cookie.Expires.Equal(session.Expires.Truncate(time.Second)) {
+			t.Fatal("invalid console cookie")
+		}
+		request := connect.NewRequest(&v1.ExecuteRequest{Action: "identity.list"})
+		request.Header().Set("Cookie", cookie.Name+"="+cookie.Value)
+		request.Header().Set(consoleHeader, session.ID)
+		request.Header().Set("Sec-Fetch-Site", "same-origin")
+		if _, err := client.Execute(ctx, request); err != nil {
+			t.Fatal(err)
+		}
+		revoke := connect.NewRequest(&v1.ExecuteRequest{Action: "session.revoke", InputJson: `{"ID":"` + session.ID + `"}`})
+		revoke.Header().Set("Cookie", cookie.Name+"="+cookie.Value)
+		revoke.Header().Set(consoleHeader, session.ID)
+		revoke.Header().Set("Sec-Fetch-Site", "same-origin")
+		result, err := client.Execute(ctx, revoke)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expired, err := http.ParseSetCookie(result.Header().Get("Set-Cookie"))
+		if err != nil || expired.Name != cookie.Name || expired.MaxAge >= 0 || expired.Path != cookie.Path {
+			t.Fatal("sign-out did not clear the session cookie")
+		}
+		if _, err := client.Execute(ctx, request); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Fatal("signed-out session restored")
+		}
+	})
+}
+
+func TestConsoleSession(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	s := new(state)
+	session, err := s.Identity.Bootstrap("owner@example.test", "a test password", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := make(http.Header)
+	h.Set("Origin", "http://127.0.0.1:8080")
+	h.Set("Sec-Fetch-Site", "same-origin")
+	cookie := consoleCookie(h, session)
+	if cookie.Secure {
+		t.Fatal("loopback HTTP must be usable")
+	}
+	h.Set("Cookie", cookie.Name+"="+cookie.Value)
+	denied := func(at time.Time) {
+		t.Helper()
+		if _, err := managementActor(s, h, at); !errors.Is(err, identity.ErrUnauthenticated) {
+			t.Fatal("expected an unauthenticated request")
+		}
+	}
+	denied(now)
+	h.Set(consoleHeader, session.ID)
+	if actor, err := managementActor(s, h, now); err != nil || actor != session.Actor {
+		t.Fatal("session did not restore")
+	}
+	denied(session.Expires)
+	h.Set("Sec-Fetch-Site", "same-site")
+	denied(now)
+	h.Set("Sec-Fetch-Site", "same-origin")
+	h.Set("Authorization", "Bearer "+session.Token)
+	denied(now)
+	h.Del("Authorization")
+	h.Set("Cookie", cookie.Name+"="+cookie.Value+"; "+cookie.Name+"="+cookie.Value)
+	denied(now)
+	other := newID()
+	h.Set(consoleHeader, other)
+	h.Set("Cookie", "delino_gateway_"+other+"="+cookie.Value)
+	denied(now)
 }
