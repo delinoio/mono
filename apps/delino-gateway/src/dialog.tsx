@@ -35,6 +35,34 @@ const confirmLabels = {
   "backup.restore": "Restore backup",
 };
 
+const destructiveMethods = new Set<Method>([
+  "provider.delete",
+  "credential.revoke",
+  "alias.delete",
+  "cache.invalidate",
+  "key.cancel",
+  "key.revoke",
+  "run.stop",
+  "role.remove",
+  "service.revoke",
+  "session.revoke",
+  "video.cancel",
+]);
+
+function isWide(view: DialogView) {
+  if ("row" in view) return true;
+  if ("result" in view) {
+    return (
+      view.method === "run.get" ||
+      view.method === "playground" ||
+      view.method === "model.compare" ||
+      view.method === "config.preview" ||
+      view.method === "backup.restore"
+    );
+  }
+  return false;
+}
+
 function Input({
   field: [key, title, kind = "text", preset],
   initial,
@@ -49,10 +77,23 @@ function Input({
     spellCheck: false,
     defaultValue: initial ?? preset,
   };
+  if (kind === "check") {
+    return (
+      <label className="field-check">
+        <span>
+          {title}
+          {optional && " (optional)"}
+        </span>
+        <input {...props} type="checkbox" />
+      </label>
+    );
+  }
   return (
-    <label className={kind === "check" ? "row" : undefined}>
-      {title}
-      {optional && " (optional)"}
+    <label>
+      <span>
+        {title}
+        {optional && " (optional)"}
+      </span>
       {Array.isArray(kind) ? (
         <select {...props}>
           {kind.map((value) => (
@@ -60,18 +101,15 @@ function Input({
           ))}
         </select>
       ) : kind === "area" || kind === "json" ? (
-        <textarea {...props} />
+        <textarea
+          {...props}
+          className={kind === "json" ? "code-input" : undefined}
+        />
       ) : (
         <input
           {...props}
           type={
-            kind === "check"
-              ? "checkbox"
-              : kind === "date"
-                ? "datetime-local"
-                : kind === "list"
-                  ? "text"
-                  : kind
+            kind === "date" ? "datetime-local" : kind === "list" ? "text" : kind
           }
           min={kind === "number" ? 0 : undefined}
         />
@@ -154,7 +192,7 @@ export function OperationDialog({
   useLayoutEffect(() => {
     setNotice("");
     const target = dialog.current?.querySelector<HTMLElement>(
-      "form input, form select, form textarea, form button, #confirm",
+      "form input, form select, form textarea, form button.primary, form button.danger, #confirm",
     );
     (target ?? dialog.current?.querySelector("button"))?.focus();
   }, [view]);
@@ -164,7 +202,7 @@ export function OperationDialog({
     const controller = new AbortController();
     active.current = controller;
     setPending(true);
-    setNotice("Waiting for a response…");
+    setNotice("");
     try {
       const result = await execute(session, method, params, controller.signal);
       if (controller.signal.aborted) return;
@@ -202,17 +240,35 @@ export function OperationDialog({
     }
   }
 
-  const alert = (
+  const statusFeedback = pending ? (
+    <p className="notice notice-info" role="status">
+      Waiting for a response…
+    </p>
+  ) : notice ? (
     <p className="notice" role="alert">
       {notice}
     </p>
-  );
+  ) : null;
+
   return (
-    <dialog ref={dialog} aria-labelledby="modal-title" onClose={onClose}>
-      <div className="heading">
+    <dialog
+      ref={dialog}
+      className={isWide(view) ? "dialog-wide" : undefined}
+      aria-labelledby="modal-title"
+      onClose={onClose}
+    >
+      <div className="dialog-header">
         <h2 id="modal-title">{title(view)}</h2>
-        <button id="close" onClick={() => dialog.current?.close()}>
-          Close
+        <button
+          id="close"
+          type="button"
+          className="ghost small"
+          aria-label="Close"
+          onClick={() => dialog.current?.close()}
+        >
+          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
         </button>
       </div>
       <div id="modal-body">
@@ -225,6 +281,12 @@ export function OperationDialog({
                   .map((action) => (
                     <button
                       key={action}
+                      type="button"
+                      className={
+                        destructiveMethods.has(action)
+                          ? "danger-subtle small"
+                          : "small"
+                      }
                       onClick={() =>
                         onOpen({
                           action,
@@ -240,13 +302,13 @@ export function OperationDialog({
                   ))}
               </div>
             )}
-            <pre>{display(view.row)}</pre>
+            <pre className="code-block">{display(view.row)}</pre>
           </>
         )}
         {"action" in view && (
           <form key={view.action} autoComplete="off" onSubmit={submit}>
             {operations[view.action].help && (
-              <p>{operations[view.action].help}</p>
+              <p className="dialog-help">{operations[view.action].help}</p>
             )}
             {operations[view.action].fields.map((field) => (
               <Input
@@ -255,17 +317,34 @@ export function OperationDialog({
                 initial={view.initial?.[field[0]]}
               />
             ))}
-            {alert}
-            <button className="primary" disabled={pending}>
-              {operations[view.action].title}
-            </button>
+            {statusFeedback}
+            <div className="dialog-footer">
+              <button
+                type="button"
+                className="secondary"
+                disabled={pending}
+                onClick={() => dialog.current?.close()}
+              >
+                Cancel
+              </button>
+              <button
+                className={
+                  destructiveMethods.has(view.action) ? "danger" : "primary"
+                }
+                disabled={pending}
+              >
+                {operations[view.action].title}
+              </button>
+            </div>
           </form>
         )}
         {"result" in view && (
           <>
-            <p className="caption">
-              Request ID {view.result.id || "unavailable"}
-            </p>
+            <div className="result-meta">
+              <span className="badge mono">
+                Request ID {view.result.id || "unavailable"}
+              </span>
+            </div>
             <ResultContent
               method={view.method}
               data={view.result.data}
@@ -276,19 +355,30 @@ export function OperationDialog({
                   : undefined
               }
             />
+            {statusFeedback}
             {confirmation && (
-              <button
-                id="confirm"
-                className="primary"
-                disabled={pending}
-                onClick={() =>
-                  perform(confirmation.method, confirmation.params)
-                }
-              >
-                {confirmLabels[confirmation.method]}
-              </button>
+              <div className="dialog-footer">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={pending}
+                  onClick={() => dialog.current?.close()}
+                >
+                  Cancel
+                </button>
+                <button
+                  id="confirm"
+                  type="button"
+                  className="primary"
+                  disabled={pending}
+                  onClick={() =>
+                    perform(confirmation.method, confirmation.params)
+                  }
+                >
+                  {confirmLabels[confirmation.method]}
+                </button>
+              </div>
             )}
-            {alert}
           </>
         )}
       </div>
