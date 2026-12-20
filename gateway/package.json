@@ -1,0 +1,12 @@
+{
+  "name": "@delino-gateway/gateway",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev:gateway": "go run -C .. ./cmds/delino-gateway serve",
+    "test": "node --test packaging/dependencies.test.mjs"
+  },
+  "dependencies": {
+    "@delino-gateway/console": "workspace:*"
+  }
+}

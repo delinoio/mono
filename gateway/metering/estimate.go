@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package metering
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type Accuracy string
+
+const (
+	Exact       Accuracy = "exact"
+	Estimated   Accuracy = "estimated"
+	Unavailable Accuracy = "unavailable"
+)
+
+type Component struct {
+	Name        string
+	Quantity    int64
+	Accuracy    Accuracy
+	Calculation string
+}
+
+type Quote struct {
+	Usage
+	// ContextInput is the largest input that one model sequence must hold.
+	// It equals Input except for a batch of independent embedding inputs,
+	// where Input is the billed total and each item has its own context.
+	ContextInput      int64
+	Expected, Maximum int64
+	Known             bool
+	Components        []Component
+}
+
+// Estimate counts the selected candidate's native request without calling a
+// provider. Unknown durations or attachment contents make the price unknown.
+// A zero output cap means an operation without generated tokens.
+func Estimate(body []byte, maxOutput int64, p Price) Quote {
+	var q Quote
+	q.Incomplete = true
+	if p.Validate() != nil || maxOutput < 0 || !json.Valid(body) {
+		q.Components = []Component{{"request", 0, Unavailable, "Expected a JSON request, valid rates and nonnegative output limit."}}
+		return q
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var request map[string]any
+	if dec.Decode(&request) != nil || request == nil {
+		return q
+	}
+	expected := p.ExpectedOutput
+	if expected == 0 {
+		expected = 256
+	}
+	q.Output = min(maxOutput, expected)
+	width := p.BytesPerToken
+	if width == 0 {
+		width = 4
+	}
+	complete := true
+	var text, tools, ids int64
+	// batchText and batchIDs hold the totals of every batch item; itemText
+	// and itemIDs hold the largest item, measured in estimated tokens.
+	var batchText, batchIDs, itemText, itemIDs int64
+	tokens := func(size, idCount int64) int64 { return (size+width-1)/width + idCount }
+	var scan func(any, int)
+	scan = func(v any, depth int) {
+		if depth > 64 {
+			complete = false
+			return
+		}
+		switch part := v.(type) {
+		case string:
+			text += int64(len(part))
+		case json.Number:
+			ids++
+		case []any:
+			for _, child := range part {
+				scan(child, depth+1)
+			}
+		case map[string]any:
+			kind, _ := part["type"].(string)
+			switch kind {
+			case "image", "image_url", "input_image", "image_base64":
+				q.Images++
+				return
+			case "input_audio":
+				audio, _ := part["input_audio"].(map[string]any)
+				if ms, ok := wavDuration(audio); ok {
+					q.AudioMS += ms
+				} else {
+					complete = false
+				}
+				return
+			case "audio", "video", "input_video", "file", "input_file", "document":
+				complete = false
+				return
+			}
+			for k, child := range part {
+				switch k {
+				case "inlineData", "inline_data", "fileData", "file_data":
+					media, _ := child.(map[string]any)
+					mime, _ := media["mimeType"].(string)
+					if mime == "" {
+						mime, _ = media["mime_type"].(string)
+					}
+					if strings.HasPrefix(mime, "image/") {
+						q.Images++
+					} else {
+						complete = false
+					}
+				case "image_url":
+					q.Images++
+				case "type":
+					continue
+				default:
+					scan(child, depth+1)
+				}
+			}
+		}
+	}
+	for k, v := range request {
+		switch k {
+		case "input", "prompt", "messages", "contents", "system", "systemInstruction", "system_instruction", "instructions", "query", "documents", "text", "instances", "Text":
+			scan(v, 0)
+		case "requests":
+			// A native Gemini batchEmbedContents request carries its inputs in
+			// per-item EmbedContentRequest objects. Count only the embedded
+			// content and title of each item, not its model or task selectors.
+			list, ok := v.([]any)
+			if !ok {
+				complete = false
+				continue
+			}
+			for _, entry := range list {
+				item, ok := entry.(map[string]any)
+				if !ok {
+					complete = false
+					continue
+				}
+				startText, startIDs := text, ids
+				for _, name := range []string{"content", "title"} {
+					if child, ok := item[name]; ok {
+						scan(child, 1)
+					}
+				}
+				size, count := text-startText, ids-startIDs
+				batchText, batchIDs = batchText+size, batchIDs+count
+				if tokens(size, count) > tokens(itemText, itemIDs) {
+					itemText, itemIDs = size, count
+				}
+			}
+		case "tools", "tool_choice", "functions", "response_format", "toolConfig", "tool_config":
+			raw, err := json.Marshal(v)
+			if err != nil {
+				complete = false
+				continue
+			}
+			tools += int64(len(raw))
+		case "image", "images":
+			if list, ok := v.([]any); ok {
+				q.Images += int64(len(list))
+			} else {
+				q.Images++
+			}
+		case "file", "audio", "video", "previous_response_id", "document", "cachedContent", "cached_content":
+			complete = false
+		}
+	}
+	for _, item := range []struct {
+		name string
+		size int64
+	}{{"text", text}, {"tools", tools}} {
+		if item.size == 0 {
+			continue
+		}
+		count := (item.size + width - 1) / width
+		q.Input += count
+		q.Components = append(q.Components, Component{item.name, count, Estimated, fmt.Sprintf("Round UTF-8 bytes up at %d bytes per token.", width)})
+	}
+	if ids > 0 {
+		q.Input += ids
+		q.Components = append(q.Components, Component{"token_ids", ids, Exact, "Count supplied token IDs."})
+	}
+	// The provider embeds each batch item separately, so a context window
+	// applies to the shared fields plus one item, not to the whole batch.
+	q.ContextInput = q.Input
+	if batchText > 0 || batchIDs > 0 {
+		q.ContextInput = q.Input - tokens(text, ids) + tokens(text-batchText+itemText, ids-batchIDs+itemIDs)
+	}
+	if q.Images > 0 {
+		q.Components = append(q.Components, Component{"images", q.Images, Exact, "Count image parts at the candidate image rate."})
+	}
+	if q.AudioMS > 0 {
+		q.Components = append(q.Components, Component{"audio_ms", q.AudioMS, Exact, "Count inline PCM samples and round each duration up to milliseconds."})
+	}
+	q.Incomplete = !complete
+	if !complete {
+		q.Components = append(q.Components, Component{"attachment", 0, Unavailable, "Attachment length, content or duration requires native metering."})
+	}
+	if maxOutput > 0 {
+		q.Components = append(q.Components, Component{"output", q.Output, Estimated, fmt.Sprintf("Use up to %d expected tokens and %d tokens for the maximum.", expected, maxOutput)})
+	}
+	var known, capKnown bool
+	q.Expected, known = Cost(q.Usage, p)
+	atCap := q.Usage
+	atCap.Output = maxOutput
+	q.Maximum, capKnown = Cost(atCap, p)
+	q.Known = known && capKnown
+	if !q.Known {
+		q.Components = append(q.Components, Component{"cost", 0, Unavailable, "A rate or quantity is unavailable. Do not treat the estimate as a zero charge."})
+	}
+	return q
+}

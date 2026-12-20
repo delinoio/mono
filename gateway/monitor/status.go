@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package monitor
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Publication struct {
+	Provider, Model, Label string
+	Fields                 []string
+}
+
+type Outage struct {
+	Started   time.Time
+	Recovered *time.Time
+	Impact    string
+}
+
+type Service struct {
+	Provider, Model string
+	Updated         time.Time
+	Failures        int
+	Incidents       []Outage
+	Days            map[string]*Stats
+}
+type Status struct {
+	Service
+	Health       string
+	Availability map[string]float64
+}
+
+// Prefix the provider length to avoid ambiguous names and JSONB-incompatible
+// NUL separators in durable state.
+func serviceID(provider, model string) string {
+	return strconv.Itoa(len(provider)) + ":" + provider + model
+}
+
+func (w *Workspace) health(v Sample, now time.Time) {
+	key := serviceID(v.Provider, v.Model)
+	service := w.Services[key]
+	if service == nil {
+		service = &Service{Provider: v.Provider, Model: v.Model, Days: map[string]*Stats{}}
+		w.Services[key] = service
+	}
+	service.Updated = now
+	day := now.UTC().Format(time.DateOnly)
+	if service.Days[day] == nil {
+		service.Days[day] = &Stats{}
+	}
+	service.Days[day].add(v)
+	if v.Failed {
+		if service.Failures == 0 {
+			service.Incidents = append(service.Incidents, Outage{Started: now, Impact: "Requests failed"})
+		}
+		service.Failures++
+	} else if service.Failures > 0 {
+		service.Incidents[len(service.Incidents)-1].Recovered = &now
+		service.Failures = 0
+	} else {
+		return
+	}
+
+	o := service.Incidents[len(service.Incidents)-1]
+	for _, r := range w.Config.Rules {
+		if r.Kind == Incident && float64(service.Failures) >= r.Threshold {
+			w.enqueue(r, Event{Workspace: v.Workspace, Scope: v.Provider + "/" + v.Model, Start: o.Started, Observed: float64(service.Failures)}, now)
+		}
+	}
+}
+
+func (s *Service) purge(cutoff time.Time) {
+	for day := range s.Days {
+		if day < cutoff.UTC().Format(time.DateOnly) {
+			delete(s.Days, day)
+		}
+	}
+	s.Incidents = slices.DeleteFunc(s.Incidents, func(v Outage) bool { return v.Recovered != nil && v.Recovered.Before(cutoff) })
+}
+
+func (v Service) status(now time.Time) Status {
+	h := "healthy"
+	switch {
+	case v.Updated.IsZero():
+		h = "unknown"
+	case now.Sub(v.Updated) > time.Hour:
+		h = "stale"
+	case v.Failures > 0:
+		h = "degraded"
+	}
+	row := Status{Service: v, Health: h, Availability: map[string]float64{}}
+	for d, b := range v.Days {
+		if b.Count > 0 {
+			row.Availability[d] = 100 * (1 - b.value("error_rate"))
+		}
+	}
+	return row
+}
+
+func (w *Workspace) status(now time.Time) []Status {
+	result := make([]Status, 0, len(w.Services))
+	for _, v := range w.Services {
+		result = append(result, v.status(now))
+	}
+	slices.SortFunc(result, func(a, b Status) int {
+		if a.Provider != b.Provider {
+			return strings.Compare(a.Provider, b.Provider)
+		}
+		return strings.Compare(a.Model, b.Model)
+	})
+	return result
+}
+
+// PublicStatus deliberately has no fields for upstream addresses, provider IDs,
+// request or traffic counts. Only a separately configured label is public.
+type PublicStatus struct {
+	Label        string
+	Health       string             `json:",omitempty"`
+	Availability map[string]float64 `json:",omitempty"`
+	Incidents    []Outage           `json:",omitempty"`
+	Updated      *time.Time         `json:",omitempty"`
+}
+
+func (s *State) Public(now time.Time) []PublicStatus {
+	result := []PublicStatus{}
+	for _, w := range s.Workspaces {
+		for _, p := range w.Config.Publish {
+			row := PublicStatus{Label: p.Label}
+			v := w.Services[serviceID(p.Provider, p.Model)]
+			if v == nil {
+				v = &Service{}
+			}
+			status := v.status(now)
+			for _, field := range p.Fields {
+				switch field {
+				case "health":
+					row.Health = status.Health
+				case "availability":
+					row.Availability = status.Availability
+				case "incidents":
+					row.Incidents = status.Incidents
+				case "updated":
+					if !status.Updated.IsZero() {
+						row.Updated = &status.Updated
+					}
+				}
+			}
+			result = append(result, row)
+		}
+	}
+	slices.SortFunc(result, func(a, b PublicStatus) int { return strings.Compare(a.Label, b.Label) })
+	return result
+}

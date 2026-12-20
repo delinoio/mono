@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package metering
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+)
+
+type object map[string]json.RawMessage
+
+func (o object) nested(name string) object {
+	var v object
+	if json.Unmarshal(o[name], &v) != nil {
+		return nil
+	}
+	return v
+}
+
+// Parse reads a native usage summary, including the final summary in a
+// Responses stream. It deliberately never infers usage from response text.
+func Parse(body []byte) (Usage, bool) {
+	body = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("data:")))
+	var root object
+	if json.Unmarshal(body, &root) != nil {
+		return Usage{}, false
+	}
+	if nested := root.nested("response"); nested != nil {
+		root = nested
+	}
+	// Anthropic starts with provisional counts. Only a merged summary
+	// can account for subsequent cumulative output deltas.
+	var event string
+	if json.Unmarshal(root["type"], &event) == nil && event == "message_start" {
+		return Usage{}, false
+	}
+	if nested := root.nested("message"); nested != nil {
+		root = nested
+	}
+	data := root.nested("usage")
+	if data == nil {
+		data = root.nested("usageMetadata")
+	}
+	if data == nil {
+		data = root.nested("meta").nested("billed_units")
+	}
+	if data == nil {
+		return Usage{}, false
+	}
+
+	var invalid, found bool
+	count := func(obj object, names ...string) int64 {
+		for _, name := range names {
+			if raw, ok := obj[name]; ok {
+				found = true
+				var n int64
+				if bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, &n) != nil || n < 0 {
+					invalid = true
+				}
+				return n
+			}
+		}
+		return 0
+	}
+	u := Usage{
+		Input:   count(data, "prompt_tokens", "input_tokens", "promptTokenCount"),
+		Output:  count(data, "completion_tokens", "output_tokens", "candidatesTokenCount"),
+		Images:  count(data, "images", "image_count"),
+		AudioMS: count(data, "audio_ms"),
+		VideoMS: count(data, "video_ms"),
+	}
+	if raw := data["cost"]; raw != nil && !bytes.Equal(raw, []byte("null")) {
+		var n json.Number
+		if json.Unmarshal(raw, &n) != nil || n == "" {
+			return Usage{}, false
+		}
+		u.ChargeUSD = n.String()
+		found = true
+	}
+	// A delta from Anthropic reports cumulative output but omits input. It
+	// cannot represent an entire request without the earlier start event.
+	if !found || bytes.Equal(root["type"], []byte(`"message_delta"`)) && data["input_tokens"] == nil {
+		return Usage{}, false
+	}
+	inputDetails := data.nested("input_tokens_details")
+	if inputDetails == nil {
+		inputDetails = data.nested("prompt_tokens_details")
+	}
+	outputDetails := data.nested("output_tokens_details")
+	if outputDetails == nil {
+		outputDetails = data.nested("completion_tokens_details")
+	}
+	u.Cached = count(inputDetails, "cached_tokens")
+	u.Reasoning = count(outputDetails, "reasoning_tokens")
+	if data["cachedContentTokenCount"] != nil {
+		u.Cached = count(data, "cachedContentTokenCount")
+	}
+	// Google itemizes thoughts outside the candidate count. Anthropic
+	// itemizes cache reads and writes outside regular input tokens.
+	if data["thoughtsTokenCount"] != nil {
+		u.Reasoning = count(data, "thoughtsTokenCount")
+		if u.Reasoning > math.MaxInt64-u.Output {
+			return Usage{}, false
+		}
+		u.Output += u.Reasoning
+	}
+	if data["cache_read_input_tokens"] != nil || data["cache_creation_input_tokens"] != nil {
+		u.Cached = count(data, "cache_read_input_tokens")
+		created := count(data, "cache_creation_input_tokens")
+		if math.MaxInt64-u.Cached-u.Input < created {
+			return Usage{}, false
+		}
+		u.Input += u.Cached + created
+	}
+	if invalid || !u.valid() {
+		return Usage{}, false
+	}
+	return u, true
+}

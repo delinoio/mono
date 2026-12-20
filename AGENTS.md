@@ -8,8 +8,8 @@ Checks enforce the repository rules that a program can decide. Before you finish
 - When behavior changes, update the owning contract in the same change. A new project needs `docs/project-<id>.md` and one domain contract before runtime code.
 - When you edit documentation, do not drop, merge or reinterpret source-backed content on your own; ask when scope or intent is unclear. Public documentation describes user-facing behavior, not repository internals.
 - Change an `AGENTS.md` file only when a development procedure, directory ownership or development rule changes, and only for what a check cannot decide. Add a checkable rule to `scripts/ci/repository-rules.mjs` instead. Keep feature requirements in contracts.
-- Logto is the only identity provider, and `delino-accounts` owns account management and billing for every service. Follow [authentication](docs/repository-auth-contract.md) and [billing](docs/repository-billing-contract.md).
-- Configuration and secrets come from Infisical; follow [the environment contract](docs/repository-environment-contract.md).
+- For Delino-hosted services, Logto is the only identity provider and `delino-accounts` owns account management and billing. The [self-hosted Gateway](docs/project-delino-gateway.md) manages installation identities and budgets locally. Follow [authentication](docs/repository-auth-contract.md) and [billing](docs/repository-billing-contract.md).
+- Delino service configuration and secrets come from Infisical, while self-hosted Gateway operators supply their own settings. For Delino services, follow [the environment contract](docs/repository-environment-contract.md).
 
 ## Code
 
@@ -31,4 +31,4 @@ Checks enforce the repository rules that a program can decide. Before you finish
 
 ## Issues
 
-- Development work goes to the Linear team `DELI`; issues that an automated process creates go to the team `AI`; GitHub Issues are for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
+- Development work goes to the Linear team `ENG`; issues that an automated process creates go to the team `AI`; GitHub Issues are for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
