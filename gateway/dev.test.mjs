@@ -24,8 +24,8 @@ test("both Gateway development tasks receive the same installation settings", ()
 });
 
 test("missing settings skip the build without logging values", () => {
-  const database = "DELINO_GATEWAY_DATABASE_URL";
-  const key = "DELINO_GATEWAY_MASTER_KEY";
+  const database = "DATABASE_URL";
+  const key = "MASTER_KEY";
   for (const [settings, missing] of [
     [{}, [database, key]],
     [{ [database]: "private", [key]: " " }, [key]],
@@ -59,9 +59,9 @@ cat > "$3" <<'SH'
 #!/bin/sh
 set -eu
 test "$1" = serve
-test "$DELINO_GATEWAY_DATABASE_URL" = database
-test "$DELINO_GATEWAY_MASTER_KEY" = key
-test "$DELINO_GATEWAY_ADDR" = 127.0.0.1:9876
+test "$DATABASE_URL" = database
+test "$MASTER_KEY" = key
+test "$ADDR" = 127.0.0.1:9876
 exit 42
 SH
 chmod +x "$3"
@@ -71,9 +71,9 @@ chmod +x "$3"
     const result = launch({
       PATH: dir + ":/usr/bin:/bin",
       TMPDIR: dir,
-      DELINO_GATEWAY_DATABASE_URL: "database",
-      DELINO_GATEWAY_MASTER_KEY: "key",
-      DELINO_GATEWAY_ADDR: "127.0.0.1:9876",
+      DATABASE_URL: "database",
+      MASTER_KEY: "key",
+      ADDR: "127.0.0.1:9876",
     });
     assert.equal(result.status, 42, result.stderr);
     assert.deepEqual(readdirSync(dir), ["go"]);

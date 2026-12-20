@@ -26,7 +26,7 @@ const secret = "test-signing-secret-32-byte-fixture"
 
 func setup(t *testing.T, rules ...Rule) *State {
 	t.Helper()
-	t.Setenv("DELINO_GATEWAY_WEBHOOKS", fmt.Sprintf(`[{"Workspace":"tenant","Name":"ops","URL":"https://hooks.example.test","Secret":%q}]`, secret))
+	t.Setenv("WEBHOOKS", fmt.Sprintf(`[{"Workspace":"tenant","Name":"ops","URL":"https://hooks.example.test","Secret":%q}]`, secret))
 	for i := range rules {
 		rules[i].Destination = "ops"
 		rules[i].MaxAttempts = 2
