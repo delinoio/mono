@@ -35,7 +35,7 @@ func billingSources(raw string, retention time.Duration) ([]billingSource, error
 	for _, src := range sources {
 		id := [3]string{src.Workspace, src.Provider, src.Account}
 		if seen[id] || !settingName(src.Workspace) || !settingName(src.Provider) || strings.Contains(src.Provider, "/") || !settingName(src.Account) || !settingName(src.Project) ||
-			!strings.HasPrefix(src.TokenEnv, "DELINO_GATEWAY_STORE_") || os.Getenv(src.TokenEnv) == "" ||
+			!strings.HasPrefix(src.TokenEnv, "STORE_") || os.Getenv(src.TokenEnv) == "" ||
 			src.Days < 1 || src.Days > 31 || retention < time.Duration(src.Days+1)*24*time.Hour ||
 			src.IntervalMinutes < 15 || src.IntervalMinutes > 1440 {
 			return nil, errInvalid

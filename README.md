@@ -54,7 +54,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. The scripts of these servers call `go`.
 
-To start Delino Gateway and its embedded console with `pnpm dev`, export `DELINO_GATEWAY_DATABASE_URL` and `DELINO_GATEWAY_MASTER_KEY` for a [local installation](gateway/README.md#start-a-local-installation). The default address is <http://127.0.0.1:8080>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+To start Delino Gateway and its embedded console with `pnpm dev`, export `DATABASE_URL` and `MASTER_KEY` for a [local installation](gateway/README.md#start-a-local-installation). The default address is <http://127.0.0.1:8080>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
 
 ### Install and check
 
