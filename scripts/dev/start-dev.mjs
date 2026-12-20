@@ -1,37 +1,80 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 import { startPortlessProxy } from "./start-portless-proxy.mjs";
+import { exportEnvironment, projectConfigFile } from "./with-infisical.mjs";
 
 const require = createRequire(import.meta.url);
 // Turbo requires one more slot than the number of runnable persistent tasks.
 const defaultConcurrency = 16;
 
-async function runPreflight() {
-  if (process.platform === "win32") return startPortlessProxy();
+// Even with stdin closed, concurrent exports can each open a browser login.
+// Keep this check until the CLI coordinates login across parallel exports.
+async function ensureInfisicalLogin(signal) {
+  const cwd = resolve(import.meta.dirname, "../..");
+  if (!projectConfigFile(cwd)) return 0;
 
+  // Match the user session that the package tasks see under Turbo strict mode.
+  // A shell token or profile could otherwise mask a missing login.
+  const env = exportEnvironment(process.env);
+  for (const name of Object.keys(env)) {
+    if (/^(INFISICAL_|TOKEN$)/i.test(name)) delete env[name];
+  }
+
+  async function run(args, stdio) {
+    const child = spawn("infisical", args, { cwd, env, stdio, shell: false });
+    const cancel = () => child.kill("SIGTERM");
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const [code, stoppedBy] = await once(child, "close");
+      return code ?? 128 + constants.signals[stoppedBy];
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  const status = () =>
+    run(["login", "status", "--silent"], ["ignore", "ignore", "inherit"]);
+  let code = await status();
+  if (code === 1 && !signal.aborted) {
+    code = await run(["login"], "inherit");
+    // Exiting the login menu can return success without a usable session.
+    if (code === 0 && !signal.aborted) code = await status();
+  }
+  if (code !== 0 && !signal.aborted) {
+    console.error(
+      JSON.stringify({ event: "root_dev_infisical_login_failed", code }),
+    );
+  }
+  return code;
+}
+
+async function runPreflight() {
   const cancellation = new AbortController();
-  const signals = ["SIGINT", "SIGTERM"];
+  const signals = process.platform === "win32" ? [] : ["SIGINT", "SIGTERM"];
   const onSignal = (signal) => {
     console.error(JSON.stringify({ event: "root_dev_signal", signal }));
     cancellation.abort(signal);
   };
   for (const signal of signals) process.on(signal, onSignal);
   try {
-    const status = await startPortlessProxy({ signal: cancellation.signal });
-    return cancellation.signal.aborted
-      ? 128 + constants.signals[cancellation.signal.reason]
-      : status;
+    const { signal } = cancellation;
+    let status = await ensureInfisicalLogin(signal);
+    if (status === 0 && !signal.aborted) {
+      status = await startPortlessProxy({ signal });
+    }
+    return signal.aborted ? 128 + constants.signals[signal.reason] : status;
   } finally {
     for (const signal of signals) process.off(signal, onSignal);
   }
 }
 
 // Turbo prints help and dry-run plans without starting any task, so these
-// flags need no proxy. Only arguments before "--" are Turbo options.
+// flags need no login or proxy. Only arguments before "--" are Turbo options.
 function isInspectionRun(turboArgs) {
   return turboArgs.some(
     (arg) =>

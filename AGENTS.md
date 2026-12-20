@@ -31,4 +31,4 @@ Checks enforce the repository rules that a program can decide. Before you finish
 
 ## Issues
 
-- Development work goes to the Linear team `DELI`; issues that an automated process creates go to the team `AI`; GitHub Issues are for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
+- Development work goes to the Linear team `ENG`; issues that an automated process creates go to the team `AI`; GitHub Issues are for customer support only. Write issues in English and follow [the issue tracker contract](docs/repository-issue-tracker-contract.md) for titles and sections.
