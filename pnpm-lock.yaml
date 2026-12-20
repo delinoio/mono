@@ -498,6 +498,10 @@ importers:
       '@apps/delino-gateway':
         specifier: workspace:*
         version: link:../apps/delino-gateway
+    devDependencies:
+      portless:
+        specifier: 0.18.1
+        version: 0.18.1
 
   packages/delino-i18n:
     dependencies:

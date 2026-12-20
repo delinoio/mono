@@ -48,6 +48,8 @@ const expectedPassThroughEnv = {
     "OPENAI_BILLING",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "PORTLESS",
+    "PORTLESS_*",
     "REQUEST_TTL",
     "SECRET_STORES",
     "STOP_ATTEMPTS",

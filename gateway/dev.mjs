@@ -5,9 +5,9 @@ import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isWorkspaceCli } from "../scripts/ci/workspace-node.mjs";
 
-async function run(command, args) {
+async function run(command, args, cwd = new URL("../", import.meta.url)) {
   const child = spawn(command, args, {
-    cwd: new URL("../", import.meta.url),
+    cwd,
     stdio: "inherit",
     shell: false,
   });
@@ -34,13 +34,32 @@ async function run(command, args) {
 }
 
 async function main() {
+  const mode = process.argv[2];
   const missing = ["DATABASE_URL", "MASTER_KEY"].filter(
     (name) => !process.env[name]?.trim(),
   );
   if (missing.length) {
-    console.error(JSON.stringify({ event: "gateway_dev_skipped", missing }));
-    return 0;
+    const optional = mode === undefined;
+    const event = optional ? "gateway_dev_skipped" : "gateway_dev_failed";
+    console.error(JSON.stringify({ event, missing }));
+    return optional ? 0 : 1;
   }
+
+  // Portless 0.18.1 detaches even a bypassed app on POSIX. Keep the direct
+  // server in Turbo's process group until Portless stops detaching it on bypass.
+  const bypass = ["0", "false", "skip"].includes(process.env.PORTLESS);
+  if (mode !== "--serve" && !bypass) {
+    return run(
+      process.execPath,
+      ["node_modules/portless/dist/cli.js", "run", "--prefix="],
+      import.meta.dirname,
+    );
+  }
+
+  process.env.ADDR =
+    !bypass && process.env.PORTLESS_URL && process.env.PORT
+      ? `127.0.0.1:${process.env.PORT}`
+      : process.env.ADDR || "127.0.0.1:13800";
 
   // Run the binary directly so a SIGTERM to the launcher reaches the server.
   // With go run, SIGTERM can stop the Go tool and leave its server listening.
