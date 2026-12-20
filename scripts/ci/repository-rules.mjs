@@ -139,7 +139,7 @@ const DocsFileNamePattern =
   /^(README|project-template|domain-template|repository-defaults|project-[a-z0-9-]+|(apps|cmds|servers|crates|protos|packages)-[a-z0-9-]+|repository-[a-z0-9-]+-contract)\.md$/;
 
 const IssueReferencePatterns = Object.freeze([
-  /\b(?:DELI|AI)-\d+\b/,
+  /\b(?:ENG|AI)-\d+\b/,
   /github\.com\/delinoio\/mono\/(?:pull|issues)\/\d+/,
   /linear\.app\/delinoio\/issue\//,
 ]);
@@ -564,7 +564,7 @@ export function checkIssueReferences(repo) {
             problem(
               RuleKind.IssueReference,
               `${path}:${index + 1}`,
-              `${match[0]}: describe the requirement instead; keep issue and pull request references in pull requests, Linear and CI records (use DELI-<number> for examples)`,
+              `${match[0]}: describe the requirement instead; keep issue and pull request references in pull requests, Linear and CI records (use ENG-<number> for examples)`,
             ),
           );
         }

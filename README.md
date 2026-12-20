@@ -54,6 +54,8 @@ Vendored source, imported skills and bundled fonts retain their original license
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. The scripts of these servers call `go`.
 
+To start Delino Gateway and its embedded console with `pnpm dev`, export `DELINO_GATEWAY_DATABASE_URL` and `DELINO_GATEWAY_MASTER_KEY` for a [local installation](gateway/README.md#start-a-local-installation). The default address is <http://127.0.0.1:8080>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+
 ### Install and check
 
 Install the dependencies, run the tests and check the formatting:
@@ -73,7 +75,7 @@ Maintainers with access to the team's Infisical development project can get the 
 1. Run `infisical login`.
 2. Run `infisical init` in the repository root.
 
-The development servers then receive their development variables from Infisical. See [the environment contract](docs/repository-environment-contract.md#local-development-injection).
+After setup, `pnpm dev` checks your Infisical session and prompts you to sign in once if needed. It then starts the development servers with their variables from Infisical. See [the environment contract](docs/repository-environment-contract.md#local-development-injection).
 
 ## Add a project
 
