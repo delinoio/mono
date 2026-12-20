@@ -73,7 +73,7 @@ Maintainers with access to the team's Infisical development project can get the 
 1. Run `infisical login`.
 2. Run `infisical init` in the repository root.
 
-The development servers then receive their development variables from Infisical. See [the environment contract](docs/repository-environment-contract.md#local-development-injection).
+After setup, `pnpm dev` checks your Infisical session and prompts you to sign in once if needed. It then starts the development servers with their variables from Infisical. See [the environment contract](docs/repository-environment-contract.md#local-development-injection).
 
 ## Add a project
 
