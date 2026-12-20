@@ -27,7 +27,8 @@ jobs:
       result: ${{ job.status }}
     services:
       postgres:
-        image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        # An empty image skips the service when no Go harness will run.
+        image: ${{ contains(inputs.flakyRunners, 'go') && 'postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0' || '' }}
         env:
           POSTGRES_PASSWORD: ci
           # The tests run in parallel, and the dbtestslot package sizes its
@@ -52,11 +53,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Node fixtures such as server-notices also invoke the pinned Go toolchain.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
       - name: Resolve Go cache paths and key
+        if: contains(inputs.flakyRunners, 'go')
         id: go-cache-key
         shell: bash
         env:
@@ -73,6 +76,7 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
       - name: Restore the go-test module and build caches
+        if: contains(inputs.flakyRunners, 'go')
         # Restore only: the go-test job saves this cache on main. The build
         # cache skips most compilation; without it this job compiles every
         # package from scratch.

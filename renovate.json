@@ -12,6 +12,18 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Track the conditional PostgreSQL image in the repeat job.",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/ci-flaky-test\\.yml$/"
+      ],
+      "matchStrings": [
+        "'(?<depName>postgres):(?<currentValue>[^'@]+)@(?<currentDigest>sha256:[a-f0-9]+)'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "The GitHub Actions runner version that sandrun-api installs in GITHUB_JOB guests.",
       "managerFilePatterns": [
         "/^servers/sandrun-api/internal/github/install\\.go$/"
