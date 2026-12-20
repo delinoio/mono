@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { ComparisonEvent } from "./comparison.mjs";
 import {
   changedFormatFiles,
   NonUtf8Policy,
@@ -29,7 +30,7 @@ const fixtureInputs = new Set([
   // deploy workflow calls the scripts that they cover.
   ".changeset/config.json",
   ".github/workflows/deploy.yml",
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-tooling.yml",
   // The deploy fixtures check the single `queue` exception.
   ".github/actionlint.yaml",
   ".nvmrc",
@@ -48,18 +49,71 @@ const fixtureInputs = new Set([
   // `scripts/ci/protos-generate.test.mjs` runs this script against a fake `go`
   // in `test:tooling`. It is also a protobuf input (see `protoInputs`).
   "scripts/protos.sh",
-  // `scripts/ci/imported-skills.test.mjs` checks the imported skill copies
-  // against this lock file and `scripts/ci/imported-skills.manifest.json`.
-  "skills-lock.json",
-  // `scripts/ci/deploy-signing-budget.test.mjs` compares the documented
-  // `sign-macos-binaries` limit in this contract with the deploy workflow, so
-  // a contract-only change must run the tooling fixtures.
-  "docs/repository-workflow-contract.md",
 ]);
+
+// Inputs of validate-changesets.sh and the deploy planner it invokes.
+// Workspace manifests, pending changesets and declared release files are
+// discovered separately. A tooling test change alone needs no release dry run.
+const changesetInputs = new Set([
+  ".github/workflows/ci-changesets.yml",
+  ".github/workflows/deploy.yml",
+  ".nvmrc",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "scripts/ci/validate-changesets.sh",
+  "scripts/ci/deploy-plan.mjs",
+  "scripts/ci/entitlements-plist.mjs",
+  "scripts/ci/workspace-node.mjs",
+  "scripts/ci/workspace-packages.mjs",
+]);
+
+// Publish only fixed test paths. A shared or unknown tooling input selects
+// the complete suite, even if another file selected a narrower set.
+function planFixtures(paths) {
+  const tests = new Set();
+  for (const path of paths) {
+    if (
+      path.startsWith(".agents/skills/") ||
+      path === "skills-lock.json" ||
+      path === "scripts/ci/imported-skills.manifest.json" ||
+      path === "scripts/ci/imported-skills.mjs" ||
+      path === "scripts/ci/imported-skills.test.mjs"
+    ) {
+      tests.add("scripts/ci/imported-skills.test.mjs");
+      if (path.startsWith(".agents/skills/setup-infisical-dev/")) {
+        tests.add("scripts/dev/setup-infisical-skill.test.mjs");
+      }
+    } else if (
+      path === "scripts/ci/repository-rules.mjs" ||
+      path === "scripts/ci/repository-rules.test.mjs"
+    ) {
+      tests.add("scripts/ci/repository-rules.test.mjs");
+    } else if (path === "docs/repository-workflow-contract.md") {
+      tests.add("scripts/ci/deploy-signing-budget.test.mjs");
+    } else if (isTurboConfigInput(path)) {
+      tests.add("scripts/ci/turbo-env.test.mjs");
+      tests.add("scripts/ci/turbo-node-pin.test.mjs");
+    } else if (
+      fixtureInputs.has(path) ||
+      path.startsWith("scripts/ci/") ||
+      path.startsWith("scripts/dev/") ||
+      isWorkspaceManifest(path)
+    ) {
+      return { fixtures: true, fixtureTests: [] };
+    } else if (
+      path === ".github/workflows/CI.yml" ||
+      (path.startsWith(".github/workflows/ci-") && path.endsWith(".yml"))
+    ) {
+      tests.add("scripts/ci/ci-workflows.test.mjs");
+    }
+  }
+  return { fixtures: tests.size > 0, fixtureTests: [...tests].sort() };
+}
 
 // Shared runtime and workspace inputs that change every app e2e suite.
 const e2eInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-e2e.yml",
   ".nvmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -136,7 +190,7 @@ const workspaceNodeHelper = "scripts/ci/workspace-node.mjs";
 // workspace manifests and lockfile, the Turbo task configuration, the root Go
 // module that the server packages build, and this workflow.
 const workspaceTaskInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-workspace.yml",
   ".nvmrc",
   "go.mod",
   "go.sum",
@@ -207,7 +261,7 @@ const ownsandSdkPackage = "packages/ownsand-sdk/";
 // change what the TypeScript SDK end-to-end test and the protobuf generators
 // run with. The workflow defines the jobs' steps, services and caches.
 const goWorkspaceInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-go.yml",
   ".nvmrc",
   "package.json",
   "pnpm-lock.yaml",
@@ -317,7 +371,7 @@ export function isGoInput(path) {
 // Root Rust toolchain and formatter configuration, and the workflow that
 // defines the Rust job's packages, toolchain installation and caches.
 const rustInputs = new Set([
-  ".github/workflows/CI.yml",
+  ".github/workflows/ci-rust.yml",
   "rust-toolchain",
   ".rustfmt.toml",
 ]);
@@ -374,7 +428,7 @@ export function plan(cwd, base, head) {
   // Reuse the formatter's revision validation and literal-path selection. The
   // planner runs without installed dependencies and cannot evaluate the Rstack
   // exclusions. A formattable path with a non-UTF-8 name or a missing or
-  // non-regular working-tree entry selects formatting. The `quality`
+  // non-regular working-tree entry selects formatting. The `format`
   // job's formatter checks the exclusions and gives the verdict. Both Defer
   // policies let this selection finish synchronously without an Rstack child.
   const format =
@@ -404,27 +458,16 @@ export function plan(cwd, base, head) {
     },
   ).split("\0");
   // The release files that the `github-release` packages of the validation
-  // checkout declare. `deploy-plan.mjs --check` verifies them in the quality
+  // checkout declare. `deploy-plan.mjs --check` verifies them in the changesets
   // job, so a change, deletion or rename of one must run it. The diff lists
   // both sides of a rename (`--no-renames`).
   const releaseInputs = declaredReleaseInputs(repositoryRoot(cwd));
-  const fixtures = paths.some(
+  const changesets = paths.some(
     (path) =>
-      fixtureInputs.has(path) ||
-      releaseInputs.has(path) ||
-      path.startsWith("scripts/ci/") ||
-      // The development scripts (the root `dev` portless preflight and the
-      // Infisical launcher) have fixtures in `test:tooling`.
-      path.startsWith("scripts/dev/") ||
-      // The imported skill copies are verified against their lock entries by
-      // `scripts/ci/imported-skills.test.mjs`, so a change to a skill file
-      // must run it.
-      path.startsWith(".agents/skills/") ||
-      // A pending changeset is validated in the quality job, so that an
-      // invalid one cannot reach main and stop every deployment.
+      changesetInputs.has(path) ||
       path.startsWith(".changeset/") ||
-      isTurboConfigInput(path) ||
-      isWorkspaceManifest(path),
+      isWorkspaceManifest(path) ||
+      releaseInputs.has(path),
   );
   const go = paths.some(isGoInput);
   const rust = paths.some(isRustInput);
@@ -432,9 +475,9 @@ export function plan(cwd, base, head) {
   const workspace = paths.some(isWorkspaceInput);
   const workflows = paths.some(isWorkflowInput);
   return {
-    quality: format || fixtures,
     format,
-    fixtures,
+    ...planFixtures(paths),
+    changesets,
     go,
     rust,
     e2e,
@@ -491,18 +534,12 @@ export function main(env = process.env, cwd) {
     }
   }
   const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD);
-  // Branch-wide cancellation can cancel a main-push run before its Go, Rust,
-  // fixtures, e2e, workspace or workflows jobs finish, and the next push then
-  // compares only against its own parent. Every main push therefore runs the
-  // Linux Go checks, the Linux Rust checks, the fixtures, the e2e suites, the workspace package
-  // tasks and the workflow lint against its own head so a later documentation-only push cannot hide a
-  // cancelled predecessor's range. The fixtures step lives in
-  // the `quality` job, so forcing fixtures forces quality too. `format` stays
-  // diff-derived: the formatter compares the same range and a forced run
-  // would not widen it. Pull request and manual comparisons keep affected
-  // selection.
+  // A main push can cancel its predecessor and compare only its own
+  // changes, so validate the whole head, including all tooling and releases.
+  // Formatting still checks only the resolved range, even on a pull request
+  // where the job runs unconditionally.
   const mainPush = isMainPush(env);
-  const fixtures = diffPlan.fixtures || mainPush;
+  const pullRequest = env.GITHUB_EVENT_NAME === ComparisonEvent.PullRequest;
   // The macOS and Windows jobs (`go-platforms` and `rust-platforms`) are the
   // most expensive CI jobs, and a main push repeats the platform validation
   // that its pull request already passed. They therefore follow their own
@@ -515,8 +552,10 @@ export function main(env = process.env, cwd) {
   const scheduled = isScheduledMain(env);
   const result = {
     ...diffPlan,
-    fixtures,
-    quality: diffPlan.quality || fixtures,
+    format: diffPlan.format || pullRequest,
+    fixtures: diffPlan.fixtures || mainPush,
+    fixtureTests: mainPush ? [] : diffPlan.fixtureTests,
+    changesets: diffPlan.changesets || mainPush,
     go: diffPlan.go || mainPush,
     rust: diffPlan.rust || mainPush,
     e2e: diffPlan.e2e || mainPush,
@@ -546,6 +585,7 @@ export function main(env = process.env, cwd) {
     goReason: reasonOf(diffPlan.go),
     rustReason: reasonOf(diffPlan.rust),
     fixturesReason: reasonOf(diffPlan.fixtures),
+    changesetsReason: reasonOf(diffPlan.changesets),
     e2eReason: reasonOf(diffPlan.e2e),
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
@@ -555,7 +595,10 @@ export function main(env = process.env, cwd) {
   appendFileSync(
     env.GITHUB_OUTPUT,
     Object.entries(result)
-      .map(([key, value]) => `${key}=${value}\n`)
+      .map(
+        ([key, value]) =>
+          `${key}=${Array.isArray(value) ? value.join(" ") : value}\n`,
+      )
       .join(""),
   );
   appendFileSync(

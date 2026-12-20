@@ -89,164 +89,16 @@ function staleBaseFixture(t) {
 }
 
 const noChecks = {
-  quality: false,
   format: false,
   fixtures: false,
+  fixtureTests: [],
+  changesets: false,
   go: false,
   rust: false,
   e2e: false,
   workspace: false,
   workflows: false,
 };
-
-// Read the workflow's block mapping and keep duplicate event keys.
-function assertWorkflowEvents(workflow) {
-  const lines = workflow
-    .split(/\r?\n/u)
-    .filter((line) => !/^\s*(?:#|$)/u.test(line));
-  const onHeader = /^(["']?)on\1:(?=$|[ \t])/u;
-  const headers = lines.filter((line) => onHeader.test(line));
-  assert.equal(headers.length, 1, "Expected one top-level CI on block");
-  const header = headers[0];
-  assert.match(
-    header.replace(onHeader, ""),
-    /^(?:[ \t]+(?:#.*)?)?$/u,
-    "Expected CI on to use a block mapping",
-  );
-
-  const blockStart = lines.indexOf(header) + 1;
-  const indent = lines[blockStart]?.match(/^ +(?=\S)/u)?.[0].length;
-  assert.ok(indent, "Expected an indented CI event key");
-
-  // The first event sets the indentation of the direct children of on.
-  const events = [];
-  for (const line of lines.slice(blockStart)) {
-    if (!/^\s/u.test(line)) break;
-    const lineIndent = line.match(/^ */u)[0].length;
-    assert.ok(lineIndent >= indent, `Invalid CI on block indentation: ${line}`);
-    if (lineIndent > indent) continue;
-    // YAML lets a block sequence sit at its key's indentation (`schedule:` then
-    // `- cron: ...`). Such an item continues the previous event key; before the
-    // first key it is a sequence directly under `on` and stays rejected.
-    if (events.length > 0 && /^-(?:[ \t]|$)/u.test(line.slice(indent)))
-      continue;
-
-    const key = /^(["']?)([\w-]+)\1:(?=$|[ \t])/u.exec(line.slice(indent));
-    assert.ok(key, `Cannot read CI event key: ${line}`);
-    events.push(key[2]);
-  }
-  assert.deepEqual(events.sort(), Object.values(ComparisonEvent).sort());
-}
-
-test("the trigger check ignores event order, nested settings, and comments", () => {
-  const workflow = `name: CI
-on: # Workflow triggers
-  schedule:
-    - cron: "0 18 * * *"
-
-  # merge_group:
-  workflow_dispatch:
-    inputs:
-      base:
-        type: string
-  push:
-    branches: [main]
-  pull_request:
-jobs:
-  merge_group:
-`;
-  assertWorkflowEvents(workflow);
-});
-
-test("the trigger check reads indentless block sequences under an event", () => {
-  const workflow = (schedule) => `on:
-  pull_request:
-  push:
-  workflow_dispatch:
-  schedule:
-${schedule}
-`;
-  const indented = workflow(
-    '    - cron: "0 18 * * *"\n    - cron: "0 6 * * *"',
-  );
-  const indentless = workflow('  - cron: "0 18 * * *"\n  - cron: "0 6 * * *"');
-  assertWorkflowEvents(indented);
-  assertWorkflowEvents(indentless);
-  // A bare item and a comment between items belong to the same sequence.
-  assertWorkflowEvents(workflow("  -\n  # note\n  - cron: x"));
-  // The control still fails for extra, missing and repeated events.
-  const pullRequest = "  pull_request:\n";
-  assert.throws(
-    () =>
-      assertWorkflowEvents(
-        indentless.replace(pullRequest, `${pullRequest}  merge_group:\n`),
-      ),
-    { operator: "deepStrictEqual", message: /merge_group/u },
-  );
-  assert.throws(
-    () => assertWorkflowEvents(indentless.replace(pullRequest, "")),
-    { operator: "deepStrictEqual" },
-  );
-  assert.throws(
-    () =>
-      assertWorkflowEvents(
-        indentless.replace(pullRequest, pullRequest.repeat(2)),
-      ),
-    { operator: "deepStrictEqual" },
-  );
-});
-
-test("the trigger check rejects extra, missing, and repeated events", () => {
-  const workflow = `on:
-  pull_request:
-  push:
-  workflow_dispatch:
-  schedule:
-`;
-  const pullRequest = "  pull_request:\n";
-  assert.throws(
-    () =>
-      assertWorkflowEvents(
-        workflow.replace(pullRequest, `${pullRequest}  merge_group:\n`),
-      ),
-    { operator: "deepStrictEqual", message: /merge_group/u },
-  );
-  assert.throws(() => assertWorkflowEvents(workflow.replace(pullRequest, "")), {
-    operator: "deepStrictEqual",
-  });
-  assert.throws(
-    () =>
-      assertWorkflowEvents(
-        workflow.replace(pullRequest, pullRequest.repeat(2)),
-      ),
-    { operator: "deepStrictEqual" },
-  );
-});
-
-test("the trigger check fails when it cannot read the on block", () => {
-  assert.throws(
-    () => assertWorkflowEvents("name: CI\n"),
-    /Expected one top-level CI on block/u,
-  );
-  assert.throws(
-    () => assertWorkflowEvents("on: [pull_request, push]\n"),
-    /Expected CI on to use a block mapping/u,
-  );
-  assert.throws(
-    () => assertWorkflowEvents("on:\n  - pull_request\n"),
-    /Cannot read CI event key/u,
-  );
-  // An indentless sequence is only valid under an event key, not as the value
-  // of `on` itself or before the first event.
-  assert.throws(
-    () => assertWorkflowEvents("on:\n- pull_request\n"),
-    /Expected an indented CI event key/u,
-  );
-  assert.throws(
-    () => assertWorkflowEvents("on:\n  - pull_request\n  push:\n"),
-    /Cannot read CI event key/u,
-  );
-});
 
 test("a pull request compares the first parent of its test merge commit", (t) => {
   const f = staleBaseFixture(t);
@@ -266,7 +118,6 @@ test("a pull request compares the first parent of its test merge commit", (t) =>
   // change, not the Go change that only the base branch made.
   assert.deepEqual(plan(f.cwd, f.mainTip, f.merge), {
     ...noChecks,
-    quality: true,
     format: true,
   });
 });
@@ -286,7 +137,6 @@ test("the planner rejects a base branch revision that the pull request head does
   // The fork point stays a valid comparison.
   assert.deepEqual(plan(f.cwd, f.fork, f.prHead), {
     ...noChecks,
-    quality: true,
     format: true,
   });
 });
@@ -433,7 +283,7 @@ test("a rewritten push whose prior tip is unavailable compares the empty tree", 
       .split("\n"),
     ["LICENSE", "docs/guide.md"],
   );
-  assert.equal(plan(f.runner, comparison.base, comparison.head).quality, true);
+  assert.equal(plan(f.runner, comparison.base, comparison.head).format, true);
 });
 
 test("a missing prior commit with no origin still falls back for a push", (t) => {
@@ -564,7 +414,7 @@ test("the formatter recreates the empty-tree comparison commit that a second che
     { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
     f.cwd,
   );
-  // The quality job runs in another checkout of the same commit; the local
+  // The format job runs in another checkout of the same commit; the local
   // comparison commit of the changes job was never pushed there.
   const clone = mkdtempSync(join(tmpdir(), "ci-comparison-clone-"));
   t.after(() => rmSync(clone, { recursive: true, force: true }));
@@ -1013,61 +863,3 @@ test("main() fails before resolving when a publication target is unset", (t) => 
     assert.equal(existsSync(join(f.cwd, "summary")), false);
   }
 });
-
-function assertWorkflowComparisonStep(workflow) {
-  const text = workflow.replaceAll("\r\n", "\n");
-  const start = text.indexOf("      - name: Resolve affected comparison\n");
-  assert.ok(start >= 0, "Expected CI to resolve the affected comparison");
-  const end = text.indexOf("      - name: Select affected validation\n", start);
-  assert.ok(
-    end > start,
-    "Expected CI to select validation after the comparison",
-  );
-
-  const step = text.slice(start, end);
-  assert.match(
-    step,
-    /^        id: comparison$/mu,
-    "Expected the comparison ID",
-  );
-  assert.match(
-    step,
-    /^        run: node scripts\/ci\/comparison\.mjs$/mu,
-    "Expected the comparison command",
-  );
-  assert.doesNotMatch(text, /github\.event\.pull_request\.base\b/u);
-}
-
-const ciWorkflow = readFileSync(
-  join(root, ".github/workflows/CI.yml"),
-  "utf8",
-).replaceAll("\r\n", "\n");
-for (const [name, lineEnding] of [
-  ["LF", "\n"],
-  ["CRLF", "\r\n"],
-]) {
-  const workflow = ciWorkflow.replaceAll("\n", lineEnding);
-
-  test(`comparison events are the CI.yml triggers (${name})`, () => {
-    assertWorkflowEvents(workflow);
-    const missingEvent = workflow.replace(`  pull_request:${lineEnding}`, "");
-    assert.throws(() => assertWorkflowEvents(missingEvent), {
-      operator: "deepStrictEqual",
-      message: /pull_request/u,
-    });
-  });
-
-  test(`CI resolves the comparison with this script and never reads the payload base (${name})`, () => {
-    assertWorkflowComparisonStep(workflow);
-    for (const [line, error] of [
-      ["        id: comparison", /Expected the comparison ID/u],
-      [
-        "        run: node scripts/ci/comparison.mjs",
-        /Expected the comparison command/u,
-      ],
-    ]) {
-      const missingLine = workflow.replace(`${line}${lineEnding}`, "");
-      assert.throws(() => assertWorkflowComparisonStep(missingLine), error);
-    }
-  });
-}
