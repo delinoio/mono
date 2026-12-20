@@ -169,6 +169,13 @@ type observeCondition func(ctx context.Context) (bool, error)
 func waitObserved(budget time.Duration, what string, cond observeCondition) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
+	return waitObservedUntil(ctx, what, cond)
+}
+
+// waitObservedUntil is waitObserved with the shared deadline supplied as a
+// context. A test that must end the wait at a precise point in the scenario,
+// not after a wall-clock budget, passes a context that expires at that point.
+func waitObservedUntil(ctx context.Context, what string, cond observeCondition) error {
 	for {
 		ok, err := cond(ctx)
 		if err != nil {
