@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{nil, {"serve"}, {"run"}, {"run", "--state-dir"}, {"run", "--state-dir", filepath.Join(t.TempDir(), "missing")}} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != bridge.ExitUsage {
+		if code := run(context.Background(), args, &stdout, &stderr); code != bridge.ExitUsage {
 			t.Fatalf("run(%q) = %d, want %d", args, code, bridge.ExitUsage)
 		}
 		if stdout.Len() != 0 {
@@ -27,7 +28,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.0") {
+	if code := run(context.Background(), []string{"version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "protocol 1.0") {
 		t.Fatalf("version: %d %q", code, stdout.String())
 	}
 	if stderr.Len() != 0 {
@@ -40,7 +41,7 @@ func TestVersion(t *testing.T) {
 func TestVersionRejectsExtraArguments(t *testing.T) {
 	for _, args := range [][]string{{"version", "--x"}, {"version", "extra"}} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != bridge.ExitUsage {
+		if code := run(context.Background(), args, &stdout, &stderr); code != bridge.ExitUsage {
 			t.Fatalf("run(%q) = %d, want %d", args, code, bridge.ExitUsage)
 		}
 		if stdout.Len() != 0 {
@@ -57,7 +58,7 @@ func TestVersionRejectsExtraArguments(t *testing.T) {
 func TestRunWithoutStartConfig(t *testing.T) {
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"run", "--state-dir", dir}, &stdout, &stderr); code != bridge.ExitStartFailed {
+	if code := run(context.Background(), []string{"run", "--state-dir", dir}, &stdout, &stderr); code != bridge.ExitStartFailed {
 		t.Fatalf("exit code %d, stderr %s", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
@@ -81,7 +82,7 @@ func (failingLogSink) Write([]byte) (int, error) {
 func TestRunWritesLogFileWhenStderrFails(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if code := run([]string{"run", "--state-dir", dir}, io.Discard, failingLogSink{}); code != bridge.ExitStartFailed {
+	if code := run(context.Background(), []string{"run", "--state-dir", dir}, io.Discard, failingLogSink{}); code != bridge.ExitStartFailed {
 		t.Fatalf("exit code %d, want %d", code, bridge.ExitStartFailed)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "bridge.log"))
@@ -115,7 +116,7 @@ func TestRunWritesStderrWhenLogFileCannotOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if code := run([]string{"run", "--state-dir", dir}, io.Discard, &stderr); code != bridge.ExitStartFailed {
+	if code := run(context.Background(), []string{"run", "--state-dir", dir}, io.Discard, &stderr); code != bridge.ExitStartFailed {
 		t.Fatalf("exit code %d, want %d", code, bridge.ExitStartFailed)
 	}
 	for _, message := range []string{"sandcrew-bridge: bridge.log:", `"msg":"start failed"`} {
