@@ -125,9 +125,15 @@ case "$1" in
       set -- "$@" "$arg"
     done < "$STUB_LOG_DIR/$id.args"
     if [ "${STUB_HOLD_DOCKER:-}" = "$kind" ]; then
-      printf '%s\n' "$$" > "$STUB_LOG_DIR/$id.pid"
-      printf '%s\0' "$out_mount" > "$STUB_LOG_DIR/$id.mount"
+      # The wrapper may stop this process at any point, and docker rm treats the
+      # .pid file as the proof that the mount record exists. Publish the mount
+      # record first and the .pid file last, each by an atomic rename, so a worker
+      # that dies between the writes never leaves a .pid file without its record.
+      printf '%s\0' "$out_mount" > "$STUB_LOG_DIR/$id.mount.tmp"
+      mv -f -- "$STUB_LOG_DIR/$id.mount.tmp" "$STUB_LOG_DIR/$id.mount"
       printf '%s\n' "$stage_owner" > "$STUB_LOG_DIR/stage-owner"
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/$id.pid.tmp"
+      mv -f -- "$STUB_LOG_DIR/$id.pid.tmp" "$STUB_LOG_DIR/$id.pid"
       # STUB_LEAVE_STAGE models the private stage that a worker killed mid-build
       # leaves behind: removable by the caller, or stuck because a directory
       # without write permission holds a file (a root-owned 0700 stage that the

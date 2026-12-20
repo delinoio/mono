@@ -1,12 +1,12 @@
 diff --git a/dist/node/ssg/renderPages.js b/dist/node/ssg/renderPages.js
-index efeee298c8603cbb3f25ef89f0a1ab1bc1e6c881..94fe23db542d2f950a48281f6fbe452220802cf9 100644
+index 7c22696938118c6ba2766aef062424975bfcb1ba..ffa0dc89c5e5a223f2b6a28ac7908f2d1f0a87ae 100644
 --- a/dist/node/ssg/renderPages.js
 +++ b/dist/node/ssg/renderPages.js
 @@ -11,15 +11,32 @@ import { hintSSGFailed } from "../logger/hint.js";
  import { renderHtmlTemplate } from "./renderHtmlTemplate.js";
  const picocolors = rspackRequire("../../node_modules/.pnpm/picocolors@1.1.1/node_modules/picocolors/picocolors.js");
  var picocolors_default = /*#__PURE__*/ compatGetDefaultExport(picocolors);
-+// Delino patch: Rspress 2.1.3 renders one synthetic `404.html` for the whole
++// Delino patch: Rspress 2.1.6 renders one synthetic `404.html` for the whole
 +// site, in the default language. A static host that serves the closest
 +// `404.html` of a missing URL (Cloudflare Pages) then answers a missing
 +// `/ko/...` URL with the default-language page, and the client hydrates it as
@@ -63,7 +63,7 @@ index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..b2b59a6aa6d1beb7b4823c3f2167dd82
 -    }
 +    // Delino patch: the language of a synthetic 404 page comes from the leading
 +    // route segment only (after the version segment, when a version leads).
-+    // Rspress 2.1.3 accepts a language name in either of the first two segments,
++    // Rspress 2.1.6 accepts a language name in either of the first two segments,
 +    // so `/guide/ko` resolved to Korean on the client while the static `404.html`
 +    // for that path is rendered in English, a hydration mismatch. Remove this
 +    // patch when upstream matches the language at its route position.
@@ -91,7 +91,7 @@ index b8a12b56a6532627ba60f5afdb2246ed0e894c26..dc1e8a0115895701101f5732ff2215bf
  function isEqualPath(a, b) {
      return utils_removeBase(normalizeHref(removeHash(a), true)) === utils_removeBase(normalizeHref(removeHash(b), true));
  }
-+// Rspress 2.1.3 decodes the whole link, query and hash included, before it
++// Rspress 2.1.6 decodes the whole link, query and hash included, before it
 +// splits them off. An encoded `?`, `#` or `%` in a query value then changes
 +// the URL, and a literal `%` throws a URIError. Normalize only the pathname of
 +// an absolute internal link and keep the raw query and hash as they are.
@@ -153,7 +153,7 @@ index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37a
    object-fit: contain;
    flex: 0 0 16px;
 diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
-index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..0dfb5876313a8d217d3d9d1e6195410e2f3b124b 100644
+index 1526a9d2dcc1cf9a9581f537c4d288bb0984436b..5a72fcb75870006aa91b93a316f8b50bc69cb554 100644
 --- a/dist/theme/components/Nav/NavMenu.js
 +++ b/dist/theme/components/Nav/NavMenu.js
 @@ -1,8 +1,8 @@
@@ -168,14 +168,14 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..0dfb5876313a8d217d3d9d1e6195410e
  import { NavListContext } from "../NavList/context.js";
  import { useLangsMenu, useVersionsMenu } from "./hooks.js";
  import "./NavMenu.css";
-@@ -100,15 +100,86 @@ function NavMenuDivider() {
+@@ -102,16 +102,89 @@ function NavMenuDivider() {
          className: "rp-nav-menu__divider"
      });
  }
-+// Rspress 2.1.3 uses a hover-only trigger for desktop languages.
++// Rspress 2.1.6 uses a hover-only trigger for desktop languages.
 +// Remove this patch when the default desktop trigger supports keyboard use.
  function NavLangs() {
-     const { items, activeValue } = useLangsMenu();
+     const { items, activeValue, onLocaleSelect } = useLangsMenu();
 -    return items.length > 1 ? /*#__PURE__*/ jsx(NavMenuItemWithChildren, {
 -        menuItem: {
 -            text: activeValue,
@@ -214,10 +214,14 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..0dfb5876313a8d217d3d9d1e6195410e
 +    return jsxs("div", {
 +        className: "rp-nav-menu__item",
 +        ref: container,
++        // Rspress 2.1.6 remembers the chosen language from these capture handlers.
++        onClickCapture: onLocaleSelect,
++        onAuxClickCapture: onLocaleSelect,
 +        onPointerEnter: (event) => {
 +            if (event.pointerType === 'mouse') setOpenBy(current => current ?? 'hover');
          },
--        activeMatcher: (item)=>item.text === activeValue
+-        activeMatcher: (item)=>item.text === activeValue,
+-        onLocaleSelect: onLocaleSelect
 -    }) : null;
 +        onPointerLeave: (event) => {
 +            if (openBy === 'hover' && !event.currentTarget.contains(document.activeElement)) {
@@ -262,12 +266,13 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..0dfb5876313a8d217d3d9d1e6195410e
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
 diff --git a/dist/theme/components/Nav/hooks.js b/dist/theme/components/Nav/hooks.js
-index 056af6c932f569759c2fcf98fdada125dc71b80d..32c03e067df86e85a37f67fb9b5a0399435d6694 100644
+index 85438b0057f55c9070d21b86f4ee42def408fb27..9be741dfe4d147f91fb9c22e3ab106bdee2a8f3b 100644
 --- a/dist/theme/components/Nav/hooks.js
 +++ b/dist/theme/components/Nav/hooks.js
-@@ -1,8 +1,17 @@
+@@ -1,9 +1,18 @@
  import { addLeadingSlash, normalizeHrefInRuntime, removeBase, useLocation, usePage, useSite, useVersion } from "@rspress/core/runtime";
-+// Rspress 2.1.3 passes `pathname + search` through `normalizeHrefInRuntime`,
+ import { getLocaleStorageKey } from "@rspress/shared";
++// Rspress 2.1.6 passes `pathname + search` through `normalizeHrefInRuntime`,
 +// which decodes the whole string before it splits off the query. An encoded
 +// `?`, `#` or `%` in a query value then changes the URL, and a literal `%`
 +// throws a URIError. Rewrite only the pathname and append the raw query
@@ -284,7 +289,7 @@ index 056af6c932f569759c2fcf98fdada125dc71b80d..32c03e067df86e85a37f67fb9b5a0399
      let versionPart = '';
      let langPart = '';
      const parts = url.split('/').filter(Boolean);
-@@ -35,14 +44,14 @@ function useLangsMenu() {
+@@ -49,14 +58,14 @@ function useLangsMenu() {
              const isCurrentLang = item.lang === currentLang;
              return {
                  text: item?.label,
@@ -370,7 +375,7 @@ index c10777940c4edbaefe629507ebff5a0f210caca4..707f3147b672f293d047b9d28feb64a2
    align-items: center;
    display: flex;
 diff --git a/dist/theme/components/NavScreen/NavScreenLangs.js b/dist/theme/components/NavScreen/NavScreenLangs.js
-index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcfdb93e756 100644
+index 8af4c4761d20551d7f5c6ffb86c1a4bd608c9ca1..fdd87fe967daaf7791bc22f8affa625749e9d388 100644
 --- a/dist/theme/components/NavScreen/NavScreenLangs.js
 +++ b/dist/theme/components/NavScreen/NavScreenLangs.js
 @@ -1,30 +1,49 @@
@@ -384,10 +389,10 @@ index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcf
  import { Link } from "@rspress/core/theme";
  import clsx from "clsx";
  import { SvgDown } from "./NavScreenMenuItem.js";
-+// Rspress 2.1.3 uses a click-only row and clips the collapsed links.
++// Rspress 2.1.6 uses a click-only row and clips the collapsed links.
 +// Remove this patch when the default compact disclosure supports keyboard use.
  function NavScreenLangs() {
-     const { items, activeValue } = useLangsMenu();
+     const { items, activeValue, onLocaleSelect } = useLangsMenu();
      const [isOpen, setIsOpen] = useState(false);
      const t = useI18n();
 -    return items.length > 1 ? /*#__PURE__*/ jsxs(Fragment, {
@@ -430,13 +435,15 @@ index 31887574a42b4af868b42588e2448ad5bbc5dcea..bb01e12537858f80fcfaa289feccafcf
                                  className: `rp-nav-screen-langs__icon ${isOpen ? 'rp-nav-screen-langs__icon--open' : ''}`
                              })
                          ]
-@@ -32,10 +51,13 @@ function NavScreenLangs() {
+@@ -32,12 +51,15 @@ function NavScreenLangs() {
                  ]
              }),
              /*#__PURE__*/ jsx("div", {
 +                id: panelId,
 +                inert: !isOpen,
                  className: "rp-nav-screen-langs-group",
+                 onClickCapture: onLocaleSelect,
+                 onAuxClickCapture: onLocaleSelect,
                  style: {
                      display: 'grid',
                      gridTemplateRows: isOpen ? '1fr' : '0fr',
@@ -601,7 +608,7 @@ index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf06177353071 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab9152dcc1c89 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,28 +1,41 @@
@@ -1010,10 +1017,10 @@ index 970c744f3843a19e0d0b2833ebd0c697d0f9a872..860e95778b970b1ebbaa565a9333ff0f
          scheduleQuery(()=>{
              runQuery(value, requestId);
 diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132cc385294a 100644
+index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..61c5ef9685fdeca65e83e3a47519f33d516b472c 100644
 --- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
 +++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-@@ -1,25 +1,78 @@
+@@ -1,22 +1,75 @@
  import { jsx } from "react/jsx-runtime";
 -import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
 +import { disableBodyScroll, enableBodyScroll } from "body-scroll-lock";
@@ -1069,11 +1076,10 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132c
 +                });
 +            }
          };
-     }, [
--        isSidebarOpen
++    }, [
 +        isSidebarOpen,
 +        isNarrow
-     ]);
++    ]);
 +    // Remove this patch when Rspress supports Escape dismissal for the drawer.
 +    useEffect(()=>{
 +        if (!isSidebarOpen) return;
@@ -1090,12 +1096,9 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132c
 +        // Let controls and disclosures on the document handle Escape first.
 +        window.addEventListener('keydown', dismissOnEscape);
 +        return ()=>window.removeEventListener('keydown', dismissOnEscape);
-+    }, [
-+        isSidebarOpen
-+    ]);
-     useClickOutside([
-         sidebarMenuRef,
-         sidebarLayoutRef
+     }, [
+         isSidebarOpen
+     ]);
 @@ -52,6 +105,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
          sidebarMenu,
          isOutlineOpen,

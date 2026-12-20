@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+// modeOffered reports whether the agent offers mode id, as a session mode
+// or as a value of a configuration option of category MODE.
+func (b *Bridge) modeOfferedLocked(id string) bool {
+	if slices.ContainsFunc(b.availableModes, func(m acp.SessionMode) bool { return m.ID == id }) {
+		return true
+	}
+	if option, ok := b.modeConfigOptionLocked(); ok {
+		return slices.ContainsFunc(option.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
+	}
+	return false
+}
+
+func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
+	for _, option := range b.configOptions {
+		if option.Option.GetCategory() == sandcrewv1.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE {
+			return option, true
+		}
+	}
+	return normalize.ConfigOption{}, false
+}
+
+// setAgentMode switches the agent mode with session/set_mode, or with the
+// configuration option of category MODE when the agent has no session
+// modes or advertises id only as a value of that option. A dedicated mode id
+// always uses session/set_mode. An id that neither list advertises goes to
+// the dedicated path when the agent has session modes, so the agent rejects
+// it there. Without emitMode, the caller publishes mode and permission together.
+func (b *Bridge) setAgentMode(id string, emitMode bool) error {
+	b.mu.Lock()
+	modeOption, hasModeOption := b.modeConfigOptionLocked()
+	dedicated := slices.ContainsFunc(b.availableModes, func(m acp.SessionMode) bool { return m.ID == id })
+	configOnly := hasModeOption && !dedicated && slices.ContainsFunc(modeOption.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
+	useModes := len(b.availableModes) > 0 && !configOnly
+	lastModeUpdate := b.sessionModeUpdate
+	b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
+	defer cancel()
+	switch {
+	case useModes:
+		if err := b.currentAgent().SetMode(ctx, id); err != nil {
+			return err
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		// An update during the request can report a different effective mode.
+		if b.sessionModeUpdate == lastModeUpdate {
+			b.currentModeID = id
+			if emitMode {
+				b.emitModeChangedLocked()
+			}
+		}
+		return nil
+	case hasModeOption:
+		return b.setConfigOption(ctx, modeOption.Option.GetConfigOptionId(), configValue(modeOption, id), emitMode)
+	default:
+		return errors.New("the agent offers no modes")
+	}
+}
+
+// applyModeID switches the agent mode. See optionOutcome for the result;
+// atStart is true for the start configuration.
+func (b *Bridge) applyModeID(id string, atStart bool) optionOutcome {
+	if err := b.setAgentMode(id, true); err != nil {
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)), atStart)
+	}
+	return optionContinue
+}
+
+// applyPermissionMode switches between AUTO_APPROVE and ASK: it switches
+// the agent to the vendor's auto-approve or asking mode when the agent
+// offers it, and in AUTO_APPROVE it answers the pending requests.
+//
+// When the agent rejects the vendor mode and keepOnReject is true, the
+// session keeps its permission mode: after a rejected switch to ASK the
+// agent can still run in its auto-approve mode, where it asks nothing. At
+// start (keepOnReject false) there is no previous mode; the agent then
+// stays in its initial mode, and the bridge answers the requests that the
+// agent sends according to the requested mode.
+//
+// It reports a stop or a lost adapter, before it changes or publishes the
+// permission mode, when the vendor mode call ended that way (see
+// optionOutcome). keepOnReject is false only for the start configuration.
+func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) optionOutcome {
+	target := b.spec.AskModeID
+	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
+		target = b.spec.AutoApproveModeID
+	}
+	b.mu.Lock()
+	offered := target != "" && b.modeOfferedLocked(target)
+	switchMode := offered && b.currentModeID != target
+	if switchMode && !keepOnReject {
+		// Publish the advertised mode, from a dedicated session mode or from
+		// the configuration option projection, before the startup switch.
+		b.emitModeChangedLocked()
+	}
+	b.mu.Unlock()
+	if target != "" && !offered {
+		b.logger.Info("the agent does not offer the vendor mode; the bridge answers permission requests", "mode_id", target, "permission_mode", mode.String())
+	}
+	if switchMode {
+		if err := b.setAgentMode(target, false); err != nil {
+			if outcome := b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)), !keepOnReject); outcome != optionContinue {
+				return outcome
+			}
+			if keepOnReject {
+				return optionContinue
+			}
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.permissionMode = mode
+	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
+		ids := make([]string, 0, len(b.pending))
+		for requestID := range b.pending {
+			ids = append(ids, requestID)
+		}
+		slices.Sort(ids)
+		for _, requestID := range ids {
+			if optionID, ok := allowOption(b.pending[requestID].options); ok {
+				b.resolveLocked(requestID, acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: optionID}, true)
+			}
+		}
+	}
+	b.emitModeChangedLocked()
+	return optionContinue
+}
+
+// applyConfigOption sets a configuration option. See optionOutcome for the
+// result; atStart is true for the start configuration.
+func (b *Bridge) applyConfigOption(configID, valueID string, atStart bool) optionOutcome {
+	b.mu.Lock()
+	var value any = valueID
+	for _, option := range b.configOptions {
+		if option.Option.GetConfigOptionId() == configID {
+			value = configValue(option, valueID)
+		}
+	}
+	b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
+	defer cancel()
+	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)), atStart)
+	}
+	return optionContinue
+}
+
+// configValue returns the ACP value of a configuration choice: a JSON boolean
+// for the choices of a boolean option, otherwise the value ID.
+func configValue(option normalize.ConfigOption, valueID string) any {
+	if option.Boolean {
+		switch valueID {
+		case normalize.BooleanTrue:
+			return true
+		case normalize.BooleanFalse:
+			return false
+		}
+	}
+	return valueID
+}
+
+func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
+	raws, sequence, err := b.currentAgent().SetConfigOption(ctx, configID, value)
+	if err != nil {
+		return err
+	}
+	options, err := normalize.ConfigOptions(raws)
+	if err != nil {
+		return agent.ErrMalformedConfigOptionsReply
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replaceConfigOptionsLocked(options, sequence, emitMode)
+	return nil
+}
+
+// replaceConfigOptionsLocked accepts snapshots in wire order. A notification
+// can reach the bridge while a caller is still waiting to apply an earlier reply.
+func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, emitMode bool) {
+	if sequence <= b.configSequence {
+		return
+	}
+	b.configSequence = sequence
+	b.configOptions = options
+	if b.configReady {
+		modeChanged := b.projectConfigModeLocked()
+		b.emitConfigOptionsLocked()
+		if modeChanged && emitMode {
+			b.emitModeChangedLocked()
+		}
+	}
+}
+
+// projectConfigModeLocked uses the MODE option when the agent offers no
+// dedicated session modes. Removing the option clears the mode it supplied.
+func (b *Bridge) projectConfigModeLocked() bool {
+	if len(b.availableModes) > 0 {
+		return false
+	}
+	previous := b.currentModeID
+	if option, ok := b.modeConfigOptionLocked(); ok {
+		b.currentModeID = option.Option.GetCurrentValueId()
+		b.modeFromConfig = true
+	} else if b.modeFromConfig {
+		b.currentModeID = ""
+		b.modeFromConfig = false
+	}
+	return b.currentModeID != previous
+}
+
+// optionOutcome is the result of an option change call.
+type optionOutcome int
+
+const (
+	// optionContinue: the agent applied the change, or rejected it and the
+	// rejection was reported; the caller goes on.
+	optionContinue optionOutcome = iota
+	// optionStopped: a bridge stop canceled the call. It is no rejection by
+	// the agent, and no event is written.
+	optionStopped
+	// optionAdapterLost: the adapter connection closed during a start
+	// configuration call. The adapter did not reject the change, so no
+	// OPTION_REJECTED is written; the caller fails the start.
+	optionAdapterLost
+)
+
+// optionChangeError reports a failed option change. A call that the bridge
+// stop canceled is the bridge's own cancellation, not a rejection by the
+// agent: it writes no event and reports optionStopped. A closed adapter
+// connection during the start configuration (atStart) writes no event and
+// reports optionAdapterLost, because no IDLE can follow an adapter that ended.
+// A deadline error of the call (callTimeout), every other adapter error and a
+// closed connection after the start stay reported as OPTION_REJECTED.
+func (b *Bridge) optionChangeError(err error, rejection string, atStart bool) optionOutcome {
+	if b.canceledByStop(err) {
+		b.logger.Info("option change canceled by the stop", "error", err)
+		return optionStopped
+	}
+	if atStart && errors.Is(err, acp.ErrClosed) {
+		b.logger.Error("the agent ended during the start configuration", "error", err)
+		return optionAdapterLost
+	}
+	if errors.Is(err, agent.ErrMalformedConfigOptionsReply) {
+		b.ProtocolError(err)
+		return optionContinue
+	}
+	b.logger.Warn("option rejected", "error_kind", "OPTION_REJECTED", "error", rejection)
+	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED, rejection)
+	return optionContinue
+}

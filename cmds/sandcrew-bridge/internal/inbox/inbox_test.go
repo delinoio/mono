@@ -159,3 +159,30 @@ func skipWhereRenamingTheWatchedDirectoryIsSilent(t *testing.T) {
 		t.Skip("Windows keeps the directory watch after a rename and reports no event")
 	}
 }
+
+// TestLostReportsASilentlyDroppedWatch removes the watch without an event,
+// as kqueue does when it reports a rename together with a write.
+func TestLostReportsASilentlyDroppedWatch(t *testing.T) {
+	box, err := New(filepath.Join(t.TempDir(), "inbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifier, err := box.Notify()
+	if err != nil {
+		t.Fatalf("Notify() = %v", err)
+	}
+	defer notifier.Close()
+	if err := notifier.watcher.Remove(box.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-notifier.Lost():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no loss report for the dropped watch")
+	}
+	select {
+	case <-notifier.C():
+	default:
+		t.Error("the loss did not signal a rescan")
+	}
+}

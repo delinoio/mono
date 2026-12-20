@@ -23,11 +23,11 @@ import (
 )
 
 func database(ctx context.Context) (*gateway, error) {
-	key, err := base64.StdEncoding.DecodeString(os.Getenv("DELINO_GATEWAY_MASTER_KEY"))
+	key, err := base64.StdEncoding.DecodeString(os.Getenv("MASTER_KEY"))
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("DELINO_GATEWAY_MASTER_KEY must encode 32 bytes")
+		return nil, errors.New("MASTER_KEY must encode 32 bytes")
 	}
-	db, err := store.Open[state](ctx, os.Getenv("DELINO_GATEWAY_DATABASE_URL"), "delino-gateway", key)
+	db, err := store.Open[state](ctx, os.Getenv("DATABASE_URL"), "delino-gateway", key)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,12 @@ func Bootstrap(ctx context.Context, email, password string) (any, error) {
 }
 
 func (g *gateway) configureServer(ctx context.Context) error {
-	for name, dest := range map[string]*time.Duration{"DELINO_GATEWAY_REQUEST_TTL": &g.requestTTL, "DELINO_GATEWAY_USAGE_TTL": &g.usageTTL, "DELINO_GATEWAY_AUDIT_TTL": &g.auditTTL, "DELINO_GATEWAY_IDEMPOTENCY_TTL": &g.idempotencyTTL} {
+	for name, dest := range map[string]*time.Duration{
+		"REQUEST_TTL":     &g.requestTTL,
+		"USAGE_TTL":       &g.usageTTL,
+		"AUDIT_TTL":       &g.auditTTL,
+		"IDEMPOTENCY_TTL": &g.idempotencyTTL,
+	} {
 		if val, ok := os.LookupEnv(name); ok {
 			d, err := time.ParseDuration(val)
 			if err != nil || d <= 0 {
@@ -71,35 +76,35 @@ func (g *gateway) configureServer(ctx context.Context) error {
 			*dest = d
 		}
 	}
-	if raw, ok := os.LookupEnv("DELINO_GATEWAY_OPENAI_BILLING"); ok {
+	if raw, ok := os.LookupEnv("OPENAI_BILLING"); ok {
 		var err error
 		g.billing, err = billingSources(raw, g.usageTTL)
 		if err != nil {
-			return errors.New("invalid DELINO_GATEWAY_OPENAI_BILLING")
+			return errors.New("invalid OPENAI_BILLING")
 		}
 	}
 	g.stopAttempts = 1
-	if v, ok := os.LookupEnv("DELINO_GATEWAY_STOP_ATTEMPTS"); ok {
+	if v, ok := os.LookupEnv("STOP_ATTEMPTS"); ok {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 20 {
-			return errors.New("invalid DELINO_GATEWAY_STOP_ATTEMPTS")
+			return errors.New("invalid STOP_ATTEMPTS")
 		}
 		g.stopAttempts = n
 	}
-	if raw, ok := os.LookupEnv("DELINO_GATEWAY_HYBRID"); ok {
+	if raw, ok := os.LookupEnv("HYBRID"); ok {
 		var cfg hybrid.Config
 		if decode([]byte(raw), &cfg) != nil {
 			return hybrid.ErrConfig
 		}
-		cfg.Token = os.Getenv("DELINO_GATEWAY_HYBRID_TOKEN")
-		cfg.SigningKey, _ = base64.StdEncoding.DecodeString(os.Getenv("DELINO_GATEWAY_HYBRID_SIGNING_KEY"))
+		cfg.Token = os.Getenv("HYBRID_TOKEN")
+		cfg.SigningKey, _ = base64.StdEncoding.DecodeString(os.Getenv("HYBRID_SIGNING_KEY"))
 		client, err := hybrid.New(cfg)
 		if err != nil {
 			return err
 		}
 		g.cloud = client
 	}
-	issuer, client := os.Getenv("DELINO_GATEWAY_OIDC_ISSUER"), os.Getenv("DELINO_GATEWAY_OIDC_CLIENT_ID")
+	issuer, client := os.Getenv("OIDC_ISSUER"), os.Getenv("OIDC_CLIENT_ID")
 	if issuer != "" || client != "" {
 		var err error
 		g.oidc, err = identity.NewVerifier(ctx, issuer, client)
@@ -150,7 +155,7 @@ func (g *gateway) handler(console http.Handler) http.Handler {
 }
 
 func Serve(ctx context.Context, console http.Handler) error {
-	addr := os.Getenv("DELINO_GATEWAY_ADDR")
+	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}

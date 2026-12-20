@@ -227,7 +227,7 @@ function revision(cwd, value) {
   }
   if (value === EMPTY_TREE_COMMIT_SHA && !commitExists(cwd, value)) {
     // The `changes` job created this comparison commit in another checkout and
-    // never pushed it, so a job that runs elsewhere (`quality`) lacks it. Its
+    // never pushed it, so a job that runs elsewhere (`format`) lacks it. Its
     // content is fixed, so recreating it yields the same SHA. Only this exact
     // SHA is recreated; every other missing revision still fails below.
     if (createEmptyTreeCommit(cwd) !== EMPTY_TREE_COMMIT_SHA) {
@@ -553,7 +553,7 @@ export function stagedFormatFiles(start) {
 // runs without installed dependencies, so it cannot evaluate the Rstack
 // exclusions, and the probe's "cannot run" fallback would wrongly reject an
 // excluded name. The planner only counts the selected names (it never passes
-// them on as path arguments); the `quality` job's formatter runs with Rstack
+// them on as path arguments); the `format` job's formatter runs with Rstack
 // installed and gives the verdict.
 export const NonUtf8Policy = Object.freeze({
   Fail: "fail",

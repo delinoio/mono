@@ -34,10 +34,9 @@ async function run(command, args) {
 }
 
 async function main() {
-  const missing = [
-    "DELINO_GATEWAY_DATABASE_URL",
-    "DELINO_GATEWAY_MASTER_KEY",
-  ].filter((name) => !process.env[name]?.trim());
+  const missing = ["DATABASE_URL", "MASTER_KEY"].filter(
+    (name) => !process.env[name]?.trim(),
+  );
   if (missing.length) {
     console.error(JSON.stringify({ event: "gateway_dev_skipped", missing }));
     return 0;

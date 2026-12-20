@@ -43,7 +43,7 @@ type endpoint struct {
 // reference its local name, never a URL or signing credential.
 func lookup(workspace, destination string) (endpoint, bool) {
 	var all []endpoint
-	if decode([]byte(os.Getenv("DELINO_GATEWAY_WEBHOOKS")), &all) != nil {
+	if decode([]byte(os.Getenv("WEBHOOKS")), &all) != nil {
 		return endpoint{}, false
 	}
 	var selected endpoint

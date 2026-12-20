@@ -32,7 +32,9 @@ All five components use Apache-2.0. Keep the core outside the FSL-licensed `serv
 
 ## Cross-Domain Invariants
 
-Use `delino-gateway` for the executable and distribution, `DELINO_GATEWAY_` for installation and CLI environment variables, `delino.gateway.v1` for Connect services and `X-Delino-Gateway-` for gateway-specific HTTP headers. Update the console, CLI, Hybrid peer and webhook consumers together.
+Use unprefixed server settings such as `DATABASE_URL` and `MASTER_KEY`. Keep the `DELINO_GATEWAY_` prefix for CLI and test variables.
+
+Use `delino-gateway` for the executable and distribution, `delino.gateway.v1` for Connect services and `X-Delino-Gateway-` for gateway-specific HTTP headers. Update the console, CLI, Hybrid peer and webhook consumers together.
 
 Manage all client surfaces through the same versioned Connect service. Separate authority to manage a scope from consumption within a workspace. Preserve request identity and logical key identity across retries and rotations. Keep content and credentials local. Never execute model tools. Only explicit authorization permits sharing upstream capacity.
 

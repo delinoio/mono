@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/delinoio/mono/go/sandrun"
+)
+
+// Exec.
+
+func (a *app) sessionExec(ctx context.Context, name string, args []string) error {
+	fs := a.newFlags(name)
+	var envs multiFlag
+	fs.Var(&envs, "env", "environment variable KEY=VALUE (repeatable)")
+	cwd := fs.String("cwd", "", "working directory: an absolute guest path or a path relative to the workspace")
+	timeout := fs.String("timeout", "", "stop the command after this long, for example 10m")
+	rest, _, err := a.parseUntil(fs, args, 2)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 1 && rest[1] == "--" {
+		rest = append(rest[:1:1], rest[2:]...)
+	}
+	if len(rest) < 2 {
+		return usageErr("usage: %s", commandUsage(name, nil))
+	}
+	env := map[string]string{}
+	for _, kv := range envs {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return usageErr("--env must be KEY=VALUE")
+		}
+		env[k] = v
+	}
+	d, err := parseDuration("timeout", *timeout)
+	if err != nil {
+		return err
+	}
+	org, c, err := a.orgSetup()
+	if err != nil {
+		return err
+	}
+	w := newExecWriter(ctx, a)
+	res, err := c.Exec(ctx, sandrun.ExecParams{
+		OrganizationID: org, DevSessionID: rest[0], Command: rest[1:], Env: env,
+		WorkingDirectory: *cwd, Timeout: d, OnEvent: w.event,
+	})
+	return a.finishExec(ctx, rest[0], w, res, err)
+}
+
+func (a *app) sessionAttach(ctx context.Context, name string, args []string) error {
+	fs := a.newFlags(name)
+	so := fs.Int64("stdout-offset", 0, "next stdout byte offset")
+	se := fs.Int64("stderr-offset", 0, "next stderr byte offset")
+	rest, err := a.positional(fs, args, "session-id", "exec-id")
+	if err != nil {
+		return err
+	}
+	// The API rejects a negative offset as invalid_argument, which the SDK would
+	// report as a stream failure (exit 255). Reject it locally as a usage error.
+	if *so < 0 {
+		return usageErr("--stdout-offset must not be negative")
+	}
+	if *se < 0 {
+		return usageErr("--stderr-offset must not be negative")
+	}
+	org, c, err := a.orgSetup()
+	if err != nil {
+		return err
+	}
+	w := newExecWriter(ctx, a)
+	res, err := c.AttachExec(ctx, sandrun.AttachParams{OrganizationID: org, DevSessionID: rest[0], ExecID: rest[1], StdoutOffset: *so, StderrOffset: *se, OnEvent: w.event})
+	return a.finishExec(ctx, rest[0], w, res, err)
+}
+
+// errOutputAbandoned reports that a write to standard output or standard
+// error was still blocked when the command context ended.
+var errOutputAbandoned = errors.New("output write abandoned after interrupt")
+
+// cancelableWriter writes to w but stops waiting when ctx ends. A write to a
+// full pipe blocks until a reader drains it, so without this the first
+// interrupt could not reach the exit handling of the exec and attach streams
+// while the consumer of standard output is stalled.
+//
+// The abandoned write keeps running in its own goroutine until the process
+// exits, and its outcome is unknown. Every later write fails immediately with
+// errOutputAbandoned, so no later data can interleave with the unfinished one.
+type cancelableWriter struct {
+	ctx       context.Context
+	w         io.Writer
+	abandoned bool
+}
+
+func (c *cancelableWriter) Write(p []byte) (int, error) {
+	if c.abandoned {
+		return 0, errOutputAbandoned
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := c.w.Write(p)
+		done <- result{n, err}
+	}()
+	select {
+	case r := <-done:
+		return r.n, r.err
+	case <-c.ctx.Done():
+	}
+	// Prefer a write that finished at the same time as the cancellation.
+	select {
+	case r := <-done:
+		return r.n, r.err
+	default:
+	}
+	c.abandoned = true
+	return 0, errOutputAbandoned
+}
+
+// execWriter writes raw output in text mode and decodes each stream in JSON mode.
+type execWriter struct {
+	a              *app
+	ctx            context.Context // Ends the wait for a blocked write; nil waits without limit.
+	stdout, stderr utf8Stream
+	writeErr       error
+	outW, errW     io.Writer
+}
+
+func newExecWriter(ctx context.Context, a *app) *execWriter {
+	return &execWriter{a: a, ctx: ctx}
+}
+
+// stdoutWriter returns the writer for standard output.
+func (w *execWriter) stdoutWriter() io.Writer {
+	if w.ctx == nil {
+		return w.a.env.Stdout
+	}
+	if w.outW == nil {
+		w.outW = &cancelableWriter{ctx: w.ctx, w: w.a.env.Stdout}
+	}
+	return w.outW
+}
+
+// stderrWriter returns the writer for the standard error stream of the command.
+func (w *execWriter) stderrWriter() io.Writer {
+	if w.ctx == nil {
+		return w.a.env.Stderr
+	}
+	if w.errW == nil {
+		w.errW = &cancelableWriter{ctx: w.ctx, w: w.a.env.Stderr}
+	}
+	return w.errW
+}
+
+func (w *execWriter) event(ev sandrun.ExecEvent) error {
+	stdout, stderr := w.stdout.snapshot(), w.stderr.snapshot()
+	err := w.writeEvent(ev)
+	if errors.Is(err, errOutputAbandoned) {
+		// The interrupt ended the wait for a blocked write. Do not record it as
+		// a write failure, so finishExec reports the interrupt. The event was
+		// not acknowledged: restore the decoder state so the resume offsets
+		// stay at the last acknowledged byte. The SDK wraps the error in
+		// ExecStreamError to retain its own offsets.
+		w.stdout, w.stderr = stdout, stderr
+		return err
+	}
+	// The SDK wraps a callback error in ExecStreamError to retain replay offsets.
+	w.writeErr = err
+	return w.writeErr
+}
+
+func (w *execWriter) writeEvent(ev sandrun.ExecEvent) error {
+	a := w.a
+	if a.fmt == FormatJSON {
+		switch ev.Kind {
+		case sandrun.ExecEventStdout, sandrun.ExecEventStderr:
+			stream := w.stream(ev.Kind)
+			if ev.Offset != stream.next {
+				if err := w.flush(ev.Kind, ev.ExecID); err != nil {
+					return err
+				}
+			}
+			offset, data := stream.decode(ev.Offset, ev.Data)
+			if data == "" {
+				return nil
+			}
+			return w.writeOutput(ev.Kind, ev.ExecID, offset, data)
+		case sandrun.ExecEventOutputTruncated:
+			if !ev.MissingStdout.Empty() {
+				if err := w.flush(sandrun.ExecEventStdout, ev.ExecID); err != nil {
+					return err
+				}
+			}
+			if !ev.MissingStderr.Empty() {
+				if err := w.flush(sandrun.ExecEventStderr, ev.ExecID); err != nil {
+					return err
+				}
+			}
+			return writeJSON(w.stdoutWriter(), map[string]any{
+				"event": ev.Kind.String(), "exec_id": ev.ExecID,
+				"missing_stdout": ev.MissingStdout, "missing_stderr": ev.MissingStderr,
+			})
+		default:
+			return writeJSON(w.stdoutWriter(), map[string]any{"event": ev.Kind.String(), "exec_id": ev.ExecID})
+		}
+	}
+	switch ev.Kind {
+	case sandrun.ExecEventStdout:
+		_, err := w.stdoutWriter().Write(ev.Data)
+		return err
+	case sandrun.ExecEventStderr:
+		_, err := w.stderrWriter().Write(ev.Data)
+		return err
+	case sandrun.ExecEventOutputTruncated:
+		var parts []string
+		if !ev.MissingStdout.Empty() {
+			parts = append(parts, fmt.Sprintf("stdout bytes %d to %d", ev.MissingStdout.From, ev.MissingStdout.To))
+		}
+		if !ev.MissingStderr.Empty() {
+			parts = append(parts, fmt.Sprintf("stderr bytes %d to %d", ev.MissingStderr.From, ev.MissingStderr.To))
+		}
+		return a.warnf("output was lost: %s", strings.Join(parts, " and "))
+	}
+	return nil
+}
+
+func (w *execWriter) stream(kind sandrun.ExecEventKind) *utf8Stream {
+	if kind == sandrun.ExecEventStderr {
+		return &w.stderr
+	}
+	return &w.stdout
+}
+
+func (w *execWriter) writeOutput(kind sandrun.ExecEventKind, execID string, offset int64, data string) error {
+	return writeJSON(w.stdoutWriter(), map[string]any{
+		"event": kind.String(), "exec_id": execID, "offset": offset, "data": data,
+	})
+}
+
+func (w *execWriter) flush(kind sandrun.ExecEventKind, execID string) error {
+	stream := w.stream(kind)
+	stream.invalidRun = false
+	if len(stream.pending) == 0 {
+		return nil
+	}
+	offset := stream.resumeOffset(stream.next)
+	stream.pending = stream.pending[:0]
+	return w.writeOutput(kind, execID, offset, string(utf8.RuneError))
+}
+
+func (w *execWriter) flushAll(execID string) error {
+	if err := w.flush(sandrun.ExecEventStdout, execID); err != nil {
+		return err
+	}
+	return w.flush(sandrun.ExecEventStderr, execID)
+}
+
+// utf8Stream keeps the decoding state between contiguous chunks of one stream.
+type utf8Stream struct {
+	pending    []byte // Up to three bytes of an incomplete rune.
+	next       int64  // Offset after the last byte received.
+	invalidRun bool   // The current malformed run already emitted a replacement.
+}
+
+// snapshot returns a copy of the decoder state that decode and flush cannot
+// change through shared storage.
+func (u utf8Stream) snapshot() utf8Stream {
+	u.pending = append([]byte(nil), u.pending...)
+	return u
+}
+
+func (u *utf8Stream) decode(offset int64, data []byte) (int64, string) {
+	start := offset - int64(len(u.pending))
+	u.next = offset + int64(len(data))
+	if len(u.pending) != 0 {
+		data = append(u.pending, data...)
+	}
+
+	if len(data) != 0 && utf8.Valid(data) {
+		u.pending = u.pending[:0]
+		u.invalidRun = false
+		return start, string(data)
+	}
+
+	var text strings.Builder
+	i := 0
+	for i < len(data) {
+		r, size := utf8.DecodeRune(data[i:])
+		malformed := r == utf8.RuneError && size == 1
+		if malformed && !utf8.FullRune(data[i:]) {
+			break
+		}
+		if !malformed || !u.invalidRun {
+			if text.Len() == 0 {
+				start += int64(i)
+			}
+			text.WriteRune(r)
+		}
+		u.invalidRun = malformed
+		i += size
+	}
+	u.pending = append(u.pending[:0], data[i:]...)
+	return start, text.String()
+}
+
+func (u *utf8Stream) resumeOffset(receivedOffset int64) int64 {
+	if len(u.pending) != 0 {
+		return u.next - int64(len(u.pending))
+	}
+	return receivedOffset
+}
+
+// finishExec maps an exec result to the exit status of the ownsand sandbox
+// exec rules.
+func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res *sandrun.ExecResult, err error) error {
+	if w.writeErr != nil {
+		return &exitError{code: ExitError, msg: w.writeErr.Error()}
+	}
+	jsonMode := a.fmt == FormatJSON
+	if err != nil {
+		var se *sandrun.ExecStreamError
+		if !errors.As(err, &se) {
+			// The server rejected the exec before it ran.
+			return err
+		}
+		if ctx.Err() != nil {
+			stdoutOffset, stderrOffset := se.StdoutOffset, se.StderrOffset
+			if jsonMode {
+				stdoutOffset = w.stdout.resumeOffset(stdoutOffset)
+				stderrOffset = w.stderr.resumeOffset(stderrOffset)
+			}
+			hint := a.attachCommand(session, se.ExecID, stdoutOffset, stderrOffset)
+			msg := "interrupted. Command start is unconfirmed. Check with: "
+			if se.Started {
+				msg = "interrupted. Detached from the output stream after the command started. Continue with: "
+			}
+			return &exitError{code: ExitInterrupted, msg: msg + hint}
+		}
+		if jsonMode {
+			if err := w.flushAll(se.ExecID); err != nil {
+				return err
+			}
+			obj := map[string]any{"event": "stream_error", "exec_id": se.ExecID, "message": describeError(se.Err), "stdout_offset": se.StdoutOffset, "stderr_offset": se.StderrOffset, "outcome_unknown": se.OutcomeUnknown}
+			if werr := writeJSON(a.env.Stdout, obj); werr != nil {
+				return werr
+			}
+			return &exitError{code: ExitDataPath}
+		}
+		return &exitError{code: ExitDataPath, msg: "exec stream: " + describeError(err)}
+	}
+	a.logger.Debug("sandrun exec ended", "exec_id", res.ExecID, "result", res.Kind.String())
+	if jsonMode {
+		if err := w.flushAll(res.ExecID); err != nil {
+			return err
+		}
+		obj := map[string]any{"event": res.Kind.String(), "exec_id": res.ExecID, "incomplete": res.Incomplete,
+			"stdout_offset": res.StdoutOffset, "stderr_offset": res.StderrOffset}
+		switch res.Kind {
+		case sandrun.ExecResultExited:
+			if res.ExitCode != nil {
+				obj["exit_code"] = *res.ExitCode
+			}
+			if res.Signal != nil {
+				obj["signal"] = *res.Signal
+			}
+			obj["timed_out"] = res.TimedOut
+		case sandrun.ExecResultFailed:
+			obj["reason"] = enumName(res.FailureReason)
+			obj["message"] = res.FailureMessage
+		case sandrun.ExecResultSandboxEnded:
+			obj["reason"] = res.SandboxEndReason
+		}
+		if err := writeJSON(a.env.Stdout, obj); err != nil {
+			return err
+		}
+		if res.Incomplete {
+			return &exitError{code: ExitDataPath}
+		}
+		return nil
+	}
+	switch res.Kind {
+	case sandrun.ExecResultSandboxEnded:
+		a.errorf("the dev session ended before the command finished (%s)", res.SandboxEndReason)
+	case sandrun.ExecResultFailed:
+		a.errorf("the command could not start (%s): %s", enumName(res.FailureReason), res.FailureMessage)
+	default:
+		if res.TimedOut {
+			a.errorf("the exec timeout stopped the command")
+		}
+	}
+	if res.Incomplete {
+		a.warnf("the output is incomplete")
+	}
+	return &exitError{code: execExitStatus(res)}
+}
+
+func (a *app) attachCommand(sessionID, execID string, stdoutOffset, stderrOffset int64) string {
+	windows := runtime.GOOS == "windows"
+	args := []string{"sandrun", "session", "attach", quoteAttachArg(sessionID, windows), quoteAttachArg(execID, windows)}
+	for _, option := range []struct {
+		name  string
+		value string
+		set   bool
+	}{
+		{"org", a.g.org, a.g.orgSet},
+		{"api-url", a.g.apiURL, a.g.apiURLSet},
+		{"output", a.g.output, a.g.outputSet},
+	} {
+		if option.set {
+			args = append(args, quoteAttachArg("--"+option.name+"="+option.value, windows))
+		}
+	}
+	return strings.Join(args, " ") + fmt.Sprintf(" --stdout-offset %d --stderr-offset %d", stdoutOffset, stderrOffset)
+}
+
+// quoteAttachArg quotes one argument for a POSIX shell or, on Windows, PowerShell.
+func quoteAttachArg(arg string, windows bool) string {
+	if arg != "" && strings.IndexFunc(arg, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			strings.ContainsRune("-._:/=", c))
+	}) == -1 {
+		return arg
+	}
+	if windows {
+		// PowerShell also treats the four typographic single quotes as delimiters.
+		arg = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛").Replace(arg)
+	} else {
+		arg = strings.ReplaceAll(arg, "'", "'\"'\"'")
+	}
+	return "'" + arg + "'"
+}
+
+// execExitStatus applies the first matching rule: lost output 255, sandbox
+// ended 125, command could not start 127, timeout 124, signal 128+N, exit
+// code (255 outside 0 to 255).
+func execExitStatus(res *sandrun.ExecResult) int {
+	switch {
+	case res.Incomplete:
+		return ExitDataPath
+	case res.Kind == sandrun.ExecResultSandboxEnded:
+		return ExitSandboxEnded
+	case res.Kind == sandrun.ExecResultFailed:
+		return ExitCommandNotStart
+	case res.TimedOut:
+		return ExitExecTimedOut
+	case res.Signal != nil:
+		return min(ExitSignalBase+int(*res.Signal), 255)
+	case res.ExitCode != nil && *res.ExitCode >= 0 && *res.ExitCode <= 255:
+		return int(*res.ExitCode)
+	}
+	return ExitDataPath
+}

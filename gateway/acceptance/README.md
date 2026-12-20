@@ -1,6 +1,6 @@
 # Two-replica SDK and CLI rehearsal
 
-Use a disposable local PostgreSQL database. Bootstrap an owner and start two gateway processes with the same database and installation key. Set their `DELINO_GATEWAY_ADDR` values to `127.0.0.1:8080` and `127.0.0.1:8081`. Disable external connections, Hybrid, webhooks, cache, and shadow traffic. Use a new workspace with no real providers and no other writers.
+Use a disposable local PostgreSQL database. Bootstrap an owner and start two gateway processes with the same database and installation key. Set their `ADDR` values to `127.0.0.1:8080` and `127.0.0.1:8081`. Disable external connections, Hybrid, webhooks, cache, and shadow traffic. Use a new workspace with no real providers and no other writers.
 
 Install `uv`, Python 3.12 and the matching Delino Gateway binary. Export the owner's management session token as `DELINO_GATEWAY_TOKEN` and the workspace ID as `DELINO_GATEWAY_WORKSPACE`. Do not use an inference key for these commands. Run the following from the repository root. The script pins the OpenAI, Anthropic and Google Gen AI SDKs and their HTTP clients in its inline dependency list.
 

@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.licenses="Apache-2.0"
 ADD delino-gateway.tar.gz /opt/delino-gateway/
 USER 65532:65532
-ENV DELINO_GATEWAY_ADDR=:8080
+ENV ADDR=:8080
 EXPOSE 8080
 ENTRYPOINT ["/opt/delino-gateway/delino-gateway"]
 CMD ["serve"]

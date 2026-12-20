@@ -562,7 +562,11 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 		left := window.remaining()
 		if left <= 0 {
 			if err := window.err(); err != nil {
-				return err
+				// Wrap the last failure in the recovery deadline error. The
+				// raw failure can be a local transport timeout that wraps
+				// context.DeadlineExceeded, which dataPathOperationError
+				// would take for a cancellation by the caller.
+				return recoveryDeadlineError(err)
 			}
 			return errAuthorizeDeadline
 		}
@@ -585,7 +589,7 @@ func (g *relayGrant) authorize(ctx context.Context, rec *recovery) error {
 			}
 			if window.remaining() <= 0 {
 				if err := window.err(); err != nil {
-					return err
+					return recoveryDeadlineError(err)
 				}
 				return errAuthorizeDeadline
 			}

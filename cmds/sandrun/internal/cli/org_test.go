@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+)
+
+type organizationListFixture struct {
+	sandrunv1connect.UnimplementedOrganizationServiceHandler
+	organizations []*sandrunv1.Organization
+}
+
+func (f organizationListFixture) ListOrganizations(context.Context, *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
+	return connect.NewResponse(&sandrunv1.ListOrganizationsResponse{Organizations: f.organizations}), nil
+}
+
+func TestOrgListMarksSelectedUUIDRegardlessOfCase(t *testing.T) {
+	const selected = "019abcde-1234-7abc-8def-012345abcdef"
+	const other = "019abcde-1234-7abc-8def-012345abcdea"
+	f := newFixture(t)
+	_, handler := sandrunv1connect.NewOrganizationServiceHandler(organizationListFixture{
+		organizations: []*sandrunv1.Organization{{OrganizationId: selected}, {OrganizationId: other}},
+	})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	f.env[EnvAPIURL] = srv.URL
+	f.httpClient = srv.Client()
+	jsonList := f.ok("", "--output", "json", "org", "list").stdout
+
+	for _, source := range []string{"flag", "environment", "settings"} {
+		for _, spelling := range []struct{ name, id string }{
+			{"lowercase", selected},
+			{"uppercase", strings.ToUpper(selected)},
+			{"mixed-case", "019aBCde-1234-7aBc-8DeF-012345abcdef"},
+		} {
+			t.Run(source+"/"+spelling.name, func(t *testing.T) {
+				f := *f
+				f.t = t
+				args := []string{"org", "list"}
+				saved := other
+				delete(f.env, EnvOrganization)
+				switch source {
+				case "flag":
+					args = append(args, "--org", spelling.id)
+					f.env[EnvOrganization] = other
+				case "environment":
+					f.env[EnvOrganization] = spelling.id
+				case "settings":
+					saved = spelling.id
+				}
+				config := []byte(`{"organization_id":"` + saved + `"}`)
+				if err := os.WriteFile(filepath.Join(f.cfg, configFile), config, 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				out := f.ok("", args...).stdout
+				var marked []string
+				for line := range strings.SplitSeq(out, "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 2 && fields[0] == "*" {
+						marked = append(marked, fields[1])
+					}
+				}
+				if !slices.Equal(marked, []string{selected}) || !strings.Contains(out, other) {
+					t.Fatalf("want only %s marked with %s listed, got:\n%s", selected, other, out)
+				}
+				if got := f.ok("", append(args, "--output", "json")...).stdout; got != jsonList {
+					t.Fatalf("selection changed JSON output: got %q, want %q", got, jsonList)
+				}
+			})
+		}
+	}
+}
+
+// 'org use' writes config.json through a synced atomic replace: the file is
+// private on Linux and macOS and no temporary file stays in the directory.
+func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
+	f := newFixture(t)
+	f.ok("", "org", "use", f.org)
+	path := filepath.Join(f.cfg, configFile)
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(b), f.org) {
+		t.Fatalf("settings file = %q, %v", b, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("settings mode = %v, want 0600", got)
+		}
+	}
+	entries, err := os.ReadDir(f.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
+	}
+}
+
+// An empty organization ID is a usage error in both credential modes. It must
+// not reach the lookup or rewrite config.json; a nonempty ID still saves.
+func TestOrgUseRejectsEmptyID(t *testing.T) {
+	for _, mode := range []string{"logto", "api-key"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			if mode == "api-key" {
+				f.env[EnvAPIKey] = f.srv.APIKey
+			}
+			path := filepath.Join(f.cfg, configFile)
+			seed := []byte("{\"organization_id\":\"seeded-org\"}\n")
+			if err := os.WriteFile(path, seed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := f.run("", "org", "use", "")
+			if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "organization-id") {
+				t.Fatalf("org use \"\" = %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, seed) {
+				t.Fatalf("config.json = %q, %v; want unchanged %q", got, err, seed)
+			}
+			f.ok("", "org", "use", f.org)
+			if got, err := os.ReadFile(path); err != nil || !strings.Contains(string(got), f.org) {
+				t.Fatalf("config.json after nonempty use = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestOrgUseAndSettings(t *testing.T) {
+	f := newFixture(t)
+	other := f.srv.AddOrganization("other").GetOrganizationId()
+	f.ok("", "org", "use", f.org)
+	r := f.ok("", "org", "list")
+	if !strings.Contains(r.stdout, "* ") && !strings.Contains(r.stdout, "*  ") {
+		t.Fatalf("selected organization not marked: %s", r.stdout)
+	}
+	f.ok("", "member", "list")
+	if r := f.run("", "org", "use", "missing"); r.code != ExitError {
+		t.Fatalf("org use of an unknown organization = %d", r.code)
+	}
+	r = f.ok("", "--output", "json", "org-settings", "get")
+	if strings.TrimSpace(r.stdout) != "{}" {
+		t.Fatalf("settings = %s", r.stdout)
+	}
+	f.ok("", "org-settings", "set-dev-session-limit", "2")
+	r = f.ok("", "org-settings", "get")
+	if !strings.Contains(r.stdout, "max_dev_sessions_per_user: 2") {
+		t.Fatalf("settings = %s", r.stdout)
+	}
+	f.ok("", "org-settings", "clear-dev-session-limit")
+	if r := f.ok("", "org-settings", "get"); !strings.Contains(r.stdout, "none") {
+		t.Fatalf("cleared settings = %s", r.stdout)
+	}
+	if r := f.run("", "org-settings", "set-dev-session-limit", "0"); r.code != ExitUsage {
+		t.Fatalf("limit 0 = %d", r.code)
+	}
+	// SANDRUN_ORG and --org override the stored organization.
+	f.env[EnvOrganization] = other
+	r = f.ok("", "--output", "json", "member", "list")
+	if !strings.Contains(r.stdout, other) {
+		t.Fatalf("SANDRUN_ORG not used: %s", r.stdout)
+	}
+	r = f.ok("", "--org", f.org, "--output", "json", "member", "list")
+	if !strings.Contains(r.stdout, f.org) {
+		t.Fatalf("--org not used: %s", r.stdout)
+	}
+}
+
+type organizationGetFixture struct {
+	sandrunv1connect.UnimplementedOrganizationServiceHandler
+	organization *sandrunv1.Organization
+}
+
+func (f organizationGetFixture) GetOrganization(context.Context, *connect.Request[sandrunv1.GetOrganizationRequest]) (*connect.Response[sandrunv1.GetOrganizationResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetOrganizationResponse{Organization: f.organization}), nil
+}
+
+func TestOrgSettingsGetOmittedFields(t *testing.T) {
+	limit := int32(3)
+	for _, tc := range []struct {
+		name       string
+		org        *sandrunv1.Organization
+		wantCode   int
+		wantText   string
+		wantJSON   string
+		wantStderr bool
+	}{
+		{name: "settings omitted", org: &sandrunv1.Organization{OrganizationId: "o"}, wantText: "max_dev_sessions_per_user: none\n", wantJSON: "{}"},
+		{name: "organization omitted", wantCode: ExitError, wantStderr: true},
+		{
+			name:     "limit present",
+			org:      &sandrunv1.Organization{OrganizationId: "o", Settings: &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: &limit}},
+			wantText: "max_dev_sessions_per_user: 3\n",
+			wantJSON: `{"max_dev_sessions_per_user":3}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			_, handler := sandrunv1connect.NewOrganizationServiceHandler(organizationGetFixture{organization: tc.org})
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			f.env[EnvOrganization] = f.org
+			f.env[EnvAPIURL] = srv.URL
+			f.httpClient = srv.Client()
+			for _, format := range []string{"text", "json"} {
+				args := []string{"org-settings", "get"}
+				want := tc.wantText
+				if format == "json" {
+					args = append([]string{"--output", "json"}, args...)
+					want = tc.wantJSON
+					if want != "" {
+						want += "\n"
+					}
+				}
+				r := f.run("", args...)
+				if r.code != tc.wantCode {
+					t.Fatalf("%s: exit = %d, want %d: %s%s", format, r.code, tc.wantCode, r.stdout, r.stderr)
+				}
+				if tc.wantCode != 0 {
+					want = ""
+				}
+				if r.stdout != want {
+					t.Errorf("%s: stdout = %q, want %q", format, r.stdout, want)
+				}
+				if tc.wantStderr && r.stderr == "" {
+					t.Errorf("%s: want an error on stderr", format)
+				}
+			}
+		})
+	}
+}
