@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+import { display, type Values } from "./operations";
+
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+const usdShort = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
+export enum BadgeTone {
+  Neutral = "neutral",
+  Accent = "accent",
+  Success = "success",
+  Warning = "warning",
+  Danger = "danger",
+}
+
+export function isZeroTime(value: unknown): boolean {
+  if (value == null || value === "") return true;
+  return String(value).startsWith("0001-01-01T");
+}
+
+export function formatMicroUSD(value: unknown): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "—";
+  return usd.format(value / 1_000_000);
+}
+
+export function formatNumber(value: unknown): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "—";
+  return value.toLocaleString("en-US");
+}
+
+export function formatCompactTokens(value: unknown): string {
+  if (typeof value !== "number" || Number.isNaN(value) || value <= 0)
+    return "—";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+  return String(value);
+}
+
+export function formatPerMillionUSD(perToken: unknown): string {
+  if (perToken == null || perToken === "") return "—";
+  const parsed = Number(perToken);
+  if (!Number.isFinite(parsed)) return String(perToken);
+  if (parsed === 0) return "$0.00";
+  return usdShort.format(parsed * 1_000_000);
+}
+
+export function formatDateTime(value: unknown): string {
+  if (isZeroTime(value)) return "—";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatDateShort(value: unknown): string {
+  if (isZeroTime(value)) return "—";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function formatRelativeTime(value: unknown): string {
+  if (isZeroTime(value)) return "Never";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  const diffMs = Date.now() - date.getTime();
+  const absSec = Math.round(Math.abs(diffMs) / 1000);
+  if (absSec < 60) return diffMs >= 0 ? "Just now" : "In <1m";
+  const mins = Math.round(absSec / 60);
+  if (mins < 60) return diffMs >= 0 ? `${mins}m ago` : `In ${mins}m`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return diffMs >= 0 ? `${hours}h ago` : `In ${hours}h`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return diffMs >= 0 ? `${days}d ago` : `In ${days}d`;
+  return formatDateShort(value);
+}
+
+export function formatDuration(ms: unknown): string {
+  if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
+  if (ms >= 1000) return `${ms.toLocaleString("en-US")} ms`;
+  return `${Math.round(ms)} ms`;
+}
+
+export function formatCell(key: string, value: unknown): string {
+  if (value == null || value === "" || isZeroTime(value)) return "—";
+  if (key === "MicroUSD" && typeof value === "number")
+    return formatMicroUSD(value);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return String(value.length);
+  if (typeof value === "object") return display(value);
+  return String(value);
+}
+
+export function statusTone(status: string): BadgeTone {
+  const lower = status.toLowerCase();
+  if (
+    lower === "active" ||
+    lower === "ok" ||
+    lower === "healthy" ||
+    lower === "fresh" ||
+    lower === "success" ||
+    lower === "confirmed" ||
+    lower.startsWith("2")
+  ) {
+    return BadgeTone.Success;
+  }
+  if (
+    lower.includes("revok") ||
+    lower.includes("error") ||
+    lower.includes("fail") ||
+    lower.includes("block") ||
+    lower.includes("unhealthy") ||
+    lower.startsWith("4") ||
+    lower.startsWith("5")
+  ) {
+    return BadgeTone.Danger;
+  }
+  if (
+    lower.includes("pend") ||
+    lower.includes("degrad") ||
+    lower.includes("stale") ||
+    lower.includes("cool") ||
+    lower.includes("retir") ||
+    lower.includes("unsettled")
+  ) {
+    return BadgeTone.Warning;
+  }
+  if (
+    lower.includes("run") ||
+    lower.includes("sched") ||
+    lower.includes("mock")
+  ) {
+    return BadgeTone.Accent;
+  }
+  return BadgeTone.Neutral;
+}
+
+export function redactValue<T>(value: T): T {
+  return JSON.parse(display(value)) as T;
+}
+
+export function asRecord(value: unknown): Values {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Values)
+    : {};
+}
+
+export function asArray<T = Values>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+export function toYamlPreview(value: unknown, indent = 0): string {
+  const pad = "  ".repeat(indent);
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "boolean" || typeof value === "number")
+    return String(value);
+  if (typeof value === "string") {
+    if (value === "" || /[:#\n\r{}[\],&*!|>'"%@`]/.test(value))
+      return JSON.stringify(value);
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    return value
+      .map((item) => {
+        if (item && typeof item === "object") {
+          const nested = toYamlPreview(item, indent + 1);
+          const lines = nested.split("\n");
+          return `${pad}- ${lines[0].trimStart()}${lines.length > 1 ? "\n" + lines.slice(1).join("\n") : ""}`;
+        }
+        return `${pad}- ${toYamlPreview(item, indent + 1)}`;
+      })
+      .join("\n");
+  }
+  const entries = Object.entries(value as Values).filter(
+    ([, v]) => v !== undefined,
+  );
+  if (entries.length === 0) return "{}";
+  return entries
+    .map(([k, v]) => {
+      if (v && typeof v === "object") {
+        const isEmpty = Array.isArray(v)
+          ? v.length === 0
+          : Object.keys(v as Values).length === 0;
+        if (isEmpty) return `${pad}${k}: ${Array.isArray(v) ? "[]" : "{}"}`;
+        return `${pad}${k}:\n${toYamlPreview(v, indent + 1)}`;
+      }
+      return `${pad}${k}: ${toYamlPreview(v, indent + 1)}`;
+    })
+    .join("\n");
+}

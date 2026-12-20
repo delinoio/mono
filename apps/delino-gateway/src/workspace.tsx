@@ -2,19 +2,17 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
 import {
-  canAccess,
-  canOperate,
   execute,
   friendly,
   ManagementError,
-  operations,
   pages,
-  type Action,
   type Directory,
   type Page,
   type Session,
 } from "./operations";
 import { PageContent } from "./page-content";
+import type { PageNavigateOptions } from "./pages/types";
+import { EmptyState } from "./ui";
 import { Brand } from "./welcome";
 
 interface Snapshot {
@@ -50,20 +48,6 @@ const navGroups: { label?: string; items: Page[] }[] = [
   },
 ];
 
-const destructiveActions = new Set<Action>([
-  "provider.delete",
-  "credential.revoke",
-  "alias.delete",
-  "cache.invalidate",
-  "key.cancel",
-  "key.revoke",
-  "run.stop",
-  "role.remove",
-  "service.revoke",
-  "session.revoke",
-  "video.cancel",
-]);
-
 function LoadingSkeleton({ overview }: { overview: boolean }) {
   if (overview) {
     return (
@@ -96,23 +80,24 @@ function LoadingSkeleton({ overview }: { overview: boolean }) {
 
 export function Workspace({ session, onSignOut, onReset }: Props) {
   const [page, setPage] = useState<Page>("Overview");
+  const [navOptions, setNavOptions] = useState<PageNavigateOptions>();
   const [revision, setRevision] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
   const [stale, setStale] = useState(false);
   const [dialog, setDialog] = useState<DialogView>();
-  const title = useRef<HTMLHeadingElement>(null);
   const selection = useRef(session.Workspace);
   const reset = useEffectEvent(onReset);
-  const [method, description, , actions = [], columns] = pages[page];
+  const [method, description] = pages[page];
 
   function refresh() {
     setRevision((n) => n + 1);
   }
 
-  function navigate(next: Page) {
+  function navigate(next: Page, options?: PageNavigateOptions) {
     setPage(next);
+    setNavOptions(options);
     setSnapshot(undefined);
     setDialog(undefined);
     refresh();
@@ -120,8 +105,8 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
 
   useEffect(() => {
     document.title = page + " · Delino Gateway";
-    title.current?.focus();
-  }, [page]);
+    document.getElementById("title")?.focus();
+  }, [page, snapshot?.updated]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -189,23 +174,19 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
   const permissions = directory?.Permissions?.[workspace] ?? [];
-  const available =
-    loading || problem || !directory
-      ? []
-      : actions.filter((action) =>
-          method === "identity.list"
-            ? canAccess(action, directory)
-            : canOperate(action, permissions),
-        );
-  const primaryAction = available[0];
-  const secondaryActions = available.slice(1);
+  const noWorkspace =
+    !loading &&
+    !problem &&
+    Boolean(directory) &&
+    !workspace &&
+    method !== "identity.list";
   const activity = loading
     ? "Loading " + page.toLowerCase() + "…"
     : stale && snapshot?.updated
       ? "Stale data. Refresh to check for changes."
       : problem
         ? ""
-        : !workspace && method !== "identity.list"
+        : noWorkspace
           ? "No workspace selected. Open Access to view your teams and available actions."
           : snapshot?.updated
             ? "Updated " + snapshot.updated.toLocaleTimeString()
@@ -213,10 +194,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
 
   const statusTone = loading
     ? "status-pill status-pill-loading"
-    : stale || (!workspace && method !== "identity.list")
+    : stale || noWorkspace
       ? "status-pill status-pill-stale"
       : "status-pill";
   const actor = directory?.Actor ?? "";
+  const actorRecord = directory?.Users?.find((u) => u.ID === actor);
+  const actorDisplay = actorRecord?.Email || actorRecord?.Name || actor;
 
   return (
     <div id="shell">
@@ -249,13 +232,18 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             </div>
           ))}
         </nav>
-        {actor && (
+        {actorDisplay && (
           <div className="sidebar-footer">
-            <div className="actor-chip" title={actor}>
+            <div className="actor-chip" title={actorDisplay}>
               <span className="actor-dot" aria-hidden="true">
-                {actor.slice(0, 1).toUpperCase()}
+                {actorDisplay.slice(0, 1).toUpperCase()}
               </span>
-              <span className="actor-id">{actor}</span>
+              <div className="actor-meta">
+                <span className="actor-id">{actorDisplay}</span>
+                {directory?.InstallationOwner && (
+                  <span className="actor-role">Owner</span>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -313,63 +301,71 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
           </div>
         </header>
         <main id="main">
-          <div className="page-header">
-            <div className="page-title-group">
-              <h1 id="title" ref={title} tabIndex={-1}>
-                {page}
-              </h1>
-              <p id="description">{description}</p>
-            </div>
-            {primaryAction && (
-              <div className="page-primary-action">
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => setDialog({ action: primaryAction })}
-                >
-                  {operations[primaryAction].title}
-                </button>
-              </div>
-            )}
-          </div>
           {problem && (
             <p className="notice" id="problem" role="alert">
               {problem}
             </p>
           )}
-          {secondaryActions.length > 0 && (
-            <div id="actions" className="row" aria-label="Additional actions">
-              {secondaryActions.map((action) => (
-                <button
-                  key={action}
-                  type="button"
-                  className={
-                    destructiveActions.has(action)
-                      ? "danger-subtle small"
-                      : "small"
-                  }
-                  onClick={() => setDialog({ action })}
-                >
-                  {operations[action].title}
-                </button>
-              ))}
-            </div>
-          )}
           <div id="view">
             {loading && !snapshot?.updated ? (
-              <LoadingSkeleton overview={page === "Overview"} />
-            ) : (
-              snapshot?.updated && (
-                <PageContent
-                  key={page}
-                  page={page}
-                  data={snapshot.data}
-                  columns={columns}
-                  next={primaryAction}
-                  navigate={navigate}
-                  open={setDialog}
+              <>
+                <div className="page-header">
+                  <div className="page-title-group">
+                    <h1 id="title" tabIndex={-1}>
+                      {page}
+                    </h1>
+                    <p id="description">{description}</p>
+                  </div>
+                </div>
+                <LoadingSkeleton overview={page === "Overview"} />
+              </>
+            ) : noWorkspace ? (
+              <>
+                <div className="page-header">
+                  <div className="page-title-group">
+                    <h1 id="title" tabIndex={-1}>
+                      {page}
+                    </h1>
+                    <p id="description">{description}</p>
+                  </div>
+                </div>
+                <EmptyState
+                  title="Select or create a workspace"
+                  description="Open Access to view your organizations, teams, personal sessions, or create a workspace."
+                  action={
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => navigate("Access")}
+                    >
+                      Open Access
+                    </button>
+                  }
                 />
-              )
+              </>
+            ) : snapshot?.updated && directory ? (
+              <PageContent
+                key={`${page}-${workspace}`}
+                page={page}
+                session={snapshot.session}
+                directory={directory}
+                permissions={permissions}
+                data={snapshot.data}
+                initialOptions={navOptions}
+                navigate={navigate}
+                open={setDialog}
+                refresh={refresh}
+                onReset={onReset}
+              />
+            ) : (
+              <div className="page-header">
+                <div className="page-title-group">
+                  <h1 id="title" tabIndex={-1}>
+                    {page}
+                  </h1>
+                  <p id="description">{description}</p>
+                </div>
+              </div>
             )}
           </div>
         </main>

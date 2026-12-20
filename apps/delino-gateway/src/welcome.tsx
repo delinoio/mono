@@ -161,9 +161,14 @@ export function Welcome() {
         <div className="welcome-copy">
           <h2>One gateway for your AI traffic.</h2>
           <p>
-            Choose where requests go, control spending and trace each attempt
-            across providers locally.
+            Route across providers, enforce spending limits, and trace every
+            request without collecting conversations.
           </p>
+          <div className="welcome-chips">
+            <span className="welcome-chip">Local credentials</span>
+            <span className="welcome-chip">Budget guardrails</span>
+            <span className="welcome-chip">Zero prompt storage</span>
+          </div>
         </div>
       </div>
       <div className="welcome-footer">
