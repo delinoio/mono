@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -52,7 +53,9 @@ func TestClaudeLogWriter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, nil)).With("agent_integration_id", "fixture")
-			w := &logWriter{log: logger, ctx: t.Context()}
+			// No drain goroutine yet: the queue holds the lines that Write and
+			// flush emitted, so the test counts them deterministically.
+			w := &logWriter{log: logger, ctx: t.Context(), lines: make(chan string, logQueueLines)}
 			for _, input := range tc.writes {
 				if n, err := w.Write([]byte(input)); n != len(input) || err != nil {
 					t.Fatalf("Write consumed %d of %d bytes, error %v", n, len(input), err)
@@ -61,11 +64,18 @@ func TestClaudeLogWriter(t *testing.T) {
 					t.Fatalf("retained %d bytes with oversized=%t", w.pending, w.oversized)
 				}
 			}
-			if got, want := bytes.Count(logs.Bytes(), []byte{'\n'}), len(tc.want)-tc.flushCount; got != want {
-				t.Errorf("logged %d lines before flush, want %d", got, want)
+			if got, want := len(w.lines), len(tc.want)-tc.flushCount; got != want {
+				t.Errorf("queued %d lines before flush, want %d", got, want)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("Write logged before the drain goroutine ran: %s", logs.String())
 			}
 			w.flush()
 			w.flush()
+			if n, err := w.Write([]byte("after flush\n")); n != len("after flush\n") || err != nil {
+				t.Fatalf("Write after flush consumed %d bytes, error %v", n, err)
+			}
+			w.drain()
 			var lines []string
 			for raw := range strings.SplitSeq(strings.TrimSuffix(logs.String(), "\n"), "\n") {
 				var event struct {
@@ -86,6 +96,101 @@ func TestClaudeLogWriter(t *testing.T) {
 				t.Errorf("logged %q, want %q", lines, tc.want)
 			}
 		})
+	}
+}
+
+// stalledHandler is a slog handler whose Handle blocks until release closes.
+type stalledHandler struct {
+	entered chan struct{}
+	release chan struct{}
+	once    *sync.Once
+	next    slog.Handler
+}
+
+func (h stalledHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.next.Enabled(ctx, l)
+}
+
+func (h stalledHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "claude_orchestrator_output" {
+		h.once.Do(func() { close(h.entered) })
+		<-h.release
+	}
+	return h.next.Handle(ctx, r)
+}
+
+func (h stalledHandler) WithAttrs(a []slog.Attr) slog.Handler {
+	h.next = h.next.WithAttrs(a)
+	return h
+}
+
+func (h stalledHandler) WithGroup(name string) slog.Handler {
+	h.next = h.next.WithGroup(name)
+	return h
+}
+
+// TestClaudeLogWriterStalledSink checks that a sink that blocks neither blocks
+// Write nor flush (the exit notification of the orchestrator depends on both),
+// that a full queue drops the newest lines and counts them, and that the
+// queued lines are logged in order once the sink recovers.
+func TestClaudeLogWriterStalledSink(t *testing.T) {
+	var logs bytes.Buffer
+	h := stalledHandler{entered: make(chan struct{}), release: make(chan struct{}), once: new(sync.Once),
+		next: slog.NewJSONHandler(&logs, nil)}
+	w := newLogWriter(t.Context(), slog.New(h))
+	finished := make(chan struct{})
+	const extra = 10
+	go func() {
+		defer close(finished)
+		// The drain goroutine takes the first line and blocks in the sink.
+		_, _ = w.Write([]byte("first\n"))
+		<-h.entered
+		for i := range logQueueLines + extra {
+			_, _ = fmt.Fprintf(w, "line %d\n", i)
+		}
+		_, _ = w.Write([]byte("partial tail"))
+		w.flush()
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		close(h.release)
+		t.Fatal("Write or flush blocked on the stalled log sink")
+	}
+	close(h.release)
+	select {
+	case <-w.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drain goroutine did not finish after the sink recovered")
+	}
+	var lines []string
+	var dropped int64
+	for raw := range strings.SplitSeq(strings.TrimSuffix(logs.String(), "\n"), "\n") {
+		var event struct {
+			Message string `json:"msg"`
+			Line    string `json:"line"`
+			Lines   int64  `json:"lines"`
+		}
+		if err := json.Unmarshal([]byte(raw), &event); err != nil {
+			t.Fatal(err)
+		}
+		switch event.Message {
+		case "claude_orchestrator_output":
+			lines = append(lines, event.Line)
+		case "claude_orchestrator_output_dropped":
+			dropped += event.Lines
+		default:
+			t.Errorf("unexpected event: %s", raw)
+		}
+	}
+	// The queue holds logQueueLines lines, so the oldest lines of the burst are
+	// kept and the newest ones (the last extra lines and the partial tail) are
+	// dropped.
+	if len(lines) != 1+logQueueLines || lines[0] != "first" || lines[1] != "line 0" || lines[logQueueLines] != fmt.Sprintf("line %d", logQueueLines-1) {
+		t.Errorf("logged %d lines starting %q, want first and the oldest %d lines in order", len(lines), lines[:min(2, len(lines))], logQueueLines)
+	}
+	if want := int64(extra + 1); dropped != want {
+		t.Errorf("reported %d dropped lines, want %d", dropped, want)
 	}
 }
 

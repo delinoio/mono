@@ -351,7 +351,8 @@ function ProfileDialog({
   canSubmitProfile: (profile: RunnerProfile) => boolean;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
@@ -401,6 +402,13 @@ function ProfileDialog({
       [key]: undefined,
     }));
   };
+  // The workspace path message was computed for the previous Guest OS, so it
+  // no longer describes the draft. The draft path stays; the next save checks
+  // it against the selected Guest OS.
+  const setGuestOs = (guestOs: GuestOs) => {
+    set("guestOs", guestOs);
+    setErrors((e) => ({ ...e, workspacePath: undefined }));
+  };
   const integrationsUnavailable = hasTokenCycle || showsFullError(query);
   const integrationVendor = (id: string) =>
     integrationsUnavailable
@@ -440,7 +448,7 @@ function ProfileDialog({
   };
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
-  const errorText = localizeProfileErrors(errors, t);
+  const errorText = localizeProfileErrors(errors, i18n);
 
   return (
     <FormDialog
@@ -540,7 +548,7 @@ function ProfileDialog({
               ? t("profiles.dialog.guestOsUnavailable")
               : t("profiles.dialog.guestOsPlaceholder")
           }
-          onValueChange={(v) => v && set("guestOs", Number(v) as GuestOs)}
+          onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
           disabled={guestOsUnavailable}
           description={
             guestOsUnavailable

@@ -3008,19 +3008,30 @@ func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
 		now = now.Add(d)
 	}
 	dp := &fakeDataPath{cp: cp}
-	authorize := func(authID string) *ownsandv1.AuthorizeRelayResponse {
-		t.Helper()
-		resp, err := dp.AuthorizeRelay(context.Background(), connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+	// request builds the request of one authorization. A replay of an
+	// authorization sends the identical request, including its operation ID.
+	request := func(authID, opID string) *ownsandv1.AuthorizeRelayRequest {
+		return &ownsandv1.AuthorizeRelayRequest{
 			AuthorizationId: authID,
 			OperationKind:   ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
-			OperationId:     mustID(t),
-		}))
+			OperationId:     opID,
+		}
+	}
+	// sent records every request at the call boundary.
+	var sent []*ownsandv1.AuthorizeRelayRequest
+	authorize := func(req *ownsandv1.AuthorizeRelayRequest) *ownsandv1.AuthorizeRelayResponse {
+		t.Helper()
+		sent = append(sent, proto.Clone(req).(*ownsandv1.AuthorizeRelayRequest))
+		resp, err := dp.AuthorizeRelay(context.Background(), connect.NewRequest(req))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return resp.Msg
 	}
-	first := authorize("auth-a")
+	opA := mustID(t)
+	firstReq := request("auth-a", opA)
+	replayReq := request("auth-a", opA)
+	first := authorize(firstReq)
 	if got := first.GetExpiresIn().AsDuration(); got != cp.expiresIn {
 		t.Fatalf("new grant ExpiresIn = %v, want %v", got, cp.expiresIn)
 	}
@@ -3028,7 +3039,10 @@ func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
 		t.Fatalf("new grant ExpireTime = %v, want %v", got, want)
 	}
 	advance(10 * time.Second)
-	replay := authorize("auth-a")
+	replay := authorize(replayReq)
+	if len(sent) != 2 || !proto.Equal(sent[0], sent[1]) {
+		t.Fatalf("replay request = %v, want identical to the first request %v", sent[len(sent)-1], sent[0])
+	}
 	if replay.GetGrantId() != first.GetGrantId() {
 		t.Fatalf("replay GrantId = %q, want %q", replay.GetGrantId(), first.GetGrantId())
 	}
@@ -3038,7 +3052,7 @@ func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
 	if got, want := replay.GetExpiresIn().AsDuration(), cp.expiresIn-10*time.Second; got != want {
 		t.Fatalf("replay ExpiresIn = %v, want %v", got, want)
 	}
-	other := authorize("auth-b")
+	other := authorize(request("auth-b", mustID(t)))
 	if other.GetGrantId() == first.GetGrantId() {
 		t.Fatal("a new authorization must get a new grant")
 	}
@@ -3046,7 +3060,7 @@ func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
 		t.Fatalf("new grant after the advance ExpiresIn = %v, want the full %v", got, cp.expiresIn)
 	}
 	advance(time.Hour)
-	if got := authorize("auth-a").GetExpiresIn().AsDuration(); got != 0 {
+	if got := authorize(replayReq).GetExpiresIn().AsDuration(); got != 0 {
 		t.Fatalf("expired replay ExpiresIn = %v, want 0", got)
 	}
 }

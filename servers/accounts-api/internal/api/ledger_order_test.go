@@ -119,6 +119,36 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 		t.Helper()
 		return traverseAccount(t, f.AccountID, token, size)
 	}
+	// ledgerPage records one page of a traversal: how many entries it holds
+	// and whether it carries a continuation token.
+	type ledgerPage struct {
+		length   int
+		hasToken bool
+	}
+	// traversePages follows the tokens from the first page like
+	// traverseAccount and returns the shape of every page next to the IDs.
+	traversePages := func(t *testing.T, account string, size int32) ([]ledgerPage, []string) {
+		t.Helper()
+		var (
+			pages []ledgerPage
+			out   []string
+			token string
+		)
+		for n := 0; n < 10; n++ {
+			resp, err := list(account, token, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, ledgerPage{length: len(resp.GetLedgerEntries()), hasToken: resp.GetNextPageToken() != ""})
+			out = append(out, ids(resp)...)
+			if resp.GetNextPageToken() == "" {
+				return pages, out
+			}
+			token = resp.GetNextPageToken()
+		}
+		t.Fatal("traversal does not end")
+		return nil, nil
+	}
 	want := []string{ledgerTie3, ledgerTie2, ledgerTie1, ledgerMiddle, ledgerOldest}
 
 	t.Run("a fresh traversal orders by create time and then by descending ID", func(t *testing.T) {
@@ -130,8 +160,20 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 			t.Fatalf("unpaginated order = %v (token %q), want %v", got, full.GetNextPageToken(), want)
 		}
 		for size := int32(1); size <= 5; size++ {
-			if got := traverse(t, "", size); !slices.Equal(got, want) {
+			pages, got := traversePages(t, f.AccountID, size)
+			if !slices.Equal(got, want) {
 				t.Fatalf("page size %d order = %v, want %v", size, got, want)
+			}
+			// Every page except the last is full and carries a token; the
+			// last page holds the remainder and ends the traversal. A page
+			// size that the handler widens or narrows changes these lengths
+			// without changing the combined order.
+			var wantPages []ledgerPage
+			for remaining := len(want); remaining > 0; remaining -= int(size) {
+				wantPages = append(wantPages, ledgerPage{length: min(int(size), remaining), hasToken: remaining > int(size)})
+			}
+			if !slices.Equal(pages, wantPages) {
+				t.Fatalf("page size %d pages = %+v, want %+v", size, pages, wantPages)
 			}
 		}
 	})

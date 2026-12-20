@@ -52,7 +52,7 @@ func (b *rootfsBuild) requireOutputDirEntries(want ...string) {
 	}
 	if outDir == b.dir {
 		// The harness directory also holds its stubs, guest and scratch.
-		for _, name := range []string{"bin", "guest", "tmp"} {
+		for _, name := range []string{"bin", "guest", "tmp", "-scratch"} {
 			delete(got, name)
 		}
 	}

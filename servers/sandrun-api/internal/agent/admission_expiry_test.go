@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,14 @@ type admissionVendor struct {
 	// holdRelease, when set, makes Release wait for its context to end and
 	// then report an unconfirmed release. Closing it ends the wait.
 	holdRelease chan struct{}
+	// holdObserve, when set, makes ObserveAdmission signal observing and then
+	// wait until holdObserve closes or its context ends. A canceled wait
+	// returns after cancelDelay, like a vendor call that needs time to stop,
+	// and sets observeStopped.
+	holdObserve    chan struct{}
+	observing      chan struct{}
+	cancelDelay    time.Duration
+	observeStopped atomic.Bool
 }
 
 func (v *admissionVendor) Vendor() sandrunv1.AgentVendor { return fixtureVendor }
@@ -57,11 +66,22 @@ func (v *admissionVendor) Release(ctx context.Context, _ integration.Integration
 	return true, nil
 }
 
-func (v *admissionVendor) ObserveAdmission(_ context.Context, _ integration.Integration, c *Claim) (AdmissionOwner, error) {
+func (v *admissionVendor) ObserveAdmission(ctx context.Context, _ integration.Integration, c *Claim) (AdmissionOwner, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.observed = append(v.observed, c.RequestID)
-	return v.owner, nil
+	owner, hold := v.owner, v.holdObserve
+	v.mu.Unlock()
+	if hold != nil {
+		v.observing <- struct{}{}
+		select {
+		case <-ctx.Done():
+			time.Sleep(v.cancelDelay)
+			v.observeStopped.Store(true)
+			return AdmissionUnknown, ctx.Err()
+		case <-hold:
+		}
+	}
+	return owner, nil
 }
 
 func (v *admissionVendor) calls() (releases, observed int) {

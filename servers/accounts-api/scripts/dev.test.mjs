@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -157,7 +157,7 @@ const serverEnv = Object.freeze({
 // the host's temporary directory lies inside a package.
 function startLauncher(
   t,
-  { port = 0, env = {}, pathPrefix, packageType } = {},
+  { port = 0, env = {}, pathPrefix, packageType, wrapper } = {},
 ) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-dev-test-"));
   if (packageType) {
@@ -206,11 +206,17 @@ function startLauncher(
   if (pathPrefix) {
     childEnv.PATH = `${pathPrefix}${delimiter}${process.env.PATH}`;
   }
-  const child = spawn(process.execPath, [launcher], {
-    env: childEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
+  // `wrapper` is a command that starts the launcher as its last arguments.
+  const command = wrapper ?? [];
+  const child = spawn(
+    command[0] ?? process.execPath,
+    [...command.slice(1), ...(wrapper ? [process.execPath] : []), launcher],
+    {
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    },
+  );
   const run = { child, tmp, stdout: "", stderr: "", childPids: new Set() };
   child.stdout.on("data", (chunk) => (run.stdout += chunk));
   child.stderr.on("data", (chunk) => (run.stderr += chunk));
@@ -1269,12 +1275,21 @@ test(
   },
 );
 
-// Fake `go` scripts for the build drain tests. The build leaves a `sleep` in
-// its own process group with ignored standard streams, so it holds none of the
-// launcher's pipes, publishes its pid and ends without any signal to the
+// Fake `go` scripts for the build drain tests. The build leaves a descendant
+// in its own process group with ignored standard streams, so it holds none of
+// the launcher's pipes, publishes its pid and ends without any signal to the
 // launcher. `lingering` publishes the pid first; the 37 build then exits.
+//
+// The descendant is a shell loop that leaves on its own once the private stop
+// marker `$PIDS_FILE.stop` appears, or after `DescendantSelfExitSeconds`. The
+// fixture teardown therefore asks a descendant that is still active to leave
+// by creating the marker and never signals a PID read from a file: the
+// recorded process may have exited and its number may belong to an unrelated
+// process by now.
+const DescendantSelfExitSeconds = 60;
+const descendantLoop = `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${DescendantSelfExitSeconds} ]; do sleep 1; n=$((n+1)); done`;
 const lingeringDescendant = [
-  "sleep 300 >/dev/null 2>&1 </dev/null &",
+  `(${descendantLoop}) >/dev/null 2>&1 </dev/null &`,
   'echo "$!" > "$PIDS_FILE"',
 ];
 const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
@@ -1304,22 +1319,73 @@ const succeedingBuildScript = [
   "exit 0",
 ].join("\n");
 
-function descendantPidsFile(t) {
+const DescendantStopTimeoutMs = 5_000;
+const DescendantPollMs = 25;
+
+// The pids a fixture recorded. Anything that is not a plain process number is
+// an unverified record and counts as no record.
+function recordedPids(pidsFile) {
+  if (!existsSync(pidsFile)) return [];
+  return readFileSync(pidsFile, "utf8")
+    .split(/\s+/)
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => pid > 1);
+}
+
+// A fixture directory that records the build descendant. The test calls
+// `confirmStopped` once it observed that the descendant ended, which clears the
+// record, so the teardown has nothing left to stop. Only a descendant that is
+// still recorded gets one stop request (the marker); the teardown then observes
+// it (it never signals) and removes the directory. `requestStop` and `observe`
+// are replaceable so that tests can count stop requests.
+function createDescendantFixture({
+  requestStop = (stopFile) => writeFileSync(stopFile, ""),
+  observe = (pids) => pids.filter(isRunning),
+  timeoutMs = DescendantStopTimeoutMs,
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), "accounts-api-drain-"));
-  const file = join(dir, "pids");
-  // The drain under test ends the descendant; this only covers a failed test.
-  t.after(() => {
-    for (const pid of readFileSync(file, "utf8").split(/\s+/).filter(Boolean)) {
+  const pidsFile = join(dir, "pids");
+  const stopFile = `${pidsFile}.stop`;
+  writeFileSync(pidsFile, "");
+  let stopRequested = false;
+  return {
+    dir,
+    pidsFile,
+    stopFile,
+    confirmStopped() {
+      writeFileSync(pidsFile, "");
+    },
+    // Returns the recorded pids that were still running after the stop request.
+    async teardown() {
       try {
-        process.kill(Number(pid), "SIGKILL");
-      } catch {
-        // Already gone.
+        const pids = recordedPids(pidsFile);
+        if (stopRequested || pids.length === 0) return [];
+        stopRequested = true;
+        requestStop(stopFile);
+        const deadline = performance.now() + timeoutMs;
+        let running = await observe(pids);
+        while (running.length && performance.now() < deadline) {
+          await new Promise((done) => setTimeout(done, DescendantPollMs));
+          running = await observe(pids);
+        }
+        return running;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
+    },
+  };
+}
+
+function descendantPidsFile(t) {
+  const fixture = createDescendantFixture();
+  t.after(async () => {
+    const survivors = await fixture.teardown();
+    if (survivors.length) {
+      t.diagnostic(`fixture processes still running: ${survivors}`);
     }
-    rmSync(dir, { recursive: true, force: true });
   });
-  writeFileSync(file, "");
-  return file;
+  return fixture;
 }
 
 const descendantPid = (file) => Number(readFileSync(file, "utf8").trim());
@@ -1328,7 +1394,8 @@ test(
   "a build that exits on its own ends its remaining descendants first",
   { skip, timeout: Timeout },
   async (t) => {
-    const pidsFile = descendantPidsFile(t);
+    const fixture = descendantPidsFile(t);
+    const pidsFile = fixture.pidsFile;
     const run = startLauncher(t, {
       env: { PIDS_FILE: pidsFile },
       pathPrefix: fakeGo(t, failingBuildScript),
@@ -1347,6 +1414,8 @@ test(
       false,
       "a build descendant survived the launcher",
     );
+    // The descendant stopped, so the teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.deepEqual(
       readdirSync(tmp),
       [],
@@ -1359,7 +1428,8 @@ test(
   "a successful build ends its remaining descendants before the server starts",
   { skip, timeout: Timeout },
   async (t) => {
-    const pidsFile = descendantPidsFile(t);
+    const fixture = descendantPidsFile(t);
+    const pidsFile = fixture.pidsFile;
     const run = startLauncher(t, {
       env: { PIDS_FILE: pidsFile },
       pathPrefix: fakeGo(t, succeedingBuildScript),
@@ -1386,6 +1456,8 @@ test(
       false,
       "a build descendant survived the launcher",
     );
+    // The descendant stopped, so the teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.deepEqual(
       readdirSync(tmp),
       [],
@@ -1393,6 +1465,367 @@ test(
     );
   },
 );
+
+test("teardown after a confirmed stop makes no stop request and removes the fixture files", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const requestStop = t.mock.fn();
+  const observe = t.mock.fn(() => []);
+  const fixture = createDescendantFixture({ requestStop, observe });
+  // The record of a test that observed the stop of its descendant (the build
+  // succeeded or failed on its own) is cleared by `confirmStopped`.
+  writeFileSync(fixture.pidsFile, "4242\n");
+  fixture.confirmStopped();
+
+  assert.deepEqual(await fixture.teardown(), []);
+
+  assert.equal(requestStop.mock.callCount(), 0);
+  assert.equal(observe.mock.callCount(), 0);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+test("repeated teardown of an active descendant makes one stop request and never signals", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  let stopped = false;
+  const requestStop = t.mock.fn(() => {
+    stopped = true;
+  });
+  const observe = t.mock.fn(() => (stopped ? [] : [4242]));
+  const fixture = createDescendantFixture({ requestStop, observe });
+  // A test that failed early: the descendant is recorded and still active.
+  writeFileSync(fixture.pidsFile, "4242\n");
+
+  assert.deepEqual(await fixture.teardown(), []);
+  assert.deepEqual(await fixture.teardown(), []);
+
+  assert.equal(requestStop.mock.callCount(), 1);
+  assert.equal(requestStop.mock.calls[0].arguments[0], fixture.stopFile);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+test("teardown reports a descendant that ignores the stop request without signalling it", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const requestStop = t.mock.fn();
+  const fixture = createDescendantFixture({
+    requestStop,
+    observe: () => [4242],
+    timeoutMs: 100,
+  });
+  writeFileSync(fixture.pidsFile, "4242\n");
+
+  assert.deepEqual(await fixture.teardown(), [4242]);
+
+  assert.equal(requestStop.mock.callCount(), 1);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+for (const [name, record] of [
+  ["missing", null],
+  ["empty", ""],
+  ["unverified", "not-a-pid 0 1 -5 4x2\n"],
+]) {
+  test(`teardown with a ${name} ownership record makes no stop request and removes the fixture files`, async (t) => {
+    const kill = t.mock.method(process, "kill", () => {
+      throw new Error("teardown must not signal a recorded PID");
+    });
+    const requestStop = t.mock.fn();
+    const observe = t.mock.fn(() => [4242]);
+    const fixture = createDescendantFixture({ requestStop, observe });
+    if (record === null) rmSync(fixture.pidsFile);
+    else writeFileSync(fixture.pidsFile, record);
+
+    assert.deepEqual(await fixture.teardown(), []);
+
+    assert.equal(requestStop.mock.callCount(), 0);
+    assert.equal(observe.mock.callCount(), 0);
+    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+  });
+}
+
+test(
+  "teardown stops an active fixture descendant through its stop marker",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const fixture = createDescendantFixture();
+    t.after(() => fixture.teardown());
+    // A descendant the launcher never ended, as after an early test failure.
+    const child = spawn("sh", ["-c", descendantLoop], {
+      env: { ...process.env, PIDS_FILE: fixture.pidsFile },
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) =>
+      child.once("exit", (code, signal) => resolve([code, signal])),
+    );
+    writeFileSync(fixture.pidsFile, `${child.pid}\n`);
+    assert.equal(isRunning(child.pid), true);
+
+    assert.deepEqual(await fixture.teardown(), []);
+
+    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+    // The descendant left on its own, with its exit status and no signal.
+    assert.deepEqual(await exited, [0, null]);
+  },
+);
+
+// Linux subreaper fixture. A zombie stays in its process group until its
+// parent reaps it, and a subreaper that reaps late keeps it there. This
+// wrapper makes itself a child subreaper, starts the launcher as its child,
+// and reaps the fake build's descendant only after the fake server recorded
+// that the descendant was still a zombie. It prints how long after the build
+// published the descendant the fake server started. The launcher must not wait
+// for the zombie: that time stays far below the five-second grace period.
+const subreaperWrapper = `
+import ctypes, os, signal, subprocess, sys, time
+PR_SET_PDEATHSIG = 1
+PR_SET_CHILD_SUBREAPER = 36
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+    sys.exit(97)
+pids_file, started_file = sys.argv[1], sys.argv[2]
+launcher = subprocess.Popen(
+    sys.argv[3:],
+    # The launcher must not outlive a wrapper that a test cleanup killed.
+    preexec_fn=lambda: libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0),
+)
+descendant = None
+published = None
+while launcher.poll() is None:
+    now = time.monotonic()
+    if descendant is None and os.path.exists(pids_file):
+        text = open(pids_file).read().strip()
+        if text.isdigit():
+            descendant, published = int(text), now
+    if descendant is not None and (
+        os.path.exists(started_file) or now - published > 20
+    ):
+        print("server_started_after_ms=%d" % ((now - published) * 1000), flush=True)
+        try:
+            os.waitpid(descendant, 0)
+        except ChildProcessError:
+            pass
+        break
+    time.sleep(0.01)
+sys.exit(launcher.wait())
+`;
+const zombieRecordingServerProgram = `#!/bin/sh
+pid=$(cat "$PIDS_FILE")
+ps -o stat= -p "$pid" > "$PIDS_FILE.descendant-state" 2>/dev/null
+echo started > "$PIDS_FILE.started"
+exit 0
+`;
+const zombieRecordingBuildScript = [
+  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+  `cat > "$out" <<'PROGRAM'\n${zombieRecordingServerProgram}PROGRAM`,
+  'chmod 755 "$out"',
+  ...lingeringDescendant,
+  "exit 0",
+].join("\n");
+const hasPython = (() => {
+  const probe = spawnSync("python3", ["-c", "import ctypes"], {
+    stdio: "ignore",
+  });
+  return probe.status === 0;
+})();
+// The 5 s grace period must not elapse: the zombie is the only group member.
+const ZombieWaitBudgetMs = 4_000;
+
+test(
+  "a build group whose only remaining member is a zombie does not delay the server start",
+  { skip: process.platform !== "linux" || !hasPython, timeout: Timeout },
+  async (t) => {
+    const fixture = descendantPidsFile(t);
+    const { pidsFile } = fixture;
+    const wrapperDir = mkdtempSync(join(tmpdir(), "accounts-api-subreaper-"));
+    t.after(() => rmSync(wrapperDir, { recursive: true, force: true }));
+    const wrapperFile = join(wrapperDir, "subreaper.py");
+    writeFileSync(wrapperFile, subreaperWrapper);
+    const startedFile = `${pidsFile}.started`;
+    const run = startLauncher(t, {
+      env: { PIDS_FILE: pidsFile },
+      pathPrefix: fakeGo(t, zombieRecordingBuildScript),
+      wrapper: ["python3", "-I", wrapperFile, pidsFile, startedFile],
+    });
+    const { code } = await run.exited;
+    const output = run.stdout + run.stderr;
+
+    assert.equal(code, 0, output);
+    const waited = /^server_started_after_ms=(\d+)$/m.exec(output);
+    assert.ok(waited, `the wrapper did not see the server start\n${output}`);
+    assert.ok(
+      Number(waited[1]) < ZombieWaitBudgetMs,
+      `the server started ${waited[1]} ms after the build, so the launcher waited for a zombie\n${output}`,
+    );
+    // The server recorded the descendant before the subreaper reaped it.
+    assert.match(
+      readFileSync(`${pidsFile}.descendant-state`, "utf8").trim(),
+      /^Z/,
+      "the build descendant was not a zombie when the server started",
+    );
+    assert.deepEqual(
+      readdirSync(run.tmp),
+      [],
+      "the build directory was not removed",
+    );
+    // The wrapper reaped the descendant, so nothing is left to stop.
+    fixture.confirmStopped();
+  },
+);
+
+// Linux build group wait with a process table. The tests drive
+// `waitForGroupGone` with a simulated clock, group probe and process table, so
+// they spawn nothing and run on every platform.
+const ProbeGroupId = 4321;
+const ProbeGroupPollMs = 50;
+const ProbeGroupGraceMs = 5000;
+const ProbeTimeoutMs = 500;
+const esrch = () =>
+  Object.assign(new Error("no such process"), { code: "ESRCH" });
+const processRows = (...rows) =>
+  `${rows.map(([pid, group, state]) => `${pid} ${group} ${state}`).join("\n")}\n`;
+
+function simulatedProcessTable({ rowsAt, groupGoneAfterMs = Infinity }) {
+  let timeMs = 1_000;
+  const startMs = timeMs;
+  const sim = {
+    probes: 0,
+    inspections: [],
+    sleeps: [],
+    elapsedMs: () => timeMs - startMs,
+    options: {
+      platform: "linux",
+      now: () => timeMs,
+      sleep: async (ms) => {
+        sim.sleeps.push(ms);
+        timeMs += ms;
+      },
+      kill: () => {
+        sim.probes += 1;
+        if (timeMs - startMs >= groupGoneAfterMs) throw esrch();
+      },
+      listProcesses: (budgetMs) => {
+        sim.inspections.push(budgetMs);
+        return rowsAt(timeMs - startMs);
+      },
+    },
+  };
+  return sim;
+}
+
+test("the group wait continues while a live member remains and ends at the first poll that finds only zombies", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: (elapsedMs) =>
+      elapsedMs < 200
+        ? processRows(
+            [900, 100, "S"],
+            [901, ProbeGroupId, "Z"],
+            [902, ProbeGroupId, "S"],
+          )
+        : processRows([900, 100, "S"], [901, ProbeGroupId, "Z"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  // The live member leaves at 200 ms; the wait ends at that poll.
+  assert.equal(sim.elapsedMs(), 200);
+  assert.equal(sim.sleeps.length, 200 / ProbeGroupPollMs);
+  assert.equal(sim.inspections.length, 200 / ProbeGroupPollMs + 1);
+});
+
+test("the group wait ends at the first poll when the group has only zombies", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () =>
+      processRows([901, ProbeGroupId, "Z"], [902, ProbeGroupId, "Z+"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), 0);
+  assert.deepEqual(sim.sleeps, []);
+  assert.equal(sim.probes, 1);
+});
+
+test("the group wait ignores live processes of other groups and the group leader's zombie", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () =>
+      processRows(
+        [1, 1, "Ss"],
+        [900, 100, "S"],
+        [4321, ProbeGroupId, "Z"],
+        [43210, 43210, "S"],
+      ),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), 0);
+});
+
+test("the group wait stays bounded by the grace period while a live member remains", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () => processRows([902, ProbeGroupId, "S"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), ProbeGroupGraceMs);
+  assert.equal(sim.probes, ProbeGroupGraceMs / ProbeGroupPollMs);
+});
+
+test("the group wait falls back to the group check when the process table is unavailable", async () => {
+  for (const failure of [
+    () => {
+      throw Object.assign(new Error("spawn ps ENOENT"), { code: "ENOENT" });
+    },
+    () => {
+      throw Object.assign(new Error("spawnSync ps ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      });
+    },
+  ]) {
+    // The group stays: the wait lasts the whole grace period.
+    const stays = simulatedProcessTable({ rowsAt: failure });
+    await waitForGroupGone(ProbeGroupId, stays.options);
+    assert.equal(stays.elapsedMs(), ProbeGroupGraceMs);
+    assert.equal(stays.probes, ProbeGroupGraceMs / ProbeGroupPollMs);
+    // The group ends: the group check ends the wait, as without the table.
+    const ends = simulatedProcessTable({
+      rowsAt: failure,
+      groupGoneAfterMs: 300,
+    });
+    await waitForGroupGone(ProbeGroupId, ends.options);
+    assert.equal(ends.elapsedMs(), 300);
+  }
+});
+
+test("the group wait never reads the process table of a group that is gone or off Linux", async () => {
+  const gone = simulatedProcessTable({
+    rowsAt: () => assert.fail("the table of a gone group was read"),
+    groupGoneAfterMs: 0,
+  });
+  await waitForGroupGone(ProbeGroupId, gone.options);
+  assert.deepEqual(gone.inspections, []);
+
+  for (const platform of ["darwin", "win32", "freebsd"]) {
+    const other = simulatedProcessTable({
+      rowsAt: () => assert.fail(`the table was read on ${platform}`),
+    });
+    await waitForGroupGone(ProbeGroupId, { ...other.options, platform });
+    assert.equal(other.elapsedMs(), ProbeGroupGraceMs);
+    assert.deepEqual(other.inspections, []);
+  }
+});
+
+test("the group wait gives each inspection only the time left before its deadline", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () => processRows([902, ProbeGroupId, "S"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.ok(sim.inspections.length > 0);
+  assert.ok(sim.inspections.every((ms) => ms >= 1 && ms <= ProbeTimeoutMs));
+  const last = sim.inspections.at(-1);
+  assert.equal(last, ProbeGroupPollMs);
+});
 
 // The group wait is measured with the monotonic clock. These tests drive
 // `waitForGroupGone` with a simulated monotonic clock that only the injected
@@ -1416,6 +1849,9 @@ function simulatedGroupWait(t, { wallStepMs, goneAfterMs = Infinity }) {
     elapsedMs: () => monotonicMs - startMs,
     wait: () =>
       waitForGroupGone(4242, {
+        // A live member keeps the group, so the group check decides.
+        platform: "linux",
+        listProcesses: () => "4300 4242 S\n",
         kill: (pid, signal) => {
           kills.push([pid, signal]);
           if (monotonicMs - startMs >= goneAfterMs) {

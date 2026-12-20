@@ -86,6 +86,38 @@ func (s *Service) ConfirmAuditEvent(ctx context.Context, id, orgID string, actio
 	return found, err
 }
 
+// ConfirmMemberRemoval reports whether the removal attempt that wrote the
+// MEMBER_REMOVED audit event with the given ID for the given membership is
+// committed. It resolves a RemoveMember transaction whose COMMIT outcome is
+// uncertain. Only this attempt's own event proves that it committed: the
+// membership state cannot, because a later removal or an organization deletion
+// can also end the membership, and the same user can rejoin under a new
+// membership ID. The lookup uses a fresh read-committed transaction from the
+// pool and ignores cancellation of the request, because a canceled context is a
+// common cause of the uncertainty. It takes a key-share lock on the membership
+// row first, so it waits for a DELETE whose COMMIT is still in progress; the
+// organization lock would not wait, because RemoveMember takes only the shared
+// organization lock. A membership row that is already gone does not matter. It
+// returns an error when the lookup cannot finish; the outcome is then unknown.
+func (s *Service) ConfirmMemberRemoval(ctx context.Context, auditID, orgID, membershipID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditConfirmTimeout)
+	defer cancel()
+	var found bool
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The result is the row lock; a missing row means the removal is
+		// complete or never happened, which the audit lookup decides.
+		var locked int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE membership_id = $1 FOR KEY SHARE", membershipID).Scan(&locked)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
+			WHERE audit_event_id = $1 AND organization_id = $2 AND action = $3 AND target_id = $4)`,
+			auditID, orgID, int16(sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_REMOVED), membershipID).Scan(&found)
+	})
+	return found, err
+}
+
 // AuditHandler serves AuditService.
 type AuditHandler struct{ *Service }
 

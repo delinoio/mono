@@ -300,27 +300,7 @@ func TestFitVerifiesBackupAtCurrentSize(t *testing.T) {
 // edited field makes the header differ from an intact one.
 func rewriteBackupHeader(t *testing.T, path string, sectors uint64, edit func(*header)) {
 	t.Helper()
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	buf := make([]byte, SectorSize)
-	if _, err := f.ReadAt(buf, int64(sectors-1)*SectorSize); err != nil {
-		t.Fatal(err)
-	}
-	h, err := parseHeader(buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edit(&h)
-	b, err := encodeHeader(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteAt(b, int64(sectors-1)*SectorSize); err != nil {
-		t.Fatal(err)
-	}
+	rewriteHeaderAt(t, path, sectors-1, edit)
 }
 
 // TestFitRejectsInconsistentBackupHeader checks that Fit on a disk that
@@ -340,6 +320,12 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 		{"backup entries at the primary array", func(h *header) { h.EntriesLBA = 2 }, "backup header places its entry array"},
 		{"backup entries at another sector", func(h *header) { h.EntriesLBA-- }, "backup header places its entry array"},
 		{"different disk GUID", func(h *header) { h.DiskGUID = otherGUID }, "backup header has disk GUID"},
+		{"different entry count", func(h *header) { h.NumEntries = 256 }, "backup header declares 256 entries but the partition table has 128"},
+		{"different entry size", func(h *header) { h.EntrySize = 256 }, "backup header declares an entry size of 256 bytes but the partition table has 128 bytes"},
+		// 64 x 256 and 32 x 512 bytes are as large as 128 x 128 bytes, so
+		// a check of the array size alone would accept them.
+		{"same array size with fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 64, 256 }, "backup header declares 64 entries"},
+		{"same array size with even fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 32, 512 }, "backup header declares 32 entries"},
 		{"matching headers", func(*header) {}, ""},
 	}
 	for _, c := range cases {
@@ -372,6 +358,63 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestVerifyRejectsMismatchedEntryLayout checks that verify names the field
+// when the primary or the backup header declares another entry count or entry
+// size than the table, including a layout whose array has the same size in
+// bytes, and that it does not change the disk.
+func TestVerifyRejectsMismatchedEntryLayout(t *testing.T) {
+	const sectors = 1 << 14
+	headers := []struct {
+		name string
+		lba  uint64
+	}{{"primary", 1}, {"backup", sectors - 1}}
+	edits := []struct {
+		name    string
+		edit    func(*header)
+		wantErr string
+	}{
+		{"entry count", func(h *header) { h.NumEntries = 256 }, "declares 256 entries but the partition table has 128"},
+		{"entry size", func(h *header) { h.EntrySize = 256 }, "declares an entry size of 256 bytes but the partition table has 128 bytes"},
+		{"same array size", func(h *header) { h.NumEntries, h.EntrySize = 64, 256 }, "declares 64 entries but the partition table has 128"},
+		{"same array size, other entry count only", func(h *header) { h.NumEntries, h.EntrySize = 256, 64 }, "declares 256 entries but the partition table has 128"},
+	}
+	for _, hd := range headers {
+		for _, e := range edits {
+			t.Run(hd.name+" "+e.name, func(t *testing.T) {
+				path := newDisk(t, sectors)
+				tbl := read(t, path)
+				rewriteHeaderAt(t, path, hd.lba, e.edit)
+				f, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				before := diskDigest(t, f)
+				err = tbl.verify(f)
+				if err == nil || !strings.HasPrefix(err.Error(), "gpt:") ||
+					!strings.Contains(err.Error(), hd.name+" header "+e.wantErr) {
+					t.Fatalf("verify = %v, want a gpt error containing %q", err, hd.name+" header "+e.wantErr)
+				}
+				if diskDigest(t, f) != before {
+					t.Fatal("verify changed the disk")
+				}
+			})
+		}
+	}
+	t.Run("matching headers", func(t *testing.T) {
+		path := newDisk(t, sectors)
+		tbl := read(t, path)
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := tbl.verify(f); err != nil {
+			t.Fatalf("verify of matching headers: %v", err)
+		}
+	})
 }
 
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
@@ -752,5 +795,153 @@ func TestFitAcceptsMaximumEntryArray(t *testing.T) {
 	}
 	if got, want := after.Partitions(), table.Partitions(); !slices.Equal(got, want) {
 		t.Fatalf("fitted partitions = %+v, want %+v", got, want)
+	}
+}
+
+// rewriteHeaderAt reads the GPT header at sector lba of the disk image at
+// path, applies edit and writes it back with a valid header checksum, so only
+// the edited field makes the header differ from an intact one.
+func rewriteHeaderAt(t *testing.T, path string, lba uint64, edit func(*header)) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	buf := make([]byte, SectorSize)
+	if _, err := f.ReadAt(buf, int64(lba)*SectorSize); err != nil {
+		t.Fatal(err)
+	}
+	h, err := parseHeader(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&h)
+	b, err := encodeHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(b, int64(lba)*SectorSize); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFitRejectsWrongHeaderBacklinks checks that Fit on a disk that already
+// has the requested size returns a gpt error, and leaves the disk unchanged,
+// when a header has a valid checksum but does not name the sector of the
+// other header. Reciprocal headers still pass.
+func TestFitRejectsWrongHeaderBacklinks(t *testing.T) {
+	const sectors = 1 << 14
+	cases := []struct {
+		name      string
+		headerLBA uint64
+		edit      func(*header)
+		wantErr   string // empty when Fit must accept the disk
+	}{
+		{"primary names another sector", 1, func(h *header) { h.BackupLBA = sectors - 2 }, "primary header names sector"},
+		{"primary names itself", 1, func(h *header) { h.BackupLBA = 1 }, "primary header names sector"},
+		{"primary names no sector", 1, func(h *header) { h.BackupLBA = 0 }, "primary header names sector"},
+		{"backup names another sector", sectors - 1, func(h *header) { h.BackupLBA = 2 }, "backup header names sector"},
+		{"backup names itself", sectors - 1, func(h *header) { h.BackupLBA = sectors - 1 }, "backup header names sector"},
+		{"reciprocal headers", 1, func(*header) {}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			rewriteHeaderAt(t, path, c.headerLBA, c.edit)
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			before := diskDigest(t, f)
+			err = Fit(path)
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Fit of a disk with reciprocal headers: %v", err)
+				}
+			} else if err == nil || !strings.HasPrefix(err.Error(), "gpt:") || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("Fit = %v, want a gpt error containing %q", err, c.wantErr)
+			}
+			if diskDigest(t, f) != before {
+				t.Fatal("Fit changed a disk of the current size")
+			}
+		})
+	}
+}
+
+// TestFitKeepsBytesWhenOldBackupHeaderIsUnconfirmed checks the growth path:
+// when the primary header names a sector as the old backup header but the
+// sector does not hold the backup header of the table, Fit still grows the
+// table and does not clear the sector, whether it lies in free space of the
+// old layout or holds a header of another disk.
+func TestFitKeepsBytesWhenOldBackupHeaderIsUnconfirmed(t *testing.T) {
+	const sectors = 1 << 14
+	// Sector 36 lies between the primary entry array (sectors 2 to 33) and
+	// the first partition (sector 40), outside the layout that Write produces.
+	const forged = 36
+	sentinel := bytes.Repeat([]byte{0xA5}, SectorSize)
+	otherDisk := func(t *testing.T, path string) []byte {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		b := make([]byte, SectorSize)
+		if _, err := f.ReadAt(b, (sectors-1)*SectorSize); err != nil {
+			t.Fatal(err)
+		}
+		h, err := parseHeader(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.CurrentLBA, h.DiskGUID = forged, [16]byte{9, 9, 9}
+		enc, err := encodeHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return enc
+	}
+	cases := []struct {
+		name   string
+		sector func(t *testing.T, path string) []byte
+	}{
+		{"unrelated bytes", func(*testing.T, string) []byte { return sentinel }},
+		{"header of another disk", otherDisk},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			content := c.sector(t, path)
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.WriteAt(content, forged*SectorSize); err != nil {
+				t.Fatal(err)
+			}
+			rewriteHeaderAt(t, path, 1, func(h *header) { h.BackupLBA = forged })
+			if err := f.Truncate(2 * sectors * SectorSize); err != nil {
+				t.Fatal(err)
+			}
+			if err := Fit(path); err != nil {
+				t.Fatalf("Fit of a grown disk with an unconfirmed old backup header: %v", err)
+			}
+			got := make([]byte, SectorSize)
+			if _, err := f.ReadAt(got, forged*SectorSize); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, content) {
+				t.Fatalf("Fit changed sector %d, which does not hold the old backup header", forged)
+			}
+			if tbl := read(t, path); tbl.hdr.BackupLBA != 2*sectors-1 {
+				t.Fatalf("header after Fit %+v", tbl.hdr)
+			}
+			if err := Fit(path); err != nil {
+				t.Fatalf("second Fit: %v", err)
+			}
+		})
 	}
 }

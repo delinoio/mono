@@ -486,7 +486,9 @@ func operatorMessage(req *work.Request) string {
 // grace passes, a lookup error also permits a release attempt. If SandRun
 // gave up before a worker took the session, it shows an operator message first
 // and stores the confirmed message on the claim, so that a retry after a failed
-// release shows no second message. A 429 or 5xx answer to the message keeps the
+// release shows no second message. An uncertain reply (no status or a 3xx
+// answer) may have delivered the message, so SandRun stores that attempt on the
+// claim too, and a retry after a failed release does not send it again. A 429 or 5xx answer to the message keeps the
 // claim held for a retry until the release grace has passed since the request
 // ended; other failures do not hold the release.
 // The release returns the session to the queue at once. Devin documents no
@@ -520,16 +522,18 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		case !graceElapsed && e.Status.SessionStatus != "suspended" && e.Status.SessionStatus != "terminated":
 			return false, nil
 		}
-	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE && cl.OperatorMessageTime == nil {
+	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE && cl.OperatorMessageTime == nil && cl.OperatorMessageUncertainTime == nil {
 		// A confirmed message is stored on the claim, so a retry of a failed
 		// release does not show it twice. A definitive transient answer (429 or
 		// 5xx) means Devin delivered nothing, so the claim stays held and a
 		// later poll retries the message before the release. Once the release
 		// grace has passed since the request ended, the release goes on without
 		// the message so that a failing message call cannot hold the claim
-		// forever. Any other failure (a permanent 4xx, or an uncertain reply
-		// such as a timeout or a 3xx that may have delivered the message) stays
-		// best effort: the release goes on and nothing is stored.
+		// forever. Any other failure stays best effort: the release goes on. A
+		// permanent 4xx delivered nothing and stores nothing. An uncertain reply
+		// (a timeout, a dropped reply or a 3xx, which may have delivered the
+		// message) stores the attempt in a separate field from the confirmed
+		// time, so a retry of a failed release sends no second message.
 		if err := c.Do(ctx, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil); err != nil {
 			st := vendorhttp.Status(err)
 			transient := st == http.StatusTooManyRequests || st >= 500
@@ -542,6 +546,15 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 				v.log.WarnContext(ctx, "devin_operator_message_given_up", slog.String("request_id", req.ID), slog.Int("status", st), slog.Duration("release_grace", v.opts.ReleaseGrace), slog.Any("error", err))
 			}
 			v.log.WarnContext(ctx, "devin_operator_message_failed", slog.String("request_id", req.ID), slog.Any("error", err))
+			// A canceled caller context proves nothing about the vendor: the call
+			// may not have left, and the release below fails too, so a later
+			// attempt still sends the message.
+			if !transient && (st == 0 || (st >= 300 && st < 400)) && ctx.Err() == nil {
+				if err := v.hub.MarkOperatorMessageUncertain(ctx, cl); err != nil {
+					// Without the stored mark a retry can send one more message.
+					v.log.WarnContext(ctx, "devin_operator_message_uncertain_mark_failed", slog.String("request_id", req.ID), slog.Any("error", err))
+				}
+			}
 		} else if err := v.hub.MarkOperatorMessageSent(ctx, cl); err != nil {
 			// Without the stored mark a retry can send one more message.
 			v.log.WarnContext(ctx, "devin_operator_message_mark_failed", slog.String("request_id", req.ID), slog.Any("error", err))

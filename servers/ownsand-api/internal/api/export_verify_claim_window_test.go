@@ -8,75 +8,120 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 )
 
-// delayVerificationClaims makes every claim update of the seeded rows take
+// exportClaimGateKey is the advisory lock key that gates claim updates. Each
+// test has its own database, so a constant key cannot collide across tests.
+const exportClaimGateKey = 7501
+
+// exportClaimUpdate matches the claim UPDATE of one snapshot row.
+const exportClaimUpdate = "%UPDATE snapshots SET export_verify_after%"
+
+// gateVerificationClaims installs a trigger on the claim update. Every claim
+// update takes a shared transaction lock on the gate key and then sleeps for
 // delay, like a slow disk would, without making any single statement fail.
-func (f *exportVerifyFixture) delayVerificationClaims(t *testing.T, delay time.Duration) {
+// It returns a dedicated transaction that holds the exclusive gate lock: while
+// the test holds it, the first claim update stops inside its trigger, after
+// its lease fence passed and while the claim transaction holds the shared
+// lease lock. Rolling the transaction back lets the claim go.
+func (f *exportVerifyFixture) gateVerificationClaims(t *testing.T, delay time.Duration) pgx.Tx {
 	t.Helper()
 	for _, sql := range []string{
-		`CREATE FUNCTION delay_verification_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+		`CREATE FUNCTION gate_verification_claim() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
+			PERFORM pg_advisory_xact_lock_shared(` + strconv.Itoa(exportClaimGateKey) + `);
 			PERFORM pg_sleep(` + strconv.FormatFloat(delay.Seconds(), 'f', -1, 64) + `);
 			RETURN NEW;
 		END $$`,
-		`CREATE TRIGGER delay_verification_claim BEFORE UPDATE OF export_verify_after ON snapshots
-			FOR EACH ROW EXECUTE FUNCTION delay_verification_claim()`,
+		`CREATE TRIGGER gate_verification_claim BEFORE UPDATE OF export_verify_after ON snapshots
+			FOR EACH ROW EXECUTE FUNCTION gate_verification_claim()`,
 	} {
 		if _, err := f.env.DB.Pool.Exec(t.Context(), sql); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return holdFixtureLock(t, f.env.DB.Pool, "SELECT pg_advisory_xact_lock("+strconv.Itoa(exportClaimGateKey)+")")
+}
+
+// waitForClaimGate waits until a claim update waits on the gate that gate
+// holds, and returns the PID of the claim transaction. A claim that never
+// reaches the gate fails the test with the observation that did not happen.
+func (f *exportVerifyFixture) waitForClaimGate(t *testing.T, gate pgx.Tx) uint32 {
+	t.Helper()
+	return waitForBlockedFixtureQuery(t, f.env, exportClaimUpdate, gate.Conn().PgConn().PID())
 }
 
 // TestExportVerificationClaimKeepsLeaseLockShort stages a full batch of due
-// rows whose claim updates are slow and checks that a lease renewal, which
-// needs a conflicting lock on the lease row, does not wait for the whole batch.
+// rows and checks that a lease renewal, which needs a conflicting lock on the
+// lease row, waits for the active claim chunk but not for the whole batch.
 func TestExportVerificationClaimKeepsLeaseLockShort(t *testing.T) {
 	t.Parallel()
 	const rowDelay = 40 * time.Millisecond
 	f := newExportVerifyFixture(t)
 	f.seedOlderExportVerifications(t, 49)
-	f.delayVerificationClaims(t, rowDelay)
+	gate := f.gateVerificationClaims(t, rowDelay)
 	f.env.Clock.Advance(verifyDelay)
 
-	start := time.Now()
 	done := startExportVerifyPass(t, f)
-	// Renew like the lease worker does, while the claims are in progress.
-	time.Sleep(10 * rowDelay)
-	renewStart := time.Now()
-	renewCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if _, err := f.env.DB.Pool.Exec(renewCtx, "UPDATE instance_leases SET expire_time = clock_timestamp() + interval '30 seconds' WHERE lease_name = $1", lease.Name); err != nil {
+	// The first claim update waits at the gate, so its transaction holds the
+	// shared lease lock. Renew like the lease worker does, from this point.
+	claimPID := f.waitForClaimGate(t, gate)
+	renewal := startFixtureLockWorker(t, "lease renewal", func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, fixtureLockTimeout)
+		defer cancel()
+		_, err := f.env.DB.Pool.Exec(ctx, "UPDATE instance_leases SET expire_time = clock_timestamp() + interval '30 seconds' WHERE lease_name = $1", lease.Name)
+		return err
+	})
+	// The renewal must wait for the transaction of the active claim chunk.
+	waitForBlockedFixtureQuery(t, f.env, "UPDATE instance_leases SET expire_time%", claimPID)
+	finishFixtureLock(t, "roll back", gate.Rollback)
+
+	select {
+	case err := <-renewal:
+		if err != nil {
+			t.Fatalf("lease renewal failed: %v", err)
+		}
+	case <-time.After(fixtureLockTimeout):
+		t.Fatal("lease renewal did not finish after the claim chunk ended: the claim holds the lease lock for the whole batch")
+	}
+	// The renewal ended after one chunk, so later rows are still unclaimed.
+	var unclaimed int
+	if err := f.env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM snapshots
+		WHERE export_state = $1 AND NOT export_verified AND export_verify_after <= $2`,
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), f.env.Clock.Now()).Scan(&unclaimed); err != nil {
 		t.Fatal(err)
 	}
-	renewWait := time.Since(renewStart)
+	if unclaimed == 0 {
+		t.Fatal("lease renewal finished only after the claim of the whole batch: the claim holds the lease lock for the whole batch")
+	}
 	waitExportVerifySignal(t, done, "the full batch pass to exit")
-	total := time.Since(start)
 
-	// 50 delayed rows take about 2s in sequence. Each claim chunk holds the
-	// lease lock for a fraction of that, so the renewal waits for one chunk.
-	if total < 40*rowDelay {
-		t.Fatalf("pass took %v, want the delayed claims of 50 rows to take at least %v", total, 40*rowDelay)
-	}
-	if renewWait > total/2 {
-		t.Fatalf("lease renewal waited %v of a %v pass: the claim holds the lease lock for the whole batch", renewWait, total)
-	}
 	// The pass made progress: every row left its original deadline and was verified.
 	f.wantExported(t, true)
 	if got := f.env.Objects.ListCalls(); got != 50 {
 		t.Fatalf("pass listed %d prefixes, want 50", got)
 	}
-	t.Logf("renewal waited %v during a %v pass over 50 delayed rows", renewWait, total)
+	t.Logf("lease renewal finished while %d of 50 rows were still unclaimed", unclaimed)
 }
 
 // TestExportVerificationLeaseExpiryMidClaimPublishesNothing lets the
-// database lease row expire while a claim chunk is updating rows. The fenced update
-// of a later row must fail, so the chunk rolls back and no row is listed.
+// database lease row expire after the first claim update started and before
+// the second one. The fenced update of the second row must fail, so the chunk
+// rolls back and no row is listed.
 func TestExportVerificationLeaseExpiryMidClaimPublishesNothing(t *testing.T) {
 	t.Parallel()
-	f := newExportVerifyFixture(t)
+	// The lease row expires this long after the pass starts. The first claim
+	// update must start inside this window.
+	const leaseWindow = 3 * time.Second
+	f := newExportVerifyFixture(t, func(o *app.Options) {
+		// No renewal can extend the lease row that the test lets expire.
+		o.LeaseRenewTicks = make(chan time.Time)
+	})
 	older := f.seedOlderExportVerifications(t, 49)
 	_, _, original := f.verification(t)
 	originals := map[string]time.Time{}
@@ -84,15 +129,36 @@ func TestExportVerificationLeaseExpiryMidClaimPublishesNothing(t *testing.T) {
 		_, _, after := job.verification(t)
 		originals[job.snapID] = *after
 	}
-	// Every claim update takes 150ms, and the database lease row expires
-	// 350ms from now: the fence stops the chunk at its fourth update, while
-	// the local period still reports the lease as held.
-	f.delayVerificationClaims(t, 150*time.Millisecond)
-	if _, err := f.env.DB.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = clock_timestamp() + interval '350 milliseconds' WHERE lease_name = $1", lease.Name); err != nil {
+	gate := f.gateVerificationClaims(t, 0)
+	f.env.Clock.Advance(verifyDelay)
+	// The database lease row expires while the first claim update waits at the
+	// gate, but the local period still reports the lease as held.
+	if _, err := f.env.DB.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = clock_timestamp() + $2 * interval '1 millisecond' WHERE lease_name = $1", lease.Name, leaseWindow.Milliseconds()); err != nil {
 		t.Fatal(err)
 	}
-	f.env.Clock.Advance(verifyDelay)
 	done := startExportVerifyPass(t, f)
+	f.waitForClaimGate(t, gate)
+
+	// The first update passed its fence and started: the lease must be valid.
+	var valid bool
+	if err := f.env.DB.Pool.QueryRow(t.Context(), "SELECT clock_timestamp() < expire_time FROM instance_leases WHERE lease_name = $1", lease.Name).Scan(&valid); err != nil {
+		t.Fatal(err)
+	}
+	if !valid {
+		t.Fatalf("the first claim update reached the gate after the %v lease window ended, so the fixture cannot show a fence that stops a later update", leaseWindow)
+	}
+	// Release the claim only after the database lease row expired.
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	if err := pollFixtureLockWait(ctx, t, f.env.DB.Pool, "the database lease row to expire", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+		var expired bool
+		err := conn.QueryRow(ctx, "SELECT clock_timestamp() >= expire_time FROM instance_leases WHERE lease_name = $1", lease.Name).Scan(&expired)
+		return expired, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finishFixtureLock(t, "roll back", gate.Rollback)
+
 	waitExportVerifySignal(t, done, "the claim with an expiring lease to exit")
 	f.wantExported(t, false)
 	if _, _, after := f.verification(t); after == nil || !after.Equal(*original) {

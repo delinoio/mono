@@ -70,9 +70,21 @@ func TestDownloadProgress(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got []TransferProgress
+			installed := dest
+			if tc.directory {
+				installed = filepath.Join(dest, "file")
+			}
 			result, err := client.Download(t.Context(), DownloadParams{
 				OrganizationID: "org", DevSessionID: "session", GuestPath: "source", LocalPath: dest,
-				Progress: func(p TransferProgress) { got = append(got, p) },
+				Progress: func(p TransferProgress) {
+					got = append(got, p)
+					// The completion callback must observe the installed result.
+					if p.Phase == TransferDone {
+						if data, err := os.ReadFile(installed); err != nil || string(data) != tc.wantContents {
+							t.Errorf("destination at TransferDone = %q, %v, want %q", data, err, tc.wantContents)
+						}
+					}
+				},
 			})
 			if tc.wantReadError {
 				if result != nil || err == nil || !strings.Contains(err.Error(), "ended at byte 3 of 4") {

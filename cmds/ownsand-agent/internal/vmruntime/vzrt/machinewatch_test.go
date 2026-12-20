@@ -91,7 +91,7 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 }
 
 // assertWatcherActive fails when the watcher has exited or ended, without blocking.
-func assertWatcherActive(t *testing.T, w *machineWatcher, when string) {
+func assertWatcherActive(t *testing.T, w *machineWatcher[watchTestState], when string) {
 	t.Helper()
 	select {
 	case <-w.exited:
@@ -182,7 +182,7 @@ func returnsWithinDeadline(t *testing.T, what string, fn func() error) error {
 }
 
 // runRelease calls w.release with the local deadline of returnsWithinDeadline.
-func runRelease(t *testing.T, w *machineWatcher) {
+func runRelease(t *testing.T, w *machineWatcher[watchTestState]) {
 	t.Helper()
 	_ = returnsWithinDeadline(t, "release", func() error {
 		w.release()
@@ -218,5 +218,140 @@ func TestMachineWatchReleaseAfterTerminalEvent(t *testing.T) {
 	case <-w.done:
 	default:
 		t.Fatal("release returned before the watcher goroutine ended")
+	}
+}
+
+// exitStateNow reads the published state without blocking and fails the test
+// when exit was not signaled.
+func exitStateNow(t *testing.T, w *machineWatcher[watchTestState]) watchTestState {
+	t.Helper()
+	select {
+	case <-w.exited:
+	default:
+		t.Fatal("the watcher did not signal exit")
+	}
+	return w.exitState()
+}
+
+// TestStopWatchedForCleanupPublishesTheConfirmedState covers a cleanup that
+// confirms termination by reading the machine, so no state notification
+// arrives: the exit that the watcher signals must carry the state that the
+// read confirmed, including a failed VM.
+func TestStopWatchedForCleanupPublishesTheConfirmedState(t *testing.T) {
+	for name, confirmed := range map[string]watchTestState{"stopped": watchTestStopped, "error": watchTestError} {
+		t.Run(name, func(t *testing.T) {
+			primary := errors.New("first boot failed")
+			notify := make(chan watchTestState) // Never receives a state.
+			w := watchMachine(notify, watchTestTerminal)
+			t.Cleanup(w.cancel)
+			m := &fakeMachine{terminal: true, state: confirmed}
+			err := returnsWithinDeadline(t, "the cleanup", func() error {
+				return stopWatchedForCleanup(primary, w, m, testStopTimeout)
+			})
+			if err != primary {
+				t.Fatalf("error %v, want exactly the primary error", err)
+			}
+			if got := exitStateNow(t, w); got != confirmed {
+				t.Fatalf("published state = %v, want %v", got, confirmed)
+			}
+			select {
+			case <-w.done:
+			default:
+				t.Fatal("the successful cleanup did not release the watcher")
+			}
+			if m.stops != 0 {
+				t.Fatalf("Stop called %d times for a terminal machine", m.stops)
+			}
+		})
+	}
+}
+
+// TestStopWatchedForCleanupPublishesAStateConfirmedAfterStop covers the same
+// read after the cleanup requested a stop: the state of the poll or deadline
+// read is published too.
+func TestStopWatchedForCleanupPublishesAStateConfirmedAfterStop(t *testing.T) {
+	primary := errors.New("first boot failed")
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	t.Cleanup(w.cancel)
+	m := &fakeMachine{canStop: true, stopEnds: true, state: watchTestError}
+	err := returnsWithinDeadline(t, "the cleanup", func() error {
+		return stopWatchedForCleanup(primary, w, m, testStopTimeout)
+	})
+	if err != primary {
+		t.Fatalf("error %v, want exactly the primary error", err)
+	}
+	if got := exitStateNow(t, w); got != watchTestError {
+		t.Fatalf("published state = %v, want %v", got, watchTestError)
+	}
+	if got := fakeMachineStops(m); got != 1 {
+		t.Fatalf("Stop called %d times, want 1", got)
+	}
+}
+
+func TestMachineWatchKeepsTheFirstPublishedState(t *testing.T) {
+	t.Run("notification before cleanup read", func(t *testing.T) {
+		notify := make(chan watchTestState, 1)
+		w := watchMachine(notify, watchTestTerminal)
+		t.Cleanup(w.cancel)
+		notify <- watchTestStopped
+		waitSignal(t, w.exited, "the terminal event to signal exit")
+		// A later cleanup read that disagrees must not replace the state.
+		m := &fakeMachine{terminal: true, state: watchTestError}
+		err := returnsWithinDeadline(t, "stop", func() error { return w.stop(m, testStopTimeout) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := exitStateNow(t, w); got != watchTestStopped {
+			t.Fatalf("published state = %v, want the notified %v", got, watchTestStopped)
+		}
+	})
+	t.Run("cleanup read before notification", func(t *testing.T) {
+		notify := make(chan watchTestState, 1)
+		w := watchMachine(notify, watchTestTerminal)
+		t.Cleanup(w.cancel)
+		m := &fakeMachine{terminal: true, state: watchTestError}
+		err := returnsWithinDeadline(t, "stop", func() error { return w.stop(m, testStopTimeout) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The watcher is released, so a competing late publication of another
+		// terminal state has no effect.
+		w.publishExit(watchTestStopped)
+		if got := exitStateNow(t, w); got != watchTestError {
+			t.Fatalf("published state = %v, want the cleanup's %v", got, watchTestError)
+		}
+	})
+}
+
+// TestStopWatchedForCleanupUnconfirmedKeepsTheWatcher covers a cleanup that
+// cannot confirm termination: it reports ErrVMMayRun with the original error,
+// keeps the watcher active and publishes no state.
+func TestStopWatchedForCleanupUnconfirmedKeepsTheWatcher(t *testing.T) {
+	primary := errors.New("first boot failed")
+	rejected := errors.New("framework rejected the stop")
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	t.Cleanup(w.cancel)
+	m := &fakeMachine{canStop: true, stopErr: rejected, state: watchTestError}
+	err := returnsWithinDeadline(t, "the cleanup", func() error {
+		return stopWatchedForCleanup(primary, w, m, testStopTimeout)
+	})
+	for _, want := range []error{primary, rejected, ErrVMMayRun} {
+		if !errors.Is(err, want) {
+			t.Fatalf("error %v does not wrap %v", err, want)
+		}
+	}
+	assertWatcherActive(t, w, "after an unconfirmed cleanup")
+}
+
+// TestMachineWatchReleaseAloneLeavesExitOpen shows that releasing a watcher
+// without a confirmed terminal state neither signals exit nor publishes one.
+func TestMachineWatchReleaseAloneLeavesExitOpen(t *testing.T) {
+	w := watchMachine(make(chan watchTestState), watchTestTerminal)
+	t.Cleanup(w.cancel)
+	runRelease(t, w)
+	select {
+	case <-w.exited:
+		t.Fatal("release signaled exit")
+	default:
 	}
 }

@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "Tentar retomar novamente",
   "chat.state.paused": "A sessão está pausada e não ocupa vCPUs nem memória. Envie uma mensagem ou responda a uma solicitação de permissão para retomá-la.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "A sessão está sendo pausada. Uma nova mensagem a retoma após a pausa.",
+  "chat.state.pausing": "A sessão está sendo pausada. Você pode enviar uma mensagem agora. A sessão será retomada quando a pausa for concluída.",
   "chat.state.resumeQueued": "A retomada está na fila do SandRun até que haja capacidade no dispositivo da sessão.",
   "chat.state.resuming": "A sessão está sendo retomada.",
   "chat.state.disconnected": "O dispositivo da sessão está offline. A sessão continua quando o dispositivo voltar a ficar online.",

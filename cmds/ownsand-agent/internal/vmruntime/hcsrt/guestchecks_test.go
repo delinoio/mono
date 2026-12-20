@@ -53,18 +53,21 @@ func diskSizeMessage(requestedGiB, requiredGiB int64) *regexp.Regexp {
 	return regexp.MustCompile(fmt.Sprintf(`^the sandbox disk needs at least %s GiB, not the requested %d GiB$`, required, requestedGiB))
 }
 
-// checkVMDirAbsent returns nil only when the stat of the VM directory of
-// sandboxID proves that it does not exist. Any other stat error, such as a
-// permission error, is not proof of removal.
+// checkVMDirAbsent returns nil only when the lstat of the VM directory of
+// sandboxID proves that no entry exists at that path. It uses lstat and not
+// stat, because stat follows a symlink: a dangling symlink at the path would
+// report "does not exist" and so pass as removed although the entry is still
+// there. Any other lstat error, such as a permission error, is not proof of
+// removal.
 func checkVMDirAbsent(vmsDir, sandboxID string) error {
-	return checkVMDirAbsentWith(os.Stat, vmsDir, sandboxID)
+	return checkVMDirAbsentWith(os.Lstat, vmsDir, sandboxID)
 }
 
-// checkVMDirAbsentWith is checkVMDirAbsent with an injectable stat function,
-// so a test can produce a stat error that is not "does not exist" on every
+// checkVMDirAbsentWith is checkVMDirAbsent with an injectable lstat function,
+// so a test can produce an lstat error that is not "does not exist" on every
 // OS (a path below a regular file is "not found" on Windows).
-func checkVMDirAbsentWith(stat func(string) (os.FileInfo, error), vmsDir, sandboxID string) error {
-	_, err := stat(filepath.Join(vmsDir, sandboxID))
+func checkVMDirAbsentWith(lstat func(string) (os.FileInfo, error), vmsDir, sandboxID string) error {
+	_, err := lstat(filepath.Join(vmsDir, sandboxID))
 	switch {
 	case err == nil:
 		return fmt.Errorf("the VM directory of sandbox %s exists", sandboxID)

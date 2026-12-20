@@ -25,11 +25,31 @@ var testLimits = Limits{
 	IdleTimeout:        100 * time.Millisecond,
 }
 
-// runConn starts c.Run and returns a channel with its result.
-func runConn(c *Conn, recv func() (*ownsandv1.DataFrame, error), send func(*ownsandv1.DataFrame) error) <-chan error {
-	done := make(chan error, 1)
-	go func() { done <- c.Run(recv, send) }()
-	return done
+// runResult carries the result of one Run call. Run's result is published
+// once to result, which holds a single buffered value, and finished closes
+// after that. A check that only needs to know whether Run returned waits on
+// finished and so leaves the result for the test that reads it later.
+type runResult struct {
+	result   chan error
+	finished chan struct{}
+}
+
+func newRunResult() *runResult {
+	return &runResult{result: make(chan error, 1), finished: make(chan struct{})}
+}
+
+// publish stores the Run result and then closes finished, so a reader that
+// sees finished closed finds the result on the channel.
+func (r *runResult) publish(err error) {
+	r.result <- err
+	close(r.finished)
+}
+
+// runConn starts c.Run and returns its result handle.
+func runConn(c *Conn, recv func() (*ownsandv1.DataFrame, error), send func(*ownsandv1.DataFrame) error) *runResult {
+	r := newRunResult()
+	go func() { r.publish(c.Run(recv, send)) }()
+	return r
 }
 
 // blockedSend returns a send that blocks until test cleanup, like a
@@ -55,10 +75,12 @@ func blockingRecv(c *Conn) func() (*ownsandv1.DataFrame, error) {
 	}
 }
 
-func waitRun(t *testing.T, done <-chan error, within time.Duration) error {
+// waitRun returns the Run result, which it consumes. It fails the test if Run
+// does not return within the bound.
+func waitRun(t *testing.T, run *runResult, within time.Duration) error {
 	t.Helper()
 	select {
-	case err := <-done:
+	case err := <-run.result:
 		return err
 	case <-time.After(within):
 		t.Fatal("Run did not return in time")
@@ -164,7 +186,7 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 		t.Helper()
 		select {
 		case <-ch:
-		case err := <-done:
+		case err := <-done.result:
 			t.Fatalf("Run returned early: %v", err)
 		case <-hang:
 			t.Fatal(what)
@@ -174,7 +196,7 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 		t.Helper()
 		select {
 		case frames <- datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}):
-		case err := <-done:
+		case err := <-done.result:
 			t.Fatalf("Run returned early: %v", err)
 		case <-hang:
 			t.Fatal("the reader did not take a frame")
@@ -201,7 +223,7 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 		select {
 		case <-keepalive:
 			sent = true
-		case err := <-done:
+		case err := <-done.result:
 			t.Fatalf("Run returned early: %v", err)
 		case <-hang:
 			t.Fatal("no keepalive was sent without outbound frames")
@@ -213,7 +235,7 @@ func TestRunKeepsConnectionThatReceivesFrames(t *testing.T) {
 	// Give the idle check several ticks at the final clock reading. A
 	// connection that did not record the receipts would close now.
 	select {
-	case err := <-done:
+	case err := <-done.result:
 		t.Fatalf("Run returned early: %v", err)
 	case <-time.After(stepSettle):
 	}
@@ -851,7 +873,7 @@ func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
 		c.Close(ErrConnClosed)
 		cancel()
 		select {
-		case <-done:
+		case <-done.result:
 		case <-time.After(time.Second):
 			t.Error("Run did not return after the connection closed")
 		}

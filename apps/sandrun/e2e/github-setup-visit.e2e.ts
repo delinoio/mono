@@ -63,13 +63,11 @@ describe("GitHub setup visit", () => {
           browser.evaluate(() => window.githubSetupVisit.linkStatus() ?? null),
         )
         .toBe(outcome === "late failure" ? "error" : "success");
-      // The settled request must not stay in the shared cache once its setup
-      // page no longer observes it. The cache drops it after the settle event.
-      await expect
-        .poll(() =>
-          browser.evaluate(() => window.githubSetupVisit.linkCacheSize()),
-        )
-        .toBe(0);
+      // The callback values go through a direct transport call, so the shared
+      // mutation cache stays empty.
+      expect(
+        await browser.evaluate(() => window.githubSetupVisit.linkCacheSize()),
+      ).toBe(0);
 
       if (outcome === "active success") {
         await expect(browser).toHaveURL(integrations);

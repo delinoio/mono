@@ -89,6 +89,7 @@ func TestRelayExecStreamCloseEndsConfirmationWait(t *testing.T) {
 	execStream := filler.ID + 1
 	enqueued, _ := conn.WatchExecSendForTest(execStream, req.GetExecId())
 	creditWait := conn.WatchCreditWaitForTest(execStream)
+	confirmWait := conn.WatchConfirmationWaitForTest(execStream)
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
@@ -120,8 +121,15 @@ func TestRelayExecStreamCloseEndsConfirmationWait(t *testing.T) {
 	// The agent has seen none of the frames of the Exec stream, but it can
 	// still send on it.
 	peer.SendFrame(datapath.MustNewFrame(execStream, sandboxID, &ownsandv1.RequestAccepted{}))
-	// Let the handler dequeue the acceptance and wait for the forwarding.
-	time.Sleep(300 * time.Millisecond)
+	// Wait until the handler has dequeued the acceptance and blocks on the
+	// forwarding confirmation. The transport stays paused, so the forwarding
+	// is still pending. Only then overflow the receive queue: the queue limit
+	// must end this wait, not the ordinary receive path.
+	select {
+	case <-confirmWait:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Exec handler never reached the forwarding confirmation wait after the acceptance")
+	}
 	for i := range limits.MaxQueuedFrames + 1 {
 		peer.SendFrame(datapath.MustNewFrame(execStream, sandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{
 			Stdout: &ownsandv1.ExecOutput{Offset: int64(i), Data: []byte("x")},

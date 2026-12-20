@@ -23,7 +23,9 @@ import (
 	"unicode"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func TestSelectEdition(t *testing.T) {
@@ -110,11 +112,85 @@ func TestParseImageList(t *testing.T) {
 }
 
 func TestGuestMinimums(t *testing.T) {
-	for typ, want := range map[string][2]int64{"Client": {2, 4096}, "Server": {1, 2048}, "Server Core": {1, 1024}} {
-		cpus, mem := guestMinimums(typ)
-		if int64(cpus) != want[0] || mem != want[1] {
-			t.Errorf("%s: %d vCPUs %d MiB", typ, cpus, mem)
-		}
+	tests := []struct {
+		name, installationType, version string
+		wantCPUs                        int32
+		wantMemoryMiB                   int64
+	}{
+		{"client", "Client", "10.0.26100", 2, 4096},
+		{"server with desktop experience 2022", "Server", "10.0.20348", 1, 2048},
+		{"server with desktop experience 2025", "Server", "10.0.26100", 1, 2048},
+		{"server core 2022", "Server Core", "10.0.20348", 1, 1024},
+		{"server core 2022 with revision", "Server Core", "10.0.20348.587", 1, 1024},
+		{"server core just below the 2025 build", "Server Core", "10.0.26099", 1, 1024},
+		{"server core 2025", "Server Core", "10.0.26100", 1, 2048},
+		{"server core 2025 with revision", "Server Core", "10.0.26100.1742", 1, 2048},
+		{"server core after 2025", "Server Core", "10.0.26200", 1, 2048},
+		{"server core lowercase", "server core", "10.0.26100", 1, 2048},
+		{"server core without a version", "Server Core", "", 1, 1024},
+		{"server core with an unparseable version", "Server Core", "10.0.abc", 1, 1024},
+		{"server core with a short version", "Server Core", "10.0", 1, 1024},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cpus, mem := guestMinimums(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), tt.installationType, tt.version)
+			if cpus != tt.wantCPUs || mem != tt.wantMemoryMiB {
+				t.Errorf("guestMinimums(%q, %q) = %d vCPUs %d MiB; want %d vCPUs %d MiB", tt.installationType, tt.version, cpus, mem, tt.wantCPUs, tt.wantMemoryMiB)
+			}
+		})
+	}
+}
+
+func TestGuestMinimumsLogsAnUnparseableServerCoreVersion(t *testing.T) {
+	var logs bytes.Buffer
+	_, mem := guestMinimums(slog.New(slog.NewTextHandler(&logs, nil)), "Server Core", "unknown")
+	if mem != 1024 || !strings.Contains(logs.String(), "unknown") {
+		t.Errorf("memory %d MiB, logs %q; want 1024 MiB and a log of the version", mem, logs.String())
+	}
+	logs.Reset()
+	guestMinimums(slog.New(slog.NewTextHandler(&logs, nil)), "Server Core", "10.0.26100")
+	if logs.Len() != 0 {
+		t.Errorf("a parseable version logged %q", logs.String())
+	}
+}
+
+// TestResolveBuildResourcesAtTheServerCoreMinimum checks the validation
+// boundaries and the memory that the build writes to the image metadata (the
+// minimum, not the build VM memory) for Server Core 2025 and 2022.
+func TestResolveBuildResourcesAtTheServerCoreMinimum(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	tests := []struct {
+		name, version string
+		memoryMiB     int64
+		wantMemory    int64
+		wantMinimum   int64
+		wantErr       bool
+	}{
+		{"2025 default memory", "10.0.26100", 0, 4096, 2048, false},
+		{"2025 just below the minimum", "10.0.26100", 2047, 0, 2048, true},
+		{"2025 at the minimum", "10.0.26100", 2048, 2048, 2048, false},
+		{"2025 with the 2022 minimum", "10.0.26100", 1024, 0, 2048, true},
+		{"2022 default memory", "10.0.20348", 0, 4096, 1024, false},
+		{"2022 just below the minimum", "10.0.20348", 1023, 0, 1024, true},
+		{"2022 at the minimum", "10.0.20348", 1024, 1024, 1024, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			minCPUs, minMemory := guestMinimums(logger, "Server Core", tt.version)
+			if minMemory != tt.wantMinimum {
+				t.Fatalf("metadata minimum memory = %d MiB; want %d MiB", minMemory, tt.wantMinimum)
+			}
+			cpus, memory, err := resolveBuildResources(Options{MemoryMiB: tt.memoryMiB}, "Windows Server Core", minCPUs, minMemory, 8)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), strconv.FormatInt(tt.wantMinimum, 10)+" MiB") {
+					t.Fatalf("error = %v; want one that names %d MiB", err, tt.wantMinimum)
+				}
+				return
+			}
+			if err != nil || memory != tt.wantMemory || cpus != 2 {
+				t.Fatalf("resolveBuildResources = %d vCPUs %d MiB, %v; want 2 vCPUs %d MiB", cpus, memory, err, tt.wantMemory)
+			}
+		})
 	}
 }
 
@@ -494,6 +570,26 @@ func TestRunGuestCodeDeadlines(t *testing.T) {
 	})
 }
 
+// cancelOnMessageHandler is a slog handler that calls cancel when a record
+// whose message starts with message is handled.
+type cancelOnMessageHandler struct {
+	message string
+	cancel  context.CancelFunc
+}
+
+func (h cancelOnMessageHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h cancelOnMessageHandler) Handle(_ context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, h.message) {
+		h.cancel()
+	}
+	return nil
+}
+
+func (h cancelOnMessageHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h cancelOnMessageHandler) WithGroup(string) slog.Handler { return h }
+
 // A build canceled after the image was applied and the ISO released must
 // return before it creates the first-boot VM; a live build starts it.
 func TestStartFirstBootVM(t *testing.T) {
@@ -514,6 +610,24 @@ func TestStartFirstBootVM(t *testing.T) {
 		}
 		if started != 0 {
 			t.Errorf("the first-boot VM started %d times after cancellation", started)
+		}
+	})
+	t.Run("cancellation during the boot log skips the start", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// The handler cancels the build while the boot message is logged.
+		cancelingLogger := slog.New(cancelOnMessageHandler{message: "booting the image once", cancel: cancel})
+		started := 0
+		vm, err := startFirstBootVM(ctx, cancelingLogger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			started++
+			return &hcsrt.BuildVM{}, nil
+		})
+		if !errors.Is(err, context.Canceled) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and context.Canceled", vm, err)
+		}
+		if started != 0 {
+			t.Errorf("the first-boot VM started %d times after cancellation during the boot log", started)
 		}
 	})
 	t.Run("live context starts the VM", func(t *testing.T) {
@@ -541,4 +655,62 @@ func TestStartFirstBootVM(t *testing.T) {
 			t.Fatalf("startFirstBootVM = %v, %v; want nil and the start error", vm, err)
 		}
 	})
+}
+
+// An incompatible host fails the builder selection and Build before the
+// destination lock, staging or the images directory is touched.
+func TestWindowsBuilderRejectsIncompatibleHosts(t *testing.T) {
+	// Not parallel: it replaces the package-level probe.
+	for _, tc := range []struct {
+		name        string
+		machine     uint16
+		probeErr    error
+		unsupported bool
+		ok          bool
+	}{
+		{name: "native Arm64", machine: 0xAA64, unsupported: true},
+		{name: "native amd64", machine: 0x8664, ok: true},
+		{name: "probe failure", probeErr: errors.New("probe broke")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer SetWindowsNativeMachineForTest(func() (uint16, error) { return tc.machine, tc.probeErr })()
+			builder, err := windowsBuilder()
+			if tc.ok {
+				if err != nil || builder == nil {
+					t.Fatalf("windowsBuilder = %v, %v; want the builder", builder != nil, err)
+				}
+				return
+			}
+			if builder != nil || err == nil || errors.Is(err, ErrUnsupported) != tc.unsupported {
+				t.Fatalf("windowsBuilder = %v, %v; want an error with ErrUnsupported=%t", builder != nil, err, tc.unsupported)
+			}
+
+			// Build stops in Prepare, so a held destination lock and its
+			// staging sentinel stay untouched and the error is not ErrBuildInProgress.
+			imagesDir := t.TempDir()
+			dir := imageDir(t, imagesDir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+			holder := startLockHolder(t, dir)
+			defer func() {
+				_ = holder.stdin.Close()
+				_ = holder.wait(t)
+			}()
+			iso := filepath.Join(t.TempDir(), "placeholder.iso")
+			if err := os.WriteFile(iso, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			buildErr := Build(t.Context(), Options{
+				ImagesDir:   imagesDir,
+				GuestOS:     ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+				ISO:         iso,
+				GuestBinary: fakeGuestBinary(t, ownsandv1.GuestOs_GUEST_OS_WINDOWS),
+				Logger:      lockTestLogger(),
+			})
+			if errors.Is(buildErr, ErrBuildInProgress) || errors.Is(buildErr, ErrUnsupported) != tc.unsupported || buildErr == nil {
+				t.Fatalf("Build = %v, want the host error with ErrUnsupported=%t", buildErr, tc.unsupported)
+			}
+			if got, err := os.ReadFile(filepath.Join(images.BuildDir(dir), stagingSentinel)); err != nil || string(got) != "staged" {
+				t.Fatalf("the staging sentinel changed: %q, %v", got, err)
+			}
+		})
+	}
 }

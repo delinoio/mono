@@ -85,6 +85,33 @@ func TestListProcProcessesUnreadableEntry(t *testing.T) {
 	}
 }
 
+// fixtureWorkerGroup picks the process group of the synthetic worker in
+// TestUnreadableProcessHandling: 700, or 701 when the caller already runs in
+// group 700. The result differs from the caller group, from the helper PID 600
+// and from the groups 0 and 1.
+func fixtureWorkerGroup(callerGroup int) int {
+	if callerGroup == 700 {
+		return 701
+	}
+	return 700
+}
+
+func TestFixtureWorkerGroupAvoidsReservedGroups(t *testing.T) {
+	t.Parallel()
+	for _, callerGroup := range []int{0, 1, 600, 700, 701, 4242} {
+		group := fixtureWorkerGroup(callerGroup)
+		if group == callerGroup || group == 600 || group == 0 || group == 1 {
+			t.Errorf("fixtureWorkerGroup(%d) = %d; collides with a reserved group", callerGroup, group)
+		}
+	}
+	if got := fixtureWorkerGroup(700); got != 701 {
+		t.Errorf("fixtureWorkerGroup(700) = %d; want 701", got)
+	}
+	if got := fixtureWorkerGroup(701); got != 700 {
+		t.Errorf("fixtureWorkerGroup(701) = %d; want 700", got)
+	}
+}
+
 func TestUnreadableProcessHandling(t *testing.T) {
 	self := os.Getpid()
 	selfGroup, err := syscall.Getpgid(self)
@@ -92,14 +119,17 @@ func TestUnreadableProcessHandling(t *testing.T) {
 		t.Fatal(err)
 	}
 	unrelated := process{pid: 999999, ppid: -1, pgid: -1, unreadable: true}
-	readable := process{pid: 700, ppid: 600, pgid: 700}
+	// descendantGroups excludes the caller's own group, so the readable
+	// worker must not share it.
+	workerGroup := fixtureWorkerGroup(selfGroup)
+	readable := process{pid: workerGroup, ppid: 600, pgid: workerGroup}
 
 	// An unrelated unreadable process does not fail the discovery.
 	groups, err := descendantGroups(t.Context(), 600, func(context.Context) ([]process, error) {
 		return []process{unrelated, readable}, nil
 	})
-	if err != nil || !slices.Equal(groups, []int{700}) {
-		t.Fatalf("descendantGroups = %v, %v; want [700], nil", groups, err)
+	if err != nil || !slices.Equal(groups, []int{workerGroup}) {
+		t.Fatalf("descendantGroups = %v, %v; want [%d], nil", groups, err, workerGroup)
 	}
 	// An unreadable helper PID is an error, never an incomplete inventory.
 	groups, err = descendantGroups(t.Context(), 600, func(context.Context) ([]process, error) {

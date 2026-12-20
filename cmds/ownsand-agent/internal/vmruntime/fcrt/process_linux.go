@@ -111,10 +111,19 @@ func (p linuxProcs) bootID() (string, error) {
 	return strings.TrimSpace(string(raw)), nil
 }
 
+// procEntryGone reports whether a failed read of a /proc/<pid> file shows
+// that the process ended. A process that exits while the file is open or
+// read makes the kernel fail the read with ESRCH ("no such process"); one
+// that ended before the open makes the open fail with ENOENT. Both mean the
+// process is gone, not that /proc is unreadable.
+func procEntryGone(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH)
+}
+
 func (p linuxProcs) startTime(pid int) (uint64, error) {
 	raw, err := os.ReadFile(filepath.Join(p.root, strconv.Itoa(pid), "stat"))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if procEntryGone(err) {
 			return 0, errProcessGone
 		}
 		return 0, err
@@ -143,7 +152,7 @@ func parseStartTime(stat string) (uint64, error) {
 func (p linuxProcs) cmdline(pid int) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(p.root, strconv.Itoa(pid), "cmdline"))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if procEntryGone(err) {
 			return nil, errProcessGone
 		}
 		return nil, err

@@ -30,8 +30,6 @@ const idleSessionEndStreamID uint64 = 1
 const (
 	maxBuffered  = 4 << 20
 	lowWatermark = 1 << 20
-	// gatherTimeout bounds the non-trickle ICE gathering of an answer.
-	gatherTimeout = 10 * time.Second
 )
 
 // A pending session holds its slot until Offer transfers it to a live
@@ -268,6 +266,8 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	if err := pc.SetLocalDescription(answer); err != nil {
 		return fail("local description", err)
 	}
+	gatherTimeout := d.timing.GatherTimeout
+	gatherStart := time.Now()
 	timeout := time.NewTimer(gatherTimeout)
 	defer timeout.Stop()
 	// The session lifetime also bounds the setup: an offer that expires
@@ -300,6 +300,13 @@ func (d *DataPlane) Offer(ctx context.Context, ch agent.Channel, offer *ownsandv
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		return expired()
+	}
+	// A select with several ready cases picks one at random, so it can choose
+	// the completed gathering although the gathering window had already ended.
+	// The monotonic clock decides: an answer that finished at or after the
+	// window is late.
+	if gatherErr == nil && time.Since(gatherStart) >= gatherTimeout {
+		gatherErr = errors.New("timed out")
 	}
 	// Gathering can complete as the offer context is canceled.
 	if gatherErr == nil {

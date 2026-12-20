@@ -101,6 +101,38 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// Stale-plan diagnostics name the Changesets paths literally, so the expected
+// patterns escape every period. An unescaped period would also accept
+// diagnostics that name a different path.
+const staleChangedA = /plan is stale: \.changeset\/a\.md changed on main/;
+const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
+const staleMissingDirectory =
+  /plan is stale: the \.changeset directory is no longer on main/;
+
+test("stale-plan diagnostic patterns match only the literal changeset path", () => {
+  const cases = [
+    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
+    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
+    [
+      staleMissingDirectory,
+      "plan is stale: the .changeset directory is no longer on main",
+    ],
+  ];
+  for (const [pattern, exact] of cases) {
+    assert.match(exact, pattern);
+    // Replace each character of the changeset path, one at a time, with a
+    // character that differs from it.
+    const start = exact.indexOf(".changeset");
+    const end =
+      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
+    for (let i = start; i < end; i += 1) {
+      const substitute = exact[i] === "x" ? "y" : "x";
+      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
+      assert.doesNotMatch(mutated, pattern, mutated);
+    }
+  }
+});
+
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -233,13 +265,16 @@ const runPages = (...pages) => ({
 });
 const runs = (...entries) => runPages(entries);
 // One page of jobs, then an empty page. More pages: pass arrays.
+// The guard must list the jobs of every attempt with `filter=all`. The stub
+// matches path prefixes, so a request with another filter finds no response.
 const jobPages = (runNumber, ...pages) => ({
-  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs`]: [
-    ...pages.map((startedAt) => ({
-      body: { jobs: startedAt.map((started_at) => ({ started_at })) },
-    })),
-    { body: { jobs: [] } },
-  ],
+  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs?filter=all&per_page=100`]:
+    [
+      ...pages.map((startedAt) => ({
+        body: { jobs: startedAt.map((started_at) => ({ started_at })) },
+      })),
+      { body: { jobs: [] } },
+    ],
 });
 const jobs = (runNumber, ...startedAt) => jobPages(runNumber, startedAt);
 function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
@@ -278,6 +313,17 @@ const changesetTrees = (entries) => ({
   [changesetTree]: [treeResponse(treeSha, entries)],
 });
 const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
+// The guard must not compare the planned commit with main or read the root
+// tree or the `.changeset` subtree before it knows that the run history is
+// complete. Returns the requests of the args log that do so.
+const forbiddenPlanLookups = (args) =>
+  args
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("repos/owner/repo/compare/") ||
+        line.startsWith(`${trees}/`),
+    );
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -383,6 +429,22 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
   );
 });
 
+test("guard stops a rerun after a newer run is in progress", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([8, "in_progress"], [7, "in_progress"]),
+      ...changeset("a", blobA),
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /plan is stale: run #8 .* started after this run #7/,
+  );
+});
+
 test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
   const result = runGuard(
     t,
@@ -409,7 +471,9 @@ test(
       t,
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
-        ...jobs(8, "2026-11-18T00:00:00Z", null),
+        // The started job is not the first job on the page, so a selector that
+        // reads only the first job would miss it.
+        ...jobs(8, null, "2026-11-18T00:00:00Z"),
         ...changeset("a", blobA),
       },
       { a: blobA },
@@ -475,10 +539,26 @@ test(
       assert.match(result.stdout, runHistoryLimitError);
       assert.match(result.stdout, /Ignoring run #9/);
       assert.match(result.stdout, /Ignoring run #8/);
-      assert.doesNotMatch(result.args, /\/compare\/|\/contents\/\.changeset/);
+      assert.deepEqual(forbiddenPlanLookups(result.args), []);
     }
   },
 );
+
+test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
+  const runsRequest =
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
+  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
+  for (const lookup of [
+    `${comparePath()}?per_page=100`,
+    rootTree,
+    changesetTree,
+  ]) {
+    assert.deepEqual(
+      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
+      [lookup],
+    );
+  }
+});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
@@ -763,13 +843,27 @@ test("guard resolves main again on the next check", { skip }, (t) => {
   assert.equal(current.status, 0, current.stdout + current.stderr);
   const stale = run();
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.match(stale.stdout, staleChangedA);
   assert.deepEqual(
     stale.args
       .trim()
       .split("\n")
       .filter((path) => path.startsWith(trees)),
     [rootTree, changesetTree, nextRootTree, otherTree],
+  );
+  // Each run compares the planned revision with the head of main it resolved
+  // for that run. The second compare must use the refreshed head, not repeat
+  // the first one (the stub repeats the last response per path, so the
+  // responses alone cannot tell the two heads apart).
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.includes("/compare/")),
+    [
+      `${comparePath()}?per_page=100`,
+      `${comparePath(plannedSha, nextSha)}?per_page=100`,
+    ],
   );
 });
 
@@ -916,12 +1010,15 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(
-      result.stdout,
-      /plan is stale: the .changeset directory is no longer on main/,
-    );
+    assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
-    assert.equal(result.calls[changesetTree], undefined);
+    // The stub answers an unconfigured path with 404 before it counts the
+    // call, so `result.calls` cannot show a request for the missing directory.
+    // The request log lists every tree request the guard made.
+    assert.deepEqual(
+      result.args.split("\n").filter((path) => path.startsWith(`${trees}/`)),
+      [rootTree],
+    );
   }
 });
 
@@ -1058,10 +1155,7 @@ test("guard reports a released changeset as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /plan is stale: .changeset\/a.md is no longer on main/,
-    );
+    assert.match(result.stdout, staleReleasedA);
     assert.equal(result.calls[changesetTree], 1);
   }
 });
@@ -1076,16 +1170,24 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     { a: blobA },
   );
   assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md changed on main/,
-  );
+  assert.match(result.stdout, staleChangedA);
 });
 
+// The guard prints retry warnings that carry the API detail before its
+// terminal `::error::Could not read <label>: <detail>` line. Check the
+// terminal line itself so a warning cannot supply the detail that the
+// terminal error lacks.
+function assertTerminalLookupError(stdout, label, error) {
+  const terminal = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::error::Could not read"));
+  assert.deepEqual(terminal, [`::error::Could not read ${label}: ${error}`]);
+}
+
 test("guard reports lookup errors from either tree", { skip }, (t) => {
-  for (const [path, lookup] of [
-    [rootTree, /Could not read the root tree on main/],
-    [changesetTree, /Could not read the \.changeset tree on main/],
+  for (const [path, label] of [
+    [rootTree, "the root tree on main"],
+    [changesetTree, `the .changeset tree on main (${treeSha})`],
   ]) {
     for (const [error, attempts] of [
       ["gh: Forbidden (HTTP 403)", 3],
@@ -1102,11 +1204,30 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       );
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.stdout, /plan is stale/);
-      assert.match(result.stdout, lookup);
-      assert.ok(result.stdout.includes(error));
+      assertTerminalLookupError(result.stdout, label, error);
       assert.equal(result.calls[path], attempts);
     }
   }
+});
+
+test("lookup error check requires the detail on the terminal error", () => {
+  const error = "gh: Forbidden (HTTP 403)";
+  const label = "the root tree on main";
+  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
+  assertTerminalLookupError(
+    `${warning}\n::error::Could not read ${label}: ${error}\n`,
+    label,
+    error,
+  );
+  // A detailed retry warning does not satisfy a generic terminal error.
+  assert.throws(() =>
+    assertTerminalLookupError(
+      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
+      label,
+      error,
+    ),
+  );
+  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
@@ -1124,6 +1245,10 @@ test("guard retries a transient API error", { skip }, (t) => {
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(result.calls[changesetTree], 2);
+  // The failed attempt is a warning. Only a final failure may emit an error
+  // annotation, and the guard writes annotations to stdout.
+  assert.match(result.stdout, /^::warning::gh api .* \(attempt 1 of 3\)/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /^::error::/m);
 });
 
 // --- deploy-release.sh -----------------------------------------------------
@@ -1294,10 +1419,7 @@ function planRelease(work) {
   });
   const outputs = readOutputs(planOutput);
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const script = workflow.match(
-    /^      - name: Record the planned changeset files\n[\s\S]*?^        run: \|\n((?: {10}.*\n)+)/m,
-  )?.[1];
-  assert.ok(script, "workflow has a blob-recording step");
+  const script = workflowStepRunScript(workflow, "plan", recordingStepName);
   const file = join(dir, "changeset-plan.json");
   if (outputs.has_changesets === "true") {
     execFileSync("bash", ["-c", script], {
@@ -2454,6 +2576,30 @@ function deployJob(workflow, job) {
   );
 }
 
+const recordingStepName = "Record the planned changeset files";
+
+// The text of the step named `name` in `job`, without its leading `- `. Only
+// the step's own lines are returned, so a later step cannot satisfy a check on
+// this one. Fails with a diagnostic that names the step when it is absent.
+function workflowStep(workflow, job, name) {
+  const step = deployJob(workflow, job)
+    .split(/^ {6}- /m)
+    .slice(1)
+    .find((candidate) => candidate.startsWith(`name: ${name}\n`));
+  assert.ok(step, `job ${job} has no step named "${name}"`);
+  return step;
+}
+
+// The shell script of the `run: |` block that belongs to the step named
+// `name` in `job`.
+function workflowStepRunScript(workflow, job, name) {
+  const script = workflowStep(workflow, job, name).match(
+    /^ {8}run: \|\n((?: {10}.*\n)+)/m,
+  )?.[1];
+  assert.ok(script, `step "${name}" in job ${job} has no \`run: |\` block`);
+  return script;
+}
+
 const jobsEndpoint =
   "repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100";
 const artifactsEndpoint =
@@ -2851,6 +2997,86 @@ test(
     assert.equal(complete.status, 0, complete.stderr);
   },
 );
+
+test("the release-plan fixture runs the recording step's own script", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const script = workflowStepRunScript(workflow, "plan", recordingStepName);
+  assert.match(script, /git rev-parse "\$SHA:\.changeset\/\$id\.md"/);
+  assert.match(script, /> "\$RUNNER_TEMP\/changeset-plan\.json"/);
+  // The following step uses an action. An unbounded lazy search from the
+  // recording step's name would run past it into a later step's script.
+  assert.doesNotMatch(script, /upload-artifact|steps\.plan\.outputs/);
+  const step = workflowStep(workflow, "plan", recordingStepName);
+  assert.ok(step.includes(`run: |\n${script}`));
+  assert.ok(!step.includes("name: Upload the changeset plan"));
+});
+
+test("a later step's run block cannot stand in for the recording step", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const step = workflowStep(workflow, "plan", recordingStepName);
+  const withoutScript = step.replace(/^ {8}run: \|\n(?: {10}.*\n)+/m, "");
+  assert.notEqual(withoutScript, step);
+  const mutated = workflow.replace(step, withoutScript);
+  assert.notEqual(mutated, workflow);
+  // Later steps and jobs still have `run: |` blocks. The previous unbounded
+  // search matched one of them.
+  assert.match(
+    mutated,
+    /^ {6}- name: Record the planned changeset files\n[\s\S]*?^ {8}run: \|\n/m,
+  );
+  assert.throws(
+    () => workflowStepRunScript(mutated, "plan", recordingStepName),
+    new RegExp(`step "${recordingStepName}" in job plan has no`),
+  );
+  const renamed = workflow.replace(
+    `- name: ${recordingStepName}`,
+    "- name: Record something else",
+  );
+  assert.throws(
+    () => workflowStepRunScript(renamed, "plan", recordingStepName),
+    new RegExp(`job plan has no step named "${recordingStepName}"`),
+  );
+});
+
+test("deploy.yml records the changeset plan only when the plan has changesets", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const guard = "if: ${{ steps.plan.outputs.has_changesets == 'true' }}";
+  const recordingGuard = (text) =>
+    workflowStep(text, "plan", recordingStepName).match(/^ {8}if: .*$/m)?.[0];
+  assert.equal(recordingGuard(workflow)?.trim(), guard);
+  // The upload step keeps its own, correct guard, so only the recording
+  // step's condition can fail these cases.
+  const upload = workflowStep(workflow, "plan", "Upload the changeset plan");
+  assert.ok(upload.includes(guard));
+  const recording = workflowStep(workflow, "plan", recordingStepName);
+  const guardLine = `        ${guard}\n`;
+  assert.ok(recording.includes(guardLine));
+  for (const [label, replacement] of [
+    ["removed", ""],
+    [
+      "inverted",
+      "        if: ${{ steps.plan.outputs.has_changesets != 'true' }}\n",
+    ],
+    [
+      "negated",
+      "        if: ${{ !(steps.plan.outputs.has_changesets == 'true') }}\n",
+    ],
+    ["always true", "        if: ${{ always() }}\n"],
+  ]) {
+    const mutated = workflow.replace(
+      recording,
+      recording.replace(guardLine, replacement),
+    );
+    assert.notEqual(mutated, workflow, label);
+    assert.ok(
+      workflowStep(mutated, "plan", "Upload the changeset plan").includes(
+        guard,
+      ),
+      label,
+    );
+    assert.notEqual(recordingGuard(mutated)?.trim(), guard, label);
+  }
+});
 
 test("deploy.yml passes the immutable artifact ID to every plan consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -3815,8 +4041,27 @@ esac`,
   };
 }
 
+// Two sites in a plan order that is not alphabetical, so a script that sorts
+// the sites by name no longer matches the order that the plan lists.
+const nonalphabeticalSites = JSON.stringify([
+  {
+    name: "site",
+    version: "1.0.0",
+    project: "site",
+    output: "apps/site/dist",
+  },
+  {
+    name: "docs",
+    version: "1.0.0",
+    project: "docs",
+    output: "apps/docs/dist",
+  },
+]);
+
 test("targets check the plan before each site upload", { skip }, (t) => {
-  const result = runTargets(t, "static-sites");
+  const result = runTargets(t, "static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const docsOutput = join(result.dir, "wrangler-docs.ndjson");
   const siteOutput = join(result.dir, "wrangler-site.ndjson");
@@ -3827,13 +4072,13 @@ test("targets check the plan before each site upload", { skip }, (t) => {
   );
   assert.deepEqual(order, [
     "guard",
-    "pnpm exec wrangler docs",
-    `provider pages-id ${docsOutput}`,
-    "provider wait-pages docs pages-docs",
-    "guard",
     "pnpm exec wrangler site",
     `provider pages-id ${siteOutput}`,
     "provider wait-pages site pages-site",
+    "guard",
+    "pnpm exec wrangler docs",
+    `provider pages-id ${docsOutput}`,
+    "provider wait-pages docs pages-docs",
   ]);
   for (const [output, id] of [
     [docsOutput, "pages-docs"],
@@ -4121,11 +4366,15 @@ test(
 );
 
 test("targets build sites without uploading them", { skip }, (t) => {
-  const result = runTargets(t, "build-static-sites");
+  // The plan order (site, docs) differs from the alphabetical order, so the
+  // exact call list also proves that the build follows the plan.
+  const result = runTargets(t, "build-static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=docs",
     "pnpm exec turbo run build --filter=site",
+    "pnpm exec turbo run build --filter=docs",
   ]);
 });
 
@@ -4241,7 +4490,15 @@ test(
   "targets reject BUILD_VARIABLES that is not an object of strings",
   { skip },
   (t) => {
-    for (const variables of ["[]", "not json", '{"A":1}']) {
+    // `{} {}` and `false {}` are several JSON values: a check that looks only
+    // at the last value would accept them.
+    for (const variables of [
+      "[]",
+      "not json",
+      '{"A":1}',
+      "{} {}",
+      "false {}",
+    ]) {
       const result = runTargets(t, "build-static-sites", {
         env: { BUILD_VARIABLES: variables },
       });
@@ -7950,15 +8207,20 @@ test(
       const result = runVps(t, udpArgs, {
         ...options,
         env: { VPS_HEALTH_TIMEOUT: timeout, STUB_STATUS: "exited" },
+        // A fixture clock that no stub advances keeps the whole deadline for
+        // the first inspection, so its budget does not depend on how slowly
+        // the host starts the stubs.
+        clock: 500000,
         stubs: { timeout: 'shift 2; exec "$@"' },
       });
       assert.equal(result.status, 1, timeout);
       assert.match(result.stderr, /is exited, not running/, timeout);
       const limit = result.calls.find((call) => call.startsWith("timeout "));
-      const budget = Number(
-        limit.match(/^timeout --signal=KILL ([0-9.]+)s /)[1],
+      assert.match(
+        limit,
+        new RegExp(`^timeout --signal=KILL ${seconds}\\.00s docker inspect `),
+        timeout,
       );
-      assert.ok(budget > seconds - 0.5 && budget <= seconds, limit);
       assert.ok(!result.calls.some((call) => call.startsWith("curl")));
       assert.match(result.calls.at(-2), /^docker rm --force api-/, timeout);
       assert.equal(result.calls.at(-1), "docker start old1", timeout);
@@ -8772,6 +9034,72 @@ test(
     assert.equal(retry.status, 1, retry.stderr);
     assert.match(retry.stderr, /docker stop failed for the previous container/);
     assert.ok(retry.calls.includes("docker start old1"));
+  },
+);
+
+// An OwnSand run loses its load result like `lostUdpLoad`: the live route
+// still names the stopped `old1` and the retained replacement runs. Only the
+// preflight checks running containers, so the routed predecessor is checked
+// when a failed retry decides whether to start it again.
+test(
+  "OwnSand restarts a stopped routed predecessor after a failed replacement only if it supports pending unlinks",
+  { skip: skipVps },
+  async (t) => {
+    for (const [name, compatible] of [
+      ["compatible predecessor", true],
+      ["incompatible predecessor", false],
+    ]) {
+      await t.test(name, (t) => {
+        const setup = setupVps(t, ownsandArgs, {
+          old: ["old1"],
+          route: ownsandRoute,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+        });
+        const first = executeVps(setup, ownsandArgs, { STUB_RELOAD: "lost" });
+        assert.equal(first.status, 1, first.stderr);
+        const retained = first.calls
+          .find((call) => call.startsWith("docker create "))
+          .split(" ")[3];
+        writeFileSync(
+          join(setup.dir, "id-source"),
+          "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        );
+        const retry = executeVps(setup, ownsandArgs, {
+          STUB_OLD_IDS: `old1 ${retained}`,
+          STUB_RUNNING_IDS: retained,
+          STUB_OLD_IMAGES: `${retained}=${vpsImage}`,
+          STUB_HEALTHY: "0",
+          // The retained replacement carries the label; the predecessor is
+          // unlabelled and absent from the reviewed list unless compatible.
+          ...(compatible === false
+            ? { STUB_UNLABELLED_IMAGES: olderImage.split("@")[1] }
+            : {}),
+        });
+        assert.equal(retry.status, 1, retry.stderr);
+        assert.match(retry.stderr, /did not start or did not pass/);
+        assert.equal(
+          retry.calls.includes("docker start old1"),
+          compatible === true,
+        );
+        if (compatible !== true) {
+          assert.match(
+            retry.stderr,
+            /has no verified nullable pending unlink support/,
+          );
+          assert.doesNotMatch(retry.stderr, /UDP recovery incomplete/);
+        }
+        // A restarted predecessor would take the UDP ports from the retained
+        // replacement, so only one of them starts. Without the predecessor, the
+        // running compatible fallback restarts as before.
+        assert.equal(
+          retry.calls.includes(`docker start ${retained}`),
+          compatible !== true,
+        );
+        // The checked predecessor never changes the serving state.
+        assert.equal(retry.read(ownsandCurrent), `${olderImage}\n`);
+      });
+    }
   },
 );
 
@@ -9654,6 +9982,7 @@ function provisionFixture(
     useLogHelpers = false,
     activeState = "active",
     liveReadFails = false,
+    validateFails = false,
     chownFails = false,
     mvFails = false,
   } = {},
@@ -9737,6 +10066,13 @@ case "$1 $2" in
   'info --format') cat driver ;;
   'container ls') if [[ -f active-caddy.json ]]; then echo caddy-id; fi ;;
   'container inspect') echo 'fixture-image|true|local' ;;
+  'run --rm')
+    # The temporary container that provisions the Caddyfile (caddy validate).
+    if [[ "$PROVISION_VALIDATE_FAILS" == true ]]; then
+      echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
+      exit 1
+    fi
+    ;;
   'exec caddy-id')
     ${requireProxyLock}
     case "$3" in
@@ -9862,6 +10198,7 @@ touch "$2/caddy-started"
           PROVISION_DAEMON_DOWN: String(daemonDown),
           PROVISION_ACTIVE_STATE: activeState,
           PROVISION_LIVE_READ_FAILS: String(liveReadFails),
+          PROVISION_VALIDATE_FAILS: String(validateFails),
           PROVISION_CHOWN_FAILS: String(chownFails),
           PROVISION_MV_FAILS: String(mvFails),
           VPS_PROXY_LOCK_TIMEOUT: "0",
@@ -10118,6 +10455,10 @@ test(
       driver = "json-file",
       onDisk = "json-file",
       liveReadFails = false,
+      validateFails = false,
+      // Whether the guard reaches `caddy validate` (it needs a live restart
+      // that the route check lets through).
+      validated = false,
       diagnostic,
     } of [
       {
@@ -10137,8 +10478,17 @@ test(
         liveReadFails: true,
         diagnostic: /could not read the live Caddy configuration and tag/,
       },
-      { candidate: live },
-      { candidate: live, onDisk: "local" },
+      {
+        // The Caddyfile adapts and keeps every route, but Caddy cannot start
+        // with it, so the restart would take the only proxy down.
+        candidate: live,
+        validateFails: true,
+        validated: true,
+        diagnostic:
+          /running caddy container's image cannot start with the provisioning Caddyfile; Docker is not restarted/,
+      },
+      { candidate: live, validated: true },
+      { candidate: live, onDisk: "local", validated: true },
       {
         candidate: live,
         onDisk: "local",
@@ -10149,6 +10499,7 @@ test(
       const fixture = provisionFixture(t, {
         useLogHelpers: true,
         liveReadFails,
+        validateFails,
       });
       mkdirSync(dirname(fixture.route), { recursive: true });
       mkdirSync(dirname(fixture.lock), { recursive: true });
@@ -10194,6 +10545,23 @@ test(
         );
       }
       assert.equal(result.dockerCalls.includes(caddyRead), driver !== "local");
+      // The guard validates the Caddyfile with the image of the running
+      // container, in a temporary container without network or live volumes.
+      const validations = result.dockerCalls.filter((call) =>
+        call.includes(" caddy validate "),
+      );
+      if (validated) {
+        assert.equal(validations.length, 1, String(validations));
+        assert.equal(
+          validations[0].replace(
+            /caddy-check-validate-\d+/,
+            "caddy-check-validate-PID",
+          ),
+          `docker --host ${systemDockerHost} run --rm --name caddy-check-validate-PID --network none --volume ${fixture.dir}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config fixture-image caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`,
+        );
+      } else {
+        assert.deepEqual(validations, []);
+      }
       for (const [path, content] of recovery) {
         assert.equal(readFileSync(path, "utf8"), content);
       }
@@ -11262,6 +11630,70 @@ test(
       );
       assert.equal(result.container, `${settings} ${logDriver}`, label);
     }
+  },
+);
+
+// `configure-docker-logs.sh` runs this mode before it restarts Docker, which
+// restarts the container with the image it was created from.
+const caddyRestartGuard = ["--check-routes-before-restart", "/srv/delino"];
+const caddyRestartValidate = (image) =>
+  caddyReplacementValidate().replace(caddyImage, image);
+
+test(
+  "start-caddy validates the Caddyfile with the running image before a Docker restart",
+  caddyReloadFixture,
+  (t) => {
+    // An image other than the pinned one proves that the check uses the image
+    // of the running container, not a replacement target.
+    const result = runCaddy(t, {
+      inspect: `${oldCaddyImage} true`,
+      args: caddyRestartGuard,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+      caddyRestartValidate(oldCaddyImage),
+    ]);
+    // A stopped container or an absent one needs no check before a restart.
+    for (const inspect of [`${oldCaddyImage} false`, undefined]) {
+      const skipped = runCaddy(t, { inspect, args: caddyRestartGuard });
+      assert.equal(skipped.status, 0, skipped.stderr);
+      assert.ok(
+        !skipped.calls.some((call) => call.includes(" caddy validate ")),
+        String(inspect),
+      );
+    }
+  },
+);
+
+test(
+  "start-caddy fails the restart guard when the running image cannot validate the Caddyfile",
+  caddyReloadFixture,
+  (t) => {
+    const result = runCaddy(t, {
+      inspect: `${oldCaddyImage} true`,
+      args: caddyRestartGuard,
+      env: { STUB_VALIDATE_FAIL: "1" },
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing\.pem: no such file/);
+    assert.match(
+      result.stderr,
+      /running caddy container's image cannot start with the provisioning Caddyfile; Docker is not restarted/,
+    );
+    // Only the temporary check container is removed; the proxy stays.
+    assert.deepEqual(result.calls, [
+      caddyList,
+      caddyInspect,
+      caddyAdapt,
+      caddyRead,
+      caddyRestartValidate(oldCaddyImage),
+      caddyCheckRemove("validate"),
+    ]);
+    assert.equal(result.container, `${oldCaddyImage} true local`);
   },
 );
 

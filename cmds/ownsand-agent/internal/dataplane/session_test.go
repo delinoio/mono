@@ -1058,6 +1058,66 @@ func TestOfferContextCanceledAfterGathering(t *testing.T) {
 	caller.accept(dp.Offer(context.Background(), ch, offer))
 }
 
+// The gathering select chooses at random among ready cases. The gate holds
+// the select until the gathering window has ended, so the completed
+// gathering and the timeout are both ready when it runs. A late gathering
+// must still return the candidate gathering error and release the session.
+func TestOfferGatheringFinishedAfterTimeout(t *testing.T) {
+	t.Parallel()
+	const (
+		gatherTimeout = 250 * time.Millisecond
+		gateHold      = gatherTimeout + 100*time.Millisecond
+	)
+	// Several rounds make a regression likely to show: without the late check,
+	// each round picks the completed gathering with probability one half.
+	for round := range 8 {
+		t.Run(fmt.Sprintf("round-%d", round), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			dp := newPlane(w, Timing{GatherTimeout: gatherTimeout})
+			ch := newChannel(1)
+			dp.ChannelOpened(ch)
+			caller, sdp := newCaller(t, DataChannelLabel)
+			id := newID(t)
+			offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp, ExpiresIn: durationpb.New(time.Hour)}
+			selecting, resume := make(chan struct{}), make(chan struct{})
+			go func() {
+				<-selecting
+				time.Sleep(gateHold)
+				close(resume)
+			}()
+
+			answer := dp.Offer(&gatheringOfferContext{Context: context.Background(), selecting: selecting, resume: resume}, ch, offer)
+			if answer.GetSessionId() != id || answer.GetSdp() != "" ||
+				answer.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT ||
+				answer.GetError().GetMessage() != "offer could not be answered: candidate gathering" {
+				t.Fatalf("answer code %v, message %q, SDP length %d, session %q; want the candidate gathering error for %q",
+					answer.GetError().GetCode(), answer.GetError().GetMessage(), len(answer.GetSdp()), answer.GetSessionId(), id)
+			}
+			// Reusing the session ID on the same channel tests that the late
+			// answer released the slot.
+			caller.accept(dp.Offer(context.Background(), ch, offer))
+		})
+	}
+}
+
+// A gathering that finishes inside its window still returns the SDP.
+func TestOfferGatheringFinishedBeforeTimeout(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	dp := newPlane(w, Timing{GatherTimeout: time.Hour})
+	ch := newChannel(1)
+	dp.ChannelOpened(ch)
+	caller, sdp := newCaller(t, DataChannelLabel)
+	id := newID(t)
+	offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp, ExpiresIn: durationpb.New(time.Hour)}
+	answer := dp.Offer(context.Background(), ch, offer)
+	if answer.GetError() != nil || answer.GetSdp() == "" {
+		t.Fatalf("answer error %v, SDP length %d; want an SDP", answer.GetError(), len(answer.GetSdp()))
+	}
+	caller.accept(answer)
+}
+
 // A channel that closed before the offer started cancels it before it
 // gathers.
 func TestOfferOnClosedChannel(t *testing.T) {

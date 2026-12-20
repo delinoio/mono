@@ -66,11 +66,17 @@ type Timing struct {
 	// surplus check, so a row locked by another session cannot stall the
 	// pass (5 seconds; zero selects the default).
 	SurplusAckTimeout time.Duration
+	// WarmReclaimRemovalTimeout bounds the provider call of a warm reclaim,
+	// including the installation token request. The reclaim holds the pool
+	// lock of the candidate through the call, and a job delivery for that
+	// pool waits for the lock, so the bound leaves time within GitHub's
+	// ten-second delivery window (5 seconds; zero selects the default).
+	WarmReclaimRemovalTimeout time.Duration
 }
 
 // DefaultTiming returns the production intervals.
 func DefaultTiming() Timing {
-	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute, LabelClaimTimeout: 30 * time.Second, SurplusAckTimeout: 5 * time.Second}
+	return Timing{SurplusInterval: 5 * time.Second, RedeliveryInterval: 5 * time.Minute, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: 15 * time.Minute, RegistrationGiveUp: 10 * time.Minute, LabelClaimTimeout: 30 * time.Second, SurplusAckTimeout: 5 * time.Second, WarmReclaimRemovalTimeout: 5 * time.Second}
 }
 
 // Options configures the layer.
@@ -111,6 +117,9 @@ func Register(r *app.Registry, engine *work.Engine, m *metrics.Metrics, opts Opt
 	}
 	if opts.Timing.SurplusInterval == 0 {
 		opts.Timing.SurplusInterval = DefaultTiming().SurplusInterval
+	}
+	if opts.Timing.WarmReclaimRemovalTimeout == 0 {
+		opts.Timing.WarmReclaimRemovalTimeout = DefaultTiming().WarmReclaimRemovalTimeout
 	}
 	if opts.Timing.SurplusAckTimeout == 0 {
 		opts.Timing.SurplusAckTimeout = DefaultTiming().SurplusAckTimeout
@@ -387,9 +396,17 @@ func (e *providerRemovalError) Unwrap() error { return e.err }
 // removeKnownRegistration removes the given registration and marks that same ID as removed.
 // A GitHub failure is wrapped in *providerRemovalError; a marker write failure is returned unchanged.
 func (l *Layer) removeKnownRegistration(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration) (bool, error) {
-	deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return l.removeKnownRegistrationWithin(ctx, q, inst, runnerID, reg, registrationRemovalTimeout)
+}
+
+// registrationRemovalTimeout bounds the provider call of a registration removal.
+const registrationRemovalTimeout = 30 * time.Second
+
+// removeKnownRegistrationWithin is removeKnownRegistration with the deadline of the provider call.
+func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
+	deleteCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := l.gh.DeleteRunner(deleteCtx, inst.GitHubID, inst.Login, reg.githubRunnerID)
+	err := l.deleteRunnerByID(deleteCtx, inst, reg.githubRunnerID)
 	if errors.Is(err, githubapi.ErrRunnerRefused) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_runner_id", reg.githubRunnerID))

@@ -88,12 +88,20 @@ func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
 			if tc.resumeFails != errors.Is(err, resumeErr) {
 				t.Errorf("resume error identity: err = %v, resumeFails = %v", err, tc.resumeFails)
 			}
-			if tc.captureFails && tc.resumeFails {
+			joined := joinedErrors(err)
+			switch {
+			case tc.captureFails && tc.resumeFails:
 				// The capture error stays primary and the resume error is
 				// added as diagnostic context.
-				joined := joinedErrors(err)
 				if len(joined) != 2 || errors.Is(joined[0], resumeErr) || !errors.Is(joined[1], resumeErr) {
 					t.Errorf("Snapshot = %v, want the capture error first and the resume error second", err)
+				}
+			case tc.resumeFails:
+				// A resume-only failure must be the only component: errors.Is
+				// alone also passes when an unexpected capture error is joined
+				// to the resume error.
+				if len(joined) != 1 || !errors.Is(joined[0], resumeErr) {
+					t.Errorf("Snapshot = %v, want exactly one error component, the resume error", err)
 				}
 			}
 		})

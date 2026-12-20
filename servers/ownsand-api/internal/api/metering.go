@@ -4,10 +4,12 @@ package api
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -128,12 +130,26 @@ func (s *Service) recordUsage(orgID string, meter ownsandv1.BillingMeter, quanti
 // and outside the authentication interceptor, so a call that fails
 // authentication, authorization, validation or any later step returns an
 // error and is never counted.
+//
+// A server-streaming relay RPC over the Connect protocol is counted later,
+// when the response writer wrote the OK end-of-stream envelope: Connect
+// writes that final status after the interceptors return, and a failed write
+// must not leave a count (see relayEgress.deferCall).
 type meterInterceptor struct{ s *Service }
 
-// meter counts a finished RPC.
-func (m *meterInterceptor) meter(ctx context.Context, procedure string, err error) {
+// usageCall is a billed call that is eligible to count once it ends with an
+// OK status.
+type usageCall struct {
+	orgID string
+	meter ownsandv1.BillingMeter
+}
+
+// eligible reports whether a finished RPC counts, and for which organization
+// and meter. It logs the configuration problems that make a billed RPC
+// uncountable.
+func (m *meterInterceptor) eligible(ctx context.Context, procedure string, err error) (usageCall, bool) {
 	if err != nil || m.s.Usage == nil {
-		return
+		return usageCall{}, false
 	}
 	class := billing.ClassifyRPC(procedure)
 	meter, billed := class.Meter()
@@ -141,11 +157,11 @@ func (m *meterInterceptor) meter(ctx context.Context, procedure string, err erro
 		if class == billing.RPCClassUnclassified {
 			m.s.Logger.ErrorContext(ctx, "billing_rpc_unclassified", slog.String("procedure", procedure))
 		}
-		return
+		return usageCall{}, false
 	}
 	info := rpcInfoFrom(ctx)
 	if info == nil {
-		return
+		return usageCall{}, false
 	}
 	info.mu.Lock()
 	p, orgID := info.principal, info.organizationID
@@ -153,13 +169,20 @@ func (m *meterInterceptor) meter(ctx context.Context, procedure string, err erro
 	// Only calls that a Logto access token or an API key authenticated are
 	// billed; Enroll is authenticated by its enrollment token instead.
 	if !p.IsUser() && !p.IsAPIKey() && procedure != ownsandv1connect.AgentServiceEnrollProcedure {
-		return
+		return usageCall{}, false
 	}
 	if orgID == "" {
 		m.s.Logger.ErrorContext(ctx, "billing_rpc_without_organization", slog.String("procedure", procedure))
-		return
+		return usageCall{}, false
 	}
-	m.s.recordUsage(orgID, meter, 1)
+	return usageCall{orgID: orgID, meter: meter}, true
+}
+
+// meter counts a finished RPC.
+func (m *meterInterceptor) meter(ctx context.Context, procedure string, err error) {
+	if call, ok := m.eligible(ctx, procedure, err); ok {
+		m.s.recordUsage(call.orgID, call.meter, 1)
+	}
 }
 
 func (m *meterInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
@@ -181,6 +204,13 @@ func (m *meterInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFun
 		leave := m.s.enterBilledRPC(conn.Spec().Procedure)
 		defer leave()
 		err := next(ctx, conn)
+		if err == nil && deferStatusWriteCount(ctx, conn) {
+			// The call counts when the end-of-stream envelope is written.
+			if call, ok := m.eligible(ctx, conn.Spec().Procedure, nil); ok {
+				relayEgressFrom(ctx).deferCall(call)
+			}
+			return nil
+		}
 		m.meter(ctx, conn.Spec().Procedure, err)
 		return err
 	}
@@ -188,12 +218,117 @@ func (m *meterInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFun
 
 // relayEgress counts the response bytes of one relay RPC toward the caller
 // once the handler has matched the request to its grant (startRelayEgress).
+// It also holds the call count of a server stream until the response writer
+// wrote the OK end-of-stream envelope.
 type relayEgress struct {
 	s   *Service
 	org atomic.Pointer[string]
+
+	mu sync.Mutex
+	// call is the eligible call that waits for the end-of-stream envelope.
+	call *usageCall
+	// stream follows the envelope boundaries of the bytes that the Connect
+	// handler wrote.
+	stream connectEnvelopeScanner
 }
 
 type relayEgressKey struct{}
+
+func relayEgressFrom(ctx context.Context) *relayEgress {
+	meter, _ := ctx.Value(relayEgressKey{}).(*relayEgress)
+	return meter
+}
+
+// connectEndStreamFlag is the envelope flag of the Connect end-of-stream
+// message. Connect writes each envelope as a five-byte prefix (one flag byte
+// and a four-byte big-endian length) followed by the message bytes.
+const connectEndStreamFlag = 0b00000010
+
+// connectEnvelopeScanner finds the end of each Connect envelope in the bytes
+// that the response writer accepted. The zero value is ready to use.
+type connectEnvelopeScanner struct {
+	prefix    [5]byte
+	prefixLen int
+	remaining uint32
+	endStream bool
+}
+
+// scan consumes bytes that the writer accepted and reports whether they
+// completed an end-of-stream envelope.
+func (c *connectEnvelopeScanner) scan(p []byte) (endStreamDone bool) {
+	for len(p) > 0 {
+		if c.prefixLen < len(c.prefix) {
+			k := copy(c.prefix[c.prefixLen:], p)
+			c.prefixLen += k
+			p = p[k:]
+			if c.prefixLen < len(c.prefix) {
+				break
+			}
+			c.endStream = c.prefix[0]&connectEndStreamFlag != 0
+			c.remaining = binary.BigEndian.Uint32(c.prefix[1:])
+		} else {
+			k := uint32(len(p))
+			if k > c.remaining {
+				k = c.remaining
+			}
+			c.remaining -= k
+			p = p[k:]
+		}
+		if c.prefixLen == len(c.prefix) && c.remaining == 0 {
+			c.prefixLen = 0
+			if c.endStream {
+				endStreamDone = true
+			}
+			c.endStream = false
+		}
+	}
+	return endStreamDone
+}
+
+// deferCall holds an eligible call whose handler ended with an OK status. The
+// response writer counts it when it wrote the complete end-of-stream envelope
+// without an error, in the window of that time.
+func (r *relayEgress) deferCall(call usageCall) {
+	r.mu.Lock()
+	r.call = &call
+	r.mu.Unlock()
+}
+
+// wrote follows one response write. A write that returned an error never
+// completes the end-of-stream envelope, even when it wrote some bytes; those
+// bytes still count as egress.
+func (r *relayEgress) wrote(p []byte, n int, err error) {
+	r.mu.Lock()
+	done := r.stream.scan(p[:n])
+	var call *usageCall
+	if done && err == nil {
+		call, r.call = r.call, nil
+	}
+	r.mu.Unlock()
+	if call != nil {
+		r.s.recordUsage(call.orgID, call.meter, 1)
+	}
+}
+
+// unresolved returns the call that never saw a complete end-of-stream
+// envelope and clears it.
+func (r *relayEgress) unresolved() *usageCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	call := r.call
+	r.call = nil
+	return call
+}
+
+// deferStatusWriteCount reports whether the call counts at the end-of-stream
+// write: a server stream of the relay handler that uses the Connect protocol.
+// The gRPC protocols and unary RPCs keep counting at the handler result.
+func deferStatusWriteCount(ctx context.Context, conn connect.StreamingHandlerConn) bool {
+	if relayEgressFrom(ctx) == nil || conn.Spec().StreamType != connect.StreamTypeServer {
+		return false
+	}
+	return strings.HasPrefix(conn.RequestHeader().Get("Content-Type"), "application/connect+")
+}
 
 // egressWriter counts the bytes that the Connect handler writes to the
 // response body: every message with its envelope, including the end of
@@ -211,6 +346,9 @@ func (w *egressWriter) Write(p []byte) (int, error) {
 			w.meter.s.recordUsage(*org, ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS, int64(n))
 		}
 	}
+	// Keep the call count after the byte count, so the bytes of the final
+	// write are in the usage recorder first.
+	w.meter.wrote(p, n, err)
 	return n, err
 }
 
@@ -234,6 +372,13 @@ func (p *DataPlane) MeterRelayEgress(next http.Handler) http.Handler {
 		meter := &relayEgress{s: p.S}
 		ctx := context.WithValue(r.Context(), relayEgressKey{}, meter)
 		next.ServeHTTP(&egressWriter{ResponseWriter: w, meter: meter}, r.WithContext(ctx))
+		// Connect writes the end-of-stream envelope before ServeHTTP
+		// returns, so a call that is still held here saw no complete OK
+		// status write and does not count.
+		if call := meter.unresolved(); call != nil {
+			p.S.Logger.WarnContext(ctx, "billing_rpc_not_counted_status_write_incomplete",
+				slog.String("procedure", r.URL.Path), slog.String("organization_id", call.orgID))
+		}
 	})
 }
 
@@ -241,7 +386,7 @@ func (p *DataPlane) MeterRelayEgress(next http.Handler) http.Handler {
 // caller from now on to the organization of the relay grant. Exec,
 // AttachExec and ReadFile call it after the request matched its grant.
 func startRelayEgress(ctx context.Context, orgID string) {
-	if meter, ok := ctx.Value(relayEgressKey{}).(*relayEgress); ok {
+	if meter := relayEgressFrom(ctx); meter != nil {
 		meter.org.Store(&orgID)
 	}
 }

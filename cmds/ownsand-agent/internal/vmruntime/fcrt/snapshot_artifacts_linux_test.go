@@ -8,14 +8,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 // TestSnapshotVerifiesArtifactSet checks that Snapshot requires the artifact
-// set of its capture mode and returns an error, with an empty SnapshotInfo,
+// set of its capture mode and returns an error, with the zero SnapshotInfo,
 // when a required file is missing or its size cannot be read.
 func TestSnapshotVerifiesArtifactSet(t *testing.T) {
 	t.Parallel()
@@ -84,8 +86,11 @@ func TestSnapshotVerifiesArtifactSet(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("snapshot error %v, want one naming %s", err, tc.wantErr)
 				}
-				if info.SizeBytes != 0 || info.HasMemoryState {
-					t.Errorf("failed snapshot retained capture metadata: %+v", info)
+				// The whole SnapshotInfo is zero: no capture metadata, no macOS
+				// hardware model (nil, not empty), and no SourceState or
+				// SourceStateUncertain override for the manager to apply.
+				if !reflect.DeepEqual(info, vmruntime.SnapshotInfo{}) {
+					t.Errorf("failed snapshot returned %+v, want the zero SnapshotInfo", info)
 				}
 				// The source VM state handling is unchanged: the VM resumes.
 				if v.paused {

@@ -36,7 +36,7 @@ func TestFailedRestoreAfterTerminalNotification(t *testing.T) {
 			}
 
 			stopped, discarded := false, false
-			err := finishFailedRestore(ctx, func() error {
+			err := finishFailedRestore(ctx, nil, func() error {
 				if tc.cancelOnStop {
 					cancel()
 				}
@@ -120,13 +120,46 @@ func TestCanceledRestoreKeepsVMWhenStopIsUnconfirmed(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	stopFailure := errors.New("stop request failed")
-	err := finishFailedRestore(ctx, func() error { return stopFailure }, func() {
+	err := finishFailedRestore(ctx, errors.New("restore failed"), func() error { return stopFailure }, func() {
 		t.Fatal("discard ran with an unconfirmed stop")
 	})
 	for _, want := range []error{context.Canceled, stopFailure, ErrVMMayRun} {
 		if !errors.Is(err, want) {
 			t.Errorf("failed restore result = %v, want %v", err, want)
 		}
+	}
+}
+
+func TestLiveRestoreKeepsRestoreAndStopErrorsWhenStopFails(t *testing.T) {
+	t.Parallel()
+
+	restoreFailure := errors.New("restore failed")
+	stopFailure := errors.New("stop request failed")
+	discarded := false
+	err := finishFailedRestore(context.Background(), restoreFailure, func() error { return stopFailure }, func() { discarded = true })
+	for _, want := range []error{restoreFailure, stopFailure} {
+		if !errors.Is(err, want) {
+			t.Errorf("failed restore result = %v, want %v", err, want)
+		}
+	}
+	if errors.Is(err, ErrVMMayRun) || errors.Is(err, context.Canceled) {
+		t.Errorf("failed restore result = %v, want no cancellation or ErrVMMayRun with a live context", err)
+	}
+	if !discarded {
+		t.Error("discard did not run after a stop failure with a live context")
+	}
+}
+
+func TestLiveRestoreAllowsColdBootAfterConfirmedStop(t *testing.T) {
+	t.Parallel()
+
+	discarded := false
+	err := finishFailedRestore(context.Background(), errors.New("restore failed"), func() error { return nil }, func() { discarded = true })
+	if err != nil {
+		t.Fatalf("failed restore result = %v, want nil so the caller can boot cold", err)
+	}
+	if discarded {
+		t.Error("discard ran although the stop was confirmed and the restore may fall back")
 	}
 }
 

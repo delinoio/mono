@@ -643,12 +643,125 @@ function skipReferenceDefinitions(text, start, end, starts) {
   return position;
 }
 
+// The spans of a heading's inline content that the renderer does not read as
+// direct text: the content of emphasis, strong emphasis, GFM strikethrough,
+// and link and image labels. Rspress 2.1.3 reads a `{#id}` marker only from a
+// direct text child of the heading; it flattens the text of these spans, so a
+// marker inside one becomes part of the generated anchor instead. The scan
+// follows the CommonMark delimiter run algorithm, with a tilde run of one or
+// two characters as GFM strikethrough. Reference-style links resolve through
+// definitions that a heading cannot see, so their labels count as direct text.
+// Remove this limit when heading scans receive the document's definitions.
+const UNICODE_WHITESPACE = /^[\s - ]$/u;
+const UNICODE_PUNCTUATION = /^[\p{P}\p{S}]$/u;
+function nonDirectHeadingSpans(text, start, end, code) {
+  const spans = [];
+  const delimiters = [];
+  const brackets = [];
+  const edge = (offset) =>
+    offset < start || offset >= end ? " " : text[offset];
+  const tokens = /\\[!-/:-@[-`{-~]|\*+|_+|~+|!?\[|\]/gu;
+  tokens.lastIndex = start;
+  for (let match; (match = tokens.exec(text)) && match.index < end;) {
+    const [token] = match;
+    const position = match.index;
+    const range = code.find(
+      (item) => item.start <= position && position < item.end,
+    );
+    if (range) {
+      tokens.lastIndex = range.end;
+      continue;
+    }
+    if (token[0] === "\\") continue;
+    if (token === "[" || token === "![") {
+      brackets.push(tokens.lastIndex);
+    } else if (token === "]") {
+      const label = brackets.pop();
+      const link =
+        label !== undefined &&
+        text[tokens.lastIndex] === "(" &&
+        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+      if (link) {
+        spans.push({ start: label, end: position });
+        // The destination and title are not inline text.
+        tokens.lastIndex = link.close + 1;
+      }
+    } else {
+      const before = edge(position - 1);
+      const after = edge(tokens.lastIndex);
+      const beforeSpace = UNICODE_WHITESPACE.test(before);
+      const afterSpace = UNICODE_WHITESPACE.test(after);
+      const beforePunctuation = UNICODE_PUNCTUATION.test(before);
+      const afterPunctuation = UNICODE_PUNCTUATION.test(after);
+      const left =
+        !afterSpace && (!afterPunctuation || beforeSpace || beforePunctuation);
+      const right =
+        !beforeSpace && (!beforePunctuation || afterSpace || afterPunctuation);
+      const underscore = token[0] === "_";
+      delimiters.push({
+        char: token[0],
+        length: token.length,
+        from: position,
+        to: tokens.lastIndex,
+        alive: token[0] !== "~" || token.length <= 2,
+        canOpen: underscore ? left && (!right || beforePunctuation) : left,
+        canClose: underscore ? right && (!left || afterPunctuation) : right,
+      });
+    }
+  }
+  for (const [closerIndex, closer] of delimiters.entries()) {
+    if (!closer.canClose || !closer.alive) continue;
+    while (closer.to > closer.from) {
+      const opener = delimiters
+        .slice(0, closerIndex)
+        .reverse()
+        .find(
+          (item) =>
+            item.alive &&
+            item.canOpen &&
+            item.char === closer.char &&
+            item.to > item.from &&
+            (closer.char === "~"
+              ? item.to - item.from === closer.to - closer.from
+              : !(
+                  (item.canClose || closer.canOpen) &&
+                  (item.length + closer.length) % 3 === 0 &&
+                  !(item.length % 3 === 0 && closer.length % 3 === 0)
+                )),
+        );
+      if (!opener) break;
+      let used = 1;
+      if (closer.char === "~") used = closer.to - closer.from;
+      else if (opener.to - opener.from >= 2 && closer.to - closer.from >= 2)
+        used = 2;
+      spans.push({ start: opener.to, end: closer.from });
+      opener.to -= used;
+      closer.from += used;
+      // Delimiters between a matched pair can no longer match.
+      for (const between of delimiters.slice(
+        delimiters.indexOf(opener) + 1,
+        closerIndex,
+      ))
+        between.alive = false;
+    }
+  }
+  return spans;
+}
+
+// The explicit `{#id}` markers of a heading that the renderer reads as the
+// heading ID: markers outside code that sit in direct text. A marker inside
+// emphasis, strong emphasis, strikethrough or a link or image label is part of
+// the generated anchor, so it is not an explicit ID.
 function headingIds(text, start, end, code, codeIndex) {
   const ids = [];
+  const spans = nonDirectHeadingSpans(text, start, end, code.slice(codeIndex));
   for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
     const offset = start + match.index;
     while (code[codeIndex]?.end <= offset) codeIndex++;
-    if (!code[codeIndex] || code[codeIndex].start >= offset + match[0].length)
+    if (
+      (!code[codeIndex] || code[codeIndex].start >= offset + match[0].length) &&
+      !spans.some((span) => span.start <= offset && offset < span.end)
+    )
       ids.push(match[0]);
   }
   return ids;

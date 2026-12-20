@@ -204,9 +204,17 @@ func TestPaidRenewalNotificationSuppression(t *testing.T) {
 				t.Fatalf("want an abandoned notice with prior deliveries intact, got %+v, prior %+v, emails %d",
 					after, prior, len(f.email.Messages()))
 			}
-			if !strings.Contains(logs.String(), `"msg":"billing_notification_suppressed"`) ||
-				strings.Count(logs.String(), `"reason":"subscription_payment_completed"`) != 1 {
-				t.Fatalf("expected one suppression log, got %s", &logs)
+			// The reason must sit on the one suppression record of this notice,
+			// not on another record or a duplicate of it.
+			var suppressed []map[string]any
+			for _, record := range loggedEvents(t, &logs, "billing_notification_suppressed") {
+				if record["notification_id"] == id {
+					suppressed = append(suppressed, record)
+				}
+			}
+			if len(suppressed) != 1 || suppressed[0]["reason"] != "subscription_payment_completed" {
+				t.Fatalf("want exactly one suppression record of notice %s with reason subscription_payment_completed, got %v in %s",
+					id, suppressed, &logs)
 			}
 		})
 	}

@@ -55,6 +55,9 @@ func enrolledStateDir(t *testing.T) string {
 // A failed host clean-up makes reset exit with an error that names the
 // failure, and the local data is still deleted.
 func TestResetHostFailureExitsNonzeroAndDeletesState(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	dir := enrolledStateDir(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "firecracker")
 	calls := stubCleanupHost(t, errors.New("delete tap device osb-00000000001: operation not permitted"))
@@ -73,6 +76,9 @@ func TestResetHostFailureExitsNonzeroAndDeletesState(t *testing.T) {
 // When the host clean-up succeeds (or every resource was already absent),
 // reset exits 0; a retry after a failed reset succeeds.
 func TestResetHostSuccessAndRetry(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	enrolledStateDir(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "firecracker")
 	var out, errb bytes.Buffer
@@ -122,6 +128,11 @@ func TestResetOperands(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Only the case that resets the explicit directory reaches the
+			// ownership check; the usage errors need no privilege.
+			if tt.wantCode == exitOK {
+				requireTrustedStatusFixture(t)
+			}
 			envDir := enrolledStateDir(t)
 			explicitDir := t.TempDir()
 			explicitMarker := filepath.Join(explicitDir, "marker")
@@ -187,6 +198,9 @@ func TestResetIgnoresInheritedAgentEnv(t *testing.T) {
 // The process test runtime creates no host network resources, so reset does
 // not clean up the host.
 func TestResetProcessRuntimeSkipsHostCleanup(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	enrolledStateDir(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
 	calls := stubCleanupHost(t, errors.New("must not run"))

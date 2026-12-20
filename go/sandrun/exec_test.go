@@ -959,7 +959,11 @@ wait
 		t.Fatal("exec did not finish after Close")
 	}
 	// Observe the descendant's exit through its PID instead of waiting a
-	// fixed time for a marker that a leaked process might never write.
+	// fixed time for a marker that a leaked process might never write. A
+	// terminated child that no reaper has collected still answers signal 0,
+	// so on Linux a successful probe is followed by a process state check;
+	// childTerminated never passes on an unreadable or unknown state.
+	var stateErr error
 	for {
 		if err := proc.Signal(syscall.Signal(0)); err != nil {
 			if !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
@@ -967,8 +971,16 @@ wait
 			}
 			return
 		}
+		exited, err := childTerminated(pid)
+		if exited {
+			return
+		}
+		stateErr = err
 		select {
 		case <-ctx.Done():
+			if stateErr != nil {
+				t.Fatalf("child process %d still running after Close; state check failed: %v", pid, stateErr)
+			}
 			t.Fatalf("child process %d still running after Close", pid)
 		case <-tick.C:
 		}

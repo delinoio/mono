@@ -145,6 +145,20 @@ type app struct {
 	// " <device-id>". The command sets it before it parses its flags, so the
 	// implicit help of the flag set can show it after "[flags]".
 	operands string
+	// ctx is the context of the invocation that a.run received. Client
+	// setup is synchronous and has no context parameter, so it reads the
+	// invocation context here to keep the first credential read cancelable.
+	// It is nil until run sets it; invocationContext handles that case.
+	ctx context.Context
+}
+
+// invocationContext returns the context of the running invocation, or the
+// background context for an app that run has not started.
+func (a *app) invocationContext() context.Context {
+	if a.ctx == nil {
+		return context.Background()
+	}
+	return a.ctx
 }
 
 func (a *app) getenv(k string) string {
@@ -491,6 +505,7 @@ const optionTerminator = "--"
 const rootFlagSetName = "ownsand"
 
 func (a *app) run(ctx context.Context, args []string) error {
+	a.ctx = ctx
 	a.g.format = "text"
 	root := a.newFlags(rootFlagSetName)
 	rest, terminated, err := a.parseUntil(root, args, 1)

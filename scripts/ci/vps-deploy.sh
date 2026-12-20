@@ -499,6 +499,18 @@ main() {
         echo "::warning::could not establish which previous container of $service the live route names." >&2
       fi
     fi
+    # A stopped routed OwnSand predecessor was not part of the preflight, which
+    # checks only running containers. A failed replacement may already have
+    # written NULL-account pending unlinks, so an unverified predecessor stays
+    # stopped: the documented recovery has no automatic fallback for it.
+    if [[ -n "$routed_stopped" && "$service" == ownsand-api ]]; then
+      local routed_reference routed_status=0
+      ownsand_unlink_container_check "$state.pending-unlink-compatible-images" "$routed_stopped" routed_reference || routed_status=$?
+      if (( routed_status != 0 )); then
+        echo "::warning::the stopped container $routed_stopped that the live route of $service names has no verified nullable pending unlink support (status $routed_status); a failed deployment does not start it." >&2
+        routed_stopped=""
+      fi
+    fi
     stopped=("${running[@]}")
     if [[ -n "$routed_stopped" ]]; then
       echo "The live route of $service names the stopped container $routed_stopped; a failed deployment restores it."
@@ -861,6 +873,19 @@ ownsand_unlink_image() {
   fi
 }
 
+# Checks one existing OwnSand container. Returns 0 when its image supports
+# nullable pending unlinks, 1 when it does not and 2 when Docker cannot inspect
+# it. The third argument names the variable that receives its image reference.
+ownsand_unlink_container_check() {
+  local allowlist="$1" id="$2"
+  local -n container_reference="$3"
+  local details image_id
+  details="$(docker inspect --format '{{.Config.Image}} {{.Image}}' "$id")" || return 2
+  read -r container_reference image_id <<< "$details"
+  [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  ownsand_unlink_image "$allowlist" "$container_reference" "$image_id" || return 1
+}
+
 # Even a failed replacement can apply migration 0012 and write NULL account
 # IDs. Check the target and every running fallback before creating a
 # replacement or stopping a container. A readiness check cannot detect an
@@ -869,17 +894,17 @@ ownsand_unlink_preflight() {
   local state="$1" target="$2"
   shift 2
   local allowlist="$state.pending-unlink-compatible-images"
-  local id details reference image_id
+  local id reference status
   ownsand_unlink_image "$allowlist" "$target" "$target" ||
     fail "OwnSand target $target has no verified nullable pending unlink support; no replacement was started."
   for id in "$@"; do
-    details="$(docker inspect --format '{{.Config.Image}} {{.Image}}' "$id")" ||
-      fail "could not inspect OwnSand fallback container $id; no replacement was started."
-    read -r reference image_id <<< "$details"
-    if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] ||
-      ! ownsand_unlink_image "$allowlist" "$reference" "$image_id"; then
-      fail "OwnSand fallback container $id ($reference) has no verified nullable pending unlink support; no replacement was started."
-    fi
+    status=0
+    ownsand_unlink_container_check "$allowlist" "$id" reference || status=$?
+    case "$status" in
+      0) ;;
+      2) fail "could not inspect OwnSand fallback container $id; no replacement was started." ;;
+      *) fail "OwnSand fallback container $id ($reference) has no verified nullable pending unlink support; no replacement was started." ;;
+    esac
   done
 }
 

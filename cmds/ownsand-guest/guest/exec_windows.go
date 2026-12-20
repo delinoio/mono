@@ -3,14 +3,17 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -121,6 +124,32 @@ func findInDir(base string, exts []string) (string, bool) {
 // themselves.
 const treeRounds = 3
 
+// taskkillCleanupTimeout bounds the taskkill fallback of terminate. The exec
+// timeout callback holds the lock that the worker needs to publish the
+// terminal event, so a taskkill that stalls (for example on a hung process
+// that it cannot open) must not hold the exec past this window. taskkill
+// normally ends within a fraction of a second.
+const taskkillCleanupTimeout = 5 * time.Second
+
+// treeCleanup selects the functions that terminate uses. The fields are
+// replaceable so that a test can cover a failed job cleanup and a stalled
+// fallback without a native process tree.
+type treeCleanup struct {
+	// tree ends the tree of root through a job object.
+	tree func(root uint32) error
+	// taskkill is the fallback; it must return soon after its context ends.
+	taskkill func(ctx context.Context, pid int)
+	// window is how long terminate waits for the fallback.
+	window time.Duration
+}
+
+// nativeTreeCleanup is the production selection.
+var nativeTreeCleanup = treeCleanup{
+	tree:     terminateTree,
+	taskkill: taskkillTree,
+	window:   taskkillCleanupTimeout,
+}
+
 // terminate ends the process tree of p through a job object: it assigns p
 // and every descendant to a new job with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 // and terminates the job, so children that the tree starts meanwhile die
@@ -129,24 +158,51 @@ const treeRounds = 3
 // finds the tree by parent process ID; a descendant whose parent already
 // exited is no longer linked to the tree and survives. taskkill /T /F
 // remains the fallback when job cleanup fails or leaves a process that it
-// could neither assign to the job nor terminate (see terminateTree).
+// could neither assign to the job nor terminate (see terminateTree). The
+// fallback runs for at most taskkillCleanupTimeout, after which the direct
+// child is killed regardless, so that a stalled taskkill cannot delay the
+// terminal event of the exec.
 func terminate(p *os.Process) {
-	cleanupTree(p.Pid, terminateTree, taskkillTree)
+	terminateWith(nativeTreeCleanup, p)
+}
+
+func terminateWith(c treeCleanup, p *os.Process) {
+	cleanupTree(p.Pid, c.tree, c.taskkill, c.window)
 	_ = p.Kill()
 }
 
 // cleanupTree ends the tree of pid with tree and runs the taskkill fallback
-// when tree reports an error. The functions are parameters so that a test can
-// select the fallback without a native process tree.
-func cleanupTree(pid int, tree func(root uint32) error, taskkill func(pid int)) {
-	if err := tree(uint32(pid)); err != nil {
-		taskkill(pid)
+// when tree reports an error. It waits for the fallback for at most window:
+// the fallback gets a context that ends then, and cleanupTree returns when
+// the window ends even if the fallback ignores its context. The caller then
+// goes on to kill the direct child. The functions are parameters so that a
+// test can select the fallback without a native process tree.
+func cleanupTree(pid int, tree func(root uint32) error, taskkill func(ctx context.Context, pid int), window time.Duration) {
+	if err := tree(uint32(pid)); err == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), window)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		taskkill(ctx, pid)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		slog.Warn("taskkill fallback did not finish within the cleanup window; killing the direct child",
+			"pid", pid, "window", window)
 	}
 }
 
-// taskkillTree ends the tree of pid with taskkill /T /F.
-func taskkillTree(pid int) {
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
+// taskkillTree ends the tree of pid with taskkill /T /F. A context that ends
+// kills the taskkill process. The error is logged and otherwise ignored: the
+// caller kills the direct child next whatever taskkill reports.
+func taskkillTree(ctx context.Context, pid int) {
+	if err := exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run(); err != nil {
+		slog.Warn("taskkill fallback failed", "pid", pid, "error", err)
+	}
 }
 
 func kill(p *os.Process) {
@@ -270,9 +326,11 @@ func processGone(err error) bool {
 
 // terminateTree terminates the process root and its descendants. It returns
 // an error when the job cleanup is not complete, so that terminate runs the
-// taskkill fallback: a failure to enumerate the tree, a process that is
-// neither in the job nor terminated nor confirmed gone, and a failure to
-// terminate the job. A process that exited meanwhile is not an error. The walk
+// taskkill fallback: a failure to enumerate the tree, a failed identity
+// lookup of a process (the process is then neither assigned to the job nor
+// terminated, and the verified processes are still cleaned up), a process
+// that is neither in the job nor terminated nor confirmed gone, and a failure
+// to terminate the job. A process that exited meanwhile is not an error. The walk
 // continues after such a failure, so the other processes and the job are
 // still ended within treeRounds, and the returned error joins all failures,
 // also when terminating the job succeeds.
@@ -288,10 +346,22 @@ func terminateTreeWith(ops treeOps, root uint32) error {
 	defer ops.closeHandle(job)
 	var unresolved []error
 	assigned := map[uint32]bool{}
+	lookupFailures := map[string]bool{}
 	for range treeRounds {
 		tree, err := ops.processTree(root)
 		if err != nil {
-			return errors.Join(append(unresolved, err)...)
+			if len(tree) == 0 {
+				// The enumeration failed; there is nothing to clean up.
+				return errors.Join(append(unresolved, err)...)
+			}
+			// Some identity lookups failed. The verified tree is still
+			// cleaned up, and the failure keeps the cleanup incomplete so
+			// that terminate runs the taskkill fallback. Later rounds repeat
+			// a persistent failure, so it is recorded once.
+			if msg := err.Error(); !lookupFailures[msg] {
+				lookupFailures[msg] = true
+				unresolved = append(unresolved, err)
+			}
 		}
 		added := 0
 		for _, pid := range tree {
@@ -333,6 +403,13 @@ func terminateTreeWith(ops treeOps, root uint32) error {
 // processTree returns root and its descendants by parent process ID. A
 // descendant must have started after its parent, so a reused parent ID does
 // not pull in unrelated processes.
+//
+// The returned tree holds only processes whose identity was verified. When
+// the identity lookup of a process fails for a reason other than a confirmed
+// exit, the process is left out of the tree and the returned error, which
+// joins every such failure, reports the cleanup as incomplete; the tree is
+// still returned so that the caller ends the verified processes. An error
+// with an empty tree means that the enumeration itself failed.
 func processTree(root uint32) ([]uint32, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -343,23 +420,51 @@ func processTree(root uint32) ([]uint32, error) {
 	if err != nil {
 		return nil, err
 	}
+	return processTreeFrom(root, children, startTime)
+}
+
+// processTreeFrom walks children from root and verifies each process with
+// lookup, which returns the creation time of a process, zero without an error
+// when the process is confirmed gone, or an error when the identity is
+// unknown. A confirmed-gone process is dropped silently. A process whose
+// lookup fails is never added to the tree, because an unverified process must
+// not be assigned to a job or terminated; the failure goes to the error
+// result instead. The lookup is a parameter so that a test can inject
+// failures that no native process causes on demand.
+func processTreeFrom(root uint32, children map[uint32][]uint32, lookup func(pid uint32) (int64, error)) ([]uint32, error) {
+	var unresolved []error
 	tree := []uint32{root}
-	start := map[uint32]int64{root: startTime(root)}
+	rootStart, err := lookup(root)
+	if err != nil {
+		// Without the start time of root no descendant can be verified, so
+		// the walk keeps root only; terminateTree still ends root itself.
+		unresolved = append(unresolved, fmt.Errorf("identify process %d: %w", root, err))
+	}
+	start := map[uint32]int64{root: rootStart}
 	for i := 0; i < len(tree); i++ {
 		parent := tree[i]
 		for _, c := range children[parent] {
 			if _, seen := start[c]; seen {
 				continue
 			}
-			t := startTime(c)
-			if t == 0 || start[parent] == 0 || t < start[parent] {
+			if start[parent] == 0 {
+				// The parent is gone or unverified (reported above for
+				// root), so its children are not verified.
+				continue
+			}
+			t, err := lookup(c)
+			if err != nil {
+				unresolved = append(unresolved, fmt.Errorf("identify process %d: %w", c, err))
+				continue
+			}
+			if t == 0 || t < start[parent] {
 				continue
 			}
 			start[c] = t
 			tree = append(tree, c)
 		}
 	}
-	return tree, nil
+	return tree, errors.Join(unresolved...)
 }
 
 func processChildren(snap windows.Handle, first, next func(windows.Handle, *windows.ProcessEntry32) error) (map[uint32][]uint32, error) {
@@ -378,17 +483,26 @@ func processChildren(snap windows.Handle, first, next func(windows.Handle, *wind
 	return children, nil
 }
 
-// startTime returns the creation time of a process in 100 ns units, or zero
-// when the process is gone.
-func startTime(pid uint32) int64 {
+// startTime returns the creation time of a process in 100 ns units. It
+// returns zero and no error when the process is confirmed gone (processGone).
+// Any other failure of OpenProcess or GetProcessTimes (for example
+// ERROR_ACCESS_DENIED) leaves the identity unknown and is returned, so that a
+// caller does not treat an unverifiable process as an exited one.
+func startTime(pid uint32) (int64, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return 0
+		if processGone(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("open process %d: %w", pid, err)
 	}
 	defer windows.CloseHandle(h)
 	var created, exited, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
-		return 0
+		if processGone(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("get process times %d: %w", pid, err)
 	}
-	return created.Nanoseconds() / 100
+	return created.Nanoseconds() / 100, nil
 }

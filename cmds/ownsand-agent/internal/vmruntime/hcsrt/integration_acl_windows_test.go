@@ -54,9 +54,22 @@ func checkSandboxDiskACL(t *testing.T, dir, disk string) string {
 		t.Fatalf("VM directory grants Hyper-V workers access: %+v", aces)
 	}
 	aces := vmACEs(t, filepath.Join(dir, disk))
-	if len(aces) != 1 || aces[0].kind != vmacl.Worker || vmacl.ReadOnly(aces[0].mask) ||
+	if len(aces) != 1 || aces[0].kind != vmacl.Worker || !hasDiskWriteGrant(aces[0].mask) ||
 		aces[0].flags&windows.INHERITED_ACE != 0 {
 		t.Fatalf("VM disk must have one explicit per-VM write grant: %+v", aces)
 	}
 	return aces[0].sid
+}
+
+// hasDiskWriteGrant reports whether mask grants the data-write rights that a
+// VM worker needs to write its disk. A mask that only differs from the
+// read-only subset, for example one with delete or attribute-write rights,
+// does not qualify. A generic write or all-access right also qualifies,
+// because the system maps it to the specific data-write rights.
+func hasDiskWriteGrant(mask windows.ACCESS_MASK) bool {
+	if mask&(windows.GENERIC_WRITE|windows.GENERIC_ALL) != 0 {
+		return true
+	}
+	const dataWrite = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA
+	return mask&dataWrite == dataWrite
 }

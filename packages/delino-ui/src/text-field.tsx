@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
 import type * as React from "react";
+import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
 import { renderFieldLabel } from "./field-label-render.tsx";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
@@ -66,6 +67,10 @@ export function TextField({
         disabled={disabled}
         data-autofocus={marker}
         {...props}
+        aria-labelledby={resolveAriaLabelledBy(
+          props["aria-label"],
+          props["aria-labelledby"],
+        )}
         id={id || undefined}
         autoFocus={autoFocus}
       />

@@ -83,17 +83,29 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 		t.Fatalf("load returned before opening the credential file: %v", res.err)
 	}
 
-	started := make(chan struct{})
+	// The reader holds the store lock while it reads. Observe the lock
+	// attempts of the refresh publication before it starts.
+	contention := observeLockContention(t)
 	saved := make(chan error, 1)
+	savedDone := make(chan struct{})
 	go func() {
-		close(started)
+		defer close(savedDone)
 		saved <- s.SaveIfCurrent(old.SessionID, old.RefreshToken, &next)
 	}()
-	<-started
+	// Release the reader and wait for the publication, so a failed assertion
+	// leaves no goroutine blocked on the lock or on the open file. This
+	// cleanup runs before the wrapper is restored.
+	t.Cleanup(func() {
+		release()
+		<-savedDone
+	})
+	// The publication must have made a failed lock attempt on the lock that
+	// the reader holds before the reader is released.
+	contention.waitContended(t, savedDone)
 	select {
 	case err := <-saved:
 		t.Fatalf("refresh publication returned while the reader still held the file open: %v", err)
-	case <-time.After(replaceRetryTimeout + 250*time.Millisecond):
+	default:
 	}
 	release()
 	if res := <-loaded; res.err != nil || *res.credentials != old {
@@ -118,18 +130,25 @@ func TestWindowsLoadWaitsForStoreLock(t *testing.T) {
 	release := sync.OnceFunc(unlock)
 	defer release()
 
-	started := make(chan struct{})
+	contention := observeLockContention(t)
 	loaded := make(chan error, 1)
+	loadedDone := make(chan struct{})
 	go func() {
-		close(started)
+		defer close(loadedDone)
 		_, err := s.Load()
 		loaded <- err
 	}()
-	<-started
+	t.Cleanup(func() {
+		release()
+		<-loadedDone
+	})
+	// Load must have made a failed lock attempt on the held lock before the
+	// release. Running Load only after the release cannot reach this point.
+	contention.waitContended(t, loadedDone)
 	select {
 	case err := <-loaded:
 		t.Fatalf("Load returned while the store lock was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	release()
 	if err := <-loaded; err != nil {

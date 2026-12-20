@@ -405,3 +405,113 @@ func TestSurvivingCopyExportSurvivesOriginalLoss(t *testing.T) {
 		})
 	}
 }
+
+// TestRemovingDeviceFailsExportOfLegacyOwner checks the device removal rule
+// for an active export whose row has no owner device (export_device_id is
+// NULL, as a claim by a release from before the column leaves it), where the
+// device that holds the original owns the export. Removing that device fails
+// the attempt (owner_device_removed) with a clean-up job although B's imported
+// copy keeps the snapshot, and the retry then runs on B. The controls keep the
+// export: an explicit owner on another device whose original is removed, and
+// the removal of an unrelated device.
+func TestRemovingDeviceFailsExportOfLegacyOwner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// owner is the export_device_id to write: "" is NULL, "A" and "B"
+		// name the original's device and the copy's device.
+		owner string
+		// remove names the device to remove: "A" (the original) or "C".
+		remove string
+		// failed is whether the removal must fail the active export.
+		failed bool
+	}{
+		{name: "legacy owner removed", owner: "", remove: "A", failed: true},
+		{name: "explicit copy owner, original removed", owner: "B", remove: "A", failed: false},
+		{name: "legacy owner, unrelated device removed", owner: "", remove: "C", failed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newCopyExportFixtureWith(t, true)
+			ctx := context.Background()
+			c := f.org.OwnerClient
+			devC, _ := setupAgent(t, f.env, f.org, nil)
+
+			// The retry runs on the original's device A, which stays online.
+			// A also received the command of the first export, so the retry
+			// is the command after the ones it has.
+			earlier := len(exportCommandIDs(f.agentA))
+			holdExports(f.agentA)
+			if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+				t.Fatalf("retry state = %v, want EXPORTING", got)
+			}
+			attempt := waitExportCommands(t, f.agentA, earlier+1)[earlier]
+			if current, _ := exportColumns(t, f.env, f.snapID); current != attempt {
+				t.Fatalf("export command on the row = %q, want the retry %q", current, attempt)
+			}
+			if got := f.ownerDevice(t); got != f.devA.ID {
+				t.Fatalf("export owner device = %q, want A (%s)", got, f.devA.ID)
+			}
+			// Rewrite the owner column only: the claim guard of migration 0026
+			// acts on a changed command or channel, which this update leaves.
+			var owner any
+			switch tc.owner {
+			case "A":
+				owner = f.devA.ID
+			case "B":
+				owner = f.devB.ID
+			}
+			if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_device_id = $2 WHERE snapshot_id = $1", f.snapID, owner); err != nil {
+				t.Fatal(err)
+			}
+			jobsBefore := cleanupJobs(t, f.env)
+
+			removed := f.devA.ID
+			if tc.remove == "C" {
+				removed = devC.ID
+			}
+			if err := removeDevice(f.org, removed); err != nil {
+				t.Fatal(err)
+			}
+
+			// B's copy keeps the snapshot in every case.
+			if n := snapshotRowCount(t, f.env, f.snapID); n != 1 {
+				t.Fatalf("snapshot rows after the removal = %d, want 1", n)
+			}
+			if n := copyRowCount(t, f.env, f.snapID, f.devB.ID); n != 1 {
+				t.Fatalf("copy rows of B = %d, want 1", n)
+			}
+			jobsAfter := cleanupJobs(t, f.env)
+			state := snapshotExportState(t, c, f.org.ID, f.snapID)
+			command, _ := exportColumns(t, f.env, f.snapID)
+			if !tc.failed {
+				if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING || command != attempt {
+					t.Fatalf("export = (%v, %q), want the unchanged EXPORTING attempt %q", state, command, attempt)
+				}
+				if len(jobsAfter) != len(jobsBefore) {
+					t.Fatalf("clean-up jobs = %v, want the unchanged %v", jobsAfter, jobsBefore)
+				}
+				return
+			}
+			if state != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+				t.Fatalf("export state = %v, want EXPORT_FAILED", state)
+			}
+			if _, ok := jobsAfter[attemptPrefixOf(f.org.ID, f.snapID, attempt)]; !ok {
+				t.Fatalf("no clean-up job for the attempt %s: %v", attempt, jobsAfter)
+			}
+			f.wantLog(t, `"reason":"owner_device_removed"`)
+
+			// The copy retries: the original is detached and B owns the new
+			// attempt, which completes.
+			holdExports(f.agentB)
+			if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+				t.Fatalf("retry state on the copy = %v, want EXPORTING", got)
+			}
+			retry := waitExportCommands(t, f.agentB, 1)[0]
+			if retry == attempt || f.ownerDevice(t) != f.devB.ID {
+				t.Fatalf("retry command %q (old %q), owner %q, want a new attempt owned by B (%s)", retry, attempt, f.ownerDevice(t), f.devB.ID)
+			}
+			f.completeCopyExport(t, retry)
+		})
+	}
+}

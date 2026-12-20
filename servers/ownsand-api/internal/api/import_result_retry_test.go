@@ -171,6 +171,9 @@ func TestImportResultAbandonedClosesChannelAndRecoversCopy(t *testing.T) {
 			cmdID := startWithheldImport(t, org, snapID, devB.ID, agentB, importID)
 			fault := importCopyFault(t, env)
 			fault.on(tc.code, 1<<30)
+			// Capture the original stream's end before the result is sent, so
+			// the wait below cannot observe a replacement channel.
+			originalClosed := agentB.Closed()
 
 			sendImportResult(agentB, cmdID)
 			select {
@@ -193,6 +196,15 @@ func TestImportResultAbandonedClosesChannelAndRecoversCopy(t *testing.T) {
 			}
 			if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 				t.Fatalf("copy rows while the write failed = %d, want 0", n)
+			}
+			// conn.Done() reports the server's side of the close. The fake reader
+			// of the original stream may not have recorded a create frame that
+			// the server wrote before the close, so count only after the reader
+			// drained the stream to its end.
+			select {
+			case <-originalClosed:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the original agent stream did not drain after the server closed the channel")
 			}
 			if n := createSandboxCommands(agentB); n != 0 {
 				t.Fatalf("create commands after an unapplied import = %d, want 0", n)

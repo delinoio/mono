@@ -163,7 +163,8 @@ async function nextStreamStep(
 /**
  * Reads a whole body, rejecting with the signal's reason as soon as the signal
  * aborts, even when the body source never produces another chunk. The reader is
- * canceled on abort so a stalled source is released.
+ * canceled on abort so a stalled source is released, without waiting for the
+ * source's cancel to settle.
  */
 async function readRequestBody(
   source: Request | Response,
@@ -188,7 +189,10 @@ async function readRequestBody(
     reading.catch(() => {});
     await Promise.race([reading, aborted.promise]);
   } catch (error) {
-    if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
+    // Do not await the cancel: a source whose cancel() never settles must not
+    // keep the call pending or the body locked. Its eventual rejection is
+    // observed here so it cannot become an unhandled rejection.
+    if (signal.aborted) reader.cancel(signal.reason).catch(() => {});
     throw error;
   } finally {
     signal.removeEventListener("abort", onAbort);

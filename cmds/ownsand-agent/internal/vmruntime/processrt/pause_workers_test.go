@@ -5,9 +5,12 @@
 package processrt
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -123,7 +126,7 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 		{"observation error", probeErr, 20 * time.Second, testWorkerTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt, mgr := newPauseManager(t)
+			rt, mgr, logs := newPauseManagerWithLogs(t)
 			target := createManagedSandbox(t, rt, mgr)
 			target.workerStopWait = tc.workerTimeout
 			shell, child, assertProgress := startProgressWorker(t, target)
@@ -195,6 +198,11 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 				if tc.cause == probeErr {
 					if !probeReturned {
 						t.Fatalf("failed Pause = %v, but the injected probe error was never returned for worker PID %d, so the failure came from another step", err, child)
+					}
+					// The manager returns only a generic internal error, so the
+					// diagnostic log is the one place that preserves the cause.
+					if logged := logs.stateChangeErrors(t, target.id); len(logged) != 1 || !strings.Contains(logged[0], probeErr.Error()) {
+						t.Fatalf("sandbox state change failed logs for %s = %q, want exactly one whose error contains %q", target.id, logged, probeErr)
 					}
 				} else if !errors.Is(observedErr, tc.cause) {
 					t.Fatalf("worker observation context ended with %v, want %v", observedErr, tc.cause)
@@ -466,22 +474,69 @@ func TestProcessPauseAcceptsExitedWorkers(t *testing.T) {
 	}
 }
 
+// logCapture collects the manager's structured logs while it also forwards
+// them to the test output. Other goroutines log concurrently, so it locks.
+type logCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *logCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+// stateChangeErrors returns the error field of every "sandbox state change
+// failed" record logged for sandboxID.
+func (c *logCapture) stateChangeErrors(t *testing.T, sandboxID string) []string {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var errs []string
+	for _, line := range bytes.Split(c.buf.Bytes(), []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var rec struct {
+			Msg       string `json:"msg"`
+			SandboxID string `json:"sandbox_id"`
+			Error     string `json:"error"`
+		}
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatalf("parse manager log line %q: %v", line, err)
+		}
+		if rec.Msg == "sandbox state change failed" && rec.SandboxID == sandboxID {
+			errs = append(errs, rec.Error)
+		}
+	}
+	return errs
+}
+
 func newPauseManager(t *testing.T) (*Runtime, *sandboxes.Manager) {
+	t.Helper()
+	rt, mgr, _ := newPauseManagerWithLogs(t)
+	return rt, mgr
+}
+
+// newPauseManagerWithLogs also returns the manager's captured JSON logs.
+func newPauseManagerWithLogs(t *testing.T) (*Runtime, *sandboxes.Manager, *logCapture) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt := newRuntime(t)
+	logs := &logCapture{}
 	mgr, err := sandboxes.New(context.Background(), sandboxes.Options{
-		Store: st, Runtime: rt, Logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
+		Store: st, Runtime: rt, Logger: slog.New(slog.NewJSONHandler(io.MultiWriter(t.Output(), logs), nil)),
 		FreeDisk: func() (int64, error) { return 1 << 50, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(mgr.Close)
-	return rt, mgr
+	return rt, mgr, logs
 }
 
 func createManagedSandbox(t *testing.T, rt *Runtime, mgr *sandboxes.Manager) *vm {

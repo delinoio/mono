@@ -316,19 +316,45 @@ export function formatSpan(ms: number, { lang, t }: Localizer): string {
     : t("duration.daysHours", { days: n(days), hours: n(restHours) });
 }
 
+/**
+ * Formats a configured duration exactly: below one second in milliseconds,
+ * otherwise in hours, minutes and seconds with up to three fraction digits
+ * for the seconds, for example "1 min 30 s" or "1.5 s". Unlike `formatSpan`,
+ * it never rounds, because a configured value is what the server enforces.
+ */
 export function formatDuration(
   duration: Duration | undefined,
-  localizer: Localizer,
+  { lang, t }: Localizer,
 ): string {
   if (duration === undefined) return "—";
-  const ms = durationMs(duration);
+  const ms = Math.max(0, durationMs(duration));
   if (ms > 0 && ms < 1000) {
-    return new Intl.NumberFormat(localizer.lang, {
+    return new Intl.NumberFormat(lang, {
       style: "unit",
       unit: "millisecond",
     }).format(ms);
   }
-  return formatSpan(ms, localizer);
+  const n = new Intl.NumberFormat(lang).format;
+  const hours = Math.floor(ms / 3_600_000);
+  const minutes = Math.floor((ms % 3_600_000) / 60_000);
+  const restMs = ms % 60_000;
+  const seconds = restMs / 1000;
+  if (restMs === 0 && hours > 0 && minutes > 0) {
+    return t("duration.hoursMinutes", { hours: n(hours), minutes: n(minutes) });
+  }
+  const parts: string[] = [];
+  if (hours > 0) parts.push(t("duration.hours", { hours: n(hours) }));
+  if (minutes > 0) parts.push(t("duration.minutes", { minutes: n(minutes) }));
+  if (restMs > 0 || parts.length === 0) {
+    const secondsText = new Intl.NumberFormat(lang, {
+      maximumFractionDigits: 3,
+    }).format(seconds);
+    parts.push(t("duration.seconds", { seconds: secondsText }));
+  }
+  // The unit list format joins the parts with the spacing of the language.
+  return new Intl.ListFormat(lang, { type: "unit", style: "narrow" }).format(
+    parts,
+  );
 }
 
 /**

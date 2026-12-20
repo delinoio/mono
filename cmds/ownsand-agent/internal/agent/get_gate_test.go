@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -126,11 +129,29 @@ func TestGetGateWaitsForReleaseAndPassesOtherRequests(t *testing.T) {
 	}
 }
 
+// gatedFixtureConstructor creates the gated import fixture of a subtest.
+type gatedFixtureConstructor func(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture)
+
 // runGatedSubtestWithBlockedDownload runs a subtest that exits while a
 // download waits at the gate, and returns the gate. The subtest's own t owns
 // the fixture, so its cleanups, and the teardown observations, finish before
 // this function returns.
 func runGatedSubtestWithBlockedDownload(t *testing.T, releaseEarly bool) *getGate {
+	t.Helper()
+	newFixture := gatedFixtureConstructor(newGatedImportFixture)
+	if !releaseEarly {
+		newFixture = func(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
+			return newGatedImportFixtureWith(t, id, tweak, false)
+		}
+	}
+	return runGatedSubtestWith(t, newFixture)
+}
+
+// runGatedSubtestWith is runGatedSubtestWithBlockedDownload with the fixture
+// constructor of the subtest. A subtest that fails before it assigns the gate,
+// for example in the setup of its fixture, ends the parent test too: the
+// diagnostic of the child stays, and the caller never sees a nil gate.
+func runGatedSubtestWith(t *testing.T, newFixture gatedFixtureConstructor) *getGate {
 	t.Helper()
 	id, _ := uuidv7.NewString()
 	var gate *getGate
@@ -141,19 +162,18 @@ func runGatedSubtestWithBlockedDownload(t *testing.T, releaseEarly bool) *getGat
 			gate.Release()
 		}
 	})
-	t.Run("body exits with a blocked download", func(t *testing.T) {
-		newFixture := newGatedImportFixture
-		if !releaseEarly {
-			newFixture = func(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
-				return newGatedImportFixtureWith(t, id, tweak, false)
-			}
-		}
+	ok := t.Run("body exits with a blocked download", func(t *testing.T) {
 		g, f := newFixture(t, id, nil)
 		gate = g
 		f.h.sendCommand(f.stage(t, id, false))
 		waitClosed(t, gate.holding, "the first download to wait at the gate")
 		// The subtest ends here without releasing the gate.
 	})
+	if !ok || gate == nil {
+		// The child already failed the parent; stop before any assertion
+		// reads the gate.
+		t.FailNow()
+	}
 	return gate
 }
 
@@ -186,5 +206,51 @@ func TestGatedImportFixtureWithoutEarlyReleaseStartsTeardownHeld(t *testing.T) {
 	_, held := gate.teardownObservations()
 	if want := []teardownStage{teardownAgent, teardownBucket}; !slices.Equal(held, want) {
 		t.Fatalf("teardown steps that started while the gate was held = %v, want %v", held, want)
+	}
+}
+
+// gatedSubtestSetupFailureEnv makes the helper test below run the shared
+// helper with a fixture constructor that fails during setup. The test only
+// runs in the child process of TestGatedSubtestSetupFailureEndsTheParent.
+const gatedSubtestSetupFailureEnv = "OWNSAND_TEST_GATED_SUBTEST_SETUP_FAILURE"
+
+const gatedSubtestSetupFailureMessage = "injected fixture setup failure"
+
+func TestGatedSubtestSetupFailureHelper(t *testing.T) {
+	if os.Getenv(gatedSubtestSetupFailureEnv) == "" {
+		t.Skip("runs only as the child process of TestGatedSubtestSetupFailureEndsTheParent")
+	}
+	gate := runGatedSubtestWith(t, func(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
+		t.Fatal(gatedSubtestSetupFailureMessage)
+		return nil, nil
+	})
+	// Reaching this line means that the helper returned after a failed child;
+	// a gate assertion on the nil gate would panic.
+	fmt.Println("helper returned after the failed child", gate == nil)
+}
+
+// TestGatedSubtestSetupFailureEndsTheParent checks that a child whose fixture
+// setup fails leaves its own diagnostic and a failed parent, without a nil
+// pointer panic or an assertion on the missing gate. A failed child cannot be
+// observed in this process without failing this test, so it runs the failing
+// test in a child process of this test binary.
+func TestGatedSubtestSetupFailureEndsTheParent(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGatedSubtestSetupFailureHelper$", "-test.v", "-test.count=1")
+	cmd.Env = append(os.Environ(), gatedSubtestSetupFailureEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("child run error = %v, want a failing exit status\n%s", err, out)
+	}
+	text := string(out)
+	for _, want := range []string{gatedSubtestSetupFailureMessage, "--- FAIL: TestGatedSubtestSetupFailureHelper/body_exits_with_a_blocked_download", "--- FAIL: TestGatedSubtestSetupFailureHelper "} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("child output does not contain %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"panic", "nil pointer", "the first download to wait", "helper returned after the failed child"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("child output contains %q:\n%s", unwanted, text)
+		}
 	}
 }

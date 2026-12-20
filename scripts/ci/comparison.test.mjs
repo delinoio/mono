@@ -125,6 +125,11 @@ function assertWorkflowEvents(workflow) {
     const lineIndent = line.match(/^ */u)[0].length;
     assert.ok(lineIndent >= indent, `Invalid CI on block indentation: ${line}`);
     if (lineIndent > indent) continue;
+    // YAML lets a block sequence sit at its key's indentation (`schedule:` then
+    // `- cron: ...`). Such an item continues the previous event key; before the
+    // first key it is a sequence directly under `on` and stays rejected.
+    if (events.length > 0 && /^-(?:[ \t]|$)/u.test(line.slice(indent)))
+      continue;
 
     const key = /^(["']?)([\w-]+)\1:(?=$|[ \t])/u.exec(line.slice(indent));
     assert.ok(key, `Cannot read CI event key: ${line}`);
@@ -151,6 +156,44 @@ jobs:
   merge_group:
 `;
   assertWorkflowEvents(workflow);
+});
+
+test("the trigger check reads indentless block sequences under an event", () => {
+  const workflow = (schedule) => `on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+${schedule}
+`;
+  const indented = workflow(
+    '    - cron: "0 18 * * *"\n    - cron: "0 6 * * *"',
+  );
+  const indentless = workflow('  - cron: "0 18 * * *"\n  - cron: "0 6 * * *"');
+  assertWorkflowEvents(indented);
+  assertWorkflowEvents(indentless);
+  // A bare item and a comment between items belong to the same sequence.
+  assertWorkflowEvents(workflow("  -\n  # note\n  - cron: x"));
+  // The control still fails for extra, missing and repeated events.
+  const pullRequest = "  pull_request:\n";
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        indentless.replace(pullRequest, `${pullRequest}  merge_group:\n`),
+      ),
+    { operator: "deepStrictEqual", message: /merge_group/u },
+  );
+  assert.throws(
+    () => assertWorkflowEvents(indentless.replace(pullRequest, "")),
+    { operator: "deepStrictEqual" },
+  );
+  assert.throws(
+    () =>
+      assertWorkflowEvents(
+        indentless.replace(pullRequest, pullRequest.repeat(2)),
+      ),
+    { operator: "deepStrictEqual" },
+  );
 });
 
 test("the trigger check rejects extra, missing, and repeated events", () => {
@@ -191,6 +234,16 @@ test("the trigger check fails when it cannot read the on block", () => {
   );
   assert.throws(
     () => assertWorkflowEvents("on:\n  - pull_request\n"),
+    /Cannot read CI event key/u,
+  );
+  // An indentless sequence is only valid under an event key, not as the value
+  // of `on` itself or before the first event.
+  assert.throws(
+    () => assertWorkflowEvents("on:\n- pull_request\n"),
+    /Expected an indented CI event key/u,
+  );
+  assert.throws(
+    () => assertWorkflowEvents("on:\n  - pull_request\n  push:\n"),
     /Cannot read CI event key/u,
   );
 });
@@ -831,9 +884,34 @@ test("a failed resolution prints one error record and writes nothing", (t) => {
   });
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
-  const record = JSON.parse(result.stderr.trim().split("\n").at(-1));
+  // The whole stderr is the one record: a Git child must not add its own text.
+  const record = JSON.parse(result.stderr);
   assert.equal(record.event, "ci_comparison_error");
   assert.match(record.message, /is not the test merge commit/u);
+  assert.equal(existsSync(output), false);
+  assert.equal(existsSync(summary), false);
+});
+
+test("a failed Git call prints one error record that keeps the Git diagnostic", (t) => {
+  const f = staleBaseFixture(t);
+  const output = join(f.cwd, "output");
+  const summary = join(f.cwd, "summary");
+  const result = spawnSync(process.execPath, [script], {
+    cwd: f.cwd,
+    encoding: "utf8",
+    env: cliEnvironment({
+      GITHUB_EVENT_NAME: ComparisonEvent.WorkflowDispatch,
+      MANUAL_BASE: "missing-branch",
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+    }),
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  // Git's own `fatal:` line must reach the record, not the process stderr.
+  const record = JSON.parse(result.stderr);
+  assert.equal(record.event, "ci_comparison_error");
+  assert.match(record.message, /fatal:/u);
   assert.equal(existsSync(output), false);
   assert.equal(existsSync(summary), false);
 });

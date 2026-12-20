@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"syscall"
 	"testing"
 
@@ -88,25 +89,10 @@ func testSnapshotAndRestoreModes(t *testing.T, mask int) {
 			t.Fatal(err)
 		}
 	}
-	want := map[string]fs.FileMode{
-		".": 0o700, "ro": 0o555, "ro/nested": 0o555, "ro/nested/f": 0o444, "ro/g": 0o770, "h": 0o664,
-	}
 	requireModes := func(what, base string) {
 		t.Helper()
-		for name, mode := range want {
-			info, err := os.Lstat(filepath.Join(base, name))
-			if err != nil {
-				t.Fatalf("%s: %v", what, err)
-			}
-			if got := info.Mode().Perm(); got != mode {
-				t.Errorf("%s: %s has mode %o, want %o", what, name, got, mode)
-			}
-			if info.Mode().IsRegular() {
-				content, err := os.ReadFile(filepath.Join(base, name))
-				if err != nil || string(content) != name {
-					t.Errorf("%s: content of %s = %q, %v", what, name, content, err)
-				}
-			}
+		for _, problem := range checkSnapshotTree(base) {
+			t.Errorf("%s: %s", what, problem)
 		}
 	}
 	requireModes("source", root)
@@ -141,5 +127,78 @@ func testSnapshotAndRestoreModes(t *testing.T, mask int) {
 	}
 	if err := fsutil.RemoveAll(snapDir); err != nil {
 		t.Fatalf("remove the snapshot: %v", err)
+	}
+}
+
+// snapshotEntry is the expected type and permission of one path in the
+// fixture tree. Permission bits alone cannot tell a regular file from a
+// directory that carries the same bits, so the type is part of the contract.
+type snapshotEntry struct {
+	mode fs.FileMode
+	dir  bool
+}
+
+// snapshotTree lists every path of the fixture tree below the sandbox root.
+// A regular file holds its own relative path as content.
+var snapshotTree = map[string]snapshotEntry{
+	".":           {mode: 0o700, dir: true},
+	"ro":          {mode: 0o555, dir: true},
+	"ro/nested":   {mode: 0o555, dir: true},
+	"ro/nested/f": {mode: 0o444},
+	"ro/g":        {mode: 0o770},
+	"h":           {mode: 0o664},
+}
+
+// checkSnapshotTree compares the tree below base with snapshotTree and returns
+// one problem per mismatch. It checks the entry type before the permission
+// bits and reads the content of a regular file only after both match, so a
+// wrong type is reported as such even when its permission bits are right.
+func checkSnapshotTree(base string) []string {
+	names := make([]string, 0, len(snapshotTree))
+	for name := range snapshotTree {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var problems []string
+	for _, name := range names {
+		want := snapshotTree[name]
+		path := filepath.Join(base, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		wantType := "regular file"
+		if want.dir {
+			wantType = "directory"
+		}
+		if gotDir, gotRegular := info.IsDir(), info.Mode().IsRegular(); gotDir != want.dir || (!want.dir && !gotRegular) {
+			problems = append(problems, fmt.Sprintf("%s is a %s, want a %s", name, describeFileType(info.Mode()), wantType))
+			continue
+		}
+		if got := info.Mode().Perm(); got != want.mode {
+			problems = append(problems, fmt.Sprintf("%s has mode %o, want %o", name, got, want.mode))
+		}
+		if !want.dir {
+			content, err := os.ReadFile(path)
+			if err != nil || string(content) != name {
+				problems = append(problems, fmt.Sprintf("content of %s = %q, %v", name, content, err))
+			}
+		}
+	}
+	return problems
+}
+
+// describeFileType names the type bits of mode for a failure message.
+func describeFileType(mode fs.FileMode) string {
+	switch {
+	case mode.IsDir():
+		return "directory"
+	case mode.IsRegular():
+		return "regular file"
+	case mode&fs.ModeSymlink != 0:
+		return "symlink"
+	default:
+		return "special file (" + mode.Type().String() + ")"
 	}
 }

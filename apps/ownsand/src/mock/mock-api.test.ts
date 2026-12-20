@@ -48,6 +48,7 @@ import {
   MOCK_USER,
   MockBillingState,
   type MockBillingAccount,
+  MOCK_BILLING_ACCOUNTS,
 } from "./mock-api.ts";
 import { walkFixturePages } from "./walk-fixture-pages.ts";
 
@@ -465,6 +466,58 @@ describe("mock agent version policy", () => {
       );
     },
   );
+
+  // The control plane rejects only an empty version, more than 64 bytes, the
+  // four ASCII whitespace characters and a NUL byte; it does not trim.
+  test.each([
+    ["a NUL-only pin", "\u0000"],
+    ["a pin with an embedded NUL", "1.4\u0000.2"],
+  ])("rejects %s and preserves the policy", async (_, pinnedVersion) => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const request = { organizationId: MOCK_IDS.acme };
+    const pin = { ...request, mode: AgentVersionPolicyMode.PIN };
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...pin,
+      pinnedVersion: "1.4.2",
+    });
+
+    await expect(
+      client.updateAgentVersionPolicy({ ...pin, pinnedVersion }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid pinned_version: must not contain a NUL byte",
+    });
+    expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+      policy,
+    );
+  });
+
+  test.each([
+    ["an ordinary version", "1.4.3"],
+    ["a no-break-space-only version", "\u00a0"],
+    ["a version with a trailing no-break space", "1.4.3\u00a0"],
+  ])("accepts %s and saves its exact text", async (_, pinnedVersion) => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const request = { organizationId: MOCK_IDS.acme };
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion,
+    });
+    expect(policy).toMatchObject({
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion,
+    });
+    expect(
+      (await client.getAgentVersionPolicy(request)).policy?.pinnedVersion,
+    ).toBe(pinnedVersion);
+  });
 });
 
 describe("mock device limit updates", () => {
@@ -2583,22 +2636,20 @@ describe("mock template names", () => {
     rawMessage: "a template with this name exists",
   };
 
-  test("rejects the seeded name after trimming and preserves the list", async () => {
+  test("rejects the seeded name as sent and preserves the list", async () => {
     const client = createClient(SnapshotService, createMockTransport());
     const before = await client.listTemplates({ organizationId });
     expect(before.templates.map((template) => template.templateId)).toEqual([
       MOCK_IDS.template,
     ]);
 
-    for (const name of [seededName, `  ${seededName}  `]) {
-      await expect(
-        client.createTemplate({
-          organizationId,
-          snapshotId: MOCK_IDS.snapshot,
-          name,
-        }),
-      ).rejects.toMatchObject(duplicateError);
-    }
+    await expect(
+      client.createTemplate({
+        organizationId,
+        snapshotId: MOCK_IDS.snapshot,
+        name: seededName,
+      }),
+    ).rejects.toMatchObject(duplicateError);
     expect(await client.listTemplates({ organizationId })).toEqual(before);
   });
 
@@ -2623,7 +2674,7 @@ describe("mock template names", () => {
       ...request,
       name: "  review-template  ",
     });
-    expect(template).toMatchObject({ ...request, name: "review-template" });
+    expect(template).toMatchObject({ ...request, name: "  review-template  " });
     expect((await client.listTemplates({ organizationId })).templates).toEqual([
       ...before.templates,
       template,
@@ -2753,31 +2804,72 @@ describe("mock display name control characters", () => {
       code: Code.InvalidArgument,
       rawMessage: "invalid name: must be at most 100 bytes",
     });
-    // 100 bytes after trimming ordinary spaces is still accepted.
+    // The limit applies to the raw name, as on the server: padding that
+    // pushes a name over 100 bytes is rejected even though trimming would
+    // shorten it.
+    await expect(
+      organizations.createOrganization({ name: ` ${"a".repeat(100)} ` }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid name: must be at most 100 bytes",
+    });
     const { organization } = await organizations.createOrganization({
-      name: ` ${"a".repeat(100)} `,
+      name: "a".repeat(100),
     });
     expect(organization?.name).toBe("a".repeat(100));
   });
 
-  test("accepts space-padded names and valid Unicode", async () => {
-    const organizations = createClient(
-      OrganizationService,
-      createMockTransport(),
-    );
-    const { organization } = await organizations.createOrganization({
-      name: "   한글 \u{1F600} \ufffd Org  ",
+  test("stores and returns space-padded names and valid Unicode unchanged", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const apiKeys = createClient(ApiKeyService, transport);
+    const snapshots = createClient(SnapshotService, transport);
+    const name = "   한글 \u{1F600} \ufffd Org  ";
+
+    const { organization } = await organizations.createOrganization({ name });
+    expect(organization?.name).toBe(name);
+    const listed = await organizations.listOrganizations({});
+    expect(
+      listed.organizations.find(
+        ({ organizationId: id }) => id === organization?.organizationId,
+      )?.name,
+    ).toBe(name);
+
+    const { apiKey } = await apiKeys.createApiKey({ organizationId, name });
+    expect(apiKey?.name).toBe(name);
+    expect(
+      (await apiKeys.listApiKeys({ organizationId })).apiKeys.find(
+        ({ apiKeyId }) => apiKeyId === apiKey?.apiKeyId,
+      )?.name,
+    ).toBe(name);
+
+    const { template } = await snapshots.createTemplate({
+      organizationId,
+      snapshotId: MOCK_IDS.snapshot,
+      name,
     });
-    expect(organization?.name).toBe("한글 \u{1F600} \ufffd Org");
+    expect(template?.name).toBe(name);
+    expect(
+      (await snapshots.listTemplates({ organizationId })).templates.find(
+        ({ templateId }) => templateId === template?.templateId,
+      )?.name,
+    ).toBe(name);
   });
 
-  test("deduplicates templates by the space-trimmed name", async () => {
+  test("deduplicates templates by the raw name like the unique index", async () => {
     const snapshots = createClient(SnapshotService, createMockTransport());
     const request = { organizationId, snapshotId: MOCK_IDS.snapshot };
     await snapshots.createTemplate({ ...request, name: " Base " });
+    // The server's UNIQUE (organization_id, name) compares the stored text, so
+    // a differently padded name is a different template.
     await expect(
-      snapshots.createTemplate({ ...request, name: "Base" }),
+      snapshots.createTemplate({ ...request, name: " Base " }),
     ).rejects.toMatchObject({ code: Code.AlreadyExists });
+    const { template } = await snapshots.createTemplate({
+      ...request,
+      name: "Base",
+    });
+    expect(template?.name).toBe("Base");
     await expect(
       snapshots.createTemplate({ ...request, name: "Base\t" }),
     ).rejects.toMatchObject(invalid);
@@ -2962,17 +3054,20 @@ describe("mock billing", () => {
       organizationId,
       sandboxId: MOCK_IDS.runningSandbox,
     });
+    // Assert the expected state literally: the reply of the operation under
+    // test must not be its own oracle.
+    expect(deleted.sandbox?.state).toBe(SandboxState.DELETED);
     await client.unlinkBillingAccount({ organizationId });
     await client.linkBillingAccount({
       organizationId,
       billingAccountId: MOCK_IDS.acmeBillingAccount,
     });
-    expect(
-      await sandboxes.getSandbox({
-        organizationId,
-        sandboxId: MOCK_IDS.runningSandbox,
-      }),
-    ).toMatchObject({ sandbox: deleted.sandbox });
+    const afterRecovery = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.runningSandbox,
+    });
+    expect(afterRecovery.sandbox?.state).toBe(SandboxState.DELETED);
+    expect(afterRecovery).toMatchObject({ sandbox: deleted.sandbox });
     const { sandbox: recovered } = await sandboxes.getSandbox({
       organizationId,
       sandboxId: extra.sandboxId,
@@ -3061,7 +3156,7 @@ describe("mock organization list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(OrganizationService, createMockTransport());
     const error = await client
       .listOrganizations({ pageToken: "unknown" })
@@ -3165,6 +3260,89 @@ describe("mock timed billing suspension", () => {
     });
     const sandboxes = createClient(SandboxService, transport);
     expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+  });
+
+  describe("an overridden linked billing account", () => {
+    const overridden = (
+      overrides: Partial<MockBillingAccount>,
+      billing: Record<string, MockBillingState> = {
+        [organizationId]: MockBillingState.AllowedLinked,
+      },
+    ) => {
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(startTime);
+      const transport = createMockTransport({
+        billing,
+        linkableBillingAccounts: [
+          { ...MOCK_BILLING_ACCOUNTS[0]!, ...overrides },
+        ],
+      });
+      return {
+        billing: createClient(BillingService, transport),
+        sandboxes: createClient(SandboxService, transport),
+      };
+    };
+    const seconds = (ms: number) => BigInt(ms / 1000);
+
+    test("keeps one blocked start and deadline across reads, then suspends", async () => {
+      const { billing, sandboxes } = overridden({ balanceUsdMicros: 0n });
+
+      const first = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(first?.phase).toBe(BillingPhase.BLOCKED);
+      expect(first?.blockedSince?.seconds).toBe(seconds(startTime));
+      expect(first?.suspendTime?.seconds).toBe(seconds(startTime + 3 * dayMs));
+
+      rs.setSystemTime(startTime + 2 * dayMs);
+      const later = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(later?.phase).toBe(BillingPhase.BLOCKED);
+      expect(later?.blockedSince?.seconds).toBe(first?.blockedSince?.seconds);
+      expect(later?.suspendTime?.seconds).toBe(first?.suspendTime?.seconds);
+      expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+
+      rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+      const suspended = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(suspended?.phase).toBe(BillingPhase.SUSPENDED);
+      expect(suspended?.blockedSince?.seconds).toBe(
+        first?.blockedSince?.seconds,
+      );
+      expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    });
+
+    test("treats an inactive subscription like a zero balance", async () => {
+      const { billing } = overridden({ subscriptionActive: false });
+      rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+      expect(
+        (await billing.getBillingStatus({ organizationId })).billing?.phase,
+      ).toBe(BillingPhase.SUSPENDED);
+    });
+
+    test("keeps a positive balance allowed", async () => {
+      const { billing, sandboxes } = overridden({ balanceUsdMicros: 5n });
+      rs.setSystemTime(startTime + 10 * dayMs);
+      const status = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(status?.phase).toBe(BillingPhase.ALLOWED);
+      expect(status?.blockedSince).toBeUndefined();
+      expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+    });
+
+    test("preserves an explicitly seeded block start", async () => {
+      const { billing, sandboxes } = overridden(
+        { balanceUsdMicros: 0n },
+        { [organizationId]: MockBillingState.Suspended },
+      );
+      // The Suspended seed carries its own block start, four days before the
+      // transport was created; it must not be re-anchored.
+      const status = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(status?.blockedSince?.seconds).toBe(
+        seconds(startTime - 4 * dayMs),
+      );
+      expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    });
   });
 });
 
@@ -3890,7 +4068,7 @@ describe("mock enrollment token list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(DeviceService, createMockTransport());
     const error = await client
       .listEnrollmentTokens({ organizationId, pageToken: "unknown" })
@@ -4011,7 +4189,7 @@ describe("mock API key list paging", () => {
     expect(page.nextPageToken).not.toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(ApiKeyService, createMockTransport());
     const error = await client
       .listApiKeys({ organizationId, pageToken: "unknown" })
@@ -4095,5 +4273,122 @@ describe("mock seeded extra list rows", () => {
     });
     expect(tokens.tokens).toHaveLength(1);
     expect(keys.apiKeys).toHaveLength(1);
+  });
+});
+
+describe("mock sandboxes on an offline device", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  const organizationId = MOCK_IDS.acme;
+  const buildBoxSandboxIds = [
+    MOCK_IDS.runningSandbox,
+    MOCK_IDS.pausedSandbox,
+  ].sort();
+  const offlineTransport = () =>
+    createMockTransport({
+      devicePlacement: { [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE } },
+    });
+
+  test("GetSandbox shows live sandboxes as UNREACHABLE with the underlying state", async () => {
+    const transport = offlineTransport();
+    const devices = createClient(DeviceService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+
+    expect(
+      (await devices.getDevice({ organizationId, deviceId: MOCK_IDS.buildBox }))
+        .device?.state,
+    ).toBe(DeviceState.OFFLINE);
+    const expected = [
+      [MOCK_IDS.runningSandbox, SandboxState.RUNNING],
+      [MOCK_IDS.pausedSandbox, SandboxState.PAUSED],
+    ] as const;
+    for (const [sandboxId, lastKnownState] of expected) {
+      const { sandbox } = await sandboxes.getSandbox({
+        organizationId,
+        sandboxId,
+      });
+      expect(sandbox).toMatchObject({
+        state: SandboxState.UNREACHABLE,
+        lastKnownState,
+      });
+    }
+  });
+
+  test("ListSandboxes filters by the shown state", async () => {
+    const sandboxes = createClient(SandboxService, offlineTransport());
+    const ids = async (state: SandboxState, deviceId?: string) =>
+      (
+        await sandboxes.listSandboxes({ organizationId, state, deviceId })
+      ).sandboxes
+        .map((s) => s.sandboxId)
+        .sort();
+
+    const unreachable = await sandboxes.listSandboxes({
+      organizationId,
+      state: SandboxState.UNREACHABLE,
+      deviceId: MOCK_IDS.buildBox,
+    });
+    expect(unreachable.sandboxes.map((s) => s.sandboxId).sort()).toEqual(
+      buildBoxSandboxIds,
+    );
+    expect(
+      unreachable.sandboxes
+        .map((s) => [s.sandboxId, s.lastKnownState])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual(
+      [
+        [MOCK_IDS.runningSandbox, SandboxState.RUNNING],
+        [MOCK_IDS.pausedSandbox, SandboxState.PAUSED],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(await ids(SandboxState.RUNNING, MOCK_IDS.buildBox)).toEqual([]);
+    expect(await ids(SandboxState.PAUSED, MOCK_IDS.buildBox)).toEqual([]);
+    // The seeded unreachable row on another device is unchanged.
+    expect(await ids(SandboxState.UNREACHABLE)).toEqual(
+      [...buildBoxSandboxIds, MOCK_IDS.unreachableSandbox].sort(),
+    );
+  });
+
+  test("a DELETED sandbox keeps its end reason and end time and has no last known state", async () => {
+    rs.useFakeTimers();
+    rs.setSystemTime(Date.UTC(2026, 0, 1));
+    const offline = createClient(SandboxService, offlineTransport());
+    const online = createClient(SandboxService, createMockTransport());
+    const request = { organizationId, sandboxId: MOCK_IDS.deletedSandbox };
+
+    const { sandbox } = await offline.getSandbox(request);
+    expect(sandbox).toMatchObject({
+      state: SandboxState.DELETED,
+      endReason: SandboxEndReason.IDLE_TTL_EXPIRED,
+    });
+    expect(sandbox?.endTime).toBeDefined();
+    expect(sandbox?.lastKnownState).toBeUndefined();
+    expect(sandbox).toEqual((await online.getSandbox(request)).sandbox);
+    const listed = await offline.listSandboxes({
+      organizationId,
+      state: SandboxState.DELETED,
+    });
+    expect(listed.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.deletedSandbox,
+    ]);
+  });
+
+  test("the default transport and the seeded unreachable sandbox are unchanged", async () => {
+    const sandboxes = createClient(SandboxService, createMockTransport());
+    const byId = async (sandboxId: string) =>
+      (await sandboxes.getSandbox({ organizationId, sandboxId })).sandbox;
+
+    const running = await byId(MOCK_IDS.runningSandbox);
+    expect(running?.state).toBe(SandboxState.RUNNING);
+    expect(running?.lastKnownState).toBeUndefined();
+    const paused = await byId(MOCK_IDS.pausedSandbox);
+    expect(paused?.state).toBe(SandboxState.PAUSED);
+    expect(paused?.lastKnownState).toBeUndefined();
+    expect(await byId(MOCK_IDS.unreachableSandbox)).toMatchObject({
+      state: SandboxState.UNREACHABLE,
+      lastKnownState: SandboxState.RUNNING,
+    });
   });
 });

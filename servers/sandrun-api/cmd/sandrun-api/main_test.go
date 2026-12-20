@@ -111,7 +111,7 @@ func TestCanceledStartup(t *testing.T) {
 				cancel()
 			}
 			var listeners []*startupListener
-			listen := func(_, _ string) (net.Listener, error) {
+			listen := func(_ context.Context, _, _ string) (net.Listener, error) {
 				listener := bindStartupListener(t)
 				listeners = append(listeners, listener)
 				if len(listeners) == tc.cancelAfter {
@@ -207,7 +207,7 @@ func TestCanceledStartupBeforeWorkerAdmission(t *testing.T) {
 			ctx := newCancelAfterErrChecks(t.Context(), tc.errChecks)
 			defer ctx.cancel()
 			var listeners []*startupListener
-			listen := func(_, _ string) (net.Listener, error) {
+			listen := func(_ context.Context, _, _ string) (net.Listener, error) {
 				listener := bindStartupListener(t)
 				listeners = append(listeners, listener)
 				return listener, nil
@@ -292,7 +292,7 @@ func TestStartAndServeAdmitsAndDrainsWorkers(t *testing.T) {
 	cfg := config.Config{Addr: "127.0.0.1:0", SecretKeys: &secrets.Keyring{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	listen := func(_, _ string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+	listen := func(_ context.Context, _, _ string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
 	started := make(chan struct{})
 	var workerExited atomic.Bool
 	done := make(chan error, 1)
@@ -347,7 +347,7 @@ func TestCanceledStartupReportsMetricsBindFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var listeners []*startupListener
-	listen := func(_, _ string) (net.Listener, error) {
+	listen := func(_ context.Context, _, _ string) (net.Listener, error) {
 		if len(listeners) == 1 {
 			cancel()
 			return nil, errBind

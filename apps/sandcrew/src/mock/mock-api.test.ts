@@ -8,6 +8,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
+  InputRejectionReason,
   PermissionOutcome,
   StopReason,
   ToolCallStatus,
@@ -1042,6 +1043,43 @@ test("registers each mock push endpoint once and deletes it by ID", async () => 
   ]);
 });
 
+test("rejects unparsable mock push endpoints without echoing them", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const request = {
+    endpoint: "https://push.example.com/send/kept",
+    p256dhKey: "browser-key",
+    authKey: "auth-key",
+    label: "Browser",
+  };
+  const { subscription: kept } = await client.registerPushSubscription(request);
+
+  const malformed = "not a url/secret-token";
+  const error = await client
+    .registerPushSubscription({ ...request, endpoint: malformed })
+    .then(
+      () => {
+        throw new Error("Expected the malformed endpoint to be rejected");
+      },
+      (reason: unknown) => reason,
+    );
+  expect(error).toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "endpoint must be a valid URL",
+  });
+  expect((error as { message: string }).message).not.toContain("secret-token");
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    kept,
+  ]);
+
+  // An empty endpoint keeps the incomplete-subscription error.
+  await expect(
+    client.registerPushSubscription({ ...request, endpoint: "" }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "the subscription is incomplete",
+  });
+});
+
 test("listSessions rejects undefined vendor and state enum values", async () => {
   const client = createClient(SessionService, createMockTransport());
   const organizationId = MOCK_IDS.acme;
@@ -1447,6 +1485,159 @@ test("does not pause a deleted session", async () => {
       code: Code.NotFound,
     });
   } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("pauses the seeded waiting session after the default pause delay without input", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const abort = new AbortController();
+  try {
+    const stepMs = 10;
+    const delayMs = 10 * 60_000;
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: stepMs }),
+    );
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    const stateOf = async () =>
+      (await sessions.getSession(target)).session?.state;
+    const listWatched: SessionState[] = [];
+    const transcriptWatched: SessionState[] = [];
+    const listWatch = (async () => {
+      for await (const response of sessions.watchSessions(
+        { organizationId },
+        { signal: abort.signal },
+      )) {
+        if (
+          response.event.case === "session" &&
+          response.event.value.sessionId === target.sessionId
+        ) {
+          listWatched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+    const transcriptWatch = (async () => {
+      for await (const response of sessions.watchSession(target, {
+        signal: abort.signal,
+      })) {
+        if (response.event.case === "session") {
+          transcriptWatched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+    await rs.advanceTimersByTimeAsync(delayMs - 1);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(await stateOf()).toBe(SessionState.PAUSING);
+    await rs.advanceTimersByTimeAsync(stepMs - 1);
+    expect(await stateOf()).toBe(SessionState.PAUSING);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(await stateOf()).toBe(SessionState.PAUSED);
+
+    const paused = (await sessions.getSession(target)).session;
+    const pausedAt = timestampMs(paused!.pausedAt!);
+    expect(pausedAt).toBe(Date.now());
+    expect(timestampMs(paused!.scheduledDeletionTime!)).toBe(
+      pausedAt + 30 * 86_400_000,
+    );
+    for (const watched of [listWatched, transcriptWatched]) {
+      expect(watched).toContain(SessionState.PAUSING);
+      expect(watched.at(-1)).toBe(SessionState.PAUSED);
+    }
+
+    // The seeded permission is still open: answering it resumes the session
+    // and settles that same request once.
+    const { events } = await sessions.listSessionEvents(target);
+    const permissionIds = events.flatMap(({ event }) =>
+      event.case === "permissionRequest"
+        ? [event.value.permissionRequestId]
+        : [],
+    );
+    const permissionRequestId = permissionIds.at(-1)!;
+    await sessions.answerPermission({
+      ...target,
+      permissionRequestId,
+      optionId: "allow",
+    });
+    await rs.advanceTimersByTimeAsync(stepMs * 20);
+    const answered = (await sessions.listSessionEvents(target)).events.filter(
+      ({ event }) =>
+        event.case === "permissionResponse" &&
+        event.value.permissionRequestId === permissionRequestId,
+    );
+    expect(answered).toHaveLength(1);
+    expect(await stateOf()).not.toBe(SessionState.PAUSED);
+    abort.abort();
+    await Promise.all([listWatch, transcriptWatch]);
+  } finally {
+    abort.abort();
+    rs.useRealTimers();
+  }
+});
+
+test("clears the seeded idle timer when the seeded session is deleted", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    expect(rs.getTimerCount()).toBeGreaterThan(0);
+    await sessions.deleteSession(target);
+    expect(rs.getTimerCount()).toBe(0);
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    await expect(sessions.getSession(target)).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("starts no idle timer for a seed that is already paused", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const abort = new AbortController();
+  try {
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10, pauseSeededPermission: true }),
+    );
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    const watched: SessionState[] = [];
+    const watch = (async () => {
+      for await (const response of sessions.watchSessions(
+        { organizationId },
+        { signal: abort.signal },
+      )) {
+        if (
+          response.event.case === "session" &&
+          response.event.value.sessionId === target.sessionId
+        ) {
+          watched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+    expect((await sessions.getSession(target)).session?.state).toBe(
+      SessionState.PAUSED,
+    );
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    expect((await sessions.getSession(target)).session?.state).toBe(
+      SessionState.PAUSED,
+    );
+    expect(watched).not.toContain(SessionState.PAUSING);
+    abort.abort();
+    await watch;
+  } finally {
+    abort.abort();
     rs.useRealTimers();
   }
 });
@@ -2043,6 +2234,140 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
   );
 });
 
+test("replacing or deleting a credential removes its organization index entry", async () => {
+  let index: ReadonlyMap<string, string> | undefined;
+  const client = createClient(
+    CredentialService,
+    createMockTransport({
+      credentialIndexFixture: (credentialIndex) => {
+        index = credentialIndex;
+      },
+    }),
+  );
+  if (index === undefined) throw new Error("Expected the credential index");
+  const liveIndex = index;
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const save = (scope: CredentialScope, text = '{"tokens":{}}') =>
+    client.setVendorCredential({
+      organizationId,
+      scope,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode(text),
+    });
+  const idOf = (response: Awaited<ReturnType<typeof save>>) => {
+    const id = response.credential?.vendorCredentialId;
+    if (id === undefined) throw new Error("Expected a saved credential");
+    return id;
+  };
+  const listedIds = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials
+      .filter((c) => c.vendor === AgentVendor.OPENAI_CODEX)
+      .map((c) => c.vendorCredentialId);
+  const seededSize = liveIndex.size;
+
+  // Another scope in the same organization must stay untouched by the user
+  // credential below.
+  const organizationCredential = idOf(await save(CredentialScope.ORGANIZATION));
+  expect(liveIndex.size).toBe(seededSize + 1);
+
+  const first = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // A rejected replacement keeps the saved row and its index entry.
+  await expect(
+    client.setVendorCredential({
+      organizationId,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode("[]"),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // Each replacement retires the old ID instead of leaving it behind.
+  const second = idOf(await save(CredentialScope.USER, '{"tokens":{"a":1}}'));
+  const third = idOf(await save(CredentialScope.USER, '{"tokens":{"a":2}}'));
+  expect(liveIndex.has(first)).toBe(false);
+  expect(liveIndex.has(second)).toBe(false);
+  expect(liveIndex.get(third)).toBe(organizationId);
+  expect(liveIndex.get(organizationCredential)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, third].sort(),
+  );
+
+  // Deleting removes the entry too, and a recreated row gets a fresh one.
+  await client.deleteVendorCredential({
+    organizationId,
+    vendorCredentialId: third,
+  });
+  expect(liveIndex.has(third)).toBe(false);
+  expect(liveIndex.size).toBe(seededSize + 1);
+  await expect(
+    client.deleteVendorCredential({
+      organizationId,
+      vendorCredentialId: third,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+  expect(liveIndex.size).toBe(seededSize + 1);
+  const recreated = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(recreated)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, recreated].sort(),
+  );
+});
+
+test("registerPushSubscription accepts 100 and rejects 101 code points in the label", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const register = (endpoint: string, label: string) =>
+    client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${endpoint}`,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+      label,
+    });
+  // An emoji is one code point and two UTF-16 units, so the limit is not the
+  // string length.
+  const labels = {
+    ascii: "a".repeat(100),
+    emoji: "\u{1F600}".repeat(100),
+  };
+  const accepted = [];
+  for (const [name, label] of Object.entries(labels)) {
+    const { subscription } = await register(name, label);
+    expect(subscription?.label).toBe(label);
+    accepted.push(subscription);
+  }
+  expect([...labels.emoji]).toHaveLength(100);
+  expect(labels.emoji.length).toBe(200);
+
+  const tooLong = {
+    ascii: `${labels.ascii}a`,
+    emoji: `${labels.emoji}\u{1F600}`,
+    // The label of a new endpoint and the label of an endpoint that is
+    // already registered both fail.
+    replay: `${labels.ascii}a`,
+  };
+  for (const [name, label] of Object.entries(tooLong)) {
+    await expect(
+      register(name === "replay" ? "ascii" : `${name}-new`, label),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual(
+    accepted,
+  );
+
+  // A valid replay still returns the stored row.
+  const { subscription: replayed } = await register("ascii", labels.ascii);
+  expect(replayed).toEqual(accepted[0]);
+});
+
 /** Reads the transcript as short labels, so a test can assert event order. */
 async function transcriptKinds(
   client: ReturnType<typeof createClient<typeof SessionService>>,
@@ -2310,6 +2635,150 @@ test("drops the queued prompts when CancelTurn ends the active turn", async () =
       "ended:CANCELLED",
       "state:IDLE",
     ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("delivers a CancelTurn accepted during startup after the first prompt and replays it", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    // The session is still QUEUED: no turn is active yet, but the cancel is
+    // evaluated when the first prompt has started its held turn.
+    const cancel = { ...target, clientMessageId: "stop-first" };
+    const first = await client.cancelTurn(cancel);
+    expect(first.session?.state).toBe(SessionState.QUEUED);
+    expect(await transcriptKinds(client, target)).not.toContain(
+      "inputRejected",
+    );
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) =>
+        kind === "hello" ||
+        kind.startsWith("user:") ||
+        kind.startsWith("ended:") ||
+        kind === "state:IDLE" ||
+        kind === "inputRejected",
+    );
+    expect(log).toEqual([
+      "hello",
+      "user:First",
+      "ended:CANCELLED",
+      "state:IDLE",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // Retrying the same clientMessageId replays the first result and does
+    // not deliver the cancel again.
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(
+      (await transcriptKinds(client, target)).filter(
+        (kind) => kind === "ended:CANCELLED" || kind === "inputRejected",
+      ),
+    ).toEqual(["ended:CANCELLED"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a prompt accepted after a startup CancelTurn behind the cancel", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "before",
+      text: "Before",
+    });
+    await client.cancelTurn({ ...target, clientMessageId: "stop" });
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "after",
+      text: "After",
+    });
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) => kind.startsWith("user:") || kind.startsWith("ended:"),
+    );
+    // The cancel drops the prompt that waited behind the first turn, and the
+    // prompt accepted after the cancel starts a new (held) turn.
+    expect(log).toEqual(["user:First", "ended:CANCELLED", "user:After"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("rejects a fresh CancelTurn on an idle session with NO_ACTIVE_TURN once and replays a retry", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    // The seeded turn is open: a message replaces it and ends on its own, so
+    // the session is idle afterwards.
+    await client.sendMessage({ ...target, clientMessageId: "m", text: "M" });
+    await rs.advanceTimersByTimeAsync(300);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    const after = await lastSequence(client, target);
+    const cancel = { ...target, clientMessageId: "idle-stop" };
+    const first = await client.cancelTurn(cancel);
+    await rs.advanceTimersByTimeAsync(100);
+    const rejections = async () =>
+      (
+        await client.listSessionEvents({ ...target, afterSequence: after })
+      ).events
+        .map(({ event }) => event)
+        .filter((event) => event.case === "inputRejected");
+    expect(await rejections()).toHaveLength(1);
+    expect((await rejections())[0].value).toMatchObject({
+      inputId: "idle-stop",
+      reason: InputRejectionReason.NO_ACTIVE_TURN,
+    });
+
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(100);
+    expect(await rejections()).toHaveLength(1);
   } finally {
     rs.useRealTimers();
   }
@@ -2980,5 +3449,115 @@ test("getAgentOptions keeps its validation and fixture hooks", async () => {
   fail = true;
   await expect(client.getAgentOptions(request)).rejects.toMatchObject({
     code: Code.Unavailable,
+  });
+});
+
+test("CreateSession rejects an unsupported vendor before the credential lookup", async () => {
+  const transport = createMockTransport();
+  const sessions = createClient(SessionService, transport);
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const request = {
+    organizationId,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    firstMessage: "Check the vendor",
+  };
+  const listIds = async () =>
+    (await sessions.listSessions({ organizationId, pageSize: 200 })).sessions
+      .map((session) => session.sessionId)
+      .sort();
+  const before = await listIds();
+
+  // The unspecified vendor and a value outside the enum fail with an invalid
+  // argument that names the vendor, not with the credential failure, and
+  // create no session.
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99 as AgentVendor]) {
+    await expect(
+      sessions.createSession({ ...request, vendor }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "vendor is unspecified or unknown",
+    });
+  }
+  // The request without a vendor field is the unspecified vendor.
+  await expect(sessions.createSession(request)).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+  });
+  expect(await listIds()).toEqual(before);
+
+  // The runner profile check comes first: an organization without an allowed
+  // profile keeps the profile error whatever the vendor is.
+  for (const vendor of [AgentVendor.UNSPECIFIED, AgentVendor.CLAUDE_CODE]) {
+    await expect(
+      sessions.createSession({
+        ...request,
+        organizationId: MOCK_IDS.northwind,
+        vendor,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "the runner profile is not allowed for SandCrew sessions",
+    });
+  }
+
+  // A supported vendor without a credential keeps its own failure.
+  await expect(
+    sessions.createSession({ ...request, vendor: AgentVendor.OPENAI_CODEX }),
+  ).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+    rawMessage: "Add a vendor credential for this agent in your settings.",
+  });
+  expect(await listIds()).toEqual(before);
+
+  // Configured vendors still create sessions.
+  const claude = await sessions.createSession({
+    ...request,
+    vendor: AgentVendor.CLAUDE_CODE,
+  });
+  expect(claude.session?.vendor).toBe(AgentVendor.CLAUDE_CODE);
+  await credentials.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new TextEncoder().encode("{}"),
+  });
+  const codex = await sessions.createSession({
+    ...request,
+    vendor: AgentVendor.OPENAI_CODEX,
+  });
+  expect(codex.session?.vendor).toBe(AgentVendor.OPENAI_CODEX);
+});
+
+test("RestartSessionFromTranscript keeps the vendor of an ended session", async () => {
+  const sessions = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+
+  const { session: ended } = await sessions.getSession({
+    organizationId,
+    sessionId: MOCK_IDS.endedSession,
+  });
+  if (!ended) throw new Error("Expected the ended session");
+  const { session: restarted } = await sessions.restartSessionFromTranscript({
+    organizationId,
+    sessionId: MOCK_IDS.endedSession,
+    firstMessage: "Continue",
+  });
+  expect(restarted).toMatchObject({
+    vendor: ended.vendor,
+    previousSessionId: MOCK_IDS.endedSession,
+  });
+  expect(ended.vendor).not.toBe(AgentVendor.UNSPECIFIED);
+
+  // A session that has not ended is not restarted.
+  await expect(
+    sessions.restartSessionFromTranscript({
+      organizationId,
+      sessionId: MOCK_IDS.activeSession,
+      firstMessage: "Continue",
+    }),
+  ).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+    rawMessage: "the session has not ended",
   });
 });

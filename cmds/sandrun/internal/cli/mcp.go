@@ -42,7 +42,8 @@ var mcpTransport = func(env Env) mcp.Transport {
 
 // stdioTransport is an mcp.IOTransport whose writer the context of Connect,
 // which Run passes through, can abandon when a client that keeps stdout open
-// has stopped reading it and blocked a response write.
+// has stopped reading it and blocked a response write. The end of standard
+// input also abandons a response write that then makes no progress.
 type stdioTransport struct {
 	reader io.ReadCloser
 	// stdout is owned by the caller, which closes it after cli.Run.
@@ -50,7 +51,25 @@ type stdioTransport struct {
 }
 
 func (t *stdioTransport) Connect(ctx context.Context) (mcp.Connection, error) {
-	return (&mcp.IOTransport{Reader: t.reader, Writer: newAbandonableWriter(ctx, t.stdout)}).Connect(ctx)
+	w := newAbandonableWriter(ctx, t.stdout)
+	return (&mcp.IOTransport{Reader: &inputEndReader{ReadCloser: t.reader, onEnd: w.InputEnded}, Writer: w}).Connect(ctx)
+}
+
+// inputEndReader reports the end of the MCP input to the writer. The SDK
+// finishes in-flight replies after input EOF, so without the report a reply
+// whose write is blocked on an unread stdout would keep the server alive and
+// leave its transfers running.
+type inputEndReader struct {
+	io.ReadCloser
+	onEnd func()
+}
+
+func (r *inputEndReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil {
+		r.onEnd()
+	}
+	return n, err
 }
 
 // mcp serves the MCP server on standard input and output. Standard output

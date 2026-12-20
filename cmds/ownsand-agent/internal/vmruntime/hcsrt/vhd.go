@@ -35,6 +35,21 @@ func checkFixedVHDDiskGiB(diskGiB int64) error {
 	return nil
 }
 
+// vhdxMaxSize is the largest virtual disk of a VHDX file (64 TB, 2^46 bytes;
+// MS-VHDX section 2.6.2.2).
+const vhdxMaxSize = 64 << 40
+
+// checkVHDXDiskGiB rejects a Windows disk size that a VHDX cannot hold. It
+// runs before any disk is copied or grown, so that a rejected spec allocates
+// nothing. The scheduler skips Windows hosts above the same limit
+// (validate.MaxHyperVWindowsDiskGiB, pinned to vhdxMaxSize by a test).
+func checkVHDXDiskGiB(diskGiB int64) error {
+	if diskGiB > vhdxMaxSize>>30 {
+		return fmt.Errorf("hcsrt: disk size %d GiB exceeds the VHDX limit of %d GiB", diskGiB, int64(vhdxMaxSize>>30))
+	}
+	return nil
+}
+
 // vhdAlign is the alignment of the disk size; Hyper-V needs a multiple of
 // the 512-byte sector, and 1 MiB keeps the guest partitioning tools happy.
 const vhdAlign = 1 << 20

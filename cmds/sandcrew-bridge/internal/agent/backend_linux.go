@@ -20,10 +20,13 @@ import (
 // leaves the exited leader unreaped. A zombie leader keeps its PID, and so its
 // process group ID, reserved: until release, a group probe or signal cannot
 // reach an unrelated group that reuses the number.
-type linuxBackend struct{ unixBackend }
+type linuxBackend struct {
+	unixBackend
+	proc procReader
+}
 
 func newBackend(cmd *exec.Cmd) groupBackend {
-	return linuxBackend{newUnixBackend(cmd)}
+	return linuxBackend{unixBackend: newUnixBackend(cmd), proc: osProc{}}
 }
 
 // Linux reports the child state change code in si_code.
@@ -69,37 +72,140 @@ func exitOfSiginfo(info *unix.Siginfo) Exit {
 	}
 }
 
+// procReader is the view of the process table that othersAlive scans. The
+// tests replace it to make a process end, or a zombie appear, between the
+// listing and the read.
+type procReader interface {
+	// list returns the entry names of the process table directory.
+	list() ([]string, error)
+	// pgid returns the process group of a listed process. It is a single
+	// system call, far cheaper than a /proc read, so the window between the
+	// listing and the read stays small when the host starts and ends many
+	// processes. It fails with ESRCH when the process has ended.
+	pgid(pid int) (int, error)
+	// stat returns the stat record of one listed entry.
+	stat(name string) ([]byte, error)
+}
+
+// osProc reads the real /proc.
+type osProc struct{}
+
+func (osProc) list() ([]string, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	return names, nil
+}
+
+func (osProc) pgid(pid int) (int, error) { return unix.Getpgid(pid) }
+
+func (osProc) stat(name string) ([]byte, error) {
+	return os.ReadFile("/proc/" + name + "/stat")
+}
+
+// maxGroupScans bounds the passes of one othersAlive call. A pass is repeated
+// only when the process table changed under it (see scanGroup), which is rare
+// on a quiet host. A pass after the first reads only the processes that are
+// new since the earlier passes, so it is short. On a host where processes keep
+// ending during every pass, the bound keeps the probe finite. After the last pass the group counts as
+// alive, which leaves it to the SIGTERM and SIGKILL sequence; the next poll of
+// the cleanup probes again, and the SIGKILL at the end of the grace period
+// ends the group at the latest. Remove the bound only if the Linux backend
+// gets an atomic membership query (for example a pidfd or cgroup based one).
+const maxGroupScans = 16
+
 // othersAlive scans /proc for a process of the group other than the leader. A
 // zombie does not count: the retained leader is one, and a zombie member is
 // gone for the purpose of the cleanup. It answers true when /proc cannot be
 // read, which leaves the group to the SIGTERM and SIGKILL sequence.
+//
+// One pass over /proc is not atomic with fork: a member that ends after the
+// listing, and the listing does not hold its child, hides a live descendant.
+// A pass that finds no live member but saw an unsettled process vanish (the
+// read of its group fails with ESRCH), or a zombie member that no earlier pass
+// saw, is therefore repeated (at most
+// maxGroupScans passes, then true). A process is settled once a pass saw it
+// outside the group or as a zombie member: neither can fork a member, so a
+// later pass skips it and its later exit or reap changes nothing. (A process
+// outside the group that joins it with setpgid and then forks is not
+// handled; the agent tools do not do that.) A group that holds only zombies
+// ends after its second pass.
 func (b linuxBackend) othersAlive() bool {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return true
-	}
-	found := false
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid == b.pid {
-			continue
-		}
-		data, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
-		if err != nil {
-			// The process ended between the listing and the read.
-			continue
-		}
-		state, pgrp, ok := parseProcStat(data)
-		if !ok {
-			// An unknown format: keep the group.
-			found = true
-			continue
-		}
-		if pgrp == b.pid && state != 'Z' && state != 'X' {
+	settled := map[int]bool{}
+	for range maxGroupScans {
+		alive, changed := b.scanGroup(settled)
+		if alive {
 			return true
 		}
+		if !changed {
+			return false
+		}
 	}
-	return found
+	return true
+}
+
+// scanGroup makes one pass over /proc. alive reports a live member of the
+// group other than the leader, or a state that cannot be judged. changed
+// reports that the pass cannot prove the group empty: a listed process ended
+// before the read of its group, a member ended before the read of its state,
+// or a zombie member appeared that no earlier pass saw. It skips the settled
+// processes of the earlier passes, which keeps a rescan short, and adds the
+// processes that this pass settled to settled.
+func (b linuxBackend) scanGroup(settled map[int]bool) (alive, changed bool) {
+	names, err := b.proc.list()
+	if err != nil {
+		return true, false
+	}
+	var newlySettled []int
+	for _, name := range names {
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid == b.pid || settled[pid] {
+			continue
+		}
+		pgrp, err := b.proc.pgid(pid)
+		if err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				// The process ended between the listing and the read.
+				// It may have been a member that forked a child after
+				// the listing.
+				changed = true
+			}
+			continue
+		}
+		if pgrp != b.pid {
+			newlySettled = append(newlySettled, pid)
+			continue
+		}
+		data, err := b.proc.stat(name)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+				// A member ended before its state was read.
+				changed = true
+				continue
+			}
+			// A member whose state cannot be read: keep the group.
+			return true, false
+		}
+		state, _, ok := parseProcStat(data)
+		if !ok {
+			// An unknown format: keep the group.
+			return true, false
+		}
+		if state != 'Z' && state != 'X' {
+			return true, false
+		}
+		changed = true
+		newlySettled = append(newlySettled, pid)
+	}
+	for _, pid := range newlySettled {
+		settled[pid] = true
+	}
+	return false, changed
 }
 
 // parseProcStat returns the state and the process group of a /proc/<pid>/stat

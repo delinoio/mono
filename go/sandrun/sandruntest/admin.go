@@ -346,6 +346,8 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
+	// AddMember treats a present entry as a known organization, so the entry must go too.
+	delete(s.members, orgID)
 	// The organization's API keys go with it, so a key that it issued stops
 	// authenticating and keys of other organizations stay.
 	s.apiKeys = slices.DeleteFunc(s.apiKeys, func(k *sandrunv1.ApiKey) bool {
@@ -491,6 +493,18 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 	}
 	targetID := req.Msg.GetOwnsandOrganizationId()
 	existing := l.s.links[org]
+	if req.Msg.GetCreateOnly() {
+		if req.Msg.ExpectedOwnsandLinkId != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("create_only cannot be combined with expected_ownsand_link_id"))
+		}
+		if existing != nil {
+			err := connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization already has an OwnSand link; replace its key instead"))
+			if detail, derr := connect.NewErrorDetail(&sandrunv1.OwnSandLinkAlreadyExists{}); derr == nil {
+				err.AddDetail(detail)
+			}
+			return nil, err
+		}
+	}
 	if err := checkExpectedOwnSandLinkID(req.Msg.ExpectedOwnsandLinkId, existing); err != nil {
 		return nil, err
 	}

@@ -43,7 +43,7 @@ func startConfirmedSend(t *testing.T, ctx context.Context, writeErr error) *conf
 		releaseWriter:  sync.OnceFunc(func() { close(gate) }),
 	}
 
-	var runDone <-chan error
+	var runDone *runResult
 	t.Cleanup(func() {
 		c.Close(ErrConnClosed)
 		fixture.releaseWriter()
@@ -197,9 +197,21 @@ func TestSendConfirmedReturnsWhileAccountingIsBlocked(t *testing.T) {
 		}()
 
 		awaitConfirmSignal(t, accountingStarted, "accounting")
-		<-ctx.Done()
-		if err := <-waitResult; err != nil {
-			t.Fatalf("SendConfirmed wait = %v, want success while accounting is blocked", err)
+		// The waiter must return because the transport write completed, not
+		// because the deadline passed: check it before the context expires. The
+		// fake clock only advances when every goroutine of the bubble is blocked,
+		// and the blocked accounting callback keeps the writer from finishing.
+		synctest.Wait()
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("context ended with %v before the waiter result was checked", err)
+		}
+		select {
+		case err := <-waitResult:
+			if err != nil {
+				t.Fatalf("SendConfirmed wait = %v, want success while accounting is blocked", err)
+			}
+		default:
+			t.Fatal("SendConfirmed wait did not return after the transport write while accounting is blocked")
 		}
 		if s.AcceptanceExpired() || s.acceptance.window != testAcceptanceWindow {
 			t.Fatal("the acceptance window did not start when the transport completed")
@@ -306,6 +318,40 @@ func TestSendConfirmedContextTakesPrecedenceOverStreamClose(t *testing.T) {
 		f.stream.Close(false)
 		f.requireResult(t, context.Canceled)
 	})
+}
+
+// The stream close is the only ready case when the wait wakes: the caller
+// context cancels from inside its Err method, which the wait calls only after
+// the select. The cancellation observed by that later check takes precedence
+// over ErrStreamClosed.
+func TestConfirmedWriteContextCanceledAfterStreamCloseWake(t *testing.T) {
+	t.Parallel()
+	conn := NewConn(t.Context(), "device", 1, testLimits)
+	s := openStream(t, conn)
+	w := &confirmedWrite{stream: s, deadline: time.Now().Add(time.Hour), acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+	s.Close(false)
+	select {
+	case <-s.closedCh:
+	default:
+		t.Fatal("stream close did not wake closedCh")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var errChecks int
+	request := openCommitContext{Context: ctx, beforeErr: func() {
+		errChecks++
+		cancel()
+	}}
+	if err := w.wait(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait after a stream close wake and caller cancellation = %v, want context.Canceled", err)
+	}
+	if errChecks == 0 {
+		t.Fatal("wait never checked the caller context after the stream close wake")
+	}
+	if err := conn.ctx.Err(); err != nil {
+		t.Fatalf("connection closed with %v, want it live", err)
+	}
 }
 
 // A confirmed send that completes before the forwarding deadline stays

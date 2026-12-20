@@ -83,10 +83,10 @@ func New(deps Deps) *Service {
 // every procedure. connect-go reads and decompresses a request message before
 // it runs the interceptors, so without a limit an unauthenticated caller could
 // make the server buffer an arbitrarily large body or a compression bomb. The
-// largest legitimate request is a ReportUsage with 500 reports, about 163 KiB
-// with a 128-byte organization ID and large int64 values, so 1 MiB leaves a
-// wide margin and matches the limit of the Paddle webhook body. A larger
-// message fails with resource_exhausted.
+// largest legitimate request is a ReportUsage with 500 reports, about 207 KiB
+// in protojson with 128-byte organization IDs that JSON escapes in full and
+// large int64 values, so 1 MiB leaves a wide margin and matches the limit of
+// the Paddle webhook body. A larger message fails with resource_exhausted.
 const maxRequestBytes = 1 << 20
 
 // mountWrapper is implemented by an interceptor that also needs to see the

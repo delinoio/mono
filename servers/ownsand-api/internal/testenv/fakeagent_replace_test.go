@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -276,6 +278,59 @@ func (b connectTB) Errorf(format string, args ...any) {
 	b.real.Errorf(format, args...)
 }
 
+// readinessHold keeps one worker goroutine inside the beforeReadiness hook of
+// a fake agent until released. The hold is released at most once whoever calls
+// release, and finish releases it and joins the worker, so a test that ends
+// before its deliberate release does not leave the worker blocked.
+type readinessHold struct {
+	reached chan struct{}
+	gate    chan struct{}
+	done    chan struct{}
+	once    sync.Once
+	// joinTimeout bounds how long finish waits for the worker to end.
+	joinTimeout time.Duration
+}
+
+func newReadinessHold() *readinessHold {
+	return &readinessHold{
+		reached:     make(chan struct{}),
+		gate:        make(chan struct{}),
+		done:        make(chan struct{}),
+		joinTimeout: 20 * time.Second,
+	}
+}
+
+// hook is the beforeReadiness hook: it reports that the worker arrived, then
+// holds it until release.
+func (h *readinessHold) hook() {
+	close(h.reached)
+	<-h.gate
+}
+
+// start runs fn, which reaches hook, on the worker goroutine.
+func (h *readinessHold) start(fn func()) {
+	go func() {
+		defer close(h.done)
+		fn()
+	}()
+}
+
+// release lets the held worker continue. It is safe to call more than once.
+func (h *readinessHold) release() { h.once.Do(func() { close(h.gate) }) }
+
+// finish releases the hold and waits, bounded, until the worker ended. It is
+// the cleanup of the test that owns the hold: it runs whether the test body
+// returned or failed early, before the deliberate release.
+func (h *readinessHold) finish(tb testing.TB) {
+	tb.Helper()
+	h.release()
+	select {
+	case <-h.done:
+	case <-time.After(h.joinTimeout):
+		tb.Errorf("the held worker did not end after release")
+	}
+}
+
 // A Connect that a second agent of the same device replaced after the
 // acknowledgement and before the readiness check ends as replaced, and the
 // second agent is ready. The hold keeps the first Connect in that interval
@@ -289,18 +344,15 @@ func TestConnectReplacedBeforeReadinessIsNotReady(t *testing.T) {
 
 	rec := &recordingTB{}
 	first := env.NewFakeAgentT(connectTB{recordingTB: rec, real: t}, dev)
-	reached, release := make(chan struct{}), make(chan struct{})
-	first.beforeReadiness = func() {
-		close(reached)
-		<-release
-	}
-	firstDone := make(chan struct{})
-	go func() {
-		defer close(firstDone)
-		first.Connect()
-	}()
+	hold := newReadinessHold()
+	first.beforeReadiness = hold.hook
+	// Registered before the worker starts and after the cleanup of the first
+	// agent, so it runs first: a failed check below still releases the worker
+	// and observes its end before the agent closes.
+	t.Cleanup(func() { hold.finish(t) })
+	hold.start(first.Connect)
 	select {
-	case <-reached:
+	case <-hold.reached:
 	case <-time.After(20 * time.Second):
 		t.Fatal("the first Connect did not reach the readiness check")
 	}
@@ -314,9 +366,9 @@ func TestConnectReplacedBeforeReadinessIsNotReady(t *testing.T) {
 		t.Fatal("the second connection is not live after its Connect")
 	}
 
-	close(release)
+	hold.release()
 	select {
-	case <-firstDone:
+	case <-hold.done:
 	case <-time.After(20 * time.Second):
 		t.Fatal("the first Connect did not end after release")
 	}
@@ -326,5 +378,127 @@ func TestConnectReplacedBeforeReadinessIsNotReady(t *testing.T) {
 	}
 	if got := h.Live(dev.ID); got != live {
 		t.Fatalf("live channel after the first Connect ended = %v, want the second connection's channel %v", got, live)
+	}
+}
+
+// modelTB models the test handle of a test body that fails early: a failed
+// check ends the calling goroutine, errors are recorded, and cleanups run
+// last-in first-out when the body ended, like testing.T does.
+type modelTB struct {
+	*recordingTB
+	mu       sync.Mutex
+	cleanups []func()
+	errors   []string
+}
+
+func (b *modelTB) Cleanup(fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cleanups = append(b.cleanups, fn)
+}
+
+func (b *modelTB) Errorf(format string, args ...any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.errors = append(b.errors, fmt.Sprintf(format, args...))
+}
+
+func (b *modelTB) runCleanups() {
+	b.mu.Lock()
+	cleanups := b.cleanups
+	b.cleanups = nil
+	b.mu.Unlock()
+	for i := len(cleanups) - 1; i >= 0; i-- {
+		cleanups[i]()
+	}
+}
+
+func (b *modelTB) errorMessages() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.errors...)
+}
+
+// A test that fails after the worker reached the hold and before its
+// deliberate release still ends the worker: the cleanup releases the hold and
+// joins the worker.
+func TestReadinessHoldIsReleasedWhenTestFailsEarly(t *testing.T) {
+	t.Parallel()
+	tb := &modelTB{recordingTB: &recordingTB{}}
+	hold := newReadinessHold()
+	var workerPassedHold atomic.Bool
+	runOwned(func() {
+		tb.Cleanup(func() { hold.finish(tb) })
+		hold.start(func() {
+			hold.hook()
+			workerPassedHold.Store(true)
+		})
+		<-hold.reached
+		// The early failure, before the deliberate release.
+		tb.Fatal("the second connection is not live after its Connect")
+	})
+	select {
+	case <-hold.done:
+		t.Fatal("the worker ended before the cleanup although the test had not released it")
+	default:
+	}
+	tb.runCleanups()
+	select {
+	case <-hold.done:
+	default:
+		t.Fatal("the worker is still held after the cleanups of the failed test ran")
+	}
+	if !workerPassedHold.Load() {
+		t.Fatal("the worker did not continue past the hold")
+	}
+	if errs := tb.errorMessages(); len(errs) != 0 {
+		t.Fatalf("cleanup errors = %v, want none", errs)
+	}
+	if failures := tb.failures(); len(failures) != 1 {
+		t.Fatalf("failures = %v, want the one early failure", failures)
+	}
+}
+
+// release is idempotent: the deliberate release of the success path followed by
+// the cleanup does not close the gate twice, and the success path still holds
+// the worker until it releases.
+func TestReadinessHoldHoldsUntilReleasedAndReleasesOnce(t *testing.T) {
+	t.Parallel()
+	hold := newReadinessHold()
+	hold.start(hold.hook)
+	select {
+	case <-hold.reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not reach the hold")
+	}
+	select {
+	case <-hold.done:
+		t.Fatal("the worker ended while held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	hold.release()
+	hold.release()
+	hold.finish(t)
+	select {
+	case <-hold.done:
+	default:
+		t.Fatal("the worker did not end after release")
+	}
+}
+
+// A worker that does not end after release is reported by the cleanup instead
+// of blocking the test forever.
+func TestReadinessHoldReportsWorkerThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	hold := newReadinessHold()
+	hold.joinTimeout = 20 * time.Millisecond
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	hold.start(func() { <-stuck })
+	tb := &modelTB{recordingTB: &recordingTB{}}
+	hold.finish(tb)
+	errs := tb.errorMessages()
+	if len(errs) != 1 || !strings.Contains(errs[0], "did not end after release") {
+		t.Fatalf("errors = %v, want one naming the worker that did not end", errs)
 	}
 }

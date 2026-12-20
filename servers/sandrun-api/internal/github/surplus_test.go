@@ -375,11 +375,7 @@ func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 
 	failOld.Store(false)
 	eventually(t, "same surplus check due for retry", func() bool {
-		var due bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT check_after <= now() FROM github_surplus_checks WHERE generation = $1", generation).Scan(&due); err != nil {
-			t.Fatal(err)
-		}
-		return due
+		return surplusCheckDue(t, w.env.DB.Pool, generation)
 	})
 	w.l.GitHub.CheckSurplusOnce(t.Context())
 	eventually(t, "old runner deleted", func() bool {
@@ -670,20 +666,64 @@ func TestSurplusAcknowledgmentBoundsLockedRow(t *testing.T) {
 	release := func() {
 		if !released {
 			released = true
-			_ = holder.Rollback(context.Background())
+			rollbackGitHubTestBarrier(t, holder)
 		}
 	}
-	t.Cleanup(release)
 	var held string
 	if err := holder.QueryRow(t.Context(), "SELECT generation::text FROM github_surplus_checks WHERE runner_profile_id = $1 FOR UPDATE", lockedProfile).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
 
-	start := time.Now()
-	w.l.GitHub.CheckSurplusOnce(t.Context())
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("pass took %v with a locked row, want about the %v acknowledgment budget", elapsed, ackTimeout)
+	// Run the pass on a worker goroutine and bound the wait from the test
+	// goroutine. The test deadline does not derive from the code under test:
+	// a stalled acknowledgment would otherwise hold this test, and the row,
+	// until the package timeout. This cleanup runs before the fixture
+	// database teardown. It stops the pass, releases the row and gives the
+	// worker a bounded window to finish.
+	const (
+		passDeadline = 10 * time.Second
+		drainWindow  = 5 * time.Second
+	)
+	passCtx, cancelPass := context.WithCancel(t.Context())
+	passDone := make(chan struct{})
+	drainPass := func() bool {
+		cancelPass()
+		release()
+		drain := time.NewTimer(drainWindow)
+		defer drain.Stop()
+		select {
+		case <-passDone:
+			return true
+		case <-drain.C:
+			return false
+		}
 	}
+	t.Cleanup(func() {
+		if !drainPass() {
+			t.Errorf("the surplus pass did not stop within %v of its cancellation", drainWindow)
+		}
+	})
+	start := time.Now()
+	go func() {
+		defer close(passDone)
+		w.l.GitHub.CheckSurplusOnce(passCtx)
+	}()
+	deadline := time.NewTimer(passDeadline)
+	defer deadline.Stop()
+	select {
+	case <-passDone:
+	case <-deadline.C:
+		// Record the stall, then release the row so the teardown cannot wait on it.
+		stopped := drainPass()
+		t.Fatalf("surplus pass still waiting after %v with a locked row, want it back after about the %v acknowledgment budget (pass stopped after cancellation and release: %v)", passDeadline, ackTimeout, stopped)
+	}
+	// Both channels can be ready at once, and select picks one at random.
+	select {
+	case <-deadline.C:
+		t.Fatalf("pass returned after %v with a locked row, want it within %v", time.Since(start), passDeadline)
+	default:
+	}
+	t.Logf("pass with a locked row returned after %v", time.Since(start))
 	if got := pending(); got != 1 {
 		t.Fatalf("pending checks after the locked pass = %d, want only the locked pool", got)
 	}
@@ -909,12 +949,7 @@ func runSurplusTestDrivers(t *testing.T, w *ghWorld) func() {
 
 func pendingSurplusGeneration(t *testing.T, w *ghWorld) string {
 	t.Helper()
-	var id string
-	err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT generation::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&id)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatal(err)
-	}
-	return id
+	return pendingSurplusGenerationOf(t, w.env.DB.Pool, w.org.ID)
 }
 
 type surplusSessionKey struct{}

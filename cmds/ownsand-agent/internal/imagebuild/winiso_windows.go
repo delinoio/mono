@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,15 +217,54 @@ func describeImages(list []wimImage) string {
 	return "pass --edition with one of " + strings.Join(parts, ", ")
 }
 
+// windowsServer2025Build is the first Windows build of Windows Server 2025
+// (10.0.26100).
+const windowsServer2025Build = 26100
+
+// The memory minimums of a Server Core guest before and from Windows Server
+// 2025.
+const (
+	serverCoreMinimumMemoryMiB     = 1024
+	serverCore2025MinimumMemoryMiB = 2048
+)
+
 // guestMinimums returns the smallest vCPU count and memory of a guest of
-// the installation type (Microsoft's minimum system requirements; Windows
-// 11 needs 2 cores and 4 GB, Windows Server with Desktop Experience 2 GB).
-func guestMinimums(installationType string) (cpus int32, memoryMiB int64) {
+// the installation type and the WIM version (for example "10.0.26100.1742")
+// from Microsoft's minimum system requirements: Windows 11 needs 2 cores and
+// 4 GB, Windows Server with Desktop Experience 2 GB, and Server Core 1 GB
+// before Windows Server 2025 but 2 GB from it (Microsoft Learn, "Hardware
+// requirements for Windows Server", Server Core row of the 2025 version).
+// A Server Core image whose version has no parseable build number keeps the
+// older 1 GB minimum and logs the version.
+func guestMinimums(logger *slog.Logger, installationType, version string) (cpus int32, memoryMiB int64) {
 	switch strings.ToLower(installationType) {
 	case "client":
 		return 2, 4096
 	case "server core":
-		return 1, 1024
+		build, ok := wimBuildNumber(version)
+		if !ok {
+			logger.Warn("the Windows image version has no build number; using the Server Core minimum before Windows Server 2025",
+				"version", version, "memory_mib", serverCoreMinimumMemoryMiB)
+			return 1, serverCoreMinimumMemoryMiB
+		}
+		if build >= windowsServer2025Build {
+			return 1, serverCore2025MinimumMemoryMiB
+		}
+		return 1, serverCoreMinimumMemoryMiB
 	}
 	return 1, 2048
+}
+
+// wimBuildNumber returns the build number, the third field, of a WIM version
+// such as "10.0.26100" or "10.0.26100.1742".
+func wimBuildNumber(version string) (int, bool) {
+	fields := strings.Split(strings.TrimSpace(version), ".")
+	if len(fields) < 3 {
+		return 0, false
+	}
+	build, err := strconv.Atoi(fields[2])
+	if err != nil || build < 0 {
+		return 0, false
+	}
+	return build, true
 }

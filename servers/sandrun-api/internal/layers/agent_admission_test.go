@@ -125,9 +125,11 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	fake.SetSessionStatusSilently(key, "terminated")
 	fake.FailReleases(true)
 	proxy.finish()
-	eventually(t, "failed release after rollback", func() bool {
-		w.l.Agents.Poll(t.Context())
-		return fake.ReleaseAttempts(key) == 1
+	// Poll returns at the observation deadline, so a stalled recovery query
+	// or a release round that does not end names this wait.
+	eventuallyCtx(t, "failed release after rollback", func(ctx context.Context) (bool, error) {
+		w.l.Agents.Poll(ctx)
+		return fake.ReleaseAttempts(key) == 1, nil
 	})
 	if phase, _ := fake.State(key); phase != "claimed" {
 		t.Fatalf("session phase after the failure = %s, want claimed", phase)
@@ -264,7 +266,7 @@ func TestDevinRenewalAfterOrganizationDeletionIntent(t *testing.T) {
 	}
 	fake.ExpireClaim(sid)
 	eventually(t, "a normal renewal before deletion", func() bool { return fake.Claims(sid) == 2 })
-	eventually(t, "the renewal marker to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
+	eventuallyCtx(t, "the renewal marker to settle", noPendingAdmission(w.env.DB.Pool, w.org.ID))
 
 	prepared, finish := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(finish) })
@@ -370,9 +372,12 @@ func TestDevinInFlightRenewalKeepsOrganization(t *testing.T) {
 		t.Fatal("deletion called release while a renewal was in flight")
 	}
 	unblock()
-	eventually(t, "the admitted renewal to settle", func() bool {
+	eventuallyCtx(t, "the admitted renewal to settle", func(ctx context.Context) (bool, error) {
 		phase, acceptor := fake.State(sid)
-		return phase == "claimed" && acceptor == "sandrun-"+req.GetRequestId() && pendingAdmissions(t, w.env, w.org.ID) == 0
+		if phase != "claimed" || acceptor != "sandrun-"+req.GetRequestId() {
+			return false, nil
+		}
+		return noPendingAdmission(w.env.DB.Pool, w.org.ID)(ctx)
 	})
 	if err := deleteSandRunOrg(ctx, replica, w.org); err != nil {
 		t.Fatalf("deletion retry after renewal: %v", err)
@@ -392,16 +397,7 @@ func TestDevinAdmissionRecoversLegacyMarker(t *testing.T) {
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
 	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
-	fake.AddSession(sid, false)
-	fake.ClaimElsewhere(sid)
-	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
-		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
-		SELECT $1, organization_id, agent_integration_id, $2, $3
-		FROM runner_profiles WHERE runner_profile_id = $4`, api.NewID(), int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), sid, w.profileID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.env.Stop()
+	w.insertLegacyMarker(t, fake, sid)
 
 	fake.FailLookups(true)
 	var next layers.Layers
@@ -415,8 +411,9 @@ func TestDevinAdmissionRecoversLegacyMarker(t *testing.T) {
 		t.Fatalf("deletion with unresolved legacy marker = %v, want failed_precondition", err)
 	}
 	fake.FailLookups(false)
-	next.Agents.Poll(t.Context())
-	assertNoPendingAdmission(t, replica, w.org.ID)
+	if err := waitLegacyMarkerRemoved(observeBudget, next.Agents, replica, w.org.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := deleteSandRunOrg(t.Context(), replica, w.org); err != nil {
 		t.Fatalf("deletion after exact ownership lookup: %v", err)
 	}
@@ -487,6 +484,28 @@ func TestDevinAdmissionRecoveryWithOneConnectionPool(t *testing.T) {
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL}})
 	eventually(t, "the original Devin stream", func() bool { return fake.Streams() == 1 })
+	w.insertLegacyMarker(t, fake, sid)
+
+	var next layers.Layers
+	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
+	}, &next))
+	// The bounded wait fails instead of hanging when recovery blocks on a
+	// second connection.
+	if err := waitLegacyMarkerRemoved(20*time.Second, next.Agents, replica, w.org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if phase, acceptor := fake.State(sid); phase != "claimed" || acceptor != "someone-else" || fake.ReleaseAttempts(sid) != 0 {
+		t.Fatalf("after recovery of a foreign claim: phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(sid))
+	}
+	t.Log("A replica with a one-connection pool resolved the foreign marker without a second pool connection.")
+}
+
+// insertLegacyMarker adds the pending admission marker that an earlier version
+// wrote for the Devin session sid, whose claim another acceptor holds, and then
+// stops the original instance. The next replica must resolve the marker.
+func (w *devinWorld) insertLegacyMarker(t *testing.T, fake *devinfake.Fake, sid string) {
+	t.Helper()
 	fake.AddSession(sid, false)
 	fake.ClaimElsewhere(sid)
 	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
@@ -497,21 +516,19 @@ func TestDevinAdmissionRecoveryWithOneConnectionPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.env.Stop()
+}
 
-	var next layers.Layers
-	replica := w.env.NewReplica(t, oneConnectionPool(t), testenv.WithLayerOptions(layers.Options{
-		OwnSand: w.fake, AgentTiming: timing, Devin: devin.Options{BaseURL: fake.Server.URL},
-	}, &next))
-	// The bounded wait fails instead of hanging when recovery blocks on a
-	// second connection.
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	next.Agents.Poll(ctx)
-	assertNoPendingAdmission(t, replica, w.org.ID)
-	if phase, acceptor := fake.State(sid); phase != "claimed" || acceptor != "someone-else" || fake.ReleaseAttempts(sid) != 0 {
-		t.Fatalf("after recovery of a foreign claim: phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(sid))
-	}
-	t.Log("A replica with a one-connection pool resolved the foreign marker without a second pool connection.")
+// waitLegacyMarkerRemoved polls hub until the organization has no pending
+// admission marker, or budget ends. One poll round skips a vendor request that
+// another round holds, so the return of a single poll does not show that the
+// marker is gone. Each attempt reads the count through the fixture database
+// of replica, under the observation context, so the read does not need an
+// application pool connection.
+func waitLegacyMarkerRemoved(budget time.Duration, hub *agent.Hub, replica *testenv.Env, orgID string) error {
+	return waitObserved(budget, "legacy marker removal", func(ctx context.Context) (bool, error) {
+		hub.Poll(ctx)
+		return noPendingAdmission(replica.DB.Pool, orgID)(ctx)
+	})
 }
 
 // oneConnectionPool gives a replica a pool of one connection. A second pool
@@ -704,10 +721,32 @@ func TestDevinPendingReleaseWithOneConnectionPool(t *testing.T) {
 	t.Log("A replica with a one-connection pool released the unused vendor claim and cleared the marker.")
 }
 
+// pendingAdmissionCount counts the pending admission markers of an
+// organization under ctx and returns the query error, so a wait that passes its
+// observation context ends at the wait deadline when the checkout or the SQL
+// stalls.
+func pendingAdmissionCount(ctx context.Context, q db.Querier, orgID string) (int, error) {
+	var count int
+	err := q.QueryRow(ctx, "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", orgID).Scan(&count)
+	return count, err
+}
+
+// noPendingAdmission is an eventuallyCtx observation that holds once the
+// organization has no pending admission marker.
+func noPendingAdmission(q db.Querier, orgID string) observeCondition {
+	return func(ctx context.Context) (bool, error) {
+		count, err := pendingAdmissionCount(ctx, q, orgID)
+		return count == 0, err
+	}
+}
+
+// pendingAdmissions is the one-shot count for an assertion. A condition that
+// polls uses pendingAdmissionCount or noPendingAdmission, so that the wait
+// deadline bounds the read.
 func pendingAdmissions(t *testing.T, env *testenv.Env, orgID string) int {
 	t.Helper()
-	var count int
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", orgID).Scan(&count); err != nil {
+	count, err := pendingAdmissionCount(t.Context(), env.DB.Pool, orgID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return count

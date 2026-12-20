@@ -329,18 +329,50 @@ func (a *Agent) refreshCapabilities(ctx context.Context, c *conn, probe <-chan s
 		current, last := report.GetCapabilities(), lastReport.GetCapabilities()
 		if time.Since(lastCap) < CapabilityInterval &&
 			abs(current.GetFreeDiskBytes()-last.GetFreeDiskBytes()) <= capabilityDiskDelta &&
-			sameNonDiskCapabilities(current, last) {
+			sameNonDiskCapabilities(current, last) &&
+			!newDiskSetupComplete(current, last) {
 			continue
 		}
 		// Disk can change between the threshold check and the report. Use
-		// the value actually queued as the baseline for the next check.
-		current.FreeDiskBytes, _ = a.opts.FreeDisk()
+		// the value actually queued as the baseline for the next check, and
+		// take the setup-complete list again together with it so that the
+		// two stay paired.
+		current.DiskSetupCompleteSandboxIds, current.FreeDiskBytes = a.sampleFreeDisk()
 		if ctx.Err() != nil || !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: report}}) {
 			return
 		}
 		lastCap, lastReport = time.Now(), report
 		a.setCapabilities(ctx, c, current)
 	}
+}
+
+// newDiskSetupComplete reports whether current lists a sandbox whose disk
+// setup last did not list. The control plane keeps deducting the disk of a
+// CREATING sandbox until a sample lists it, so a newly listed sandbox is worth
+// a report before the periodic one. A sandbox that dropped out of the list
+// (it left CREATING) does not need a report.
+func newDiskSetupComplete(current, last *ownsandv1.DeviceCapabilities) bool {
+	return slices.ContainsFunc(current.GetDiskSetupCompleteSandboxIds(), func(id string) bool {
+		return !slices.Contains(last.GetDiskSetupCompleteSandboxIds(), id)
+	})
+}
+
+// sampleFreeDisk measures the free disk of the state directory together with
+// the sandboxes whose disk setup had completed before the measurement. It
+// captures the list first: a sandbox that completes setup between the two
+// steps is then not listed, so the measurement is never credited with a setup
+// that it may have missed. A failed measurement reports 0 free bytes, and no
+// sandbox is listed with it.
+func (a *Agent) sampleFreeDisk() ([]string, int64) {
+	var ids []string
+	if a.Sandboxes != nil {
+		ids = a.Sandboxes.DiskSetupCompleteSandboxIDs()
+	}
+	free, err := a.opts.FreeDisk()
+	if err != nil {
+		return nil, free
+	}
+	return ids, free
 }
 
 func sameNonDiskCapabilities(current, last *ownsandv1.DeviceCapabilities) bool {
@@ -455,7 +487,7 @@ func retainMacOSHardwareModels(current, last *ownsandv1.DeviceCapabilities) {
 func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityReport, []vmruntime.DeferredBaseImage) {
 	caps := a.rt.Capabilities(ctx)
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
-	free, _ := a.opts.FreeDisk()
+	setupComplete, free := a.sampleFreeDisk()
 	return &ownsandv1.CapabilityReport{
 		HostOs:               sysinfo.HostOS(),
 		Arch:                 sysinfo.Arch(),
@@ -463,14 +495,15 @@ func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityRe
 		ResumeFenceSupported: true,
 		PauseFenceSupported:  true,
 		Capabilities: &ownsandv1.DeviceCapabilities{
-			LogicalCpuCount:      sysinfo.LogicalCPUs(),
-			MemoryMib:            sysinfo.MemoryMiB(),
-			FreeDiskBytes:        free,
-			GuestOses:            caps.GuestOSes,
-			BuiltBaseImages:      caps.BaseImages,
-			MacosGuestsSupported: caps.MacOSGuestsSupported,
-			MacosHardwareModels:  caps.MacOSHardwareModels,
-			HypervisorChecks:     caps.Checks,
+			LogicalCpuCount:             sysinfo.LogicalCPUs(),
+			MemoryMib:                   sysinfo.MemoryMiB(),
+			FreeDiskBytes:               free,
+			DiskSetupCompleteSandboxIds: setupComplete,
+			GuestOses:                   caps.GuestOSes,
+			BuiltBaseImages:             caps.BaseImages,
+			MacosGuestsSupported:        caps.MacOSGuestsSupported,
+			MacosHardwareModels:         caps.MacOSHardwareModels,
+			HypervisorChecks:            caps.Checks,
 		},
 	}, caps.Deferred
 }

@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"debug/macho"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/imagebuild"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
@@ -124,6 +126,44 @@ func TestImageBuildInputPreflight(t *testing.T) {
 		})
 	}
 	if runtime.GOOS == "windows" {
+		// A native Arm64 host cannot boot the x64 guest, with the agent
+		// native or emulated: the stub stands for the IsWow64Process2 result.
+		// Both the explicit and the default Windows target stop before the
+		// state directory is created, opened or locked.
+		for _, tc := range []struct {
+			name     string
+			machine  uint16
+			probeErr error
+			code     int
+			diag     string
+		}{
+			{name: "Arm64 host", machine: 0xAA64, code: exitUsage, diag: "native x64 Windows Hyper-V host"},
+			{name: "failed architecture probe", probeErr: errors.New("probe broke"), code: exitError, diag: "detect the native architecture of the Windows host"},
+		} {
+			for _, target := range []struct {
+				name string
+				args []string
+			}{
+				{"explicit target", windowsArgs},
+				{"default target", []string{"--iso", iso, "--guest-binary", validWindows}},
+			} {
+				t.Run(tc.name+" "+target.name, func(t *testing.T) {
+					defer imagebuild.SetWindowsNativeMachineForTest(func() (uint16, error) { return tc.machine, tc.probeErr })()
+					invoke(t, absent, target.args, tc.code, tc.diag)
+					if _, err := os.Lstat(absent); !os.IsNotExist(err) {
+						t.Fatalf("absent state path changed: %v", err)
+					}
+					invoke(t, existing, target.args, tc.code, tc.diag)
+					if entries, err := os.ReadDir(existing); err != nil || len(entries) != 1 || entries[0].Name() != "sentinel" {
+						t.Fatalf("state entries changed: %v, %v", entries, err)
+					}
+					invoke(t, file, target.args, tc.code, tc.diag)
+					if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+						t.Fatalf("state file changed: %q, %v", data, err)
+					}
+				})
+			}
+		}
 		t.Run("valid preflight opens state", func(t *testing.T) {
 			invoke(t, file, windowsArgs, exitError, "store: prepare state directory for image build")
 		})
@@ -148,6 +188,10 @@ func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows image build support to reach the store")
 	}
+	// The build checks the owner of the existing state directory before it
+	// reports the pending removal or the busy enrollment lock; on Windows a
+	// state directory that a standard user owns fails that check first.
+	requireTrustedStatusFixture(t)
 	for _, held := range []bool{false, true} {
 		name, want := "pending", store.ErrRemovalPending
 		if held {

@@ -802,10 +802,25 @@ func TestCallerPauseAfterRecoveryTakesOwnership(t *testing.T) {
 	}
 }
 
+// callerConfirmationBudget is the command wait of the caller pause in
+// TestCallerPauseOfLateBillingPauseTakesOwnership. It is the normal fixture
+// confirmation budget and far above the 300 ms wait that makes the first
+// billing pause late, so the caller's result can arrive after the old
+// deadline without the handler giving up.
+const callerConfirmationBudget = 5 * time.Second
+
 // TestCallerPauseOfLateBillingPauseTakesOwnership covers the caller pause
 // that follows a late billing pause: the sandbox is marked and PAUSED, and
 // the idempotent caller pause confirms the state and clears the mark, so the
 // recovery leaves it paused.
+//
+// The short command wait of the fixture only makes the first billing pause
+// late. The caller pause gets callerConfirmationBudget, and the fake agent
+// holds its result past the old 300 ms wait, so the test does not depend on
+// how fast the agent round trip is. Timing.CommandWait is a plain field that
+// the handlers read, so the test changes it only while no request is in
+// flight: the first pass has returned and the caller's request starts after
+// the write, and the old value is restored after that request returned.
 func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	t.Parallel()
 	f := newLateFixture(t)
@@ -816,14 +831,52 @@ func TestCallerPauseOfLateBillingPauseTakesOwnership(t *testing.T) {
 	sendPauseResult(f.agent, pauseID, id)
 	waitState(t, c, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 
-	f.agent.SetOnCommand(nil)
+	// The hook of the fixture keeps withholding pause results, so the
+	// caller's pause is captured and held like the billing pause was.
 	pauses := pauseCommands(f.agent, id)
-	if sb, err := pauseRPC(c, f.org.ID, id); err != nil || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-		t.Fatalf("PauseSandbox = %v, %v", sb.GetState(), err)
+	shortWait := f.env.App.Service.Timing.CommandWait
+	f.env.App.Service.Timing.CommandWait = callerConfirmationBudget
+	type pauseOutcome struct {
+		sb  *ownsandv1.Sandbox
+		err error
+	}
+	started := time.Now()
+	outcome := make(chan pauseOutcome, 1)
+	go func() {
+		sb, err := pauseRPC(c, f.org.ID, id)
+		outcome <- pauseOutcome{sb, err}
+	}()
+	callerPauseID := f.waitPauses(t, 2)[1]
+	// Release the result after the old 300 ms wait would have ended the
+	// request. The wait is on the clock of the request, not a guess about
+	// the speed of the round trip.
+	if remaining := 2*shortWait - time.Since(started); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	select {
+	case got := <-outcome:
+		t.Fatalf("PauseSandbox returned before the agent's result was released: %v, %v", got.sb.GetState(), got.err)
+	default:
+	}
+	sendPauseResult(f.agent, callerPauseID, id)
+	var got pauseOutcome
+	select {
+	case got = <-outcome:
+	case <-time.After(callerConfirmationBudget + 5*time.Second):
+		t.Fatal("PauseSandbox did not return after the agent's result was released")
+	}
+	// The request has returned, so no handler reads the wait any more.
+	f.env.App.Service.Timing.CommandWait = shortWait
+	if elapsed := time.Since(started); elapsed <= shortWait {
+		t.Fatalf("PauseSandbox returned after %v, want a result later than the old %v wait", elapsed, shortWait)
+	}
+	if got.err != nil || got.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("PauseSandbox = %v, %v", got.sb.GetState(), got.err)
 	}
 	if pausedByBilling(t, f.env, id) || pauseCommands(f.agent, id) != pauses+1 {
 		t.Fatalf("after the idempotent pause: marked=%v pause commands=%d, want unmarked and %d", pausedByBilling(t, f.env, id), pauseCommands(f.agent, id), pauses+1)
 	}
+	f.agent.SetOnCommand(nil)
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
 	enforceBilling(t, f.env)
 	if got := resumeCommands(f.agent, id); got != 0 {

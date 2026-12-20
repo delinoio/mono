@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -27,6 +28,27 @@ import (
 // readFileProcedure is the procedure that the admission tests call and that
 // the server's rpc log records carry.
 const readFileProcedure = "/delino.ownsand.v1.RelayService/ReadFile"
+
+// relayAdmissionDeadlineMessage is the message of the deadline_exceeded error
+// that relay admission returns when the RPC deadline passes before the
+// stream opens (admissionContextError). An earlier database query that
+// misses the same deadline returns deadline_exceeded with the generic message
+// "request deadline exceeded", so the code alone cannot show that the
+// deadline ended the device connection wait.
+const relayAdmissionDeadlineMessage = "the request deadline passed before the relay stream opened"
+
+// requireRelayAdmissionDeadline requires the deadline_exceeded error of the
+// relay admission wait, and rejects the same code from another phase.
+func requireRelayAdmissionDeadline(t *testing.T, err error, took time.Duration) {
+	t.Helper()
+	if testenv.Code(err) != connect.CodeDeadlineExceeded {
+		t.Fatalf("deadline during the connection wait: %v after %v, want deadline_exceeded", err, took)
+	}
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Message() != relayAdmissionDeadlineMessage {
+		t.Fatalf("deadline_exceeded did not come from the relay connection wait: %v after %v, want the message %q", err, took, relayAdmissionDeadlineMessage)
+	}
+}
 
 // timeoutTransport authenticates a relay call with the grant header and sends
 // the Connect timeout header, so the server enforces the deadline itself
@@ -144,9 +166,7 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 	t.Run("deadline", func(t *testing.T) {
 		before := countRPCCode(env, readFileProcedure, connect.CodeDeadlineExceeded)
 		took, err := admissionCall(context.Background(), t, env, org, sandboxID, 150*time.Millisecond, 0)
-		if testenv.Code(err) != connect.CodeDeadlineExceeded {
-			t.Fatalf("deadline during the connection wait: %v after %v, want deadline_exceeded", err, took)
-		}
+		requireRelayAdmissionDeadline(t, err, took)
 		if took >= connWait {
 			t.Fatalf("the call ended after %v, want about the 150 ms server deadline, before the %v connection wait", took, connWait)
 		}
@@ -156,8 +176,9 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 		// A grant setup longer than the connection wait must not change the
 		// measured call: the stopwatch starts after the grant is ready.
 		took, err := admissionCall(context.Background(), t, env, org, sandboxID, 150*time.Millisecond, 2*connWait)
-		if testenv.Code(err) != connect.CodeDeadlineExceeded || took >= connWait {
-			t.Fatalf("deadline after a slow grant setup: %v after %v, want deadline_exceeded before the %v connection wait", err, took, connWait)
+		requireRelayAdmissionDeadline(t, err, took)
+		if took >= connWait {
+			t.Fatalf("deadline after a slow grant setup: the call ended after %v, want before the %v connection wait", took, connWait)
 		}
 	})
 	t.Run("cancel", func(t *testing.T) {
@@ -204,9 +225,39 @@ func TestRelayAdmissionDeviceConnectionWait(t *testing.T) { //nolint:paralleltes
 		}
 	})
 	t.Run("no deadline", func(t *testing.T) {
-		_, err := admissionCall(context.Background(), t, env, org, sandboxID, 0, 0)
-		if testenv.Code(err) != connect.CodeUnavailable {
-			t.Fatalf("expired connection wait without a deadline: %v, want unavailable", err)
+		// The call has no server deadline and no client deadline, so only the
+		// registry connection timer ends it. A test-side watchdog bounds the
+		// call, so a timer that stops firing fails here with a local message
+		// and not at the package alarm.
+		const (
+			watchdog        = 5 * time.Second
+			cleanupInterval = 5 * time.Second
+		)
+		grant := authorizeReadFile(t, org, sandboxID)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// The buffer lets the call deliver its result after the watchdog.
+		done := make(chan error, 1)
+		timer := time.NewTimer(watchdog)
+		defer timer.Stop()
+		go func() { done <- callReadFile(ctx, t, env, org, grant, 0) }()
+
+		select {
+		case err := <-done:
+			if testenv.Code(err) != connect.CodeUnavailable {
+				t.Fatalf("expired connection wait without a deadline: %v, want unavailable", err)
+			}
+		case <-timer.C:
+			// Cancel the request and wait a separate bounded interval, so the
+			// fixture does not leave the call running. The cancellation result
+			// is not the unavailable assertion.
+			cancel()
+			select {
+			case err := <-done:
+				t.Fatalf("fixture timeout: the call without a deadline was still pending after %v, so the connection wait did not expire; it ended after cancellation with %v", watchdog, err)
+			case <-time.After(cleanupInterval):
+				t.Fatalf("fixture timeout: the call without a deadline was still pending after %v and did not end within %v after cancellation", watchdog, cleanupInterval)
+			}
 		}
 	})
 }
@@ -281,9 +332,11 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 	}
 	fillerCount := conn.StreamCount()
 
-	startCall := func(t *testing.T, timeout time.Duration) (context.CancelFunc, <-chan error) {
+	// startGrantCall starts the ReadFile RPC of an authorized grant. The
+	// grant setup is outside this call, so a caller that measures the RPC
+	// takes its start time right before startGrantCall.
+	startGrantCall := func(t *testing.T, grant readGrant, timeout time.Duration) (context.CancelFunc, <-chan error) {
 		t.Helper()
-		grant := authorizeReadFile(t, org, sandboxID)
 		clientCtx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
@@ -299,6 +352,10 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 			}
 		})
 		return cancel, done
+	}
+	startCall := func(t *testing.T, timeout time.Duration) (context.CancelFunc, <-chan error) {
+		t.Helper()
+		return startGrantCall(t, authorizeReadFile(t, org, sandboxID), timeout)
 	}
 	requireCode := func(t *testing.T, done <-chan error, want connect.Code) {
 		t.Helper()
@@ -332,8 +389,11 @@ func TestRelayAdmissionStreamOpenWait(t *testing.T) { //nolint:paralleltest // S
 		}
 		t.Run("deadline", func(t *testing.T) {
 			before := countRPCCode(env, readFileProcedure, connect.CodeDeadlineExceeded)
+			// The stopwatch starts after the grant is ready, so a slow grant
+			// setup does not consume the slack of the bound below.
+			grant := authorizeReadFile(t, org, sandboxID)
 			start := time.Now()
-			_, done := startCall(t, serverDeadline)
+			_, done := startGrantCall(t, grant, serverDeadline)
 			requireWait(t, want)
 			requireCode(t, done, connect.CodeDeadlineExceeded)
 			if took := time.Since(start); took > serverDeadline+waitWithin {

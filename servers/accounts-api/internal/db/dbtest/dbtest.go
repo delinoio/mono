@@ -6,13 +6,17 @@ package dbtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
 // EnvTestDatabaseURL names a Postgres URL whose user may create databases.
@@ -92,6 +96,46 @@ func NewNumericCollation(t testing.TB) *db.DB {
 func New(t testing.TB) *db.DB {
 	t.Helper()
 	d, err := db.Open(context.Background(), NewURL(t))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(d.Close)
+	return d
+}
+
+// WithMinPoolConns returns url with pool_max_conns raised to at least minConns.
+// A URL whose pool limit, set or default, already reaches minConns stays
+// unchanged, so a higher configured limit is preserved. A minConns below one
+// also leaves the URL unchanged. The error omits the URL, which can hold a
+// password.
+func WithMinPoolConns(url string, minConns int) (string, error) {
+	if minConns < 1 {
+		return url, nil
+	}
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return "", errors.New("parse test database url: invalid connection string")
+	}
+	if int(config.MaxConns) >= minConns {
+		return url, nil
+	}
+	// pgx uses the last value of a repeated pool_max_conns key, so the
+	// appended value overrides the one that the configured URL sets.
+	return dbtesturl.AppendParams(url, fmt.Sprintf("pool_max_conns=%d", minConns)), nil
+}
+
+// NewWithMinPoolConns is New with a pool of at least minConns connections,
+// for a fixture whose staged operations need that many pooled connections at
+// the same time although the test URL limits the pool to fewer, for example
+// with pool_max_conns=1. A higher configured limit stays in force, and the
+// fixtures that do not call it keep the configured limit.
+func NewWithMinPoolConns(t testing.TB, minConns int) *db.DB {
+	t.Helper()
+	url, err := WithMinPoolConns(NewURL(t), minConns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(context.Background(), url)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}

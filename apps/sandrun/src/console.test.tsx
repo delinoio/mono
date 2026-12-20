@@ -63,7 +63,10 @@ import {
   DevSessionService,
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
+import {
+  GitHubInstallOrganizationMismatchSchema,
+  GitHubService,
+} from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
@@ -80,6 +83,8 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkRemovalInProgressSchema,
   OwnSandLinkService,
   type RemoveOwnSandLinkRequest,
   type SetOwnSandLinkRequest,
@@ -104,6 +109,7 @@ import {
 import {
   type InfiniteData,
   isCancelledError,
+  onlineManager,
   QueryClient,
 } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
@@ -405,6 +411,37 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
 }
 
 /** Every value that the console keeps in browser storage. */
+/**
+ * Compares the exact label text of every select option, in DOM order, with
+ * the expected names. It reads the label slot only, so decorative content such
+ * as the selection indicator is not part of the name, and a longer label such
+ * as "Fixture organization 30" cannot satisfy the slot for
+ * "Fixture organization 3".
+ */
+function expectOptionNames(
+  options: readonly Element[],
+  expectedNames: readonly string[],
+) {
+  expect(options).toHaveLength(expectedNames.length);
+  expect(
+    options.map(
+      (option) =>
+        option.querySelector('[data-slot="select-item-text"]')?.textContent ??
+        `missing label slot: ${option.textContent}`,
+    ),
+  ).toEqual(expectedNames);
+}
+
+function optionElements(labels: readonly string[]): Element[] {
+  return labels.map((label) => {
+    const option = document.createElement("div");
+    option.setAttribute("role", "option");
+    option.innerHTML = `<span data-slot="select-item-text"></span><span data-slot="select-item-indicator">&#10003;</span>`;
+    option.querySelector('[data-slot="select-item-text"]')!.textContent = label;
+    return option;
+  });
+}
+
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
 }
@@ -417,6 +454,29 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await clearQueryClients();
+});
+
+describe("organization option name comparison", () => {
+  const expected = ["Acme Robotics", "Fixture organization 3", "Globex"];
+
+  test("accepts exact label text and ignores the indicator text", () => {
+    expectOptionNames(optionElements(expected), expected);
+  });
+
+  test("rejects a longer label in a shorter name's position", () => {
+    expect(() =>
+      expectOptionNames(
+        optionElements(["Acme Robotics", "Fixture organization 30", "Globex"]),
+        expected,
+      ),
+    ).toThrow();
+  });
+
+  test("rejects an option without a label slot", () => {
+    const options = optionElements(expected);
+    options[1].innerHTML = "Fixture organization 3";
+    expect(() => expectOptionNames(options, expected)).toThrow();
+  });
 });
 
 describe("query client teardown", () => {
@@ -712,6 +772,92 @@ describe("entry URLs during session restoration", () => {
   });
 });
 
+describe("loading status during session restoration", () => {
+  const loadingStatus = { name: "Loading" };
+  const signInName = { name: "Sign in with Delino" };
+
+  /** Renders the console with the auth result held, then lets a test release it. */
+  function renderHeld(url: string) {
+    window.history.replaceState(null, "", url);
+    const queryClient = trackQueryClient(createQueryClient());
+    const tree = (isLoading: boolean, isAuthenticated: boolean) => (
+      <AuthContextProvider
+        value={{
+          isLoading,
+          isAuthenticated,
+          userId: isAuthenticated ? MOCK_USER : undefined,
+          signIn: async () => {},
+          signInFailed: false,
+          signOut: async () => {},
+          signOutFailed: false,
+          getAccessToken: async () => "token",
+        }}
+      >
+        <Console
+          config={config}
+          transport={createMockTransport()}
+          queryClient={queryClient}
+        />
+      </AuthContextProvider>
+    );
+    const view = render(tree(true, false));
+    return {
+      release: (signedIn: boolean) => view.rerender(tree(false, signedIn)),
+    };
+  }
+
+  const routes = [
+    {
+      name: "home",
+      url: "/",
+      signedIn: () => screen.findByRole("list", { name: "Your organizations" }),
+    },
+    {
+      name: "an organization deep link",
+      url: `/orgs/${MOCK_IDS.acme}/members`,
+      signedIn: () =>
+        screen.findByRole("heading", { name: "Members", level: 1 }),
+    },
+    {
+      name: "the invitation page",
+      url: "/invitations/accept#secret=" + MOCK_INVITATION_SECRET,
+      signedIn: () =>
+        screen.findByRole("heading", { name: "Accept an invitation" }),
+    },
+    {
+      name: "the GitHub setup page",
+      url: "/github/setup?installation_id=51000001&code=gh_code&state=mock-state",
+      signedIn: () =>
+        screen.findByRole("heading", { name: /GitHub/, level: 1 }),
+    },
+  ];
+
+  test.each(routes)(
+    "shows the loading status on $name, then the signed-in page",
+    async (route) => {
+      const held = renderHeld(route.url);
+      expect(screen.getByRole("status", loadingStatus)).toBeTruthy();
+      expect(screen.queryByRole("button", signInName)).toBeNull();
+
+      held.release(true);
+      expect(await route.signedIn()).toBeTruthy();
+      expect(screen.queryByRole("status", loadingStatus)).toBeNull();
+    },
+  );
+
+  test.each(routes)(
+    "shows the loading status on $name, then the signed-out page",
+    async (route) => {
+      const held = renderHeld(route.url);
+      expect(screen.getByRole("status", loadingStatus)).toBeTruthy();
+
+      held.release(false);
+      expect(await screen.findByRole("button", signInName)).toBeTruthy();
+      expect(screen.queryByRole("status", loadingStatus)).toBeNull();
+    },
+  );
+});
+
 describe("organizations", () => {
   test("stops a repeated organization token and offers a retry", async () => {
     const { transport, state } = completeListFixture(
@@ -722,14 +868,22 @@ describe("organizations", () => {
 
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(retry.closest('[role="alert"]')).not.toBeNull();
-    expect(state.organizationTokens).toEqual(["", "1"]);
+    expect(state.organizationTokens).toEqual(["", MOCK_IDS.northwind]);
 
     await click(retry);
     const list = await screen.findByRole("list", {
       name: "Your organizations",
     });
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(state.organizationTokens).toEqual(["", "1", "", "1", "2"]);
+    expect(state.organizationTokens).toEqual([
+      "",
+      MOCK_IDS.northwind,
+      "",
+      MOCK_IDS.northwind,
+      MOCK_IDS.globex,
+      // A full page always ends in a continuation, here an empty last page.
+      MOCK_IDS.acme,
+    ]);
   });
 
   test("shares all pages in server order between home and the switcher", async () => {
@@ -772,14 +926,7 @@ describe("organizations", () => {
       ),
       "Globex",
     ];
-    expect(options).toHaveLength(expectedNames.length);
-    expect(
-      options.map((option, index) =>
-        (option.textContent ?? "").includes(expectedNames[index])
-          ? expectedNames[index]
-          : `unexpected option ${index}: ${option.textContent}`,
-      ),
-    ).toEqual(expectedNames);
+    expectOptionNames(options, expectedNames);
     fireEvent.click(within(options[200] as HTMLElement).getByText("Globex"));
 
     expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.globex}`);
@@ -1953,6 +2100,101 @@ describe("direct action failures", () => {
     },
   );
 
+  describe("when the language changes while the action is pending", () => {
+    const koreanUnavailable =
+      "현재 SandRun을 사용할 수 없습니다. 잠시 후 다시 시도하세요.";
+    const koreanSessionEnded = "세션이 종료되었습니다. 다시 로그인하세요.";
+
+    async function startPendingAction(index: number) {
+      const { method, path, list, run } = actions[index]!;
+      const initial = await loadInitialLanguage(["en-US"]);
+      let i18n: I18nState | undefined;
+      const { transport, calls } = gatedTransport(
+        method,
+        await mockForAction(method),
+      );
+      renderConsole(path, {
+        transport,
+        i18n: { initial, onState: (state) => (i18n = state) },
+      });
+      await screen.findByRole("list", { name: list });
+      await run();
+      expect(calls).toHaveLength(1);
+      return {
+        calls,
+        async switchToKorean() {
+          await act(async () => {
+            await i18n!.setLanguage("ko");
+          });
+          await settle();
+        },
+      };
+    }
+
+    test.each([
+      ["a role change", 0],
+      ["an invitation revoke", 1],
+    ])(
+      "translates a message-less Unavailable failure of %s with the new catalog",
+      async (_name, index) => {
+        const notify = rs
+          .spyOn(toast, "error")
+          .mockReturnValue("fixture-toast");
+        try {
+          const { calls, switchToKorean } = await startPendingAction(index);
+          await switchToKorean();
+          await act(async () => {
+            calls[0].settle(new ConnectError("", Code.Unavailable));
+          });
+          await waitFor(() => {
+            expect(notify).toHaveBeenCalledExactlyOnceWith(koreanUnavailable);
+          });
+        } finally {
+          notify.mockRestore();
+        }
+      },
+    );
+
+    test("keeps a supplied server message", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Quota reached.", Code.ResourceExhausted),
+          );
+        });
+        await waitFor(() => {
+          expect(notify).toHaveBeenCalledExactlyOnceWith("Quota reached.");
+        });
+      } finally {
+        notify.mockRestore();
+      }
+    });
+
+    test("still offers sign-in after an Unauthenticated failure", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Request failed", Code.Unauthenticated),
+          );
+        });
+        expect(
+          await screen.findByText(koreanSessionEnded, {
+            selector: '[role="alert"]',
+          }),
+        ).toBeTruthy();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        notify.mockRestore();
+      }
+    });
+  });
+
   test("discards a delayed role change failure after switching organizations", async () => {
     const { transport, calls } = gatedTransport("UpdateMemberRole");
     const client = renderConsole(membersPath, { transport });
@@ -2401,7 +2643,10 @@ describe("OwnSand link", () => {
     expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
   });
 
-  function renderLinkFixture() {
+  function renderLinkFixture(i18n?: {
+    initial: InitialLanguage;
+    onState: (state: I18nState) => void;
+  }) {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
     let createTime = { seconds: 1_700_000_000n, nanos: 0 };
@@ -2436,6 +2681,7 @@ describe("OwnSand link", () => {
       });
     });
     const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      i18n,
       transport: {
         ...mock,
         unary(method, ...args) {
@@ -2622,6 +2868,28 @@ describe("OwnSand link", () => {
     },
   );
 
+  test("names the Integrations page the same way in the Korean heading, navigation and stale alert", async () => {
+    const initial = await loadInitialLanguage(["en-US"]);
+    let i18n: I18nState | undefined;
+    const { refresh } = renderLinkFixture({
+      initial,
+      onState: (state) => (i18n = state),
+    });
+    const { dialog } = await openReplacement("osk_stale");
+
+    await act(async () => {
+      await i18n!.setLanguage("ko");
+    });
+    await settle();
+    await refresh(MOCK_IDS.ownsandNorthwind);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("연동 페이지에서 다시 시작하세요.");
+    expect(notice.textContent).not.toContain("통합 페이지");
+    expect(screen.getByRole("heading", { name: "연동" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "연동" })).toBeTruthy();
+  });
+
   test("replaces the key for the original organization after an unchanged refresh", async () => {
     const { writes, readLink, refresh } = renderLinkFixture();
     const { input, submit } = await openReplacement("osk_replacement");
@@ -2643,6 +2911,189 @@ describe("OwnSand link", () => {
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit);
+  });
+
+  /**
+   * A control plane whose SetOwnSandLink always fails with `failure`. After
+   * the failure the link read reports the competing link, like the server.
+   */
+  function renderLinkConflictFixture(options: {
+    linked: boolean;
+    failure: ConnectError;
+  }) {
+    const mock = createMockTransport();
+    let linked = options.linked;
+    const writes: SetOwnSandLinkRequest[] = [];
+    const readLink = rs.fn(() =>
+      linked
+        ? {
+            link: {
+              organizationId: MOCK_IDS.acme,
+              ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+              ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+              state: OwnSandLinkState.ACTIVE,
+              credentialSet: true,
+              createTime: { seconds: 1_700_000_000n, nanos: 0 },
+            },
+          }
+        : {},
+    );
+    const linkTransport = createRouterTransport((router) => {
+      router.service(OwnSandLinkService, {
+        getOwnSandLink: readLink,
+        setOwnSandLink(request) {
+          writes.push(request);
+          linked = true;
+          throw options.failure;
+        },
+      });
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.parent === OwnSandLinkService
+            ? linkTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    return { writes, readLink };
+  }
+
+  test("explains that a removal in progress blocks a key replacement", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link is being removed",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkRemovalInProgressSchema, value: {} }],
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_removing");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain(
+      "SandRun is removing the OwnSand link",
+    );
+    expect(notice.textContent).not.toContain("start again");
+    expect(writes).toMatchObject([
+      {
+        ownsandApiKey: "osk_removing",
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        createOnly: false,
+      },
+    ]);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // A later refresh of the same link keeps the removal explanation.
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "SandRun is removing",
+    );
+  });
+
+  test("keeps the changed-link guidance for a replacement conflict without the removal detail", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link changed; refresh and try again",
+        Code.FailedPrecondition,
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_changed");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("Close this dialog and start again");
+    expect(notice.textContent).not.toContain("removing");
+    expect(writes).toHaveLength(1);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+  });
+
+  test("a first link request is create-only and reports a competing link without replacing it", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError(
+        "the organization already has an OwnSand link; replace its key instead",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+      ),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    const key =
+      within(dialog).getByLabelText<HTMLInputElement>("OwnSand API key");
+    await type(key, "osk_first_link");
+    const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Link",
+    });
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("already has an OwnSand link");
+    expect(notice.textContent).toContain("Replace API key");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      ownsandApiKey: "osk_first_link",
+      createOnly: true,
+    });
+    expect(writes[0].expectedOwnsandLinkId).toBeUndefined();
+    expect(key.value).toBe("");
+    expect(key.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // The refresh shows the competing link, which the admin can replace.
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByRole("button", { name: "Replace API key" }),
+    ).toBeTruthy();
+  });
+
+  test("a first link request keeps its form for a failed precondition without the existing-link detail", async () => {
+    const { writes } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError("Link failed", Code.FailedPrecondition),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    await type(within(dialog).getByLabelText("OwnSand API key"), "osk_other");
+    await click(within(dialog).getByRole("button", { name: "Link" }));
+
+    expect(await within(dialog).findByText("Link failed")).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", { name: "Link" })
+        .disabled,
+    ).toBe(false);
   });
 
   test("never keeps the OwnSand API key in the mutation cache", async () => {
@@ -4423,6 +4874,16 @@ describe("GitHub setup callback", () => {
   const integrationsPath = `/orgs/${MOCK_IDS.globex}/integrations`;
   const installationName = /github-org-51000001/;
 
+  /** The supported rejection of a callback for another organization. */
+  function mismatchError() {
+    return new ConnectError(
+      "The installation state was issued for another organization",
+      Code.InvalidArgument,
+      undefined,
+      [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
+    );
+  }
+
   function holdLinkRequest() {
     const mock = createMockTransport();
     let completeLink!: (error?: ConnectError) => void;
@@ -4686,6 +5147,8 @@ describe("GitHub setup callback", () => {
         }),
       ]),
     );
+    // The mismatch and the retry in the same visit never created a mutation.
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
 
   test("clears a choice that loses eligibility and waits for another choice", async () => {
@@ -5129,8 +5592,8 @@ describe("GitHub setup callback", () => {
       const historyLength = window.history.length;
 
       completeLink();
-      // The link mutation leaves the cache once its page unmounts, so the
-      // success refresh is the signal that the response arrived.
+      // The page has unmounted, so the success refresh of the submitting
+      // organization is the signal that the response arrived.
       await waitFor(() => {
         expect(
           queryClient.getQueryState(installations.queryKey)?.isInvalidated,
@@ -5174,6 +5637,11 @@ describe("GitHub setup callback", () => {
         Code.FailedPrecondition,
       ),
     },
+    {
+      outcome: "organization mismatch after render",
+      releaseInBatch: false,
+      error: mismatchError(),
+    },
   ])(
     "preserves a batched setup return on $outcome",
     async ({ releaseInBatch, error }) => {
@@ -5190,18 +5658,9 @@ describe("GitHub setup callback", () => {
       const currentEntry = { entry: "returned setup" };
       const returnedPath = "/github/setup#returned";
       const historyLength = window.history.length + 2;
-      const [mutation] = queryClient.getMutationCache().getAll();
-      const settled = new Promise<void>((resolve) => {
-        const unsubscribe = queryClient.getMutationCache().subscribe(() => {
-          if (
-            mutation?.state.status ===
-            (error === undefined ? "success" : "error")
-          ) {
-            unsubscribe();
-            resolve();
-          }
-        });
-      });
+      // The response is not observable in a shared cache, so let it and its
+      // handler run before the address is checked.
+      const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
       await act(async () => {
         window.history.pushState(null, "", "/");
         window.dispatchEvent(new PopStateEvent("popstate"));
@@ -5209,13 +5668,13 @@ describe("GitHub setup callback", () => {
         window.dispatchEvent(new PopStateEvent("popstate"));
         if (releaseInBatch) {
           completeLink(error);
-          await settled;
+          await settled();
         }
       });
       if (!releaseInBatch) {
         await act(async () => {
           completeLink(error);
-          await settled;
+          await settled();
         });
       }
 
@@ -5231,6 +5690,7 @@ describe("GitHub setup callback", () => {
       expect(
         queryClient.getQueryState(installations.queryKey)?.isInvalidated,
       ).toBe(error === undefined);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     },
   );
 
@@ -5242,8 +5702,8 @@ describe("GitHub setup callback", () => {
     // Change the browser entry before the router receives its popstate event.
     window.history.pushState({ entry: "organizations" }, "", "/");
     completeLink();
-    // The link mutation leaves the cache once its page unmounts, so let the
-    // response and its success handler run before checking the address.
+    // Let the response and its success handler run before checking the
+    // address.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
@@ -5258,26 +5718,24 @@ describe("GitHub setup callback", () => {
       outcome: "failure",
       error: new ConnectError("State expired", Code.FailedPrecondition),
     },
+    {
+      outcome: "organization mismatch",
+      error: mismatchError(),
+    },
     { outcome: "abandoned visit", error: undefined },
   ])(
-    "keeps no callback values in the mutation cache after $outcome",
+    "never puts callback values in the mutation cache on $outcome",
     async ({ outcome, error }) => {
       const { transport, completeLink, linkRequest } = holdLinkRequest();
       const queryClient = renderConsole(callbackPath, { transport });
-      const callbackValues = ["gh_code", "mock-state", "51000001"];
-      const retained = () =>
-        queryClient
-          .getMutationCache()
-          .getAll()
-          .filter((mutation) =>
-            callbackValues.some((value) =>
-              JSON.stringify(mutation.state.variables, (_, v: unknown) =>
-                typeof v === "bigint" ? v.toString() : v,
-              ).includes(value),
-            ),
-          );
+      // The single-use code and state go through a direct transport call, so
+      // no mutation exists before, during or after the request.
+      const noMutations = () =>
+        expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      noMutations();
       await submitToGlobex();
       expect(linkRequest).toHaveBeenCalledTimes(1);
+      noMutations();
 
       const settle = async () => {
         completeLink(error);
@@ -5285,19 +5743,16 @@ describe("GitHub setup callback", () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         });
       };
-      if (outcome !== "abandoned visit") await settle();
+      if (outcome !== "abandoned visit") {
+        await settle();
+        noMutations();
+      }
       // Leaving the setup page, or its automatic navigation after a
-      // success, ends the visit. A pending request keeps its variables until
-      // the response arrives, so an abandoned visit settles afterwards.
+      // success, ends the visit.
       cleanup();
+      noMutations();
       if (outcome === "abandoned visit") await settle();
-      // With `gcTime: 0` the cache drops the unobserved mutation on a timer.
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-
-      expect(retained()).toHaveLength(0);
-      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      noMutations();
     },
   );
 
@@ -5967,7 +6422,7 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      form.getByText("Enter a whole number of vCPUs from 1 to 1024."),
+      form.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeTruthy();
 
     await act(async () => {
@@ -5985,14 +6440,14 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      korean.getByText("vCPU 개수를 1~1024 사이의 정수로 입력하세요."),
+      korean.getByText("vCPU 개수를 1~1,024 사이의 정수로 입력하세요."),
     ).toBeTruthy();
     expect(
       (korean.getByRole("spinbutton", { name: "vCPU 수" }) as HTMLInputElement)
         .value,
     ).toBe("2000");
     expect(
-      screen.queryByText("Enter a whole number of vCPUs from 1 to 1024."),
+      screen.queryByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeNull();
   });
 
@@ -6202,7 +6657,7 @@ describe("runner profiles", () => {
           "3000000000",
           "1024",
           "Enter at least 1 vCPU.",
-          "Enter a whole number of vCPUs from 1 to 1024.",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
         ],
         [
           "Memory (MiB)",
@@ -6210,7 +6665,7 @@ describe("runner profiles", () => {
           "10000000000000000000",
           "16777216",
           "Enter the memory in MiB.",
-          "Enter a whole number of MiB from 1 to 16777216.",
+          "Enter a whole number of MiB from 1 to 16,777,216.",
         ],
         [
           "Disk (GiB)",
@@ -6218,7 +6673,7 @@ describe("runner profiles", () => {
           "1048577",
           "1048576",
           "Enter the disk size in GiB.",
-          "Enter a whole number of GiB from 1 to 1048576.",
+          "Enter a whole number of GiB from 1 to 1,048,576.",
         ],
       ] as const;
       for (const [
@@ -6326,9 +6781,13 @@ describe("runner profiles", () => {
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
       });
+      // The exponents -1000 and -1001 are on either side of the exponent
+      // cutoff that the draft parser once used to skip the exactness check.
       const fractions = [
         "1.0010000000000001",
         "1.00000000000000000001",
+        "1.5e-1000",
+        "1.5e-1001",
       ] as const;
       for (const label of [
         "Idle TTL (minutes)",
@@ -6477,6 +6936,57 @@ describe("runner profiles", () => {
     ).closest("li")!;
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
+
+  test.each([
+    [
+      "en-US",
+      90_000,
+      "linux-build · GitHub job · Linux",
+      "queue wait at most 1 min 30 s",
+    ],
+    ["fr-FR", 1500, null, "1,5 s"],
+  ] as const)(
+    "shows the exact maximum queue wait in the profile row for %s",
+    async (locale, waitMs, rowName, expected) => {
+      const mock = createMockTransport();
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          const response = await mock.unary(method, ...args);
+          if (
+            method.name === RunnerProfileService.method.listRunnerProfiles.name
+          ) {
+            const message = response.message as ListRunnerProfilesResponse;
+            message.profiles = message.profiles.map((profile) =>
+              profile.runnerProfileId === MOCK_IDS.linuxProfile
+                ? { ...profile, maxQueueWait: durationFromMs(waitMs) }
+                : profile,
+            );
+          }
+          return response;
+        },
+      };
+      // loadInitialLanguage sets the document language. Later tests that type
+      // decimal values into number inputs expect the default one.
+      const documentLang = document.documentElement.lang;
+      const initial = await loadInitialLanguage([locale]);
+      try {
+        renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+          transport,
+          i18n: { initial, onState: () => {} },
+        });
+
+        const row = (
+          await screen.findByText(
+            rowName ?? "linux-build · Tâche GitHub · Linux",
+          )
+        ).closest("li")!;
+        expect(row.textContent).toContain(expected);
+      } finally {
+        document.documentElement.lang = documentLang;
+      }
+    },
+  );
 
   test("formats profile resource counts with the selected language", async () => {
     const mock = createMockTransport();
@@ -7188,6 +7698,19 @@ describe("runner profiles", () => {
         ),
       ).toBeTruthy();
       await selectProfileOption(dialog, "Guest OS", "macOS");
+      // The message described the Windows draft, so the Guest OS change
+      // clears it at once and leaves the draft path as it was.
+      expect(
+        form.queryByText(/^Replace reserved Windows device names/),
+      ).toBeNull();
+      expect(path.getAttribute("aria-invalid")).not.toBe("true");
+      expect(path.value).toBe(invalid);
+      // The next save checks the draft against the selected Guest OS.
+      await click(save);
+      expect(form.getByText(/^Enter an absolute path/)).toBeTruthy();
+      expect(path.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(updates).toHaveLength(0);
       await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -8441,7 +8964,16 @@ describe("audit", () => {
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,
     );
-    expect(third.nextPageToken).toBe("");
+    // A full page returns the last event ID, so the list ends with an empty
+    // terminal page, as in the production API.
+    expect(third.nextPageToken).toBe(third.events[0].auditEventId);
+    const terminal = await client.listAuditEvents({
+      organizationId,
+      pageSize: 1,
+      pageToken: third.nextPageToken,
+    });
+    expect(terminal.events).toEqual([]);
+    expect(terminal.nextPageToken).toBe("");
   });
 });
 
@@ -8703,8 +9235,29 @@ describe("work", () => {
   });
 
   test("reflects the selected state in Show ended requests", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    // The mock derives its rows from the states, so only the recorded
+    // request shows which includeEnded value the page sent.
+    const mock = createMockTransport();
+    const firstPages: ListRequestsRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === WorkService.method.listRequests.name) {
+            const input = args[3] as ListRequestsRequest;
+            if (input.pageToken === "") firstPages.push(input);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
     await screen.findByRole("table", { name: "Requests" });
+    const expectSent = (states: RequestState[], includeEnded: boolean) =>
+      waitFor(() => {
+        const sent = firstPages.at(-1);
+        expect(sent?.states).toEqual(states);
+        expect(sent?.includeEnded).toBe(includeEnded);
+      });
     const showEnded = () =>
       screen.getByRole<HTMLInputElement>("checkbox", {
         name: "Show ended requests",
@@ -8732,11 +9285,13 @@ describe("work", () => {
     // unchecked preference.
     await chooseState("Ended");
     await expectHistory(true, true);
+    await expectSent([RequestState.ENDED], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
     );
     await chooseState("All states");
     await expectHistory(false, false);
+    await expectSent([], false);
     await waitFor(async () =>
       expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
     );
@@ -8747,11 +9302,13 @@ describe("work", () => {
     await expectHistory(true, false);
     await chooseState("Running");
     await expectHistory(false, true);
+    await expectSent([RequestState.RUNNING], false);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
     );
     await chooseState("All states");
     await expectHistory(true, false);
+    await expectSent([], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual(
         expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
@@ -9109,7 +9666,7 @@ describe("work", () => {
           : {
               requests: [
                 {
-                  ...request(50),
+                  ...request(25),
                   state: RequestState.EXPIRED,
                   endReason: RequestEndReason.MAX_QUEUE_WAIT,
                   queuedAt: timestampFromMs(queuedAt),
@@ -9127,15 +9684,15 @@ describe("work", () => {
       await click(await screen.findByRole("button", { name: "Show more" }));
 
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
-      const boundary = within(
-        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      const terminal = within(
+        screen.getByRole("row", { name: /\brequest-25\b/ }),
       );
-      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(terminal.getByRole("cell", { name: "Expired" })).toBeTruthy();
       expect(
-        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+        terminal.getByRole("cell", { name: "Maximum queue wait reached" }),
       ).toBeTruthy();
-      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
-      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(terminal.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(terminal.queryByRole("button", { name: "Cancel" })).toBeNull();
       const queued = within(
         screen.getByRole("row", { name: /\brequest-49\b/ }),
       );
@@ -9218,6 +9775,119 @@ describe("work", () => {
         "100",
         "100",
       ]);
+    });
+
+    test("keeps a failed continuation and its retry when the tab regains focus", async () => {
+      let failContinuation = true;
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        if (token === "50") {
+          if (failContinuation) {
+            failContinuation = false;
+            throw new ConnectError("Temporarily unavailable", Code.Unavailable);
+          }
+          return { requests: [request(51)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      const failed = sources();
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+
+      // The list is stale after the failure. Focus must not refresh page one,
+      // which would replace the loaded rows and the token of the retry.
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+      expect(sources()).toEqual(failed);
+      await click(screen.getByRole("button", { name: "Try again" }));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50", "50"]);
+      expect(sources().at(-1)).toBe("request-51");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    test("refreshes a stale successful list when the tab regains focus", async () => {
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      await screen.findByRole("button", { name: "Show more" });
+      expect(sources()[0]).toBe("request-1");
+
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+      expect(sources()[0]).toBe("refreshed");
+    });
+
+    test("disables Show more during a paused refresh and then continues with the current token", async () => {
+      let pageOne = firstPage;
+      let token = "50";
+      const { transport, calls } = requestPages((pageToken) => {
+        if (pageToken === "") {
+          return { requests: pageOne, nextPageToken: token };
+        }
+        if (pageToken === "60") return { requests: [request(61)] };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      const showMore = await screen.findByRole<HTMLButtonElement>("button", {
+        name: "Show more",
+      });
+      expect(showMore.disabled).toBe(false);
+      const loaded = sources();
+
+      try {
+        // The refresh waits for the network, so React Query reports it as
+        // paused with isFetching false. A click would only join that refresh.
+        await act(async () => {
+          onlineManager.setOnline(false);
+        });
+        pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+        token = "60";
+        await act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+        });
+        await settle();
+
+        const paused = screen.getByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(paused.disabled).toBe(true);
+        await click(paused);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual([""]);
+        expect(sources()).toEqual(loaded);
+
+        await act(async () => {
+          onlineManager.setOnline(true);
+        });
+        await waitFor(() => expect(sources()[0]).toBe("refreshed"));
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+        const resumed = await screen.findByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(resumed.disabled).toBe(false);
+
+        await click(resumed);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "", "60"]);
+        expect(sources().at(-1)).toBe("request-61");
+      } finally {
+        onlineManager.setOnline(true);
+      }
     });
   });
 
@@ -9721,6 +10391,82 @@ describe("personal API keys", () => {
       );
       if (success) expect(await events.findByText(action)).toBeTruthy();
       else expect(events.queryByText(action)).toBeNull();
+    },
+  );
+
+  test.each([
+    ["CreateApiKey", "API key created"],
+    ["RevokeApiKey", "API key revoked"],
+  ] as const)(
+    "replaces a first Audit read that was pending when %s completed",
+    async (method, action) => {
+      const mock = createMockTransport();
+      const write = gatedTransport(method, mock);
+      let releaseAudit!: () => void;
+      const auditReleased = new Promise<void>((resolve) => {
+        releaseAudit = resolve;
+      });
+      let auditReads = 0;
+      const transport: Transport = {
+        ...write.transport,
+        async unary(rpc, ...args) {
+          if (rpc.name !== "ListAuditEvents") {
+            return write.transport.unary(rpc, ...args);
+          }
+          auditReads += 1;
+          if (auditReads > 1) return mock.unary(rpc, ...args);
+          // The first read snapshots the events now, before the write, and
+          // answers only after the write has completed.
+          const beforeWrite = mock.unary(rpc, ...args);
+          await auditReleased;
+          return beforeWrite;
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
+        transport,
+        staleTime: Infinity,
+      });
+      await screen.findByText("claude-on-laptop · Active");
+      const creating = method === "CreateApiKey";
+      await click(
+        screen.getByRole("button", {
+          name: creating
+            ? "Create API key"
+            : "Revoke claude-on-laptop (sandrun_k3Jd…)",
+        }),
+      );
+      const dialog = within(
+        screen.getByRole(creating ? "dialog" : "alertdialog"),
+      );
+      if (creating)
+        await type(
+          dialog.getByRole("textbox", { name: "Name" }),
+          "audit-fixture-key",
+        );
+      await click(
+        dialog.getByRole("button", {
+          name: creating ? "Create key" : "Revoke key",
+        }),
+      );
+      expect(write.calls).toHaveLength(1);
+
+      // The user opens Audit while the write is still in flight. The first
+      // Audit read starts and holds the events from before the write.
+      await act(async () => {
+        window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/audit`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(auditReads).toBe(1));
+
+      await act(async () => write.calls[0].settle());
+      await settle(60);
+      await act(async () => releaseAudit());
+      await settle(60);
+      const events = within(
+        await screen.findByRole("table", { name: "Audit events" }),
+      );
+      expect(await events.findByText(action)).toBeTruthy();
+      expect(auditReads).toBe(2);
     },
   );
 });
@@ -11400,6 +12146,16 @@ describe("failed query refreshes", () => {
             ? await work.listRequests(firstPage)
             : await work.listRunners(firstPage);
         nextPage = response.nextPageToken;
+      } else if (route === "dev-sessions") {
+        // Dev session tokens are the last returned session ID, not an offset.
+        const response = await createClient(
+          DevSessionService,
+          mock,
+        ).listDevSessions({
+          organizationId: MOCK_IDS.acme,
+          pageSize: 1,
+        });
+        nextPage = response.nextPageToken;
       }
       expect(nextPage).not.toBe("");
       const fixture = queryFixture(method, nextPage, mock);
@@ -11476,6 +12232,76 @@ describe("failed query refreshes", () => {
     expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     await click(await screen.findByRole("button", { name: "Show more" }));
     expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
+  });
+
+  test("keeps Start over after an invalid page token on focus, remount and reconnect", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    const audit = `/orgs/${MOCK_IDS.acme}/audit`;
+    const queryClient = renderConsole(audit, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("button", { name: "Start over" });
+    const rowCount = within(table).getAllByRole("row").length;
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+
+    // Focus and reconnect would refresh page one and clear the failure.
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await settle();
+    // Leaving and returning mounts the audit list again.
+    await act(async () => {
+      window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/members`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("list", { name: "Members" });
+    await act(async () => {
+      window.history.pushState(null, "", audit);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("table", { name: "Audit events" });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+    expect(screen.getByRole("button", { name: "Start over" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Audit events" })).getAllByRole(
+        "row",
+      ),
+    ).toHaveLength(rowCount);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(queryClient.isFetching()).toBe(0);
+  });
+
+  test("refreshes a stale successful audit list when the tab regains focus", async () => {
+    const fixture = queryFixture("ListAuditEvents", "50");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(fixture.pageTokens).toEqual([""]);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", ""]);
   });
 });
 
@@ -12849,7 +13675,11 @@ describe("settings", () => {
     expect(input.value).toBe("4");
   });
 
-  test("keeps a newer cached limit when a delayed save reply arrives", async () => {
+  test("applies a save that commits after a refresh read another limit", async () => {
+    // The gated save commits when it is released, so it is the last write: the
+    // settings revision of its reply is newer than the refreshed organization.
+    // A write that commits before the save reply is covered by the overlapping
+    // read tests below.
     const { input, save, calls, reads, cachedLimit, refetch, settleSave } =
       await openLimitForm(5);
     await type(input, "4");
@@ -12858,8 +13688,8 @@ describe("settings", () => {
     await refetch(2);
     reads.fail = true;
     await settleSave();
-    expect(cachedLimit()).toBe(2);
-    await waitFor(() => expect(input.value).toBe("2"));
+    expect(cachedLimit()).toBe(4);
+    await waitFor(() => expect(input.value).toBe("4"));
     expect(save.disabled).toBe(true);
   });
 
@@ -12875,4 +13705,378 @@ describe("settings", () => {
     expect(input.value).toBe("4");
     expect(save.disabled).toBe(true);
   });
+  /**
+   * Opens the limit form on a transport that answers every
+   * `GetOrganization` and `UpdateOrganizationSettings` call from the control
+   * plane state at the time of the call, then holds the reply until the test
+   * releases it, so the replies can arrive in any order. `legacy` removes the
+   * settings revision from the replies, as a control plane without one does.
+   */
+  async function openOverlappingLimitForm(initial: number, legacy = false) {
+    const organizationId = MOCK_IDS.globex;
+    const mock = createMockTransport();
+    const hold = {
+      reads: false,
+      saves: false,
+      failReads: false,
+      replayStaleRead: false,
+    };
+    const held = { reads: [] as (() => void)[], saves: [] as (() => void)[] };
+    let staleRead: Awaited<ReturnType<Transport["unary"]>> | undefined;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const isRead = method.name === "GetOrganization";
+        const isSave = method.name === "UpdateOrganizationSettings";
+        if (!isRead && !isSave) return mock.unary(method, ...args);
+        // The call observes the control plane now, even if the reply waits.
+        let response = await mock.unary(method, ...args);
+        if (legacy) {
+          const { organization } = response.message as unknown as {
+            organization: object;
+          };
+          response = {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, settingsRevision: 0n },
+            },
+          };
+        }
+        if (isRead && hold.reads) staleRead = response;
+        if (isRead && hold.replayStaleRead && staleRead) {
+          // A read that started after the commit but answers from older state.
+          response = staleRead as typeof response;
+        }
+        if (isRead && hold.failReads) {
+          throw new ConnectError("Request failed", Code.Unavailable);
+        }
+        const queue = isRead && hold.reads ? held.reads : undefined;
+        const saves = isSave && hold.saves ? held.saves : undefined;
+        const target = queue ?? saves;
+        if (target) {
+          await new Promise<void>((release) => target.push(release));
+        }
+        // The replies of both methods are the unary reply of this call.
+        return response as never;
+      },
+    };
+    const client = createClient(OrganizationService, mock);
+    const writeLimit = async (value: number) => {
+      await client.updateOrganizationSettings({
+        organizationId,
+        settings: { maxDevSessionsPerUser: value },
+        updateMask: { paths: [limitPath] },
+      });
+    };
+    await writeLimit(initial);
+    const queryClient = renderConsole(`/orgs/${organizationId}/settings`, {
+      transport,
+    });
+    const input = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Limit per user",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save limit",
+    });
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId },
+      transport,
+      cardinality: "finite",
+    });
+    const cachedLimit = () =>
+      queryClient.getQueryData(queryKey)?.organization?.settings
+        ?.maxDevSessionsPerUser ?? null;
+    const release = async (queue: (() => void)[]) => {
+      await act(async () => queue.shift()!());
+    };
+    return {
+      input,
+      save,
+      hold,
+      held,
+      writeLimit,
+      cachedLimit,
+      /** Starts a read of the organization and holds its reply. */
+      async startHeldRead() {
+        hold.reads = true;
+        void queryClient.refetchQueries({ queryKey, type: "active" });
+        await waitFor(() => expect(held.reads).toHaveLength(1));
+        hold.reads = false;
+      },
+      async refetch() {
+        await act(async () => {
+          await queryClient.refetchQueries({ queryKey, type: "active" });
+        });
+      },
+      releaseRead: () => release(held.reads),
+      releaseSave: () => release(held.saves),
+      async settled() {
+        await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      },
+    };
+  }
+
+  test("keeps the saved limit when an earlier read arrives first and the follow-up read fails", async () => {
+    const form = await openOverlappingLimitForm(5);
+    // This read started before the save and still answers with 5.
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(5);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps the saved limit when the follow-up read answers with older settings", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // The follow-up read of the save answers with what the earlier read saw.
+    form.hold.replayStaleRead = true;
+    await form.releaseSave();
+    await form.settled();
+    await waitFor(() => expect(form.input.value).toBe("4"));
+    // The stale answer carries the name and role of the organization, but it
+    // must not bring back the limit that the save replaced.
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.save.disabled).toBe(true);
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(4);
+  });
+
+  test("keeps a later confirmed write when the save reply arrives last", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // Another admin writes 2 after the save committed; the console reads it.
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
+    await waitFor(() => expect(form.input.value).toBe("2"));
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps a newer draft when the save reply arrives", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await type(form.input, "7");
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("7");
+    expect(form.save.disabled).toBe(false);
+  });
+
+  test("without a settings revision, applies the saved limit when no read arrived", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+  });
+
+  test("without a settings revision, keeps a read that arrived before the save reply", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
+  });
+});
+
+describe("localized copy corrections", () => {
+  /** Renders the console with the document language restored afterwards. */
+  async function renderInLanguage(path: string, locale: string) {
+    const documentLang = document.documentElement.lang;
+    const initial = await loadInitialLanguage([locale]);
+    let i18n: I18nState | undefined;
+    renderConsole(path, {
+      i18n: { initial, onState: (state) => (i18n = state) },
+    });
+    return {
+      i18n: () => i18n!,
+      restore: () => {
+        document.documentElement.lang = documentLang;
+      },
+    };
+  }
+
+  test("describes the one-time value neutrally in the German invitation dialog", async () => {
+    const german = await renderInLanguage(
+      `/orgs/${MOCK_IDS.globex}/members`,
+      "en-US",
+    );
+    try {
+      await click(
+        await screen.findByRole("button", { name: "Invite someone" }),
+      );
+      await click(screen.getByRole("button", { name: "Create link" }));
+      await screen.findByRole("dialog", { name: "Your invitation link" });
+      await act(async () => {
+        await german.i18n().setLanguage("de");
+      });
+      await settle();
+
+      const invitation = await screen.findByRole("dialog", {
+        name: "Dein Einladungslink",
+      });
+      expect(invitation.textContent).toContain(
+        "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
+      );
+      expect(invitation.textContent).not.toContain("Der Schlüssel");
+      expect(
+        within(invitation).getByRole("button", { name: "Kopieren" }),
+      ).toBeTruthy();
+    } finally {
+      german.restore();
+    }
+  });
+
+  test("describes the one-time value neutrally in the German API key dialog", async () => {
+    const apiKeys = await renderInLanguage(
+      `/orgs/${MOCK_IDS.acme}/api-keys`,
+      "en-US",
+    );
+    try {
+      await click(
+        await screen.findByRole("button", { name: "Create API key" }),
+      );
+      await type(screen.getByRole("textbox", { name: "Name" }), "deploy-bot");
+      await click(screen.getByRole("button", { name: "Create key" }));
+      await screen.findByRole("dialog", { name: "Your new personal API key" });
+      await act(async () => {
+        await apiKeys.i18n().setLanguage("de");
+      });
+      await settle();
+
+      const key = await screen.findByRole("dialog", {
+        name: "Dein neuer persönlicher API-Schlüssel",
+      });
+      expect(key.textContent).toContain(
+        "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
+      );
+      expect(key.textContent).not.toContain("Der Schlüssel wird nur einmal");
+      expect(
+        within(key).getByRole("button", { name: "Kopieren" }),
+      ).toBeTruthy();
+    } finally {
+      apiKeys.restore();
+    }
+  });
+
+  test.each([
+    ["es-ES", "Solicitudes en espera", "Solicitudes", "Tiempo en cola"],
+    ["fr-FR", "Demandes en attente", "Demandes", "Temps d’attente"],
+    [
+      "pt-BR",
+      "Solicitações em espera",
+      "Solicitações",
+      "Tempo de espera na fila",
+    ],
+  ] as const)(
+    "labels the Overview elapsed queue time like the Requests page for %s",
+    async (locale, overviewTable, requestsTable, queueWait) => {
+      const overview = await renderInLanguage(`/orgs/${MOCK_IDS.acme}`, locale);
+      try {
+        const waiting = within(
+          await screen.findByRole("table", { name: overviewTable }),
+        );
+        const headers = waiting.getAllByRole("columnheader");
+        expect(headers[headers.length - 1]!.textContent).toBe(queueWait);
+        // The queued row still shows the elapsed duration, not the status word.
+        const cells = waiting.getAllByRole("row")[1]!.children;
+        expect(cells[cells.length - 1]!.textContent).toMatch(/\d/);
+      } finally {
+        cleanup();
+        overview.restore();
+      }
+
+      const requests = await renderInLanguage(
+        `/orgs/${MOCK_IDS.acme}/requests`,
+        locale,
+      );
+      try {
+        const table = within(
+          await screen.findByRole("table", { name: requestsTable }),
+        );
+        expect(
+          table.getByRole("columnheader", { name: queueWait }),
+        ).toBeTruthy();
+      } finally {
+        requests.restore();
+      }
+    },
+  );
+
+  test.each([
+    ["en-US", "Affected user"],
+    ["ko-KR", "영향받는 사용자"],
+    ["ja-JP", "影響を受けるユーザー"],
+    ["zh-CN", "受影响用户"],
+    ["es-ES", "Usuario afectado"],
+    ["fr-FR", "Utilisateur concerné"],
+    ["de-DE", "Betroffener Benutzer"],
+    ["pt-BR", "Usuário afetado"],
+  ] as const)(
+    "identifies the affected user in the audit table for %s",
+    async (locale, affectedUser) => {
+      const audit = await renderInLanguage(
+        `/orgs/${MOCK_IDS.acme}/audit`,
+        locale,
+      );
+      try {
+        const table = within(await screen.findByRole("table"));
+        const headers = table
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent);
+        // The affected user stays the fifth column, after Actor and Target.
+        expect(headers[4]).toBe(affectedUser);
+        expect(new Set(headers).size).toBe(5);
+
+        const rows = table.getAllByRole("row").slice(1);
+        const subject = (row: HTMLElement) =>
+          within(row).getAllByRole("cell")[4]!.textContent;
+        expect(subject(rows[0]!)).not.toBe("");
+        expect(subject(rows[0]!)).not.toBe("—");
+        // An event without an affected user still shows an em dash.
+        expect(subject(rows[2]!)).toBe("—");
+      } finally {
+        audit.restore();
+      }
+    },
+  );
 });

@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -375,6 +376,52 @@ func TestFreeDisk(t *testing.T) {
 	d.UnreportedCreatingDiskGiB = 6
 	if _, err := Place(linuxRequest(), []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
 		t.Fatalf("free disk minus unreported creates: %v", err)
+	}
+}
+
+func TestFreeDiskPendingBaseImageCreates(t *testing.T) {
+	const pendingID, otherID = "sandbox-pending", "sandbox-other"
+	pending := []PendingCreate{{SandboxID: pendingID, DiskGiB: 10}}
+	tests := []struct {
+		name      string
+		freeGiB   int64
+		setUp     []string
+		pending   []PendingCreate
+		unrep     int64
+		requestGB int64
+		wantFit   bool
+	}{
+		{name: "pending create without a setup list keeps the deduction", freeGiB: 15, pending: pending, requestGB: 10},
+		{name: "pending create fits the remainder", freeGiB: 15, pending: pending, requestGB: 5, wantFit: true},
+		{name: "list that names another sandbox keeps the deduction", freeGiB: 15, setUp: []string{otherID}, pending: pending, requestGB: 10},
+		{name: "sample after setup stops the deduction", freeGiB: 5, setUp: []string{pendingID}, pending: pending, requestGB: 5, wantFit: true},
+		{name: "sample after setup still limits by its free disk", freeGiB: 5, setUp: []string{pendingID}, pending: pending, requestGB: 6},
+		{name: "legacy sample with the same bytes keeps the deduction", freeGiB: 5, pending: pending, requestGB: 5},
+		{name: "only the sandbox set up is released", freeGiB: 12, setUp: []string{pendingID},
+			pending: []PendingCreate{{SandboxID: pendingID, DiskGiB: 10}, {SandboxID: otherID, DiskGiB: 8}}, requestGB: 5},
+		{name: "creates from a snapshot keep their own deduction", freeGiB: 12, setUp: []string{pendingID}, pending: pending, unrep: 8, requestGB: 5},
+		{name: "no pending create", freeGiB: 15, requestGB: 10, wantFit: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := linuxDevice("d1")
+			d.Capabilities.FreeDiskBytes = tc.freeGiB << 30
+			d.Capabilities.DiskSetupCompleteSandboxIds = tc.setUp
+			d.PendingBaseImageCreates = tc.pending
+			d.UnreportedCreatingDiskGiB = tc.unrep
+			req := linuxRequest()
+			req.DiskGiB = tc.requestGB
+			_, err := Place(req, []Device{d}, now)
+			if tc.wantFit {
+				if err != nil {
+					t.Fatalf("placement = %v, want a placement", err)
+				}
+				return
+			}
+			if code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+				t.Fatalf("placement = %v, want unavailable", err)
+			}
+		})
 	}
 }
 
@@ -842,6 +889,47 @@ func TestMacOSSnapshotUnknownModel(t *testing.T) {
 	}
 }
 
+func TestHyperVWindowsDiskLimit(t *testing.T) {
+	t.Parallel()
+	const limit = validate.MaxHyperVWindowsDiskGiB
+	windows := linuxDevice("hyper-v")
+	windows.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
+	windows.Limits.DiskGib = 100000
+	windows.Capabilities.FreeDiskBytes = 100000 << 30
+	windows.Capabilities.GuestOses = append(windows.Capabilities.GuestOses, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	windows.Capabilities.BuiltBaseImages = append(windows.Capabilities.BuiltBaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
+	winGuest := func(gib int64) Request {
+		r := linuxRequest()
+		r.DiskGiB = gib
+		r.GuestOS, r.BaseImage, r.NetworkMode = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, ownsandv1.NetworkMode_NETWORK_MODE_NONE
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		gib  int64
+		want Outcome
+	}{
+		{"at the limit", limit, Eligible},
+		{"one GiB above the limit", limit + 1, Permanent},
+		{"70000 GiB", 70000, Permanent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, reason := Evaluate(winGuest(tc.gib), windows, now); got != tc.want {
+				t.Fatalf("Evaluate = %v (%s), want %v", got, reason, tc.want)
+			}
+		})
+	}
+	if _, err := Place(winGuest(limit+1), []Device{windows}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("Place above the limit = %v, want a failed precondition", err)
+	}
+	// The Linux guest rule keeps its own, lower limit.
+	linuxGuest := linuxRequest()
+	linuxGuest.DiskGiB = validate.MaxHyperVLinuxDiskGiB + 1
+	if got, _ := Evaluate(linuxGuest, windows, now); got != Permanent {
+		t.Fatalf("Linux guest above its fixed VHD limit = %v, want Permanent", got)
+	}
+}
+
 func TestHyperVLinuxDiskLimit(t *testing.T) {
 	windows := linuxDevice("hyper-v")
 	windows.HostOS = ownsandv1.HostOs_HOST_OS_WINDOWS
@@ -915,5 +1003,62 @@ func TestPartialCapabilityRecordIsNotReported(t *testing.T) {
 	// A later complete report restores placement.
 	if got, err := Place(linuxRequest(), []Device{linuxDevice("d1")}, now); err != nil || got.DeviceID != "d1" {
 		t.Fatalf("complete record: %v %v", got, err)
+	}
+}
+
+// TestFailedEntitlementReportIsPermanent covers a macOS agent without the
+// virtualization entitlement: its complete report lists no guest OS and a
+// failed virtualization-entitlement check, which is a permanent mismatch for
+// every guest OS, unlike the partial record that lists only built images.
+func TestFailedEntitlementReportIsPermanent(t *testing.T) {
+	t.Parallel()
+	unentitled := func(id string) Device {
+		d := macDevice(id)
+		d.Capabilities = &ownsandv1.DeviceCapabilities{
+			FreeDiskBytes: 100 << 30,
+			HypervisorChecks: []*ownsandv1.HypervisorCheck{
+				{CheckId: "virtualization-framework", Passed: true},
+				{CheckId: CheckVirtualizationEntitlement, Passed: false, Detail: "the agent executable lacks the entitlement"},
+			},
+		}
+		return d
+	}
+	for _, guest := range []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_MACOS} {
+		req := linuxRequest()
+		req.GuestOS, req.BaseImage = guest, ownsandv1.BaseImage_BASE_IMAGE_UNSPECIFIED
+		req.HostOS, req.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
+		d := unentitled("d1")
+		if _, err := Place(req, []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v: %v, want failed_precondition", guest, err)
+		}
+		req.DeviceID = "d1"
+		if _, err := Place(req, []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v with an explicit device: %v, want failed_precondition", guest, err)
+		}
+		// The permanent rule decides the code while the device is offline.
+		offline := unentitled("d1")
+		offline.Online = false
+		if _, err := Place(req, []Device{offline}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v offline: %v, want failed_precondition", guest, err)
+		}
+	}
+
+	// A record without guest OS and without the failed check stays "not
+	// reported", also when it carries a passing entitlement check.
+	partial := macDevice("d2")
+	partial.Capabilities = &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages:  []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+		HypervisorChecks: []*ownsandv1.HypervisorCheck{{CheckId: CheckVirtualizationEntitlement, Passed: true}},
+	}
+	req := linuxRequest()
+	req.BaseImage = ownsandv1.BaseImage_BASE_IMAGE_UNSPECIFIED
+	req.HostOS, req.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
+	if _, err := Place(req, []Device{partial}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("partial record: %v, want unavailable", err)
+	}
+	// Another device that qualifies still gets the request.
+	got, err := Place(req, []Device{unentitled("d1"), macDevice("d3")}, now)
+	if err != nil || got.DeviceID != "d3" {
+		t.Fatalf("placement beside an unentitled device = %+v, %v", got, err)
 	}
 }

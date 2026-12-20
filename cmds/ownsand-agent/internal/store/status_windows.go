@@ -70,6 +70,14 @@ func readStatusFile(path string) ([]byte, error) {
 // publication in progress. Production passes statusWait; tests that check the
 // wait order, not its bound, pass a longer wait.
 func readWindowsStatus(path string, wait time.Duration, read func(string) ([]byte, error)) ([]byte, error) {
+	return readWindowsStatusObserved(path, wait, read, nil)
+}
+
+// readWindowsStatusObserved is readWindowsStatus with a test seam: observeLock,
+// when set, receives the result of every attempt to take the shared lock, so
+// a test can tell that the reader contended with a publisher before the
+// publisher releases the lock. Production passes nil.
+func readWindowsStatusObserved(path string, wait time.Duration, read func(string) ([]byte, error), observeLock func(error)) ([]byte, error) {
 	data, err := read(path)
 	if !errors.Is(err, fs.ErrNotExist) && !atomicfile.IsTransientReplaceError(err) {
 		return data, err
@@ -89,7 +97,7 @@ func readWindowsStatus(path string, wait time.Duration, read func(string) ([]byt
 		return nil, lockErr
 	}
 	defer windows.CloseHandle(lock)
-	if err := lockStatus(ctx, lock, 0); err != nil {
+	if err := lockStatusObserved(ctx, lock, 0, observeLock); err != nil {
 		return nil, err
 	}
 	defer unlockStatus(lock)
@@ -121,9 +129,19 @@ func openStatusLock(ctx context.Context, path string, access, disposition uint32
 }
 
 func lockStatus(ctx context.Context, handle windows.Handle, flags uint32) error {
+	return lockStatusObserved(ctx, handle, flags, nil)
+}
+
+// lockStatusObserved takes the status lock and passes the result of each
+// LockFileEx attempt to observe when it is not nil.
+func lockStatusObserved(ctx context.Context, handle windows.Handle, flags uint32, observe func(error)) error {
 	isBusy := func(err error) bool { return errors.Is(err, windows.ERROR_LOCK_VIOLATION) }
 	err := retryStatus(ctx, isBusy, func() error {
-		return windows.LockFileEx(handle, flags|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
+		err := windows.LockFileEx(handle, flags|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
+		if observe != nil {
+			observe(err)
+		}
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("store: lock status publication: %w", err)

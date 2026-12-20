@@ -10,7 +10,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -21,6 +23,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/accounts-api/internal/api"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
@@ -83,7 +86,13 @@ func gzipped(t *testing.T, data []byte) []byte {
 // body chunked.
 func post(t *testing.T, env *testenv.Env, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, env.URL+procedure, io.NopCloser(bytes.NewReader(body)))
+	return postTo(t, env.URL, procedure, contentType, encoding, body, contentLength)
+}
+
+// postTo is post against the server at baseURL.
+func postTo(t *testing.T, baseURL, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+procedure, io.NopCloser(bytes.NewReader(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +156,71 @@ func TestRequestSizeLimit(t *testing.T) {
 	}
 }
 
+// TestRequestSizeLimitBoundary checks the exact edge of the request limit on
+// every procedure, plain and gzip-compressed: a message of exactly 1 MiB
+// (decoded) reaches the interceptors, and a message of one byte more fails
+// with resource_exhausted before any interceptor runs. The service is mounted
+// through the production handler options with a recording interceptor that
+// rejects every call as unauthenticated, so no database is needed.
+func TestRequestSizeLimitBoundary(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int64
+	recorder := connect.UnaryInterceptorFunc(func(connect.UnaryFunc) connect.UnaryFunc {
+		return func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+			calls.Add(1)
+			return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("recorded"))
+		}
+	})
+	mux := http.NewServeMux()
+	for _, mount := range api.New(api.Deps{}).Mounts(recorder) {
+		mux.Handle(mount.Path, mount.Handler)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// Both bodies decode as a message of every request type: field 1 with
+	// length 0 is an empty entry of `reports`, or an unknown field that
+	// protobuf skips, so decoding succeeds and only the size differs.
+	// 524,288 such entries are exactly 1 MiB.
+	atLimit := bytes.Repeat([]byte{0x0a, 0x00}, requestLimit/2)
+	// One byte more: the last entry carries a non-canonical two-byte length
+	// (0x80 0x00 is length 0), which adds a single byte to the message.
+	overLimit := append(bytes.Repeat([]byte{0x0a, 0x00}, requestLimit/2-1), 0x0a, 0x80, 0x00)
+	if len(atLimit) != requestLimit || len(overLimit) != requestLimit+1 {
+		t.Fatalf("test body: %d and %d bytes, want %d and %d", len(atLimit), len(overLimit), requestLimit, requestLimit+1)
+	}
+
+	for _, procedure := range procedures(t) {
+		for _, enc := range []struct {
+			name, header string
+			encode       func(*testing.T, []byte) []byte
+		}{
+			{"plain", "", func(_ *testing.T, b []byte) []byte { return b }},
+			{"gzip", "gzip", gzipped},
+		} {
+			label := procedure + " " + enc.name
+
+			before := calls.Load()
+			body := enc.encode(t, atLimit)
+			status, resp := postTo(t, srv.URL, procedure, "application/proto", enc.header, body, int64(len(body)))
+			if status != http.StatusUnauthorized || !strings.Contains(resp, `"code":"unauthenticated"`) {
+				t.Errorf("%s at the limit: status %d body %q, want 401 unauthenticated", label, status, resp)
+			}
+			if got := calls.Load() - before; got != 1 {
+				t.Errorf("%s at the limit: interceptor calls = %d, want 1", label, got)
+			}
+
+			before = calls.Load()
+			body = enc.encode(t, overLimit)
+			status, resp = postTo(t, srv.URL, procedure, "application/proto", enc.header, body, int64(len(body)))
+			wantResourceExhausted(t, label+" over the limit", status, resp)
+			if got := calls.Load() - before; got != 0 {
+				t.Errorf("%s over the limit: interceptor calls = %d, want 0", label, got)
+			}
+		}
+	}
+}
+
 // TestRequestSizeLimitKeepsSmallRequests checks that the limit leaves small
 // requests alone: an unauthenticated one still fails with unauthenticated.
 func TestRequestSizeLimitKeepsSmallRequests(t *testing.T) {
@@ -169,45 +243,87 @@ func TestRequestSizeLimitKeepsSmallRequests(t *testing.T) {
 	}
 }
 
+// maximumUsageOrganizationID returns the index-th of 500 distinct 128-byte
+// organization IDs made only of the printable ASCII characters that JSON must
+// escape, `"` and `\`, so that protojson writes every byte as two bytes. The
+// first nine bytes encode the index in binary (`"` is 0, `\` is 1; 2^9 = 512
+// covers 500 reports) and the rest repeat tail, which separates the IDs of
+// the binary and the protojson request: the usage window is keyed by
+// organization ID, so the two requests must not report the same IDs.
+func maximumUsageOrganizationID(index int, tail byte) string {
+	id := make([]byte, 128)
+	for i := range id {
+		id[i] = tail
+		if i < 9 {
+			id[i] = '"'
+			if index>>(8-i)&1 == 1 {
+				id[i] = '\\'
+			}
+		}
+	}
+	return string(id)
+}
+
 // TestReportUsageMaximumRequest checks that the largest valid ReportUsage
-// request (500 reports, 128-byte organization IDs, large int64 values) is
-// far under the limit and still succeeds over the binary and JSON encodings.
+// request (500 reports, 128-byte organization IDs that JSON escapes in full,
+// large int64 values) is far under the limit and still succeeds over the
+// binary and JSON encodings.
 func TestReportUsageMaximumRequest(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	token := env.Issuer.MachineToken(t, testenv.UsageClientID, auth.ScopeReportUsage)
 	start := window(env.Clock.Now()).Add(-billing.WindowLength)
-	build := func(prefix string) *accountsv1.ReportUsageRequest {
+	build := func(tail byte) *accountsv1.ReportUsageRequest {
 		reports := make([]*accountsv1.UsageReport, 500)
 		for i := range reports {
-			org := fmt.Sprintf("%s-%03d-", prefix, i)
-			org += strings.Repeat("o", 128-len(org))
-			reports[i] = report(org, meterEgress, start, math.MaxInt64-int64(i), math.MaxInt64-int64(i))
+			reports[i] = report(maximumUsageOrganizationID(i, tail), meterEgress, start, math.MaxInt64-int64(i), math.MaxInt64-int64(i))
 		}
 		return &accountsv1.ReportUsageRequest{Reports: reports}
 	}
-	// The largest request is about 81 KiB in binary and 163 KiB in protojson.
-	jsonBytes, err := protojson.Marshal(build("j"))
+	// The binary request keeps the IDs at 128 bytes: about 77 KiB (79,000
+	// bytes). In protojson every `"` and `\` takes two bytes, so each ID takes
+	// 256 bytes plus its quotes: about 207 KiB (212,012 bytes), which includes
+	// the 64,000 bytes that escaping adds to the 144 KiB of IDs without
+	// escapes. protojson may add a space after a separator (its output is not
+	// stable), so the guards below are ranges and not exact sizes.
+	binaryBuild, jsonBuild := build('"'), build('\\')
+	jsonBytes, err := protojson.Marshal(jsonBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, size := range map[string]int{"binary": proto.Size(build("b")), "protojson": len(jsonBytes)} {
+	seen := make(map[string]bool)
+	for _, req := range []*accountsv1.ReportUsageRequest{binaryBuild, jsonBuild} {
+		for _, r := range req.GetReports() {
+			id := r.GetOrganizationId()
+			if len(id) != 128 || strings.Trim(id, `"\\`) != "" || seen[id] {
+				t.Fatalf("test fixture: organization ID %q is not a distinct 128-byte ID of escaped characters", id)
+			}
+			seen[id] = true
+		}
+	}
+	// Without escaping the IDs the request has about 144 KiB, so more than
+	// 180 KiB shows that the measured request has every ID escaped.
+	if len(jsonBytes) <= 180<<10 {
+		t.Errorf("protojson request size = %d bytes, want over %d bytes with every ID escaped", len(jsonBytes), 180<<10)
+	}
+	for name, size := range map[string]int{"binary": proto.Size(binaryBuild), "protojson": len(jsonBytes)} {
 		if size < 64<<10 || size > requestLimit/4 {
 			t.Errorf("%s request size = %d bytes, want far under the %d byte limit", name, size, requestLimit)
 		}
 	}
 
 	for _, tc := range []struct {
-		name string
-		opts []connect.ClientOption
+		name  string
+		opts  []connect.ClientOption
+		build *accountsv1.ReportUsageRequest
 	}{
-		{"binary", nil},
-		{"protojson", []connect.ClientOption{connect.WithProtoJSON()}},
+		{"binary", nil, binaryBuild},
+		{"protojson", []connect.ClientOption{connect.WithProtoJSON()}, jsonBuild},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := accountsv1connect.NewUsageServiceClient(http.DefaultClient, env.URL, append(tc.opts,
 				connect.WithInterceptors(bearerInterceptor(token)))...)
-			resp, err := client.ReportUsage(ctx(), connect.NewRequest(build(tc.name)))
+			resp, err := client.ReportUsage(ctx(), connect.NewRequest(tc.build))
 			if err != nil {
 				t.Fatalf("ReportUsage with 500 reports: %v", err)
 			}

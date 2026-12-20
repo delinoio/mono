@@ -117,18 +117,46 @@ func TestPaymentWebhookCreditExpiryFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			// The event occurred two days before it is processed, so a
+			// fallback that used the event time instead of the processing
+			// time stores a different expiry.
+			processed := first.AddDate(0, 0, 3)
+			occurred := processed.Add(-48 * time.Hour)
+			f.clock.Set(processed)
 			acct := f.account()
 			const txnID = "txn_fallback"
 			payment := purchase(txnID, acct, LedgerManualTopUp, 2500)
 			if tc.payments != nil {
 				payment["payments"] = tc.payments
 			}
-			if result := f.webhookResult(paddle.EventTransactionCompleted, payment); result != webhookApplied {
+			deliver := func(eventID string) string {
+				t.Helper()
+				body := paddletest.Event(eventID, paddle.EventTransactionCompleted, occurred, payment)
+				if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
+					t.Fatalf("payment %s: HTTP %d", eventID, code)
+				}
+				var result string
+				if err := f.db.Pool.QueryRow(ctx(), `SELECT result FROM paddle_events WHERE paddle_event_id = $1`,
+					eventID).Scan(&result); err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			if result := deliver("evt_fallback"); result != webhookApplied {
 				t.Fatalf("payment result %q, want %q", result, webhookApplied)
 			}
 			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-			if got, want := f.grantExpireTime(txnID), f.clock.Now().UTC().AddDate(1, 0, 0); !got.Equal(want) {
-				t.Fatalf("expiry %s, want %s", got, want)
+			wantExpiry := processed.UTC().AddDate(1, 0, 0)
+			if got := f.grantExpireTime(txnID); !got.Equal(wantExpiry) || got.Equal(occurred.UTC().AddDate(1, 0, 0)) {
+				t.Fatalf("expiry %s, want %s (processing time plus one year, not event time plus one year)", got, wantExpiry)
+			}
+			// A duplicate delivery later changes neither the ledger nor the
+			// expiry, which stays tied to the first processing time.
+			f.clock.Advance(time.Hour)
+			deliver("evt_fallback")
+			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
+			if got := f.grantExpireTime(txnID); !got.Equal(wantExpiry) {
+				t.Fatalf("expiry after duplicate %s, want %s", got, wantExpiry)
 			}
 		})
 	}

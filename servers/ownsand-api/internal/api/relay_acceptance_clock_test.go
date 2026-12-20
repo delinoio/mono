@@ -187,8 +187,8 @@ func TestRelayAcceptanceWallClockSteps(t *testing.T) {
 				if result.err != nil || !hasAccepted(result.events) {
 					t.Fatalf("exec with notice at elapsed %v returned %v with accepted=%t", noticeAt, result.err, hasAccepted(result.events))
 				}
-				if n := len(result.events); n == 0 || result.events[n-1].GetExited() == nil || result.events[n-1].GetExited().GetExitCode() != 0 {
-					t.Fatalf("exec with notice at elapsed %v returned events %v, want a final Exited event with exit code 0", noticeAt, result.events)
+				if !endsWithZeroExitCode(result.events) {
+					t.Fatalf("exec with notice at elapsed %v returned events %v, want a final Exited event with an explicit exit code 0", noticeAt, result.events)
 				}
 				return
 			}

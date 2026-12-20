@@ -43,6 +43,12 @@ export const workspacePackageDirs = [
   ...taskPackageDirs,
 ];
 
+// Directory names that pnpm excludes from workspace package discovery by
+// default (`**/node_modules/**` and `**/bower_components/**`). A child of a
+// workspace root with one of these names is never a workspace package, even
+// when it holds a `package.json`.
+const pnpmIgnoredDirNames = new Set(["node_modules", "bower_components"]);
+
 // Reads the manifest of every workspace package under `repoRoot`.
 export function readWorkspacePackages(
   repoRoot,
@@ -66,7 +72,9 @@ export function readWorkspacePackages(
     const rootPath = join(repoRoot, workspaceRoot);
     if (!existsSync(rootPath)) continue;
     for (const entry of readdirSync(rootPath, { withFileTypes: true })) {
-      if (entry.isDirectory()) addPackage(`${workspaceRoot}/${entry.name}`);
+      if (entry.isDirectory() && !pnpmIgnoredDirNames.has(entry.name)) {
+        addPackage(`${workspaceRoot}/${entry.name}`);
+      }
     }
   }
   return packages;

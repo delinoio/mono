@@ -78,12 +78,12 @@ jobs:
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
-      - name: Record the deployed revision
+      - name: Record the planned revision
         id: revision
         run: |
           sha="$(git rev-parse HEAD)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "Deployed revision: $sha" >> "$GITHUB_STEP_SUMMARY"
+          echo "Planned revision: $sha" >> "$GITHUB_STEP_SUMMARY"
       - name: Read pending changesets
         run: pnpm exec changeset status --output "$RUNNER_TEMP/changeset-status.json"
       - name: Select and order deployables

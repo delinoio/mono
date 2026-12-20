@@ -57,6 +57,13 @@ for (const [scenario, next] of [
         () => window.sandrunOwnSandReplacementFixture.writes,
       ),
     ).toEqual([]);
+    // The stale submit must not send any request, so no replacement attempt
+    // with the old link ID reaches the server either.
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandReplacementFixture.replacements,
+      ),
+    ).toEqual([]);
     await app.screenshot(`ownsand-replacement-${scenario}-blocked`);
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -74,6 +81,16 @@ for (const [scenario, next] of [
           () => window.sandrunOwnSandReplacementFixture.writes,
         ),
       ).toEqual([next]);
+      // Only the retry from the reopened dialog reaches the server.
+      expect(
+        await browser.evaluate(
+          () => window.sandrunOwnSandReplacementFixture.replacements,
+        ),
+      ).toEqual([
+        await browser.evaluate(
+          () => window.sandrunOwnSandReplacementFixture.replacementId,
+        ),
+      ]);
       await app.screenshot(`ownsand-replacement-${scenario}-completed`);
     }
   });
@@ -241,4 +258,92 @@ test("binds OwnSand unlink to the link shown when confirmation opens", async ({
     { organizationId: MOCK_IDS.acme, expectedOwnsandLinkId: replacementId },
   ]);
   await app.screenshot("ownsand-unlink-fresh");
+});
+
+test("explains that a removal in progress blocks OwnSand key replacement", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  await app.open("/ownsand-replacement-fixture.html");
+
+  await screen.getByRole("button", "Replace API key").tap();
+  const dialog = screen.getByRole("dialog", "Replace the API key");
+  const input = dialog.getByLabel("OwnSand API key");
+  const submit = dialog.getByRole("button", "Replace key");
+  await input.fill("osk_removing_fixture");
+  await browser.evaluate(() => {
+    window.sandrunOwnSandReplacementFixture.failNextWrite("removing");
+    return null;
+  });
+  await submit.tap();
+
+  await expect(
+    dialog.getByText("SandRun is removing the OwnSand link", { exact: false }),
+  ).toBeVisible();
+  await expect(input).toBeDisabled();
+  await expect(submit).toBeDisabled();
+  // Check the synthetic field without returning its value.
+  expect(
+    await browser.evaluate(
+      () =>
+        document.querySelector<HTMLInputElement>(
+          '[role="dialog"] input[type="password"]',
+        )?.value === "",
+    ),
+  ).toBe(true);
+  expect(
+    await browser.evaluate(() => ({
+      expected: window.sandrunOwnSandReplacementFixture.replacements,
+      createOnly: window.sandrunOwnSandReplacementFixture.createOnlyRequests,
+    })),
+  ).toEqual({ expected: [MOCK_IDS.ownsandAcmeLink], createOnly: [false] });
+  await app.screenshot("ownsand-replacement-removal-in-progress");
+});
+
+test("reports a competing link when the first OwnSand link request is create-only", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  await app.open("/ownsand-replacement-fixture.html");
+
+  // An admin opens the form while the organization has no link.
+  await browser.evaluate(() => {
+    window.sandrunOwnSandReplacementFixture.cacheRefresh(undefined);
+    return null;
+  });
+  await screen.getByRole("button", "Link OwnSand").tap();
+  const dialog = screen.getByRole("dialog", "Link OwnSand");
+  await dialog.getByLabel("OwnSand organization ID").fill(MOCK_IDS.ownsandAcme);
+  const input = dialog.getByLabel("OwnSand API key");
+  const submit = dialog.getByRole("button", "Link");
+  await input.fill("osk_first_link_fixture");
+  // Another admin links the organization before this form submits.
+  await browser.evaluate(() => {
+    window.sandrunOwnSandReplacementFixture.failNextWrite("existing");
+    return null;
+  });
+  await submit.tap();
+
+  await expect(
+    dialog.getByText("already has an OwnSand link", { exact: false }),
+  ).toBeVisible();
+  await expect(input).toBeDisabled();
+  await expect(submit).toBeDisabled();
+  expect(
+    await browser.evaluate(
+      () => window.sandrunOwnSandReplacementFixture.createOnlyRequests,
+    ),
+  ).toEqual([true]);
+  await app.screenshot("ownsand-link-competing-link");
+  await browser.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(screen.getByRole("button", "Replace API key")).toBeVisible();
 });

@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package netstack
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+// Gateway DNS forwarding of record types that the host resolver API cannot
+// look up.
+//
+// The DNS service of gvisor-tap-vsock answers A, AAAA, CNAME, MX, NS, SRV
+// and TXT queries through the host resolver. For every other type (SOA,
+// CAA, PTR, ...) it forwards the raw query to the nameservers that it reads
+// from /etc/resolv.conf, and it answers an empty NOERROR when it finds none.
+// A Windows host has no /etc/resolv.conf, so the guest got an empty success
+// for records that exist. The package cannot inject another nameserver
+// source, so the network puts the readers below in front of the DNS service
+// listeners: they answer the generic record types themselves from the host
+// nameservers and pass every other message to the DNS service unchanged.
+//
+// WORKAROUND scope: the readers are active only when a nameserver source
+// exists, which production provides on Windows only (hostNameservers).
+// Remove them, and the source, when the pinned gvisor-tap-vsock DNS service
+// accepts an injected nameserver source or reads the Windows DNS
+// configuration itself.
+
+const (
+	// dnsForwardTimeout bounds the whole forwarding of one query over all
+	// host nameservers.
+	dnsForwardTimeout = 5 * time.Second
+	// dnsAttemptTimeout bounds the exchange with one host nameserver.
+	dnsAttemptTimeout = 2 * time.Second
+	// dnsMinUDPSize is the response size of a UDP client without EDNS.
+	dnsMinUDPSize = 512
+	// dnsHeaderSize is the size of the fixed DNS message header.
+	dnsHeaderSize = 12
+)
+
+// typeIXFR is the incremental zone transfer type, which dnsmessage does not name.
+const typeIXFR dnsmessage.Type = 251
+
+// handledByResolver reports whether the DNS service answers the type through
+// the host resolver API (and so through the upstreamResolver) and not by
+// forwarding the raw query.
+func handledByResolver(t dnsmessage.Type) bool {
+	switch t {
+	case dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeCNAME, dnsmessage.TypeMX,
+		dnsmessage.TypeNS, dnsmessage.TypeSRV, dnsmessage.TypeTXT:
+		return true
+	}
+	return false
+}
+
+// forwardedQuery is a guest DNS query that dnsForwarder answers.
+type forwardedQuery struct {
+	id       uint16
+	rd       bool
+	question dnsmessage.Question
+	// udpSize is the largest UDP response that the client accepts.
+	udpSize int
+}
+
+// parseForwardedQuery returns the query when msg is a standard IN query with
+// one question of a type that the DNS service would forward by raw query,
+// and reports false for everything else, which then goes to the DNS service.
+func parseForwardedQuery(msg []byte) (*forwardedQuery, bool) {
+	var p dnsmessage.Parser
+	h, err := p.Start(msg)
+	if err != nil || h.Response || h.OpCode != 0 {
+		return nil, false
+	}
+	q, err := p.Question()
+	if err != nil || q.Class != dnsmessage.ClassINET || handledByResolver(q.Type) {
+		return nil, false
+	}
+	if _, err := p.Question(); !errors.Is(err, dnsmessage.ErrSectionDone) {
+		return nil, false
+	}
+	switch q.Type {
+	case dnsmessage.TypeAXFR, typeIXFR:
+		// Zone transfers are multi-message streams that one forwarded
+		// response cannot represent.
+		return nil, false
+	}
+	size := dnsMinUDPSize
+	if p.SkipAllAnswers() == nil && p.SkipAllAuthorities() == nil {
+		for {
+			rh, err := p.AdditionalHeader()
+			if err != nil {
+				break
+			}
+			if rh.Type == dnsmessage.TypeOPT && int(rh.Class) > size {
+				size = int(rh.Class)
+			}
+			if p.SkipAdditional() != nil {
+				break
+			}
+		}
+	}
+	return &forwardedQuery{id: h.ID, rd: h.RecursionDesired, question: q, udpSize: size}, true
+}
+
+// dnsForwarder answers the queries that parseForwardedQuery accepts.
+type dnsForwarder struct {
+	// ctx ends when the network closes, which ends every exchange.
+	ctx         context.Context
+	nameservers func() []string
+	logger      *slog.Logger
+
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
+
+func newDNSForwarder(ctx context.Context, nameservers func() []string, logger *slog.Logger) *dnsForwarder {
+	return &dnsForwarder{ctx: ctx, nameservers: nameservers, logger: logger}
+}
+
+// run starts fn in a goroutine that close waits for, unless close ran.
+func (f *dnsForwarder) run(fn func()) {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return
+	}
+	f.wg.Add(1)
+	f.mu.Unlock()
+	go func() {
+		defer f.wg.Done()
+		fn()
+	}()
+}
+
+// close stops new work and waits for the running exchanges. The caller
+// ended the context, so they end promptly.
+func (f *dnsForwarder) close() {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+	f.wg.Wait()
+}
+
+// answer returns the packed response to q. tcp selects the response size
+// limit. A query that no nameserver answers gets SERVFAIL, so a client sees
+// an unavailable resolver and not an empty success. The nameserver reply
+// keeps its meaning: NXDOMAIN, NODATA (NOERROR without answers, with the
+// SOA of the zone) and every other response code pass through unchanged.
+func (f *dnsForwarder) answer(q *forwardedQuery, tcp bool) []byte {
+	ctx, cancel := context.WithTimeout(f.ctx, dnsForwardTimeout)
+	defer cancel()
+	servers := f.nameservers()
+	if len(servers) == 0 {
+		f.logger.Debug("no host DNS server for a forwarded gateway DNS query", "type", q.question.Type.String())
+		return servfail(q)
+	}
+	var lastErr error
+	for _, server := range servers {
+		resp, err := exchangeDNS(ctx, server, q.question)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		return finishResponse(q, resp, tcp)
+	}
+	f.logger.Debug("no host DNS server answered a forwarded gateway DNS query",
+		"type", q.question.Type.String(), "servers", len(servers), "error", lastErr)
+	return servfail(q)
+}
+
+// replyHeader is the header of the gateway's own response to q.
+func replyHeader(q *forwardedQuery, rcode dnsmessage.RCode) dnsmessage.Header {
+	return dnsmessage.Header{ID: q.id, Response: true, RecursionDesired: q.rd, RecursionAvailable: true, RCode: rcode}
+}
+
+func servfail(q *forwardedQuery) []byte {
+	msg := dnsmessage.Message{Header: replyHeader(q, dnsmessage.RCodeServerFailure), Questions: []dnsmessage.Question{q.question}}
+	packed, err := msg.Pack()
+	if err != nil {
+		return nil
+	}
+	return packed
+}
+
+// finishResponse turns the nameserver response into the response to q: it
+// carries the id and the recursion flag of the query, and a UDP response
+// beyond the size that the client accepts becomes a truncated one without
+// records, which makes the client retry over TCP.
+func finishResponse(q *forwardedQuery, upstream []byte, tcp bool) []byte {
+	resp := append([]byte(nil), upstream...)
+	binary.BigEndian.PutUint16(resp[0:2], q.id)
+	// Flags byte 2: QR AA TC RD in the high-order bits; byte 3 starts with RA.
+	if q.rd {
+		resp[2] |= 0x01
+	} else {
+		resp[2] &^= 0x01
+	}
+	resp[3] |= 0x80
+	if tcp || len(resp) <= q.udpSize {
+		return resp
+	}
+	var p dnsmessage.Parser
+	h, err := p.Start(resp)
+	if err != nil {
+		return servfail(q)
+	}
+	header := replyHeader(q, h.RCode)
+	header.Truncated = true
+	msg := dnsmessage.Message{Header: header, Questions: []dnsmessage.Question{q.question}}
+	packed, err := msg.Pack()
+	if err != nil {
+		return servfail(q)
+	}
+	return packed
+}
+
+// exchangeDNS sends a recursive query of question to server ("ip:port") over
+// UDP and repeats it over TCP when the response is truncated. It returns the
+// packed response, whose question matches.
+func exchangeDNS(ctx context.Context, server string, question dnsmessage.Question) ([]byte, error) {
+	var idBytes [2]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return nil, err
+	}
+	id := binary.BigEndian.Uint16(idBytes[:])
+	query := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: id, RecursionDesired: true},
+		Questions: []dnsmessage.Question{question},
+	}
+	packed, err := query.Pack()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := exchangeOverConn(ctx, "udp", server, packed, id, question)
+	if err != nil {
+		return nil, err
+	}
+	if len(resp) > 2 && resp[2]&0x02 != 0 {
+		return exchangeOverConn(ctx, "tcp", server, packed, id, question)
+	}
+	return resp, nil
+}
+
+func exchangeOverConn(ctx context.Context, network, server string, query []byte, id uint16, question dnsmessage.Question) ([]byte, error) {
+	d := net.Dialer{Timeout: dnsAttemptTimeout}
+	conn, err := d.DialContext(ctx, network, server)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	// A deadline does not observe the context, so close the socket when it ends.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(dnsAttemptTimeout))
+	if network == "tcp" {
+		framed := binary.BigEndian.AppendUint16(nil, uint16(len(query)))
+		if _, err := conn.Write(append(framed, query...)); err != nil {
+			return nil, err
+		}
+		reader := bufio.NewReader(conn)
+		var size [2]byte
+		if _, err := io.ReadFull(reader, size[:]); err != nil {
+			return nil, err
+		}
+		resp := make([]byte, binary.BigEndian.Uint16(size[:]))
+		if _, err := io.ReadFull(reader, resp); err != nil {
+			return nil, err
+		}
+		if !matchesQuery(resp, id, question) {
+			return nil, errors.New("response does not match the query")
+		}
+		return resp, nil
+	}
+	if _, err := conn.Write(query); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 65535)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return nil, err
+		}
+		// Ignore a datagram that is not the answer to this query, as a
+		// spoofed or late response, until the deadline.
+		if matchesQuery(buf[:n], id, question) {
+			return append([]byte(nil), buf[:n]...), nil
+		}
+	}
+}
+
+// matchesQuery reports whether resp is a response with the id and the
+// single question of the query.
+func matchesQuery(resp []byte, id uint16, question dnsmessage.Question) bool {
+	if len(resp) < dnsHeaderSize {
+		return false
+	}
+	var p dnsmessage.Parser
+	h, err := p.Start(resp)
+	if err != nil || !h.Response || h.ID != id {
+		return false
+	}
+	got, err := p.Question()
+	if err != nil {
+		return false
+	}
+	return got.Type == question.Type && got.Class == question.Class &&
+		strings.EqualFold(got.Name.String(), question.Name.String())
+}
+
+// forwardPacketConn is the UDP listener of the gateway DNS service. It
+// answers the queries of dnsForwarder itself and returns every other
+// datagram to the DNS service.
+type forwardPacketConn struct {
+	net.PacketConn
+	forwarder *dnsForwarder
+}
+
+func (c *forwardPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	for {
+		n, addr, err := c.PacketConn.ReadFrom(p)
+		if err != nil {
+			return n, addr, err
+		}
+		q, ok := parseForwardedQuery(p[:n])
+		if !ok {
+			return n, addr, nil
+		}
+		c.forwarder.run(func() {
+			if resp := c.forwarder.answer(q, false); resp != nil {
+				_, _ = c.PacketConn.WriteTo(resp, addr)
+			}
+		})
+	}
+}
+
+// forwardListener is the TCP listener of the gateway DNS service.
+type forwardListener struct {
+	net.Listener
+	forwarder *dnsForwarder
+}
+
+func (l *forwardListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &forwardConn{Conn: conn, reader: bufio.NewReader(conn), forwarder: l.forwarder}, nil
+}
+
+// forwardConn is one DNS connection of the gateway. Its reader parses the
+// length-prefixed messages: it answers the queries of dnsForwarder inline,
+// which orders the response before the next query as in the DNS service, and
+// hands every other message to the DNS service with its length prefix.
+//
+// A forwarded query that takes long uses time of the read deadline that the
+// DNS service set for the next message; a client that reuses the connection
+// may have to reconnect.
+type forwardConn struct {
+	net.Conn
+	reader    *bufio.Reader
+	forwarder *dnsForwarder
+	// pending is the part of a message for the DNS service that Read did not
+	// hand over yet.
+	pending []byte
+}
+
+func (c *forwardConn) Read(p []byte) (int, error) {
+	for len(c.pending) == 0 {
+		var size [2]byte
+		if _, err := io.ReadFull(c.reader, size[:]); err != nil {
+			return 0, err
+		}
+		frame := make([]byte, 2+int(binary.BigEndian.Uint16(size[:])))
+		copy(frame, size[:])
+		if _, err := io.ReadFull(c.reader, frame[2:]); err != nil {
+			return 0, err
+		}
+		q, ok := parseForwardedQuery(frame[2:])
+		if !ok {
+			c.pending = frame
+			break
+		}
+		if resp := c.forwarder.answer(q, true); resp != nil {
+			framed := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(resp)), uint16(len(resp)))
+			if _, err := c.Conn.Write(append(framed, resp...)); err != nil {
+				return 0, err
+			}
+		}
+	}
+	n := copy(p, c.pending)
+	c.pending = c.pending[n:]
+	return n, nil
+}

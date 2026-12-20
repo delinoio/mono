@@ -75,6 +75,15 @@ message DeviceCapabilities {
   // Opaque Virtualization.framework hardware model data representations.
   repeated bytes macos_hardware_models = 7;
   repeated HypervisorCheck hypervisor_checks = 8;
+  // IDs of the sandboxes whose runtime create returned, so their disk setup
+  // was complete, before the agent measured free_disk_bytes. The agent
+  // captures the list before the measurement and sends both together; a
+  // sandbox that finished setup later is not listed. The scheduler stops
+  // deducting the disk of a CREATING base-image sandbox from free_disk_bytes
+  // only when this list names it. A report without the field lists none, so
+  // the deduction stays. Agent-channel only: the DeviceService never returns
+  // it.
+  repeated string disk_setup_complete_sandbox_ids = 9;
 }
 
 // Resources that the sandboxes of a device use together.

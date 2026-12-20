@@ -331,7 +331,10 @@ type snapshotReconcileResult struct {
 // list: an original copy of an exported snapshot keeps its record without a
 // device, a FAILED record (a create that failed) stays unchanged, any other
 // snapshot record is deleted with its templates, and an imported copy loses
-// its copy row. An unlisted record in CREATING becomes FAILED. Listed snapshots that the server still
+// its copy row. When the omitted copy was the last holder of a detached
+// snapshot whose export is not verified (not EXPORTED), the record is deleted
+// with its templates too, as the removal of the device does; another
+// registered copy or a verified export keeps it. An unlisted record in CREATING becomes FAILED. Listed snapshots that the server still
 // has in CREATING take the reported fields, and a listed snapshot whose
 // export is EXPORTING under another channel than channelID (or under no
 // recorded channel) becomes EXPORT_FAILED with a clean-up job for the
@@ -383,15 +386,18 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	// alternative the copy that the device lists would stay untracked and a
 	// later DeleteSnapshot fanout would miss it. A device without such a
 	// sandbox still cannot claim a copy of an EXPORT_FAILED snapshot.
+	//
+	// The second alternative of the WHERE clause only locks the snapshots of
+	// which this device holds a copy row, without selecting them for
+	// recovery: the copy-row pass at the end of this function may delete the
+	// record of a detached snapshot whose last copy the report omits, and it
+	// must find the row already locked in this statement's snapshot_id order,
+	// so that two reports never lock rows in crossing orders. The candidate
+	// column (the alternatives of reconcileCandidateCond) tells the rows apart.
 	rows, err := tx.Query(ctx, `SELECT snapshot_id::text, organization_id::text, state, export_state,
-			COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), device_id = $1 FROM snapshots
-		WHERE device_id = $1 OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $5
-			AND host_os = $6 AND arch = $7)
-			OR (export_device_id = $1 AND export_state = $8)
-			OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $9
-			AND host_os = $6 AND arch = $7
-			AND EXISTS (SELECT 1 FROM sandboxes sb WHERE sb.device_id = $1 AND sb.organization_id = $3
-				AND sb.resolved_snapshot_id = snapshots.snapshot_id))
+			COALESCE(export_command_id::text, ''), COALESCE(export_channel_id::text, ''), COALESCE(export_device_id::text, ''), device_id = $1, candidate
+		FROM snapshots CROSS JOIN LATERAL (SELECT `+reconcileCandidateCond+` AS candidate) c
+		WHERE candidate OR snapshot_id IN (SELECT snapshot_id FROM snapshot_copies WHERE device_id = $1)
 		ORDER BY snapshot_id FOR UPDATE`,
 		deviceID, readyIDs, devOrg, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_READY),
 		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), devHost, devArch,
@@ -403,15 +409,16 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	type snap struct {
 		id, org, command, channel, exportDevice string
 		state, export                           int16
-		owned                                   bool
+		owned, candidate                        bool
 	}
 	snaps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (snap, error) {
 		var sn snap
-		var owned *bool
-		if err := row.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &sn.exportDevice, &owned); err != nil {
+		var owned, candidate *bool
+		if err := row.Scan(&sn.id, &sn.org, &sn.state, &sn.export, &sn.command, &sn.channel, &sn.exportDevice, &owned, &candidate); err != nil {
 			return snap{}, err
 		}
 		sn.owned = owned != nil && *owned
+		sn.candidate = candidate != nil && *candidate
 		return sn, nil
 	})
 	if err != nil {
@@ -419,6 +426,10 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 	}
 	var result snapshotReconcileResult
 	for _, sn := range snaps {
+		if !sn.candidate {
+			// Locked for the copy-row pass below only.
+			continue
+		}
 		if !sn.owned && ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 			// The export of a snapshot that another device (or none) holds
 			// as the original runs on this device, which holds an imported
@@ -511,7 +522,7 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 			return snapshotReconcileResult{}, err
 		}
 	}
-	copyRows, err := tx.Query(ctx, "SELECT snapshot_id::text FROM snapshot_copies WHERE device_id = $1", deviceID)
+	copyRows, err := tx.Query(ctx, "SELECT snapshot_id::text FROM snapshot_copies WHERE device_id = $1 ORDER BY snapshot_id", deviceID)
 	if err != nil {
 		return snapshotReconcileResult{}, err
 	}
@@ -520,14 +531,59 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 		return snapshotReconcileResult{}, err
 	}
 	for _, id := range copies {
-		if _, ok := listed[id]; !ok {
-			if _, err := tx.Exec(ctx, "DELETE FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", id, deviceID); err != nil {
-				return snapshotReconcileResult{}, err
-			}
+		if _, ok := listed[id]; ok {
+			continue
+		}
+		// Lock the parent snapshot row before the copy row is deleted and
+		// before the other holders are read, in the order of the copy
+		// rows (snapshot_id), as removeDeviceTx and DeleteSnapshot do: the
+		// decision below reads the export state and the remaining copies, so
+		// they must not change until this transaction ends.
+		var org string
+		var detached bool
+		var export int16
+		err := tx.QueryRow(ctx, "SELECT organization_id::text, device_id IS NULL, export_state FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", id).Scan(&org, &detached, &export)
+		missing := errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !missing {
+			return snapshotReconcileResult{}, err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", id, deviceID); err != nil {
+			return snapshotReconcileResult{}, err
+		}
+		if missing || !detached || ownsandv1.SnapshotExportState(export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED {
+			// A snapshot with a device keeps its original copy there, and
+			// a verified export serves the snapshot without any local copy.
+			continue
+		}
+		// The snapshot is detached and not exported: the omitted copy may
+		// have been the last source. Another registered copy keeps it, as
+		// removeDeviceTx keeps it.
+		var held bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM snapshot_copies WHERE snapshot_id = $1)", id).Scan(&held); err != nil {
+			return snapshotReconcileResult{}, err
+		}
+		if held {
+			continue
+		}
+		// The copy row is already deleted, so the snapshot lists no holder:
+		// the reporting device is an extra recipient so that it still gets
+		// the snapshot-deleted event, as in the removal of its last holder.
+		if err := s.deleteSnapshotRecordTx(ctx, tx, org, id, deviceID); err != nil {
+			return snapshotReconcileResult{}, err
 		}
 	}
 	return result, nil
 }
+
+// reconcileCandidateCond selects the snapshots that reconcileSnapshotsTx
+// handles for the reporting device, with the arguments of its query: the
+// device's own snapshots, the recovery candidates, the exports that run on an
+// imported copy of the device and the EXPORT_FAILED snapshots that a sandbox
+// of the device was created from.
+const reconcileCandidateCond = `device_id = $1 OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $5
+		AND host_os = $6 AND arch = $7) OR (export_device_id = $1 AND export_state = $8)
+		OR (snapshot_id = ANY($2::uuid[]) AND organization_id = $3 AND state = $4 AND export_state = $9 AND host_os = $6 AND arch = $7
+		AND EXISTS (SELECT 1 FROM sandboxes sb WHERE sb.device_id = $1 AND sb.organization_id = $3 AND sb.resolved_snapshot_id = snapshots.snapshot_id))`
 
 // unknownSnapshotsTx returns the listed snapshot IDs that have no record.
 // The control plane creates the record of every snapshot before it sends

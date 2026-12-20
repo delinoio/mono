@@ -6,11 +6,15 @@ package dbtest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/delinoio/mono/servers/internal/dbfixture"
@@ -24,7 +28,33 @@ var fixture = dbfixture.Fixture{
 	EnvVar:     EnvTestDatabaseURL,
 	NamePrefix: "ownsand_test_",
 	Migrate:    migrate,
+	// NewURL clones a template database that carries every embedded
+	// migration instead of applying the migrations to each test database.
+	// Its name carries a hash of the migration files, so a changed
+	// migration builds a new template.
+	TemplateKey: migrationSetKey(),
 }
+
+// migrationSetKey returns the TemplateKey of the embedded migrations: a hash
+// of the names and contents of the migration files. The hash is computed
+// once and holds for the test process.
+var migrationSetKey = sync.OnceValue(func() string {
+	sum := sha256.New()
+	files := db.Migrations()
+	entries, err := fs.ReadDir(files, ".")
+	if err != nil {
+		panic(fmt.Sprintf("dbtest: list the embedded migrations: %v", err))
+	}
+	for _, e := range entries {
+		body, err := fs.ReadFile(files, e.Name())
+		if err != nil {
+			panic(fmt.Sprintf("dbtest: read the embedded migration %s: %v", e.Name(), err))
+		}
+		fmt.Fprintf(sum, "%s\x00%d\x00", e.Name(), len(body))
+		sum.Write(body)
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:16]
+})
 
 // URL returns the admin URL or skips the test.
 func URL(t testing.TB) string {

@@ -89,6 +89,7 @@ import {
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
   type OwnSandLink,
+  OwnSandLinkAlreadyExistsSchema,
   OwnSandLinkSchema,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
@@ -308,6 +309,7 @@ function emptyOrg(organizationId: string, name: string): OrgState {
       name,
       createTime: ts(),
       settings: {},
+      settingsRevision: 1n,
     }),
     members: [],
     invitations: [],
@@ -1454,7 +1456,16 @@ export function createMockTransport(
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
-        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
+        // Production records the owner with the organization's creation instant.
+        org.members.push(
+          newMembership(
+            id,
+            userId,
+            Role.OWNER,
+            "Mina Kim",
+            org.organization.createTime,
+          ),
+        );
         orgs.set(id, org);
         audit(
           org,
@@ -1473,7 +1484,7 @@ export function createMockTransport(
           const m = org.members.find((x) => x.member.userId === userId)?.member;
           return m === undefined ? [] : [withRole(org, m.role)];
         });
-        const p = page(mine, req);
+        const p = idCursorPage(mine, req, (o) => o.organizationId);
         return { organizations: p.items, nextPageToken: p.nextPageToken };
       },
       deleteOrganization(req) {
@@ -1538,6 +1549,7 @@ export function createMockTransport(
           org.organization.settings = create(OrganizationSettingsSchema, {
             maxDevSessionsPerUser: value,
           });
+          org.organization.settingsRevision += 1n;
           audit(
             org,
             AuditAction.ORGANIZATION_SETTINGS_CHANGED,
@@ -1856,6 +1868,22 @@ export function createMockTransport(
             "OwnSand rejected the API key",
             Code.InvalidArgument,
           );
+        if (req.createOnly) {
+          if (req.expectedOwnsandLinkId !== undefined)
+            throw new ConnectError(
+              "create_only cannot be combined with expected_ownsand_link_id",
+              Code.InvalidArgument,
+            );
+          // Like the control plane, a competing link stays unchanged and
+          // writes no audit event.
+          if (org.link !== undefined)
+            throw new ConnectError(
+              "the organization already has an OwnSand link; replace its key instead",
+              Code.FailedPrecondition,
+              undefined,
+              [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+            );
+        }
         requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (
           org.link !== undefined &&
@@ -2802,7 +2830,11 @@ export function createMockTransport(
               : now() + options.watchQueueEndsAfterMs;
           for (;;) {
             requireMembership();
+            // The server starts no further event after the rotation deadline,
+            // including the rest of a buffered batch, so end the stream
+            // cleanly instead of delivering what queued up before the check.
             while (queue.length > 0) {
+              if (endAt !== undefined && now() >= endAt) return;
               yield queue.shift()!;
               requireMembership();
             }
@@ -2985,7 +3017,9 @@ export function createMockTransport(
               ? req.states.includes(s.state)
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
-        const p = page(items, req);
+        // Page by the last returned ID, as the production API does, so deleting
+        // a listed session cannot skip a surviving one on the next page.
+        const p = idCursorPage(items, req, (s) => s.devSessionId);
         return {
           devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
           nextPageToken: p.nextPageToken,
@@ -3080,11 +3114,16 @@ export function createMockTransport(
           }
           start = index + 1;
         }
-        const end = start + size;
+        // As in the production API, a full page always returns the last event
+        // ID, even when no further event exists, so the following page can be
+        // empty. A short or empty page ends the list.
+        const pageEvents = events.slice(start, start + size);
         return {
-          events: events.slice(start, end),
+          events: pageEvents,
           nextPageToken:
-            end < events.length ? events[end - 1].auditEventId : "",
+            pageEvents.length === size
+              ? pageEvents[pageEvents.length - 1].auditEventId
+              : "",
         };
       },
     });

@@ -703,6 +703,58 @@ test("releases the last wait on a configured clean end", async () => {
   expect(rs.getTimerCount()).toBe(0);
 });
 
+// Buffer two queue events behind the snapshot, read the first one (which
+// starts the rotation clock), and report what the next read returns after
+// `advanceMs` of the 20 ms rotation period.
+async function readSecondBufferedEvent(advanceMs: number) {
+  const { stream, cancelRequest, context, pendingAbortListeners } = openWatch(
+    MOCK_IDS.acme,
+    { watchQueueEndsAfterMs: 20 },
+  );
+  await readSnapshot(stream);
+  await cancelRequest(MOCK_IDS.queuedJob);
+  await cancelRequest(MOCK_IDS.queuedAgent);
+  await expect(stream.next()).resolves.toMatchObject({
+    done: false,
+    value: {
+      event: {
+        case: "request",
+        value: {
+          requestId: MOCK_IDS.queuedJob,
+          state: RequestState.CANCELED,
+        },
+      },
+    },
+  });
+  rs.advanceTimersByTime(advanceMs);
+  const second = await stream.next();
+  expect(context.signal.aborted).toBe(false);
+  expect(pendingAbortListeners()).toBe(0);
+  expect(rs.getTimerCount()).toBe(0);
+  return second;
+}
+
+test("delivers a buffered event that is read before the rotation deadline", async () => {
+  await expect(readSecondBufferedEvent(19)).resolves.toMatchObject({
+    done: false,
+    value: {
+      event: {
+        case: "request",
+        value: {
+          requestId: MOCK_IDS.queuedAgent,
+          state: RequestState.CANCELED,
+        },
+      },
+    },
+  });
+});
+
+test("ends cleanly at the rotation deadline without delivering a buffered event", async () => {
+  await expect(readSecondBufferedEvent(20)).resolves.toMatchObject({
+    done: true,
+  });
+});
+
 // Capture the mock's organization-to-watchers map. The mock registers it with
 // `Map.prototype.set` when a stream opens, so spy on that call and keep the
 // receiver of every call that stores a Set of watchers.

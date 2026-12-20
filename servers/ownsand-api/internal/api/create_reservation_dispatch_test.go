@@ -125,7 +125,7 @@ func TestCreateSandboxSkipsReconciledReservation(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertTerminal(replay.Msg.GetSandbox())
-			assertNoCreateCommands(t, agent)
+			assertNoCreateCommands(t, agent, firstNoCreateSequence)
 
 			next, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(newRequest()))
 			if err != nil {

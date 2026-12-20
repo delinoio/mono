@@ -29,6 +29,46 @@ func localCmdRunner(dir string) guestExec {
 	}
 }
 
+// scriptRemovalRunner wraps a guestExec for the "script removed later" case.
+// It removes the setup script, as the guest's SetupComplete.cmd does, at the
+// first probe that finds the script present, so the test does not depend on a
+// wall-clock delay. It records the script probe results and any command that
+// would touch an answer file before a probe has reported the script absent.
+// The cleanup runs its commands one at a time, so the fields need no lock.
+type scriptRemovalRunner struct {
+	inner      guestExec
+	probe      string // the cmd.exe argument of the probe of the script
+	scriptPath string // the host path of the script
+	// scriptProbes holds the exit code of every probe of the script.
+	scriptProbes []int64
+	// removed is set once the runner has deleted the script.
+	removed bool
+	// early lists the commands that ran before an absent probe of the script.
+	early []string
+}
+
+func (r *scriptRemovalRunner) run(ctx context.Context, command []string) (int64, error) {
+	isScriptProbe := len(command) > 2 && command[2] == r.probe
+	absentSeen := len(r.scriptProbes) > 0 && r.scriptProbes[len(r.scriptProbes)-1] == setupProbeAbsent
+	if !isScriptProbe && !absentSeen {
+		r.early = append(r.early, strings.Join(command, " "))
+	}
+	code, err := r.inner(ctx, command)
+	if err != nil || !isScriptProbe {
+		return code, err
+	}
+	r.scriptProbes = append(r.scriptProbes, code)
+	if code == setupProbePresent && !r.removed {
+		// The script disappears after this probe saw it, so the next probe is
+		// the first one that can report the absence.
+		if err := os.Remove(r.scriptPath); err != nil {
+			return 0, err
+		}
+		r.removed = true
+	}
+	return code, nil
+}
+
 type cleanupFixture struct {
 	dir     string
 	targets setupCleanupTargets
@@ -78,16 +118,21 @@ func TestCleanupSetupFilesWindowsFixture(t *testing.T) {
 		script := f.write(t, f.targets.Script)
 		answer1 := f.write(t, f.targets.Answers[0])
 		answer2 := f.write(t, f.targets.Answers[1])
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			_ = os.Remove(script)
-		}()
-		start := time.Now()
-		if err := f.cleanup(t.Context(), 30*time.Second); err != nil {
+		runner := &scriptRemovalRunner{
+			inner:      localCmdRunner(f.dir),
+			probe:      setupProbeCommand(f.targets.Script)[2],
+			scriptPath: script,
+		}
+		err := cleanupSetupFiles(t.Context(), discardLogger(), runner.run, f.targets, 30*time.Second, 50*time.Millisecond)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if time.Since(start) < 300*time.Millisecond {
-			t.Errorf("cleanup returned after %v, before the script was gone", time.Since(start))
+		// The cleanup must see the real script present, then the real absence.
+		if got := runner.scriptProbes; len(got) != 2 || got[0] != setupProbePresent || got[1] != setupProbeAbsent {
+			t.Errorf("script probe results = %v, want [%d %d]", got, setupProbePresent, setupProbeAbsent)
+		}
+		if len(runner.early) != 0 {
+			t.Errorf("commands ran before the script was reported absent: %q", runner.early)
 		}
 		for _, p := range []string{script, answer1, answer2} {
 			if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {

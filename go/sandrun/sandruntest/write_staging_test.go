@@ -263,17 +263,26 @@ func mkdirFixture(t *testing.T, path string) {
 	}
 }
 
-// fixtureTempDir returns a t.TempDir whose mode is explicitly 0o700. A
-// restrictive umask (for example 0400) leaves the directory and the
-// testing-owned parent without owner read permission, so the parent is
-// restored before the framework removes it.
+// fixtureTempDir returns a fixture-owned directory whose mode is explicitly
+// 0o700. It does not use t.TempDir: that helper creates a numbered child
+// inside a testing-owned parent, and a umask that masks owner search (for
+// example 0100) leaves the parent unsearchable, so the child mkdir fails
+// before this helper could repair any mode. The directory is created directly
+// in the temporary directory and chmod does not need search permission on the
+// directory itself. Cleanup restores the owner mode before removal because
+// umasks such as 0400 also strip owner read from the directory.
 func fixtureTempDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	parent := filepath.Dir(dir)
+	dir, err := os.MkdirTemp("", "sandruntest-write-")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		if err := os.Chmod(parent, 0o700); err != nil {
-			t.Errorf("restore %q: %v", parent, err)
+		if err := os.Chmod(dir, 0o700); err != nil && !os.IsNotExist(err) {
+			t.Errorf("restore %q: %v", dir, err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove %q: %v", dir, err)
 		}
 	})
 	if err := os.Chmod(dir, 0o700); err != nil {

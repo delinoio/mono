@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,10 +99,18 @@ func exportErrorAfterClaim(t *testing.T, env *testenv.Env, c *testenv.Clients, o
 	})
 }
 
+// saturationSetupTimeout bounds the setup of saturate. The setup fails with
+// a diagnostic at this bound when the writer never stalls in the transport,
+// instead of waiting until the package timeout.
+const saturationSetupTimeout = 60 * time.Second
+
 // saturate stops the agent from reading its channel and fills the transport
 // and the outbound queue of its channel, so that the next Send waits for
 // room that never comes. The fill uses a caller deadline that is shorter
 // than the queue-full wait, so it does not close the channel itself.
+//
+// It returns only when the server writer is blocked in the transport behind a
+// full queue (see fillUntilWriterStalled), not merely when sends timed out.
 func saturate(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) {
 	t.Helper()
 	// The acknowledgement is the last envelope that the agent reads. The
@@ -115,39 +125,77 @@ func saturate(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) {
 	if conn == nil {
 		t.Fatal("the device has no channel")
 	}
+	if err := fillUntilWriterStalled(conn, agent, saturationSetupTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fillUntilWriterStalled fills the channel of a stalled agent and returns nil
+// only after it observed that the server writer cannot take an envelope from
+// the full outbound queue: the writer was inside one transport write for
+// the whole of saturationConfirmations consecutive fill sends that all
+// timed out, and the agent, which does not read, withholds the flow-control
+// credit that the write waits for. It returns an error when that state is not
+// reached within bound.
+//
+// A timed-out send alone does not prove the stall. The writer goroutine can
+// be descheduled while the queue is full and take one envelope later, so the
+// send of the test would then succeed. A write that is in flight cannot
+// finish before the transport grants credit, and the writer takes no envelope
+// while it is in that write. The write is identified by its call number, so a
+// writer that finished one write and started the next in between does not
+// count. A timeout while no write is in flight proves nothing and does not
+// count either: the writer is then before its next write, however long the
+// scheduler delays it.
+func fillUntilWriterStalled(conn *hub.Conn, agent *testenv.FakeAgent, bound time.Duration) error {
 	// Large envelopes fill the HTTP/2 flow-control window of the stalled
 	// stream, then the 256 envelope queue. The payload is random because
 	// Connect compresses the messages and a repeated byte would shrink to
 	// almost nothing.
 	payload := make([]byte, 32<<10)
 	if _, err := rand.Read(payload); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	big := &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{
 		StunUrls: []string{hex.EncodeToString(payload)},
 	}}}
-	// One send that times out is not proof of a full queue: on a loaded
-	// machine the writer goroutine can be descheduled for longer than the
-	// send deadline while it still drains, and the room that it frees later
-	// would let the send of the test succeed. The channel counts as
-	// saturated after several consecutive timeouts.
-	timeouts := 0
-	for i := 0; ; i++ {
-		if i > 2000+saturationConfirmations {
-			t.Fatal("the stalled channel never filled")
+	deadline := time.Now().Add(bound)
+	accepted, timeouts := 0, 0
+	// stalledWrite is the write that was in flight when the current run of
+	// timed-out sends began.
+	var stalledWrite uint64
+	for {
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("the writer of the channel did not stall in the transport within %s (accepted fill sends: %d, consecutive confirmed timeouts: %d, write in flight: %d)",
+				bound, accepted, timeouts, agent.WriteInFlight())
+		}
+		if timeouts == 0 {
+			stalledWrite = agent.WriteInFlight()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), saturationQueueFullWait/4)
 		err := conn.Send(ctx, big)
 		cancel()
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
+			if stalledWrite == 0 {
+				continue
+			}
 			if timeouts++; timeouts >= saturationConfirmations {
-				return
+				if agent.WriteInFlight() == stalledWrite {
+					return nil
+				}
+				// The write that the run began with ended, so the writer was
+				// not stalled throughout. Start a new run.
+				timeouts = 0
 			}
 		case err != nil:
-			t.Fatalf("fill send %d: %v", i, err)
+			return fmt.Errorf("fill send %d: %w", accepted, err)
 		default:
+			accepted++
 			timeouts = 0
+			if accepted > 2000 {
+				return errors.New("the stalled channel never filled")
+			}
 		}
 	}
 }
@@ -437,21 +485,53 @@ func TestImportCreateAdmissionDeadlineFailsCreate(t *testing.T) {
 	}
 }
 
-// logHasEvent reports whether a log line records the event for the sandbox.
-func logHasEvent(logs, event, sandboxID string) bool {
+// fixtureLogRecord holds the top-level fields of one JSON log record of the
+// test environment that the fixture predicates compare.
+type fixtureLogRecord struct {
+	Msg       string `json:"msg"`
+	SandboxID string `json:"sandbox_id"`
+	Error     string `json:"error"`
+}
+
+// decodeFixtureLogs decodes every complete JSON record of logs. A line that
+// is not a complete JSON object, such as a record that is still being written
+// when the buffer is read, is skipped.
+func decodeFixtureLogs(logs string) []fixtureLogRecord {
+	var records []fixtureLogRecord
 	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, event) && strings.Contains(line, sandboxID) {
+		var record fixtureLogRecord
+		if json.Unmarshal([]byte(line), &record) == nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// logHasEvent reports whether one log record has the event as its message
+// and the sandbox as its sandbox_id.
+func logHasEvent(logs, event, sandboxID string) bool {
+	for _, record := range decodeFixtureLogs(logs) {
+		if record.Msg == event && record.SandboxID == sandboxID {
 			return true
 		}
 	}
 	return false
 }
 
-// logHasSendFailure reports whether a log line records a failed command send
-// for the sandbox with the context deadline as its error.
+// pgxTimeoutDeadlineError is the error text of a context deadline that pgx
+// reports for a database call: pgconn wraps the context error with a
+// "timeout" prefix. The create admission path logs this form because its
+// database call, not the send itself, hits the deadline.
+var pgxTimeoutDeadlineError = "timeout: " + context.DeadlineExceeded.Error()
+
+// logHasSendFailure reports whether one log record has agent_command_send_failed
+// as its message, the sandbox as its sandbox_id and the context deadline as its
+// error: exactly the text of context.DeadlineExceeded, or the same deadline
+// as pgx reports it.
 func logHasSendFailure(logs, sandboxID string) bool {
-	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, "agent_command_send_failed") && strings.Contains(line, sandboxID) && strings.Contains(line, context.DeadlineExceeded.Error()) {
+	for _, record := range decodeFixtureLogs(logs) {
+		if record.Msg == "agent_command_send_failed" && record.SandboxID == sandboxID &&
+			(record.Error == context.DeadlineExceeded.Error() || record.Error == pgxTimeoutDeadlineError) {
 			return true
 		}
 	}

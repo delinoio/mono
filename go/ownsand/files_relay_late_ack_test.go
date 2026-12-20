@@ -43,6 +43,27 @@ func (l *lateWriteInterceptor) install(c *Client, baseURL string) {
 	c.relay = ownsandv1connect.NewRelayServiceClient(c.httpClient, baseURL, c.interceptors, connect.WithInterceptors(unary))
 }
 
+// cancelWhenTaken calls cancel once the interceptor has taken the held call.
+// The returned channel closes when the helper returns, which happens after
+// the cancel call or when ctx ends first.
+func (l *lateWriteInterceptor) cancelWhenTaken(ctx context.Context, cancel context.CancelFunc) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Millisecond) // wait for the transport to take the call
+		defer ticker.Stop()
+		for l.late.Load() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+		cancel()
+	}()
+	return done
+}
+
 func TestWriteFileRelayLateAckRetriesSameChunk(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -101,12 +122,11 @@ func TestWriteFileRelayLateAckAfterCallerCancel(t *testing.T) {
 	lt.install(c, cp.srv.URL)
 	s := cp.handle(t, c)
 	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		for lt.late.Load() {
-			time.Sleep(time.Millisecond) // wait for the transport to take the call
-		}
-		cancel()
-	}()
+	// ctx derives from t.Context(), which ends before cleanups run, so the
+	// helper also stops when the write fails before the interceptor takes the
+	// call. The cleanup waits for it so that it never outlives the test.
+	helperDone := lt.cancelWhenTaken(ctx, cancel)
+	t.Cleanup(func() { <-helperDone })
 	var progressCalls atomic.Int32
 	err := s.WriteFileBytes(ctx, "/w", []byte("ab"), WriteOptions{
 		Mode:       0o644,
@@ -129,5 +149,23 @@ func TestWriteFileRelayLateAckAfterCallerCancel(t *testing.T) {
 	}
 	if n := len(cp.agent.writeRequests()); n != 1 {
 		t.Fatalf("got %d write requests, want 1 (no retry after the caller cancelled)", n)
+	}
+}
+
+func TestLateWriteInterceptorCancelHelperStopsWhenWriteEndsEarly(t *testing.T) {
+	t.Parallel()
+	lt := &lateWriteInterceptor{}
+	lt.late.Store(true) // the interceptor never takes the call
+	ctx, endWrite := context.WithCancel(t.Context())
+	cancelCalls := atomic.Int32{}
+	done := lt.cancelWhenTaken(ctx, func() { cancelCalls.Add(1) })
+	endWrite() // the write returned early, so the caller context ended
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel helper still running after the write context ended")
+	}
+	if n := cancelCalls.Load(); n != 0 {
+		t.Fatalf("cancel called %d times, want 0 when the interceptor never took the call", n)
 	}
 }

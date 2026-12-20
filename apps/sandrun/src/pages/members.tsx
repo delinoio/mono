@@ -327,6 +327,7 @@ function Invitations({
     queryFn: async ({ signal }) => {
       const invitations = await collect(
         paginate(
+          method.input,
           (request, options) =>
             callUnaryMethod(transport, method, request, options),
           input,

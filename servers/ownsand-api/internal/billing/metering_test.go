@@ -83,6 +83,10 @@ type fakeAccounts struct {
 	// does for a balance at its lower bound. Reports before such a report in
 	// the request stay stored, like in accounts-api.
 	belowMinimum map[reportKey]bool
+	// rejectionReason, when set, replaces the reason of the rejection detail
+	// that the fake attaches for a belowMinimum key. A test uses it to send a
+	// reason that the reporter does not support.
+	rejectionReason *accountsv1.UsageReportRejectionReason
 	// beforeRequest, when set before the first request, runs at the start of
 	// every ReportUsage call, before the fake takes its lock and counts the
 	// request. A test uses it to hold an RPC in flight.
@@ -121,8 +125,12 @@ func (f *fakeAccounts) ReportUsage(_ context.Context, req *connect.Request[accou
 		k := reportKey{r.GetOrganizationId(), r.GetMeter(), ws}
 		if _, stored := f.reports[k]; !stored && f.belowMinimum[k] {
 			rejected := connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("reports[%d]: the balance would fall below the minimum", i))
+			reason := accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM
+			if f.rejectionReason != nil {
+				reason = *f.rejectionReason
+			}
 			if detail, derr := connect.NewErrorDetail(&accountsv1.UsageReportRejection{
-				Reason:      accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM,
+				Reason:      reason,
 				ReportIndex: int32(i),
 			}); derr == nil {
 				rejected.AddDetail(detail)
@@ -595,6 +603,56 @@ func TestReportDefersOnlyTheRowBelowTheMinimumBalance(t *testing.T) {
 	}
 	if r := accounts.report(org1, meter, window(2)); r == nil || r.GetQuantity() != 1 || r.GetAmountUsdMicros() != 1 {
 		t.Fatalf("accounts-api report = %v", r)
+	}
+}
+
+// TestReportRetriesTheWholeBatchForAnUnsupportedRejectionReason covers a
+// failed_precondition rejection whose reason is not BALANCE_BELOW_MINIMUM.
+// The contract names the committed rows only for that reason, so the reporter
+// keeps every row of the batch eligible for retry, acknowledges nothing and
+// returns the original error.
+func TestReportRetriesTheWholeBatchForAnUnsupportedRejectionReason(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		reason accountsv1.UsageReportRejectionReason
+	}{
+		{"unspecified", accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_UNSPECIFIED},
+		{"unrecognized", accountsv1.UsageReportRejectionReason(99)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, t0.Add(30*time.Minute))
+			accounts, client := newFakeAccounts(t)
+			ctx := context.Background()
+			f.seedOutbox(t, org1, classA, t0, 2)
+			meter := accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC
+			window := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Minute) }
+			reason := tc.reason
+			accounts.rejectionReason = &reason
+			accounts.setBelowMinimum(org1, meter, window(1), true)
+
+			err := f.metering(client).Report(ctx)
+			if err == nil || connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "the balance would fall below the minimum") {
+				t.Fatalf("report error = %v, want the original failed_precondition error", err)
+			}
+			for i := range 2 {
+				s, ok := f.outbox(t, org1, classA, window(i))
+				if !ok || s.reported || s.attempts != 1 || !s.next.After(f.clock.Now()) || s.quantity != 1 || s.amount != 1 {
+					t.Fatalf("row %d after the unsupported rejection: %+v (found %t), want unreported with one attempt and a back-off", i, s, ok)
+				}
+			}
+			if requests, _ := accounts.count(); requests != 1 {
+				t.Fatalf("requests = %d, want 1 (no resend of a suffix)", requests)
+			}
+			logs := f.logText()
+			if strings.Contains(logs, `"msg":"billing_usage_report_rejected"`) || strings.Contains(logs, `"msg":"billing_usage_reported"`) {
+				t.Errorf("an unsupported rejection must not log a deferral or an acknowledgement:\n%s", logs)
+			}
+			if got := strings.Count(logs, `"msg":"billing_usage_report_failed"`); got != 2 {
+				t.Errorf("billing_usage_report_failed logs = %d, want 2", got)
+			}
+		})
 	}
 }
 

@@ -179,11 +179,21 @@ function scanReferenceDefinitions(
   return definitions;
 }
 
+// CommonMark: when a link forms, every earlier `[` opener goes inactive so
+// that no link contains another link. `![` openers are unaffected.
+function deactivateLinkOpeners(openers) {
+  for (const opener of openers)
+    if (opener.token === "[") opener.inactive = true;
+}
+
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
 // `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
-// `]` without an opener and an opener in an earlier block are prose. `scan`
+// `]` without an opener and an opener in an earlier block are prose. Links
+// cannot contain links: once a link forms, every earlier `[` opener goes
+// inactive, so its `]` closes nothing and its destination is prose, while an
+// earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
 // lines, the ranges of the blocks that hold inline content and the HTML
 // comment ranges. Text between those block ranges (for example a raw HTML
@@ -262,6 +272,8 @@ function markdownLinkNodes(
     } else if (token === "]" && openers.length) {
       const opener = openers.pop();
       const kind = opener.token === "[" ? "link" : "image";
+      // An opener that a link deactivated consumes its `]` and forms nothing.
+      if (opener.inactive) continue;
       const link =
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1);
@@ -274,6 +286,7 @@ function markdownLinkNodes(
           end: link.end,
           destination: text.slice(link.start, link.end),
         });
+        if (kind === "link") deactivateLinkOpeners(openers);
         continue;
       }
       // Full, collapsed and shortcut references resolve through a definition.
@@ -300,6 +313,7 @@ function markdownLinkNodes(
         end: opener.start,
         destination: labels.get(identifier).destination,
       });
+      if (kind === "link") deactivateLinkOpeners(openers);
     }
   }
   // An image destination is an asset, not a document route. A definition that
@@ -317,6 +331,17 @@ function markdownLinkRanges(text, scan) {
     .filter(({ type }) => type !== "reference")
     .map(({ start, end }) => ({ start, end }));
 }
+
+// How a route candidate is written, which decides how its route identity is
+// read: a Markdown destination has backslash escapes and character
+// references, a single-quoted YAML scalar escapes its quote by doubling it,
+// and every other YAML spelling is taken as written (other YAML escape forms
+// are not decoded).
+const DestinationSyntax = Object.freeze({
+  Markdown: "markdown",
+  YamlSingleQuoted: "yaml-single-quoted",
+  YamlLiteral: "yaml-literal",
+});
 
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
@@ -336,7 +361,7 @@ function* inlineDocumentLinks(text, scan) {
         (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
-      yield { start, end, destination };
+      yield { start, end, destination, syntax: DestinationSyntax.Markdown };
   }
 }
 
@@ -398,12 +423,17 @@ function blockScalarEnd(yamlText, index) {
 // sequence entry and a block scalar header never start with `/`, `"` or `'`
 // followed by a plain scalar, so they stay a nested structure that the main
 // loop keeps scanning. `cursor` is the offset after the key's colon and
-// whitespace.
-function continuedLinkValueStart(yamlText, keyIndex, cursor) {
+// whitespace. Inside a flow collection (`inFlow`), the key can follow other
+// entries on its line and the value can continue on any later line, because
+// the delimiters, not the indentation, end the collection.
+function continuedLinkValueStart(yamlText, keyIndex, cursor, inFlow) {
   const lineStart = yamlText.lastIndexOf("\n", keyIndex - 1) + 1;
-  // Only a key that owns its line, after optional sequence markers, takes a
-  // value from the lines below it.
-  if (!/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex)))
+  // Only a block key that owns its line, after optional sequence markers,
+  // takes a value from the lines below it.
+  if (
+    !inFlow &&
+    !/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex))
+  )
     return -1;
   const keyColumn = keyIndex - lineStart;
   let position = cursor;
@@ -418,13 +448,15 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor) {
   while (position < yamlText.length) {
     const next = yamlText.indexOf("\n", position + 1);
     const lineEnd = next === -1 ? yamlText.length : next;
-    const line = yamlText.slice(position + 1, lineEnd).replace(/\r$/u, "");
+    // The line starts after the `\n` at `position`, whatever its line ending.
+    const valueLineStart = position + 1;
+    const line = yamlText.slice(valueLineStart, lineEnd).replace(/\r$/u, "");
     position = lineEnd;
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const indent = line.match(/^ */u)[0].length;
-    if (indent <= keyColumn || !/^["'/]/u.test(trimmed)) return -1;
-    return lineEnd - line.length + indent;
+    if ((!inFlow && indent <= keyColumn) || !/^["'/]/u.test(trimmed)) return -1;
+    return valueLineStart + indent;
   }
   return -1;
 }
@@ -433,8 +465,8 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor) {
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
 // field. A quoted value keeps its quotes and a plain value inside a flow
-// collection stops before `,`, `]` or `}`. A block value can continue on the
-// next line after the key and an optional comment. The offsets are relative to
+// collection stops before `,`, `]` or `}`. A value can continue on the
+// next line after the key and an optional comment, in a block or flow mapping. The offsets are relative to
 // the slice.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
@@ -461,8 +493,12 @@ function* frontmatterLinkValues(yamlText) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
       const valueCursor = cursor;
-      const continued =
-        flowDepth === 0 ? continuedLinkValueStart(yamlText, index, cursor) : -1;
+      const continued = continuedLinkValueStart(
+        yamlText,
+        index,
+        cursor,
+        flowDepth > 0,
+      );
       if (continued !== -1) cursor = continued;
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
@@ -475,12 +511,17 @@ function* frontmatterLinkValues(yamlText) {
       if (quote === '"' || quote === "'") {
         start++;
         end = start;
-        while (
-          end < yamlText.length &&
-          yamlText[end] !== quote &&
-          !/[\r\n]/u.test(yamlText[end])
-        )
+        while (end < yamlText.length && !/[\r\n]/u.test(yamlText[end])) {
+          if (yamlText[end] === quote) {
+            // A doubled quote is the escaped quote of a single-quoted scalar.
+            if (quote === "'" && yamlText[end + 1] === "'") {
+              end += 2;
+              continue;
+            }
+            break;
+          }
           end++;
+        }
         if (yamlText[end] !== quote) end = start;
       } else {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
@@ -498,7 +539,16 @@ function* frontmatterLinkValues(yamlText) {
         index = Math.max(valueCursor, index + key[0].length);
         continue;
       }
-      if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
+      if (/^\/(?!\/)/u.test(destination))
+        yield {
+          start,
+          end,
+          destination,
+          syntax:
+            quote === "'"
+              ? DestinationSyntax.YamlSingleQuoted
+              : DestinationSyntax.YamlLiteral,
+        };
       index = Math.max(end, index + key[0].length);
       continue;
     }
@@ -543,10 +593,12 @@ function documentRoutes(text, scan) {
   const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const { start, end, destination } of frontmatterLinkValues(
-      match[1] ?? "",
-    ))
-      routes.push({ start: start + offset, end: end + offset, destination });
+    for (const route of frontmatterLinkValues(match[1] ?? ""))
+      routes.push({
+        ...route,
+        start: route.start + offset,
+        end: route.end + offset,
+      });
   }
   routes.sort((left, right) => left.start - right.start);
   // A frontmatter value that is also a Markdown destination counts once.
@@ -655,6 +707,10 @@ function containerKind(value) {
 
 function validateFrontmatter(source, target, key) {
   if (typeof source === "string" && TEXT_FIELDS.has(key)) {
+    // A blank source field (an empty `alt` on a decorative image) has no text
+    // to translate, so the same blank value is the only faithful translation.
+    // Any other target keeps the nonempty-text check below.
+    if (!source.trim() && target === source) return;
     if (typeof target !== "string" || !target.trim())
       throw new Error("Invalid translated frontmatter text.");
     validateBareUrls(source, target);
@@ -811,24 +867,104 @@ function maskCode(text, replace) {
 const SOURCE_ONLY_SECTION =
   /^<!-- i18n:source-only ([a-z][a-z0-9-]*) -->\r?\n([\s\S]*?)^<!-- i18n:end -->(?:\r?\n|$)(?:\r?\n)?/gmu;
 
+const LIST_MARKER = /^( {0,3})([-+*]|\d{1,9}[.)])( {1,4}(?=\S)| {5,}|\t|$)/u;
+const THEMATIC_BREAK =
+  /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
+// A non-blank line that cannot continue a paragraph lazily: it starts a
+// quote, heading, fence or HTML block, so it closes an open list.
+const LAZY_BREAK = /^ {0,3}(?:>|#{1,6}(?:\s|$)|```|~~~|<)/u;
+
+function indentWidth(line) {
+  return line.match(/^[ \t]*/u)[0].replace(/\t/gu, "    ").length;
+}
+
+// A list item marker with its list kind (the bullet character or the ordered
+// delimiter) and the column where the item content starts.
+function listMarker(line) {
+  if (THEMATIC_BREAK.test(line)) return null;
+  const match = LIST_MARKER.exec(line);
+  if (!match) return null;
+  const [, indent, marker, spacing] = match;
+  const gap = spacing.length >= 5 || !spacing.trim() ? 1 : spacing.length || 1;
+  return {
+    kind: /^\d/u.test(marker) ? marker.slice(-1) : marker,
+    contentIndent: indent.length + marker.length + gap,
+  };
+}
+
+// The list that is still open at the end of `text`: the last item at the top
+// level of the document, or null when a later block closed it.
+function openList(text) {
+  let list = null;
+  let afterBlank = true;
+  for (const line of text.split(/\r?\n/u)) {
+    if (!line.trim()) {
+      afterBlank = true;
+      continue;
+    }
+    const marker = listMarker(line);
+    if (list && indentWidth(line) >= list.contentIndent) {
+      // Content of the current item, including a nested list.
+    } else if (marker) {
+      list = marker;
+    } else if (!(list && !afterBlank && !LAZY_BREAK.test(line))) {
+      // A lazy paragraph continuation keeps the list open; any other line ends it.
+      list = null;
+    }
+    afterBlank = false;
+  }
+  return list;
+}
+
+// True when `chunk` starts (after blank lines) with a line that would join
+// `list` in a projection that has no block between them: a sibling item of
+// the same kind, or content that is indented enough to belong to the item.
+function joinsList(list, chunk) {
+  const line = chunk.split(/\r?\n/u).find((candidate) => candidate.trim());
+  if (line === undefined) return false;
+  if (indentWidth(line) >= list.contentIndent) return true;
+  return listMarker(line)?.kind === list.kind;
+}
+
 // Removes the source-only sections from a masked document. Each section is
 // a block boundary in the source: its marker comments end any paragraph
-// around them. When both neighbours of a removed section are non-blank lines,
-// plain removal would join them into one paragraph or turn a paragraph plus
-// `---` into a setext heading. In that case one blank line replaces the
-// section, so the shared blocks keep their roles. A section at the start or
-// end of the document, or next to a blank line, is removed as before, so the
-// projection (and its fingerprint) stays unchanged there.
+// or list around them. When both neighbours of a removed section are
+// non-blank lines, plain removal would join them into one paragraph or turn a
+// paragraph plus `---` into a setext heading. In that case one blank line
+// replaces the section, so the shared blocks keep their roles. A section at
+// the start or end of the document, or next to a blank line, is removed as
+// before, so the projection (and its fingerprint) stays unchanged there.
+//
+// A list is the exception that a blank line does not fix: the items on both
+// sides of the section would merge into one loose list, with the numbering of
+// the first one. When a list is open before the section and the next kept
+// block would join it, the projection holds an empty HTML comment between
+// blank lines instead. That comment is a block that ends the list, as the
+// section did, and it renders nothing.
 function removeSourceOnlySections(masked, onSection) {
   let projected = "";
   let from = 0;
   // True while the last kept line is non-blank and a section was removed
   // directly after it, so the next kept line needs a boundary.
   let boundaryPending = false;
+  // The list that was open when a section was removed after it.
+  let listPending = null;
   const keep = (chunk) => {
     if (!chunk) return;
+    const blank = !chunk.trim();
+    const eol =
+      projected.includes("\r\n") || chunk.includes("\r\n") ? "\r\n" : "\n";
+    if (listPending && !blank) {
+      if (joinsList(listPending, chunk)) {
+        if (!/(?:^|\n)[ \t]*\r?\n$/u.test(projected)) projected += eol;
+        projected += `<!-- -->${eol}${eol}`;
+        chunk = chunk.replace(/^(?:[ \t]*\r?\n)+/u, "");
+        boundaryPending = false;
+      }
+      listPending = null;
+    }
     if (boundaryPending && !/^[ \t]*(?:\r?\n|$)/u.test(chunk)) {
-      projected += chunk.includes("\r\n") ? "\r\n" : "\n";
+      projected += eol;
     }
     boundaryPending = false;
     projected += chunk;
@@ -843,6 +979,7 @@ function removeSourceOnlySections(masked, onSection) {
       .pop();
     if (projected && !boundaryPending && /\S/u.test(lastLine))
       boundaryPending = true;
+    listPending = openList(projected);
   }
   keep(masked.slice(from));
   return projected;
@@ -868,10 +1005,121 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
-function routeFromDestination(destination) {
-  return documentRoute(
-    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
+// Named character references that a destination can use for a character that
+// is allowed in a path (the HTML names of ASCII punctuation and no-break
+// space). A reference outside this table stays literal text, so a route that
+// it names is not matched; add names here when a documentation path needs
+// them.
+const NAMED_CHARACTER_REFERENCES = new Map(
+  Object.entries({
+    excl: "!",
+    quot: '"',
+    QUOT: '"',
+    num: "#",
+    dollar: "$",
+    percnt: "%",
+    amp: "&",
+    AMP: "&",
+    apos: "'",
+    lpar: "(",
+    rpar: ")",
+    ast: "*",
+    midast: "*",
+    plus: "+",
+    comma: ",",
+    period: ".",
+    sol: "/",
+    colon: ":",
+    semi: ";",
+    lt: "<",
+    LT: "<",
+    equals: "=",
+    gt: ">",
+    GT: ">",
+    quest: "?",
+    commat: "@",
+    lsqb: "[",
+    lbrack: "[",
+    bsol: "\\",
+    rsqb: "]",
+    rbrack: "]",
+    Hat: "^",
+    lowbar: "_",
+    UnderBar: "_",
+    grave: "`",
+    DiacriticalGrave: "`",
+    lcub: "{",
+    lbrace: "{",
+    verbar: "|",
+    vert: "|",
+    VerticalLine: "|",
+    rcub: "}",
+    rbrace: "}",
+    nbsp: "\u00a0",
+  }),
+);
+
+// A backslash escape of ASCII punctuation, a numeric character reference
+// (1-6 hex or 1-7 decimal digits) or a named character reference.
+const MARKDOWN_ESCAPE_OR_REFERENCE =
+  /\\([!-/:-@[-`{-~])|&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|([A-Za-z][A-Za-z0-9]*));/gu;
+
+// A numeric reference to a control, surrogate, noncharacter or out-of-range
+// code point reads as U+FFFD, as a CommonMark renderer reads it.
+function numericCharacterReference(codePoint) {
+  const lowBits = codePoint & 0xffff;
+  return codePoint < 9 ||
+    codePoint === 11 ||
+    (codePoint > 13 && codePoint < 32) ||
+    (codePoint > 126 && codePoint < 160) ||
+    (codePoint > 0xd7ff && codePoint < 0xe000) ||
+    (codePoint > 0xfdcf && codePoint < 0xfdf0) ||
+    lowBits === 0xffff ||
+    lowBits === 0xfffe ||
+    codePoint > 0x10ffff
+    ? "\ufffd"
+    : String.fromCodePoint(codePoint);
+}
+
+// The text that a Markdown renderer makes of a written destination. One pass
+// reads each escape and reference, so `\&amp;` stays the text `&amp;`.
+function markdownDestinationText(destination) {
+  return destination.replace(
+    MARKDOWN_ESCAPE_OR_REFERENCE,
+    (written, escaped, hex, decimal, name) => {
+      if (escaped !== undefined) return escaped;
+      if (hex !== undefined)
+        return numericCharacterReference(parseInt(hex, 16));
+      if (decimal !== undefined)
+        return numericCharacterReference(Number(decimal));
+      return NAMED_CHARACTER_REFERENCES.get(name) ?? written;
+    },
   );
+}
+
+// Decodes each run of valid percent escapes. A `%` without two hex digits
+// stays literal, so `100%` and `100%25` name the same path, as in a rendered
+// link. A run that is not valid UTF-8 also stays literal.
+function decodePercentEscapes(value) {
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+// The route that a written destination names. The identity comes from the
+// value that the destination stands for, while the output keeps the written
+// spelling.
+function routeFromDestination({ destination, syntax }) {
+  let value = destination;
+  if (syntax === DestinationSyntax.Markdown)
+    value = markdownDestinationText(value);
+  else if (syntax === DestinationSyntax.YamlSingleQuoted)
+    value = value.replaceAll("''", "'");
+  return documentRoute(decodePercentEscapes(value.split(/[?#]/u)[0]).slice(1));
 }
 
 export function localizeLinks(
@@ -883,23 +1131,25 @@ export function localizeLinks(
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
   // Keep explicit locale routes and unprefixed source-only routes.
-  const localizeDestination = (destination) =>
-    preservedRoutes.has(routeFromDestination(destination))
-      ? destination
-      : prefix + destination;
+  const localizeDestination = (route) =>
+    preservedRoutes.has(routeFromDestination(route))
+      ? route.destination
+      : prefix + route.destination;
   return editOutsideCode(text, (masked, scan) => {
     const routes = documentRoutes(masked, scan);
     return replaceRanges(text, routes, (index) =>
-      localizeDestination(routes[index].destination),
+      localizeDestination(routes[index]),
     );
   });
 }
 
 function validateDocumentLinks(text, routes, path) {
   editOutsideCode(text, (masked, scan) => {
-    for (const { destination } of documentRoutes(masked, scan)) {
-      if (!routes.has(routeFromDestination(destination)))
-        throw new Error(`Unknown document route in ${path}: ${destination}`);
+    for (const route of documentRoutes(masked, scan)) {
+      if (!routes.has(routeFromDestination(route)))
+        throw new Error(
+          `Unknown document route in ${path}: ${route.destination}`,
+        );
     }
   });
 }
@@ -1032,11 +1282,14 @@ export async function loadProject(root) {
   }
   const routes = new Set();
   const preservedRoutes = new Set();
+  // Source page that owns each route, to name it when a generated page collides.
+  const sourcePages = new Map();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    sourcePages.set(route, unit.path);
     if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
@@ -1044,6 +1297,12 @@ export async function loadProject(root) {
       (unit) => unit.markdown && !unit.sourceOnly,
     )) {
       const route = documentRoute(`${locale.lang}/${unit.path}`);
+      // A source page under a locale prefix (for example `ko/index.md`) would
+      // otherwise merge silently with the generated page of that locale.
+      if (sourcePages.has(route))
+        throw new Error(
+          `Duplicate document route: ${route} (source page docs/${sourceLang}/${sourcePages.get(route)}, generated page docs/${locale.lang}/${unit.path})`,
+        );
       routes.add(route);
       preservedRoutes.add(route);
     }
@@ -1090,7 +1349,13 @@ async function output(project, locale) {
   return { messages, values };
 }
 
-export async function inspect(project) {
+/**
+ * Reports pending and obsolete translations. An omitted `lang` inspects every
+ * non-source locale. A target language reads only that locale's catalog and
+ * files, so a malformed catalog of another locale cannot block a targeted run.
+ * State entries for unregistered locales are always reported.
+ */
+export async function inspect(project, lang) {
   const obsolete = [];
   const pending = [];
   const registered = new Set(project.locales.map(({ lang }) => lang));
@@ -1102,7 +1367,9 @@ export async function inspect(project) {
   }
   const issues = [...obsolete];
   for (const locale of project.locales.filter(
-    (locale) => locale.lang !== project.sourceLang,
+    (locale) =>
+      locale.lang !== project.sourceLang &&
+      (lang === undefined || locale.lang === lang),
   )) {
     const { messages, values } = await output(project, locale);
     const known = new Set(
@@ -1219,7 +1486,7 @@ async function generateProject(project, translate, lang, concurrency) {
     )
   )
     throw new Error("Unknown target language.");
-  const { obsolete, pending } = await inspect(project);
+  const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
   let count = 0;
   for (const locale of project.locales.filter(

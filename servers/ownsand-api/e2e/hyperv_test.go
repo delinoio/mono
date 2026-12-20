@@ -308,12 +308,64 @@ func TestRequireNoComputeSystemReportsCommandFailure(t *testing.T) {
 	}
 }
 
+// bootPhase names the point of a hyperVControlPlaneRestart run at which the
+// guest boot ID is read, so a failed probe says which read failed.
+type bootPhase string
+
+const (
+	bootPhaseBeforeRestart  bootPhase = "before the control plane restart"
+	bootPhaseAfterReconnect bootPhase = "after the reconnect"
+)
+
+// guestBootIDPath is the kernel's boot ID of the guest: a random UUID that
+// stays the same until the guest boots again.
+const guestBootIDPath = "/proc/sys/kernel/random/boot_id"
+
+// guestBootID reads the boot ID of the guest of sb in the phase. A failed or
+// empty read fails the test with an error that names the phase.
+func guestBootID(ctx context.Context, t *testing.T, sb *ownsand.Sandbox, phase bootPhase) string {
+	t.Helper()
+	out, stderr, res := execCollect(ctx, t, sb, "/bin/cat", guestBootIDPath)
+	id, err := parseBootID(phase, out, stderr, exitCode(res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// parseBootID returns the boot ID that a probe printed. A probe that did not
+// exit with code 0, or that printed no ID, is an error that names the phase.
+func parseBootID(phase bootPhase, stdout, stderr string, exit int64) (string, error) {
+	if exit != 0 {
+		return "", fmt.Errorf("guest boot ID probe %s: exit %d, stdout %q, stderr %q", phase, exit, stdout, stderr)
+	}
+	id := strings.TrimSpace(stdout)
+	if id == "" {
+		return "", fmt.Errorf("guest boot ID probe %s: empty output, stderr %q", phase, stderr)
+	}
+	return id, nil
+}
+
+// requireSameBootID reports an error when the boot IDs read before the
+// restart and after the reconnect differ: the guest booted again, so the
+// control plane restart did not leave the same VM running.
+func requireSameBootID(before, after string) error {
+	if before != after {
+		return fmt.Errorf("guest boot ID changed across the control plane restart: %s %q, %s %q; the sandbox booted again instead of keeping its VM",
+			bootPhaseBeforeRestart, before, bootPhaseAfterReconnect, after)
+	}
+	return nil
+}
+
 // hyperVControlPlaneRestart restarts the control plane while a sandbox
 // runs: the agent reconnects, and the same VM serves exec again.
 func hyperVControlPlaneRestart(t *testing.T, s *stack) {
 	ctx := s.ctx(5 * time.Minute)
 	c := s.apiKeyClient(ownsand.TransportRelay)
 	sb := createHyperVSandbox(ctx, t, c)
+	// The marker file and the sandbox ID survive a replacement of the guest on
+	// the same disk, so the boot ID tells the surviving VM from a new boot.
+	before := guestBootID(ctx, t, sb, bootPhaseBeforeRestart)
 	s.killAPI(t)
 	s.restartAPI(t)
 	// After a crash the device stays ONLINE in the database until the
@@ -339,6 +391,9 @@ func hyperVControlPlaneRestart(t *testing.T, s *stack) {
 	out, _, res := execCollect(ctx, t, again, "/bin/cat", "/root/marker")
 	if out != "marker\n" || exitCode(res) != 0 {
 		t.Fatalf("exec after the reconnect = %q exit %d", out, exitCode(res))
+	}
+	if err := requireSameBootID(before, guestBootID(ctx, t, again, bootPhaseAfterReconnect)); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := again.Delete(ctx); err != nil {
 		t.Fatalf("Delete: %v", err)

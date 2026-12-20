@@ -1052,17 +1052,119 @@ func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) {
 	}
 
 	plain := t.TempDir()
-	// Point Git at a repository that does not exist so that discovery cannot
-	// find an enclosing checkout when TMPDIR is inside one. GIT_CEILING_DIRECTORIES
-	// is not usable here: Git splits it on the path-list separator, which breaks
-	// when the temporary path contains that separator.
-	t.Setenv("GIT_DIR", filepath.Join(plain, "no-such-git-dir"))
+	// The SDK strips GIT_DIR, so that variable cannot serve as the guard here.
+	stopGitDiscoveryAbove(t, plain)
 	if out, err := exec.Command("git", "-C", plain, "rev-parse", "--is-inside-work-tree").Output(); err == nil {
 		t.Fatalf("fixture setup: %s unexpectedly is a Git work tree (%q)", plain, out)
 	}
 	_, err = c.Sync(context.Background(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: plain})
 	if !errors.Is(err, ErrNotGitWorkTree) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("not a work tree: %v", err)
+	}
+}
+
+// stopGitDiscoveryAbove makes Git stop its repository discovery at dir, so
+// that an enclosing checkout cannot make dir a work tree when TMPDIR is inside
+// one. Git ignores a ceiling that equals the start directory, so the ceiling is
+// the parent of dir. Git splits GIT_CEILING_DIRECTORIES on the path-list
+// separator, so a parent that contains it cannot be a ceiling.
+func stopGitDiscoveryAbove(t *testing.T, dir string) {
+	t.Helper()
+	ceiling := filepath.Dir(dir)
+	if strings.ContainsRune(ceiling, filepath.ListSeparator) {
+		t.Skipf("the temporary path %q contains the path-list separator", ceiling)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", ceiling)
+}
+
+// setGitRepositorySelectors points the repository selectors of the environment
+// at another repository, as Git does for a hook of that repository.
+func setGitRepositorySelectors(t *testing.T, other string) {
+	t.Helper()
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_PREFIX", "")
+}
+
+func localFilePaths(t *testing.T, dir string) []string {
+	t.Helper()
+	local, err := listLocalFiles(t.Context(), openTestSyncRoot(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, len(local.files))
+	for _, f := range local.files {
+		paths = append(paths, f.rel)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// TestListLocalFilesIgnoresInheritedRepositorySelectors covers a Git hook of
+// one repository that syncs another directory: the inherited GIT_DIR and
+// GIT_WORK_TREE must not select the hook's repository.
+func TestListLocalFilesIgnoresInheritedRepositorySelectors(t *testing.T) {
+	// Not parallel: the test sets process environment variables.
+	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
+	target := newRepo(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"}, map[string]string{"new.txt": "n"}, "")
+	want := []string{"a.txt", "new.txt", "sub/b.txt"}
+
+	if got := localFilePaths(t, target); !slices.Equal(got, want) {
+		t.Fatalf("control without selectors = %v, want %v", got, want)
+	}
+	setGitRepositorySelectors(t, other)
+	if got := localFilePaths(t, target); !slices.Equal(got, want) {
+		t.Fatalf("with selectors of another repository = %v, want %v", got, want)
+	}
+}
+
+func TestListLocalFilesInheritedRepositorySelectorsLinkedWorktree(t *testing.T) {
+	// Not parallel: the test sets process environment variables.
+	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
+	main := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, main, "worktree", "add", "-q", "--detach", linked)
+	if err := os.WriteFile(filepath.Join(linked, "only-linked.txt"), []byte("l"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a.txt", "only-linked.txt"}
+
+	if got := localFilePaths(t, linked); !slices.Equal(got, want) {
+		t.Fatalf("linked worktree control = %v, want %v", got, want)
+	}
+	setGitRepositorySelectors(t, other)
+	if got := localFilePaths(t, linked); !slices.Equal(got, want) {
+		t.Fatalf("linked worktree with selectors = %v, want %v", got, want)
+	}
+}
+
+func TestListLocalFilesInheritedRepositorySelectorsInvalidRoot(t *testing.T) {
+	// Not parallel: the test sets process environment variables.
+	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
+	plain := t.TempDir()
+	stopGitDiscoveryAbove(t, plain)
+	setGitRepositorySelectors(t, other)
+	_, err := listLocalFiles(t.Context(), openTestSyncRoot(t, plain))
+	if !errors.Is(err, ErrNotGitWorkTree) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("not a work tree with selectors = %v", err)
+	}
+}
+
+func TestGitEnvironmentDropsOnlyRepositorySelectors(t *testing.T) {
+	t.Parallel()
+	in := []string{
+		"PATH=/bin", "GIT_DIR=/x", "GIT_WORK_TREE=/y", "GIT_INDEX_FILE=/z", "GIT_PREFIX=p",
+		"GIT_CEILING_DIRECTORIES=/c", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_DISCOVERY_ACROSS_FILESYSTEM=1",
+		"GIT_DIR_EXTRA=keep", "=C:=C:\\",
+	}
+	want := []string{
+		"PATH=/bin", "GIT_CEILING_DIRECTORIES=/c", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_DISCOVERY_ACROSS_FILESYSTEM=1", "GIT_DIR_EXTRA=keep", "=C:=C:\\",
+	}
+	if got := gitEnvironment(in); !slices.Equal(got, want) {
+		t.Fatalf("gitEnvironment = %v, want %v", got, want)
 	}
 }
 

@@ -145,17 +145,28 @@ func TestMakeFixedVHD(t *testing.T) {
 }
 
 func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
+	// The fixtures use MiB-scale sizes: makeFixedVHD rounds up to vhdAlign
+	// (1 MiB), so these cases cover the same growth and alignment logic as
+	// GiB-scale disks without allocating GiB-scale files on a test volume.
+	const baseSize = 2 << 20
 	path := filepath.Join(t.TempDir(), "disk.vhd")
-	for _, want := range []int64{2 << 30, 3 << 30} {
+	for _, want := range []int64{2 << 20, 3 << 20} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Truncate(path, 2<<30); err != nil {
+		if err := os.Truncate(path, baseSize); err != nil {
 			t.Fatal(err)
 		}
 		got, err := makeFixedVHD(path, want, false)
 		if err != nil || got != want {
 			t.Fatalf("makeFixedVHD = %d, %v, want %d bytes", got, err, want)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantFile := want + vhdFooterSize; info.Size() != wantFile {
+			t.Fatalf("file size = %d, want %d bytes (data and footer)", info.Size(), wantFile)
 		}
 		disk, err := os.Open(path)
 		if err != nil {
@@ -169,6 +180,21 @@ func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
 		}
 		if got, err := parseVHDFooter(footer[:]); err != nil || got != want {
 			t.Fatalf("footer size = %d, %v, want %d bytes", got, err, want)
+		}
+	}
+}
+
+func TestCheckVHDXDiskGiB(t *testing.T) {
+	t.Parallel()
+	if vhdxMaxSize>>30 != validate.MaxHyperVWindowsDiskGiB {
+		t.Fatalf("vhdxMaxSize is %d GiB, scheduler limit is %d GiB", vhdxMaxSize>>30, validate.MaxHyperVWindowsDiskGiB)
+	}
+	if err := checkVHDXDiskGiB(65536); err != nil {
+		t.Fatalf("65536 GiB rejected: %v", err)
+	}
+	for _, gib := range []int64{65537, 70000} {
+		if err := checkVHDXDiskGiB(gib); err == nil {
+			t.Fatalf("%d GiB accepted", gib)
 		}
 	}
 }

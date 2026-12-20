@@ -84,6 +84,9 @@ type Timing struct {
 	// before the reconnect back-off restarts at its first step after the
 	// connection ended with an error.
 	ReconnectReset time.Duration
+	// GatherTimeout bounds the non-trickle ICE gathering of an answer. It
+	// counts from the moment the agent sets the local description.
+	GatherTimeout time.Duration
 }
 
 // DefaultTiming returns the contract values.
@@ -100,6 +103,7 @@ func DefaultTiming() Timing {
 		AdmissionTolerance: 30 * time.Second,
 		FlushDeadline:      5 * time.Second,
 		ReconnectReset:     60 * time.Second,
+		GatherTimeout:      10 * time.Second,
 	}
 }
 
@@ -121,6 +125,7 @@ func (t Timing) withDefaults() Timing {
 	set(&t.AdmissionTolerance, d.AdmissionTolerance)
 	set(&t.FlushDeadline, d.FlushDeadline)
 	set(&t.ReconnectReset, d.ReconnectReset)
+	set(&t.GatherTimeout, d.GatherTimeout)
 	return t
 }
 

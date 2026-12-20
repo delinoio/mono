@@ -377,6 +377,11 @@ func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
 	// The caller may define the setting; the negative control below needs
 	// the default current-directory lookup to stay predictable.
 	unsetenv(t, "NoDefaultCurrentDirectoryInExePath")
+	// The copy is "<prog>.exe" and the request carries no PATHEXT, so the
+	// helper PATHEXT decides which extensions the lookup tries. A runner whose
+	// PATHEXT lacks ".EXE" would fail both positive cases before they reach
+	// the PATH behavior under test.
+	t.Setenv("PATHEXT", defaultPathExt)
 	h := newHarness(t, nil)
 
 	req := helperExecReq(t, "exit", "", 30*time.Second)

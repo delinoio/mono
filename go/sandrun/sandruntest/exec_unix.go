@@ -19,6 +19,36 @@ type execGroup struct {
 	hold     *os.File
 	process  *os.Process
 	signaled bool
+	// resolveAnchor finds the anchor program. It is nil outside tests, which
+	// use it to simulate a host without a usable anchor.
+	resolveAnchor func() (string, error)
+}
+
+// useAnchorResolver replaces the anchor lookup. Tests call it before start.
+func (group *execGroup) useAnchorResolver(resolve func() (string, error)) {
+	group.resolveAnchor = resolve
+}
+
+// defaultExecAnchor is the preferred anchor program.
+const defaultExecAnchor = "/bin/cat"
+
+// resolveExecAnchor finds a program that blocks on stdin and keeps a process
+// group alive. It prefers /bin/cat and falls back to a cat on the test host
+// PATH, not on the request environment, so hosts that keep cat elsewhere (for
+// example Nix-style layouts) still run the fixture.
+func resolveExecAnchor() (string, error) { return findExecAnchor(defaultExecAnchor) }
+
+// findExecAnchor returns preferred when it is a regular file, and otherwise
+// the cat that the PATH of this process finds.
+func findExecAnchor(preferred string) (string, error) {
+	if info, err := os.Stat(preferred); err == nil && info.Mode().IsRegular() {
+		return preferred, nil
+	}
+	path, err := exec.LookPath("cat")
+	if err != nil {
+		return "", &execAnchorError{anchor: "cat", err: err}
+	}
+	return path, nil
 }
 
 func (group *execGroup) start(ctx context.Context, cmd *exec.Cmd) error {
@@ -34,12 +64,21 @@ func (group *execGroup) start(ctx context.Context, cmd *exec.Cmd) error {
 	// Start the anchor first so even a fast-exiting command joins an
 	// owned group. The anchor waits on its own pipe and uses no exec output
 	// descriptors. Its PID stays reserved until release reaps it.
-	anchor := exec.Command("/bin/cat")
+	resolve := group.resolveAnchor
+	if resolve == nil {
+		resolve = resolveExecAnchor
+	}
+	anchorPath, err := resolve()
+	if err != nil {
+		_ = write.Close()
+		return asExecAnchorError(anchorPath, err)
+	}
+	anchor := exec.Command(anchorPath)
 	anchor.Stdin = read
 	anchor.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := anchor.Start(); err != nil {
 		_ = write.Close()
-		return err
+		return asExecAnchorError(anchorPath, err)
 	}
 	group.anchor, group.hold = anchor, write
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: anchor.Process.Pid}

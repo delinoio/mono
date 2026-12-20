@@ -17,6 +17,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
@@ -813,7 +814,11 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 		if err != nil {
 			return err
 		}
-		if (r.State != runWaiting && r.State != runBusy) || r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+		if r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+			return nil
+		}
+		e.logProgramExitSettled(ctx, tx, r, res)
+		if r.State != runWaiting && r.State != runBusy {
 			return nil
 		}
 		orgID = r.OrganizationID
@@ -847,6 +852,27 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 		e.Kick(orgID)
 	}
 	return nil
+}
+
+// logProgramExitSettled logs the outcome of the exit transaction of the runner
+// program after the transaction commits. r is the runner row under the
+// transaction's lock, and it belongs to the sandbox and exec that the follower
+// followed. When r already left its active states (for example, a user deleted
+// it while the follower retried the exit), the transaction commits without
+// changing the runner, and this log is the only trace that the follower
+// finished the retry. A transaction that the database rejects or that rolls
+// back logs nothing.
+func (e *Engine) logProgramExitSettled(ctx context.Context, tx pgx.Tx, r *Runner, res *ownsand.ExecResult) {
+	attrs := []slog.Attr{
+		slog.String("runner_id", r.ID), slog.String("sandbox_id", r.SandboxID), slog.String("exec_id", r.ProgramExecID),
+		slog.String("result_kind", res.Kind.String()), slog.String("runner_state", runStateLabel(r.State)),
+	}
+	if res.ExitCode != nil {
+		attrs = append(attrs, slog.Int64("exit_code", *res.ExitCode))
+	}
+	db.AfterCommit(tx, func() {
+		e.svc.Logger.LogAttrs(ctx, slog.LevelDebug, "runner_program_exit_settled", attrs...)
+	})
 }
 
 // stepDeleting deletes the sandbox and ends the runner. revision is the
@@ -1071,6 +1097,13 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 		if err := lockWarmOutcomeProfile(ctx, tx, runner); err != nil {
 			return err
 		}
+		// Take the profile lock of the retry decision before the runner and
+		// request locks, in the order of profile deletion. See
+		// lockRetryProfileTx.
+		profileLock, err := e.lockRetryProfileTx(ctx, tx, runner, failedExecID)
+		if err != nil {
+			return err
+		}
 		cur, err := e.lockRunner(ctx, tx, runner.ID)
 		if err != nil {
 			return err
@@ -1120,7 +1153,7 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 				// promoted the exec. Keep the claim bound until deletion.
 				pendingCursorExecID = failedExecID
 			} else {
-				ended, err = e.retryStartRequestTx(ctx, tx, cur.ID, req)
+				ended, err = e.retryStartRequestTx(ctx, tx, cur.ID, req, profileLock)
 				if err != nil {
 					return err
 				}
@@ -1194,10 +1227,66 @@ func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner)
 	if err != nil {
 		return nil, err
 	}
-	return e.retryStartRequestTx(ctx, tx, r.ID, req)
+	return e.retryStartRequestTx(ctx, tx, r.ID, req, nil)
 }
 
-func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID string, req *Request) (*Request, error) {
+// retryProfile is the result of a profile lookup that already holds the
+// shared profile lock until the transaction ends. A nil value means that the
+// transaction holds no such lock yet.
+type retryProfile struct {
+	orgID, profileID string
+	exists           bool
+}
+
+// lockRetryProfileTx share-locks the profile of a bound runner before
+// recordStartFailure locks the runner and its request. Profile deletion locks
+// the profile FOR UPDATE and then selects queued requests and WAITING_FOR_WORK
+// runners, even bound ones, so a settlement that holds a runner or request
+// lock and then waits for the profile closes a lock cycle (SQLSTATE 40P01).
+// Two settlements need the profile after those locks:
+//   - a saved or pending exec failure of a source without a reserved start
+//     (the runner is bound to a STARTING request), and
+//   - a rejected CreateSandbox of a cold runner, whose bindStartTx locks the
+//     QUEUED request that deletion also sweeps.
+//
+// The request source is read without a row lock to select the path:
+// recordStartFailure revalidates the runner, exec, binding and request state
+// under the locks. A reserved exec keeps the request bound until sandbox
+// cleanup, so it needs no profile lock here. The result is nil when no lock is
+// taken. A deleted profile is reported as absent, which ends a retry with
+// PROFILE_DELETED.
+func (e *Engine) lockRetryProfileTx(ctx context.Context, tx pgx.Tx, runner *Runner, failedExecID string) (*retryProfile, error) {
+	if runner.RequestID == "" {
+		return nil, nil
+	}
+	if failedExecID != "" {
+		var source int16
+		err := tx.QueryRow(ctx, "SELECT source FROM requests WHERE request_id = $1", runner.RequestID).Scan(&source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The locked path retires the orphaned runner.
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if reservesProgramStart(Source(source)) {
+			return nil, nil
+		}
+	}
+	held := &retryProfile{orgID: runner.OrganizationID, profileID: runner.ProfileID}
+	var locked int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE",
+		held.orgID, held.profileID).Scan(&locked)
+	switch {
+	case err == nil:
+		held.exists = true
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	return held, nil
+}
+
+func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID string, req *Request, held *retryProfile) (*Request, error) {
 	if req.State != reqStarting || req.RunnerID != runnerID {
 		return nil, nil
 	}
@@ -1211,15 +1300,24 @@ func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID st
 	// or this settlement requeues first and deletion then ends the queued
 	// request. The organization lock is not taken: this transaction already
 	// holds request and runner locks, and the organization lock must come first.
-	var locked int
-	err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE",
-		req.OrganizationID, req.ProfileID).Scan(&locked)
-	if errors.Is(err, pgx.ErrNoRows) {
+	// A caller that holds runner or request locks must have locked the profile
+	// first and passes it as held: waiting for the profile after those locks
+	// can deadlock with deletion.
+	exists := false
+	if held != nil && held.orgID == req.OrganizationID && held.profileID == req.ProfileID {
+		exists = held.exists
+	} else {
+		var locked int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE",
+			req.OrganizationID, req.ProfileID).Scan(&locked)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		exists = err == nil
+	}
+	if !exists {
 		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED})
 		return ended, err
-	}
-	if err != nil {
-		return nil, err
 	}
 	return nil, e.requeueTx(ctx, tx, req.ID)
 }

@@ -16,6 +16,9 @@ import (
 // points to a closed port, so any contact fails.
 func confirmedRemovalDir(t *testing.T, removal store.RemovalRecord, withIdentity bool) string {
 	t.Helper()
+	// The fixture opens the store and startup finishes the removal in it; on
+	// Windows both reject a state directory that a standard user owns.
+	requireTrustedStatusFixture(t)
 	clearAgentEnv(t)
 	t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
 	t.Setenv("NO_COLOR", "1")

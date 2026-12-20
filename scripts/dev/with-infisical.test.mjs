@@ -1332,7 +1332,10 @@ test(
     let cleanup;
     const f = fixture({ after: (hook) => (cleanup = hook) });
     t.after(() => cleanup?.());
-    const kill = t.mock.method(process, "kill", () => {
+    // The helper may send one SIGKILL to the lost owner's process group while
+    // the command has not reported an exit. Any other numeric signal fails.
+    const kill = t.mock.method(process, "kill", (pid, signal) => {
+      if (pid < 0 && signal === "SIGKILL") return true;
       assert.fail("the runner must not send a numeric signal");
     });
     const launcher = startLauncher(f, [
@@ -1350,7 +1353,7 @@ test(
     cleanup = undefined;
     await assert.rejects(clean(), /Fixture process owner disconnected/);
     await assert.rejects(launcher.reap(), /Fixture process owner disconnected/);
-    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(kill.mock.callCount(), 1);
     assert.equal(
       existsSync(f.root),
       false,
