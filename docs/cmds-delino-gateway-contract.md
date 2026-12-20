@@ -16,6 +16,10 @@ Installation owners, people and CI service accounts.
 
 Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output.
 
+The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr and returns the short-lived access token on stdout. Discard the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
+
+Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../gateway/CLOUD.md).
+
 ## Storage
 
 Read the installation configuration locally for bootstrap and serve. Do not persist personal or service credentials by default.

@@ -85,7 +85,7 @@ func build(version, out string) error {
 	// Untracked files and local secrets must never reach Go embed or the Docker context.
 	tree, err := command("", "", "git", "archive", rev, "--", "go.mod", "go.sum",
 		"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches",
-		"cmds/delino-gateway", "apps/delino-gateway", "gateway", "protos/delino/gateway")
+		"cmds/delino-gateway", "cmds/internal/logto", "apps/delino-gateway", "gateway", "protos/delino/gateway")
 	if err != nil {
 		return err
 	}

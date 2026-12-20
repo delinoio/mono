@@ -2,6 +2,8 @@
 
 Delino Gateway is a self-hosted AI gateway. Point an SDK at your installation and use a workspace key and a model alias. Operators can change the alias, rotate provider credentials and review attempts by Request ID without changing the application.
 
+See [Delino Gateway Cloud](CLOUD.md) for hosted inference and optional Hybrid management.
+
 **Development preview.** The gateway, CLI and web console ship in one executable. Start with Mock. Review the [v1 compatibility matrix and operational limits](OPERATIONS.md) before you enable a paid route. A provider listing alone does not establish API compatibility.
 
 If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-openproxy) before installing Delino Gateway. This preview requires a new database and new credentials.
