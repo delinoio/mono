@@ -54,7 +54,7 @@ func TestAttachExecServedPeerAttemptEndsCapacityRetryWindow(t *testing.T) {
 		}
 		// The second request is served: after the started event reaches the
 		// client, the attempt stays open past the whole window and then the
-		// data channel fails. Release the command once the channel failed, so
+		// data channel fails. Release the command once the client moved to the relay, so
 		// that its output can only arrive on the relay.
 		sess := s.installedSession()
 		started := tapStartedEvent(t, s, 0)
@@ -66,6 +66,27 @@ func TestAttachExecServedPeerAttemptEndsCapacityRetryWindow(t *testing.T) {
 			}
 			time.Sleep(2 * window)
 			sess.end(&errP2PFailed{cause: errors.New("test data channel failure")})
+			// sess.end closes the peer connection in the background, so the
+			// agent could still deliver the output and the exit on the
+			// closing channel if the command ran now. Release the command
+			// only after the client moved to the relay, which is the first
+			// relay AttachExec request.
+			deadline := time.After(10 * time.Second)
+			for {
+				cp.mu.Lock()
+				moved := len(cp.relayAttaches) > 0
+				cp.mu.Unlock()
+				if moved {
+					break
+				}
+				select {
+				case <-deadline:
+					t.Error("the client did not continue the exec on the relay before the timeout")
+					releaseGate()
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
 			releaseGate()
 		}}
 	}
