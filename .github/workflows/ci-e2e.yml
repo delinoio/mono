@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two largest suites each need a runner of their own.
-        suite: [ownsand, sandrun, other]
+        # Give each shard its own job and artifact name.
+        suite: [ownsand-1, ownsand-2, sandrun-1, sandrun-2, other]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -76,13 +76,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          args=(--reporter 'list,junit')
           # The exclusions keep new suites in CI without a second app list.
           case "$SUITE" in
-            ownsand|sandrun) filters=("--filter=./apps/$SUITE") ;;
+            ownsand-[12]|sandrun-[12])
+              filters=("--filter=./apps/${SUITE%-*}")
+              args+=(--shard "${SUITE##*-}/2")
+              ;;
             other) filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun') ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;
           esac
-          args=(--reporter 'list,junit')
           # Pull requests from forks receive no secrets. Agent steps need the
           # model key, so those runs exclude tests tagged `agent`.
           if [[ -n "${AI_GATEWAY_API_KEY:-}" ]]; then
@@ -92,7 +95,7 @@ jobs:
             echo "::notice::AI_GATEWAY_API_KEY is not available; tests tagged agent are excluded."
             args+=(--exclude-tag agent)
           fi
-          echo "Turbo filters: ${filters[*]}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Test command: pnpm test:e2e ${filters[*]} -- ${args[*]}" >> "$GITHUB_STEP_SUMMARY"
           pnpm test:e2e "${filters[@]}" -- "${args[@]}"
       - name: Upload e2e results
         if: ${{ !cancelled() }}
@@ -119,7 +122,7 @@ jobs:
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; e2e-web install chromium --with-deps; pnpm test:e2e <filters> -- --reporter list,junit [--exclude-tag agent]'
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; e2e-web install chromium --with-deps'
             echo "Agent-tagged tests: ${AGENT_TESTS:-not run}"
             echo "Result: $RESULT"
             echo 'Scope: development servers in headless Chromium. Production build, Cloudflare Pages, account and release acceptance: not performed.'
