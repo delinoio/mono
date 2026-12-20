@@ -1422,6 +1422,7 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
     "apps/delino-accounts/src/App.tsx",
     "apps/delino-docs/docs/guide/introduction.md",
     "apps/delino-site/e2e.config.ts",
+    "packages/delino-auth/src/index.ts",
     "packages/delino-ui/src/dialog.tsx",
     "packages/delino-ui/package.json",
     "protos/delino/ownsand/v1/common_pb.ts",

@@ -1,12 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { beforeEach, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { LOGTO_ENDPOINT } from "./fixture-session.ts";
+
+const DISCOVERY = `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`;
+const SIGN_IN_FAILURE =
+  "Sign-in did not start. Check your connection and try again.";
 
 // Expected origin after the app removes the trailing slash from the value
 // that `e2e.config.ts` passes as PUBLIC_API_ORIGIN.
 const E2E_API_ORIGIN = "http://127.0.0.1:28100";
 
 describe("home", () => {
+  beforeEach(async ({ browser }) => {
+    await browser.route(DISCOVERY, async (route) => {
+      await route.fulfill({
+        status: 503,
+        headers: { "access-control-allow-origin": "*" },
+      });
+    });
+  });
+
+  test("starts sign-in on entry and waits for a manual retry after failure", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await expect(screen.getByText(SIGN_IN_FAILURE)).toBeVisible();
+    await expect(
+      screen.getByRole("button", "Sign in with Delino"),
+    ).toBeEnabled();
+  });
+
   test("shows the account and billing sections", async ({ app, screen }) => {
     await app.open("/");
 
@@ -90,8 +115,19 @@ describe("billing", () => {
   test("offers sign-in to a signed-out user on a direct billing route", async ({
     app,
     screen,
+    browser,
   }) => {
+    let attempts = 0;
+    await browser.route(DISCOVERY, async (route) => {
+      attempts++;
+      await route.fulfill({
+        status: 503,
+        headers: { "access-control-allow-origin": "*" },
+      });
+    });
     await app.open("/billing");
+    await expect(screen.getByText(SIGN_IN_FAILURE)).toBeVisible();
+    expect(attempts).toBe(1);
 
     await expect(
       screen.getByRole("heading", "Sign in to manage billing", { level: 1 }),

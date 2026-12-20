@@ -19,6 +19,7 @@ Organization owners, admins and members who sign in with Logto.
 ## Interfaces and Contracts
 
 - The console calls the control plane only through its absolute origin. It reads the origin from `PUBLIC_API_ORIGIN` and uses `https://sandrun.api.delino.io` when the value is not set. It must not import source from `servers/`.
+- On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in once if the SDK finds no session. Leave the callback, invitation and GitHub setup to their existing handlers.
 - Authentication: the console is a Logto single-page application (`@logto/react`) that requests access tokens for the API resource `https://sandrun.api.delino.io`. The Logto SDK keeps its session in the browser. The console reports loading to its pages only until the SDK has restored the session for the first time, so a token request never unmounts the page that made it. Until then, the home, organization, invitation and GitHub setup routes show a "Loading" status (`role="status"`) instead of a blank page, and the callback route keeps its "Signing in" status.
 - If the browser blocks the initial Logto session read from local storage, the console shows a localized sign-in notice. The **Try again** button reloads the current address after the user enables local storage. On the callback route, the console leaves the Logto redirect and its stored session available for the retry.
 - If Logto cannot start a redirect, the signed-out screen and session-ended notice show "Sign-in did not start. Check your connection and try again." as an alert. The sign-in action stays available after failure. Starting a retry clears the alert, which only reports a new error from the current attempt. The session-ended message and the signed-out invitation and GitHub setup instructions stay visible on their respective screens.
@@ -198,7 +199,9 @@ Organization owners, admins and members who sign in with Logto.
 
 ## Storage
 
-The console stores nothing except the Logto SDK session state in the browser (in a mock build, the fake session of the mock API) and the selected language under the `localStorage` key `delino.language`. It never stores credentials in browser storage. After removing the GitHub `state` and `code` from the address bar, the console keeps them only in memory for the current callback visit.
+The [shared sign-out flag](packages-delino-auth-foundation.md#storage) in `sessionStorage` prevents an immediate sign-in on return from Logto.
+
+Apart from the sign-out flag, the console stores nothing except the Logto SDK session state in the browser (in a mock build, the fake session of the mock API) and the selected language under the `localStorage` key `delino.language`. It never stores credentials in browser storage. After removing the GitHub `state` and `code` from the address bar, the console keeps them only in memory for the current callback visit.
 
 ## Security
 

@@ -192,9 +192,7 @@ describe("sign-in that fails before the redirect", () => {
         { name: "Sign in with Delino" },
         { timeout: SDK_WAIT_MS },
       )) as HTMLButtonElement;
-      expect(screen.queryByText(FAILURE_TEXT)).toBeNull();
-
-      await click("Sign in with Delino");
+      expect(discoveryRequests).toBe(1);
       const alert = await screen.findByText(
         FAILURE_TEXT,
         {},

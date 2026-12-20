@@ -138,13 +138,14 @@ afterEach(() => {
 });
 
 describe("sign-in", () => {
-  test("billing pages ask a signed-out user to sign in", async () => {
-    const { signIns } = renderApp("/billing", { signedIn: false });
-    await click(
-      await screen.findByRole("button", { name: "Sign in with Delino" }),
-    );
-    expect(signIns).toHaveLength(1);
-  });
+  test.each(["/", "/billing", "/billing/account"])(
+    "starts sign-in once on entry to %s",
+    async (path) => {
+      const { signIns } = renderApp(path, { signedIn: false, strict: true });
+      await screen.findByRole("button", { name: "Sign in with Delino" });
+      expect(signIns).toHaveLength(1);
+    },
+  );
 
   test("a build without Logto shows that sign-in is not configured", async () => {
     renderApp("/billing", {
@@ -160,7 +161,7 @@ describe("sign-in", () => {
     ).toBeTruthy();
   });
 
-  test("the home page links to billing without sign-in", async () => {
+  test("the home page keeps the billing link while signed out", async () => {
     renderApp("/", { signedIn: false });
     expect(
       await screen.findByRole("heading", { name: "Delino Accounts", level: 1 }),

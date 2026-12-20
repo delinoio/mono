@@ -26,6 +26,8 @@ Every service uses [`delino-accounts`](project-delino-accounts.md) for account m
 
 ## Browser sign-in sessions
 
+The four hosted apps use [delino-auth](packages-delino-auth-foundation.md) to start Logto sign-in on ordinary entry routes after session restoration finds no session. Callback pages, invitation handoffs and SandRun's GitHub setup keep their own recovery flows. Mock builds and builds without a Logto registration keep their existing entry screens.
+
 Delino Accounts, OwnSand, SandRun and SandCrew use the same Logto browser storage. The SDK falls back to the legacy sign-in session key when the current key for that application is absent. When the SDK consumes the sign-in session, it clears both keys for that application so revisiting the callback uses the app's idle route. Remove the browser SDK patch when the pinned SDK clears both keys or drops the legacy fallback.
 
 ## Token validation

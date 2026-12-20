@@ -125,13 +125,15 @@ describe("Logto sign-in before the redirect", () => {
       const area = within(await screen.findByRole(region, {}, SDK_WAIT));
       const signIn = await findSignIn(area);
       const alert = { selector: '[role="alert"]' };
-      expect(area.queryByText(FAILURE_TEXT)).toBeNull();
       if (method !== undefined) {
+        expect(area.queryByText(FAILURE_TEXT)).toBeNull();
         expect(protectedRequests).toContain(`${ORGANIZATION_RPC}/${method}`);
         expect(area.getByText(SESSION_ENDED_TEXT)).toBeTruthy();
+        fireEvent.click(signIn);
+      } else {
+        expect(protectedRequests).toHaveLength(0);
       }
 
-      fireEvent.click(signIn);
       const failure = await area.findByText(FAILURE_TEXT, alert, SDK_WAIT);
       expect(failure.parentElement?.closest('[role="alert"]')).toBeNull();
       if (method !== undefined) {

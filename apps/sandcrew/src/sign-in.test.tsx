@@ -154,13 +154,9 @@ function captureSdkError() {
 }
 
 async function beginSignIn(path: string) {
+  const before = signInCalls;
   const view = open(path);
-  const button = await screen.findByRole("button", {
-    name: "Sign in with Delino",
-  });
-  await act(async () => {
-    fireEvent.click(button);
-  });
+  await waitFor(() => expect(signInCalls).toBe(before + 1));
   expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
   view.unmount();
 }
@@ -268,6 +264,7 @@ test.each(["idle", "failed", "unreadable"])(
     await waitFor(() =>
       expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull(),
     );
+    expect(signInCalls).toBe(1);
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
@@ -276,9 +273,6 @@ test("discards the destination if Logto cannot start sign-in", async () => {
   failStart = true;
   const logged = captureSdkError();
   open(CHAT);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Sign in with Delino" }),
-  );
   await screen.findByText(
     "Sign-in did not start. Check your connection and try again.",
   );
@@ -306,12 +300,7 @@ test("keeps the destination when a sibling token request fails during a successf
   const logged = captureSdkError();
   const release = holdNextSignIn();
   open(CHAT, undefined, <TokenProbe />);
-  const signIn = await screen.findByRole("button", {
-    name: "Sign in with Delino",
-  });
-  await act(async () => {
-    fireEvent.click(signIn);
-  });
+  await waitFor(() => expect(signInCalls).toBe(1));
   expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe(CHAT);
 
   // The provider records the failed token request while sign-in is pending.
@@ -336,11 +325,8 @@ test("restores the chat after a successful sign-in with a failed sibling token r
   captureSdkError();
   const release = holdNextSignIn();
   const view = open(CHAT, undefined, <TokenProbe />);
-  const signIn = await screen.findByRole("button", {
-    name: "Sign in with Delino",
-  });
+  await waitFor(() => expect(signInCalls).toBe(1));
   await act(async () => {
-    fireEvent.click(signIn);
     fireEvent.click(screen.getByRole("button", { name: "Request token" }));
   });
   await act(async () => {
@@ -366,10 +352,8 @@ test("shows the failure notice for each failed sign-in with the same Error objec
         screen.getByRole("button", { name: "Sign in with Delino" }),
       );
     });
-  await screen.findByRole("button", { name: "Sign in with Delino" });
-
-  await click();
   await screen.findByText(SIGN_IN_FAILED);
+  expect(signInCalls).toBe(1);
   expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
 
   // The retry runs a new attempt: the notice goes away while it is pending
@@ -388,8 +372,12 @@ test("shows the failure notice for each failed sign-in with the same Error objec
 });
 
 test("does not start a second sign-in while one is pending", async () => {
-  const release = holdNextSignIn();
+  failStart = true;
+  captureSdkError();
   open(CHAT);
+  await screen.findByText(SIGN_IN_FAILED);
+  failStart = false;
+  const release = holdNextSignIn();
   const button = await screen.findByRole("button", {
     name: "Sign in with Delino",
   });
@@ -397,7 +385,7 @@ test("does not start a second sign-in while one is pending", async () => {
     fireEvent.click(button);
     fireEvent.click(button);
   });
-  expect(signInCalls).toBe(1);
+  expect(signInCalls).toBe(2);
   await act(async () => {
     release();
   });
@@ -507,6 +495,10 @@ test("shows no notice after a successful sign-out", async () => {
   await act(async () => {});
   expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry sign-out" })).toBeNull();
+  cleanup();
+  open("/");
+  await screen.findByRole("button", { name: "Sign in with Delino" });
+  expect(signInCalls).toBe(0);
 });
 
 test("does not run two sign-outs at once", async () => {

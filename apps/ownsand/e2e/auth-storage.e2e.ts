@@ -31,6 +31,17 @@ describe("Logto startup storage", () => {
       });
     }, app.baseUrl);
 
+    let attempts = 0;
+    await browser.route(
+      "https://logto.test/oidc/.well-known/openid-configuration",
+      async (route) => {
+        attempts++;
+        await route.fulfill({
+          status: 503,
+          headers: { "access-control-allow-origin": "*" },
+        });
+      },
+    );
     await app.open("/auth-storage.html");
     await expect(screen.getByRole("main").getByRole("alert")).toHaveText(
       STORAGE_UNAVAILABLE,
@@ -43,12 +54,14 @@ describe("Logto startup storage", () => {
       ),
     ).toBe(false);
 
+    expect(attempts).toBe(0);
     await browser.evaluate(() => {
       sessionStorage.setItem("storage-enabled", "true");
       return null;
     });
     await screen.getByRole("button", "Try again").click();
     await expect(screen.getByRole("button", SIGN_IN)).toBeVisible();
+    expect(attempts).toBe(1);
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
   });
 

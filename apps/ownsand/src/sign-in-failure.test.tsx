@@ -165,9 +165,7 @@ describe("sign-in that fails before the redirect (real SDK)", () => {
     async () => {
       renderAt("/");
       const button = await findButton("Sign in with Delino");
-      expect(screen.queryByText(FAILURE_TEXT)).toBeNull();
-
-      await click("Sign in with Delino");
+      expect(discoveryRequests).toBe(1);
       const alert = await screen.findByText(
         FAILURE_TEXT,
         {},

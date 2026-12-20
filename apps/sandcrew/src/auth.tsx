@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { signOutToOrigin } from "delino-auth";
 import { LogtoProvider, PersistKey, useLogto } from "@logto/react";
 import {
   createContext,
@@ -347,7 +348,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
         // The pinned React SDK swallows sign-out errors after it cleared the
         // local session. Use the patched method until the SDK reports the
         // operation's failure itself; see patches/@logto__react@4.1.3.patch.
-        activeSignOut.current = signOutOrThrow(window.location.origin)
+        activeSignOut.current = signOutToOrigin(signOutOrThrow)
           .then(
             () => setSignOutFailed(false),
             () => setSignOutFailed(true),

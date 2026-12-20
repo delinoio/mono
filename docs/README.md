@@ -48,6 +48,11 @@
 - [API server foundation](servers-accounts-api-foundation.md)
 - [Connect RPC API contract](protos-delino-accounts-api-contract.md)
 
+### delino-auth
+
+- [Project index](project-delino-auth.md)
+- [Browser sign-in](packages-delino-auth-foundation.md)
+
 ### delino-ui
 
 - [Project index](project-delino-ui.md)

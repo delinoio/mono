@@ -122,16 +122,15 @@ const e2eInputs = new Set([
   "turbo.json",
 ]);
 
-// Workspace packages that the apps depend on through `workspace:*` (the shared
-// UI package, the SandRun TypeScript SDK and the generated TypeScript binding
-// packages). The app e2e
-// suites render these sources in a browser, so a change inside one of them
+// The app e2e suites render sources from these workspace dependencies in a
+// browser. A change inside one of these packages
 // changes the app behavior without touching an `apps/<app>/` path. Keep this
 // list equal to the directories of the workspace dependencies of the apps;
 // plan.test.mjs cross-checks it against `apps/*/package.json`, because the
 // planner runs without installing dependencies and cannot derive it itself.
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
+  "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
   "packages/sandrun-sdk/",
