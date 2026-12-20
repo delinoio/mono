@@ -11,6 +11,11 @@ Checks enforce the repository rules that a program can decide. Before you finish
 - For Delino-hosted services, Logto is the only identity provider and `delino-accounts` owns account management and billing. The [self-hosted Gateway](docs/project-delino-gateway.md) manages installation identities and budgets locally. Follow [authentication](docs/repository-auth-contract.md) and [billing](docs/repository-billing-contract.md).
 - Delino service configuration and secrets come from Infisical, while self-hosted Gateway operators supply their own settings. For Delino services, follow [the environment contract](docs/repository-environment-contract.md).
 
+## Local development
+
+- Always use the repository's `dev` scripts to start apps and services locally. Run `pnpm dev` for the workspace or the documented development task for a single app or service. For Gateway alone, run `pnpm exec turbo run dev:gateway`.
+- Let the script select the development URL and port. Do not bypass it by running a binary directly or copying a port from installation instructions.
+
 ## Code
 
 - Prefer enum types over strings.
