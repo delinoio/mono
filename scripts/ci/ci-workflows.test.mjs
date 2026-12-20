@@ -532,7 +532,11 @@ function assertWorkflowAggregates(
       }
     }
     for (const [name, child] of children) {
-      assert.match(child, /^ {4}timeout-minutes: \d+$/m, name);
+      const timeout =
+        name === "flaky-test"
+          ? /^ {4}timeout-minutes: \$\{\{ contains\(inputs\.flakyRunners, 'e2e'\) && 360 \|\| 60 \}\}$/m
+          : /^ {4}timeout-minutes: \d+$/m;
+      assert.match(child, timeout, name);
       assert.match(
         child,
         /^ {4}outputs:\n {6}result: \$\{\{ job\.status \}\}$/m,
