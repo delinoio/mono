@@ -7815,9 +7815,10 @@ describe("invitations", () => {
     await toggle.tap();
     await input.tap();
     await browser.keyboard.press("Enter");
-    const error = screen.getByText(
-      "Paste the whole invitation link or the secret.",
-    );
+    // The live region can still announce the error after the field clears it.
+    const error = screen
+      .getByRole("region", "Join with an invitation")
+      .getByText("Paste the whole invitation link or the secret.");
     await expect(error).toBeVisible();
     await expect(maskedInput).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
