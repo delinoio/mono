@@ -776,7 +776,9 @@ const customStateModes = [
 
 // Records a live proxy process in the state directory, as Portless does.
 function recordLiveProxy(t, stateDir, port, startOverride) {
-  const pid = process.platform === "linux" ? startLiveProcess(t) : stubProxyPid;
+  // The rejection test checks liveness with kill(pid, 0) even on hosts
+  // where the fixture supplies the process identity through a stubbed ps.
+  const pid = startLiveProcess(t);
   const start = fixtureStartTime(pid);
   writeProxyPid(stateDir, pid);
   writeFileSync(join(stateDir, "proxy.port"), String(port), { mode: 0o600 });
