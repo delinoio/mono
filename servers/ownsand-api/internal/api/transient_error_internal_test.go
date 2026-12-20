@@ -36,6 +36,7 @@ func TestIsTransientDBError(t *testing.T) {
 		{"check violation", pg("23514"), false},
 		{"syntax error", pg("42601"), false},
 		{"unexpected EOF", fmt.Errorf("commit: %w", io.ErrUnexpectedEOF), true},
+		{"connection closed while reading the reply", fmt.Errorf("commit: %w", pgconn.ErrConnClosed), true},
 		{"connect error", &pgconn.ConnectError{}, true},
 		{"context canceled", context.Canceled, false},
 		{"deadline exceeded", fmt.Errorf("apply: %w", context.DeadlineExceeded), false},
