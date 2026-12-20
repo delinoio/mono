@@ -523,6 +523,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  cmds/delino-gateway: {}
+
   cmds/ownsand: {}
 
   cmds/ownsand-agent: {}

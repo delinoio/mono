@@ -1748,6 +1748,16 @@ test("repository deployables use the documented targets", () => {
     ]),
     [
       [
+        "delino-gateway",
+        "cmds/delino-gateway",
+        "delino-gateway",
+        ["linux-amd64", "linux-arm64"],
+        [],
+        "",
+        ["gateway/LICENSE", "gateway/NOTICE"],
+        "",
+      ],
+      [
         "ownsand-agent",
         "cmds/ownsand-agent",
         "ownsand-agent",
@@ -2909,4 +2919,46 @@ test("check does not read an entitlements plist for a deployable without one", (
   const dir = releaseFixture(t, { entitlements: null });
   writeFileSync(join(dir, "LICENSE"), "license\n");
   check(dir);
+});
+
+test("only a Gateway version bump selects image publication", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gateway-plan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, "status.json");
+  const output = join(dir, "output");
+  for (const [name, type, version] of [
+    ["delino-gateway", "patch", "1.2.3"],
+    ["delino-gateway", "none", ""],
+    ["@apps/delino-gateway", "patch", ""],
+    ["sandrun-cli", "patch", ""],
+  ]) {
+    writeFileSync(input, JSON.stringify(status([name, "1.2.3", type])));
+    writeFileSync(output, "");
+    main({ argv: [input], env: { GITHUB_OUTPUT: output }, repoRoot: root });
+    const result = readFileSync(output, "utf8").split("\n");
+    assert.ok(result.includes(`gateway_version=${version}`));
+    assert.ok(result.includes("has_servers=false"));
+    assert.ok(result.includes("has_static_sites=false"));
+  }
+});
+
+test("the Gateway release plan must match its packager", () => {
+  const gateway = readWorkspacePackages(root).find(
+    (p) => p.dir === "cmds/delino-gateway",
+  );
+  for (const changes of [
+    { platforms: ["linux-amd64"] },
+    { binary: "other" },
+    { licenseFiles: ["LICENSE-APACHE", "NOTICE"] },
+  ]) {
+    const manifest = {
+      ...gateway.manifest,
+      deploy: { ...gateway.manifest.deploy, ...changes },
+    };
+    assert.throws(
+      () =>
+        plan(status(["delino-gateway", "1.2.3"]), [pkg(gateway.dir, manifest)]),
+      /must match the Gateway/,
+    );
+  }
 });

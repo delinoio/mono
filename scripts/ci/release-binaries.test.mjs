@@ -3291,3 +3291,160 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
     }
   });
 });
+
+const gateway = {
+  ...cli,
+  name: "delino-gateway",
+  dir: "cmds/delino-gateway",
+  binary: "delino-gateway",
+  version: "1.2.3",
+  platforms: ["linux-amd64", "linux-arm64"],
+  licenseFiles: ["gateway/LICENSE", "gateway/NOTICE"],
+};
+
+test(
+  "Gateway archives and the tested images stay separate in a mixed release",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const out = join(f.dir, "build");
+    const assets = join(f.dir, "assets");
+    const plan = [gateway, { ...cli, platforms: ["linux-arm64"] }];
+    write(
+      join(f.dir, "bin/go"),
+      stubs.go.replace(
+        "  list)",
+        `  run)
+    [[ "$2" == ./gateway/packaging ]]
+    if [[ "$3" == build ]]; then
+      mkdir "$5"
+      for arch in amd64 arm64; do
+        echo "$arch" > "$5/delino-gateway-$4-linux-$arch.tar.gz"
+      done
+      touch "$5/SHA256SUMS"
+    else
+      [[ "$3" == images && -d "$4" ]]
+      touch "$STUB_DIR/tested"
+    fi ;;
+  list)`,
+      ),
+      0o755,
+    );
+    write(
+      join(f.dir, "bin/docker"),
+      `#!/usr/bin/env bash
+set -eu
+[[ -f "$STUB_DIR/tested" && "$*" == "save delino-gateway:v1.2.3-amd64 delino-gateway:v1.2.3-arm64" ]]
+echo images
+`,
+      0o755,
+    );
+    const build = f.run(["build", "cross", out], {}, plan);
+    assert.equal(build.status, 0, build.stderr);
+    assert.ok(statSync(join(out, "gateway-images.tar.gz")).size > 0);
+    const result = f.run(["assemble", out, assets], {}, plan);
+    assert.equal(result.status, 0, result.stderr);
+    const files = join(assets, gateway.name);
+    const archives = ["amd64", "arm64"].map(
+      (arch) => `delino-gateway-v1.2.3-linux-${arch}.tar.gz`,
+    );
+    assert.deepEqual(readdirSync(files).sort(), [
+      "LICENSE",
+      "NOTICE",
+      "SHA256SUMS",
+      ...archives,
+    ]);
+    const sums = readFileSync(join(files, "SHA256SUMS"), "utf8");
+    for (const file of ["LICENSE", "NOTICE", ...archives]) {
+      assert.ok(
+        sums.includes(
+          `${sha256Of(readFileSync(join(files, file)))}  ${file}\n`,
+        ),
+      );
+    }
+    assert.ok(existsSync(join(assets, cli.name, "THIRD-PARTY-LICENSES.txt")));
+    write(join(out, "release", gateway.name, "candidate.json"), "{}");
+    assert.notEqual(f.run(["assemble", out, assets], {}, plan).status, 0);
+  },
+);
+
+test(
+  "Gateway publishes the version index only after checking and pushing both images",
+  { skip },
+  (t) => {
+    const publisher = join(root, "scripts/ci/publish-gateway-image.sh");
+    const f = fixture(t);
+    const archive = join(f.dir, "gateway-images.tar.gz");
+    write(archive, "images");
+    write(
+      join(f.dir, "bin/docker"),
+      `#!/usr/bin/env bash
+set -eu
+echo "$*" >> "$STUB_LOG"
+if [[ "$1" == image ]]; then
+  arch="\${3##*-}"
+  revision="$SHA"
+  if [[ "$arch" == arm64 && -n "\${STALE:-}" ]]; then revision=old; fi
+  echo '[{"Os":"linux","Architecture":"'"$arch"'","Config":{"Labels":{"org.opencontainers.image.version":"v1.2.3","org.opencontainers.image.revision":"'"$revision"'"}}}]'
+elif [[ "$1" == login ]]; then
+  read -r token
+  [[ "$token" == test-token ]]
+elif [[ "$1" == push && "$2" == *arm64 && -n "\${FAIL_PUSH:-}" ]]; then
+  exit 1
+fi
+`,
+      0o755,
+    );
+    const publish = (env = {}) => {
+      writeFileSync(f.log, "");
+      return f.run(
+        [archive],
+        {
+          GITHUB_ACTOR: "runner",
+          GITHUB_REPOSITORY: "Owner/Repo",
+          REGISTRY_TOKEN: "test-token",
+          VERSION: gateway.version,
+          ...env,
+        },
+        [gateway],
+        publisher,
+      );
+    };
+    const stale = publish({ STALE: "1" });
+    assert.notEqual(stale.status, 0);
+    assert.doesNotMatch(stale.log, /login|push|imagetools/);
+    const interrupted = publish({ FAIL_PUSH: "1" });
+    assert.notEqual(interrupted.status, 0);
+    assert.doesNotMatch(interrupted.log, /imagetools/);
+    const result = publish();
+    assert.equal(result.status, 0, result.stderr);
+    const image = "ghcr.io/owner/repo/delino-gateway:v1.2.3";
+    assert.deepEqual(
+      result.log
+        .trim()
+        .split("\n")
+        .filter((line) => /^(push|buildx)/.test(line)),
+      [
+        `push ${image}-amd64`,
+        `push ${image}-arm64`,
+        `buildx imagetools create --tag ${image} ${image}-amd64 ${image}-arm64`,
+      ],
+    );
+    assert.doesNotMatch(result.log, /test-token|latest/);
+  },
+);
+
+test("Gateway image publication follows the release and uses the producing attempt's artifact", () => {
+  const job = deployJob("publish-gateway-image");
+  assert.match(
+    job,
+    /needs\.publish-binaries\.result == 'success' && needs\.plan\.outputs\.gateway_version != ''/,
+  );
+  assert.match(
+    job,
+    /artifact-ids: \$\{\{ needs\.build-binaries\.outputs\.gateway_images_id \}\}/,
+  );
+  assert.match(job, /environment: releases/);
+  assert.match(job, /packages: write/);
+  assert.doesNotMatch(job, /contents: write|secrets\./);
+});

@@ -6,7 +6,7 @@ The operator command lives in `cmds/delino-gateway/`.
 
 ## Runtime and Language
 
-Go. Ship one binary with the embedded console and server.
+Go. Ship one binary with the embedded console and server. Changesets versions the private, release-only `delino-gateway` package for [distribution](packages-delino-gateway-contract.md).
 
 ## Users and Operators
 

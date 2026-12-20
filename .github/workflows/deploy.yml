@@ -3,7 +3,8 @@ name: Deploy
 # dependency order: servers (the shared VPS) first, then
 # static sites (Cloudflare Pages). After the version commit and tags, it
 # publishes the binary releases (GitHub Releases and the signed agent update
-# manifest on R2). The PlanetScale Postgres database has no migration job yet; see
+# manifest on R2) and the self-hosted Gateway image on GHCR.
+# The PlanetScale Postgres database has no migration job yet; see
 # docs/repository-workflow-contract.md#deployment-workflow.
 on:
   workflow_dispatch:
@@ -42,6 +43,7 @@ jobs:
       has_servers: ${{ steps.plan.outputs.has_servers }}
       has_static_sites: ${{ steps.plan.outputs.has_static_sites }}
       has_binaries: ${{ steps.plan.outputs.has_binaries }}
+      gateway_version: ${{ steps.plan.outputs.gateway_version }}
       has_cgo_binaries: ${{ steps.plan.outputs.has_cgo_binaries }}
       has_darwin_binaries: ${{ steps.plan.outputs.has_darwin_binaries }}
     steps:
@@ -619,6 +621,7 @@ jobs:
     # Uploads from failed attempts can remain in the same run. Use distinct
     # names and pass only this job's artifact IDs to consumers.
     outputs:
+      gateway_images_id: ${{ steps.gateway-images.outputs.artifact-id }}
       manifest_tool_artifact_id: ${{ steps.upload-manifest-tool.outputs.artifact-id }}
       release_artifact_id: ${{ steps.upload-release.outputs.artifact-id }}
       unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
@@ -633,10 +636,31 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        if: needs.plan.outputs.gateway_version != ''
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.plan.outputs.gateway_version != ''
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: needs.plan.outputs.gateway_version != ''
+        with:
+          platforms: arm64
+          cache-image: false
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
       - name: Build every platform without cgo, the license notices and the manifest tool
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
         run: scripts/ci/release-binaries.sh build cross "$RUNNER_TEMP/binaries"
+      - id: gateway-images
+        if: needs.plan.outputs.gateway_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gateway-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binaries/gateway-images.tar.gz
+          if-no-files-found: error
+          retention-days: 30
       - id: upload-manifest-tool
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # `publish-binaries` has secrets and therefore runs no build; it
@@ -860,3 +884,34 @@ jobs:
           RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
           RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
         run: scripts/ci/release-binaries.sh upload-manifests "$RUNNER_TEMP/manifests"
+
+  publish-gateway-image:
+    name: Publish Gateway image
+    needs: [plan, build-binaries, publish-binaries]
+    if: ${{ !cancelled() && needs.publish-binaries.result == 'success' && needs.plan.outputs.gateway_version != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Require the Gateway image artifact ID
+        if: needs.build-binaries.outputs.gateway_images_id == ''
+        run: |
+          echo "::error::Missing Gateway image artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.gateway_images_id }}
+          path: ${{ runner.temp }}/gateway
+      - name: Publish both architectures under the release version
+        env:
+          VERSION: ${{ needs.plan.outputs.gateway_version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: scripts/ci/publish-gateway-image.sh "$RUNNER_TEMP/gateway/gateway-images.tar.gz"

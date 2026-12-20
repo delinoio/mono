@@ -259,6 +259,20 @@ build() {
   fi
   echo "## Binary builds ($mode)" >> "$summary"
   while IFS=$'\t' read -r -u 3 name version dir binary; do
+    if [[ "$dir" == cmds/delino-gateway ]]; then
+      if [[ "$mode" == cross ]]; then
+        # Package the console and target-specific notices once. The image
+        # publisher loads these exact smoke-tested images without building.
+        target="$out/release/$name"
+        mkdir -p "$target"
+        go run ./gateway/packaging build "v$version" "$out/gateway" < /dev/null
+        go run ./gateway/packaging images "$out/gateway" < /dev/null
+        cp "$out/gateway/$binary-v$version-linux-"{amd64,arm64}.tar.gz "$target/"
+        docker save "$binary:v$version-amd64" "$binary:v$version-arm64" | gzip > "$out/gateway-images.tar.gz"
+        sed 's/^/- /' "$out/gateway/SHA256SUMS" >> "$summary"
+      fi
+      continue
+    fi
     variable="$(field_of "$name" versionVariable)"
     ldflags="-s -w"
     if [[ -n "$variable" ]]; then
@@ -473,7 +487,7 @@ assemble() {
   local artifacts="$1" assets="$2"
   require_binaries
   local name version dir binary platform asset file entry output inventory status
-  local -a executables licenses inventory_dirs notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
+  local -a executables licenses inventory_dirs notices
   local -A expected_artifacts expected_output
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     output="$assets/$name"
@@ -481,8 +495,17 @@ assemble() {
     expected_artifacts=()
     expected_output=([SHA256SUMS]=1)
     inventory_dirs=("release/$name")
+    notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
+    # Each Gateway archive carries its own Go and console notices.
+    if [[ "$dir" == cmds/delino-gateway ]]; then
+      notices=()
+    fi
     while IFS= read -r -u 4 platform; do
-      asset="$(asset_name "$binary" "$platform")"
+      if [[ "$dir" == cmds/delino-gateway ]]; then
+        asset="$binary-v$version-$platform.tar.gz"
+      else
+        asset="$(asset_name "$binary" "$platform")"
+      fi
       if [[ "$platform" == darwin-* ]]; then
         file="signed/$name/$asset"
         inventory_dirs+=("signed/$name")
@@ -571,7 +594,9 @@ assemble() {
     for file in "${executables[@]}"; do
       asset="${file##*/}"
       take "$artifacts/$file" "$output/$asset"
-      chmod 755 -- "$output/$asset"
+      if [[ "$dir" != cmds/delino-gateway ]]; then
+        chmod -- 755 "$output/$asset"
+      fi
     done
     for file in "${notices[@]}"; do
       take "$artifacts/release/$name/$file" "$output/$file"

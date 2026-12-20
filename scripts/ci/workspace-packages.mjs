@@ -23,6 +23,7 @@ export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
 // contract), so only the manifest, not the Go source, is a workspace input.
 // plan.test.mjs checks that they declare no scripts.
 export const releaseOnlyPackageDirs = [
+  "cmds/delino-gateway",
   "cmds/ownsand",
   "cmds/ownsand-agent",
   "cmds/sandrun",

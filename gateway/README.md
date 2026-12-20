@@ -6,6 +6,12 @@ Delino Gateway is a self-hosted AI gateway. Point an SDK at your installation an
 
 If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-openproxy) before installing Delino Gateway. This preview requires a new database and new credentials.
 
+## Linux downloads
+
+Choose a `delino-gateway@<version>` release from [GitHub Releases](https://github.com/delinoio/mono/releases?q=delino-gateway). Download `delino-gateway-v<version>-linux-<arch>.tar.gz` for `amd64` or `arm64` and compare its SHA-256 digest with the entry in `SHA256SUMS`. Extract the archive and put `delino-gateway` on your `PATH`.
+
+For Docker, pull `ghcr.io/delinoio/mono/delino-gateway:v<version>`. Docker selects the architecture. The image runs `serve` by default on port 8080. Supply [installation settings](OPERATIONS.md#installation-and-environment) at runtime and use the same image with `bootstrap` for initial setup.
+
 ## Start a local installation
 
 Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
@@ -105,6 +111,6 @@ For live console edits, run `PORTLESS=0 pnpm dev` with the [installation setting
 
 ## Support and licensing
 
-See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
+See the [operator guide](OPERATIONS.md) for migration, troubleshooting and recovery. To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
 
 Delino Gateway uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.
