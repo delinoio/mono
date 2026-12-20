@@ -93,8 +93,13 @@ jobs:
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
   go-test:
-    name: Go tests
+    name: Go tests (${{ matrix.shard }})
     if: inputs.go
+    strategy:
+      fail-fast: false
+      matrix:
+        # Give the two busiest database suites separate Postgres instances.
+        shard: [core, ownsand, servers]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -170,6 +175,7 @@ jobs:
       # TypeScript SDK test with rstest.
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the module and run Gateway replica tests with the race detector
+        if: matrix.shard == 'core'
         env:
           DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
         run: |
@@ -177,19 +183,40 @@ jobs:
           go mod tidy -diff
           go test -race -count=1 ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
       - name: Test Go module
+        shell: bash
         env:
+          SHARD: ${{ matrix.shard }}
           ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           OWNSAND_E2E: "1"
         # -count=1 bypasses cached test results, so every run executes the
         # tests; the restored build cache only skips recompilation.
-        run: go test -count=1 ./...
+        run: |
+          set -euo pipefail
+          # Capture go list separately so an error cannot leave a partial suite.
+          package_list="$(go list ./...)"
+          packages=()
+          while IFS= read -r package; do
+            [[ -n "$package" ]] || continue
+            case "$package/" in
+              github.com/delinoio/mono/servers/ownsand-api/*) shard=ownsand ;;
+              github.com/delinoio/mono/servers/*) shard=servers ;;
+              *) shard=core ;;
+            esac
+            if [[ "$shard" == "$SHARD" ]]; then
+              packages+=("$package")
+            fi
+          done <<< "$package_list"
+          if ((${#packages[@]} == 0)); then
+            echo "::error::No Go packages for $SHARD"
+            exit 1
+          fi
+          echo "Testing ${#packages[@]} packages in $SHARD"
+          go test -count=1 "${packages[@]}"
       - name: Save Go module and build caches
-        # Only main runs save the cache. Pull requests restore the main cache
-        # and do not use the repository cache quota for their builds. An
-        # exact key hit has nothing new to save.
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        # Only core saves the shared key. It also builds with the race detector.
+        if: matrix.shard == 'core' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache-key.outputs.paths }}
@@ -197,14 +224,17 @@ jobs:
       - name: Record validation result
         if: always()
         env:
+          SHARD: ${{ matrix.shard }}
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...'
-            echo 'Commands in the root Go module: pnpm install --frozen-lockfile --ignore-scripts; go test -count=1 ./... with a Postgres service, ACCOUNTS_TEST_DATABASE_URL, OWNSAND_TEST_DATABASE_URL, SANDRUN_TEST_DATABASE_URL and OWNSAND_E2E=1 (Postgres-backed accounts-api, ownsand-api and sandrun-api tests and the OwnSand end-to-end suite with the process runtime)'
+            if [[ "$SHARD" == core ]]; then
+              echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...'
+            fi
+            echo "Shard: $SHARD. Commands: pnpm install --frozen-lockfile --ignore-scripts; go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             echo "Result: $RESULT"
             echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -304,7 +334,7 @@ jobs:
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
   go-platforms:
-    name: Go on ${{ matrix.platform }}
+    name: Go on ${{ matrix.platform }} (${{ matrix.check }})
     # The device agent, the guest helper and the CLI have macOS and Windows
     # code (build tags and `_darwin`/`_windows` files), and the macOS
     # Virtualization.framework runtime builds only with cgo on a macOS host.
@@ -316,6 +346,9 @@ jobs:
       # Report the failures of every platform in one run.
       fail-fast: false
       matrix:
+        platform: [macOS, Windows]
+        # On main, build all configurations together for the shared cache.
+        check: ${{ fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["vet","test"]') }}
         include:
           - platform: macOS
             runner: macos-latest
@@ -369,8 +402,10 @@ jobs:
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       - name: Vet Go module
+        if: matrix.check != 'test'
         run: go vet ./...
       - name: Vet the other build configurations of the host OS
+        if: matrix.check != 'test'
         shell: bash
         run: |
           set -euo pipefail
@@ -395,6 +430,7 @@ jobs:
           esac
           echo "Other architecture vetted: $other_arch" >> "$GITHUB_STEP_SUMMARY"
       - name: Test Go module
+        if: matrix.check != 'vet'
         # No Postgres service: Docker service containers run only on Linux
         # runners. The Postgres-backed accounts-api, ownsand-api and sandrun-api
         # tests and the OwnSand end-to-end suite skip without
@@ -490,6 +526,7 @@ jobs:
         shell: bash
         env:
           RESULT: ${{ job.status }}
+          CHECK: ${{ matrix.check }}
           PLATFORM: ${{ matrix.platform }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
@@ -497,7 +534,12 @@ jobs:
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Platform: $PLATFORM ($(go env GOOS)/$(go env GOARCH))"
-            echo 'Commands in the root Go module: go vet ./...; go vet ./... for the other architecture (macOS: with and without cgo); go test -count=1 for every package except the known failing packages listed above, without Postgres, then a non-blocking go test of each known failing package'
+            if [[ "$CHECK" != test ]]; then
+              echo 'Commands: go vet ./... on the host and the other architecture, plus the macOS build without cgo'
+            fi
+            if [[ "$CHECK" != vet ]]; then
+              echo 'Commands: go test -count=1 for every package except the known failing packages listed above, without Postgres, then a non-blocking go test of each known failing package'
+            fi
             echo "Result: $RESULT"
             echo 'Scope: compile, vet and unit tests on the hosted runner. Postgres-backed tests, the OwnSand end-to-end suite, Virtualization.framework and Hyper-V VM boots, code signing and device acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"
