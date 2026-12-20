@@ -82,7 +82,7 @@ jobs:
             other) filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun') ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;
           esac
-          args=(--reporter list,junit)
+          args=(--reporter 'list,junit')
           # Pull requests from forks receive no secrets. Agent steps need the
           # model key, so those runs exclude tests tagged `agent`.
           if [[ -n "${AI_GATEWAY_API_KEY:-}" ]]; then
