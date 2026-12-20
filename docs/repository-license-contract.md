@@ -24,6 +24,8 @@ Root `LICENSE-FSL` exists so that the repository license summary on GitHub lists
 
 Apache-2.0 code must not import FSL-1.1-ALv2 code. Code in FSL-1.1-ALv2 directories can import Apache-2.0 code. Code that Apache-2.0 apps, packages, crates or command tools consume must live outside the FSL-1.1-ALv2 directories under Apache-2.0. Project indexes can add stricter import rules between FSL-1.1-ALv2 directories, for example between deployables. Moving code between an FSL-1.1-ALv2 directory and an Apache-2.0 directory changes its license and requires an explicit relicensing decision.
 
+The [self-hosted Gateway](project-delino-gateway.md) uses Apache-2.0 for the core, operator command, console, API and packaging tools. Each local Linux candidate carries `gateway/LICENSE`, `gateway/NOTICE` and the Go and third-party terms in `THIRD_PARTY_NOTICES`. The [distribution contract](packages-delino-gateway-contract.md) covers the archive and image checks.
+
 ## Imported material
 
 Imported agent skills retain their upstream licenses, attribution and notices. A repository-wide default does not relicense imported material. Keep the upstream `LICENSE` file in each imported skill directory. When upstream publishes none, keep a `NOTICE` file in that directory that names the source repository, skill path and commit as recorded in `skills-lock.json` and cites the upstream license declaration, without an invented copyright holder, year or license text; the `NOTICE` file does not change the upstream license. Keep original licenses and copyright notices for any future imported source, fonts and assets. Follow `repository-workflow-contract.md` for the import procedure.

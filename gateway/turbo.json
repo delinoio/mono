@@ -1,25 +1,35 @@
 {
-  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
   "tasks": {
-    "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
-    },
-    "dev": {
-      "cache": false,
-      "persistent": true
-    },
-    "lint": {
-      "dependsOn": ["^lint"]
-    },
-    "typecheck": {
-      "dependsOn": ["^typecheck"]
-    },
     "test": {
-      "dependsOn": ["^build"]
+      "cache": false,
+      "passThroughEnv": ["TMPDIR"]
     },
-    "//#test:tooling": {
-      "cache": false
+    "dev:gateway": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "TMPDIR",
+        "DELINO_GATEWAY_DATABASE_URL",
+        "DELINO_GATEWAY_MASTER_KEY",
+        "DELINO_GATEWAY_ADDR",
+        "DELINO_GATEWAY_OIDC_ISSUER",
+        "DELINO_GATEWAY_OIDC_CLIENT_ID",
+        "DELINO_GATEWAY_REQUEST_TTL",
+        "DELINO_GATEWAY_USAGE_TTL",
+        "DELINO_GATEWAY_AUDIT_TTL",
+        "DELINO_GATEWAY_IDEMPOTENCY_TTL",
+        "DELINO_GATEWAY_STOP_ATTEMPTS",
+        "DELINO_GATEWAY_SECRET_STORES",
+        "DELINO_GATEWAY_STORE_*",
+        "DELINO_GATEWAY_OPENAI_BILLING",
+        "DELINO_GATEWAY_WEBHOOKS",
+        "DELINO_GATEWAY_HYBRID",
+        "DELINO_GATEWAY_HYBRID_TOKEN",
+        "DELINO_GATEWAY_HYBRID_SIGNING_KEY",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+      ]
     }
   }
 }

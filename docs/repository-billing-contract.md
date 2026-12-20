@@ -13,7 +13,7 @@ This contract defines the currency and monetary precision for every user-facing 
 
 - The smallest monetary unit is 0.000001 USD (one micro-USD). Store and compute all prices, usage costs, credit amounts and balances with this precision.
 - Represent amounts as signed 64-bit integers that count micro-USD (1 USD = 1,000,000 micro-USD). Never use binary floating-point types (`float`, `double`, JavaScript `number` arithmetic) for monetary values.
-- Name integer amount fields and columns with a `_usd_micros` suffix, for example `balance_usd_micros` or `unit_price_usd_micros`.
+- Name integer amount fields and columns with a `_usd_micros` suffix, for example `balance_usd_micros` or `unit_price_usd_micros`. The existing Gateway v1 `HybridUsage.micro_usd` field keeps its name for compatibility. It stores signed 64-bit micro-USD.
 - In TypeScript, handle amounts as `bigint`, which is the default protobuf-es mapping for `int64`. In Go, use `int64`. In SQL, use a 64-bit integer column such as `BIGINT`.
 - Payment providers can charge at a coarser precision, such as USD cents. Convert at the payment boundary only. Document the conversion in the owning domain contract and apply its documented rounding direction when rounding is required. Preserve exact conversions.
 - If a calculation such as per-unit usage pricing produces a fractional micro-USD amount, round when a whole micro-USD result is required. Use the rounding direction documented in the owning domain contract. Do not round implicitly. Use the resulting whole micro-USD amount when storing or reporting usage.
@@ -21,7 +21,7 @@ This contract defines the currency and monetary precision for every user-facing 
 
 ## Billing ownership
 
-Every service uses [`delino-accounts`](project-delino-accounts.md) for billing.
+Every Delino-hosted service uses [`delino-accounts`](project-delino-accounts.md) for billing. [Self-hosted Gateway](project-delino-gateway.md) operators track provider costs and local budgets separately. These records do not charge a Delino account.
 
 - `delino-accounts` owns payment methods, billing contacts, the payment-provider integration, balances, credits, charges and invoices. It is the only component that calls a payment provider.
 - Other services must not integrate a payment provider directly, store payment methods or keep their own balances or credits.

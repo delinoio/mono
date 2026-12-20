@@ -101,7 +101,7 @@ Use a separate binding for each workspace and purpose. For example, the followin
 ]
 ```
 
-For `pnpm dev`, export credentials under names beginning with `DELINO_GATEWAY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development task receives this prefix. When running the binary directly, you can choose other environment variable names.
+For `pnpm exec turbo run dev:gateway`, export credentials under names beginning with `DELINO_GATEWAY_STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development task receives this prefix. When running the binary directly, you can choose other environment variable names.
 
 Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
 

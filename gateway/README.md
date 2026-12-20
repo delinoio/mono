@@ -8,7 +8,7 @@ If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-open
 
 ## Start a local installation
 
-Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26 or later, run `go install ./cmds/delino-gateway` at the repository root. Put the Go installation directory for executables on your `PATH`.
+Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with Go 1.26.1 or later, run `go install ./cmds/delino-gateway` at the repository root. Put the Go installation directory for executables on your `PATH`.
 
 1. Set `DELINO_GATEWAY_DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `DELINO_GATEWAY_MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
 2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
@@ -84,17 +84,17 @@ Look for the Request ID, resolved model and attempts in the console. Mock reques
 
 ## Contributing
 
-For the source checkout, use Go 1.26 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
+For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
 
 ```sh
 pnpm install --frozen-lockfile
-go test ./...
-pnpm test
-pnpm format:check --all
+go test ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
+pnpm --filter @delino-gateway/console test
+pnpm check:changed
 ```
 
 ## Support and licensing
 
-See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/gateway/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
+See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
 
 Delino Gateway uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.

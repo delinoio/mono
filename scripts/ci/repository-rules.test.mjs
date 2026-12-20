@@ -305,6 +305,20 @@ test("money fields are int64 micro-USD", (t) => {
   ]);
 });
 
+test("only the original Gateway Hybrid usage field keeps its v1 spelling", (t) => {
+  const path = "protos/delino/gateway/v1/hybrid.proto";
+  const root = fixture(t, {
+    [path]:
+      "// SPDX-License-Identifier: Apache-2.0\nmessage HybridUsage {\n  int64 micro_usd = 5;\n  int64 other_usd = 6;\n}\nmessage Other {\n  int64 micro_usd = 5;\n}\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/gateway/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} ${path}:4`,
+    `${RuleKind.MoneyField} ${path}:7`,
+  ]);
+});
+
 test("instruction files stay within their byte budgets", (t) => {
   const root = fixture(t, {
     "AGENTS.md": `${"x".repeat(RootInstructionBudgetBytes)}\n`,

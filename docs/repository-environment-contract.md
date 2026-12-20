@@ -6,6 +6,8 @@ The public repository contains no secret values, Infisical project identifiers o
 
 Servers under `servers/` read their runtime configuration from environment variables without a project or service prefix, for example `DATABASE_URL`, `LOGTO_ISSUER` and `CORS_ORIGINS`, not `OWNSAND_DATABASE_URL`. Each server runs as its own process with its own environment, so a prefix adds no isolation. This rule applies to the configuration that a deployed server reads. It does not apply to command-line tools, device-side programs, SDKs or web app builds, which share an environment with other programs, or to the variables that opt in to tests.
 
+The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials.
+
 ## Local state
 
 Never commit `.infisical.yaml`, `.infisical.json`, `.dev-environment/`, real `.env` files or user, production, release and signing credentials. Service-local `.env.example` files may contain names, validation guidance, placeholders and safe loopback defaults only. Do not add a root environment example.
