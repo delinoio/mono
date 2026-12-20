@@ -247,8 +247,11 @@ func TestBindLoopbackPairLeavesReservedBlock(t *testing.T) {
 func TestBindLoopbackPairReportsEveryFailure(t *testing.T) {
 	t.Parallel()
 	errTCP := errors.New("tcp bind refused")
+	// The UDP bind ignores the address and lets the OS pick a port: a random
+	// port of the dynamic range can be taken by a parallel test, and that UDP
+	// failure would replace one of the three TCP failures the test counts.
 	_, _, err := bindLoopbackPair(
-		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
+		func(string) (net.PacketConn, error) { return net.ListenPacket("udp4", "127.0.0.1:0") },
 		func(string) (net.Listener, error) { return nil, errTCP },
 		3)
 	if !errors.Is(err, errTCP) || strings.Count(err.Error(), errTCP.Error()) != 3 {
