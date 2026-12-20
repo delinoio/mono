@@ -862,7 +862,9 @@ describe("devices", () => {
     await input.fill("4096");
     await expect(koreanError).toBeHidden();
     await screen.getByRole("button", "한도 저장").tap();
-    await expect(screen.getByText("기기 한도를 저장했습니다.")).toBeVisible();
+    await expect(
+      screen.getByRole("region", "알림").getByText("기기 한도를 저장했습니다."),
+    ).toBeVisible();
   });
 
   test("shows the effective vCPU limit with overcommit", async ({
@@ -892,7 +894,9 @@ describe("devices", () => {
     await englishVcpu.fill("1001");
     await screen.getByRole("button", "Save limits").tap();
     await expect(
-      screen.getByText("The device limits are saved."),
+      screen
+        .getByRole("region", "Notifications")
+        .getByText("The device limits are saved."),
     ).toBeVisible();
     await expect(englishVcpu).toHaveValue("1,001");
 
@@ -906,7 +910,9 @@ describe("devices", () => {
     await screen.getByLabel("Arbeitsspeicherlimit (MiB)").fill("4096");
     await screen.getByRole("button", "Limits speichern").tap();
     await expect(
-      screen.getByText("Die Gerätelimits wurden gespeichert."),
+      screen
+        .getByRole("region", "Benachrichtigungen")
+        .getByText("Die Gerätelimits wurden gespeichert."),
     ).toBeVisible();
 
     const writes = await resourceWrites(browser);
@@ -949,7 +955,7 @@ describe("devices", () => {
     await input.fill("0");
     await screen.getByRole("button", "Save limits").tap();
     await expect(
-      screen.getByText("The device limits are saved."),
+      notifications.getByText("The device limits are saved."),
     ).toBeVisible();
     const writes = await resourceWrites(browser);
     expect(writes).toHaveLength(1);
