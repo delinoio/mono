@@ -82,6 +82,10 @@ describe("Shared sign-out", () => {
     await expect
       .poll(() => browser.evaluate(() => location.href))
       .toBe(new URL("/", app.baseUrl).href);
+    await expect(
+      screen.getByRole("button", "Sign in with Delino"),
+    ).toBeVisible();
+    expect(attempts).toBe(2);
     await expect(failure).toHaveCount(0);
     await expect(signOut).toHaveCount(0);
   });

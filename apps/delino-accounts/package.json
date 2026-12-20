@@ -39,6 +39,7 @@
     "@logto/react": "4.1.3",
     "@paddle/paddle-js": "1.6.6",
     "@tanstack/react-query": "5.106.1",
+    "delino-auth": "workspace:*",
     "delino-i18n": "workspace:*",
     "delino-ui": "workspace:*",
     "react": "19.3.1",

@@ -211,8 +211,9 @@
 - ccf17c4: Report temporary file removal failures after `sandrun session sync` and MCP sync on Linux and macOS guests. Cleanup still attempts to remove the remaining files and release the sync lock.
 - ccf17c4: Allow `sandrun session sync` and the MCP sync tool to retry a file-to-directory change on Linux and macOS after the previous sync applied the change but failed to write its manifest. The retry preserves files created by the guest in the new directory.
 - 03fbe4b: SandRun sync rejects symbolic link targets with invalid UTF-8 before it takes the sync lock on Windows guests. The error names the link so users can correct its target and sync again.
-  
+
   On Linux and macOS guests, sync preserves the original bytes of symbolic link targets with invalid UTF-8, including when the guest uses bsdtar.
+
 - ccf17c4: SandRun sync rejects file names with invalid UTF-8 before it takes the sync lock. It also preserves guest files when an older sync manifest cannot establish which file to delete.
 - 228970a: Reject paths that collide after Unicode normalization when syncing to a macOS guest. The error identifies the original spellings before the guest changes.
 - c861a24: Restore a synced file when a manifest write fails after guest deletion and the caller restores the original local file before retrying.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import {
 } from "./auth.tsx";
 import { Page } from "./components/shell.tsx";
 import {
+  Loading,
   PageHeader,
   SignInButton,
   SignInFailureNotice,
@@ -163,6 +165,13 @@ function Routes({ config }: { config: AccountsConfig }) {
   const { route } = useRouter();
   const { t } = useI18n();
   const configured = config.logto !== undefined;
+  const signingIn = useSignInOnEntry(
+    auth,
+    configured &&
+      !isInvitationFlowRoute(route) &&
+      route.id !== RouteId.NotFound,
+  );
+  if (signingIn) return <Loading label={t("auth.signingIn")} />;
   if (route.id === RouteId.Callback) {
     if (auth.storageUnavailable) {
       return <StorageUnavailableCallback />;
@@ -180,7 +189,7 @@ function Routes({ config }: { config: AccountsConfig }) {
   }
   switch (route.id) {
     case RouteId.Home:
-      return <HomePage />;
+      return <HomePage configured={configured} />;
     case RouteId.BillingInvitation:
       return <InvitationPage configured={configured} />;
     case RouteId.NotFound:

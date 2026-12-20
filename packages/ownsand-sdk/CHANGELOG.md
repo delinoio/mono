@@ -104,8 +104,9 @@
 - e38e4df: If the caller cancels after an exec stream reports an output gap, the next read and `wait()` reject with the caller's abort reason before the SDK delivers the retained output.
 - daa9787: Stop starting a WriteFile retry after the 60 second chunk recovery window ran out and return the last failure instead.
 - 197b43c: Peer-to-peer setup now responds to cancellation while WebRTC is still processing `createOffer`, `setLocalDescription` or `setRemoteDescription`. Previously, closing the sandbox handle could leave callers without an abort signal waiting indefinitely and the pending peer connection open.
-  
+
   Each caller that aborts receives its own abort reason. Caller aborts cancel the shared setup only after the last waiter aborts. Closing the sandbox handle rejects every caller still waiting with `OwnSandHandleClosedError`, including callers without an abort signal. When either path cancels setup, the SDK closes the pending peer connection. A late WebRTC completion installs no peer.
+
 - c3f5606: The peer-to-peer session now validates a session-end frame before it ends the session, as the Go SDK does. A session-end frame on stream 0 or without its payload no longer ends the whole session: it fails only its open stream, or is ignored when no stream is open.
 - 3012441: `createSandbox` now rejects a fractional, `NaN`, infinite or out-of-range `vcpuCount`, `memoryMib` or `diskGib` with an `OwnSandValidationError` before it sends a request, and `exec` rejects a `timeoutMs` above the longest protobuf Duration. Before, such input failed late with a `RangeError` or an internal serialization error.
 - 4122f85: Reject an unspecified or unknown base image and a snapshot or template ID that is not a canonical UUID v7 in `createSandbox` before the request, as the shared Go validation does.

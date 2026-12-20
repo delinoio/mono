@@ -52,8 +52,9 @@
 - c29c655: Show the billing banner of blocked and suspended organizations to every member, the linked billing account, balance and this month's usage to owners and admins, and let the owner link and unlink a billing account from the organization settings. The OwnSand CLI shows billing, the SDK stops retrying billing errors, and the sandrun API ships with them.
 - 44d03d9: Show the exact allocated vCPUs of a device, including totals above 2147483647, from the new 64-bit allocation field, and fall back to the 32-bit count when the server does not send it.
 - 75c3fbb: The OwnSand API adds the strict `ReplaceDeviceLimits` RPC. It replaces all four limits together, requires all four fields, and preserves an explicit zero for vCPU, memory, or disk.
-  
+
   The `ownsand device set-limits` command and the console's device settings use this RPC to save limits. The console reports missing limits before sending a request. The generated TypeScript bindings expose `ReplaceDeviceLimits` on `DeviceService`.
+
 - 7342085: Count the device code lifetime of `login` from the device authorization response, so a login whose sign-in prompt write blocks past the lifetime ends with the expiry error without sending a token request.
 - abde63f: Enforce the 30-second credential lock deadline in OwnSand and SandRun. After contention, a retry that acquires the lock at or after the deadline releases it and reports a timeout before the command can change credentials.
 - ec4692a: Escape control characters in the `sandbox create` progress line and in `--verbose` log records, so a server-supplied value cannot move the cursor or forge a line on standard error.

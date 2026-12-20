@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -15,6 +16,7 @@ import {
 } from "./auth.tsx";
 import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
 import {
+  Loading,
   PageHeader,
   SignInAction,
   SignOutFailureNotice,
@@ -123,6 +125,13 @@ function Routes({ config }: { config: ConsoleConfig }) {
   const { route } = useRouter();
   const configured =
     config.authMode === AuthMode.Mock || config.logto !== undefined;
+  const signingIn = useSignInOnEntry(
+    auth,
+    config.authMode === AuthMode.Logto &&
+      config.logto !== undefined &&
+      route.id !== RouteId.SignInCallback,
+  );
+  if (signingIn) return <Loading label={t("auth.signingIn")} />;
   if (route.id === RouteId.SignInCallback) {
     if (auth.storageUnavailable) return <SignIn configured={false} />;
     if (config.authMode === AuthMode.Mock) return <MockCallbackPage />;

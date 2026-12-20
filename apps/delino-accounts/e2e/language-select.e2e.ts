@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Browser, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { seedFixtureSession } from "./fixture-session.ts";
 
 // Rsbuild serves target catalogs as separate async chunks in development.
 const koreanCatalog = "**/i18n_messages_ko_json.js";
@@ -35,6 +36,7 @@ test("keeps the latest language choice during a catalog load", async ({
     await koreanGate;
     await route.continue();
   });
+  await seedFixtureSession(browser, app.baseUrl);
   await app.open("/");
   const menu = screen.getByRole("combobox", "Language");
   const html = browser.locator("html");
