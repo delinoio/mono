@@ -371,6 +371,7 @@ func (ManagementAction) EnumDescriptor() ([]byte, []int) {
 	return file_delino_gateway_v1_management_proto_rawDescGZIP(), []int{1}
 }
 
+// ActionSpec maps a typed operation to its command name and minimum grant.
 type ActionSpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -545,6 +546,7 @@ func (x *ExecuteResponse) GetResultJson() string {
 	return ""
 }
 
+// Failure carries the request ID and retry guidance in a Connect error.
 type Failure struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`

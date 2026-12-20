@@ -2,11 +2,13 @@
 
 ## Scope
 
-The API lives in `protos/delino/gateway/v1/`.
+The API lives in `protos/delino/gateway/v1/`. `management.proto` defines management commands, grants and errors. `hybrid.proto` defines configuration exchange and event delivery.
 
 ## Runtime and Language
 
-Protobuf with committed Go and Connect bindings.
+Use proto3 and Connect RPC. Commit Go messages (`*.pb.go`), Connect handlers and clients (`gatewayv1connect/*.connect.go`) and TypeScript bindings (`*_pb.ts`) next to the schemas.
+
+The private workspace package `@delino/gateway-protos` exports `v1/management_pb` and `v1/hybrid_pb`. Browser bundlers and TypeScript use the generated source. Node.js loads the compiled modules from `dist/v1/`. The embedded console continues to use JSON directly.
 
 ## Users and Operators
 
@@ -32,7 +34,9 @@ Use request IDs, common codes and retryability without raw payloads.
 
 ## Build and Test
 
-Run `scripts/protos.sh generate` and `scripts/protos.sh check` from the repository root. Buf generates Go and Connect bindings. The embedded console uses JSON directly. Keep the existing Hybrid message names for client compatibility.
+Run `pnpm install`, `scripts/protos.sh generate` and `scripts/protos.sh check` from the repository root. The [shared generation script](protos-ownsand-api-contract.md#build-and-test) uses the Gateway package's Buf template and pinned `protoc-gen-es`. Run `scripts/protos.sh breaking origin/main` to check compatibility. Keep the existing Hybrid message names for client compatibility.
+
+Run `go test ./protos/delino/gateway/...` to check that each nonzero action has a matching command name and a defined grant. Run `pnpm exec turbo run build typecheck --filter=@delino/gateway-protos` before importing the bindings in Node.js.
 
 ## Dependencies and Integrations
 

@@ -168,7 +168,7 @@ function write(file, content) {
 
 // TypeScript targets of the script: the schema directories under protos/,
 // which are also the binding package directories.
-const tsPackages = ["ownsand", "accounts", "sandrun", "sandcrew"];
+const tsPackages = ["ownsand", "accounts", "gateway", "sandrun", "sandcrew"];
 
 function listingParent(t, symlinked) {
   const dir = mkdtempSync(
@@ -329,7 +329,8 @@ function assertPreserved(f, result, diagnostic) {
   assert.equal(run.status, 1, run.stderr);
   assert.match(run.stderr, diagnostic);
   assert.deepEqual(bindings(f.repo), before);
-  assert.equal(before.size, 27);
+  // The fixture has three Go bindings and six files per TypeScript package.
+  assert.equal(before.size, 3 + 6 * tsPackages.length);
   assert.deepEqual(readdirSync(f.scratch), []);
 }
 
@@ -882,35 +883,20 @@ test(
     const f = fixture(t);
     const result = run(f, "generate");
     assert.equal(result.status, 0, result.stderr);
-    const kept = tsPackages.flatMap((pkg) => {
+    const expected = tsPackages.flatMap((pkg) => {
       const dir = join("protos", "delino", pkg);
       return [
         [join(dir, "buf.gen.yaml"), "version: v2\n"],
         [join(dir, "package.json"), "{}\n"],
         [join(dir, "v1", "a.proto"), "x\n"],
         [join(dir, "dist", "v1", "a_pb.ts"), `built ${pkg}\n`],
+        [join(dir, "v1", "new_pb.ts"), `new ts delino/${pkg}\n`],
       ];
     });
     assert.deepEqual(
       [...bindings(f.repo)].sort(),
       [
-        ...kept,
-        [
-          join("protos", "delino", "ownsand", "v1", "new_pb.ts"),
-          "new ts delino/ownsand\n",
-        ],
-        [
-          join("protos", "delino", "accounts", "v1", "new_pb.ts"),
-          "new ts delino/accounts\n",
-        ],
-        [
-          join("protos", "delino", "sandrun", "v1", "new_pb.ts"),
-          "new ts delino/sandrun\n",
-        ],
-        [
-          join("protos", "delino", "sandcrew", "v1", "new_pb.ts"),
-          "new ts delino/sandcrew\n",
-        ],
+        ...expected,
         [join("protos", "delino", "ownsand", "v1", "new.pb.go"), "new go\n"],
         [
           join(

@@ -43,6 +43,7 @@ const (
 
 // HybridServiceClient is a client for the delino.gateway.v1.HybridService service.
 type HybridServiceClient interface {
+	// Fetch the configuration revision for this installation.
 	// Preserve the published v1 message names in generated clients.
 	// buf:lint:ignore RPC_REQUEST_STANDARD_NAME
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
@@ -99,6 +100,7 @@ func (c *hybridServiceClient) Deliver(ctx context.Context, req *connect.Request[
 
 // HybridServiceHandler is an implementation of the delino.gateway.v1.HybridService service.
 type HybridServiceHandler interface {
+	// Fetch the configuration revision for this installation.
 	// Preserve the published v1 message names in generated clients.
 	// buf:lint:ignore RPC_REQUEST_STANDARD_NAME
 	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
