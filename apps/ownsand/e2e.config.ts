@@ -5,7 +5,7 @@ import { gateway } from "ai";
 import { rsbuildBin } from "./e2e/rsbuild-bin.ts";
 
 export default {
-  projectId: "ownsand-console",
+  projectId: "@apps/ownsand",
   tests: "e2e/**/*.e2e.ts",
   targets: [
     {

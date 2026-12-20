@@ -1,5 +1,5 @@
 {
-  "name": "sandrun-console",
+  "name": "@apps/sandrun",
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",

@@ -140,7 +140,7 @@ jobs:
           bash scripts/ci/repeat-tests.sh pnpm exec turbo run test --continue --cache=local:,remote: '--filter=./servers/*'
       - name: Install Chromium
         if: matrix.suite == 'browser'
-        run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+        run: pnpm --filter @apps/delino-accounts exec e2e-web install chromium --with-deps
       - name: Browser suites
         if: matrix.suite == 'browser'
         env:

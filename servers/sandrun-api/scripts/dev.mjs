@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Development launcher for sandrun-api (`pnpm --filter sandrun-api dev`).
+// Development launcher for sandrun-api (`pnpm --filter @servers/sandrun-api dev`).
 //
 // It builds the server into a temporary directory and runs the binary. On
 // POSIX, a detached coordinator runs both supervised phases and owns the

@@ -4,6 +4,10 @@ package sandboxes
 
 import (
 	"context"
+	"fmt"
+	"runtime/pprof"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,6 +104,8 @@ func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
 			e.m.runningBackoff = time.Millisecond
 			cmd := e.createCmd(1, time.Hour, 2*time.Hour)
 			id := cmd.GetSandboxId()
+			// The exit watcher goroutine inherits this label from Create.
+			watcherLabel := fmt.Sprintf("watcher-%d", exitWatcherLabels.Add(1))
 			var restore func()
 			e.rt.onCreate = func(vmruntime.Spec) { restore = failRevisions(t, e.st) }
 			e.m.onRunningCommitFailed = func(_ int, willRetry bool) {
@@ -115,10 +121,17 @@ func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
 					e.rt.onDelete = func(string) {
 						e.rt.onDelete = nil
 						e.stopVM(id)
+						// Keep the exit inside the create's end. The watcher
+						// then sees ending and leaves the exit unrecorded.
+						waitForExitWatcherToReturn(t, watcherLabel)
 					}
 				}
 			}
-			entry, err := e.m.Create(context.Background(), cmd)
+			var entry *ownsandv1.SandboxStateEntry
+			var err error
+			pprof.Do(context.Background(), pprof.Labels(exitWatcherLabelKey, watcherLabel), func(ctx context.Context) {
+				entry, err = e.m.Create(ctx, cmd)
+			})
 			requireInternal(t, err)
 			if entry != nil {
 				t.Fatalf("create returned entry %v after cleanup failed", entry)
@@ -159,6 +172,45 @@ func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// exitWatcherLabelKey labels the goroutines that one test's Create starts, so
+// that the test can find its own exit watcher among the watchers of parallel
+// tests.
+const exitWatcherLabelKey = "ownsand_test_exit_watcher"
+
+var exitWatcherLabels atomic.Uint64
+
+// waitForExitWatcherToReturn waits until no goroutine with the label runs
+// Manager.watchVM. A watcher that sees a VM exit while the create's end owns
+// the sandbox returns without recording it. Without this wait, a watcher that
+// the scheduler runs only after the end failed would retry the cleanup in the
+// background and race the test's assertions. It fails the test after five
+// seconds.
+func waitForExitWatcherToReturn(t *testing.T, label string) {
+	t.Helper()
+	want := fmt.Sprintf("%q:%q", exitWatcherLabelKey, label)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		var profile strings.Builder
+		// Debug level 1 is the only goroutine profile format that prints the
+		// goroutine labels.
+		if err := pprof.Lookup("goroutine").WriteTo(&profile, 1); err != nil {
+			t.Errorf("read the goroutine profile: %v", err)
+			return
+		}
+		running := false
+		for group := range strings.SplitSeq(profile.String(), "\n\n") {
+			if strings.Contains(group, want) && strings.Contains(group, "(*Manager).watchVM") {
+				running = true
+				break
+			}
+		}
+		if !running {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Errorf("exit watcher %s did not return while the create's end owned the sandbox", label)
 }
 
 // TestCreateKeepsSandboxTrackedWhenTheEndFails checks that, when neither the

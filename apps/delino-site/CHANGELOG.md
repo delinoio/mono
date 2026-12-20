@@ -1,4 +1,4 @@
-# delino-site
+# @apps/delino-site
 
 ## 0.1.0
 

@@ -1033,9 +1033,16 @@ func TestDevinWatchReconnect(t *testing.T) {
 			const (
 				headerBudget = 300 * time.Millisecond
 				bodyBudget   = 200 * time.Millisecond
-				refresh      = 1500 * time.Millisecond
-				firstBackoff = 50 * time.Millisecond
-				peerDelay    = 100 * time.Millisecond
+				// The healthy stream must outlive the header and body budgets, and
+				// still be open while the test delivers and admits ses-event. The
+				// scheduled relist is held until that admission completes, so a
+				// rotation that fires first would leave the wait for ses-event
+				// with nothing that can satisfy it. deliveryMargin is the time the
+				// admission may take on a loaded runner before the stream rotates.
+				deliveryMargin = 4 * time.Second
+				refresh        = headerBudget + bodyBudget + deliveryMargin
+				firstBackoff   = 50 * time.Millisecond
+				peerDelay      = 100 * time.Millisecond
 			)
 			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
 			lists := make(chan time.Time, 32)

@@ -298,7 +298,7 @@ function checkReleaseTagName(name, version) {
 }
 
 // The deploy workflow builds the image of a VPS deployable with
-// `docker build --tag <name>:<sha>`, so the package name is a container image
+// `docker build --tag <imageName>:<sha>`, so the unscoped name is a container image
 // repository name: lowercase alphanumeric runs joined by one separator, where
 // a separator is `.`, `_`, `__` or one or more `-`. This is the repository
 // path component grammar of the OCI distribution specification. A static-site
@@ -373,12 +373,16 @@ function deployable(pkg) {
       `${name}: deploy.target must be one of ${Object.values(DeployTarget).join(", ")}`,
     );
   }
-  // The workflow uses the package name in file paths, artifact names and
-  // tags, so a deployable name must not contain a scope or a slash, and the
-  // release tag excludes consecutive dots (see `deployableName`).
-  if (!deployableName.test(name)) {
+  // Turbo, Changesets and deploy.needs use the full workspace name. Only
+  // app and server packages can carry a scope, and it must match the path.
+  const scoped = rule.kind !== DeployKind.Binary && name === `@${pkg.dir}`;
+  const localName = scoped ? name.slice(`@${rule.root}/`.length) : name;
+  if (!deployableName.test(localName)) {
     throw new DeployPlanError(
-      `${name}: a deployable package name must match ${deployableName}`,
+      `${name}: a deployable package name must match ${deployableName}` +
+        (rule.kind === DeployKind.Binary
+          ? ""
+          : ` or use the matching @${rule.root}/ scope and directory name`),
     );
   }
   if (!pkg.dir.startsWith(`${rule.root}/`)) {
@@ -422,7 +426,7 @@ function deployable(pkg) {
     return { ...base, ...binaryFields(name, deploy, pkg.dir) };
   }
   if (deploy.target === DeployTarget.VPS) {
-    if (!vpsImageName.test(name)) {
+    if (!vpsImageName.test(localName)) {
       throw new DeployPlanError(
         `${name}: a vps deployable package name must be a container image repository name matching ${vpsImageName}`,
       );
@@ -499,6 +503,7 @@ function deployable(pkg) {
     }
     return {
       ...base,
+      imageName: localName,
       service: deploy.service,
       hostname: deploy.hostname,
       // `vps-deploy.sh` receives every host name of the server as one
@@ -823,6 +828,7 @@ function rejectSharedDestinations(packages) {
     const d = deployable(pkg);
     if (!d) continue;
     const keys = [`${d.target}:${d.service ?? d.project ?? d.binary}`];
+    if (d.imageName) keys.push(`image:${d.imageName}`);
     if (d.manifestObjectKey)
       keys.push(`${d.target}-manifest:${d.manifestObjectKey}`);
     if (d.hostnames !== undefined) {

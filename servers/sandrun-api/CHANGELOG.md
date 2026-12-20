@@ -1,4 +1,4 @@
-# sandrun-api
+# @servers/sandrun-api
 
 ## 0.1.0
 

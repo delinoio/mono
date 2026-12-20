@@ -3,8 +3,8 @@
 OwnSand control plane served at <https://ownsand.api.delino.io>.
 
 ```sh
-DATABASE_URL=... LOGTO_ISSUER=... pnpm --filter ownsand-api dev
-OWNSAND_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=ownsand-api
+DATABASE_URL=... LOGTO_ISSUER=... pnpm --filter @servers/ownsand-api dev
+OWNSAND_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=@servers/ownsand-api
 ```
 
 Configuration: [`.env.example`](.env.example). Contract:

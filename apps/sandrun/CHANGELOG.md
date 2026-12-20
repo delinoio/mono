@@ -1,4 +1,4 @@
-# sandrun-console
+# @apps/sandrun
 
 ## 0.1.0
 

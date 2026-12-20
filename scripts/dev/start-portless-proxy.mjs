@@ -491,7 +491,7 @@ async function stopOutdatedProxy(found, pid, signal, port) {
     status: result.status,
     signal: result.signal,
     reason: result.error?.message,
-    hint: `Stop the portless ${running.version} proxy from an interactive terminal with \`pnpm --filter delino-docs exec portless proxy stop\` or \`sudo kill ${running.pid}\`, then run \`pnpm dev\` again.`,
+    hint: `Stop the portless ${running.version} proxy from an interactive terminal with \`pnpm --filter @apps/delino-docs exec portless proxy stop\` or \`sudo kill ${running.pid}\`, then run \`pnpm dev\` again.`,
   });
   return result.status || 1;
 }
@@ -765,7 +765,7 @@ export async function startPortlessProxy({ signal } = {}) {
     event: PreflightEvent.Failed,
     status: result.status,
     signal: result.signal,
-    hint: "Start the proxy from an interactive terminal with `pnpm --filter delino-docs exec portless proxy start`, set PORTLESS_UNPRIVILEGED=1, or set PORTLESS=0 to run the apps on their fixed ports.",
+    hint: "Start the proxy from an interactive terminal with `pnpm --filter @apps/delino-docs exec portless proxy start`, set PORTLESS_UNPRIVILEGED=1, or set PORTLESS=0 to run the apps on their fixed ports.",
   });
   return result.status ?? 1;
 }

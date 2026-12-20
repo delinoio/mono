@@ -1,5 +1,5 @@
 ---
-"ownsand-api": patch
+"@servers/ownsand-api": patch
 "ownsand-agent": patch
 ---
 

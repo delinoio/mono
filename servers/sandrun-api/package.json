@@ -1,5 +1,5 @@
 {
-  "name": "sandrun-api",
+  "name": "@servers/sandrun-api",
   "version": "0.1.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -10,7 +10,7 @@
     "port": 8080,
     "upstreamProtocol": "h2c",
     "needs": [
-      "ownsand-api"
+      "@servers/ownsand-api"
     ]
   },
   "scripts": {

@@ -1282,7 +1282,7 @@ const changesetConfig = readFileSync(
   "utf8",
 );
 
-// A workspace with packages `a`, `b` and `delidev` (ignored by the
+// A workspace with packages `a`, `b` and `@apps/delidev` (ignored by the
 // repository Changesets config), the repository Changesets config, a
 // pushed `main` and the repository `node_modules` for the Changesets CLI.
 function releaseFixture(t, { sandrun = false, pages = false } = {}) {
@@ -1307,13 +1307,18 @@ function releaseFixture(t, { sandrun = false, pages = false } = {}) {
       readFileSync(join(root, "cmds/sandrun/package.json")),
     );
   }
+  workspace.push("  - apps/*");
+  mkdirSync(join(work, "apps/delidev"), { recursive: true });
+  writeFileSync(
+    join(work, "apps/delidev/package.json"),
+    JSON.stringify({ name: "@apps/delidev", version: "0.0.0", private: true }),
+  );
   if (pages) {
-    workspace.push("  - apps/*");
     mkdirSync(join(work, "apps/docs"), { recursive: true });
     writeFileSync(
       join(work, "apps/docs/package.json"),
       JSON.stringify({
-        name: "delino-docs",
+        name: "@apps/docs",
         version: "0.0.0",
         private: true,
         deploy: { target: "cloudflare-pages", project: "docs" },
@@ -1322,7 +1327,7 @@ function releaseFixture(t, { sandrun = false, pages = false } = {}) {
   }
   writeFileSync(join(work, "pnpm-workspace.yaml"), workspace.join("\n") + "\n");
   writeFileSync(join(work, ".gitignore"), "node_modules\n");
-  for (const name of ["a", "b", "delidev"]) {
+  for (const name of ["a", "b"]) {
     mkdirSync(join(work, packageRoot, name), { recursive: true });
     writeFileSync(
       join(work, packageRoot, name, "package.json"),
@@ -1616,7 +1621,7 @@ test(
   { skip },
   (t) => {
     const { remote, work } = releaseFixture(t);
-    const sha = addChangeset(work, "native", { delidev: "patch" });
+    const sha = addChangeset(work, "native", { "@apps/delidev": "patch" });
     const plan = planRelease(work);
     assert.deepEqual(plan.blobs, changesetBlobs(work, sha));
     assert.deepEqual(plan.consumedBlobs, {});
@@ -2094,7 +2099,7 @@ function landedRelease(
   const { dir, remote, work } = fixture;
   const name = mixed ? "sandrun-cli" : "a";
   if (mixed) {
-    addChangeset(work, "native", { delidev: "patch" });
+    addChangeset(work, "native", { "@apps/delidev": "patch" });
     addChangeset(work, "empty", {});
     addChangeset(work, "none", { a: "none" });
   }
@@ -2307,7 +2312,7 @@ test(
       dir,
       remote,
       ".changeset/native.md",
-      '---\n"delidev": patch\n---\n\nChanged.\n',
+      '---\n"@apps/delidev": patch\n---\n\nChanged.\n',
     );
     const before = remoteRefs(remote);
     const result = runRelease(work, sha, releases, {
@@ -2687,8 +2692,8 @@ function selectArtifacts(
       GITHUB_RUN_ATTEMPT: String(attempt),
       GITHUB_OUTPUT: output,
       SERVERS: JSON.stringify([
-        { name: "accounts-api" },
-        { name: "ownsand-api" },
+        { name: "@servers/accounts-api", imageName: "accounts-api" },
+        { name: "@servers/ownsand-api", imageName: "ownsand-api" },
       ]),
       HAS_STATIC_SITES: String(hasSites),
       SITE_ARTIFACT_ID: String(siteId),
@@ -2914,10 +2919,13 @@ test(
 test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const builds = deployJob(workflow, "build-servers");
-  assert.ok(builds.includes("name: Build server ${{ matrix.server.name }}"));
+  assert.ok(builds.includes("NAME: ${{ matrix.server.name }}"));
+  assert.ok(
+    builds.includes("name: Build server ${{ matrix.server.imageName }}"),
+  );
   assert.ok(
     builds.includes(
-      "name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.name }}",
+      "name: server-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}-${{ matrix.server.imageName }}",
     ),
   );
   const sites = deployJob(workflow, "build-static-sites");
@@ -2979,8 +2987,8 @@ test(
       ...baseEnv,
       RUNNER_TEMP: dir,
       SERVERS: JSON.stringify([
-        { name: "accounts-api" },
-        { name: "ownsand-api" },
+        { name: "@servers/accounts-api", imageName: "accounts-api" },
+        { name: "@servers/ownsand-api", imageName: "ownsand-api" },
       ]),
     };
     const partial = spawnSync("bash", ["-eo", "pipefail", "-c", gate], {
@@ -3994,7 +4002,8 @@ esac`,
       SERVER_ENV: serverEnvStub,
       SERVERS: JSON.stringify([
         {
-          name: "api",
+          name: "@servers/api",
+          imageName: "api",
           dir: "servers/api",
           version: "1.0.0",
           service: "api",
@@ -4005,7 +4014,8 @@ esac`,
           udpPorts: "3478",
         },
         {
-          name: "worker",
+          name: "@servers/worker",
+          imageName: "worker",
           dir: "servers/worker",
           version: "1.0.0",
           service: "worker-svc",
@@ -4045,13 +4055,13 @@ esac`,
 // the sites by name no longer matches the order that the plan lists.
 const nonalphabeticalSites = JSON.stringify([
   {
-    name: "site",
+    name: "@apps/site",
     version: "1.0.0",
     project: "site",
     output: "apps/site/dist",
   },
   {
-    name: "docs",
+    name: "@apps/docs",
     version: "1.0.0",
     project: "docs",
     output: "apps/docs/dist",
@@ -4152,8 +4162,8 @@ test(
         `release-tooling-follow-up-change-${String(i).padStart(4, "0")}`,
     );
     for (const id of plannedIds)
-      writeChangeset(work, id, { "delino-docs": "patch" });
-    writeChangeset(work, "ignored", { delidev: "patch" });
+      writeChangeset(work, id, { "@apps/docs": "patch" });
+    writeChangeset(work, "ignored", { "@apps/delidev": "patch" });
     const sha = addChangeset(work, "empty", {});
     const plan = planRelease(work);
     const pending = changesetBlobs(work, sha);
@@ -4256,7 +4266,7 @@ test(
       releaseResult.stdout + releaseResult.stderr,
     );
     assert.equal(
-      remoteGit(remote, "rev-parse", "delino-docs@0.0.1^{commit}^"),
+      remoteGit(remote, "rev-parse", "@apps/docs@0.0.1^{commit}^"),
       sha,
     );
     assert.equal(
@@ -4266,7 +4276,7 @@ test(
     assert.deepEqual(Object.keys(changesetBlobs(remote, "main")), ["ignored"]);
 
     git(work, "reset", "--quiet", "--hard", sha);
-    git(work, "tag", "--delete", "delino-docs@0.0.1");
+    git(work, "tag", "--delete", "@apps/docs@0.0.1");
     const rerunFile = download(2);
     assert.deepEqual(readFileSync(rerunFile), readFileSync(planFile));
     const recovered = runRecovery(t, {
@@ -4322,8 +4332,8 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
     servers.summary,
     [
       "## Servers",
-      `- api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, \`https://api-relay.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
-      `- worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\`, env snapshot \`${targetsEnvDigest("servers/worker")}\``,
+      `- @servers/api@1.0.0: VPS service \`api\` at \`https://api.example.com\`, \`https://api-relay.example.com\`, image \`${registry}/api@${digest}\`, env snapshot \`${targetsEnvDigest("servers/api")}\``,
+      `- @servers/worker@1.0.0: VPS service \`worker-svc\` at \`https://worker.example.com\`, image \`${registry}/worker-svc@${digest}\`, env snapshot \`${targetsEnvDigest("servers/worker")}\``,
       "",
     ].join("\n"),
   );
@@ -4373,8 +4383,8 @@ test("targets build sites without uploading them", { skip }, (t) => {
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=site",
-    "pnpm exec turbo run build --filter=docs",
+    "pnpm exec turbo run build --filter=@apps/site",
+    "pnpm exec turbo run build --filter=@apps/docs",
   ]);
 });
 
@@ -4701,7 +4711,8 @@ test("targets reject an empty or malformed target list", { skip }, (t) => {
       {
         SERVERS: JSON.stringify([
           {
-            name: "api",
+            name: "@servers/api",
+            imageName: "api",
             dir: "servers/api",
             version: "1.0.0",
             service: "api",

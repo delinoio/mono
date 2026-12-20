@@ -13,7 +13,7 @@
     "script": "dev:app"
   },
   "dependencies": {
-    "@delino-gateway/console": "workspace:*"
+    "@apps/delino-gateway": "workspace:*"
   },
   "devDependencies": {
     "portless": "0.18.1"
