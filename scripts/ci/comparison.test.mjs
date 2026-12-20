@@ -89,9 +89,10 @@ function staleBaseFixture(t) {
 }
 
 const noChecks = {
-  quality: false,
   format: false,
   fixtures: false,
+  fixtureTests: [],
+  changesets: false,
   go: false,
   rust: false,
   e2e: false,
@@ -266,7 +267,6 @@ test("a pull request compares the first parent of its test merge commit", (t) =>
   // change, not the Go change that only the base branch made.
   assert.deepEqual(plan(f.cwd, f.mainTip, f.merge), {
     ...noChecks,
-    quality: true,
     format: true,
   });
 });
@@ -286,7 +286,6 @@ test("the planner rejects a base branch revision that the pull request head does
   // The fork point stays a valid comparison.
   assert.deepEqual(plan(f.cwd, f.fork, f.prHead), {
     ...noChecks,
-    quality: true,
     format: true,
   });
 });
@@ -433,7 +432,7 @@ test("a rewritten push whose prior tip is unavailable compares the empty tree", 
       .split("\n"),
     ["LICENSE", "docs/guide.md"],
   );
-  assert.equal(plan(f.runner, comparison.base, comparison.head).quality, true);
+  assert.equal(plan(f.runner, comparison.base, comparison.head).format, true);
 });
 
 test("a missing prior commit with no origin still falls back for a push", (t) => {
@@ -564,7 +563,7 @@ test("the formatter recreates the empty-tree comparison commit that a second che
     { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
     f.cwd,
   );
-  // The quality job runs in another checkout of the same commit; the local
+  // The format job runs in another checkout of the same commit; the local
   // comparison commit of the changes job was never pushed there.
   const clone = mkdtempSync(join(tmpdir(), "ci-comparison-clone-"));
   t.after(() => rmSync(clone, { recursive: true, force: true }));

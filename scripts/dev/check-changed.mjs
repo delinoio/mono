@@ -198,9 +198,15 @@ export function selectSteps(
       command: ["pnpm", "format:check", "--base", base, "--head", head],
     });
   }
-  if (selection.fixtures)
-    steps.push({ step: Step.Tooling, command: ["pnpm", "test:tooling"] });
-  if (paths.some((path) => path.startsWith(".changeset/"))) {
+  if (selection.fixtures) {
+    steps.push({
+      step: Step.Tooling,
+      command: selection.fixtureTests.length
+        ? ["node", "--test", ...selection.fixtureTests]
+        : ["pnpm", "test:tooling"],
+    });
+  }
+  if (selection.changesets) {
     steps.push({
       step: Step.Changesets,
       command: ["node", "scripts/ci/deploy-plan.mjs", "--check", "."],

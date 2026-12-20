@@ -32,9 +32,10 @@ jobs:
     outputs:
       base: ${{ steps.comparison.outputs.base }}
       head: ${{ steps.comparison.outputs.head }}
-      quality: ${{ steps.plan.outputs.quality }}
       format: ${{ steps.plan.outputs.format }}
       fixtures: ${{ steps.plan.outputs.fixtures }}
+      fixtureTests: ${{ steps.plan.outputs.fixtureTests }}
+      changesets: ${{ steps.plan.outputs.changesets }}
       go: ${{ steps.plan.outputs.go }}
       rust: ${{ steps.plan.outputs.rust }}
       e2e: ${{ steps.plan.outputs.e2e }}
@@ -97,9 +98,9 @@ jobs:
             echo 'Commands: node scripts/ci/repository-rules.mjs'
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
-  quality:
+  format:
     needs: changes
-    if: needs.changes.outputs.quality == 'true'
+    if: needs.changes.outputs.format == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -115,36 +116,95 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check formatting
-        if: needs.changes.outputs.format == 'true'
         env:
           TURBO_SCM_BASE: ${{ needs.changes.outputs.base }}
           TURBO_SCM_HEAD: ${{ needs.changes.outputs.head }}
         run: pnpm format:check
-      # The workspace package tests run in the workspace-packages and
-      # workspace-servers jobs.
-      - name: Test formatting, hooks and CI scripts
-        if: needs.changes.outputs.fixtures == 'true'
-        run: pnpm test:tooling
-      - name: Validate pending changesets
-        # Runs `changeset version` when a changeset is pending; it rewrites
-        # files of this throwaway checkout, so it runs last.
-        if: needs.changes.outputs.fixtures == 'true'
-        run: scripts/ci/validate-changesets.sh
       - name: Record validation result
         if: always()
         env:
           RESULT: ${{ job.status }}
-          FORMAT_PLANNED: ${{ needs.changes.outputs.format }}
-          FIXTURES_PLANNED: ${{ needs.changes.outputs.fixtures }}
           COMPARISON_BASE: ${{ needs.changes.outputs.base }}
           COMPARISON_HEAD: ${{ needs.changes.outputs.head }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo "Planned: format=$FORMAT_PLANNED; fixtures=$FIXTURES_PLANNED"
-            echo 'Commands (when planned): pnpm install --frozen-lockfile --ignore-scripts; pnpm format:check; pnpm test:tooling; scripts/ci/validate-changesets.sh (pending changeset validation)'
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm format:check'
             echo "Result: $RESULT"
-            echo 'Runtime, account, native platform and release acceptance: not performed. The workspace-packages job builds the app packages; CI does not deploy them.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  tooling:
+    needs: changes
+    if: needs.changes.outputs.fixtures == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test affected tooling
+        env:
+          FIXTURE_TESTS: ${{ needs.changes.outputs.fixtureTests }}
+        shell: bash
+        run: |
+          if [[ -n "$FIXTURE_TESTS" ]]; then
+            read -ra tests <<< "$FIXTURE_TESTS"
+            echo "Selected tests: $FIXTURE_TESTS" >> "$GITHUB_STEP_SUMMARY"
+            node --test "${tests[@]}"
+          else
+            pnpm test:tooling
+          fi
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ needs.changes.outputs.base }}
+          COMPARISON_HEAD: ${{ needs.changes.outputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; node --test (selected files) or pnpm test:tooling (full suite)'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+  changesets:
+    needs: changes
+    if: needs.changes.outputs.changesets == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # Changesets reads the commit that added each pending entry.
+          # A shallow checkout would need authenticated fetches to deepen it.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate pending changesets
+        # Changeset version rewrites files only in this disposable checkout.
+        run: scripts/ci/validate-changesets.sh
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ needs.changes.outputs.base }}
+          COMPARISON_HEAD: ${{ needs.changes.outputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; scripts/ci/validate-changesets.sh'
+            echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
   go-fmt:
     name: Go formatting
@@ -1163,7 +1223,9 @@ jobs:
       [
         changes,
         repository-rules,
-        quality,
+        format,
+        tooling,
+        changesets,
         go-fmt,
         go-vet,
         go-test,
@@ -1196,7 +1258,9 @@ jobs:
           # planner; that job must succeed.
           job_outputs='{
             "repository-rules": "always",
-            "quality": "quality",
+            "format": "format",
+            "tooling": "fixtures",
+            "changesets": "changesets",
             "go-fmt": "always",
             "go-vet": "go",
             "go-test": "go",

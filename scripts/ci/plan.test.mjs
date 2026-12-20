@@ -103,9 +103,10 @@ function fixture(t) {
 test("planner skips empty comparisons and non-validation paths", (t) => {
   const f = fixture(t);
   assert.deepEqual(plan(f.cwd, f.base, f.base), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -114,9 +115,10 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
   });
   f.write("assets/image.svg");
   assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -135,9 +137,10 @@ test("documentation changes select formatting without fixtures", (t) => {
       : "docs/space name\n한국어.md",
   );
   assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-    quality: true,
     format: true,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -156,9 +159,10 @@ test("documentation and source paths select formatting in any extension case", (
     const f = fixture(t);
     f.write(path);
     assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-      quality: true,
       format: true,
       fixtures: false,
+      fixtureTests: [],
+      changesets: false,
       go: false,
       rust: false,
       e2e: false,
@@ -175,7 +179,6 @@ test("documentation and source paths select formatting in any extension case", (
 test("every shared fixture input selects tests", async (t) => {
   for (const path of [
     ".changeset/config.json",
-    ".changeset/brave-cats-run.md",
     ".github/actionlint.yaml",
     ".github/workflows/CI.yml",
     ".github/workflows/deploy.yml",
@@ -206,10 +209,122 @@ test("every shared fixture input selects tests", async (t) => {
       const f = fixture(t);
       f.write(path);
       const result = plan(f.cwd, f.base, f.commit());
-      assert.equal(result.quality, true);
       assert.equal(result.fixtures, true);
     });
   }
+});
+
+test("skill and rule changes select only their tooling tests", (t) => {
+  const f = fixture(t);
+  for (const path of [
+    ".agents/skills/batch-mode/SKILL.md",
+    "AGENTS.md",
+    "docs/repository-issue-tracker-contract.md",
+    "scripts/ci/repository-rules.mjs",
+    "scripts/ci/repository-rules.test.mjs",
+  ])
+    f.write(path);
+  const head = f.commit();
+  const selected = plan(f.cwd, f.base, head);
+  assert.equal(selected.format, true);
+  assert.equal(selected.changesets, false);
+  assert.equal(selected.fixtures, true);
+  assert.deepEqual(selected.fixtureTests, [
+    "scripts/ci/imported-skills.test.mjs",
+    "scripts/ci/repository-rules.test.mjs",
+  ]);
+  t.mock.method(console, "log", () => {});
+  for (const event of ["pull_request", MAIN_PUSH_EVENT]) {
+    const output = join(f.cwd, event);
+    main(
+      {
+        CI_BASE: f.base,
+        CI_HEAD: head,
+        GITHUB_EVENT_NAME: event,
+        GITHUB_REF: MAIN_REF,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+      },
+      f.cwd,
+    );
+    const expected =
+      event === MAIN_PUSH_EVENT ? "" : selected.fixtureTests.join(" ");
+    assert.ok(
+      readFileSync(output, "utf8").includes(`fixtureTests=${expected}\n`),
+    );
+  }
+  f.write(".agents/skills/setup-infisical-dev/SKILL.md");
+  assert.deepEqual(plan(f.cwd, head, f.commit()).fixtureTests, [
+    "scripts/ci/imported-skills.test.mjs",
+    "scripts/dev/setup-infisical-skill.test.mjs",
+  ]);
+  f.write("scripts/ci/new-helper.mjs");
+  const shared = plan(f.cwd, f.base, f.commit());
+  assert.equal(shared.fixtures, true);
+  assert.deepEqual(shared.fixtureTests, []);
+});
+
+test("changesets run independently on adds, renames and deletions", (t) => {
+  const f = fixture(t);
+  f.write(".changeset/first.md");
+  const added = f.commit();
+  f.git("mv", ".changeset/first.md", "first.md");
+  const moved = f.commit();
+  f.git("rm", "first.md");
+  const removed = f.commit();
+  for (const [base, head] of [
+    [added, removed],
+    [f.base, added],
+    [added, moved],
+  ]) {
+    const result = plan(f.cwd, base, head);
+    assert.equal(result.changesets, true);
+    assert.equal(result.fixtures, false);
+  }
+});
+
+test("release validator inputs select pending changeset validation", (t) => {
+  const f = fixture(t);
+  let base = f.base;
+  for (const path of [
+    ".changeset/config.json",
+    ".github/workflows/CI.yml",
+    ".github/workflows/deploy.yml",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "servers/example/package.json",
+    "scripts/ci/validate-changesets.sh",
+    "scripts/ci/deploy-plan.mjs",
+    "scripts/ci/workspace-packages.mjs",
+    "scripts/ci/entitlements-plist.mjs",
+    "scripts/ci/workspace-node.mjs",
+  ]) {
+    f.write(path);
+    const head = f.commit();
+    assert.equal(plan(f.cwd, base, head).changesets, true, path);
+    base = head;
+  }
+});
+
+test("pull requests run formatting even without formattable files", (t) => {
+  const f = fixture(t);
+  const output = join(f.cwd, "output");
+  t.mock.method(console, "log", () => {});
+  main(
+    {
+      CI_BASE: f.base,
+      CI_HEAD: f.base,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+    },
+    f.cwd,
+  );
+  assert.match(
+    readFileSync(output, "utf8"),
+    /^format=true\nfixtures=false\nfixtureTests=\nchangesets=false\n/,
+  );
 });
 
 test("VPS validation selects fixtures for provisioning inputs", async (t) => {
@@ -223,9 +338,10 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: selected,
         format: false,
         fixtures: selected,
+        fixtureTests: [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -280,7 +396,6 @@ test("deleted and renamed turbo.json files select fixtures", (t) => {
   // --no-renames reports a moved file as a deletion plus an addition.
   f.git("mv", "apps/old-app/turbo.json", "docs-only.txt");
   const result = plan(f.cwd, base, f.commit());
-  assert.equal(result.quality, true);
   assert.equal(result.fixtures, true);
 
   const g = fixture(t);
@@ -311,7 +426,6 @@ test("workspace package manifests select fixtures", async (t) => {
       const f = fixture(t);
       f.write(path);
       const result = plan(f.cwd, f.base, f.commit());
-      assert.equal(result.quality, true);
       assert.equal(result.fixtures, true);
     });
   }
@@ -326,7 +440,6 @@ test("deleted and renamed workspace manifests select fixtures", (t) => {
   // --no-renames reports a moved manifest as a deletion plus an addition.
   f.git("mv", "apps/old-app/package.json", "docs-only.txt");
   const result = plan(f.cwd, base, f.commit());
-  assert.equal(result.quality, true);
   assert.equal(result.fixtures, true);
 
   const g = fixture(t);
@@ -373,7 +486,7 @@ function writeReleasePackage(f, deploy = {}) {
   f.write("cmds/ownsand-agent/assets/logo.png");
 }
 
-test("changes to declared release files select fixtures", async (t) => {
+test("changes to declared release files select changesets", async (t) => {
   const cases = [
     [
       "a deleted entitlements file",
@@ -405,8 +518,8 @@ test("changes to declared release files select fixtures", async (t) => {
       const base = f.commit();
       change(f);
       const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.equal(result.quality, true);
+      assert.equal(result.changesets, true);
+      assert.equal(result.fixtures, false);
     });
   }
 });
@@ -437,28 +550,26 @@ test("failed manifest reads preserve other packages' release inputs", async (t) 
           ]) {
             change();
             const result = plan(f.cwd, base, f.commit());
-            assert.equal(result.fixtures, true, path);
-            assert.equal(result.quality, true, path);
+            assert.equal(result.changesets, true, path);
             f.git("reset", "--hard", base);
           }
         }
 
         f.write("unrelated.plist");
         const unrelated = plan(f.cwd, base, f.commit());
-        assert.equal(unrelated.fixtures, false);
-        assert.equal(unrelated.quality, false);
+        assert.equal(unrelated.changesets, false);
 
         if (failingPath === manifestPath) {
           f.git("reset", "--hard", base);
           f.write(manifestPath, "{ still malformed");
-          assert.equal(plan(f.cwd, base, f.commit()).fixtures, true);
+          assert.equal(plan(f.cwd, base, f.commit()).changesets, true);
         }
       });
     }
   }
 });
 
-test("entitlements symlink paths select fixtures even after a link breaks", async (t) => {
+test("entitlements symlink paths select changesets even after a link breaks", async (t) => {
   const dir = "cmds/ownsand-agent";
   const declared = `${dir}/entitlements.plist`;
   const configurations = [
@@ -522,8 +633,7 @@ test("entitlements symlink paths select fixtures even after a link breaks", asyn
         ]) {
           change();
           const result = plan(f.cwd, base, f.commit());
-          assert.equal(result.fixtures, true, path);
-          assert.equal(result.quality, true, path);
+          assert.equal(result.changesets, true, path);
           f.git("reset", "--hard", base);
         }
       }
@@ -606,8 +716,7 @@ test("license inputs include parent links and the physical license path", async 
     await t.test(name, () => {
       change();
       const result = plan(f.cwd, base, f.commit());
-      assert.equal(result.fixtures, true);
-      assert.equal(result.quality, true);
+      assert.equal(result.changesets, true);
       f.git("reset", "--hard", base);
     });
   }
@@ -623,8 +732,7 @@ test("license inputs include parent links and the physical license path", async 
 
     f.write("real-notice", "updated\n");
     const result = plan(f.cwd, leafBase, f.commit());
-    assert.equal(result.fixtures, false);
-    assert.equal(result.quality, false);
+    assert.equal(result.changesets, false);
   });
 });
 
@@ -636,15 +744,14 @@ test("release file selection ignores files that no release declares", async (t) 
     f.write("cmds/ownsand-agent/assets/logo.png", "changed\n");
     f.write("cmds/ownsand-agent/other.plist", "other\n");
     const result = plan(f.cwd, base, f.commit());
-    assert.equal(result.fixtures, false);
-    assert.equal(result.quality, false);
+    assert.equal(result.changesets, false);
   });
   await t.test("a file that only a non-release package declares", (t) => {
     const f = fixture(t);
     writeReleasePackage(f, { target: "vps" });
     const base = f.commit();
     f.write("cmds/ownsand-agent/entitlements.plist", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
   await t.test("an invalid declaration declares no path", (t) => {
     const f = fixture(t);
@@ -656,18 +763,18 @@ test("release file selection ignores files that no release declares", async (t) 
     const base = f.commit();
     f.write("LICENSE", "changed\n");
     f.write("outside.plist", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
   await t.test("an unreadable manifest declares nothing", (t) => {
     const f = fixture(t);
     f.write("cmds/ownsand-agent/package.json", "{ not json");
     const base = f.commit();
     f.write("LICENSE", "changed\n");
-    assert.equal(plan(f.cwd, base, f.commit()).fixtures, false);
+    assert.equal(plan(f.cwd, base, f.commit()).changesets, false);
   });
 });
 
-test("the repository declares release files that exist and select fixtures", (t) => {
+test("the repository declares release files that exist and select changesets", (t) => {
   const inputs = declaredReleaseInputs(root);
   assert.ok(inputs.has("cmds/ownsand-agent/entitlements.plist"));
   for (const path of inputs) {
@@ -1107,7 +1214,6 @@ for (const [path, selectsLauncherChecks] of [
     const selected = plan(f.cwd, f.base, f.commit());
     assert.equal(selected.go, selectsLauncherChecks);
     assert.equal(selected.workspace, selectsLauncherChecks);
-    assert.equal(selected.quality, true);
     assert.equal(selected.fixtures, true);
   });
 }
@@ -1506,9 +1612,10 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: true,
         format: true,
         fixtures: selected,
+        fixtureTests: [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -1528,9 +1635,12 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
       const f = fixture(t);
       f.write(path);
       assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-        quality: true,
         format: true,
         fixtures: selected,
+        fixtureTests: selected
+          ? ["scripts/ci/deploy-signing-budget.test.mjs"]
+          : [],
+        changesets: false,
         go: false,
         rust: false,
         e2e: false,
@@ -1573,9 +1683,10 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
   f.git("rm", "scripts/ci/old.mjs");
   f.git("mv", "old.txt", "new.md");
   assert.deepEqual(plan(f.cwd, base, f.commit()), {
-    quality: true,
     format: true,
     fixtures: true,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1590,9 +1701,10 @@ test("deleted documentation has no remaining formatting input", (t) => {
   const base = f.commit();
   f.git("rm", "docs/old.md");
   assert.deepEqual(plan(f.cwd, base, f.commit()), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1625,7 +1737,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -1664,9 +1776,10 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
   );
   assert.ok(listed.length > 1024 * 1024);
   assert.deepEqual(plan(f.cwd, f.base, head), {
-    quality: false,
     format: false,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1707,7 +1820,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
       script,
     );
   }
@@ -1789,14 +1902,13 @@ for (const row of eventMatrix) {
       },
       f.cwd,
     );
-    // Only a push to main forces fixtures, go and e2e (and so quality), and
-    // only the scheduled main run forces the platform jobs; format still
-    // follows the comparison for every event.
+    // Only a push to main forces the whole suites. Only the scheduled
+    // main run forces the platform jobs.
     const mainPush = row.main === true;
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\n`,
+      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
@@ -1809,6 +1921,7 @@ for (const row of eventMatrix) {
     assert.equal(record.goReason, reason);
     assert.equal(record.rustReason, reason);
     assert.equal(record.fixturesReason, reason);
+    assert.equal(record.changesetsReason, reason);
     assert.equal(record.e2eReason, reason);
     assert.equal(record.workspaceReason, reason);
     assert.equal(record.workflowsReason, reason);
@@ -1835,9 +1948,10 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   f.write("docs/example.md");
   const second = f.commit();
   assert.deepEqual(plan(f.cwd, first, second), {
-    quality: true,
     format: true,
     fixtures: false,
+    fixtureTests: [],
+    changesets: false,
     go: false,
     rust: false,
     e2e: false,
@@ -1864,11 +1978,11 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "quality=true\nformat=true\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
   );
 });
 
@@ -2085,7 +2199,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\n",
   );
 });
 
@@ -2107,7 +2221,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=false\nformat=false\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\n",
+    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -2170,7 +2284,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `quality=true\nformat=true\nfixtures=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\n`,
+      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\n`,
       event,
     );
   }
@@ -2219,7 +2333,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
   );
 });
 
@@ -2396,7 +2510,9 @@ const ALWAYS_RUN = "always";
 // table of `ci-result` records it.
 const expectedJobOutputs = {
   "repository-rules": ALWAYS_RUN,
-  quality: "quality",
+  format: "format",
+  tooling: "fixtures",
+  changesets: "changesets",
   "go-fmt": ALWAYS_RUN,
   "go-vet": "go",
   "go-test": "go",
@@ -2880,60 +2996,32 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
   assert.match(rustJob, /cygpath -w "\$cef_path"/);
 });
 
-// Read-only text check: the fixtures step runs only when the planner selects
-// fixtures, and it does not repeat the workspace package tests that the
-// workspace-packages and workspace-servers jobs run.
-test("CI workflow runs the fixtures in the quality job", () => {
-  assertQualityRunsFixtures(
-    readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
-  );
-});
-
-// The quality job has other fixtures-gated steps (for example the pending
-// changeset validation), so the `if` condition must belong to the step that
-// runs `pnpm test:tooling`, not merely appear somewhere in the job.
-function assertQualityRunsFixtures(workflowText) {
-  const jobs = workflowJobs(workflowText);
+test("formatting, tooling and pending changesets run in separate jobs", () => {
+  const jobs = workflowJobs();
   assert.match(
     jobs.get("changes"),
-    /^ {6}fixtures: \$\{\{ steps\.plan\.outputs\.fixtures \}\}$/m,
+    /^ {6}fixtureTests: \$\{\{ steps\.plan\.outputs\.fixtureTests \}\}$/m,
   );
-  const qualityJob = jobs.get("quality");
-  const steps = qualityJob
-    .split(/^(?= {6}- )/m)
-    .filter((step) => /^(?: {6}- | {8})run: pnpm test:tooling$/m.test(step));
-  assert.equal(steps.length, 1, "quality has not exactly one tooling step");
+  assert.match(jobs.get("changesets"), /^ {10}fetch-depth: 0$/m);
+  const tooling = jobs.get("tooling");
   assert.match(
-    steps[0],
-    /^(?: {6}- | {8})if: needs\.changes\.outputs\.fixtures == 'true'$/m,
+    tooling,
+    /FIXTURE_TESTS: \$\{\{ needs\.changes\.outputs\.fixtureTests \}\}/,
   );
-  assert.doesNotMatch(qualityJob, /run: pnpm test$/m);
-}
-
-test("CI fixtures guard rejects a tooling step gated on another output", () => {
-  const text = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  const toolingStep =
-    "        if: needs.changes.outputs.fixtures == 'true'\n        run: pnpm test:tooling\n";
-  assert.ok(text.includes(toolingStep));
-  // The changeset step keeps its fixtures condition, so only the tooling step
-  // condition differs from the checked-in workflow.
-  const mutated = text.replace(
-    toolingStep,
-    toolingStep.replace("outputs.fixtures", "outputs.format"),
-  );
-  assert.notEqual(mutated, text);
-  assert.match(
-    mutated,
-    /if: needs\.changes\.outputs\.fixtures == 'true'\n {8}run: scripts\/ci\/validate-changesets\.sh/,
-  );
-  assert.throws(() => assertQualityRunsFixtures(mutated), {
-    code: "ERR_ASSERTION",
-  });
-  // A condition that only a following step carries is not enough either.
-  const ungated = text.replace(toolingStep, "        run: pnpm test:tooling\n");
-  assert.throws(() => assertQualityRunsFixtures(ungated), {
-    code: "ERR_ASSERTION",
-  });
+  assert.match(tooling, /node --test "\${tests\[@\]}"/);
+  assert.doesNotMatch(tooling, /run: pnpm test$/m);
+  for (const [id, command] of [
+    ["format", "run: pnpm format:check"],
+    ["tooling", "pnpm test:tooling"],
+    ["changesets", "run: scripts/ci/validate-changesets.sh"],
+  ]) {
+    const owners = [...jobs].filter(([, body]) => body.includes(command));
+    assert.deepEqual(
+      owners.map(([name]) => name),
+      [id],
+      command,
+    );
+  }
 });
 
 // Read-only text check: the workspace-packages and workspace-servers filters
@@ -3191,7 +3279,7 @@ test("planner defers the verdict for a non-UTF-8 path and skips unsupported ones
   const unsupported = plan(f.cwd, f.base, f.commit());
   assert.equal(unsupported.format, false);
   // A formattable name selects formatting: the planner cannot evaluate the
-  // shared exclusions without Rstack, so the `quality` job's formatter gives
+  // shared exclusions without Rstack, so the `format` job's formatter gives
   // the verdict. It neither throws nor reports a missing path.
   assert.ok(writeRawNames(f, latin1Name(".ts")));
   const head = f.commit();
@@ -3203,9 +3291,10 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
     const f = fixture(t);
     if (!writeRawNames(f, raw)) return t.skip(unsupportedFileSystem);
     assert.deepEqual(plan(f.cwd, f.base, f.commit()), {
-      quality: true,
       format: true,
       fixtures: false,
+      fixtureTests: [],
+      changesets: false,
       go: false,
       rust: false,
       e2e: false,
@@ -3220,6 +3309,7 @@ function dependencyFreePlannerArgs(t) {
   t.after(() => rmSync(bare, { recursive: true, force: true }));
   for (const file of [
     "plan.mjs",
+    "comparison.mjs",
     "empty-comparison.mjs",
     "format-changed.mjs",
     "workspace-packages.mjs",
@@ -3258,7 +3348,7 @@ assert.throws(() => createRequire(formatterUrl).resolve(rstackManifest), {
 
 test("planner without installed dependencies defers missing and non-regular entries", (t) => {
   // The planner cannot evaluate the shared exclusions, so it defers these
-  // paths, excluded or not, to the `quality` job's formatter.
+  // paths, excluded or not, to the `format` job's formatter.
   const plannerArgs = dependencyFreePlannerArgs(t);
   for (const name of ["vendor/lib.ts", "src/lib.ts"]) {
     for (const kind of ["missing", "directory", "symbolic link"]) {
@@ -3476,7 +3566,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "quality=true\nformat=true\nfixtures=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\n",
   );
 });
 
@@ -3622,12 +3712,12 @@ for (const relative of [true, false]) {
       {
         name: "go file under servers",
         change: () => f.write("servers/x/main.go", "package main\n// change\n"),
-        expected: { go: true, fixtures: false, e2e: false, quality: false },
+        expected: { go: true, fixtures: false, e2e: false, changesets: false },
       },
       {
         name: "shared runtime file at the root",
         change: () => f.write(".nvmrc", "22\n"),
-        expected: { go: true, fixtures: true, e2e: true, quality: true },
+        expected: { go: true, fixtures: true, e2e: true, changesets: true },
       },
       {
         name: "rust and go files in sibling directories",
@@ -3687,7 +3777,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "quality=true\nformat=false\nfixtures=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\n",
+      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(

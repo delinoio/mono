@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Validates the pending changesets and the deployable manifests in the CI
-# `quality` job, so that a change that would stop every deployment fails in
+# `changesets` job, so that a change that would stop every deployment fails in
 # its own pull request:
 # - `deploy-plan.mjs --check` applies the deploy planner's rules that need no
 #   release: changeset file names and the `deploy` manifest fields.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The local comparison commit of a push without a prior commit (the first push
-// of a branch). The `changes` job creates it, and the `quality` job runs in a
+// of a branch). The `changes` job creates it, and the `format` job runs in a
 // different checkout that never received the object, so the commit must be
 // reconstructible: fixed author, committer, dates and message make every
 // checkout produce the same SHA. This module imports nothing from the other CI

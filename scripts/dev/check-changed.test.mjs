@@ -19,6 +19,8 @@ import {
 const none = {
   format: false,
   fixtures: false,
+  fixtureTests: [],
+  changesets: false,
   go: false,
   rust: false,
   e2e: false,
@@ -36,6 +38,8 @@ test("repository rules always run, other steps follow the planner", () => {
   const all = {
     format: true,
     fixtures: true,
+    fixtureTests: [],
+    changesets: true,
     go: true,
     rust: true,
     e2e: true,
@@ -91,6 +95,23 @@ test("repository rules always run, other steps follow the planner", () => {
     selectSteps(all, { base: "b", paths: [], goPackages: [], e2e: true }).some(
       (s) => s.step === Step.E2e,
     ),
+  );
+});
+
+test("local checks use the planned tests and changeset selection", () => {
+  const fixtureTests = ["scripts/ci/repository-rules.test.mjs"];
+  const options = { paths: [], goPackages: [] };
+  const targeted = selectSteps(
+    { ...none, fixtures: true, fixtureTests },
+    options,
+  );
+  assert.deepEqual(targeted.slice(2), [
+    { step: Step.Tooling, command: ["node", "--test", ...fixtureTests] },
+  ]);
+  const release = selectSteps({ ...none, changesets: true }, options);
+  assert.deepEqual(
+    release.slice(2).map((s) => s.step),
+    [Step.Changesets],
   );
 });
 
