@@ -6,7 +6,7 @@ The public repository contains no secret values, Infisical project identifiers o
 
 Servers under `servers/` read their runtime configuration from environment variables without a project or service prefix, for example `DATABASE_URL`, `LOGTO_ISSUER` and `CORS_ORIGINS`, not `OWNSAND_DATABASE_URL`. Each server runs as its own process with its own environment, so a prefix adds no isolation. This rule applies to the configuration that a deployed server reads. It does not apply to command-line tools, device-side programs, SDKs or web app builds, which share an environment with other programs, or to the variables that opt in to tests.
 
-The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials.
+The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. Its `dev` and `dev:gateway` tasks read installation settings from the shell and skip Infisical.
 
 ## Local state
 
@@ -14,7 +14,7 @@ Never commit `.infisical.yaml`, `.infisical.json`, `.dev-environment/`, real `.e
 
 ## Local development injection
 
-Package `dev` scripts that read configuration run their development command through the shared launcher `scripts/dev/with-infisical.mjs`:
+Package `dev` scripts that read Delino-hosted service configuration run their development command through the shared launcher `scripts/dev/with-infisical.mjs`:
 
 ```sh
 node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...]

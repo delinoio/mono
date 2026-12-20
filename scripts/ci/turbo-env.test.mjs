@@ -34,6 +34,28 @@ const shellEnv = {
 // task declares none, so Turbo's strict mode removes every shell variable.
 const expectedPassThroughEnv = {
   // Turbo reports the pass-through list sorted.
+  "@delino-gateway/gateway#dev": [
+    "DELINO_GATEWAY_ADDR",
+    "DELINO_GATEWAY_AUDIT_TTL",
+    "DELINO_GATEWAY_DATABASE_URL",
+    "DELINO_GATEWAY_HYBRID",
+    "DELINO_GATEWAY_HYBRID_SIGNING_KEY",
+    "DELINO_GATEWAY_HYBRID_TOKEN",
+    "DELINO_GATEWAY_IDEMPOTENCY_TTL",
+    "DELINO_GATEWAY_MASTER_KEY",
+    "DELINO_GATEWAY_OIDC_CLIENT_ID",
+    "DELINO_GATEWAY_OIDC_ISSUER",
+    "DELINO_GATEWAY_OPENAI_BILLING",
+    "DELINO_GATEWAY_REQUEST_TTL",
+    "DELINO_GATEWAY_SECRET_STORES",
+    "DELINO_GATEWAY_STOP_ATTEMPTS",
+    "DELINO_GATEWAY_STORE_*",
+    "DELINO_GATEWAY_USAGE_TTL",
+    "DELINO_GATEWAY_WEBHOOKS",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "TMPDIR",
+  ],
   "accounts-api#dev": [
     "ADDR",
     "CORS_ORIGINS",
