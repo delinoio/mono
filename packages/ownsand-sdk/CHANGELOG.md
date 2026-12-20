@@ -1,5 +1,26 @@
 # ownsand-sdk
 
+## 0.0.2
+
+### Patch Changes
+
+- 2eb03c0: Cancel the pending response body of an abandoned `CreateSandbox` attempt or relay stream once, and release its original body lock without waiting for `cancel()`.
+- 2eb03c0: Discard a peer setup that finishes after a relay fallback was committed. The unused session is closed, so the waiting callers and later operations no longer use different data paths.
+- 2eb03c0: Discard a `GetSandbox` reply that arrives after the caller aborted. `Sandbox.get()` and `waitUntilStable()` now reject with the abort reason and leave `sandbox.info` unchanged.
+- 2eb03c0: End a relay stream with the idle error when bytes arrive at or after the 90-second idle cutoff and the consumer holds no event, instead of letting those bytes extend the stream.
+- 1cf77e0: Fail an AuthorizeRelay error reply that arrives at or after the 60-second window cutoff with the documented deadline error, even when the deadline timer has not run yet.
+- 2eb03c0: Keep the system clock sleep until its monotonic deadline. A timer that fires up to 1 ms early no longer ends the sandbox create retry window before its 60-second deadline.
+- 2eb03c0: Keep the signal that `Sandbox.readFile()` was created with. Replacing `options.signal` afterwards no longer detaches the read, and an abort of the original signal rejects it with its exact reason.
+- 57d065f: `Sandbox.waitUntilStable()` now keeps the cancellation signal that the call received. A change to `options.signal` while the poll waits no longer replaces it, so the abort rejects with its exact reason and the wait sends no extra poll.
+- 2eb03c0: Reject a peer session that finishes opening after its ICE connection has failed, so the handle falls back to the relay instead of using a dead peer path.
+- 2eb03c0: Reject a relay write that the caller aborted while the attempt timer was stopping, instead of resolving it when the final acknowledgement is consumed.
+- 64f3614: Reject a sandbox creation response whose sandbox has an empty ID.
+- 2eb03c0: Reject a bearer token that holds whitespace or a control character inside it with a redacted credential error before any request is sent.
+- 0f3846b: A relay response body that wraps the body of a custom `fetch` now releases its lock on the original response body when the source ends or fails, and not only after an abort or a cancel. The original body is unlocked after its last byte, and a failed source read still reports the original error.
+- 6002352: Keep the sandbox placement of the `createSandbox` call across retries, so a later change to the caller's placement does not change the retried request.
+- 2eb03c0: Tolerate an error cause that cannot be read during billing detection. `isBillingError` now returns `false` instead of throwing the getter's exception and losing the original error.
+- 3da71fb: `Sandbox.readFile` now returns the exported `FileReadStream` type, whose iterator is an async generator. The documented `iterator.throw(value)` and `iterator.return()` calls type-check without a non-null assertion. The runtime behavior is unchanged.
+
 ## 0.0.1
 
 ### Patch Changes
@@ -83,8 +104,9 @@
 - e38e4df: If the caller cancels after an exec stream reports an output gap, the next read and `wait()` reject with the caller's abort reason before the SDK delivers the retained output.
 - daa9787: Stop starting a WriteFile retry after the 60 second chunk recovery window ran out and return the last failure instead.
 - 197b43c: Peer-to-peer setup now responds to cancellation while WebRTC is still processing `createOffer`, `setLocalDescription` or `setRemoteDescription`. Previously, closing the sandbox handle could leave callers without an abort signal waiting indefinitely and the pending peer connection open.
-  
+
   Each caller that aborts receives its own abort reason. Caller aborts cancel the shared setup only after the last waiter aborts. Closing the sandbox handle rejects every caller still waiting with `OwnSandHandleClosedError`, including callers without an abort signal. When either path cancels setup, the SDK closes the pending peer connection. A late WebRTC completion installs no peer.
+
 - c3f5606: The peer-to-peer session now validates a session-end frame before it ends the session, as the Go SDK does. A session-end frame on stream 0 or without its payload no longer ends the whole session: it fails only its open stream, or is ignored when no stream is open.
 - 3012441: `createSandbox` now rejects a fractional, `NaN`, infinite or out-of-range `vcpuCount`, `memoryMib` or `diskGib` with an `OwnSandValidationError` before it sends a request, and `exec` rejects a `timeoutMs` above the longest protobuf Duration. Before, such input failed late with a `RangeError` or an internal serialization error.
 - 4122f85: Reject an unspecified or unknown base image and a snapshot or template ID that is not a canonical UUID v7 in `createSandbox` before the request, as the shared Go validation does.

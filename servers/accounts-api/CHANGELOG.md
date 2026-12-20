@@ -1,5 +1,58 @@
 # @servers/accounts-api
 
+## 0.2.0
+
+### Minor Changes
+
+- 3eb51c1: Push continuous CPU and heap profiles to Grafana Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set. An empty `PYROSCOPE_SERVER_ADDRESS` keeps profiling off. `PYROSCOPE_CF_ACCESS_CLIENT_ID` and `PYROSCOPE_CF_ACCESS_CLIENT_SECRET` set the optional Cloudflare Access service token that the uploads send, and `server_started` records `continuous_profiling`.
+
+### Patch Changes
+
+- d3c5138: Exit cleanly when a shutdown signal ends the startup migration lock wait that goose 3.30.2 reports together with its last lock error.
+- 2527071: Give the billing worker's reconciliation of saved subscription cancellations a 20-second budget and a cursor that persists across passes, so candidates that are slow to lock no longer use the whole pass or block later candidates and tasks.
+- e2d7237: Log a Resend error response whose body stalls or breaks mid-read as a network failure, or as canceled when the send context ended, instead of a provider failure.
+- e370a9d: Describe the recorded balance drop in the low-balance email subject instead of claiming the balance is currently low.
+- aa030b7: Discard the Paddle error type, code and request ID when a non-2xx reply is over the size cap or does not decode as JSON, so a truncated body never produces error metadata.
+- dcc7471: Exit with status 0 when a shutdown signal cancels the startup migration connection while its TCP dial is in flight, instead of exiting with status 1 and the error "operation was canceled".
+- 4960f78: Read the clock again after the Paddle cancellation when a billing account is deleted, so credit that becomes due while the cancellation is in flight expires with its own entry and log instead of counting as forfeited.
+- 4960f78: Expire grants that the recorded billing decision already counts as due before a usage deduction consumes credit, so a slower clock sample no longer spends them and leaves only part of the expiry for the worker.
+- 3afc1bf: Store pending chargeback reversals in their own table, so a rollback to the release before chargeback reversals cannot apply a pending reversal as a debit and delete it, and keep applying reversals that the previous release stored in the pending adjustment table exactly once.
+- 72969a1: Keep the expired state and timestamps of expired invitations when a billing account is deleted; deletion revokes only invitations that are still pending.
+- c5db130: Keep a PAST_DUE subscription PAST_DUE when a payment that an earlier release applied is delivered again.
+- 26af65c: Leave a credit grant eligible for an expiry reminder when its credit is consumed before the reminder job locks it, so credit restored by a chargeback reversal still gets a reminder.
+- f515cfd: Log the `delivery_failed` reason on the `invitation_revoked` audit event that compensates an undelivered invitation.
+- 80646f0: Account chargebacks and their reversals the same way in every delivery order: a reversal restores only credit that chargebacks removed and waits for its chargeback instead of restoring an unrelated refund, and a later chargeback that the cap held back while an earlier one still held the credit is removed once the reversal frees it. The change adds nullable columns and indexes in migration 00019.
+- 9b1627d: Return `canceled` or `deadline_exceeded`, and write no `auth_rejected` record, when a caller leaves while it waits for the Logto key set refresh, instead of `unauthenticated`.
+- 63b8af9: Apply the pending refunds and chargebacks of a purchase in their arrival order when a fresh Paddle adjustment event finds a credit grant that an earlier release created, so the incoming adjustment no longer takes the credit ahead of older pending adjustments.
+- fd593f0: Read the membership, the balance and the credit grants of `GetBalance` from one read-only snapshot, so a concurrent billing account deletion cannot return the access of the live account with the balance of the deleted one.
+- 5ac60f6: Recheck a subscription payment-failure notice immediately before each send, so a payment or subscription replacement that commits during the recipient eligibility read suppresses the email.
+- 823d6de: Return the original billing account when the commit reply of `CreateBillingAccount` is lost after PostgreSQL committed, so the owner membership and one audit event match the response and a retry cannot create a second account. A commit that rolled back still returns `internal` and leaves no account.
+- 5b6fcbb: Reject a Logto issuer, management endpoint or management resource URL that contains literal Unicode whitespace in its path, and report the setting name without its value.
+- 8c9f92c: Stop the server at startup when `USAGE_SERVICE_CLIENTS` holds only separators, such as `,` or `, ,`, instead of starting with no client allowed to call `UsageService`. An unset, empty or whitespace-only value still means no client.
+- 23d64d4: Return unavailable instead of failed precondition when the payment provider times out (HTTP 408) while an invoice link is requested.
+- 789e3af: Save the credit expiry amount only at a recipient's first eligible send, so a recipient skipped before any send gets the current remainder.
+- b711a19: Compute one decision time for the organization billing read, floored at the recorded non-payment start and link status updates, and use it for the balance, standing, suspension and UTC month.
+- ceda0c1: Reject an ownership transfer that names the caller with `invalid_argument` before the membership and role checks, so an admin or viewer who names themselves no longer gets `permission_denied`.
+- 9b77dba: Cancel in-flight database dials when the pool closes. A positive `pool_min_conns` against an address that never answers the TCP handshake no longer holds shutdown until `connect_timeout`.
+- e2526b2: Stop startup with exit status 0 when a shutdown signal arrives while the server resolves the `ADDR` or `METRICS_ADDR` host name, instead of waiting for the resolver.
+- 1c7d102: Cancel pending database hostname lookups when the pool closes. A positive `pool_min_conns` with a hostname that never resolves no longer holds shutdown until `connect_timeout`, and the pool rejects new lookups and dials once it closes.
+- c9954aa: Close the PostgreSQL session of the migration lock connection when the advisory unlock fails, so a pooled session never goes back to the pool while it holds the lock.
+- 9bc0ffb: Write one `rpc` log record for a request that Connect rejects before the interceptors run, such as an undecodable message or a message over the request limit.
+- 6b14d17: Write the `billing_subscription_status_changed`, `billing_subscription_checkout_created` and `billing_low_balance` records only after their transaction commits, so a rolled-back change no longer leaves a log for state that was never stored.
+- 133dd66: Log the `billing_suspend_due` summary when a usage report records an overdue suspension.
+- f834cfb: Log a classification and the HTTP status instead of the error text when a Logto JWKS fetch fails, so the record no longer contains the configured URL, its query values or the key set file path.
+- 0905201: Reject an empty bracketed host such as `[]:80` in `ADDR`, `STUN_ADDR` and `METRICS_ADDR` at startup, because it silently bound all interfaces like `:80`.
+- b892480: Reject an internationalized hostname in its Unicode spelling in browser origin settings at startup and ask for the Punycode spelling, because a browser sends the Punycode form in the `Origin` header and a Unicode origin never matched it.
+- e8e5d26: Reject a scheduled Paddle cancellation when the effective date or the billing period end is missing or zero, so two zero dates no longer confirm it.
+- 7eef6cb: Report an invalid `window_start` timestamp of a usage report as `window_start must be a valid timestamp`, apart from a missing one, and date the `organization_unlinked` audit event with the stored unlink time, which is never before the link time.
+- 86bf10f: Read a billing status page again when a concurrent refresh changes one of its rows during the deadline check, so a read never returns the copy captured before a grant expiry or a confirmed cancellation.
+- 1cf245f: Bound the exporter cleanup after a failed telemetry initialization to the shutdown timeout, so a metrics collector that does not answer no longer delays the startup error.
+- 1cf245f: Let each concurrent telemetry shutdown call return at its own deadline instead of waiting for the export of another call.
+- 1cf245f: Keep the global OpenTelemetry error handler as it was when telemetry initialization fails, so later SDK errors no longer go to the writer of the failed attempt.
+- 63abaa7: Fall back to the generic OTLP endpoint when the logs endpoint override has an explicit port outside 1-65535.
+- 1cf245f: Stop the error report client when its shutdown flush times out or is canceled, so the SDK releases its workers, and return when the shutdown deadline passes.
+- a03c536: Confirm a Resend send only when the whole 2xx response body is one valid JSON object with a nonblank email ID that the sender read to a clean end within a 64 KiB bound. A truncated, padded, oversized or unreadable acknowledgement now leaves acceptance unconfirmed, so the existing same-key recovery applies.
+
 ## 0.1.0
 
 ### Minor Changes

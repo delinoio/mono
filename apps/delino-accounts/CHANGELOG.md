@@ -1,5 +1,81 @@
 # @apps/delino-accounts
 
+## 0.1.1
+
+### Patch Changes
+
+- 25fb88a: Show the accepted amount input syntax in the billing amount hints and errors in every language.
+- 65c3fc6: Correct the billing copy: past-due subscription cancellations no longer promise that the subscription stays active, credit grants show "Credit added" instead of a purchase date, and the billing account deletion requirements mention a top-up payment that awaits confirmation.
+- 384ad14: Show the sign-in recovery on the callback when session storage cannot be read.
+- 4869187: Keep an explicit list role on the populated billing lists so Safari still announces them as lists, and let the localized credit grant amount wrap inside its row on narrow screens.
+- 83f0adb: Describe an inactive subscription as paused or overdue in the billing overview badge and notice, in every language.
+- 7023cba: Ignore the result of an invitation acceptance that belongs to an earlier route visit, so it no longer navigates or clears the stored token after the user left and returned to the invitation page.
+- bd0f157: Keep the sign-in notice of a newer failed invoice open when an older invoice open succeeds later, so the notice no longer disappears while the session has ended.
+- 0c1f87b: Keep the rows of a billing list on screen while its retry after a repeated page token reads the replacement pages, and show the replacement together when the whole chain has loaded.
+- d320702: Keep a slow failure of an older invoice click from showing the sign-in notice after a newer click succeeded. The reserved tab of the older click still closes.
+- 1219a66: Keep the loaded rows and the retry notice of a billing list that ended with a repeated page token when the window regains focus, the network reconnects or the list remounts, until the user chooses Try again.
+- a41fb64: Keep transient access token refresh failures (network errors, timeouts, server errors and rate limits of the token endpoint) as retryable "unavailable" errors that keep the loaded data and offer "Try again", and ask for sign-in only when the session ended.
+- 0cae0c5: Show the success text of a billing action in the language that is selected when its request finishes, also after the user left the page that started the action.
+- 5766adc: Resume automatic paging of the billing lists after a refresh that replaces an active continuation request with identical data. The usage summary, ledger and invoices show-more buttons also stop requesting a cursor that the list already used and keep the loaded rows with a retry that restarts from the first page.
+- fc1e705: Describe that automatic top-up runs when a usage charge leaves the balance below the threshold, whether or not the balance was already below it.
+- c93e484: Keep the close callback of each Paddle checkout until its own closed or completed event, so a later checkout does not drop the billing refresh of an earlier one.
+- Updated dependencies [938b2d1]
+- Updated dependencies [7e04cad]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [9ed3d9e]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [ebd9b31]
+- Updated dependencies [e46a358]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [3ad4e24]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [77523f3]
+- Updated dependencies [53dcda2]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [0249ea3]
+- Updated dependencies [1c21145]
+- Updated dependencies [29abac1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [7236339]
+- Updated dependencies [d09790e]
+- Updated dependencies [b534472]
+- Updated dependencies [4440972]
+- Updated dependencies [e2c5ebf]
+- Updated dependencies [940be27]
+- Updated dependencies [add9552]
+- Updated dependencies [83b179b]
+- Updated dependencies [19692d9]
+- Updated dependencies [4e6a66f]
+- Updated dependencies [5c00b1b]
+- Updated dependencies [fa73456]
+- Updated dependencies [66db4c1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [47aee38]
+- Updated dependencies [baf6122]
+- Updated dependencies [956d5f7]
+- Updated dependencies [de96a39]
+- Updated dependencies [3291d2f]
+  - @delino/accounts-protos@0.0.2
+  - delino-i18n@0.1.1
+  - delino-ui@0.0.2
+
 ## 0.1.0
 
 ### Minor Changes

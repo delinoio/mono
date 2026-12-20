@@ -1,5 +1,16 @@
 # @apps/delino-site
 
+## 0.1.1
+
+### Patch Changes
+
+- 7450df7: Close the medium navigation popup with a second touch tap on its button.
+- 7e125d5: Collapse an expanded Languages disclosure on the first Escape in the small and medium navigation, also when focus is on another control of the panel, and close the navigation on the second Escape.
+- d44fd86: Keep the appearance toggle in sync with the document theme when the browser rejects the storage write.
+- f06cdf0: Keep the Docs search dialog open when Escape belongs to an IME composition. An ordinary Escape still dismisses search and restores focus.
+- bdd648b: Write the Markdown discovery line of translated pages in the page language, and build one 404 page per language so a missing `/<lang>/...` URL shows its own language without a hydration mismatch.
+- aad6c02: Update `@rspress/core` to 2.1.6 and port the version-pinned Rspress patch to it.
+
 ## 0.1.0
 
 ### Minor Changes

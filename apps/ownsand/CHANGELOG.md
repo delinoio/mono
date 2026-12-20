@@ -1,5 +1,107 @@
 # @apps/ownsand
 
+## 0.1.1
+
+### Patch Changes
+
+- bf7d9ed: Block a device removal confirmation that is clicked after the query cache reports the device as removed and before the page renders that state.
+- 0e29de0: Say that an owner or admin can change the agent version policy, and label the device details row as the supported guest OSes, in all eight languages.
+- ffa527b: Keep a newer cached agent version policy when a delayed save response arrives.
+- 7f1037e: Keep a removed device read-only when a delayed device limits save response arrives after the removal and the refresh fails.
+- 5c44ae3: Label the sandbox detail device link with the device ID when the device reports a blank name, so a removed device no longer renders an empty link.
+- eee6d05: Keep the block start of an overridden nonpaying mock billing account fixed so the suspension deadline arrives and pauses running sandboxes.
+- 5780471: Check the live device inventory when the Create a sandbox dialog submits a new request with an explicit device, so a terminal list error or a complete inventory without the device that lands in the same batch as the click sends no request.
+- 6bea69e: Show the template ID in the row, Delete button name and delete confirmation of templates whose names look the same.
+- 061a3b7: Explain in the device removal text that an offline agent deletes its local data only when it reconnects within 1 year of the removal, and that an operator must run `ownsand-agent reset --yes` afterwards.
+- 28aa9de: Explain on the Snapshots page that a macOS snapshot needs a device that supports its hardware model and that saved memory state is restored only on the original device.
+- 120776c: Focus the sign-in heading when the keyboard leaves a page for the sign-in screen, so the keyboard position does not fall back to the top of the document.
+- d84283b: Include the visible "Show more" text in the accessible names of the snapshot and template list buttons in German and Japanese, so speech-input users can activate them by saying the visible label.
+- 540fb89: Keep the page the user went Back to when a sandbox create reply arrives before the route change renders.
+- 11d8cf3: Start the German, Japanese and Korean accessible names of the snapshot and template row actions with the visible button text.
+- 5ad5d2f: Name the billing usage table for the same UTC month as the cost label, so a refresh that keeps the previous usage across a month boundary no longer names the table for the current month, and use a name without a month when the response has no usable month.
+- 0f7dd08: Match the billing account ID case-insensitively when the mock API links an organization to a billing account.
+- 8823414: Match invitation, enrollment token and API key IDs case-insensitively when the mock API revokes them.
+- efd8df7: Disable the Snapshots and Templates **Show more** buttons while a refresh waits for the network, so a click no longer joins the paused refresh.
+- 7a5b15a: Keep the missing-device notice in the sandbox Device filter when a later device inventory refresh is pending, partial or failed after a complete inventory confirmed the absence.
+- b581864: Make the mock `CreateSandbox` return `FAILED_PRECONDITION` for a Windows guest with outbound or omitted networking when the only compatible device is offline, instead of the retryable `UNAVAILABLE` error.
+- 7e77c6b: Refresh the billing status of an organization after a billing rejection even when the failing request and the status read spell the organization ID in a different letter case.
+- cc67a9f: Refresh the first device list read after a device removal so an older response cannot show the removed device again.
+- d403f39: Refresh the sandbox lists when a delete that timed out turns out to have ended the sandbox.
+- 4562f56: Reject leading and trailing control characters in mock display names, like the server.
+- 7aae068: Reject invalid sandbox labels in the mock API with the control plane's `invalid labels` error.
+- 001719c: Make the mock `CreateSandbox` reject a create that would push the allocated memory of a device above the maximum 64-bit value, before it changes any state.
+- 83b179b: Keep a typed integer that is too large to parse in the sandbox TTL fields on Enter and blur, and show a field error instead of sending the previous value.
+- efafa35: Offer a Try again action that restarts a list from its first page after the server rejects a continuation token.
+- b1dfa2b: Move the keyboard focus to the Snapshots heading when the list refresh after a confirmed template deletion removes the Delete button that the dialog had already returned the focus to.
+- 514c5b4: Return the stored lowercase organization ID from the mock API when a request names the organization in uppercase while it creates invitations, enrollment tokens and API keys or updates the agent version policy.
+- 7432dbe: Show the current billing reason in the suspended banner without claiming how long the payment has been missing or the account has been unlinked.
+- 5977255: Show the saved device limits, and the effective vCPU limit derived from them, when the device limits form becomes read-only after a role change or a device removal.
+- 618aeb4: Stop a sandbox create replay that outlasts its idempotency reservation while the access token is prepared, and show the expired notice instead of sending it.
+- 7fdbe18: Make the mock API validate and store organization, API key and template names exactly as sent, like the control plane.
+- 8039c06: Store the source sandbox network mode in snapshots created by the mock API.
+- 540fb89: Show the validation errors of the Create a sandbox dialog in the language that is active when they are shown.
+- b596396: Use one Simplified Chinese term for sandbox in the OwnSand console.
+- deef55f: Reject an empty or NUL-containing target user ID in the mock ownership transfer, member role update and member removal before the member lookup.
+- cd3c739: Recheck the cached state of the source snapshot when submitting the Make a template form, so a snapshot that is no longer ready sends no request.
+- fc448a6: Start no second sign-in while one is pending, so two sign-in recovery controls on one page share one attempt and its failure.
+- 45a5ee9: Show the sign-in error on the callback page when the browser blocks `sessionStorage`, instead of leaving for the post-sign-in page, and drop the pending invitation secret.
+- b7e5749: The Device filter of the sandbox list and the Device picker of the Create a sandbox dialog now end the option text with the full device ID when two or more devices show the same text. Before, same-named devices gave options that looked the same. The option value stays the device ID, and a later inventory page or refresh never changes the selected ID.
+- 52afb2c: The API key and template name fields no longer use a native `maxLength`, which counted UTF-16 units of the untrimmed text. The console now trims the name and checks its UTF-8 byte length on submit. A padded 100-byte name is sent in full, a valid multibyte name is accepted, and a name above 100 bytes shows a field error and sends no request instead of being cut off silently.
+- Updated dependencies [7e04cad]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [9ed3d9e]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [ebd9b31]
+- Updated dependencies [e46a358]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [3ad4e24]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [77523f3]
+- Updated dependencies [53dcda2]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [0249ea3]
+- Updated dependencies [1c21145]
+- Updated dependencies [29abac1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [7236339]
+- Updated dependencies [d09790e]
+- Updated dependencies [b534472]
+- Updated dependencies [4440972]
+- Updated dependencies [e2c5ebf]
+- Updated dependencies [940be27]
+- Updated dependencies [add9552]
+- Updated dependencies [83b179b]
+- Updated dependencies [19692d9]
+- Updated dependencies [4e6a66f]
+- Updated dependencies [5c00b1b]
+- Updated dependencies [fa73456]
+- Updated dependencies [66db4c1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [47aee38]
+- Updated dependencies [baf6122]
+- Updated dependencies [956d5f7]
+- Updated dependencies [de96a39]
+- Updated dependencies [3291d2f]
+  - delino-i18n@0.1.1
+  - delino-ui@0.0.2
+
 ## 0.1.0
 
 ### Minor Changes

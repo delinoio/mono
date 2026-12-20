@@ -1,5 +1,104 @@
 # @apps/sandrun
 
+## 0.1.1
+
+### Patch Changes
+
+- 676906a: Align the mock API with the production API: end a queue watch at its rotation deadline without delivering buffered events, page dev sessions in request ID order, and follow every full audit page with an empty terminal page.
+- 4b6e0eb: Cancel a pending first Dev Sessions read of the organization when a runner profile rename completes, so a delayed response from before the rename cannot show the old profile name.
+- 79907ae: Tell Simplified Chinese users to set the API key into the SandRun API key variable, instead of setting it as the variable name.
+- 19593a0: Compare the expiry of a mock invitation with the mock clock by seconds and nanoseconds, so an invitation that expires less than one millisecond after the clock stays eligible.
+- 5079b45: End the dev sessions that fixtures seed without a paired request, and delete their open runners, when the mock removes their owner from an organization.
+- 37a4622: Enforce the 5-minute queue wait ceiling of an OPENAI_CODEX runner profile and reject an agent integration ID on a GITHUB_JOB or DEV_SESSION runner profile in the mock API, as the control plane does.
+- 9dab635: Keep a saved runner profile duration and the update mask unchanged when the edit dialog retypes the displayed minutes or hours text.
+- 1993a80: Show four characters after `sandrun_` in the mock display prefix of a created API key and reject an invalid API key expiry timestamp in the mock before truncating it.
+- 2c0e83b: Page the mock dev session list by the ID of the last returned session, as the production API does, so deleting the cursor session no longer skips a surviving one.
+- c549508: Page the mock organization list by the ID of the last returned organization, as the production API does, so deleting the cursor organization no longer skips a surviving one.
+- ca62623: Record the owner of a newly created mock organization with the organization's creation time as the join time, as the production API does.
+- 15ab14b: Refresh the cached Audit events and restart an unfinished invitation list read after a successful member removal, leave or role change in the SandRun console.
+- 7d755cf: Refresh the Audit page after a request cancel, runner delete or dev session delete, and reset the Requests and Runners lists after a member removal, so each page shows the new state when you return within 10 seconds.
+- abd3063: Refetch the Dev Sessions list after the API rejects a request cancellation because the request left the queue, so returning to Dev Sessions within the stale time shows the new state of its dev session.
+- 7b5098c: Reject a blank, whitespace-only or control-character Devin outpost name on agent integration create and update in the mock API, as the control plane does.
+- dd783c7: Release the mock queue-watch registration of an organization when its last watch stream ends.
+- 5701b1f: Clear the workspace path error of the runner profile form when the guest OS changes, and check the path against the new guest OS on the next save.
+- 7a895c5: Explain when a link removal in progress blocks an OwnSand key replacement, and send the first OwnSand link request as create-only so a stale link form cannot replace the key of a link that another admin created, reporting that link as a conflict instead.
+- ec33e01: Keep the confirmed dev session limit visible when an overlapping read answers with older settings, by ordering organization responses by their settings revision.
+- 206d589: Send the single-use GitHub callback code and state through a direct transport call so they never enter the shared mutation cache, and keep a late link response from changing the navigation of a later visit.
+- 15035d6: Keep the Requests retry and the Audit Start over action after a failed continuation when the tab regains focus, and disable Show more while a list refresh is in progress or waits for the network.
+- 9c480ee: Format the resource maximums in the runner profile form errors for the selected language.
+- 9623c82: Pass the request schema to the SDK `paginate` helper in the console list loaders.
+- 3e3bacd: Show the maximum queue wait of a runner profile exactly, without rounding it to whole seconds or dropping the seconds from a wait of one minute or more.
+- 8878ecd: Show a loading status instead of a blank page while the console restores the sign-in session.
+- 5701b1f: Show the fallback message of a failed member or integration action in the language that is selected when the failure arrives.
+- d63e13a: Name the Integrations page consistently in Korean, describe the one-time value neutrally in the German secret dialogs, label the elapsed queue time in the Spanish, French and Brazilian Portuguese Overview like the Requests page, and label the audit table column that holds the affected user in every language.
+- ecd365a: Replace a first Audit read that is still pending when an API key is created or revoked, so the Audit page shows the new event on its first visit.
+- 18081a0: Report a fractional millisecond in a runner profile duration draft with a very large or small exponent as an error instead of rounding it away.
+- 372f28b: Hide the setup guidance for a lookup whose refresh fails with a terminal error, and keep it after a transient refresh error, so cached integrations, runner profiles and GitHub installations no longer keep a stale step visible.
+- 5ae5cc1: Translate agent integration form errors when the selected language changes, so an open form keeps its draft and shows its errors in the new language.
+- d2f7d6a: Show the Devin Outpost token and name labels with "Outpost" in Latin script in the Japanese and Korean SandRun console, matching the credential kind label.
+- 718aa55: Reject a non-positive GitHub installation ID and a callback code over 512 UTF-8 bytes in the mock link call before it consumes an issued state.
+- Updated dependencies [7e04cad]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [9ed3d9e]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [ebd9b31]
+- Updated dependencies [e46a358]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [3ad4e24]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [77523f3]
+- Updated dependencies [53dcda2]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [0249ea3]
+- Updated dependencies [cb314a3]
+- Updated dependencies [1c21145]
+- Updated dependencies [29abac1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [7236339]
+- Updated dependencies [d09790e]
+- Updated dependencies [b534472]
+- Updated dependencies [4440972]
+- Updated dependencies [e2c5ebf]
+- Updated dependencies [940be27]
+- Updated dependencies [add9552]
+- Updated dependencies [83b179b]
+- Updated dependencies [19692d9]
+- Updated dependencies [4e6a66f]
+- Updated dependencies [5c00b1b]
+- Updated dependencies [fa73456]
+- Updated dependencies [66db4c1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [47aee38]
+- Updated dependencies [baf6122]
+- Updated dependencies [06e0e82]
+- Updated dependencies [889c67b]
+- Updated dependencies [00a4e38]
+- Updated dependencies [9623c82]
+- Updated dependencies [956d5f7]
+- Updated dependencies [de96a39]
+- Updated dependencies [3291d2f]
+  - delino-i18n@0.1.1
+  - delino-ui@0.0.2
+  - @delino/sandrun-protos@0.0.2
+  - sandrun-sdk@0.0.2
+
 ## 0.1.0
 
 ### Minor Changes

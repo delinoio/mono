@@ -1,5 +1,41 @@
 # ownsand-cli
 
+## 0.1.1
+
+### Patch Changes
+
+- 2eb03c0: Redact the whitespace-trimmed form of the API key in SDK errors, as well as the form the caller gave, because Go's HTTP/1.1 transport trims whitespace at the end of a header value that a server or proxy may echo.
+- 2eb03c0: Enforce the caller deadline during device token polling. A due caller deadline now returns `context.DeadlineExceeded` before another request, a late token or `ErrExpired` can win, even while the context has not published the deadline yet.
+- 2eb03c0: Return the HTTP status or OAuth error of a 3xx response when the caller redirect policy returns `http.ErrUseLastResponse`, instead of a redirect policy diagnostic.
+- 2eb03c0: Keep polling for a device token after a proxy dial timeout. The timeout inside the `proxyconnect` error is now found in the whole error chain, so the poller doubles its interval instead of ending the login.
+- 3e5acfd: Align text tables that contain decomposed Hangul syllables like their precomposed forms.
+- f8dcd0d: End the wait for the Windows credential-store lock at the cancellation or deadline of the command. The first credential read of a command and the reads before and after a Logto token refresh now return the context error while another process holds the lock, and a canceled command starts no further issuer request.
+- 56b9fd5: `ownsand sandbox create` no longer polls `GetSandbox` when the create reply is already `FAILED` or `DELETED`, as for an idempotent replay of an ended sandbox. It prints the received record with its state and end reason and exits with status 1 for `FAILED` and 0 for `DELETED`. Before, the extra read ran first, and a failing read hid the record.
+- 1143632: Escape control characters in the confirmation that `org delete`, `member remove`, `snapshot delete` and `template delete` print in text mode, so an ID with a line feed or escape sequence can no longer forge an extra line. The request still carries the exact ID.
+- 3dd9c5b: Report an interrupted `sandbox exec` as running in the sandbox only after the `started` event arrived, and as unconfirmed when the interrupt came earlier, instead of claiming that the command keeps running in every case.
+- 3dd9c5b: Report an interrupted `file write` as possibly completed once its source reader returned end of file, because the final chunk may already have been published in the sandbox, instead of claiming that the write was not finished.
+- 0439643: Validate the global flags after the command group when a help alias comes first, so `ownsand --help org --format yaml` exits with status 2 and the unknown-format diagnostic instead of printing the usage.
+- 8491305: Validate the flags of the command behind a root help alias, so `ownsand --help org list --bogus` exits with `2` and a diagnostic instead of printing the usage.
+- e039198: Exit `sandbox exec` with status 130 after one interrupt while a write of its output to a full standard output pipe is blocked.
+- 56b9fd5: Exit with status 130 and `error: interrupted` when an interrupt (Ctrl-C) cancels the wait of `ownsand sandbox create`, as it already does for the create request. Before, the wait ended with exit status 1 and `error: context canceled`. A cancellation that the server reports and a command deadline still exit with status 1.
+- 7217358: Keep the POSIX access ACL of a replaced file when `file read --to` replaces an existing regular file on Linux, and fail without touching the original when the CLI cannot copy the ACL.
+- 51f2e6f: Keep one interrupt registration for the whole run so that a second Ctrl-C that arrives right after the first one always ends a command that does not return after the cancellation. A normal process ends by SIGINT again, and a process that started with SIGINT ignored exits with status 130.
+- 9f58941: Align text tables that contain fully qualified keycap emoji such as `1️⃣`: the CLI now counts a keycap as two terminal cells instead of one.
+- fffb26e: Report an out-of-range `--vcpu-overcommit` value of `device set-limits` as an invalid `limits.vcpu_overcommit_percent` (100 to 400 in steps of 25) instead of a generic flag range error.
+- 4d87823: Exit with status 130 and `error: interrupted` when an interrupt (Ctrl-C) cancels the device authorization request or the refresh grant of `ownsand login`, as it already does for the token polling. Before, those steps ended with exit status 1 and `error: logto: ...: context canceled`. Neither step stores credentials.
+- 1ec3e07: Report an invalid `--state` of `sandbox list` as a usage error before the sign-in and organization checks, as `device list` does.
+- 2eb03c0: Check an elapsed caller deadline before a peer request sends its first data channel message. The request now returns `context.DeadlineExceeded` without writing a torn frame or retiring the session.
+- 2eb03c0: End the sandbox lookup of a peer exec when the handle closes. A reply that arrives after `Close` is discarded and the exec returns the handle-closed error.
+- 2eb03c0: End relay exec recovery at the recovery cutoff when a stream that the agent did not accept ends cleanly, with a data path error that wraps the last failure. A peer-served attempt now resets the capacity-rejection window, and bytes that arrive after the idle deadline are dropped.
+- 2eb03c0: End an operation with a data path error that wraps the last failure when the recovery window ends on a local relay timeout and the caller context is still live, instead of a bare Connect error.
+- 2eb03c0: End the peer setup deadline wait with the handle-closed error as soon as the sandbox handle closes, instead of waiting for the caller deadline.
+- 2eb03c0: Keep the create sandbox request stable across retries of one idempotency key. The request now owns copies of the labels and the host OS and architecture values, so a caller that changes them after the first attempt no longer makes the control plane reject the retry.
+- 2eb03c0: Log a relay exec, attach or file read stream that ends at its terminal event once, with the RPC name and duration, instead of logging only streams that end with an error or EOF.
+- 2eb03c0: Keep the first failure of a relay file read when an unaccepted continuation ends cleanly at the recovery cutoff. The read now ends with the recovery deadline error that wraps that failure instead of `errNotAccepted`.
+- 2eb03c0: Read the failure error of a peer stream only after its failed signal closes. This fixes a data race and a stale nil that could trigger recovery for a stream that had already recorded an invalid frame.
+- 2eb03c0: Reset the count of consecutive failed peer sessions of an exec when it handles a paused event, so failures before a pause and after the resume no longer add up to a data path error.
+- 2f480ae: Return the caller deadline, not a lock timeout, when a credential store lock retry succeeds at or after a deadline that the caller shares.
+
 ## 0.1.0
 
 ### Minor Changes
@@ -16,8 +52,9 @@
 - c29c655: Show the billing banner of blocked and suspended organizations to every member, the linked billing account, balance and this month's usage to owners and admins, and let the owner link and unlink a billing account from the organization settings. The OwnSand CLI shows billing, the SDK stops retrying billing errors, and the sandrun API ships with them.
 - 44d03d9: Show the exact allocated vCPUs of a device, including totals above 2147483647, from the new 64-bit allocation field, and fall back to the 32-bit count when the server does not send it.
 - 75c3fbb: The OwnSand API adds the strict `ReplaceDeviceLimits` RPC. It replaces all four limits together, requires all four fields, and preserves an explicit zero for vCPU, memory, or disk.
-  
+
   The `ownsand device set-limits` command and the console's device settings use this RPC to save limits. The console reports missing limits before sending a request. The generated TypeScript bindings expose `ReplaceDeviceLimits` on `DeviceService`.
+
 - 7342085: Count the device code lifetime of `login` from the device authorization response, so a login whose sign-in prompt write blocks past the lifetime ends with the expiry error without sending a token request.
 - abde63f: Enforce the 30-second credential lock deadline in OwnSand and SandRun. After contention, a retry that acquires the lock at or after the deadline releases it and reports a timeout before the command can change credentials.
 - ec4692a: Escape control characters in the `sandbox create` progress line and in `--verbose` log records, so a server-supplied value cannot move the cursor or forge a line on standard error.

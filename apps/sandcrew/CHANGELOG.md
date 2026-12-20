@@ -1,5 +1,98 @@
 # @apps/sandcrew
 
+## 0.0.2
+
+### Patch Changes
+
+- 9498c14: Honor an empty mode snapshot from the agent in the session options dialog. The dialog now hides the mode picker after the agent clears its modes, and the session metadata supplies the modes only before the first mode event.
+- 4f6f13a: Keep the persistence write of the applied language when a later language selection fails to load its catalog.
+- d09790e: Keep the latest language selection of any tab in the push notification language when queued writes overlap.
+- 49e486e: Keep a Markdown footnote or its return link below the sticky top bar when the browser scrolls it into view, at every width and language.
+- aee2e97: Keep the signed-in session and loaded data during a transient access token refresh failure, and retry the request instead of showing the ended-session notice.
+- d2602e4: Keep the pending sign-in destination when a notification click reaches a tab that shows the sign-in callback: that tab declines the open-chat offer so the service worker uses another tab or opens a new window.
+- bec5671: Show the success toast of an organization settings save or a notification opt-in in the language selected at completion, also after the user left the settings page.
+- 373f06f: Reconnect the session list and chat watches when no frame or keepalive arrives for 60 seconds.
+- 2eb03c0: Reject a Codex `auth.json` upload that starts with a UTF-8 byte order mark. The file is now decoded without dropping the mark, so the console shows its not-valid-JSON error for the file.
+- 304d277: Reload the session list after a session is created or restarted while its first load is still pending.
+- 75df4cb: Tell users that they can send a message while a session is pausing. The pausing banner now says that the session resumes after the pause completes, in every language.
+- 59df751: State the ASCII letter and digit ranges, the length and the first-character rule in the session secret name error in English, German, Spanish, French, Brazilian Portuguese and Simplified Chinese.
+- f5e2b81: Show only the feedback of the latest mode or model change in the session options dialog, and clear it when the dialog closes.
+- 5b46fb6: Give every Markdown footnote reference in a chat message its own element ID, so a return link no longer jumps to the wrong reference when one footnote label ends in a number that another label's repeated reference also produces.
+- 493a4ba: Make the missing-credential warning on the New session page vendor-neutral: it now tells users to add a credential instead of an API key or a token, which misled for OpenAI Codex, and the warning is updated in every language.
+- 2eb03c0: Disable Add secret until the first complete secret list exists, so the duplicate-name check always runs and a new secret can no longer replace an existing one with the same name.
+- 165b3f8: Defer reading the locale registry until a build or development server needs it, so that preview serves an earlier build without it.
+- 0481850: Report a changed line ending on repeated lines when a large tool call diff has a different number of old and new lines.
+- 7acc772: Disable the fields of a dialog form while its save is pending, so an edit made after the submit is no longer cleared when the earlier save succeeds.
+- baf6122: Keep the latest explicit language selection as the language of push notifications when tabs write it out of order.
+- c9c8924: Keep the stored organization cleared when a cached `not_found` error returns the console to the organization picker on remount, instead of saving the lost organization again.
+- 5cbd5c9: Keep the "Show more" page request of the session list when a change refreshes the list while the browser is offline.
+- 3fa37dd: Keep the current mode, model and permission controls in the session options dialog while the transcript history is partial or failed to load.
+- 6575bae: Show a failed chat action in the language selected when it fails, not the language that was active when the action started.
+- afc5f64: Make a notification click find a responsive console tab within one shared 1.5-second budget instead of waiting for each silent tab in turn, and require the chosen tab to confirm that it navigated, so a tab that closes after it answered ready no longer leaves the click without a chat.
+- ab78d0e: Remove the Plan card from the chat when the agent sends an empty plan to clear it.
+- 9f8798c: Keep a newer session update when an older resume, mode or option reply arrives late, and stop a stale session lookup from overwriting a resume reply.
+- 4bd4774: Settle sign-in from the attempt's own result, so a failed token request no longer marks a successful sign-in as failed and every failed sign-in shows the notice, even when the SDK reports the same error again.
+- cd1ccc2: Wrap the top bar at every width, so German account controls no longer overflow the viewport between 761 px and wide desktops.
+- 0120f70: Show the localized unknown label for an organization role, credential kind or stop reason that the console does not know, instead of an empty label or a normal turn end.
+- 8e4da2a: Wrap a long word in an expanded agent thought inside the chat, so a thought no longer widens the page at 320 px.
+- 9f9d4d7: Show an error and keep the draft when the reply to starting a session or restarting one from a transcript lacks the new session, instead of failing silently or opening an empty session path.
+- Updated dependencies [7e04cad]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [9ed3d9e]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [ebd9b31]
+- Updated dependencies [e46a358]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [6556ba0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [3ad4e24]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [77523f3]
+- Updated dependencies [53dcda2]
+- Updated dependencies [2eb03c0]
+- Updated dependencies [0249ea3]
+- Updated dependencies [1c21145]
+- Updated dependencies [29abac1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [7236339]
+- Updated dependencies [d09790e]
+- Updated dependencies [b534472]
+- Updated dependencies [4440972]
+- Updated dependencies [e2c5ebf]
+- Updated dependencies [940be27]
+- Updated dependencies [add9552]
+- Updated dependencies [83b179b]
+- Updated dependencies [19692d9]
+- Updated dependencies [4e6a66f]
+- Updated dependencies [5c00b1b]
+- Updated dependencies [fa73456]
+- Updated dependencies [66db4c1]
+- Updated dependencies [4f6f13a]
+- Updated dependencies [47aee38]
+- Updated dependencies [baf6122]
+- Updated dependencies [e436065]
+- Updated dependencies [956d5f7]
+- Updated dependencies [de96a39]
+- Updated dependencies [3291d2f]
+  - delino-i18n@0.1.1
+  - delino-ui@0.0.2
+  - @delino/sandcrew-protos@0.0.1
+
 ## 0.0.1
 
 ### Patch Changes

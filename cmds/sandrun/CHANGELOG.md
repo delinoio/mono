@@ -1,5 +1,43 @@
 # sandrun-cli
 
+## 0.0.2
+
+### Patch Changes
+
+- 2eb03c0: Redact the whitespace-trimmed form of the API key in SDK errors, as well as the form the caller gave, because Go's HTTP/1.1 transport trims whitespace at the end of a header value that a server or proxy may echo.
+- 2eb03c0: Enforce the caller deadline during device token polling. A due caller deadline now returns `context.DeadlineExceeded` before another request, a late token or `ErrExpired` can win, even while the context has not published the deadline yet.
+- 2eb03c0: Return the HTTP status or OAuth error of a 3xx response when the caller redirect policy returns `http.ErrUseLastResponse`, instead of a redirect policy diagnostic.
+- 2eb03c0: Keep polling for a device token after a proxy dial timeout. The timeout inside the `proxyconnect` error is now found in the whole error chain, so the poller doubles its interval instead of ending the login.
+- d4ccd37: Reject an explicitly empty `--credentials-file` on `sandrun integration update` with a usage error before any request.
+- 2f480ae: Return the caller deadline, not a lock timeout, when a credential store lock retry succeeds at or after a deadline that the caller shares.
+- 2eb03c0: Accept download archives with a confined Unix symbolic link whose target uses `..` after another link, such as `shortcut/../../notes.txt`. The final link check resolves every staged link in filesystem order.
+- 2eb03c0: Count the acknowledged inspect-list bytes in the sync `BytesSent` result and progress values. A retry of an unverified created file whose incoming digest is not in the record now fails with `failed_precondition` before it applies anything, instead of overwriting guest content.
+- 2eb03c0: Accept a download archive that holds a hard link to a symbolic link staged earlier in the same archive, as GNU tar writes it. The extractor links the symbolic link itself and still checks its target text.
+- 1e414ab: End `sandrun mcp` and cancel its active transfers when standard input closes while a response write stays blocked on a standard output that the client keeps open without reading.
+- 2eb03c0: Reserve the destination of a download before it creates missing parent or staging directories, and keep the reservation through installation, rollback and staging cleanup, so a concurrent download of an ancestor cannot rename the tree under it and fail with `ENOENT`.
+- 096ca66: Honor cancellation and the deadline of the invocation during the first read of the stored Logto credentials in command setup. On Windows, a store lock that another process holds no longer keeps a command pending for up to 30 seconds after an interrupt; setup returns the context error before it sends any request.
+- 783ea8b: Exit with status 130 and a resume command after one interrupt while a write of exec or attach output to a full standard output pipe is blocked.
+- 2eb03c0: Keep legacy manifest entries with an ambiguous path (U+FFFD) unvalidated when a sync carries them below a skipped directory, so a later sync warns and keeps the guest file instead of planning its deletion.
+- 2eb03c0: Keep the sync lock and the created-file evidence after a write whose outcome is unknown. A final chunk that was lost, retried and rejected before admission, or a journal write with an unknown outcome, no longer releases the lock, and a case-only rename of a recovered file on a case-insensitive guest keeps evidence for the new spelling.
+- 2eb03c0: Omit the truncation ellipsis from a guest failure diagnostic when the 64 KiB stderr limit only cut a multi-byte Unicode whitespace character in two.
+- 032c2fb: Return the completed result of an MCP tool call, such as the session ID of `create_session`, when the tool deadline expires, whichever select branch runs first. A result that completes at or after an earlier caller deadline, or after caller cancellation, still returns the caller's error, and a pending call returns at the deadline.
+- 2eb03c0: Compare stale pending sync paths with the manifest, local tree and skipped directories by the guest path key. A retry of an interrupted sync on a case-insensitive macOS or Windows guest no longer deletes a tracked file such as `Readme.txt` because a pending path spelled `readme.txt` names it.
+- 2eb03c0: Recognize a Unicode whitespace character that the guest stderr capture discarded in two parts, so the failure message no longer gets a truncation ellipsis for it.
+- 2eb03c0: Redact the API key from the error that a stream response close reports, as for send and receive errors.
+- 2eb03c0: Reject download archive entries whose spellings, such as `dir//file` and `dir/./file`, reach one staged file, instead of silently replacing the earlier staged file.
+- 2eb03c0: Reject a sync created-file record whose path is not valid UTF-8 with `failed_precondition`, as for other invalid records.
+- 2eb03c0: Treat a local sync manifest that is not valid UTF-8 as unreadable, so invalid bytes can no longer turn two different paths into one.
+- a1a9d48: Make `wait_session` with `wait_seconds` 0 return a `deadline_exceeded` error when its single lookup is handled at or after the effective deadline, even if the context timer has not run yet, instead of returning the stale session or lookup error.
+- d27ceea: Reject OwnSand API key input on standard input that exceeds 1 MiB instead of truncating it and sending the truncated key.
+- 2eb03c0: Remove the guest download archive right after the SDK has read it completely and before local extraction, so a concurrent download of the workspace parent cannot pack the leftover archive.
+- 2eb03c0: Skip the files below a nested Git repository or linked worktree that the outer Git index tracks, and report the nested root once as skipped, instead of hashing and uploading the nested working tree.
+- 2eb03c0: List sync files from the requested directory when the process inherits Git repository selectors such as `GIT_DIR` and `GIT_WORK_TREE`, for example from a Git hook that syncs another directory. Global Git configuration and discovery policy variables are kept.
+- 2eb03c0: Report the real error when the guest archive extraction fails after a sync pruned stale directories, such as `No space left on device`, instead of misleading retained-data guidance. Created-file recovery also no longer deletes a file at or below a skipped root or counts it as deleted.
+- 0cb74b1: State in the profile help and the Windows base image error that Windows guest profiles cannot currently be saved, including with a template.
+- 6d80b85: Make the Go SDK honor the caller's absolute deadline before the context reports it. Exec and attach discard an event that arrives at or after the deadline instead of returning it as a result, and the queue watch starts no event or gap callback after the deadline.
+- 710974e: End a command that is blocked on credential input when the second interrupt arrives after the first interrupt cancels the command and before the CLI hands off to the restored SIGINT disposition. The CLI no longer drops that interrupt. It ends by SIGINT, or exits with `130` when it inherited SIGINT as ignored.
+- 4a6ccf2: Reject exec and attach input that is not valid UTF-8 in the Go SDK before it acquires a credential or sends a request, instead of retrying the marshaling failure until the recovery window ends.
+
 ## 0.0.1
 
 ### Patch Changes
@@ -173,8 +211,9 @@
 - ccf17c4: Report temporary file removal failures after `sandrun session sync` and MCP sync on Linux and macOS guests. Cleanup still attempts to remove the remaining files and release the sync lock.
 - ccf17c4: Allow `sandrun session sync` and the MCP sync tool to retry a file-to-directory change on Linux and macOS after the previous sync applied the change but failed to write its manifest. The retry preserves files created by the guest in the new directory.
 - 03fbe4b: SandRun sync rejects symbolic link targets with invalid UTF-8 before it takes the sync lock on Windows guests. The error names the link so users can correct its target and sync again.
-  
+
   On Linux and macOS guests, sync preserves the original bytes of symbolic link targets with invalid UTF-8, including when the guest uses bsdtar.
+
 - ccf17c4: SandRun sync rejects file names with invalid UTF-8 before it takes the sync lock. It also preserves guest files when an older sync manifest cannot establish which file to delete.
 - 228970a: Reject paths that collide after Unicode normalization when syncing to a macOS guest. The error identifies the original spellings before the guest changes.
 - c861a24: Restore a synced file when a manifest write fails after guest deletion and the caller restores the original local file before retrying.

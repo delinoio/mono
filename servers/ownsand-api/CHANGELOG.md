@@ -1,5 +1,74 @@
 # @servers/ownsand-api
 
+## 0.2.0
+
+### Minor Changes
+
+- 3eb51c1: Push continuous CPU and heap profiles to Grafana Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set. An empty `PYROSCOPE_SERVER_ADDRESS` keeps profiling off. `PYROSCOPE_CF_ACCESS_CLIENT_ID` and `PYROSCOPE_CF_ACCESS_CLIENT_SECRET` set the optional Cloudflare Access service token that the uploads send, and `server_started` records `continuous_profiling`.
+
+### Patch Changes
+
+- 50240d6: Return the context error from the shared retry backoff sleep when the context has already ended, including for zero and short delays.
+- c9954aa: Close the PostgreSQL session of the migration lock connection when the advisory unlock fails, so a pooled session never goes back to the pool while it holds the lock.
+- 2eb03c0: Keep exponential backoff delays positive when `Max` is omitted or not positive. A nonpositive `Max` now means no cap, so each step doubles with jitter and saturates at the largest duration instead of alternating with zero.
+- f834cfb: Log a classification and the HTTP status instead of the error text when a Logto JWKS fetch fails, so the record no longer contains the configured URL, its query values or the key set file path.
+- 6e48af7: Cancel the name lookups and dials of the database pools that are still running when a failed startup or a shutdown closes them, so a stalled resolver or database endpoint no longer holds the process for the connect timeout.
+- 8fbb066: Count and log each usage row that a reporter acknowledges before a rejected report in `ownsand_billing_usage_reports_total` and `billing_usage_reported`, with a new `unavailable` result because the rejection carries no per-row Accounts result, and report the rows that the attempt actually acknowledged in `acknowledged_before`.
+- 68e6312: Wait for a CreateOrganization COMMIT that is still settling before the commit recovery reads the organization row, so a delayed commit returns the original organization instead of an error.
+- 5c3e18a: Delete a detached snapshot without a verified export, with its templates, when a state report omits its last registered copy, as the removal of that device does.
+- 777d181: End the snapshot download eligibility of an import when its wait expires or the server accepts its terminal result, instead of when the waiting goroutine clears it.
+- 41cfb36: Fail the export of a snapshot whose owner device is the removed device when the export row has no owner device, so a surviving imported copy can retry instead of the export staying `EXPORTING` without an owner.
+- efb5a98: Return `failed_precondition` for a create on a macOS device whose complete capability report shows a failed virtualization entitlement check, instead of `unavailable`.
+- aa3bcc7: Preserve the billing pause when a caller pause was never sent, and fence the deferred delete enqueue at the confirmed lease deadline.
+- 09d3db2: Report a canceled or expired context that ends while the final R2 listing page is processed instead of returning a successful listing.
+- 54fa789: Record the code of an explicit Connect error in the RPC log, even when the error wraps a context error or carries the unknown code.
+- d167491: Keep the agent channel connected and run no claim recovery when PostgreSQL confirmed that the commit of a snapshot export claim failed.
+- 3a7c10a: Keep the live relay connection registered and open when a replacement is canceled while its channel generation is checked.
+- 0112f5e: Log STUN send failures through a bounded queue so that a stalled debug log sink no longer stops the STUN receive loop or delays shutdown.
+- 0c10363: Record the snapshot-deleted control event for the removed device when its removal deletes a detached snapshot whose last copy it held.
+- b24dd4e: Measure the lease takeover check and the written expiry after the instance holds the advisory lock, so an incumbent that expired during the wait is taken over on the first attempt.
+- 85a2575: Count a Connect relay stream as a Class A call only after the server wrote the complete OK end-of-stream status.
+- b0b19ae: Keep a committed delete intent of a sandbox whose create command was never sent (a send error before the queue, an expired import wait or a rejected import) for delete reconciliation, instead of overwriting it with `CREATE_FAILED`.
+- 07c86b4: Keep the nanosecond expiry remainder of a sandbox create key equal to the creation remainder of its sandbox when a release from before the remainder column writes or replaces the key.
+- 3bc3d17: Read the billing phase after the sandbox row lock wait when the scheduled billing pass records an automatic resume, so a suspension that commits during the wait no longer records a resume marker or sends a resume, even when the database session default isolation is Repeatable Read.
+- a75888b: Read the export state, the copy list and the export manifest of the source snapshot from one committed read after the placement device locks, so a create no longer imports from a manifest that the export verifier already deleted.
+- cd83ec6: Reject a scheduled billing command whose publication reaches the hub after its lease period's confirmed expiry, so it queues no envelope after the lease ended.
+- 0ace042: Log the terminal export event once when the commit reply of an export result is lost, instead of logging the retry of the committed result as a stale result.
+- 99a6762: Reject a Windows host placement for a request of the largest signed 64-bit memory with `failed_precondition`, because Hyper-V rounds it up out of range.
+- 6c7f708: Reject Unicode whitespace at the edges of a `CORS_ORIGINS` entry at startup instead of silently trimming it, so a malformed origin no longer loads as an altered origin.
+- 013b7c7: Stop startup when the host of `ACCOUNTS_API_ORIGIN`, `LOGTO_ISSUER`, `LOGTO_JWKS_URL` or `LOGTO_TOKEN_ENDPOINT` contains Unicode whitespace or a control character, with an error that names the setting and omits the value.
+- 85cf2e5: Reject a relay `WriteFile` result that the handler processes at or after the absolute call deadline with `deadline_exceeded`, even when the call context timer has not ended the context yet, so a late result is no longer counted or answered with success.
+- db01447: Return deadline exceeded instead of canceled when a request deadline expires before the agent relay connection registers.
+- 4807e31: Add migration 0028 that gives a delivery ID to control events that migration 0006 left without one when a previous-release writer committed an event while the upgrade ran under the `REPEATABLE READ` default isolation level, so the lease holder delivers them and the janitor can delete them.
+- e83cb34: Report a database connect timeout as an internal error in the log while the request is still live, instead of mapping it to a request deadline.
+- bb35d04: Restore default signal handling when the first termination signal arrives during a drain that a public or metrics listener failure started, so a second signal force-stops the process.
+- 1cffe4d: Report a listener Close error in the server exit error when a permanent Accept error on the public or metrics listener starts the shutdown.
+- 319214e: The control plane keeps the physical disk deduction of a `CREATING` base-image sandbox until a capability report lists the sandbox in the new `disk_setup_complete_sandbox_ids` field, which the agent captures before it measures the free disk. The first `CREATING` update, a full state report and a free-disk sample taken before the disk setup no longer release it, so overlapping creates cannot be admitted against the same free disk. A report without the field keeps the deduction.
+- f669b31: Retry a database transaction after pgx reports a closed connection while it reads the reply, which pgx 5.13 no longer marks as safe to retry.
+- 024bc65: Retry export verification, instead of deciding on it, when an R2 listing reports one key with different sizes.
+- 98f7277: Return the stored `join_time` from `AcceptInvitation`. The response used the clock reading, which has nanosecond precision, while `ListMembers` and `UpdateMemberRole` return the microsecond value that the database keeps, so the same membership showed two different join times.
+- b8f0001: Limit the pause and resume commands that one suspension pass runs for one organization to 4 of its 8 slots and start the commands of the organizations in turn, so organizations whose agents do not answer a pause can no longer delay the pauses and resumes of other organizations.
+- 35df4ff: Stop sending a queued relay request frame whose forwarding deadline passed or whose request context ended before the connection writer reached it, so the expired frame no longer reaches the agent or counts as egress.
+- 88def90: Start the first-sight export verification delay of a legacy export at the claim that first observes it instead of at the start of the verifier pass.
+- f3fdd39: Stop logging a janitor job failure for the error a job returns because the worker context ended, and do not read the control cursor after cancellation.
+- 9478d6a: Check the alphabet and the decoded length of an API key, enrollment token, invitation secret and device session credential before hashing it or looking it up, so a value with embedded line separators or non-canonical trailing bits is rejected without a database lookup.
+- 954628b: Fail a usage report response whose echoed window start is missing or an invalid timestamp, so the report is retried instead of acknowledged.
+- e25f133: Validate relay control frames on stream 0 before they change the pending echo or the negotiated frame kinds, and discard a rejected frame without closing the connection.
+- 8fbb066: Acknowledge the usage rows before a rejected report only when accounts-api names the balance lower bound as the rejection reason; an unspecified or unrecognized reason now retries the whole batch with the original error and acknowledges nothing.
+- a11276d: Wake the lease expiry watcher when the instance acquires the lease, so that a new ownership period with little time left ends at its confirmed deadline instead of after the watcher's current poll sleep.
+- 7e45f94: End a relay send that waits for agent credit with a stream-closed error as soon as its stream closes.
+- 5e97ef8: Treat a Windows guest disk above the 64 TiB VHDX limit as a permanent placement failure and reject it on the Windows agent before any disk is copied or grown.
+- a6bf45e: Accept a billing account page token of up to 2732 characters in `ListLinkableBillingAccounts`, so a user with a long ID can open the next page.
+- ebf3f93: Check the billing phase again when a relay stream is admitted, so a suspension that becomes effective while the stream waits for its turn or for outbound queue room rejects the stream before the stream open frame is sent.
+- 0905201: Reject an empty bracketed host such as `[]:80` in `ADDR`, `STUN_ADDR` and `METRICS_ADDR` at startup, because it silently bound all interfaces like `:80`.
+- 117eaea: Fail an R2 object listing page that has non-whitespace text before the `ListBucketResult` root, so export verification and clean-up retry instead of trusting a malformed page.
+- b892480: Reject an internationalized hostname in its Unicode spelling in browser origin settings at startup and ask for the Punycode spelling, because a browser sends the Punycode form in the `Origin` header and a Unicode origin never matched it.
+- 1cf245f: Bound the exporter cleanup after a failed telemetry initialization to the shutdown timeout, so a metrics collector that does not answer no longer delays the startup error.
+- 1cf245f: Let each concurrent telemetry shutdown call return at its own deadline instead of waiting for the export of another call.
+- 1cf245f: Keep the global OpenTelemetry error handler as it was when telemetry initialization fails, so later SDK errors no longer go to the writer of the failed attempt.
+- 63abaa7: Fall back to the generic OTLP endpoint when the logs endpoint override has an explicit port outside 1-65535.
+- 1cf245f: Stop the error report client when its shutdown flush times out or is canceled, so the SDK releases its workers, and return when the shutdown deadline passes.
+
 ## 0.1.0
 
 ### Minor Changes

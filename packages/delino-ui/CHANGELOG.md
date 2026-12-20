@@ -1,5 +1,28 @@
 # delino-ui
 
+## 0.0.2
+
+### Patch Changes
+
+- 2eb03c0: Fix `Select` trigger and option labels: the closed trigger no longer shows an old label for an empty-value option or an option that a custom component dropped, and an option whose only text is an ignored bigint shows its value.
+- 3ad4e24: Name `TextField`, `Textarea`, `Switch`, `PasswordInput` and `NumberInput` controls from a caller `aria-label` instead of the visible label.
+- 2eb03c0: Keep a typed minus sign in a `NumberInput` with a nonnegative `min`, `validateDraftBounds` and `onDraftChange` but no `draftRef`, so typing `-1` is no longer committed as `1`.
+- 77523f3: Keep a `NumberInput` draft with an ASCII dot and a nonzero fraction, such as a number with hundreds of digits in a locale whose decimal separator is a comma, as a fractional draft. `draftRef.hasFraction()` and `isInvalid()` report it and Enter or blur keeps the text instead of restoring the previous value.
+- 53dcda2: Keep the `100vh` toast block-size bound in browsers without `dvh`. The `100dvh` bound now applies only inside `@supports (height: 100dvh)`, so a browser that does not know `dvh` no longer drops the `max-height` of the toast region and the toasts.
+- 2eb03c0: Draw the `Toggle` focus outline inside the toggle when it sits at the edge of an open `Collapsible` panel, in normal and forced colors, so the panel's overflow clip no longer hides the keyboard focus ring.
+- 0249ea3: Resolve the `Select` trigger label with the same value identity as the list: the `isItemEqualToValue` comparator when given, otherwise equal `itemToValue` results, and strict equality when neither is passed.
+- b534472: Keep focus on the trigger when `PopoverContent` opens with `initialFocus="none"`, even when a field inside has `autoFocus`. Other initial focus settings are unchanged. Automatic initial focus in `Dialog`, `AlertDialog`, `Drawer` and `Popover` now selects a marked top-level `contenteditable` host without a `tabindex` attribute, which Chromium reports with a DOM `tabIndex` of -1.
+- 4440972: Keep the selected tab marker visible on a keyboard-focused tab. The focus ring now sits 1px inside the 2px marker (bottom edge, or inline-end edge when vertical) instead of covering it. Tab sizes are unchanged.
+- e2c5ebf: Keep unit steps exact across the full signed safe-integer range of NumberInput and Slider.
+- add9552: Give custom `Checkbox` controls their visible label as the accessible name in statically rendered markup, and keep an explicit `aria-label` or `aria-labelledby`. Pressing the label of a custom `Checkbox` now toggles the visible checkbox and the hidden input together, so a form reads the checked value.
+- 83b179b: Keep a typed integer that is too large to parse in the sandbox TTL fields on Enter and blur, and show a field error instead of sending the previous value.
+- 4e6a66f: Keep focus returning to the opener and select a native `autoFocus` input as the opening focus target in `DialogContent`, even after an earlier close button.
+- 5c00b1b: Show the full text of a `SelectOption` whose children come from a one-shot iterable such as a generator in the trigger and the option list.
+- fa73456: Keep the UI SDK type parameter on `ToggleGroup` and `ToggleGroupProps`, so a union toggle value types `value`, `defaultValue`, `onValueChange` and `controller` with that union instead of widening it to `string`.
+- 66db4c1: Render the descriptions of `Checkbox`, `TextField`, `Textarea`, `PasswordInput`, `NumberInput`, `Slider`, `Select`, `Switch` and `RadioGroup` in a `div` instead of a `p`. A description with a list or other block content now stays inside the element that `aria-describedby` references after the HTML parser runs.
+- 47aee38: Return focus to the ordinary button that opened a controlled `Popover` after dismissal when the content has an `autoFocus` field. `PopoverContent` now defers React autofocus to the UI SDK while it opens, so the SDK captures the opener before the field takes focus.
+- de96a39: Select the first eligible marked field for automatic focus when a popover, dialog, drawer or alert dialog renders into a same-origin iframe document.
+
 ## 0.0.1
 
 ### Patch Changes
