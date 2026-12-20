@@ -83,7 +83,7 @@ ids="$(printf '%s\n' "$jobs" "$artifacts" | jq -ers \
   | if $target == "static-sites" and $site != null then $site
     elif $target == "servers" then
       (.[0] | rows("jobs")) as $jobs
-      | ($servers | map(.name)) as $names
+      | ($servers | map(.imageName)) as $names
       | if ($names | length) == 0 or ($names | unique | length) != ($names | length)
         then error("Expected a nonempty list of distinct planned servers") else . end
       | [$names[] as $name | server_attempt($jobs; $name) as $built

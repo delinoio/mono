@@ -26,7 +26,7 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
 - `servers/sandrun-api/`: Go control plane on the shared VPS, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
-- `apps/sandrun/`: Rsbuild React web console (workspace package `sandrun-console`) served at `https://sandrun.delino.io`.
+- `apps/sandrun/`: Rsbuild React web console (workspace package `@apps/sandrun`) served at `https://sandrun.delino.io`.
 - `cmds/sandrun/`: Go command-line interface. The same binary serves the `sandrun mcp` MCP server for coding agents. Both use `cmds/sandrun/internal/syncpath` for local sync sources.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).

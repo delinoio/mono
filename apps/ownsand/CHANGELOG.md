@@ -1,4 +1,4 @@
-# ownsand-console
+# @apps/ownsand
 
 ## 0.1.0
 
@@ -56,8 +56,9 @@
 - b6c53c0: Reject a `PUBLIC_API_ORIGIN` or `PUBLIC_LOGTO_ENDPOINT` whose written form is not `scheme://host[:port][/]`, because the URL parser accepts other slash counts after the scheme and resolves dot segments, which hid a path (`https:///host/a/..`) behind a bare origin.
 - b593a8e: The create sandbox form now shows a Labels field error when a label key or value contains a U+0000 character, and sends no request until it is removed. The control plane rejects such a label, so the form no longer sends it.
 - 75c3fbb: The OwnSand API adds the strict `ReplaceDeviceLimits` RPC. It replaces all four limits together, requires all four fields, and preserves an explicit zero for vCPU, memory, or disk.
-  
+
   The `ownsand device set-limits` command and the console's device settings use this RPC to save limits. The console reports missing limits before sending a request. The generated TypeScript bindings expose `ReplaceDeviceLimits` on `DeviceService`.
+
 - 83bf068: Close the Delete confirmation of a sandbox when its page shows a full error, so a successful Retry no longer reopens the confirmation.
 - 63685f4: After a transient **Show more** failure, the sandbox list keeps its loaded rows. When the inline **Try again** button is available, it requests the same page. A terminal error replaces the list and **Show more** with the full error notice.
 - cc9a1af: Show the name of a template on the Source row of the sandbox page (`Template <name>`, with the template ID in its title) and a snapshot as its short ID instead of the full 36-character ID. While the template list loads or fails, or when it does not hold the template, the row shows the short template ID without a loading state, an error notice or a retry.
@@ -109,8 +110,9 @@
 - ad6146d: Explain that blocked or suspended billing prevents device enrollment even with an existing enrollment token.
 - 07d3b5d: Keep keyboard focus on the current control when the billing account list refreshes. If the focused account disappears, move focus to the selected or first remaining account.
 - 7ed8843: Close billing link and unlink dialogs when the billing status refresh fails with a terminal error. Require a fresh opening after recovery.
-  
+
   Refresh sandbox details and lists after an organization links a billing account.
+
 - a015efd: Keep the sandbox create retry window within 24 hours when the browser clock moves backward. Once the window ends, the console blocks retries and directs users to check the sandbox list.
 - 7c80c59: The sign-in callback route no longer renders an empty page when no Logto sign-in is in progress: it now replaces the address with the organization list, or with the invitation page when a pending invitation secret exists. A real sign-in redirect still completes first and navigates after the code exchange.
 - 7c80c59: The console now deletes the pending invitation secret from `sessionStorage` when it loads at a route outside the invitation flow, when the Logto sign-in callback fails and when the user signs out. Before, only in-console navigation deleted it, so a later sign-in could return to an abandoned invitation.

@@ -1,5 +1,5 @@
 ---
-"sandcrew-console": patch
+"@apps/sandcrew": patch
 "delino-i18n": patch
 ---
 

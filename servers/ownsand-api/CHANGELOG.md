@@ -1,4 +1,4 @@
-# ownsand-api
+# @servers/ownsand-api
 
 ## 0.1.0
 
@@ -36,8 +36,9 @@
 - 246bef3: Confirm on-time relay transport sends before recording usage so slow accounting cannot cause a forwarding deadline error.
 - 44d03d9: Show the exact allocated vCPUs of a device, including totals above 2147483647, from the new 64-bit allocation field, and fall back to the 32-bit count when the server does not send it.
 - 75c3fbb: The OwnSand API adds the strict `ReplaceDeviceLimits` RPC. It replaces all four limits together, requires all four fields, and preserves an explicit zero for vCPU, memory, or disk.
-  
+
   The `ownsand device set-limits` command and the console's device settings use this RPC to save limits. The console reports missing limits before sending a request. The generated TypeScript bindings expose `ReplaceDeviceLimits` on `DeviceService`.
+
 - 37f466f: Keep processing other due R2 clean-up jobs in the same pass when one job fails to settle in the database.
 - 14b8bd9: Return the caller's context error, and count no Class A call, when a relay stream rotation ends while the caller cancels or its deadline passes during the stream close.
 - 7ff6f46: Defer only the usage report that accounts-api rejects because the billing account balance would fall below its minimum. The reporter acknowledges the reports before it, sends the later reports without it, keeps the rejected outbox row with its original key and amounts, and retries it with bounded back-off until accounts-api accepts it.

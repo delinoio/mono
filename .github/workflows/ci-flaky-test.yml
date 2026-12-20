@@ -111,7 +111,7 @@ jobs:
         run: node scripts/ci/flaky-test.mjs
       - name: Install Chromium
         if: contains(inputs.flakyRunners, 'e2e')
-        run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+        run: pnpm --filter @apps/delino-accounts exec e2e-web install chromium --with-deps
       - name: Repeat changed browser tests
         if: contains(inputs.flakyRunners, 'e2e')
         env:

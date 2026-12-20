@@ -17,7 +17,7 @@ const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
 const rsbuildBin = resolve(dirname(manifestPath), manifest.bin.rsbuild);
 
 export default {
-  projectId: "sandrun-console",
+  projectId: "@apps/sandrun",
   tests: "e2e/**/*.e2e.ts",
   targets: [
     {

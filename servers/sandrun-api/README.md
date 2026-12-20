@@ -3,8 +3,8 @@
 SandRun control plane served at <https://sandrun.api.delino.io>.
 
 ```sh
-DATABASE_URL=... LOGTO_ISSUER=... SANDRUN_SECRET_KEYS=... pnpm --filter sandrun-api dev
-SANDRUN_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=sandrun-api
+DATABASE_URL=... LOGTO_ISSUER=... SANDRUN_SECRET_KEYS=... pnpm --filter @servers/sandrun-api dev
+SANDRUN_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=@servers/sandrun-api
 ```
 
 The development server listens on `127.0.0.1:18400` (HTTP, h2c) and

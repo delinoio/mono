@@ -179,6 +179,21 @@ test("docs must be catalogued, well named and register every component", (t) => 
   ]);
 });
 
+test("app and server package names match their workspace paths", (t) => {
+  const root = fixture(t, {
+    "docs/project-demo.md":
+      "Owns `apps/demo/`, `servers/api/`, `packages/ui/` and `internal/util/`.",
+    "apps/demo/package.json": '{"name":"demo"}',
+    "servers/api/package.json": '{"name":"@servers/other"}',
+    "packages/ui/package.json": '{"name":"ui"}',
+    "apps/demo/testdata/package.json": '{"name":"fixture"}',
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.WorkspacePackageName} apps/demo/package.json`,
+    `${RuleKind.WorkspacePackageName} servers/api/package.json`,
+  ]);
+});
+
 test("Markdown links must resolve to a file and heading", (t) => {
   assert.deepEqual(
     [

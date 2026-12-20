@@ -22,7 +22,7 @@ const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
 const rsbuildBin = resolve(dirname(manifestPath), manifest.bin.rsbuild);
 
 export default {
-  projectId: "delino-accounts",
+  projectId: "@apps/delino-accounts",
   tests: "e2e/**/*.e2e.ts",
   targets: [
     {

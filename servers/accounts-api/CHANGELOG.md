@@ -1,4 +1,4 @@
-# accounts-api
+# @servers/accounts-api
 
 ## 0.1.0
 
@@ -58,14 +58,16 @@
 - bc94f5f: Ignore a Paddle subscription entity that is older than the stored one also when it belongs to a different subscription, so that a late event of an earlier subscription no longer replaces a canceled later subscription and makes `StartSubscription` fail with `already_exists`.
 - b0130c3: Ignore a repeated completion of an applied subscription payment that arrives in a new webhook event, so it no longer recovers a `PAST_DUE` subscription or clears the nonpayment time. A payment of another transaction still recovers the subscription.
 - 7139480: `CreateInvitation` now stores the `invitation_created` audit event in the same transaction as the invitation, before it sends the email. Before, the event was stored in a later transaction after the send, so a failing audit write after a recipient had already accepted the invitation returned `internal` for a committed membership and left no creation audit event. Now a failing audit write rolls back the invitation before any email is sent, and the server no longer revokes an invitation with `reason` `audit_failed`.
-  
+
   If the email send fails, `CreateInvitation` returns `unavailable` and the `invitation_created` audit event remains. The server attempts to revoke the invitation in a separate transaction. If the revocation succeeds, the server records `invitation_revoked` with `reason` `delivery_failed` after `invitation_created`. If the revocation transaction fails, the invitation stays pending. The server logs `invitation_revoke_failed` and records no `invitation_revoked` audit event.
+
 - ceb7f91: `CreateInvitation` now sends the invitation email after the invitation transaction has committed, not inside it. Before, a rolled-back transaction could already have sent an email for an invitation that did not exist. When the send fails, the RPC returns `unavailable` in every case, and the `invitation_created` audit event that was stored with the invitation stays in the audit history. The server then tries to revoke the undelivered invitation in a separate transaction:
-  
+
   - If the revocation succeeds, the audit event `invitation_revoked` with `reason` `delivery_failed` follows `invitation_created`, and the caller can invite the address again.
   - If the revocation fails, the server logs `invitation_revoke_failed` and the invitation stays pending. Another `CreateInvitation` for the same address returns `already_exists` until the invitation expires, so an owner or admin must call `RevokeInvitation` for it before the caller invites the address again.
-  
+
   The Resend idempotency key `invitation/<invitation_id>` still limits one invitation to one email.
+
 - 8ddee8d: CreateInvitation now reads the clock after it holds the billing account lock, so an invitation for the same address that expired while the request waited for the lock no longer rejects the new invitation with already_exists. The new invitation's creation time, its expiry (the creation time plus the invitation lifetime), the audit event time, the response and the invitation email all use that post-lock time.
 - 2774841: `AcceptInvitation` now reads the clock again inside the acceptance transaction, after the Logto profile lookup and the billing account lock wait, and checks the invitation state with that reading. Before, an invitation that expired while the request waited was still accepted, because the transaction reused the timestamp from before the lookup. The request now fails with `failed_precondition` and writes no membership, acceptance or audit row. The membership, acceptance and audit times use the acceptance reading.
 - 78e0ff8: Accept bare IPv4 and IPv6 literals in bracketed billing invitation email domains across supported Go versions. Reject IPv6 prefixes and zone suffixes.
@@ -116,8 +118,9 @@
 - 1379818: Read the remaining credit before sending a credit expiry notice. Stop sending the notice if the credit has been spent or has expired. Keep the amount already used when retrying a recipient's email.
 - 759e4b6: Refresh billing statuses in status polls, usage report responses, and linked organization lists when expired credit exhausts the usable balance.
 - 412efe4: A refund or chargeback webhook for a purchase now reads the clock again after it holds the purchase lock and the billing account lock. Before, it used the time from before the lock wait, so a credit grant that expired during the wait could still be consumed by the refund. Now the grant is expired first (an `EXPIRY` ledger entry before the `REFUND` entry), and the part of the refund that no usable grant covers becomes debt. The refund cap and the one-time application of each adjustment ID do not change.
-  
+
   The `reconcile_pending_adjustments` worker task, which applies pending refunds of a purchase that already has a grant, reads the clock after it holds the same locks too.
+
 - d3b3e5e: Reject a Paddle checkout transaction answer that has no transaction ID. Before, a success answer such as `{"data":{}}` stored an empty transaction ID as the open checkout of the subscription. The start call now fails with `unavailable` and keeps no checkout row, so the next call asks Paddle again.
 - 2364b9d: Reject Logto URLs with Unicode whitespace in their decoded hostnames at startup.
 - 2538d82: Accept only the exact canonical key of a meter when `ListUsageSummary` decodes a stored meter key. A stored key whose separator is in the wrong place, such as `ownsand_relay.egress`, no longer decodes as `METER_OWNSAND_RELAY_EGRESS`; its row now has `METER_UNSPECIFIED`, while the row of the canonical key `ownsand.relay_egress` keeps its meter. Row quantities, row amounts and the account total do not change.

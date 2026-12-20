@@ -47,7 +47,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter delino-accounts exec e2e-web install chromium --with-deps
+        run: pnpm --filter @apps/delino-accounts exec e2e-web install chromium --with-deps
       - name: Set up the Turbo remote cache
         id: turbo-remote-cache
         # Exchanges the GitHub OIDC token of this job for a short-lived Vercel
