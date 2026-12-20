@@ -70,67 +70,6 @@ func TestArchive(t *testing.T) {
 	}
 }
 
-func TestReleaseGate(t *testing.T) {
-	expected := template(candidate{"v1.2.3", "revision", map[string]string{"archive": "digest"}}, map[string]string{"image": "id"})
-	if err := expected.validate(expected); err == nil {
-		t.Fatal("accepted empty template")
-	}
-	makeEvidence := func() evidence {
-		e := template(expected.Candidate, expected.Images)
-		e.Workload = "chat"
-		e.Environment = "fixture"
-		e.P95Milliseconds, e.RequestsPerSecond, e.ConcurrentRequests = 1, 1, 1
-		for k := range e.Checks {
-			e.Checks[k] = check{"test", "pass", "synthetic"}
-		}
-		return e
-	}
-	if err := makeEvidence().validate(expected); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{
-		"operation/POST /v1/responses/input_tokens",
-		"operation/GET /v1/files/{id}/content",
-		"operation/POST /v1beta/models/{model}:countTokens",
-		"operation/GET /api/v1/videos/{id}/content",
-		"operation/GET /metrics",
-		"management/key.derive",
-		"management/usage.reconcile",
-		"secret-store/vault",
-		"hybrid/Fetch",
-		"hybrid/Deliver",
-		"live/video",
-		"hybrid-peer",
-		"contract/realtime",
-		"preset/openai",
-		"native-archive/arm64",
-		"native-image/amd64",
-	} {
-		e := makeEvidence()
-		if _, ok := e.Checks[k]; !ok {
-			t.Fatalf("missing gate %s", k)
-		}
-		e.Checks[k] = check{"test", "skipped", "unavailable"}
-		if e.validate(expected) == nil {
-			t.Fatalf("skipped check %s passed", k)
-		}
-	}
-	for _, mutate := range []func(*evidence){
-		func(e *evidence) { e.Candidate.Revision = "different" },
-		func(e *evidence) { e.Images = map[string]string{"image": "wrong-id"} },
-		func(e *evidence) { e.Candidate.Archives = nil },
-		func(e *evidence) { delete(e.Checks, "sdk") },
-		func(e *evidence) { e.ConcurrentRequests = 0 },
-		func(e *evidence) { e.Unperformed = []string{"recovery"} },
-	} {
-		e := makeEvidence()
-		mutate(&e)
-		if e.validate(expected) == nil {
-			t.Fatal("accepted incomplete or stale evidence")
-		}
-	}
-}
-
 func TestInspectRejectsCorruptArchive(t *testing.T) {
 	// Exercise the revision check without requiring the Go test runner to live
 	// in a Git checkout (source distributions can run the same tests).

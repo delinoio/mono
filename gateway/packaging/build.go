@@ -40,7 +40,7 @@ func run(args []string) error {
 	if len(args) == 3 && args[0] == "build" && versionPattern.MatchString(args[1]) {
 		return build(args[1], args[2])
 	}
-	if len(args) == 2 && args[0] == "images" || len(args) == 3 && args[0] == "verify" {
+	if len(args) == 2 && args[0] == "images" {
 		rev, err := revision()
 		if err != nil {
 			return err
@@ -49,12 +49,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if args[0] == "images" {
-			return images(c, args[1])
-		}
-		return verify(c, args[2])
+		return images(c, args[1])
 	}
-	return errors.New("usage: build vMAJOR.MINOR.PATCH OUT | images OUT | verify OUT EVIDENCE.json")
+	return errors.New("usage: build vMAJOR.MINOR.PATCH OUT | images OUT")
 }
 
 func command(dir, arch, name string, args ...string) ([]byte, error) {

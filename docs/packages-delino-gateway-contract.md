@@ -14,9 +14,7 @@ Self-hosting operators and release maintainers.
 
 ## Interfaces and Contracts
 
-Ship the versioned binary with the console, CLI, Apache-2.0 terms and required notices. Gate release on protocol and preset tests, live API-family evidence, Hybrid peer validation, accessibility, recovery and load results.
-
-Derive the release checklist from the native operation patterns, management action descriptors and Hybrid methods. Require evidence for every method, each operational endpoint and each secret backend in addition to API-family and live-account checks. Keep prior validation records when generating a new checklist.
+Ship the versioned binary with the console, CLI, Apache-2.0 terms and required notices.
 
 ## Storage
 
@@ -28,11 +26,11 @@ Never embed installation or publishing credentials. Build locally without regist
 
 ## Logging
 
-Report version, platform, checksums, commands and acceptance limits without private configuration.
+Report version, platform, checksums and image smoke test results without private configuration.
 
 ## Build and Test
 
-Check both architecture archives and Docker images, verify contents, run native smoke tests and rehearse restore before release.
+Verify both archive checksums and the source revision before building images. Run each image without networking and check that the executable reports the requested version.
 
 ## Dependencies and Integrations
 

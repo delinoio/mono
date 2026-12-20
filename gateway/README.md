@@ -105,6 +105,6 @@ For live console edits, run `PORTLESS=0 pnpm dev` with the [installation setting
 
 ## Support and licensing
 
-See the [operator guide](OPERATIONS.md) for migration, troubleshooting, recovery and release checks. To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
+See the [operator guide](OPERATIONS.md) for migration, troubleshooting and recovery. To report a problem, [open a GitHub issue](https://github.com/delinoio/mono/issues/new). Include sanitized versions, Request IDs, expected and observed behavior, and a minimal reproduction with synthetic data. Exclude credentials, customer content, private configuration and full request dumps.
 
 Delino Gateway uses the [Apache License 2.0](LICENSE). Retain the [project notice](NOTICE) and the applicable third-party licenses and notices when redistributing it.
