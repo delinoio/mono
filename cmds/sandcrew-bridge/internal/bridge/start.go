@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/credwatch"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/vendor"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+// startAgent runs the start sequence up to the first IDLE. It writes the
+// failure or agent exit event when applicable and returns false with the exit code.
+func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool) {
+	fail := func(kind sandcrewv1.BridgeErrorKind, message string) (ExitCode, bool) {
+		b.logger.Error("start failed", "error_kind", kind.String(), "error", message)
+		if !b.emitError(kind, message) {
+			return ExitEventLogFailed, false
+		}
+		return ExitStartFailed, false
+	}
+	if startErr != nil {
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErr.Error())
+	}
+	spec, ok := vendor.Lookup(b.start.GetVendor())
+	if !ok {
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("vendor %s is not supported", b.start.GetVendor()))
+	}
+	b.spec = spec
+	credential := vendor.Credential{Kind: b.start.GetCredentialKind(), Value: envValue(b.cfg.Environ, vendor.EnvVendorCredential)}
+	if _, err := os.Stat(vendor.CodexAuthFile(b.cfg.StateDir)); err == nil {
+		credential.CodexAuthFileExists = true
+	}
+	launch, err := spec.Prepare(b.cfg.Environ, credential, b.cfg.StateDir)
+	if err != nil {
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING, err.Error())
+	}
+
+	// The credential baseline is read before the agent starts, so a
+	// refresh during initialize or session/new is a change.
+	var credWatcher *credwatch.Watcher
+	var credWatchErr error
+	if launch.CredentialFile != "" {
+		credWatcher, credWatchErr = credwatch.New(launch.CredentialFile, b.cfg.CredentialInterval)
+	}
+
+	installed, err := b.cfg.Install(ctx, b.start.GetVendor())
+	if ctx.Err() != nil {
+		return b.stopAndReportExit(), false
+	}
+	if err != nil {
+		kind := sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED
+		if installErr, ok := install.IsError(err); ok {
+			kind = installErr.Kind
+		}
+		return fail(kind, err.Error())
+	}
+
+	a, err := b.cfg.StartAgent(ctx, Launch{
+		Name:         installed.RuntimePath,
+		Args:         []string{installed.AdapterEntry},
+		Dir:          b.cfg.Workspace,
+		Env:          launch.Env,
+		AuthMethodID: launch.AuthMethodID,
+		Handler:      b,
+		Logger:       b.logger,
+		ClientInfo:   acp.Implementation{Name: "sandcrew-bridge", Title: "SandCrew", Version: b.cfg.BridgeVersion},
+		Stderr:       b.cfg.AgentStderr,
+	})
+	if err != nil {
+		if stopErr := ctx.Err(); stopErr != nil && errors.Is(err, stopErr) {
+			return b.stopAndReportExit(), false
+		}
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("the agent process did not start: %v", err))
+	}
+	// Publish the adapter and snapshot the fatal state under one lock: when
+	// the event log failed while the adapter was being constructed, emit saw
+	// no agent to stop, so this path stops it and never calls Start.
+	b.agentMu.Lock()
+	b.agent = a
+	fatal := b.failed()
+	b.agentMu.Unlock()
+	if fatal {
+		// The deferred stopAndWait of run reuses this wait.
+		b.stopAndWait()
+		return ExitEventLogFailed, false
+	}
+	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
+	info, err := a.Start(startCtx, b.cfg.Workspace)
+	cancel()
+	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
+			return b.stopAndReportExit(), false
+		}
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErrorMessage(err))
+	}
+	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentReady{AgentReady: &sandcrewv1.AgentReady{
+		AgentCapabilities:    &sandcrewv1.AgentCapabilities{LoadSession: info.LoadSession, ResumeSession: info.ResumeSession},
+		AgentSessionId:       info.SessionID,
+		AgentName:            info.AgentName,
+		AgentReportedVersion: info.AgentVersion,
+	}}}) {
+		return ExitEventLogFailed, false
+	}
+	b.logger.Info("agent started", "runtime_preinstalled", installed.RuntimePreinstalled, "adapter_preinstalled", installed.AdapterPreinstalled, "load_session", info.LoadSession, "resume_session", info.ResumeSession)
+
+	options, err := normalize.ConfigOptions(info.ConfigOptions)
+	if err != nil {
+		b.ProtocolError(err)
+	}
+	permissionMode := b.start.GetPermissionMode()
+	if permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
+		permissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	}
+	b.mu.Lock()
+	if info.Modes != nil {
+		if b.sessionModeUpdate < info.Sequence {
+			b.currentModeID = info.Modes.CurrentModeID
+		}
+		b.availableModes = info.Modes.AvailableModes
+	}
+	if err == nil && info.ConfigOptions != nil {
+		b.replaceConfigOptionsLocked(options, info.Sequence, false)
+	}
+	b.permissionMode = permissionMode
+	b.configReady = true
+	b.projectConfigModeLocked()
+	if b.configSequence != 0 {
+		b.emitConfigOptionsLocked()
+	}
+	b.mu.Unlock()
+
+	// Apply the start configuration: the permission mode first, then the
+	// requested agent mode and the configuration options.
+	// A bridge stop that cancels one of these calls takes the normal stop
+	// path, as a stop during initialize or session/new does: it is no
+	// rejection by the agent and no IDLE follows it. An adapter that ends
+	// during one of these calls is a start failure, as one that ends during
+	// session/new is: no IDLE follows it either.
+	outcomes := []func() optionOutcome{func() optionOutcome { return b.applyPermissionMode(permissionMode, false) }}
+	if modeID := b.start.GetModeId(); modeID != "" {
+		outcomes = append(outcomes, func() optionOutcome { return b.applyModeID(modeID, true) })
+	}
+	for _, option := range b.start.GetConfigOptions() {
+		outcomes = append(outcomes, func() optionOutcome {
+			return b.applyConfigOption(option.GetConfigOptionId(), option.GetValueId(), true)
+		})
+	}
+	for _, apply := range outcomes {
+		switch apply() {
+		case optionStopped:
+			return b.stopAndReportExit(), false
+		case optionAdapterLost:
+			// A stop can end the adapter before its own cancellation
+			// reaches the call: that stays a stop, not a start failure.
+			if ctx.Err() != nil {
+				return b.stopAndReportExit(), false
+			}
+			return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the agent process ended while the start configuration was applied")
+		}
+	}
+	if launch.CredentialFile != "" {
+		b.watchCredential(ctx, credWatcher, credWatchErr)
+	}
+	if b.failed() {
+		return ExitEventLogFailed, false
+	}
+	return 0, true
+}
+
+func (b *Bridge) readStart() (*sandcrewv1.BridgeStartConfig, error) {
+	data, err := os.ReadFile(filepath.Join(b.cfg.StateDir, StartFileName))
+	if err != nil {
+		return &sandcrewv1.BridgeStartConfig{}, fmt.Errorf("%s cannot be read", StartFileName)
+	}
+	var start sandcrewv1.BridgeStartConfig
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &start); err != nil {
+		return &sandcrewv1.BridgeStartConfig{}, fmt.Errorf("%s does not parse", StartFileName)
+	}
+	return &start, nil
+}
+
+// startErrorMessage describes a failed agent start. Before the first prompt
+// the agent has seen no user content, so its JSON-RPC error message (for
+// example an authentication failure) is included, shortened.
+func startErrorMessage(err error) string {
+	var rpcErr *acp.RPCError
+	if errors.As(err, &rpcErr) {
+		message := rpcErr.Message
+		remaining := 200
+		for end := range message {
+			if remaining == 0 {
+				message = message[:end]
+				break
+			}
+			remaining--
+		}
+		return fmt.Sprintf("the agent did not start its session: JSON-RPC error %d: %s", rpcErr.Code, message)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "the agent did not start its session in time"
+	}
+	return "the agent did not start its session: " + err.Error()
+}

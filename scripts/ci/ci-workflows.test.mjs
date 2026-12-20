@@ -413,6 +413,7 @@ const expectedJobOutputs = {
     "workspace-packages": "workspace",
     "workspace-servers": "workspace",
   },
+  "flaky-test": { "flaky-test": "flakyTest" },
   workflows: { workflows: "workflows" },
 };
 
@@ -487,8 +488,9 @@ function assertWorkflowAggregates(
       ["workspace", "e2e"].includes(id),
       id,
     );
-    assert.equal(call.includes("secrets:"), id === "e2e", id);
-    if (id === "e2e")
+    const usesModelKey = ["e2e", "flaky-test"].includes(id);
+    assert.equal(call.includes("secrets:"), usesModelKey, id);
+    if (usesModelKey)
       assert.match(
         call,
         /AI_GATEWAY_API_KEY: \$\{\{ secrets\.AI_GATEWAY_API_KEY \}\}/,
@@ -517,9 +519,10 @@ function assertWorkflowAggregates(
             flag,
           );
       }
-      for (const input of id === "tooling"
-        ? ["base", "head", "fixtureTests"]
-        : ["base", "head"]) {
+      const inputs = ["base", "head"];
+      if (id === "tooling") inputs.push("fixtureTests");
+      if (id === "flaky-test") inputs.push("flakyRunners");
+      for (const input of inputs) {
         assert.ok(
           call.includes(
             `      ${input}: \${{ needs.changes.outputs.${input} }}\n`,
@@ -782,6 +785,23 @@ test("CI workflow runs each Go check in its own job", () => {
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
+});
+
+test("the repeat job runs both test groups against the planned comparison", () => {
+  const jobs = validationJobs();
+  const job = jobs.get("flaky-test");
+  assert.match(job, /^ {4}services:\n {6}postgres:$/m);
+  assert.match(
+    workflowJobs().get("changes"),
+    /^ {6}flakyRunners: \$\{\{ steps\.plan\.outputs\.flakyRunners \}\}$/m,
+  );
+  assert.match(job, /fetch-depth: 0/);
+  for (const name of ["base", "head"]) {
+    assert.ok(job.includes(`CI_${name.toUpperCase()}: \${{ inputs.${name} }}`));
+  }
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs$/m);
+  assert.match(job, /^ +run: node scripts\/ci\/flaky-test\.mjs --browser$/m);
+  assert.doesNotMatch(job, /continue-on-error:/);
 });
 
 // Read-only text check: setup-go saves its cache from every ref, so no job

@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+func TestPromptResultRequiresStopReason(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		prompt string
+		reason sandcrewv1.StopReason
+	}{
+		{"null result", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"missing stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"null stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"empty stop reason", sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED},
+		{"valid stop reason", sandcrewv1.StopReason_STOP_REASON_END_TURN},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt(tc.prompt))
+			working := h.waitState(idle+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			end := h.waitKind(working+1, "turn_ended")
+			nextIdle := h.waitState(end+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+			events := h.events()
+			want := []string{"turn_ended", "session_state"}
+			if tc.reason == sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED {
+				want = append([]string{"bridge_error"}, want...)
+			}
+			if got := kinds(events[working+1 : nextIdle+1]); !slices.Equal(got, want) {
+				t.Fatalf("events after WORKING = %v, want %v", got, want)
+			}
+			if tc.reason == sandcrewv1.StopReason_STOP_REASON_UNSPECIFIED {
+				diagnostic := events[working+1].GetBridgeError()
+				if diagnostic.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+					diagnostic.GetMessage() != "session/prompt failed: the request failed" {
+					t.Fatalf("unexpected bridge error: %v", diagnostic)
+				}
+			}
+			if got := events[end].GetTurnEnded().GetStopReason(); got != tc.reason {
+				t.Fatalf("stop reason = %s, want %s", got, tc.reason)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+func TestPromptDuringTurnIsQueued(t *testing.T) {
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	first := h.write(prompt("wait"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	second := h.write(prompt("second"))
+	accepted := h.waitAccepted(idle, second)
+	// The queued prompt is not sent before the first turn ends.
+	time.Sleep(30 * time.Millisecond)
+	for _, e := range h.events()[accepted:] {
+		if e.GetUserMessageChunk().GetContent().GetText() == "second" {
+			t.Fatal("the queued prompt was sent during the turn")
+		}
+	}
+	close(h.agent.release)
+	firstEnd := h.waitKind(accepted, "turn_ended")
+	secondChunk := h.waitFor(firstEnd, "second prompt", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetUserMessageChunk().GetContent().GetText() == "second"
+	})
+	h.waitFor(secondChunk, "second answer", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: second"
+	})
+	secondEnd := h.waitKind(secondChunk, "turn_ended")
+	h.waitState(secondEnd, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	// Between the turns the bridge stays WORKING: no IDLE before the
+	// second turn starts.
+	for _, e := range h.events()[firstEnd:secondChunk] {
+		if e.GetSessionState().GetState() == sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE {
+			t.Fatal("IDLE between a turn and a queued prompt")
+		}
+	}
+	h.waitAccepted(0, first)
+	h.checkLog()
+}
+
+func TestCancelTurn(t *testing.T) {
+	h := newHarness(t, askMode)
+	h.run()
+	idle := h.waitIdle()
+	cancelInput := func() string {
+		return h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+	}
+	h.waitRejected(idle, cancelInput(), sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_NO_ACTIVE_TURN)
+
+	// A blocked turn with a queued prompt.
+	h.write(prompt("block"))
+	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("dropped"))
+	h.waitAccepted(working, queued)
+	accepted := h.waitAccepted(working, cancelInput())
+	h.agent.waitCancelled(t)
+	end := h.waitKind(accepted, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	idle = h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	time.Sleep(30 * time.Millisecond)
+	for _, e := range h.events()[accepted:] {
+		if e.GetUserMessageChunk().GetContent().GetText() == "dropped" {
+			t.Fatal("a queued prompt ran after cancel_turn")
+		}
+	}
+
+	// A pending ASK-mode permission request is answered with cancelled.
+	h.write(prompt("permission"))
+	request := h.waitKind(idle, "permission_request")
+	h.waitState(request, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION)
+	accepted = h.waitAccepted(request, cancelInput())
+	response := h.waitKind(accepted, "permission_response")
+	if resp := h.events()[response].GetPermissionResponse(); resp.GetOutcome() != sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_CANCELLED || resp.GetOptionId() != "" {
+		t.Fatalf("permission_response %v", resp)
+	}
+	end = h.waitKind(response, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	_, _, _, _, permissions := h.agent.snapshot()
+	if fmt.Sprint(permissions) != "[map[outcome:map[outcome:cancelled]]]" {
+		t.Fatalf("agent received %v", permissions)
+	}
+	h.checkLog()
+}
+
+// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks the fake ACP agent:
+// a repeated session/cancel ends the active prompt once and does not leak into
+// the next prompt.
+func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
+	h := newHarness(t, askMode)
+	h.run()
+	idle := h.waitIdle()
+	cancelInput := func() string {
+		return h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+	}
+	countMethods := func(method string) int {
+		methods, _, _, _, _ := h.agent.snapshot()
+		return len(slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m != method }))
+	}
+
+	h.write(prompt("block"))
+	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	// Write both cancels before the turn can end, so one scan handles them. The
+	// bridge may forward the second one or reject it as NO_ACTIVE_TURN once
+	// the first one ended the turn; the fake must handle both outcomes.
+	first, second := cancelInput(), cancelInput()
+	h.waitAccepted(working, first)
+	h.waitFor(working, "outcome of "+second, func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetInputAccepted().GetInputId() == second || e.GetInputRejected().GetInputId() == second
+	})
+	h.agent.waitCancelled(t)
+	end := h.waitKind(working, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	idle = h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+
+	// The next prompt stays pending: the earlier cancels must not end it.
+	h.write(prompt("block"))
+	working = h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	time.Sleep(100 * time.Millisecond)
+	for _, e := range h.events()[working:] {
+		if e.GetTurnEnded() != nil {
+			t.Fatalf("the second prompt ended without its own cancel: %v", e)
+		}
+	}
+	cancelsBefore := countMethods("session/cancel")
+	accepted := h.waitAccepted(working, cancelInput())
+	end = h.waitKind(accepted, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	if got := countMethods("session/cancel"); got <= cancelsBefore {
+		t.Fatalf("the second prompt ended without a new session/cancel (%d, was %d)", got, cancelsBefore)
+	}
+	h.checkLog()
+}
+
+// slowPrompt delays the start of each prompt, like a goroutine that the
+// scheduler runs late.
+type slowPrompt struct{ agent.Agent }
+
+func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		s.Agent.Prompt(ctx, text, sent, complete)
+	}()
+}
+
+func TestCancelInTheSameScanFollowsThePrompt(t *testing.T) {
+	h := newHarness(t)
+	start := h.cfg.StartAgent
+	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+		a, err := start(ctx, launch)
+		if err != nil {
+			return nil, err
+		}
+		return slowPrompt{a}, nil
+	}
+	// Both files wait in the inbox, so one scan handles them.
+	h.write(prompt("block"))
+	h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+	h.run()
+	end := h.waitKind(0, "turn_ended")
+	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
+		t.Fatalf("stop reason %s", reason)
+	}
+	methods, _, _, _, _ := h.agent.snapshot()
+	promptAt, cancelAt := slices.Index(methods, "session/prompt"), slices.Index(methods, "session/cancel")
+	if promptAt < 0 || cancelAt < promptAt {
+		t.Fatalf("agent methods %v: session/cancel must follow session/prompt", methods)
+	}
+	h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	h.checkLog()
+}
