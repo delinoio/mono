@@ -1,0 +1,61 @@
+name: Tooling
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      fixtureTests:
+        required: true
+        type: string
+    outputs:
+      tooling:
+        value: ${{ jobs.tooling.outputs.result || 'skipped' }}
+permissions:
+  contents: read
+jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      # The workflow checks use only Node.js, Bash and jq.
+      - if: inputs.fixtureTests != 'scripts/ci/ci-workflows.test.mjs'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test affected tooling
+        env:
+          FIXTURE_TESTS: ${{ inputs.fixtureTests }}
+        shell: bash
+        run: |
+          if [[ -n "$FIXTURE_TESTS" ]]; then
+            read -ra tests <<< "$FIXTURE_TESTS"
+            echo "Selected tests: $FIXTURE_TESTS" >> "$GITHUB_STEP_SUMMARY"
+            node --test "${tests[@]}"
+          else
+            pnpm test:tooling
+          fi
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts (unless only checking workflows); node --test (selected files) or pnpm test:tooling (full suite)'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"

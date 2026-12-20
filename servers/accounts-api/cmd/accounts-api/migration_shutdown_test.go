@@ -6,7 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"testing"
+	"time"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 )
 
 // multiError mimics go.uber.org/multierr, which goose uses to append cleanup
@@ -72,5 +77,89 @@ func TestMigrationStoppedByShutdownKeepsCleanupError(t *testing.T) {
 	}
 	if !errors.Is(err, unlockErr) {
 		t.Fatal("cleanup error is not reachable from the returned error")
+	}
+}
+
+// TestMigrationStoppedByShutdownAcceptsCanceledDial checks the error of a
+// migration connection that the signal cancels while the TCP dial is still
+// pending or has not started. net reports it as an error value that matches
+// context.Canceled through its Is method only, so the leaf check has to
+// accept it. The migration reaches this state in the real process whenever
+// the signal lands between the first background preconnect and the end of
+// the migration dial.
+func TestMigrationStoppedByShutdownAcceptsCanceledDial(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(nil)
+	_, dialErr := (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:1")
+	if dialErr == nil {
+		t.Fatal("dial with a canceled context succeeded")
+	}
+	if dialErr == context.Canceled || !errors.Is(dialErr, context.Canceled) {
+		t.Fatalf("dial error %T %q: want a value that matches context.Canceled only through errors.Is", dialErr, dialErr)
+	}
+	wrapped := fmt.Errorf("apply migrations: failed to initialize: %w", dialErr)
+	if !migrationStoppedByShutdown(ctx, wrapped) {
+		t.Fatalf("canceled dial %q was not treated as a clean shutdown", wrapped)
+	}
+	withCleanup := fmt.Errorf("apply migrations: %w", multiError{dialErr, errors.New("unlock failed")})
+	if migrationStoppedByShutdown(ctx, withCleanup) {
+		t.Fatal("cleanup error next to a canceled dial was treated as a clean shutdown")
+	}
+}
+
+// TestMigrateCanceledDuringStalledConnect runs the real migration against a
+// server that never answers, with the startup context canceled before the
+// migration connection starts and while its handshake is stalled. Both are
+// states in which a signal can arrive during startup, and both must read as a
+// clean shutdown.
+func TestMigrateCanceledDuringStalledConnect(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// cancelAfterAccept cancels once the server accepted the migration
+		// connection, so the cancellation hits the stalled handshake.
+		cancelAfterAccept bool
+	}{
+		{name: "before the connection starts"},
+		{name: "during the stalled handshake", cancelAfterAccept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pool := newStalledPostgres(t)
+			direct := newStalledPostgres(t)
+			database, err := db.OpenWithDirect(context.Background(), pool.url(20, "0"), direct.url(20, "0"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(database.Close)
+
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			if tc.cancelAfterAccept {
+				go func() {
+					deadline := time.Now().Add(10 * time.Second)
+					for time.Now().Before(deadline) {
+						if _, ok := direct.firstAcceptTime(); ok {
+							break
+						}
+						time.Sleep(time.Millisecond)
+					}
+					cancel(nil)
+				}()
+			} else {
+				cancel(nil)
+			}
+			err = database.Migrate(ctx, slog.New(slog.DiscardHandler))
+			if err == nil {
+				t.Fatal("migration against a stalled server succeeded")
+			}
+			if !migrationStoppedByShutdown(ctx, err) {
+				t.Fatalf("canceled migration was not treated as a clean shutdown: %v", err)
+			}
+		})
 	}
 }

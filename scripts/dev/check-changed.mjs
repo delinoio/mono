@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  isE2eInput,
   isGoInput,
   isWorkspaceInput,
   plan,
@@ -150,8 +151,12 @@ function isPackagePath(path) {
 // dependents. A changed workspace input outside every package (for example
 // `go.mod`, `pnpm-lock.yaml` or `turbo.json`) selects no package in a Git
 // range filter, so it runs the tasks of every package, like the CI planner.
-export function workspaceFilter(paths, base) {
-  return paths.some((path) => isWorkspaceInput(path) && !isPackagePath(path))
+export function workspaceFilter(paths, base, e2e = false) {
+  return paths.some(
+    (path) =>
+      (isWorkspaceInput(path) || (e2e && isE2eInput(path))) &&
+      !isPackagePath(path),
+  )
     ? []
     : [`--filter=...[${base}]`];
 }
@@ -198,9 +203,15 @@ export function selectSteps(
       command: ["pnpm", "format:check", "--base", base, "--head", head],
     });
   }
-  if (selection.fixtures)
-    steps.push({ step: Step.Tooling, command: ["pnpm", "test:tooling"] });
-  if (paths.some((path) => path.startsWith(".changeset/"))) {
+  if (selection.fixtures) {
+    steps.push({
+      step: Step.Tooling,
+      command: selection.fixtureTests.length
+        ? ["node", "--test", ...selection.fixtureTests]
+        : ["pnpm", "test:tooling"],
+    });
+  }
+  if (selection.changesets) {
     steps.push({
       step: Step.Changesets,
       command: ["node", "scripts/ci/deploy-plan.mjs", "--check", "."],
@@ -289,7 +300,7 @@ export function selectSteps(
         "turbo",
         "run",
         "test:e2e",
-        ...workspaceFilter(paths, base),
+        ...workspaceFilter(paths, base, true),
       ],
     });
   }
