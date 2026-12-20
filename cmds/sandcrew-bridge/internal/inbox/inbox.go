@@ -34,6 +34,10 @@ const PollInterval = 250 * time.Millisecond
 // notification was lost, for example after a full notification queue.
 const FallbackPollInterval = 2 * time.Second
 
+// watchCheckInterval is the interval at which a notifier checks that the
+// platform still holds its watch. See Notifier.run.
+const watchCheckInterval = 250 * time.Millisecond
+
 const fileSuffix = ".json"
 
 // ErrMalformed marks content that was read and failed validation.
@@ -118,8 +122,24 @@ func (n *Notifier) run() {
 	// A watcher that ends without a Close call has lost its watch. The
 	// channel closes after Close too; the caller no longer reads it then.
 	defer close(n.lost)
+	// Workaround scope: macOS and the BSDs, where fsnotify uses kqueue.
+	// When the watched directory is renamed while a write event of the same
+	// directory is still unread, kqueue reports both in one event, and
+	// fsnotify handles it as a write: it drops the watch and sends no
+	// Rename or Remove event (fsnotify v1.10.1, backend_kqueue.go). No event
+	// reports that loss, so the watch list is checked on a timer. Remove
+	// this check when fsnotify reports the rename in that case.
+	check := time.NewTicker(watchCheckInterval)
+	defer check.Stop()
 	for {
 		select {
+		case <-check.C:
+			// Notify adds exactly one watch, so an empty list means that
+			// the platform dropped it.
+			if len(n.watcher.WatchList()) == 0 {
+				n.signal()
+				return
+			}
 		case event, ok := <-n.watcher.Events:
 			if !ok {
 				return
