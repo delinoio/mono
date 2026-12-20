@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -22,10 +23,28 @@ import (
 // can observe process-level behavior such as SIGPIPE that run cannot show.
 const envReexecMain = "SANDCREW_BRIDGE_TEST_REEXEC_MAIN"
 
+// reexecHoldAfterRun makes the re-executed main write its exit marker and wait
+// until stdin closes after run returned, so a test can send the signal inside
+// the exit window deterministically. The wait does not depend on the context
+// of the signals: a run that already released them must not end the wait.
+const envReexecMarker = "SANDCREW_BRIDGE_TEST_REEXEC_MARKER"
+
+const reexecHoldAfterRun = "hold-after-run"
+
 func TestMain(m *testing.M) {
-	if os.Getenv(envReexecMain) == "1" {
+	switch os.Getenv(envReexecMain) {
+	case "1":
 		main()
 		return
+	case reexecHoldAfterRun:
+		marker := os.Getenv(envReexecMarker)
+		code := execute(func(context.Context) {
+			if err := os.WriteFile(marker, nil, 0o644); err != nil {
+				panic(err)
+			}
+			io.Copy(io.Discard, os.Stdin)
+		})
+		os.Exit(int(code))
 	}
 	os.Exit(m.Run())
 }
@@ -244,6 +263,71 @@ func TestBridgeShutsDownWhileStdoutIsBlocked(t *testing.T) {
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("bridge did not exit within 10s of the stop signal with a blocked stdout")
+			}
+		})
+	}
+}
+
+// TestBridgeKeepsExitCodeWhenStopArrivesAfterRun covers the exit window: run
+// returned its exit code, and the process has not exited yet. The stop signals
+// must stay handled there, so the process ends with that exit code and not by
+// the signal. The state directory has no start.json, so the exit code is the
+// start failure code. The re-executed main holds the process in the window and
+// writes a marker, so the signal always arrives inside it.
+func TestBridgeKeepsExitCodeWhenStopArrivesAfterRun(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			marker := filepath.Join(t.TempDir(), "run-returned")
+			cmd := exec.Command(os.Args[0], "run", "--state-dir", dir)
+			cmd.Env = append(os.Environ(), envReexecMain+"="+reexecHoldAfterRun, envReexecMarker+"="+marker)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			defer cmd.Process.Kill()
+
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					break
+				}
+				select {
+				case err := <-exited:
+					t.Fatalf("bridge ended before run returned: %v", err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("run did not return within 10s")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			// The kill call returns after the kernel queued the signal, and the
+			// process still waits on stdin, so the signal is delivered inside
+			// the exit window before the process can end by itself.
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			stdin.Close()
+			select {
+			case err := <-exited:
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) {
+					t.Fatalf("bridge run error %v, want the start failure exit", err)
+				}
+				status := exitErr.Sys().(syscall.WaitStatus)
+				if status.Signaled() || status.ExitStatus() != int(bridge.ExitStartFailed) {
+					t.Fatalf("bridge ended with %v, want the start failure code", exitErr)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("bridge did not exit within 10s of the stop signal")
 			}
 		})
 	}
