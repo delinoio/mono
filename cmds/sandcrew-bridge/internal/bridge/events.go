@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+// emit appends event to the log and stdout. It returns false and stops the
+// bridge when the log failed.
+func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
+	err := b.log.Append(event)
+	if errors.Is(err, eventlog.ErrEncode) {
+		// Only this event is lost; the log is intact. Record one protocol
+		// error with a fixed message (the event content is agent data and is
+		// never logged) and keep the session alive.
+		b.logger.Warn("event could not be encoded; dropping it", "event_kind", eventKind(event))
+		err = b.log.Append(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{
+			Kind:    sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR,
+			Message: "agent event could not be encoded",
+		}}})
+		if err == nil {
+			return true
+		}
+	}
+	if err != nil {
+		b.failOnce.Do(func() {
+			b.logger.Error("event log failed; stopping", "error", err)
+			// The fatal close and the agent snapshot share one lock with the
+			// publication in startAgent, so exactly one of them stops the
+			// adapter.
+			b.agentMu.Lock()
+			close(b.fatal)
+			a := b.agent
+			b.agentMu.Unlock()
+			if a != nil {
+				b.stopAdapter(a)
+			}
+		})
+		return false
+	}
+	b.logger.Debug("event", "event_kind", eventKind(event), "sequence", event.GetSequence())
+	return true
+}
+
+func (b *Bridge) failed() bool {
+	select {
+	case <-b.fatal:
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *Bridge) emitError(kind sandcrewv1.BridgeErrorKind, message string) bool {
+	return b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{Kind: kind, Message: message}}})
+}
+
+func (b *Bridge) setActivityLocked(activity sandcrewv1.AgentActivity) {
+	if b.activity == activity {
+		return
+	}
+	b.activity = activity
+	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_SessionState{SessionState: &sandcrewv1.AgentSessionState{State: activity}}})
+}
+
+func (b *Bridge) emitModeChangedLocked() {
+	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_ModeChanged{ModeChanged: &sandcrewv1.ModeChanged{
+		CurrentModeId:  b.currentModeID,
+		AvailableModes: normalize.Modes(b.availableModes),
+		PermissionMode: b.permissionMode,
+	}}})
+}
+
+func (b *Bridge) emitConfigOptionsLocked() {
+	options := make([]*sandcrewv1.ConfigOption, 0, len(b.configOptions))
+	for _, option := range b.configOptions {
+		options = append(options, option.Option)
+	}
+	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_ConfigOptions{ConfigOptions: &sandcrewv1.ConfigOptions{Options: options}}})
+}
+
+// SessionUpdate implements agent.Handler.
+func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
+	update, err := normalize.SessionUpdate(raw)
+	if err != nil {
+		b.ProtocolError(err)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case update.Event != nil:
+		b.emit(update.Event)
+	case update.CurrentModeID != nil:
+		b.currentModeID = *update.CurrentModeID
+		b.sessionModeUpdate = sequence
+		b.modeFromConfig = false
+		// Before startup completes, the advertised modes and the permission
+		// mode are not set, and agent_ready is not written yet. The startup
+		// sequence publishes the newer mode, like replaceConfigOptionsLocked
+		// defers its snapshot.
+		if b.configReady {
+			b.emitModeChangedLocked()
+		}
+	case update.ConfigOptions != nil:
+		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, true)
+	}
+}
+
+// ProtocolError implements agent.Handler.
+func (b *Bridge) ProtocolError(err error) {
+	b.inputMu.Lock()
+	defer b.inputMu.Unlock()
+	b.logger.Warn("ACP protocol error", "error_kind", "ACP_PROTOCOL_ERROR", "error", err)
+	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, err.Error())
+}
+
+func eventKind(event *sandcrewv1.BridgeEvent) string {
+	message := event.ProtoReflect()
+	field := message.WhichOneof(message.Descriptor().Oneofs().ByName("event"))
+	if field == nil {
+		return "unknown"
+	}
+	return string(field.Name())
+}
