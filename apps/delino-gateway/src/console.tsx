@@ -16,21 +16,25 @@ const modes = {
     "Sign in",
     "Use your installation account to manage your workspaces.",
     "Email address",
-  ],
-  accept: [
-    "Accept invitation",
-    "Choose a password of at least 12 characters.",
-    "Invitation token",
-  ],
-  reset: [
-    "Reset password",
-    "Use the recovery token from your installation owner. Choose at least 12 characters.",
-    "Recovery token",
+    "owner@example.org",
   ],
   "oidc.login": [
     "Use OIDC",
     "Enter the ID token from your configured identity provider.",
     "ID token",
+    "Paste your ID token",
+  ],
+  accept: [
+    "Accept invitation",
+    "Choose a password of at least 12 characters.",
+    "Invitation token",
+    "Paste your invitation token",
+  ],
+  reset: [
+    "Reset password",
+    "Use the recovery token from your installation owner. Choose at least 12 characters.",
+    "Recovery token",
+    "Paste your recovery token",
   ],
 };
 type Mode = keyof typeof modes;
@@ -48,7 +52,7 @@ function SignIn({
   const request = useRef<AbortController | null>(null);
   const user = useRef<HTMLInputElement>(null);
   const password = useRef<HTMLInputElement>(null);
-  const [label, hint, field] = modes[mode];
+  const [label, hint, field, placeholder] = modes[mode];
   const login = mode === "login";
 
   useEffect(() => {
@@ -63,7 +67,7 @@ function SignIn({
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
-    setNotice("Signing in…");
+    setNotice("");
     try {
       const { data } = await execute<Session>(
         {},
@@ -87,55 +91,87 @@ function SignIn({
   return (
     <main id="entry">
       <Welcome />
-      <section className="access" aria-labelledby="entry-title">
-        <h1 id="entry-title">{login ? "Sign in to Delino Gateway" : label}</h1>
-        <p id="hint">{hint}</p>
-        <form key={mode} id="signin" method="post" onSubmit={submit}>
-          <label>
-            {field}
-            <input
-              ref={user}
-              name={login ? "Email" : "Token"}
-              type={login ? "email" : "password"}
-              autoComplete={login ? "username" : "off"}
-              required
-              autoFocus
-            />
-          </label>
-          {mode !== "oidc.login" && (
+      <section className="access-pane" aria-labelledby="entry-title">
+        <div className="access">
+          <div className="access-header">
+            <h1 id="entry-title">
+              {login ? "Sign in to Delino Gateway" : label}
+            </h1>
+            <p id="hint">{hint}</p>
+          </div>
+          <div
+            id="access-modes"
+            role="group"
+            aria-label="Authentication mode"
+            hidden={pending}
+          >
+            {(Object.keys(modes) as Mode[]).map((key) =>
+              key === mode ? (
+                <span
+                  key={key}
+                  className="mode-tab mode-tab-active"
+                  aria-current="true"
+                >
+                  {modes[key][0]}
+                </span>
+              ) : (
+                <button
+                  key={key}
+                  type="button"
+                  className="mode-tab"
+                  onClick={() => {
+                    setMode(key);
+                    setNotice("");
+                  }}
+                >
+                  {modes[key][0]}
+                </button>
+              ),
+            )}
+          </div>
+          <form key={mode} id="signin" method="post" onSubmit={submit}>
             <label>
-              Password
+              {field}
               <input
-                ref={password}
-                name="Password"
-                type="password"
-                autoComplete={login ? "current-password" : "new-password"}
-                minLength={login ? 1 : 12}
+                ref={user}
+                name={login ? "Email" : "Token"}
+                type={login ? "email" : "password"}
+                placeholder={placeholder}
+                autoComplete={login ? "username" : "off"}
                 required
+                autoFocus
               />
             </label>
-          )}
-          <p className="notice" role="alert">
-            {notice}
-          </p>
-          <button className="primary" disabled={pending}>
-            {label}
-          </button>
-        </form>
-        <div className="row" id="access-modes" hidden={pending}>
-          {(Object.keys(modes) as Mode[])
-            .filter((key) => key !== mode)
-            .map((key) => (
-              <button
-                key={key}
-                onClick={() => {
-                  setMode(key);
-                  setNotice("");
-                }}
-              >
-                {modes[key][0]}
-              </button>
-            ))}
+            {mode !== "oidc.login" && (
+              <label>
+                Password
+                <input
+                  ref={password}
+                  name="Password"
+                  type="password"
+                  placeholder={
+                    login ? "Enter your password" : "At least 12 characters"
+                  }
+                  autoComplete={login ? "current-password" : "new-password"}
+                  minLength={login ? 1 : 12}
+                  required
+                />
+              </label>
+            )}
+            {pending && (
+              <p className="notice notice-info" role="status">
+                Signing in…
+              </p>
+            )}
+            {!pending && notice && (
+              <p className="notice" role="alert">
+                {notice}
+              </p>
+            )}
+            <button className="primary full" disabled={pending}>
+              {pending ? "Signing in…" : label}
+            </button>
+          </form>
         </div>
       </section>
     </main>
@@ -192,7 +228,14 @@ export function Console() {
   }
 
   if (hidden) return null;
-  if (signingOut) return <p role="status">Signing out…</p>;
+  if (signingOut)
+    return (
+      <main className="signing-out-screen">
+        <p className="signing-out-card" role="status">
+          Signing out…
+        </p>
+      </main>
+    );
   return session ? (
     <Workspace session={session} onReset={reset} onSignOut={signOut} />
   ) : (

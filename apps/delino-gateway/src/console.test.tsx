@@ -9,7 +9,12 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
-import { rememberSession, restoreSession, type Values } from "./operations";
+import {
+  pages,
+  rememberSession,
+  restoreSession,
+  type Values,
+} from "./operations";
 
 afterEach(() => {
   cleanup();
@@ -197,4 +202,71 @@ test("personal actions remain available without a workspace and self-revocation 
   );
   await screen.findByLabelText("Email address");
   expect(restoreSession(window)).toBeNull();
+});
+
+test("grouped navigation covers every page and overview setup and copy work", async () => {
+  mockGateway({ "provider.list": [] });
+  const writeText = rs.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  for (const name of Object.keys(pages)) {
+    expect(within(nav).getByRole("button", { name })).toBeTruthy();
+  }
+  fireEvent.click(button("Copy"));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(writeText).toHaveBeenCalledWith(location.origin + "/v1");
+  fireEvent.click(
+    screen.getByRole("button", { name: /Providers.*Register model endpoints/ }),
+  );
+  await screen.findByText("No records yet");
+});
+
+test("structured sections mask secrets and one-time tokens expose a copy control", async () => {
+  mockGateway({
+    "policy.get": {
+      Secret: "top-secret",
+      Limits: { Budget: 1000000, RPM: 60 },
+      Rules: [{ Name: "default", Secret: "nested-secret", Enabled: true }],
+    },
+    "key.list": [],
+    "key.issue": { ID: "key-1", Token: "gw-one-time-token" },
+  });
+  const writeText = rs.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Policies"));
+  await screen.findByText("Limits");
+  expect(document.body.textContent).not.toContain("top-secret");
+  expect(document.body.textContent).not.toContain("nested-secret");
+  fireEvent.click(button("Virtual keys"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Issue virtual key" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(button("Issue virtual key"));
+  enter("Name", "ci-runner");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Issue virtual key",
+    }),
+  );
+  await screen.findByText("Copy your token now");
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+  await within(dialog).findByRole("button", { name: "Copied" });
+  expect(writeText).toHaveBeenCalledWith("gw-one-time-token");
 });
