@@ -6951,6 +6951,7 @@ describe("runner profile integration names", () => {
     await app.screenshot("runner-profile-integration-1024");
 
     await browser.setViewport({ width: 320, height: 844 });
+    await expect(row.getByRole("button", "Copy ID")).toBeVisible();
     await expect(row.getByRole("button", "Edit")).toBeVisible();
     await expect(row.getByRole("button", "Delete")).toBeVisible();
     const narrow = await browser.evaluate(
@@ -6960,7 +6961,7 @@ describe("runner profile integration names", () => {
     expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
     expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
     expect(narrow.fitsList, "320px: integration fits list").toBe(true);
-    expect(narrow.actionCount).toBe(2);
+    expect(narrow.actionCount).toBe(3);
     expect(narrow.actionsFit, "320px: actions fit").toBe(true);
     expect(narrow.clearsActions, "320px: integration clears actions").toBe(
       true,
