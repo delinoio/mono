@@ -556,7 +556,8 @@ func isTransferArchive(name string) bool {
 // snapshot ID, and leaves other files. A
 // failed archive removal does not stop the load: it goes to handleArchiveError
 // and the next start retries it. Failures to read or decode a published record
-// still end the load.
+// still end the load, including a record entry that exists but cannot be
+// followed, such as a dangling symbolic link: the snapshot directory stays.
 func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete func(path string), handleArchiveError func(path string, err error)) error {
 	entries, err := os.ReadDir(s.Path(SnapshotsDir))
 	if err != nil {
@@ -573,13 +574,24 @@ func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete f
 			continue
 		}
 		dir := s.Path(SnapshotsDir, e.Name())
-		data, err := os.ReadFile(filepath.Join(dir, snapshotRecord))
+		record := filepath.Join(dir, snapshotRecord)
+		data, err := os.ReadFile(record)
 		if errors.Is(err, fs.ErrNotExist) {
+			// ReadFile also reports ErrNotExist for an existing entry whose link
+			// target is absent, such as a dangling symbolic link. Only an absent
+			// entry marks an incomplete snapshot: cleanup would delete the
+			// content of a snapshot whose record is merely unreadable.
+			if _, statErr := os.Lstat(record); !errors.Is(statErr, fs.ErrNotExist) {
+				if statErr == nil {
+					statErr = err
+				}
+				return fmt.Errorf("store: read snapshot record %s: %w", e.Name(), statErr)
+			}
 			handleIncomplete(dir)
 			continue
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("store: read snapshot record %s: %w", e.Name(), err)
 		}
 		if err := decode(data); err != nil {
 			return fmt.Errorf("store: decode snapshot record %s: %w", e.Name(), err)
