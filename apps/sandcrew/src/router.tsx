@@ -110,7 +110,11 @@ export function sessionPath(organizationId: string, sessionId: string): string {
 
 interface RouterValue {
   route: Route;
-  navigate: (path: string, options?: { replace?: boolean }) => void;
+  search: string;
+  navigate: (
+    path: string,
+    options?: { replace?: boolean; scroll?: boolean },
+  ) => void;
   isCurrentVisit: () => boolean;
 }
 
@@ -124,6 +128,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const [visit, setVisit] = useState(() => ({
     pathname: window.location.pathname,
   }));
+  const [search, setSearch] = useState(() => window.location.search);
   const currentVisit = useRef(visit);
   const updateVisit = useCallback((pathname: string) => {
     if (pathname === currentVisit.current.pathname) return;
@@ -132,12 +137,15 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     setVisit(nextVisit);
   }, []);
   useEffect(() => {
-    const onPop = () => updateVisit(window.location.pathname);
+    const onPop = () => {
+      updateVisit(window.location.pathname);
+      setSearch(window.location.search);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [updateVisit]);
   const navigate = useCallback(
-    (path: string, options: { replace?: boolean } = {}) => {
+    (path: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
       const url = new URL(path, window.location.origin);
       const target = url.pathname + url.search + url.hash;
       if (options.replace) {
@@ -146,7 +154,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
         window.history.pushState(null, "", target);
       }
       updateVisit(url.pathname);
-      window.scrollTo?.(0, 0);
+      setSearch(url.search);
+      if (options.scroll !== false) window.scrollTo?.(0, 0);
     },
     [updateVisit],
   );
@@ -198,15 +207,21 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);
   }, [navigate]);
+  const route = useMemo(() => parseRoute(visit.pathname), [visit]);
+  const isCurrentVisit = useCallback(
+    () =>
+      currentVisit.current === visit &&
+      window.location.pathname === visit.pathname,
+    [visit],
+  );
   const value = useMemo(
     () => ({
-      route: parseRoute(visit.pathname),
+      route,
+      search,
       navigate,
-      isCurrentVisit: () =>
-        currentVisit.current === visit &&
-        window.location.pathname === visit.pathname,
+      isCurrentVisit,
     }),
-    [visit, navigate],
+    [route, search, navigate, isCurrentVisit],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>
@@ -227,11 +242,13 @@ export function Link({
   children,
   className,
   "aria-current": ariaCurrent,
+  "aria-label": ariaLabel,
 }: {
   to: string;
   children: ReactNode;
   className?: string;
   "aria-current"?: "page" | undefined;
+  "aria-label"?: string;
 }) {
   const { navigate } = useRouter();
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -253,6 +270,7 @@ export function Link({
       onClick={onClick}
       className={className}
       aria-current={ariaCurrent}
+      aria-label={ariaLabel}
     >
       {children}
     </a>

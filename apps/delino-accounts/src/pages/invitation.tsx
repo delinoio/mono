@@ -196,29 +196,36 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   const isPending = pendingTokens.includes(token);
   return (
     <Page narrow>
-      <PageHeader
-        title={t("invitation.join.title")}
-        description={t("invitation.join.description")}
-      />
-      {acceptError ? (
-        <ErrorNotice error={acceptError} onSignIn={() => signIn(token)} />
-      ) : null}
-      <div className="actions">
-        <Button
-          key={token}
-          disabled={isPending}
-          focusableWhenDisabled
-          aria-busy={isPending || undefined}
-          data-pending={isPending ? "" : undefined}
-          pendingAnnouncement={t("common.loading")}
-          onClick={() => acceptInvitation(token)}
-        >
-          {t("invitation.accept")}
-        </Button>
-        <Link to={routePath({ id: RouteId.Billing })}>
-          {t("invitation.notNow")}
-        </Link>
-      </div>
+      <section className="section sign-in-card">
+        <PageHeader
+          title={t("invitation.join.title")}
+          description={t("invitation.join.description")}
+        />
+        {auth.userLabel ? (
+          <p className="muted">
+            {t("invitation.signedInAs", { account: auth.userLabel })}
+          </p>
+        ) : null}
+        {acceptError ? (
+          <ErrorNotice error={acceptError} onSignIn={() => signIn(token)} />
+        ) : null}
+        <div className="actions">
+          <Button
+            key={token}
+            disabled={isPending}
+            focusableWhenDisabled
+            aria-busy={isPending || undefined}
+            data-pending={isPending ? "" : undefined}
+            pendingAnnouncement={t("common.loading")}
+            onClick={() => acceptInvitation(token)}
+          >
+            {t("invitation.accept")}
+          </Button>
+          <Link to={routePath({ id: RouteId.Billing })}>
+            {t("invitation.notNow")}
+          </Link>
+        </div>
+      </section>
     </Page>
   );
 }

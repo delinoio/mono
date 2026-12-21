@@ -3,6 +3,34 @@
 /** Production origin of accounts-api. */
 export const DEFAULT_ACCOUNTS_API_ORIGIN = "https://accounts.api.delino.io";
 
+export interface SuiteAppUrls {
+  accounts: string;
+  ownsand: string;
+  sandrun: string;
+  sandcrew: string;
+}
+
+/**
+ * Origins of the four Delino web consoles. Uses `.delino.localhost` when the
+ * current host is a local `.delino.localhost` development origin and
+ * `.delino.io` everywhere else.
+ */
+export function suiteAppUrls(
+  hostname: string = typeof window !== "undefined"
+    ? window.location.hostname
+    : "",
+): SuiteAppUrls {
+  const domain = hostname.endsWith(".delino.localhost")
+    ? "delino.localhost"
+    : "delino.io";
+  return {
+    accounts: `https://accounts.${domain}`,
+    ownsand: `https://ownsand.${domain}`,
+    sandrun: `https://sandrun.${domain}`,
+    sandcrew: `https://sandcrew.${domain}`,
+  };
+}
+
 /**
  * Matches the leading and trailing run of C0 control characters (U+0000 to
  * U+001F) and spaces that the URL parser removes before it parses a value.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useInfiniteQuery, useTransport } from "@connectrpc/connect-query";
 import { createClient } from "@connectrpc/connect";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { LIST_PAGE_SIZE } from "../../api.ts";
@@ -16,6 +17,7 @@ import { formatDate, labels } from "../../format.ts";
 import {
   CreditService,
   type Invoice,
+  LedgerEntryKind,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useI18n } from "../../i18n.ts";
 import { formatUsd } from "../../money.ts";
@@ -112,9 +114,7 @@ export function InvoicesSection() {
     }
   };
   return (
-    <section className="section" aria-labelledby="invoices-title">
-      <h2 id="invoices-title">{t("invoices.title")}</h2>
-      <p className="muted">{t("invoices.description")}</p>
+    <section className="section" aria-label={t("invoices.title")}>
       <InfiniteListNotice list={invoices} />
       {actionFailure.notice}
       {invoices.isPending ? (
@@ -132,12 +132,24 @@ export function InvoicesSection() {
             {list.map((invoice) => (
               <li key={invoice.paddleTransactionId} className="list-row">
                 <div className="list-main">
-                  <span className="list-title">
-                    {t("invoices.summary", {
-                      kind: t(labels.ledgerKind(invoice.kind)),
-                      amount: formatUsd(invoice.amountUsdMicros, lang),
-                    })}
-                  </span>
+                  <div className="list-title-row">
+                    <span className="list-title">
+                      {t("invoices.summary", {
+                        kind: t(labels.ledgerKind(invoice.kind)),
+                        amount: formatUsd(invoice.amountUsdMicros, lang),
+                      })}
+                    </span>
+                    <Badge
+                      variant={
+                        invoice.kind === LedgerEntryKind.MANUAL_TOP_UP ||
+                        invoice.kind === LedgerEntryKind.AUTO_TOP_UP
+                          ? BadgeVariant.AccentSubtle
+                          : BadgeVariant.Neutral
+                      }
+                    >
+                      {t(labels.ledgerKind(invoice.kind))}
+                    </Badge>
+                  </div>
                   <span className="muted">
                     {rich("invoices.dateAndTransaction", {
                       date: formatDate(invoice.createTime, lang),
@@ -145,39 +157,39 @@ export function InvoicesSection() {
                     })}
                   </span>
                 </div>
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  aria-label={t("invoices.openLabel", {
-                    date: formatDate(invoice.createTime, lang),
-                    amount: formatUsd(invoice.amountUsdMicros, lang),
-                    transaction: invoice.paddleTransactionId,
-                  })}
-                  pendingAnnouncement={t("common.loading")}
-                  onClick={() => open(invoice)}
-                >
-                  {t("invoices.open")}
-                </Button>
+                <div className="list-actions">
+                  <span className="amount">
+                    {formatUsd(invoice.amountUsdMicros, lang)}
+                  </span>
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    size={ButtonSize.Small}
+                    aria-label={t("invoices.openLabel", {
+                      date: formatDate(invoice.createTime, lang),
+                      amount: formatUsd(invoice.amountUsdMicros, lang),
+                      transaction: invoice.paddleTransactionId,
+                    })}
+                    pendingAnnouncement={t("common.loading")}
+                    onClick={() => open(invoice)}
+                  >
+                    {t("invoices.open")}
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
           {invoices.hasNextPage ? (
-            <Button
-              variant={ButtonVariant.Secondary}
-              // A refresh of the loaded pages (a window-focus refetch, for
-              // example) holds the continuation token of its first page
-              // until it finishes. Reading on with the cached token would
-              // cancel the refresh or skip rows, so wait for the refresh,
-              // and after a failed one wait for its retry. `cancelRefetch:
-              // false` keeps a click that races with a refresh from
-              // cancelling it.
-              disabled={isReadOnBlocked(invoices)}
-              onClick={() =>
-                void invoices.fetchNextPage({ cancelRefetch: false })
-              }
-            >
-              {t("invoices.showOlder")}
-            </Button>
+            <div className="list-footer">
+              <Button
+                variant={ButtonVariant.Secondary}
+                disabled={isReadOnBlocked(invoices)}
+                onClick={() =>
+                  void invoices.fetchNextPage({ cancelRefetch: false })
+                }
+              >
+                {t("invoices.showOlder")}
+              </Button>
+            </div>
           ) : null}
         </>
       )}

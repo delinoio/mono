@@ -3,6 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { AgentVersionPolicyMode } from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Locator, type Screen } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 // The suite runs the development server with PUBLIC_OWNSAND_MOCK_API=true
 // (see e2e.config.ts): an in-browser fake control plane and a fake signed-in
@@ -2954,8 +2955,10 @@ describe("long names", () => {
     await browser.keyboard.type(LONG_NAME);
     await screen.getByRole("button", "Create template").tap();
     // Wait for the form dialog to finish closing, because it keeps the page
-    // inert until then.
+    // inert until then. The dialog leaves the accessibility tree at once, so
+    // also wait for its backdrop to unmount.
     await expect(screen.getByRole("dialog", "Make a template")).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(
       screen.getByText(LONG_NAME, { exact: false }).first(),
@@ -2983,6 +2986,9 @@ describe("long names", () => {
       expect(m.titleHeight).toBeGreaterThan(m.titleLineHeight * 2);
       await browser.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
+      // The backdrop of the closing dialog swallows a tap until its exit
+      // ends, so the next width would not open its dialog.
+      await waitForDialogExit(browser);
     }
   });
 

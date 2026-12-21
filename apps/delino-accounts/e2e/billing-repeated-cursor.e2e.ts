@@ -214,7 +214,7 @@ describe("a repeated show-more cursor", () => {
         entry.method,
       );
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", entry.tab).click();
+      await screen.getByRole("link", entry.tab).click();
       const more = screen.getByRole("button", entry.more);
       await expect(more).toBeVisible();
       const rows = browser.locator(entry.rows);

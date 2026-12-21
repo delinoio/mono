@@ -367,17 +367,20 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
   return (
     <form className="form" onSubmit={submit} noValidate>
       <section className="section" aria-labelledby="profiles-heading">
-        <h2 id="profiles-heading">{t("orgSettings.profiles")}</h2>
-        <p className="muted">
-          {t("orgSettings.profilesHelp")}{" "}
+        <div className="section-header">
+          <div>
+            <h2 id="profiles-heading">{t("orgSettings.profiles")}</h2>
+            <p className="muted">{t("orgSettings.profilesHelp")}</p>
+          </div>
           <a
+            className="section-link"
             href={sandrunProfilesUrl(organizationId)}
             target="_blank"
             rel="noopener noreferrer"
           >
             {t("orgSettings.manageProfiles")}
           </a>
-        </p>
+        </div>
         <QueryBoundary
           query={profiles}
           loading={t("profiles.loading")}
@@ -395,59 +398,61 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
       </section>
       <section className="section" aria-labelledby="pause-heading">
         <h2 id="pause-heading">{t("orgSettings.pause")}</h2>
-        <NumberInput
-          label={t("orgSettings.pauseDelay")}
-          decrementLabel={t("common.decrease")}
-          incrementLabel={t("common.increase")}
-          description={t("orgSettings.pauseDelayHelp")}
-          value={draft.pauseDelayMinutes}
-          draftRef={pauseDelayInput}
-          validateDraftBounds
-          onDraftChange={(invalid) =>
-            setDurationDraftInvalid("pauseDelay", invalid)
-          }
-          onBlur={() => showDurationError("pauseDelay")}
-          onValueChange={(v: number | null) => {
-            setDraft((d) => ({ ...d, pauseDelayMinutes: v }));
-            setErrors((e) => ({ ...e, pauseDelay: undefined }));
-          }}
-          min={PAUSE_DELAY_MIN_MINUTES}
-          max={PAUSE_DELAY_MAX_MINUTES}
-          disabled={saving}
-          error={
-            errors.pauseDelay === undefined ||
-            validation.pauseDelay === undefined
-              ? undefined
-              : t(errors.pauseDelay, {
-                  minMinutes: formatNumber(LIMITS.minMinutes),
-                  maxMinutes: formatNumber(LIMITS.maxMinutes),
-                })
-          }
-        />
-        <Select
-          label={t("orgSettings.retention")}
-          description={t("orgSettings.retentionHelp")}
-          value={draft.retention}
-          disabled={saving}
-          onValueChange={(v) => {
-            if (v === null) return;
-            setDraft((d) => ({
-              ...d,
-              retention:
-                v === RetentionKind.Unlimited
-                  ? RetentionKind.Unlimited
-                  : RetentionKind.Days,
-            }));
-            setDurationDraftInvalid("retentionDays", false);
-          }}
-        >
-          <SelectOption value={RetentionKind.Days}>
-            {t("orgSettings.retentionDaysOption")}
-          </SelectOption>
-          <SelectOption value={RetentionKind.Unlimited}>
-            {t("orgSettings.retentionUnlimited")}
-          </SelectOption>
-        </Select>
+        <div className="field-row">
+          <NumberInput
+            label={t("orgSettings.pauseDelay")}
+            decrementLabel={t("common.decrease")}
+            incrementLabel={t("common.increase")}
+            description={t("orgSettings.pauseDelayHelp")}
+            value={draft.pauseDelayMinutes}
+            draftRef={pauseDelayInput}
+            validateDraftBounds
+            onDraftChange={(invalid) =>
+              setDurationDraftInvalid("pauseDelay", invalid)
+            }
+            onBlur={() => showDurationError("pauseDelay")}
+            onValueChange={(v: number | null) => {
+              setDraft((d) => ({ ...d, pauseDelayMinutes: v }));
+              setErrors((e) => ({ ...e, pauseDelay: undefined }));
+            }}
+            min={PAUSE_DELAY_MIN_MINUTES}
+            max={PAUSE_DELAY_MAX_MINUTES}
+            disabled={saving}
+            error={
+              errors.pauseDelay === undefined ||
+              validation.pauseDelay === undefined
+                ? undefined
+                : t(errors.pauseDelay, {
+                    minMinutes: formatNumber(LIMITS.minMinutes),
+                    maxMinutes: formatNumber(LIMITS.maxMinutes),
+                  })
+            }
+          />
+          <Select
+            label={t("orgSettings.retention")}
+            description={t("orgSettings.retentionHelp")}
+            value={draft.retention}
+            disabled={saving}
+            onValueChange={(v) => {
+              if (v === null) return;
+              setDraft((d) => ({
+                ...d,
+                retention:
+                  v === RetentionKind.Unlimited
+                    ? RetentionKind.Unlimited
+                    : RetentionKind.Days,
+              }));
+              setDurationDraftInvalid("retentionDays", false);
+            }}
+          >
+            <SelectOption value={RetentionKind.Days}>
+              {t("orgSettings.retentionDaysOption")}
+            </SelectOption>
+            <SelectOption value={RetentionKind.Unlimited}>
+              {t("orgSettings.retentionUnlimited")}
+            </SelectOption>
+          </Select>
+        </div>
         {draft.retention === RetentionKind.Days ? (
           <NumberInput
             label={t("orgSettings.retentionDays")}

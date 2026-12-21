@@ -6,6 +6,8 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
+import { Avatar, AvatarSize } from "delino-ui/avatar";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
@@ -46,6 +48,14 @@ import { sameBillingAccountId } from "../../uuid.ts";
 
 function displayName(member: BillingAccountMember): string {
   return member.displayName !== "" ? member.displayName : member.userId;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+  return name.trim().slice(0, 2).toUpperCase() || "?";
 }
 
 /**
@@ -134,18 +144,18 @@ export function MembersSection() {
 
   return (
     <div className="stack">
-      <section className="section" aria-labelledby="members-title">
-        <div className="section-header">
-          <h2 id="members-title">{t("members.title")}</h2>
-          {canLeave ? (
+      <section className="section" aria-label={t("members.title")}>
+        {canLeave ? (
+          <div className="section-header">
+            <span className="muted" />
             <Button
               variant={ButtonVariant.Secondary}
               onClick={() => setLeaving(true)}
             >
               {t("members.leave")}
             </Button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <RefetchNotice error={members.refreshError} onRetry={members.refetch} />
         {roleFailure.notice}
         {members.isPending ? (
@@ -163,18 +173,25 @@ export function MembersSection() {
                 const removeId = `${rowPrefix}-${index}-remove`;
                 return (
                   <li key={m.userId} className="list-row">
-                    <div className="list-main">
-                      <span className="list-title" id={nameId}>
-                        {memberLabel(m)}
-                        {self ? (
-                          <span className="muted"> {t("members.you")}</span>
-                        ) : null}
-                      </span>
-                      <span className="muted">
-                        {t("members.joined", {
-                          date: formatDate(m.createTime, lang),
-                        })}
-                      </span>
+                    <div className="list-row-lead">
+                      <Avatar
+                        alt=""
+                        fallback={initials(displayName(m))}
+                        size={AvatarSize.Medium}
+                      />
+                      <div className="list-main">
+                        <span className="list-title" id={nameId}>
+                          {memberLabel(m)}
+                          {self ? (
+                            <span className="muted"> {t("members.you")}</span>
+                          ) : null}
+                        </span>
+                        <span className="muted">
+                          {t("members.joined", {
+                            date: formatDate(m.createTime, lang),
+                          })}
+                        </span>
+                      </div>
                     </div>
                     {manageable(m) ? (
                       <div className="list-actions member-actions">
@@ -249,7 +266,16 @@ export function MembersSection() {
                         </Button>
                       </div>
                     ) : (
-                      <span className="role">{t(labels.role(m.role))}</span>
+                      <Badge
+                        variant={
+                          m.role === BillingAccountRole.OWNER
+                            ? BadgeVariant.AccentSubtle
+                            : BadgeVariant.Neutral
+                        }
+                        className="role"
+                      >
+                        {t(labels.role(m.role))}
+                      </Badge>
                     )}
                   </li>
                 );

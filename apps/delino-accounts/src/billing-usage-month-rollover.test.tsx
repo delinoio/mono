@@ -56,7 +56,7 @@ async function renderUsage(now: string) {
   await advance(SETTLE_MS);
   await advance(SETTLE_MS);
   await act(async () => {
-    fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
+    fireEvent.click(screen.getByRole("link", { name: "Usage" }));
   });
   await advance(SETTLE_MS);
   return api;

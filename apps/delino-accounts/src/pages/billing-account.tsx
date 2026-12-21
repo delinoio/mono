@@ -2,8 +2,8 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "delino-ui/tabs";
-import { useState } from "react";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import { useEffect } from "react";
 import {
   BillingAccountProvider,
   Page,
@@ -17,10 +17,14 @@ import {
 } from "../components/ui.tsx";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import type { MessageKey } from "../text.ts";
-import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
 import { can, Permission } from "../roles.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
+import {
+  BillingSection,
+  Link,
+  RouteId,
+  routePath,
+  useRouter,
+} from "../router.tsx";
 import { InvoicesSection } from "./billing/invoices.tsx";
 import { MembersSection } from "./billing/members.tsx";
 import { OrganizationsSection } from "./billing/organizations.tsx";
@@ -28,37 +32,17 @@ import { OverviewSection } from "./billing/overview.tsx";
 import { SettingsSection } from "./billing/settings.tsx";
 import { UsageSection } from "./billing/usage.tsx";
 
-/** Sections of a billing account page, in tab order. */
-export enum BillingTab {
-  Overview = "overview",
-  Usage = "usage",
-  Members = "members",
-  Organizations = "organizations",
-  Invoices = "invoices",
-  Settings = "settings",
-}
-
-const TABS: { id: BillingTab; title: MessageKey; permission?: Permission }[] = [
-  { id: BillingTab.Overview, title: "billingAccount.tab.overview" },
-  { id: BillingTab.Usage, title: "billingAccount.tab.usage" },
-  { id: BillingTab.Members, title: "billingAccount.tab.members" },
-  { id: BillingTab.Organizations, title: "billingAccount.tab.organizations" },
-  {
-    id: BillingTab.Invoices,
-    title: "billingAccount.tab.invoices",
-    permission: Permission.ReadInvoices,
-  },
-  { id: BillingTab.Settings, title: "billingAccount.tab.settings" },
-];
-
 /**
- * Route `billing-account`: one billing account with its balance, credit,
- * subscription, usage, members, linked organizations, invoices and settings.
+ * Route `billing-account`: one billing account with URL-synced sidebar
+ * sections for overview, usage, linked organizations, members, invoices and
+ * settings.
  */
 export function BillingAccountPage({
   billingAccountId,
+  section,
 }: {
   billingAccountId: string;
+  section: BillingSection;
 }) {
   const transport = useTransport();
   const queryClient = useQueryClient();
@@ -86,21 +70,21 @@ export function BillingAccountPage({
   });
   if (account.isPending) {
     return (
-      <Page>
+      <Page showSidebar billingAccount={{ id: billingAccountId, section }}>
         <Loading label={t("billingAccount.loading")} />
       </Page>
     );
   }
-  // A failed refetch of an account that has loaded keeps the page, its tab and
-  // its dialogs, and shows a retryable notice above it. Only a first-load
-  // failure, or a refetch that says the account is gone or no longer readable
-  // for the caller, replaces the page.
+  // A failed refetch of an account that has loaded keeps the page, its active
+  // section and its dialogs, and shows a retryable notice above it. Only a
+  // first-load failure, or a refetch that says the account is gone or no
+  // longer readable for the caller, replaces the page.
   if (
     account.isLoadingError ||
     (account.isRefetchError && accountGone(account.error))
   ) {
     return (
-      <Page>
+      <Page showSidebar>
         <ErrorNotice
           error={account.error}
           onRetry={() => void account.refetch()}
@@ -112,6 +96,12 @@ export function BillingAccountPage({
     );
   }
   const billingAccount = account.data.billingAccount;
+  const effectiveSection =
+    section === BillingSection.Invoices &&
+    !can(billingAccount.callerRole, Permission.ReadInvoices)
+      ? BillingSection.Overview
+      : section;
+
   return (
     <BillingAccountProvider
       value={{
@@ -124,12 +114,23 @@ export function BillingAccountPage({
           0,
       }}
     >
-      <Page>
+      <Page
+        showSidebar
+        billingAccount={{
+          id: billingAccount.billingAccountId,
+          name: billingAccount.name,
+          role: billingAccount.callerRole,
+          section: effectiveSection,
+        }}
+      >
         <RefetchNotice
           error={account.isRefetchError ? account.error : undefined}
           onRetry={() => void account.refetch()}
         />
-        <BillingAccountBody />
+        <BillingAccountBody
+          requestedSection={section}
+          section={effectiveSection}
+        />
       </Page>
     </BillingAccountProvider>
   );
@@ -147,62 +148,94 @@ function accountGone(error: unknown): boolean {
   );
 }
 
-function BillingAccountBody() {
-  const { name, role } = useBillingAccount();
+function BillingAccountBody({
+  requestedSection,
+  section,
+}: {
+  requestedSection: BillingSection;
+  section: BillingSection;
+}) {
+  const { billingAccountId, name, role } = useBillingAccount();
+  const { navigate } = useRouter();
   const { t } = useI18n();
-  const [tab, setTab] = useState<BillingTab>(BillingTab.Overview);
-  const visible = TABS.filter(
-    (item) => item.permission === undefined || can(role, item.permission),
-  );
-  // Persist the fallback so restoring access cannot reopen the hidden tab.
-  if (!visible.some((item) => item.id === tab)) {
-    setTab(BillingTab.Overview);
-  }
+
+  // Persist the fallback in the URL so restoring invoice access later does
+  // not unexpectedly reopen Invoices after the user landed on Overview.
+  useEffect(() => {
+    if (requestedSection !== section) {
+      navigate(
+        routePath({
+          id: RouteId.BillingAccount,
+          billingAccountId,
+          section,
+        }),
+        { replace: true },
+      );
+    }
+  }, [billingAccountId, navigate, requestedSection, section]);
+
+  const headerTitle =
+    section === BillingSection.Overview
+      ? name
+      : section === BillingSection.Usage
+        ? t("billingAccount.tab.usage")
+        : section === BillingSection.Organizations
+          ? t("organizations.title")
+          : section === BillingSection.Members
+            ? t("members.title")
+            : section === BillingSection.Invoices
+              ? t("invoices.title")
+              : t("billingAccount.tab.settings");
+
+  const headerDescription =
+    section === BillingSection.Overview
+      ? t("billingAccount.yourRole", { role: t(labels.role(role)) })
+      : section === BillingSection.Usage
+        ? t("usage.pageDescription")
+        : section === BillingSection.Organizations
+          ? t("organizations.description")
+          : section === BillingSection.Members
+            ? t("members.pageDescription")
+            : section === BillingSection.Invoices
+              ? t("invoices.description")
+              : t("settings.description");
+
   return (
     <>
-      <p className="breadcrumb">
-        <Link to={routePath({ id: RouteId.Billing })}>
-          {t("billingAccounts.title")}
-        </Link>
-      </p>
-      <PageHeader
-        title={name}
-        description={t("billingAccount.yourRole", {
-          role: t(labels.role(role)),
-        })}
-      />
-      <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value ?? BillingTab.Overview)}
-      >
-        <TabsList aria-label={t("billingAccount.sections")}>
-          {visible.map((item) => (
-            <TabsTab key={item.id} value={item.id}>
-              {t(item.title)}
-            </TabsTab>
-          ))}
-        </TabsList>
-        <TabsPanel value={BillingTab.Overview}>
-          <OverviewSection />
-        </TabsPanel>
-        <TabsPanel value={BillingTab.Usage}>
-          <UsageSection />
-        </TabsPanel>
-        <TabsPanel value={BillingTab.Members}>
-          <MembersSection />
-        </TabsPanel>
-        <TabsPanel value={BillingTab.Organizations}>
-          <OrganizationsSection />
-        </TabsPanel>
-        {can(role, Permission.ReadInvoices) ? (
-          <TabsPanel value={BillingTab.Invoices}>
-            <InvoicesSection />
-          </TabsPanel>
-        ) : null}
-        <TabsPanel value={BillingTab.Settings}>
-          <SettingsSection />
-        </TabsPanel>
-      </Tabs>
+      {section !== BillingSection.Overview ? (
+        <p className="breadcrumb">
+          <Link
+            to={routePath({
+              id: RouteId.BillingAccount,
+              billingAccountId,
+              section: BillingSection.Overview,
+            })}
+          >
+            {name}
+          </Link>
+          <span className="muted" aria-hidden="true">
+            {" · "}
+          </span>
+          <span className="muted">
+            {t("billingAccount.yourRole", { role: t(labels.role(role)) })}
+          </span>
+        </p>
+      ) : null}
+      <PageHeader title={headerTitle} description={headerDescription} />
+      {section === BillingSection.Overview ? (
+        <OverviewSection />
+      ) : section === BillingSection.Usage ? (
+        <UsageSection />
+      ) : section === BillingSection.Organizations ? (
+        <OrganizationsSection />
+      ) : section === BillingSection.Members ? (
+        <MembersSection />
+      ) : section === BillingSection.Invoices &&
+        can(role, Permission.ReadInvoices) ? (
+        <InvoicesSection />
+      ) : (
+        <SettingsSection />
+      )}
     </>
   );
 }

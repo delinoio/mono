@@ -49,7 +49,7 @@ test("the invitation form shows the limit message and keeps the draft", async ()
   );
   renderApp(`/billing/${ACCOUNT_ID}`, { api });
   await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
-  await click(await screen.findByRole("tab", { name: "Members" }));
+  await click(await screen.findByRole("link", { name: "Members" }));
   await screen.findByRole("list", { name: "Pending invitations" });
 
   await click(screen.getByRole("button", { name: "Invite by email" }));

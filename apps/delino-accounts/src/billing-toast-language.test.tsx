@@ -62,7 +62,7 @@ async function startRoleChange(
   const held = deferNextCall(api, "UpdateMemberRole");
   await renderAppWithI18n(ACCOUNT_PATH, { api });
   await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
-  await click(await screen.findByRole("tab", { name: "Members" }));
+  await click(await screen.findByRole("link", { name: "Members" }));
   const section = screen.getByRole("region", { name: "Members" });
   await click(
     await within(section).findByRole("combobox", {

@@ -26,6 +26,11 @@ import {
   type Subscription,
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
+import {
+  BillingStatus,
+  BillingUsageService,
+  ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS,
@@ -34,6 +39,8 @@ import {
 } from "../../money.ts";
 import { useCheckout } from "../../paddle.tsx";
 import { can, Permission } from "../../roles.ts";
+import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
+import { suiteAppUrls } from "../../config.ts";
 import { TopUpActions } from "./top-up.tsx";
 
 /**
@@ -58,13 +65,16 @@ function pendingSubscriptionInterval(query: {
 
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 
-/** The overview tab: balance, subscription and credit grants. */
+/** The overview section: balance + subscription hero, credit grants and linked orgs. */
 export function OverviewSection() {
   return (
     <div className="stack">
-      <BalanceCard />
-      <SubscriptionCard />
+      <div className="overview-hero">
+        <BalanceCard />
+        <SubscriptionCard />
+      </div>
       <CreditGrants />
+      <LinkedOrganizationsPreview />
     </div>
   );
 }
@@ -125,9 +135,9 @@ function SubscriptionBadge({ subscription }: { subscription: Subscription }) {
   const { t } = useI18n();
   const variant =
     subscription.status === SubscriptionStatus.ACTIVE
-      ? BadgeVariant.Accent
+      ? BadgeVariant.Success
       : subscription.status === SubscriptionStatus.PAST_DUE
-        ? BadgeVariant.Danger
+        ? BadgeVariant.DangerSubtle
         : BadgeVariant.Neutral;
   return (
     <Badge variant={variant}>
@@ -392,6 +402,12 @@ function SubscriptionCard() {
   );
 }
 
+function grantPercent(remaining: bigint, original: bigint): number {
+  if (original <= 0n || remaining <= 0n) return 0;
+  if (remaining >= original) return 100;
+  return Number((remaining * 100n) / original);
+}
+
 function CreditGrants() {
   const { billingAccountId } = useBillingAccount();
   const balance = useQuery(CreditService.method.getBalance, {
@@ -417,33 +433,125 @@ function CreditGrants() {
         <Empty title={t("credit.empty")} />
       ) : (
         <ul className="list" role="list" aria-label={t("credit.list")}>
-          {balance.data.creditGrants.map((grant) => (
-            <li key={grant.creditGrantId} className="list-row">
-              <div className="list-main">
-                <span className="list-title">
-                  {t(labels.ledgerKind(grant.source))}
-                </span>
-                <span className="muted">
-                  {t("credit.dates", {
-                    bought: formatDate(grant.createTime, lang),
-                    expires: formatDate(grant.expireTime, lang),
-                  })}
-                </span>
-              </div>
-              <span className="amount amount-message">
-                {rich("credit.remainingOf", {
-                  remaining: formatUsd(grant.remainingUsdMicros, lang),
-                  original: (
-                    <span className="muted">
-                      {formatUsd(grant.originalUsdMicros, lang)}
+          {balance.data.creditGrants.map((grant) => {
+            const pct = grantPercent(
+              grant.remainingUsdMicros,
+              grant.originalUsdMicros,
+            );
+            return (
+              <li key={grant.creditGrantId} className="list-row">
+                <div className="list-main">
+                  <span className="list-title">
+                    {t(labels.ledgerKind(grant.source))}
+                  </span>
+                  <span className="muted">
+                    {t("credit.dates", {
+                      bought: formatDate(grant.createTime, lang),
+                      expires: formatDate(grant.expireTime, lang),
+                    })}
+                  </span>
+                </div>
+                <div className="grant-progress">
+                  <div className="list-actions">
+                    <span className="amount amount-message">
+                      {rich("credit.remainingOf", {
+                        remaining: formatUsd(grant.remainingUsdMicros, lang),
+                        original: (
+                          <span className="muted">
+                            {formatUsd(grant.originalUsdMicros, lang)}
+                          </span>
+                        ),
+                      })}
                     </span>
-                  ),
-                })}
-              </span>
-            </li>
-          ))}
+                    {grant.remainingUsdMicros === 0n ? (
+                      <Badge>{t("credit.used")}</Badge>
+                    ) : null}
+                  </div>
+                  {grant.remainingUsdMicros > 0n ? (
+                    <div className="grant-bar-track" aria-hidden="true">
+                      <div
+                        className="grant-bar-fill"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
+    </section>
+  );
+}
+
+function LinkedOrganizationsPreview() {
+  const { billingAccountId } = useBillingAccount();
+  const orgs = useQuery(
+    BillingUsageService.method.listLinkedOrganizations,
+    { billingAccountId, pageSize: 3, pageToken: "" },
+    { staleTime: 30_000, refetchOnMount: false, refetchOnWindowFocus: false },
+  );
+  const { t } = useI18n();
+  const preview = orgs.data?.linkedOrganizations ?? [];
+  if (orgs.isPending || orgs.error || preview.length === 0) return null;
+  const urls = suiteAppUrls();
+  return (
+    <section className="section" aria-labelledby="overview-orgs-title">
+      <div className="section-header">
+        <h2 id="overview-orgs-title">{t("organizations.title")}</h2>
+        <Link
+          to={routePath({
+            id: RouteId.BillingAccount,
+            billingAccountId,
+            section: BillingSection.Organizations,
+          })}
+        >
+          {t("organizations.manage")} →
+        </Link>
+      </div>
+      <ul className="list" role="list">
+        {preview.map((org) => {
+          const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
+          return (
+            <li
+              key={`${org.service}/${org.organizationId}`}
+              className="list-row"
+            >
+              <div className="list-title-row">
+                <span className="list-title">
+                  {org.organizationName !== ""
+                    ? org.organizationName
+                    : org.organizationId}
+                </span>
+                {org.service === ServiceId.OWNSAND ? (
+                  <Badge>OwnSand</Badge>
+                ) : null}
+                <Badge
+                  variant={
+                    status === BillingStatus.ALLOWED
+                      ? BadgeVariant.Success
+                      : status === BillingStatus.UNSPECIFIED
+                        ? BadgeVariant.Neutral
+                        : BadgeVariant.DangerSubtle
+                  }
+                >
+                  {t(labels.billingStatus(status))}
+                </Badge>
+              </div>
+              {org.service === ServiceId.OWNSAND ? (
+                <a
+                  href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t("organizations.openInService", { service: "OwnSand" })} →
+                </a>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

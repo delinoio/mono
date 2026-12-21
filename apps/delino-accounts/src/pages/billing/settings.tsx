@@ -414,57 +414,59 @@ function AutoTopUpForm({
         onCheckedChange={(enabled) => editDraft({ enabled })}
         disabled={!editable}
       />
-      <TextField
-        label={t("autoTopUp.threshold")}
-        description={withAmountInputGuidance(
-          draft.enabled
-            ? t("autoTopUp.thresholdHint", {
-                amount: formatUsd(AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, lang),
-              })
-            : undefined,
-          AMOUNT_INPUT_EXAMPLE_USD_MICROS,
-          i18n,
-        )}
-        value={draft.threshold}
-        onChange={(event) => editDraft({ threshold: event.target.value })}
-        error={errors.threshold}
-        disabled={!editable}
-        inputMode="decimal"
-        autoComplete="off"
-      />
-      <TextField
-        label={t("autoTopUp.amount")}
-        description={withAmountInputGuidance(
-          draft.enabled
-            ? t("autoTopUp.amountHint", {
-                min: formatUsd(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS, lang),
-                max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
-              })
-            : t("autoTopUp.taxHint"),
-          AMOUNT_INPUT_EXAMPLE_USD_MICROS,
-          i18n,
-        )}
-        value={draft.amount}
-        onChange={(event) => editDraft({ amount: event.target.value })}
-        error={errors.amount}
-        disabled={!editable}
-        inputMode="decimal"
-        autoComplete="off"
-      />
-      <TextField
-        label={t("autoTopUp.monthlyCap")}
-        description={withAmountInputGuidance(
-          draft.enabled ? t("autoTopUp.monthlyCapHint") : undefined,
-          MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
-          i18n,
-        )}
-        value={draft.monthlyCap}
-        onChange={(event) => editDraft({ monthlyCap: event.target.value })}
-        error={errors.monthlyCap}
-        disabled={!editable}
-        inputMode="decimal"
-        autoComplete="off"
-      />
+      <div className="settings-grid-3">
+        <TextField
+          label={t("autoTopUp.threshold")}
+          description={withAmountInputGuidance(
+            draft.enabled
+              ? t("autoTopUp.thresholdHint", {
+                  amount: formatUsd(AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, lang),
+                })
+              : undefined,
+            AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+            i18n,
+          )}
+          value={draft.threshold}
+          onChange={(event) => editDraft({ threshold: event.target.value })}
+          error={errors.threshold}
+          disabled={!editable}
+          inputMode="decimal"
+          autoComplete="off"
+        />
+        <TextField
+          label={t("autoTopUp.amount")}
+          description={withAmountInputGuidance(
+            draft.enabled
+              ? t("autoTopUp.amountHint", {
+                  min: formatUsd(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS, lang),
+                  max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
+                })
+              : t("autoTopUp.taxHint"),
+            AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+            i18n,
+          )}
+          value={draft.amount}
+          onChange={(event) => editDraft({ amount: event.target.value })}
+          error={errors.amount}
+          disabled={!editable}
+          inputMode="decimal"
+          autoComplete="off"
+        />
+        <TextField
+          label={t("autoTopUp.monthlyCap")}
+          description={withAmountInputGuidance(
+            draft.enabled ? t("autoTopUp.monthlyCapHint") : undefined,
+            MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
+            i18n,
+          )}
+          value={draft.monthlyCap}
+          onChange={(event) => editDraft({ monthlyCap: event.target.value })}
+          error={errors.monthlyCap}
+          disabled={!editable}
+          inputMode="decimal"
+          autoComplete="off"
+        />
+      </div>
       <dl className="details">
         <Detail term={t("autoTopUp.monthlyCapUsage")}>
           {formatUsd(settings?.monthToDateUsdMicros ?? 0n, lang)}
@@ -618,16 +620,20 @@ function DeleteSection() {
   const { lang, t } = i18n;
   return (
     <section className="section danger-zone" aria-labelledby="delete-title">
-      <h2 id="delete-title">{t("deleteAccount.title")}</h2>
-      <p className="muted">
-        {t("deleteAccount.description", { zero: formatUsd(0n, lang) })}
-      </p>
-      <Button
-        variant={ButtonVariant.Danger}
-        onClick={() => setConfirming(true)}
-      >
-        {t("deleteAccount.title")}
-      </Button>
+      <div className="danger-zone-row">
+        <div className="danger-zone-copy">
+          <h2 id="delete-title">{t("deleteAccount.title")}</h2>
+          <p className="muted">
+            {t("deleteAccount.description", { zero: formatUsd(0n, lang) })}
+          </p>
+        </div>
+        <Button
+          variant={ButtonVariant.Danger}
+          onClick={() => setConfirming(true)}
+        >
+          {t("deleteAccount.title")}
+        </Button>
+      </div>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

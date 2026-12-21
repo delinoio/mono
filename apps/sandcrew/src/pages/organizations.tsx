@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { useLayoutEffect, useState } from "react";
 import {
   LEFT_ORGANIZATION_PARAM,
@@ -95,11 +96,15 @@ export function OrganizationsPage() {
                       className="list-link"
                     >
                       <span className="list-title">{org.name}</span>{" "}
-                      <span className="muted">
-                        {t(labels.role[org.callerRole] ?? "enum.unknown")}
-                        {isLastUsed(org.organizationId)
-                          ? ` · ${t("organizations.lastUsed")}`
-                          : ""}
+                      <span className="org-row-badges">
+                        {isLastUsed(org.organizationId) ? (
+                          <Badge variant={BadgeVariant.AccentSubtle}>
+                            {t("organizations.lastUsed")}
+                          </Badge>
+                        ) : null}
+                        <Badge variant={BadgeVariant.Neutral}>
+                          {t(labels.role[org.callerRole] ?? "enum.unknown")}
+                        </Badge>
                       </span>
                     </Link>
                   </li>

@@ -71,7 +71,10 @@ async function type(element: Element, value: string) {
 }
 
 async function openTab(name: string) {
-  await click(await screen.findByRole("tab", { name }));
+  const nav = await screen.findByRole("navigation", {
+    name: "Billing account sections",
+  });
+  await click(await within(nav).findByRole("link", { name }));
 }
 
 /** Renders the account page as `userId` and waits for it. */
@@ -355,6 +358,10 @@ describe("billing accounts", () => {
     }) as HTMLButtonElement;
   }
 
+  function accountNameBreadcrumb(name: string) {
+    return screen.findByRole("link", { name });
+  }
+
   test("an unedited name field and the header follow a refetched account name", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
@@ -363,9 +370,7 @@ describe("billing accounts", () => {
     renameElsewhere(api, "Beta");
     await refocus();
 
-    expect(
-      await screen.findByRole("heading", { name: "Beta", level: 1 }),
-    ).toBeTruthy();
+    expect(await accountNameBreadcrumb("Beta")).toBeTruthy();
     expect(nameField().value).toBe("Beta");
     await click(
       within(nameField().closest("form")!).getByRole("button", {
@@ -398,9 +403,7 @@ describe("billing accounts", () => {
     renameElsewhere(api, "Beta");
     await refocus();
 
-    expect(
-      await screen.findByRole("heading", { name: "Beta", level: 1 }),
-    ).toBeTruthy();
+    expect(await accountNameBreadcrumb("Beta")).toBeTruthy();
     expect(nameField().value).toBe("Draft");
     await click(
       within(nameField().closest("form")!).getByRole("button", {
@@ -431,11 +434,11 @@ describe("billing accounts", () => {
       await type(nameField(), draft);
 
       pending.release();
-      await screen.findByRole("heading", { name: "Alpha", level: 1 });
+      await accountNameBreadcrumb("Alpha");
       expect(nameField().value).toBe(draft);
       await waitFor(() => expect(saveNameButton().disabled).toBe(false));
       await click(saveNameButton());
-      await screen.findByRole("heading", { name: nextName, level: 1 });
+      await accountNameBreadcrumb(nextName);
       expect(calls(api, "UpdateBillingAccount")).toEqual([
         expect.objectContaining({ name: "Alpha" }),
         expect.objectContaining({ name: nextName }),
@@ -455,7 +458,7 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("  Gamma  ");
 
     await click(saveNameButton());
-    await screen.findByRole("heading", { name: "Gamma", level: 1 });
+    await accountNameBreadcrumb("Gamma");
     expect(calls(api, "UpdateBillingAccount")).toEqual([
       expect.objectContaining({ name: "Alpha" }),
       expect.objectContaining({ name: "Gamma" }),
@@ -470,9 +473,7 @@ describe("billing accounts", () => {
     await type(nameField(), "  Gamma  ");
     await click(saveNameButton());
     await waitFor(() => expect(nameField().value).toBe("Gamma"));
-    expect(
-      screen.getByRole("heading", { name: "Acme Robotics", level: 1 }),
-    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Acme Robotics" })).toBeTruthy();
     expect(saveNameButton().disabled).toBe(true);
 
     refetch.fail(BACKGROUND_FAILURE);
@@ -480,7 +481,7 @@ describe("billing accounts", () => {
     expect(nameField().value).toBe("Gamma");
 
     await click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("heading", { name: "Gamma", level: 1 });
+    await accountNameBreadcrumb("Gamma");
     renameElsewhere(api, "Beta");
     await refocus();
     expect(nameField().value).toBe("Beta");
@@ -505,17 +506,15 @@ describe("billing accounts", () => {
       await settle();
       expect(nameField().value).toBe("Alpha");
       expect(saveNameButton().disabled).toBe(true);
-      expect(
-        screen.getByRole("heading", { name: "Acme Robotics", level: 1 }),
-      ).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Acme Robotics" })).toBeTruthy();
 
       postSaveRead.release();
-      await screen.findByRole("heading", { name: "Beta", level: 1 });
+      await accountNameBreadcrumb("Beta");
       expect(nameField().value).toBe("Beta");
 
       renameElsewhere(api, "Gamma");
       await refocus();
-      await screen.findByRole("heading", { name: "Gamma", level: 1 });
+      await accountNameBreadcrumb("Gamma");
       expect(nameField().value).toBe("Gamma");
     } finally {
       preSaveRead.release();
@@ -1338,64 +1337,78 @@ describe("invoices", () => {
     return tab;
   }
 
-  test("a viewer has no invoices tab", async () => {
+  test("a viewer has no invoices section", async () => {
     await renderAccount(VIEWER);
-    expect(screen.queryByRole("tab", { name: "Invoices" })).toBeNull();
+    const nav = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
+    expect(within(nav).queryByRole("link", { name: "Invoices" })).toBeNull();
     expect(
-      screen
-        .getByRole("tab", { name: "Overview" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+      within(nav)
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   test("Overview stays selected after invoice access returns", async () => {
     const api = createFakeApi();
     await renderAccount(ADMIN, { api });
     await openTab("Invoices");
+    const nav = () =>
+      screen.getByRole("navigation", { name: "Billing account sections" });
     expect(
-      screen
-        .getByRole("tab", { name: "Invoices" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
 
     await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
 
-    expect(screen.queryByRole("tab", { name: "Invoices" })).toBeNull();
-    expect(screen.queryByRole("tabpanel", { name: "Invoices" })).toBeNull();
-    expect(screen.getAllByRole("tab", { selected: true })).toEqual([
-      screen.getByRole("tab", { name: "Overview" }),
-    ]);
+    expect(within(nav()).queryByRole("link", { name: "Invoices" })).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
 
     await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.ADMIN);
 
     expect(
-      screen.getByRole("tab", { name: "Invoices", selected: false }),
-    ).toBeTruthy();
-    expect(screen.getAllByRole("tab", { selected: true })).toEqual([
-      screen.getByRole("tab", { name: "Overview" }),
-    ]);
-    expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("link", { name: "Overview" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(screen.getByRole("region", { name: "Balance" })).toBeTruthy();
 
     await openTab("Invoices");
 
     expect(
-      screen.getByRole("tab", { name: "Invoices", selected: true }),
-    ).toBeTruthy();
+      within(nav())
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   });
 
-  test("a role change that keeps access keeps the Invoices tab selected", async () => {
+  test("a role change that keeps access keeps the Invoices section selected", async () => {
     const api = createFakeApi();
     await renderAccount(undefined, { api });
     await openTab("Invoices");
 
     await changeRoleAndRefetch(api, OWNER, BillingAccountRole.ADMIN);
 
-    expect(screen.getByText("Your role: Admin")).toBeTruthy();
+    const nav = screen.getByRole("navigation", {
+      name: "Billing account sections",
+    });
     expect(
-      screen
-        .getByRole("tab", { name: "Invoices" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+      within(nav)
+        .getByRole("link", { name: "Invoices" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   test("opens the invoice link that GetInvoiceUrl returns without storing it", async () => {
@@ -1582,9 +1595,7 @@ describe("invoices", () => {
         expect(tab.replaced).toEqual([]);
         expect(harness.assigned).toEqual([]);
         expect(window.location.pathname).toBe(pathBefore);
-        expect(
-          screen.getByRole("heading", { name: "Acme Robotics" }),
-        ).toBeTruthy();
+        expect(screen.getByRole("heading", { name: "Invoices" })).toBeTruthy();
       } finally {
         harness.restore();
       }
@@ -1632,7 +1643,7 @@ describe("invoices", () => {
 
           expect(harness.assigned).toEqual([]);
           expect(window.location.pathname).toBe(
-            reopen ? ACCOUNT_PATH : "/billing",
+            reopen ? `${ACCOUNT_PATH}/invoices` : "/billing",
           );
           const heading = reopen ? "Invoices" : "Billing accounts";
           expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
@@ -1664,7 +1675,13 @@ describe("invoices", () => {
           ADMIN,
           BillingAccountRole.VIEWER,
         );
-        expect(screen.queryByRole("tab", { name: "Invoices" })).toBeNull();
+        expect(
+          within(
+            screen.getByRole("navigation", {
+              name: "Billing account sections",
+            }),
+          ).queryByRole("link", { name: "Invoices" }),
+        ).toBeNull();
         await harness.respond();
 
         expect(harness.assigned).toEqual([]);
@@ -1692,10 +1709,10 @@ describe("invoices", () => {
         await harness.respond();
 
         expect(harness.assigned).toEqual([]);
-        expect(window.location.pathname).toBe(`/billing/${replacement.id}`);
-        expect(
-          screen.getByRole("heading", { name: replacement.name }),
-        ).toBeTruthy();
+        expect(window.location.pathname).toBe(
+          `/billing/${replacement.id}/invoices`,
+        );
+        expect(screen.getByRole("heading", { name: "Invoices" })).toBeTruthy();
       } finally {
         harness.restore();
       }
@@ -1881,10 +1898,10 @@ describe("members", () => {
     );
     await settle(60);
     expect(within(dialog).getByRole("alert")).toBeTruthy();
-    expect(window.location.pathname).toBe(ACCOUNT_PATH);
+    expect(window.location.pathname).toBe(`${ACCOUNT_PATH}/members`);
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Acme Robotics", level: 1 }),
+      screen.getByRole("heading", { name: "Members", level: 1 }),
     ).toBeTruthy();
   });
 
@@ -3180,7 +3197,11 @@ describe("paged lists", () => {
       const last = listItems(list)[200]!;
       expect(last.textContent).toContain("OwnSand");
       expect(last.textContent).toContain("Active");
-      expect(calls(api, "ListLinkedOrganizations")).toEqual([
+      expect(
+        calls(api, "ListLinkedOrganizations").filter(
+          (req) => req.pageSize === 200,
+        ),
+      ).toEqual([
         expect.objectContaining({
           billingAccountId: ACCOUNT_ID,
           pageToken: "",
@@ -3195,8 +3216,7 @@ describe("paged lists", () => {
     test("an exact page and an empty token make no continuation request", async () => {
       const api = createFakeApi();
       addLinkedOrganizations(api.accounts.get(ACCOUNT_ID)!, 199);
-      await renderAccount(undefined, { api });
-      await openTab("Organizations");
+      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
       const list = await screen.findByRole("list", {
         name: "Linked organizations",
       });
@@ -3208,8 +3228,7 @@ describe("paged lists", () => {
     test("no organization keeps the empty state", async () => {
       const api = createFakeApi();
       api.accounts.get(ACCOUNT_ID)!.linked = [];
-      await renderAccount(undefined, { api });
-      await openTab("Organizations");
+      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
       expect(await screen.findByText("No linked organizations")).toBeTruthy();
       await settle(100);
       expect(pageTokens(api, "ListLinkedOrganizations")).toEqual([""]);
@@ -3222,8 +3241,7 @@ describe("paged lists", () => {
         "ListLinkedOrganizations",
         new ConnectError("temporarily unavailable", Code.Unavailable),
       );
-      await renderAccount(undefined, { api });
-      await openTab("Organizations");
+      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
       const list = await screen.findByRole("list", {
         name: "Linked organizations",
       });
@@ -3402,13 +3420,15 @@ describe("failed background refetches", () => {
     await refocus();
     expect(screen.getByText(BUSY)).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Acme Robotics", level: 1 }),
+      screen.getByRole("heading", { name: "Settings", level: 1 }),
     ).toBeTruthy();
     expect(
-      screen
-        .getByRole("tab", { name: "Settings" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+      within(
+        screen.getByRole("navigation", { name: "Billing account sections" }),
+      )
+        .getByRole("link", { name: "Settings" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     expect(
       (
         screen.getByRole("textbox", {
@@ -3470,7 +3490,11 @@ describe("failed background refetches", () => {
           .getByRole("link", { name: "Go to your billing accounts" })
           .getAttribute("href"),
       ).toBe("/billing");
-      expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+      expect(
+        within(
+          screen.getByRole("navigation", { name: "Billing account sections" }),
+        ).queryByRole("link", { name: "Settings" }),
+      ).toBeNull();
     });
   }
 
@@ -3563,13 +3587,15 @@ describe("failed background refetches", () => {
     expect(calls(api, "UpdateMemberRole")).toHaveLength(1);
     expect(screen.getByText(BUSY)).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Acme Robotics", level: 1 }),
+      screen.getByRole("heading", { name: "Members", level: 1 }),
     ).toBeTruthy();
     expect(
-      screen
-        .getByRole("tab", { name: "Members" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+      within(
+        screen.getByRole("navigation", { name: "Billing account sections" }),
+      )
+        .getByRole("link", { name: "Members" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   });
 });
 

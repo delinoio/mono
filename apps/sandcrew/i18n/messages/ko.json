@@ -354,5 +354,22 @@
   "push.attention": "SandCrew 세션을 확인해 주세요.",
   "chat.diff.lineEndingsChanged": "줄 끝 형식 변경됨",
   "chat.diff.finalNewlineAdded": "파일 끝 줄바꿈 추가됨",
-  "chat.diff.finalNewlineRemoved": "파일 끝 줄바꿈 제거됨"
+  "chat.diff.finalNewlineRemoved": "파일 끝 줄바꿈 제거됨",
+  "nav.group.workspace": "워크스페이스",
+  "nav.group.preferences": "환경설정",
+  "shell.switchProduct": "Delino 제품 전환",
+  "shell.delinoApps": "Delino 앱",
+  "shell.apps.ownsand": "샌드박스 및 디바이스",
+  "shell.apps.sandrun": "러너 및 CI 작업",
+  "shell.apps.sandcrew": "에이전트 세션",
+  "shell.apps.accounts": "결제 및 계정",
+  "sessions.kpi.active": "활성 세션",
+  "sessions.kpi.needsInput": "입력 대기",
+  "sessions.kpi.paused": "일시 중지된 세션",
+  "sessions.kpi.ended": "종료된 세션",
+  "sessions.live": "실시간",
+  "userSettings.tabs.label": "설정 분류",
+  "userSettings.tabs.all": "전체",
+  "userSettings.tabs.credentials": "자격 증명",
+  "sessions.kpi.loadedOnly": "불러온 세션 기준"
 }

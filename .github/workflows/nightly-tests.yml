@@ -14,6 +14,12 @@ defaults:
 jobs:
   go-linux:
     if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [first, second]
+    env:
+      NIGHTLY_BATCH: ${{ matrix.batch }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     services:
@@ -118,7 +124,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [tooling, packages, servers, browser]
+        suite: [tooling, packages, servers]
+        include:
+          - suite: browser
+            batch: first
+          - suite: browser
+            batch: second
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -144,6 +155,7 @@ jobs:
       - name: Browser suites
         if: matrix.suite == 'browser'
         env:
+          NIGHTLY_BATCH: ${{ matrix.batch }}
           E2E_TELEMETRY_DISABLED: "1"
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: |

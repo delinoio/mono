@@ -196,12 +196,12 @@ describe("billing account balance", () => {
 });
 
 describe("localized billing navigation", () => {
-  for (const [width, lang, billingLabel, languageLabel, signOutLabel] of [
-    [320, "en", "Billing", "Language", "Sign out"],
-    [320, "fr", "Facturation", "Langue", "Se déconnecter"],
-    [320, "de", "Abrechnung", "Sprache", "Abmelden"],
-    [320, "es", "Facturación", "Idioma", "Cerrar sesión"],
-    [1024, "fr", "Facturation", "Langue", "Se déconnecter"],
+  for (const [width, lang, mainNavLabel, languageLabel, signOutLabel] of [
+    [320, "en", "Main", "Language", "Sign out"],
+    [320, "fr", "Principal", "Langue", "Se déconnecter"],
+    [320, "de", "Hauptbereich", "Sprache", "Abmelden"],
+    [320, "es", "Principal", "Idioma", "Cerrar sesión"],
+    [1024, "fr", "Principal", "Langue", "Se déconnecter"],
   ] as const) {
     test(`fits navigation in ${lang} at ${width} CSS px`, async ({
       app,
@@ -232,12 +232,10 @@ describe("localized billing navigation", () => {
       );
       await app.open(ACCOUNT_PATH);
 
-      const nav = screen.getByRole("navigation");
-      const billing = nav.getByRole("link", billingLabel, { exact: true });
+      const nav = screen.getByRole("navigation", mainNavLabel);
       const language = nav.getByRole("combobox", languageLabel);
       const signOut = nav.getByRole("button", signOutLabel);
       await expect(browser.locator("html")).toHaveAttribute("lang", lang);
-      await expect(billing).toHaveAttribute("href", "/billing");
       await expect(language).toBeVisible();
       await expect(signOut).toBeVisible();
 
@@ -253,7 +251,7 @@ describe("localized billing navigation", () => {
           clientWidth: root.clientWidth,
           scrollWidth: root.scrollWidth,
           allControlsFit:
-            controls.length === 3 &&
+            controls.length === 2 &&
             controls.every(
               ({ left, right, top, bottom }) =>
                 left >= 0 &&
@@ -270,9 +268,9 @@ describe("localized billing navigation", () => {
       });
 
       await browser.keyboard.press("Tab");
+      await browser.keyboard.press("Tab");
       await expect(screen.getByRole("link", "Delino Accounts")).toBeFocused();
       await browser.keyboard.press("Tab");
-      await expect(billing).toBeFocused();
       await browser.keyboard.press("Tab");
       await expect(language).toBeFocused();
       await browser.keyboard.press("Enter");

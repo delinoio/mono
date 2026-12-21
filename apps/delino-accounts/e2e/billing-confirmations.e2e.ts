@@ -104,7 +104,7 @@ describe("billing confirmations after a role refresh", () => {
         );
         await expect(screen.getByText("Your role: Viewer")).toBeVisible();
       }
-      await screen.getByRole("tab", scenario.tab).click();
+      await screen.getByRole("link", scenario.tab).click();
       const launch = screen.getByRole("button", scenario.launch);
       await launch.last().click();
       await expect(
@@ -152,7 +152,7 @@ describe("billing confirmations after a role refresh", () => {
   }) => {
     await app.open(FIXTURE);
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
-    await screen.getByRole("tab", "Members").click();
+    await screen.getByRole("link", "Members").click();
     await screen.getByRole("button", "Leave billing account").click();
     const dialog = screen.getByRole(
       "alertdialog",
@@ -499,7 +499,7 @@ describe("manual top-up recovery", () => {
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
-    await screen.getByRole("link", "Account 0001 Owner").click();
+    await screen.getByRole("link", /Account 0001.*Owner/).click();
     await expect(
       screen.getByRole("heading", "Account 0001", { level: 1 }),
     ).toBeVisible();
@@ -1407,7 +1407,7 @@ describe("subscription checkout launch", () => {
       .poll(async () => (await readState()).openedTransactions)
       .toEqual([FIRST_CHECKOUT]);
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
-    await screen.getByRole("link", "Account 0001 Owner").click();
+    await screen.getByRole("link", /Account 0001.*Owner/).click();
     await start.click();
     await expect(continuation).toBeDisabled();
     // The selected account's checkout has its own transaction, so a launch
@@ -1506,7 +1506,7 @@ describe("subscription checkout launch", () => {
     );
 
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
-    await screen.getByRole("link", "Account 0001 Owner").click();
+    await screen.getByRole("link", /Account 0001.*Owner/).click();
     await start.click();
     await browser.evaluate(() =>
       window.billingConfirmations.waitForPaddleScript().then(() => null),

@@ -204,7 +204,9 @@ describe("billing account removal navigation", () => {
         screen,
       }) => {
         const removal = await delayRemoval(browser, app.baseUrl, action);
-        const listLink = screen.getByRole("link", "Billing", { exact: true });
+        const listLink = screen.getByRole("link", "Billing accounts", {
+          exact: true,
+        });
         const accountALink = screen.getByRole(
           "link",
           new RegExp(ACCOUNT_A.name),
@@ -217,7 +219,7 @@ describe("billing account removal navigation", () => {
         try {
           await app.open("/billing");
           await accountALink.click();
-          await screen.getByRole("tab", action.tab).click();
+          await screen.getByRole("link", action.tab).click();
           await screen.getByRole("button", action.label).click();
           const dialog = screen.getByRole("alertdialog", action.title);
           await dialog.getByRole("button", action.label).click();
@@ -227,7 +229,7 @@ describe("billing account removal navigation", () => {
           await waitForDialogExit(browser);
 
           if (staysOnAccount) {
-            await screen.getByRole("tab", "Overview").click();
+            await screen.getByRole("link", "Overview").click();
           } else {
             await listLink.click();
             await expect(accountALink).toBeVisible();
@@ -282,7 +284,7 @@ describe("billing account removal navigation", () => {
       const accountBLink = screen.getByRole("link", new RegExp(ACCOUNT_B.name));
       try {
         await app.open(UPPERCASE_PATH_A);
-        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("link", action.tab).click();
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
@@ -314,7 +316,7 @@ describe("billing account removal navigation", () => {
       const removal = await delayRemoval(browser, app.baseUrl, action);
       try {
         await app.open(UPPERCASE_PATH_A);
-        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("link", action.tab).click();
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
@@ -361,7 +363,7 @@ describe("billing account removal navigation", () => {
       const accountBLink = screen.getByRole("link", new RegExp(ACCOUNT_B.name));
       try {
         await app.open(PATH_A);
-        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("link", action.tab).click();
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
@@ -371,7 +373,9 @@ describe("billing account removal navigation", () => {
         await waitForDialogExit(browser);
 
         expect(removal.listReads()).toBe(0);
-        await screen.getByRole("link", "Billing", { exact: true }).click();
+        await screen
+          .getByRole("link", "Billing accounts", { exact: true })
+          .click();
         await removal.firstListStarted;
         const historyLength = await browser.evaluate(() => history.length);
         removal.finish("success");
@@ -412,7 +416,7 @@ describe("billing account removal navigation", () => {
       const removal = await delayRemoval(browser, app.baseUrl, action);
       try {
         await app.open(PATH_A);
-        await screen.getByRole("tab", action.tab).click();
+        await screen.getByRole("link", action.tab).click();
         await screen.getByRole("button", action.label).click();
         const dialog = screen.getByRole("alertdialog", action.title);
         await dialog.getByRole("button", action.label).click();
@@ -422,7 +426,9 @@ describe("billing account removal navigation", () => {
         removal.finish("failure");
 
         await expect(dialog.getByText(FAILURE_MESSAGE)).toBeVisible();
-        await expect(browser).toHaveURL(app.baseUrl + PATH_A);
+        await expect(browser).toHaveURL(
+          `${app.baseUrl}${PATH_A}/${action.tab.toLowerCase()}`,
+        );
         expect(await browser.evaluate(() => history.length)).toBe(
           historyLength,
         );

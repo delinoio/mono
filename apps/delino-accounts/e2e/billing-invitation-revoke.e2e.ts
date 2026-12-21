@@ -181,7 +181,7 @@ describe("recovering from a stale billing invitation revoke", () => {
 
       try {
         await app.open(`/billing/${billingAccountId}`);
-        await screen.getByRole("tab", "Members").click();
+        await screen.getByRole("link", "Members").click();
         const list = screen.getByRole("list", "Pending invitations");
         const staleRow = list
           .getByRole("listitem")

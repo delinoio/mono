@@ -3,6 +3,7 @@ import { useHandleSignInCallback } from "@logto/react";
 import { useEffect, useRef, useState } from "react";
 import { ButtonVariant } from "delino-ui/button";
 import { LogtoSignInRedirect, readLogtoSignInRedirect } from "../auth.tsx";
+import { Page } from "../components/shell.tsx";
 import {
   Loading,
   SignInButton,
@@ -54,13 +55,13 @@ function UnreadableSignInSession() {
 function SignInRecovery() {
   const { t } = useI18n();
   return (
-    <main className="content content-narrow">
+    <Page narrow>
       <div className="notice notice-error" role="alert">
         <p>{t("auth.callbackFailed")}</p>
         <SignInButton variant={ButtonVariant.Secondary} />
       </div>
       <SignInFailureNotice />
-    </main>
+    </Page>
   );
 }
 
