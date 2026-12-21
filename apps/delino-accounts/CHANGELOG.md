@@ -1,5 +1,15 @@
 # @apps/delino-accounts
 
+## 0.2.0
+
+### Minor Changes
+
+- 2048d37: Redesign the Delino Accounts console with the unified Delino Suite shell, lazy billing switcher, URL-synced billing sections, and refreshed page layouts.
+
+### Patch Changes
+
+- 1389c03: Start Logto sign-in automatically when someone opens the app without a session. Keep manual retry and stay signed out after explicit sign-out.
+
 ## 0.1.1
 
 ### Patch Changes
