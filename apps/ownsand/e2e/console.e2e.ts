@@ -803,7 +803,11 @@ describe("API keys", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(screen.getByText("nightly-ci · Active")).toBeVisible();
+    const nightlyRow = screen
+      .getByRole("list", "API keys")
+      .getByRole("listitem")
+      .filter({ hasText: "nightly-ci" });
+    await expect(nightlyRow.getByText("Active", { exact: true })).toBeVisible();
     await expect(screen.getByRole("button", "Create API key")).toBeFocused();
   });
 
@@ -821,7 +825,11 @@ describe("API keys", () => {
       .getByRole("button", "Revoke key")
       .tap();
 
-    await expect(screen.getByText("ci-runner · Revoked")).toBeVisible();
+    const runnerRow = screen
+      .getByRole("list", "API keys")
+      .getByRole("listitem")
+      .filter({ hasText: "ci-runner" });
+    await expect(runnerRow.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(revoke).toBeHidden();
   });
 });
