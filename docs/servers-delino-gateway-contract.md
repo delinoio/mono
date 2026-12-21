@@ -73,3 +73,9 @@ Update this contract and affected consumers when interfaces, persistence or perm
 ## References
 
 [Project](project-delino-gateway.md) · [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md)
+
+## Embedding
+
+A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.
+
+The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. The standalone command does not select this mode or accept external subjects.

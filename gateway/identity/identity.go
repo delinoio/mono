@@ -321,3 +321,31 @@ func (s *State) Purge(now time.Time) {
 	maps.DeleteFunc(s.Recoveries, func(_ string, x recovery) bool { return !now.Before(x.Expires) })
 	maps.DeleteFunc(s.Invitations, func(_ string, x invitation) bool { return !now.Before(x.Expires) })
 }
+
+// ExternalActor resolves a subject authenticated by the embedding server.
+// Call only in a managed installation, under the installation write lock.
+func (s *State) ExternalActor(subject string, create bool, now time.Time) (string, error) {
+	if subject == "" || s.Owner != "" {
+		return "", ErrUnauthenticated
+	}
+	for _, a := range s.Accounts {
+		if a.Subject == subject {
+			return a.ID, nil
+		}
+	}
+	if !create {
+		return "", ErrDenied
+	}
+	if s.Accounts == nil {
+		s.Accounts = map[string]account{}
+		s.Organizations = map[string]Organization{}
+		s.Teams = map[string]Team{}
+		s.Workspaces = map[string]Workspace{}
+		s.Bindings = map[string]map[string]Role{}
+	}
+	actor := id(now)
+	s.Accounts[actor] = account{User: User{ID: actor}, Subject: subject}
+	org := s.organization(actor, "Default", now)
+	s.team(org.ID, "Default", now)
+	return actor, nil
+}

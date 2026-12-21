@@ -180,6 +180,10 @@ func managementActor(s *state, h http.Header, now time.Time) (string, error) {
 }
 
 func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
+	return g.execute(ctx, req, nil)
+}
+
+func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest], caller *externalCaller) (*connect.Response[v1.ExecuteResponse], error) {
 	m := req.Msg
 	action, ws := m.Action, m.Workspace
 	if m.Operation != 0 {
@@ -200,6 +204,9 @@ func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	raw := json.RawMessage(m.InputJson)
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
+	}
+	if caller != nil && !caller.permits(action, ws, raw) {
+		return nil, managementError(entry.ID, errDenied)
 	}
 	var verified identity.Verified
 	var verifyErr error
@@ -224,7 +231,11 @@ func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			}
 		}
 		if scope != publicAction {
-			entry.Actor, rejected = managementActor(s, req.Header(), now)
+			if caller != nil {
+				entry.Actor, rejected = s.Identity.ExternalActor(caller.subject, action == "identity.list", now)
+			} else {
+				entry.Actor, rejected = managementActor(s, req.Header(), now)
+			}
 			if rejected != nil {
 				return rejected
 			}
