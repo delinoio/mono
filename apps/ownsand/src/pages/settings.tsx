@@ -56,7 +56,7 @@ import { useI18n } from "../i18n.ts";
 import { membersBoundary, useMembers } from "../members.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
-import { useRouter } from "../router.tsx";
+import { RouteId, routePath, useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
 import { BillingSection } from "./billing-settings.tsx";
 
@@ -97,12 +97,12 @@ enum SettingsTab {
   Danger = "danger",
 }
 
-function initialSettingsTab(
+function settingsTabFromSearch(
+  search: string,
   canBilling: boolean,
   canDanger: boolean,
 ): SettingsTab {
-  if (typeof window === "undefined") return SettingsTab.General;
-  const param = new URLSearchParams(window.location.search).get("tab");
+  const param = new URLSearchParams(search).get("tab");
   if (param === SettingsTab.Billing && canBilling) return SettingsTab.Billing;
   if (param === SettingsTab.Danger && canDanger) return SettingsTab.Danger;
   return SettingsTab.General;
@@ -115,19 +115,16 @@ function initialSettingsTab(
  */
 export function SettingsPage() {
   const { organizationId, name, role } = useOrg();
+  const { search, navigate } = useRouter();
   const i18n = useI18n();
   const { t } = i18n;
   const canViewBilling = can(role, Permission.ViewBilling);
   const canTransfer = can(role, Permission.TransferOwnership);
-  const [tab, setTab] = useState<SettingsTab>(() =>
-    initialSettingsTab(canViewBilling, canTransfer),
+  const effectiveTab = settingsTabFromSearch(
+    search,
+    canViewBilling,
+    canTransfer,
   );
-  const effectiveTab =
-    tab === SettingsTab.Billing && !canViewBilling
-      ? SettingsTab.General
-      : tab === SettingsTab.Danger && !canTransfer
-        ? SettingsTab.General
-        : tab;
   // Set while a confirmed ownership transfer is under way. The role refresh
   // can remove the owner section, with its open dialog, before the dialog
   // reports that it closed, so the dialog cannot restore the focus. This
@@ -163,7 +160,18 @@ export function SettingsPage() {
                 next === SettingsTab.Billing ||
                 next === SettingsTab.Danger
               ) {
-                setTab(next);
+                const base = routePath({
+                  id: RouteId.Settings,
+                  organizationId,
+                });
+                const params = new URLSearchParams(search);
+                if (next === SettingsTab.General) {
+                  params.delete("tab");
+                } else {
+                  params.set("tab", next);
+                }
+                const query = params.toString();
+                navigate(query ? `${base}?${query}` : base, { replace: true });
               }
             }}
           >

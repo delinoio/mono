@@ -131,6 +131,7 @@ export function routePath(route: Route): string {
 
 interface RouterValue {
   route: Route;
+  search: string;
   visitId: number;
   isCurrentVisit: () => boolean;
   navigate: (path: string, options?: { replace?: boolean }) => void;
@@ -157,15 +158,21 @@ export function RouterProvider({
     route: parseRoute(window.location.pathname),
     id: 0,
   }));
+  const [search, setSearch] = useState(() => window.location.search);
   // Navigation can leave and return before React commits either update.
   const activeVisit = useRef(visit);
-  const updateVisit = useCallback((pathname: string, route: Route) => {
-    // Fragment-only history changes belong to the current route visit.
-    if (pathname === activeVisit.current.pathname) return;
-    const next = { pathname, route, id: activeVisit.current.id + 1 };
-    activeVisit.current = next;
-    setVisit(next);
-  }, []);
+  const updateVisit = useCallback(
+    (pathname: string, nextSearch: string, route: Route) => {
+      setSearch(nextSearch);
+      // Query-only and fragment-only history changes belong to the current
+      // route visit, so visitId and isCurrentVisit stay stable.
+      if (pathname === activeVisit.current.pathname) return;
+      const next = { pathname, route, id: activeVisit.current.id + 1 };
+      activeVisit.current = next;
+      setVisit(next);
+    },
+    [],
+  );
   const { pathname } = visit;
   // The popstate effect below runs once, so it reads the latest listener from
   // a ref instead of capturing a stale one.
@@ -178,9 +185,10 @@ export function RouterProvider({
     // navigation listeners here.
     const onPop = () => {
       const pathname = window.location.pathname;
+      const nextSearch = window.location.search;
       const to = parseRoute(pathname);
       onNavigateRef.current?.(activeVisit.current.route, to);
-      updateVisit(pathname, to);
+      updateVisit(pathname, nextSearch, to);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -204,8 +212,11 @@ export function RouterProvider({
           url.pathname + url.search + url.hash,
         );
       }
-      updateVisit(url.pathname, to);
-      window.scrollTo?.(0, 0);
+      const samePathname = url.pathname === activeVisit.current.pathname;
+      updateVisit(url.pathname, url.search, to);
+      if (!samePathname || !options.replace) {
+        window.scrollTo?.(0, 0);
+      }
     },
     [onNavigate, updateVisit],
   );
@@ -219,16 +230,21 @@ export function RouterProvider({
     shownPathname.current = pathname;
     focusPageHeadingAfterNavigation();
   }, [pathname]);
+  const isCurrentVisit = useCallback(
+    () =>
+      activeVisit.current === visit &&
+      window.location.pathname === visit.pathname,
+    [visit],
+  );
   const value = useMemo(
     () => ({
       route: visit.route,
+      search,
       visitId: visit.id,
-      isCurrentVisit: () =>
-        activeVisit.current === visit &&
-        window.location.pathname === visit.pathname,
+      isCurrentVisit,
       navigate,
     }),
-    [visit, navigate],
+    [visit, search, isCurrentVisit, navigate],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>

@@ -5182,4 +5182,29 @@ describe("enrollment token expiry", () => {
     expect(code?.textContent).toBe("ownsand-agent enroll");
     expect(code?.textContent).not.toContain("--org");
   });
+
+  test("switches Settings to Billing & Usage when clicking the billing banner link while already on Settings", async () => {
+    const transport = createMockTransport({
+      billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
+    await screen.findByRole("region", { name: "Agent version policy" });
+    const bannerLink = await screen.findByRole("link", {
+      name: "Link a billing account",
+    });
+
+    fireEvent.click(bannerLink);
+    await screen.findByRole("region", { name: "Billing" });
+    expect(window.location.search).toBe("?tab=billing");
+
+    // Switching back to General updates the URL so a second click on the
+    // banner link also reopens Billing & Usage.
+    fireEvent.click(screen.getByRole("radio", { name: "General & Policy" }));
+    await screen.findByRole("region", { name: "Agent version policy" });
+    expect(window.location.search).toBe("");
+
+    fireEvent.click(bannerLink);
+    await screen.findByRole("region", { name: "Billing" });
+    expect(window.location.search).toBe("?tab=billing");
+  });
 });
