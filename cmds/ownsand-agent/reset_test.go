@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
 // stubCleanupHost replaces the host network clean-up of reset and counts its
@@ -207,5 +210,32 @@ func TestResetProcessRuntimeSkipsHostCleanup(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitOK || *calls != 0 {
 		t.Fatalf("reset: %d, calls %d", code, *calls)
+	}
+}
+
+// A reset whose enrollment lock wait expired has verified no launch record and
+// confirmed no VM stop, so it must not run the host clean-up that a running VM
+// still needs. It keeps the local data, prints the retry diagnostic and exits
+// with an error.
+func TestResetEnrollmentBusySkipsHostCleanup(t *testing.T) {
+	dir := enrolledStateDir(t)
+	t.Setenv(config.EnvRuntime, "firecracker")
+	calls := stubCleanupHost(t, nil)
+	prev := resetState
+	resetState = func(config.Config) error {
+		return fmt.Errorf("reset local data: %w", fmt.Errorf("%w: %w", store.ErrEnrollmentBusy, context.DeadlineExceeded))
+	}
+	t.Cleanup(func() { resetState = prev })
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
+		t.Fatalf("reset exit %d, stderr %q", code, errb.String())
+	}
+	if *calls != 0 || out.Len() != 0 || !strings.Contains(errb.String(), "enrollment lock is busy") ||
+		!strings.Contains(errb.String(), "run reset again after enrollment, image builds or other cleanup ends") {
+		t.Fatalf("host cleanup calls %d, stdout %q, stderr %q", *calls, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "marker")); err != nil {
+		t.Fatalf("local state after the busy reset: %v", err)
 	}
 }

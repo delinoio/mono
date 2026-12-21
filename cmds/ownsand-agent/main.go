@@ -627,15 +627,17 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// Open would fail on it before it deleted anything.
 	stateErr := resetState(cfg)
 	// The host clean-up runs after the local reset, and not when the reset
-	// kept the local data because a Firecracker stop was not confirmed: a VM
-	// that may still run needs its tap device and firewall rules. An absent
-	// or damaged state directory has no VM to confirm, so the clean-up still
-	// runs. A failed host clean-up does not undo the local deletion; it makes
-	// the reset fail, and running reset again deletes the remaining host
+	// kept the local data because a Firecracker stop was not confirmed or
+	// never ran: a VM that may still run needs its tap device and firewall
+	// rules. That covers an unconfirmed stop and an enrollment lock wait that
+	// expired before the launch records were verified. An absent or damaged
+	// state directory has no VM to confirm, so the clean-up still runs. A
+	// failed host clean-up does not undo the local deletion; it makes the
+	// reset fail, and running reset again deletes the remaining host
 	// resources.
 	code := exitOK
 	var stopErr *resetStopError
-	if !errors.As(stateErr, &stopErr) {
+	if !errors.As(stateErr, &stopErr) && !errors.Is(stateErr, store.ErrEnrollmentBusy) {
 		if err := resetHost(cfg); err != nil {
 			fmt.Fprintln(stderr, "ownsand-agent: reset host resources:", err)
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again, as an operator with CAP_NET_ADMIN, to delete the remaining host resources")
