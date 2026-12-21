@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +46,7 @@ func TestFixtureHelperProcess(t *testing.T) { //nolint:paralleltest // Not paral
 			fmt.Fprint(os.Stderr, err)
 			os.Exit(2)
 		}
-		fmt.Fprint(os.Stdout, "ready")
+		fmt.Fprint(os.Stdout, grandchild.Process.Pid)
 		time.Sleep(time.Minute)
 	case "sleep-briefly":
 		time.Sleep(4 * time.Second)
@@ -133,6 +135,38 @@ func TestRunFixtureCommandBoundsInheritedStreams(t *testing.T) {
 		t.Errorf("the runner waited %s for streams that a descendant held open", elapsed)
 	}
 	if !res.TimedOut {
-		t.Fatalf("result = %+v, want a timeout", res)
+		t.Errorf("result = %+v, want a timeout", res)
+	}
+	pid, err := strconv.Atoi(string(res.Stdout))
+	if err != nil || pid <= 0 {
+		t.Fatalf("missing grandchild PID in fixture output %q", res.Output)
+	}
+	// Windows cannot delete the test executable while the grandchild runs
+	// it. Wait after measuring the runner, which must return before the
+	// grandchild exits. Unix can unlink a running executable and cannot
+	// wait for a process that is not a direct child.
+	if runtime.GOOS == "windows" {
+		waitForFixtureGrandchild(t, pid)
+	}
+}
+
+func waitForFixtureGrandchild(t *testing.T, pid int) {
+	t.Helper()
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatalf("open fixture grandchild %d: %v", pid, err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := process.Wait()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("wait for fixture grandchild %d: %v", pid, err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("fixture grandchild %d did not exit", pid)
 	}
 }
