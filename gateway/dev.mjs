@@ -45,15 +45,9 @@ async function main() {
     return optional ? 0 : 1;
   }
 
-  // Portless 0.18.1 detaches even a bypassed app on POSIX. Keep the direct
-  // server in Turbo's process group until Portless stops detaching it on bypass.
-  const bypass = ["0", "false", "skip"].includes(process.env.PORTLESS);
+  const bypass = bypassPortless();
   if (mode !== "--serve" && !bypass) {
-    return run(
-      process.execPath,
-      ["node_modules/portless/dist/cli.js", "run", "--prefix="],
-      import.meta.dirname,
-    );
+    return runPortless(import.meta.dirname);
   }
 
   process.env.ADDR =
@@ -61,6 +55,28 @@ async function main() {
       ? `127.0.0.1:${process.env.PORT}`
       : process.env.ADDR || "127.0.0.1:13800";
 
+  return buildAndServe(
+    "./cmds/delino-gateway",
+    ["serve"],
+    ["-tags=gateway_console"],
+  );
+}
+
+export function bypassPortless() {
+  // Portless 0.18.1 detaches even a bypassed app on POSIX. Keep the direct
+  // server in Turbo's process group until Portless stops detaching it on bypass.
+  return ["0", "false", "skip"].includes(process.env.PORTLESS);
+}
+
+export function runPortless(packageDir, args = []) {
+  return run(
+    process.execPath,
+    ["node_modules/portless/dist/cli.js", "run", "--prefix=", ...args],
+    packageDir,
+  );
+}
+
+export async function buildAndServe(target, args, buildFlags = []) {
   // Run the binary directly so a SIGTERM to the launcher reaches the server.
   // With go run, SIGTERM can stop the Go tool and leave its server listening.
   const dir = mkdtempSync(join(tmpdir(), "delino-gateway-"));
@@ -71,13 +87,13 @@ async function main() {
     );
     const status = await run("go", [
       "build",
-      "-tags=gateway_console",
+      ...buildFlags,
       "-o",
       binary,
-      "./cmds/delino-gateway",
+      target,
     ]);
     if (status !== 0) return status;
-    return await run(binary, ["serve"]);
+    return await run(binary, args);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

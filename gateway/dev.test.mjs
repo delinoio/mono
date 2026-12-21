@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import manifest from "./package.json" with { type: "json" };
 import turbo from "./turbo.json" with { type: "json" };
 
 function launch(env, ...args) {
@@ -15,6 +16,14 @@ function launch(env, ...args) {
     timeout: 10000,
   });
 }
+
+test("the self-hosted Gateway uses its own Portless route", () => {
+  assert.equal(manifest.portless.name, "gateway.oss");
+  assert.equal(
+    manifest.scripts[manifest.portless.script],
+    "node dev.mjs --serve",
+  );
+});
 
 test("Gateway development and tests require the console bundle", () => {
   for (const task of ["dev", "dev:gateway", "test"]) {
@@ -105,7 +114,7 @@ chmod +x "$4"
       [["--serve"], {}, "127.0.0.1:13800"],
       [
         ["--serve"],
-        { PORTLESS_URL: "https://gateway.delino.localhost", ADDR: custom },
+        { PORTLESS_URL: "https://gateway.oss.localhost", ADDR: custom },
         "127.0.0.1:4567",
       ],
     ]) {

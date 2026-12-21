@@ -9,7 +9,7 @@
     "test": "node --test dev.test.mjs packaging/dependencies.test.mjs && go test -tags=gateway_console ../apps/delino-gateway"
   },
   "portless": {
-    "name": "gateway.delino",
+    "name": "gateway.oss",
     "script": "dev:app"
   },
   "devDependencies": {

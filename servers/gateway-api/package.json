@@ -11,8 +11,16 @@
   },
   "scripts": {
     "build": "go build -buildvcs=false -o dist/gateway-api ./cmd/gateway-api",
-    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/gateway-api -- go run ./cmd/gateway-api -dev",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/gateway-api -- node dev.mjs",
+    "dev:app": "node dev.mjs --serve",
     "lint": "go vet ./...",
-    "test": "go test -count=1 ./..."
+    "test": "node --test dev.test.mjs && go test -count=1 ./..."
+  },
+  "portless": {
+    "name": "gateway.delino",
+    "script": "dev:app"
+  },
+  "devDependencies": {
+    "portless": "0.18.1"
   }
 }
