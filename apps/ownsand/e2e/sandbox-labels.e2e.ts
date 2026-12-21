@@ -30,7 +30,7 @@ describe("sandbox detail labels", () => {
     const layout = await browser.evaluate(
       async (expectedLabels) => {
         await document.fonts.ready;
-        const cell = document.querySelector(".detail dd:has(.labels)");
+        const cell = document.querySelector(".detail:has(.labels)");
         if (!cell) throw new Error("The Labels cell is missing");
         const bounds = cell.getBoundingClientRect();
         const badges = Array.from(cell.querySelectorAll(".dui-badge"));

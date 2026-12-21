@@ -124,7 +124,7 @@ describe("routing", () => {
       await expect(
         screen.getByRole("heading", "Sandbox", { level: 1 }),
       ).toBeVisible();
-      await expect(screen.getByText("0193a000…00a1")).toBeVisible();
+      await expect(screen.getByText("0193a000…00a1").first()).toBeVisible();
       await expect(screen.getByRole("button", "Pause")).toBeVisible();
       if (screenshot !== undefined) await app.screenshot(screenshot);
     }

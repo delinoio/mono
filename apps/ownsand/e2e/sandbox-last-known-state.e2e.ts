@@ -58,7 +58,7 @@ describe("sandbox last-known state", () => {
       const row = screen.getByRole("row", /0193a000…00a4/);
       const listBadge = row.getByText(label, { exact: true });
       await expect(listBadge).toBeVisible();
-      await expect(listBadge).toHaveAttribute("data-variant", "danger");
+      await expect(listBadge).toHaveAttribute("data-variant", "danger-subtle");
       await expect(
         screen
           .getByRole("row", /0193a000…00a1/)
@@ -72,7 +72,10 @@ describe("sandbox last-known state", () => {
       ).toBeVisible();
       const detailBadge = screen.getByText(label, { exact: true });
       await expect(detailBadge).toBeVisible();
-      await expect(detailBadge).toHaveAttribute("data-variant", "danger");
+      await expect(detailBadge).toHaveAttribute(
+        "data-variant",
+        "danger-subtle",
+      );
       await expect(screen.getByRole("link", "studio-mac")).toBeVisible();
       await app.screenshot(`sandbox-${name}-detail`);
     });
