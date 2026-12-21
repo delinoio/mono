@@ -9,6 +9,10 @@ import {
 } from "@connectrpc/connect-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import {
@@ -36,6 +40,11 @@ import {
   trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
+
+enum ApiKeyFilter {
+  All = "all",
+  Active = "active",
+}
 
 /** Expiry choices of a new key, in days; 0 means no expiry. */
 export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
@@ -94,11 +103,16 @@ export function ApiKeysPage() {
   const [expiry, setExpiry] = useState(String(EXPIRY_DAYS[1]));
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
+  const [filter, setFilter] = useState<ApiKeyFilter>(ApiKeyFilter.All);
   // Keep only the selected key; the nonsecret key ID display is derived from
   // the latest loaded pages so a refresh that adds a colliding key updates an
   // open confirmation.
   const [revoking, setRevoking] = useState<ApiKey>();
   const keys = list.data?.pages.flatMap((p) => p.apiKeys) ?? [];
+  const visibleKeys =
+    filter === ApiKeyFilter.Active
+      ? keys.filter((k) => k.state === ApiKeyState.ACTIVE)
+      : keys;
   const labelCounts = new Map<string, number>();
   for (const key of keys) {
     const label = keyNameAndPrefix(key);
@@ -129,57 +143,85 @@ export function ApiKeysPage() {
               {t("apiKeys.empty.description")}
             </Empty>
           ) : (
-            <ul className="list" aria-label={t("apiKeys.title")}>
-              {keys.map((k) => {
-                const showId = hasCollision(k);
-                return (
-                  <li key={k.apiKeyId} className="list-row">
-                    <div className="list-main">
-                      <span className="list-title api-key-title">
-                        {k.name} · {t(labels.apiKeyState[k.state])}
-                      </span>
-                      <span className="muted">
-                        <code>{k.displayPrefix}…</code> ·{" "}
-                        {[
-                          t("apiKeys.created", {
-                            time: formatTime(k.createdAt, lang),
-                          }),
-                          k.expiresAt === undefined
-                            ? t("apiKeys.noExpiry")
-                            : t("apiKeys.expires", {
-                                time: formatTime(k.expiresAt, lang),
-                              }),
-                          k.lastUsedAt === undefined
-                            ? t("apiKeys.neverUsed")
-                            : t("apiKeys.lastUsed", {
-                                time: formatTime(k.lastUsedAt, lang),
-                              }),
-                        ].join(" · ")}
-                      </span>
-                      {showId ? (
-                        <span className="muted api-key-title">
-                          {t("apiKeys.keyId", { id: k.apiKeyId })}
-                        </span>
-                      ) : null}
-                    </div>
-                    {k.state === ApiKeyState.ACTIVE ||
-                    k.state === ApiKeyState.EXPIRED ? (
-                      <Button
-                        aria-label={t("apiKeys.revokeAction", {
-                          name: k.name,
-                          reference: keyReference(k, showId),
-                        })}
-                        variant={ButtonVariant.Danger}
-                        size={ButtonSize.Small}
-                        onClick={() => setRevoking(k)}
+            <>
+              <div className="tabs-toolbar">
+                <SegmentedControl
+                  aria-label={t("apiKeys.filter.label")}
+                  value={filter}
+                  onValueChange={(value) => {
+                    if (value) setFilter(value as ApiKeyFilter);
+                  }}
+                >
+                  <SegmentedControlItem value={ApiKeyFilter.All}>
+                    {t("apiKeys.filter.all")}
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value={ApiKeyFilter.Active}>
+                    {t("apiKeys.filter.active")}
+                  </SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+              {visibleKeys.length === 0 ? (
+                <Empty title={t("apiKeys.empty.activeTitle")}>
+                  {t("apiKeys.empty.activeDescription")}
+                </Empty>
+              ) : (
+                <ul className="list" aria-label={t("apiKeys.title")}>
+                  {visibleKeys.map((k) => {
+                    const showId = hasCollision(k);
+                    return (
+                      <li
+                        key={k.apiKeyId}
+                        className="list-row"
+                        data-key-state={k.state}
                       >
-                        {t("apiKeys.revoke")}
-                      </Button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+                        <div className="list-main">
+                          <span className="list-title api-key-title">
+                            {k.name} · {t(labels.apiKeyState[k.state])}
+                          </span>
+                          <span className="muted">
+                            <code>{k.displayPrefix}…</code> ·{" "}
+                            {[
+                              t("apiKeys.created", {
+                                time: formatTime(k.createdAt, lang),
+                              }),
+                              k.expiresAt === undefined
+                                ? t("apiKeys.noExpiry")
+                                : t("apiKeys.expires", {
+                                    time: formatTime(k.expiresAt, lang),
+                                  }),
+                              k.lastUsedAt === undefined
+                                ? t("apiKeys.neverUsed")
+                                : t("apiKeys.lastUsed", {
+                                    time: formatTime(k.lastUsedAt, lang),
+                                  }),
+                            ].join(" · ")}
+                          </span>
+                          {showId ? (
+                            <span className="muted api-key-title">
+                              {t("apiKeys.keyId", { id: k.apiKeyId })}
+                            </span>
+                          ) : null}
+                        </div>
+                        {k.state === ApiKeyState.ACTIVE ||
+                        k.state === ApiKeyState.EXPIRED ? (
+                          <Button
+                            aria-label={t("apiKeys.revokeAction", {
+                              name: k.name,
+                              reference: keyReference(k, showId),
+                            })}
+                            variant={ButtonVariant.Danger}
+                            size={ButtonSize.Small}
+                            onClick={() => setRevoking(k)}
+                          >
+                            {t("apiKeys.revoke")}
+                          </Button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )
         }
       </QueryBoundary>

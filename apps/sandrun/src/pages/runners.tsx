@@ -14,6 +14,7 @@ import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
+import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { RunnerState } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
@@ -69,8 +70,14 @@ const STATES = [
 ];
 
 function runnerTone(state: RunnerState): BadgeVariant {
-  if (state === RunnerState.FAILED) return BadgeVariant.Danger;
-  if (state === RunnerState.BUSY) return BadgeVariant.Accent;
+  if (state === RunnerState.FAILED) return BadgeVariant.DangerSubtle;
+  if (state === RunnerState.BUSY) return BadgeVariant.Success;
+  if (state === RunnerState.WARM || state === RunnerState.WAITING_FOR_WORK) {
+    return BadgeVariant.AccentSubtle;
+  }
+  if (state === RunnerState.CREATING || state === RunnerState.PREPARING) {
+    return BadgeVariant.Warning;
+  }
   return BadgeVariant.Neutral;
 }
 
@@ -152,6 +159,36 @@ export function RunnersPage() {
   if (deletingId !== undefined && !deleteOpen) {
     setDeletingId(undefined);
   }
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
+  const loadedRunners = usableQueryData(list)?.pages.flatMap((p) => p.runners);
+  const summary = useMemo(() => {
+    let busy = 0;
+    let warm = 0;
+    let starting = 0;
+    let failed = 0;
+    for (const r of loadedRunners ?? []) {
+      if (r.state === RunnerState.BUSY) busy++;
+      else if (
+        r.state === RunnerState.WARM ||
+        r.state === RunnerState.WAITING_FOR_WORK
+      ) {
+        warm++;
+      } else if (
+        r.state === RunnerState.CREATING ||
+        r.state === RunnerState.PREPARING
+      ) {
+        starting++;
+      } else if (r.state === RunnerState.FAILED) {
+        failed++;
+      }
+    }
+    return { busy, warm, starting, failed };
+  }, [loadedRunners]);
+  const hasActiveFilters =
+    state !== ALL || effectiveProfileId !== "" || includeEnded;
 
   return (
     <>
@@ -159,7 +196,27 @@ export function RunnersPage() {
         title={t("runners.title")}
         description={t("runners.description")}
       />
-      <div className="filters">
+      {loadedRunners !== undefined ? (
+        <StatGrid className="kpi-grid">
+          <StatCard
+            label={t("runners.kpi.busy")}
+            value={formatNumber(summary.busy)}
+          />
+          <StatCard
+            label={t("runners.kpi.warm")}
+            value={formatNumber(summary.warm)}
+          />
+          <StatCard
+            label={t("runners.kpi.starting")}
+            value={formatNumber(summary.starting)}
+          />
+          <StatCard
+            label={t("runners.kpi.failed")}
+            value={formatNumber(summary.failed)}
+          />
+        </StatGrid>
+      ) : null}
+      <div className="filters filters-card">
         <Select
           label={t("common.column.state")}
           value={state}
@@ -185,6 +242,19 @@ export function RunnersPage() {
           disabled={hasStateFilter}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
+        {hasActiveFilters ? (
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={() => {
+              setState(ALL);
+              setProfileId("");
+              setIncludeEnded(false);
+            }}
+          >
+            {t("common.clearFilters")}
+          </Button>
+        ) : null}
       </div>
       <RunnerProfileNotice query={profiles} />
       <QueryBoundary query={list} loading={t("runners.loading")}>

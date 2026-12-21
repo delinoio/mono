@@ -173,28 +173,38 @@ export function SetupGuide({ organizationId }: { organizationId: string }) {
   if (guidance === undefined) return null;
   const nextIndex = ORDER.indexOf(guidance.step);
   return (
-    <section className="section" aria-labelledby="setup-title">
-      <h2 id="setup-title">{t("setup.title")}</h2>
+    <section className="section setup-card" aria-labelledby="setup-title">
+      <div className="section-header">
+        <h2 id="setup-title">{t("setup.title")}</h2>
+      </div>
       <ol className="setup-steps">
         {ORDER.map((step, index) => {
           const current = index === nextIndex;
           const text: StepText = current ? guidance.text : STEP_TEXT[step];
           const done = index < nextIndex;
           return (
-            <li key={step} className="setup-step" data-done={done}>
-              <span className="muted">
+            <li
+              key={step}
+              className="setup-step"
+              data-done={done}
+              data-current={current}
+            >
+              <span className="setup-step-badge">
                 {done
                   ? t("setup.stepDone")
                   : t("setup.stepNumber", { number: index + 1 })}
               </span>
-              <span>
+              <span className="setup-step-body">
                 <span className="setup-step-title">{t(text.title)}</span>
                 {current ? (
                   <>
-                    <br />
-                    <span className="muted">{t(text.detail)}</span>
-                    <br />
-                    <Link to={orgPath(text.route, organizationId)}>
+                    <span className="muted setup-step-detail">
+                      {t(text.detail)}
+                    </span>
+                    <Link
+                      className="setup-step-cta"
+                      to={orgPath(text.route, organizationId)}
+                    >
                       {t(text.action ?? text.title)}
                     </Link>
                   </>

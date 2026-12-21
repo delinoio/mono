@@ -666,7 +666,9 @@ describe("leave organization confirmation", () => {
         await window.sandrunRefreshLeaveRole(ownerRole);
         return null;
       }, Role.OWNER);
-      await expect(navigation.getByText("· Owner")).toBeVisible();
+      await expect(
+        navigation.getByText("Owner", { exact: true }),
+      ).toBeVisible();
       await browser.evaluate(() => {
         window.sandrunStaleLeaveConfirm!.click();
         delete window.sandrunStaleLeaveConfirm;
@@ -1059,7 +1061,10 @@ describe("organizations", () => {
       await app.open(path);
       await expect(
         screen.getByRole("navigation", "Organization"),
-      ).toContainText("Globex · Admin");
+      ).toContainText("Globex");
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Admin");
       await expect(
         screen.getByRole("heading", "Settings", { level: 1 }),
       ).toBeVisible();

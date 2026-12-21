@@ -3,6 +3,7 @@ import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DelinoLogoMark } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
@@ -333,7 +334,10 @@ function SignIn({
     <>
       <SignedOutTopBar />
       <main className="sign-in">
-        <h1>SandRun</h1>
+        <div className="sign-in-brand">
+          <DelinoLogoMark className="sign-in-logo" />
+          <h1>SandRun</h1>
+        </div>
         <p className="muted">{t("signIn.tagline")}</p>
         {/* The SDK clears the local session before it contacts the provider,
             so a failed shared sign-out lands here, where the user has no

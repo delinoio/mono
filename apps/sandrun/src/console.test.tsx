@@ -1324,7 +1324,7 @@ describe("leave organization confirmation", () => {
       const navigation = screen.getByRole("navigation", {
         name: "Organization",
       });
-      await within(navigation).findByText("· Owner");
+      await within(navigation).findByText("Owner");
       await click(staleConfirm);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
@@ -8050,7 +8050,7 @@ describe("overview", () => {
 
       await act(async () => completeSnapshot());
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
-        "accent",
+        "success",
       );
       expect(screen.getByText("No request is waiting")).toBeTruthy();
       expect(
@@ -8120,7 +8120,7 @@ describe("overview", () => {
         screen.getByText("Warm", { selector: "dt" }).nextElementSibling
           ?.textContent;
       const live = await status.findByText("Live");
-      expect(live.getAttribute("data-variant")).toBe("accent");
+      expect(live.getAttribute("data-variant")).toBe("success");
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
 
@@ -8146,7 +8146,7 @@ describe("overview", () => {
 
       await act(async () => completeSnapshot());
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
-        "accent",
+        "success",
       );
       expect(screen.getByText("No request is waiting")).toBeTruthy();
       expect(warmCount()).toBe("0");

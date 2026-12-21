@@ -28,6 +28,7 @@ import { SetupEmpty } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  CopyValue,
   ListPagination,
   PageHeader,
   QueryBoundary,
@@ -67,6 +68,7 @@ export function DevSessionsPage() {
   const [owner, setOwner] = useState<OwnerFilter>(OwnerFilter.Everyone);
   const [includeEnded, setIncludeEnded] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
+  const [showQuickStart, setShowQuickStart] = useState(true);
   const { members } = useMembers(organizationId);
   const names = useMemo(
     () => new Map(members.map((member) => [member.userId, member.displayName])),
@@ -126,7 +128,62 @@ export function DevSessionsPage() {
         title={t("devSessions.title")}
         description={t("devSessions.description")}
       />
-      <div className="filters">
+      <section
+        className="section quickstart-card"
+        aria-labelledby="dev-quickstart-title"
+      >
+        <div className="section-header">
+          <div>
+            <h2 id="dev-quickstart-title">
+              {t("devSessions.quickStart.title")}
+            </h2>
+            <p className="muted section-description">
+              {t("devSessions.quickStart.description")}
+            </p>
+          </div>
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={() => setShowQuickStart((current) => !current)}
+          >
+            {showQuickStart
+              ? t("devSessions.quickStart.hide")
+              : t("devSessions.quickStart.show")}
+          </Button>
+        </div>
+        {showQuickStart ? (
+          <div className="quickstart-body">
+            <div className="quickstart-command">
+              <span className="quickstart-label">
+                {t("devSessions.quickStart.cliLabel")}
+              </span>
+              <CopyValue
+                label={t("devSessions.quickStart.cliLabel")}
+                value="sandrun session create"
+              />
+            </div>
+            <div className="quickstart-command">
+              <span className="quickstart-label">
+                {t("devSessions.quickStart.mcpLabel")}
+              </span>
+              <CopyValue
+                label={t("devSessions.quickStart.mcpLabel")}
+                value="sandrun mcp"
+              />
+            </div>
+            <p className="muted quickstart-hint">
+              {rich("devSessions.empty.apiKey", {
+                link: (
+                  <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
+                    {t("devSessions.empty.apiKeyLink")}
+                  </Link>
+                ),
+              })}
+            </p>
+          </div>
+        ) : null}
+      </section>
+      <div className="filters filters-card">
         <Select
           label={t("devSessions.filter.owner")}
           value={owner}

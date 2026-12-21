@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
+import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import {
@@ -26,11 +31,14 @@ import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
+  copyText,
   CopyValue,
+  Empty,
   FormDialog,
   Loading,
   PageHeader,
   QueryBoundary,
+  StateBadge,
   showsFullError,
   usableQueryData,
 } from "../components/ui.tsx";
@@ -60,6 +68,8 @@ import {
   useRunnerProfiles,
 } from "../runner-profiles.ts";
 import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
+
+const ALL_WORKLOADS = "all";
 
 const KINDS = [
   WorkloadKind.GITHUB_JOB,
@@ -149,6 +159,7 @@ export function ProfilesPage() {
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
   const [deleting, setDeleting] = useState<RunnerProfile>();
+  const [workloadFilter, setWorkloadFilter] = useState<string>(ALL_WORKLOADS);
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
     profile: RunnerProfile,
@@ -207,105 +218,167 @@ export function ProfilesPage() {
         errorTitle={t("profiles.loadFailed")}
       >
         {(profiles) => {
-          return profiles.length === 0 ? (
-            <SetupEmpty
-              organizationId={organizationId}
-              title={t("profiles.empty.title")}
-              hiddenStep={admin ? undefined : SetupStep.CreateRunnerProfile}
-            >
-              {admin ? t("profiles.empty.admin") : t("profiles.empty.member")}
-            </SetupEmpty>
-          ) : (
-            <ul className="list" aria-label={t("profiles.title")}>
-              {profiles.map((p) => (
-                <li key={p.runnerProfileId} className="list-row">
-                  <div className="list-main">
-                    <span className="list-title profile-title">
-                      {p.name} · {t(labels.workloadKind[p.workloadKind])} ·{" "}
-                      {guestOsName(p.guestOs, t)}
-                    </span>
-                    <span className="muted">
-                      {[
-                        p.source.case === "ownsandTemplateId"
-                          ? t("profiles.item.template", { id: p.source.value })
-                          : t("profiles.item.baseImage"),
-                        t("profiles.item.vcpus", {
-                          count: formatNumber(p.resources?.vcpuCount ?? 0),
-                        }),
-                        t("profiles.item.memory", {
-                          mib: formatNumber(p.resources?.memoryMib ?? 0n),
-                        }),
-                        t("profiles.item.disk", {
-                          gib: formatNumber(p.resources?.diskGib ?? 0n),
-                        }),
-                        t(PRIORITY_SUMMARY[p.priority]),
-                        t("profiles.item.warm", {
-                          count: formatNumber(p.warmCount),
-                        }),
-                        t("profiles.item.maxQueueWait", {
-                          duration: formatDuration(p.maxQueueWait, i18n),
-                        }),
-                      ].join(" · ")}
-                    </span>
-                    {p.guestOs === GuestOs.WINDOWS ? (
-                      <span className="muted" role="note">
-                        {t("profiles.item.windowsUnsupported")}
-                      </span>
-                    ) : null}
-                    {p.workloadKind === WorkloadKind.GITHUB_JOB &&
-                    p.githubLabel !== "" ? (
-                      <span>
-                        runs-on:{" "}
-                        <CopyValue
-                          label={t("profiles.item.runsOnLabel", {
-                            name: p.name,
-                          })}
-                          value={p.githubLabel}
-                        />
-                      </span>
-                    ) : null}
-                    {p.workloadKind === WorkloadKind.AGENT_SESSION ? (
-                      <span className="muted profile-integration">
-                        {t("profiles.item.integration", {
-                          name:
-                            integrationNames.get(p.agentIntegrationId) ??
-                            p.agentIntegrationId,
-                        })}
-                      </span>
-                    ) : null}
-                    {p.workloadKind === WorkloadKind.DEV_SESSION ? (
-                      <span className="muted">
-                        {rich("profiles.item.workspace", {
-                          path: (
-                            <code className="profile-workspace-path">
-                              {p.workspacePath}
-                            </code>
-                          ),
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                  {admin ? (
-                    <div className="list-actions">
-                      <Button
-                        variant={ButtonVariant.Secondary}
-                        size={ButtonSize.Small}
-                        onClick={() => setEditing(p)}
-                      >
-                        {t("profiles.edit")}
-                      </Button>
-                      <Button
-                        variant={ButtonVariant.Danger}
-                        size={ButtonSize.Small}
-                        onClick={() => setDeleting(p)}
-                      >
-                        {t("common.delete")}
-                      </Button>
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+          if (profiles.length === 0) {
+            return (
+              <SetupEmpty
+                organizationId={organizationId}
+                title={t("profiles.empty.title")}
+                hiddenStep={admin ? undefined : SetupStep.CreateRunnerProfile}
+              >
+                {admin ? t("profiles.empty.admin") : t("profiles.empty.member")}
+              </SetupEmpty>
+            );
+          }
+          const filtered =
+            workloadFilter === ALL_WORKLOADS
+              ? profiles
+              : profiles.filter(
+                  (p) => String(p.workloadKind) === workloadFilter,
+                );
+          return (
+            <>
+              <div className="tabs-toolbar">
+                <SegmentedControl
+                  aria-label={t("profiles.filter.workloadLabel")}
+                  value={workloadFilter}
+                  onValueChange={(value) => {
+                    if (value) setWorkloadFilter(value);
+                  }}
+                >
+                  <SegmentedControlItem value={ALL_WORKLOADS}>
+                    {t("profiles.filter.allWorkloads")}
+                  </SegmentedControlItem>
+                  {KINDS.map((kind) => (
+                    <SegmentedControlItem key={kind} value={String(kind)}>
+                      {t(labels.workloadKind[kind])}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+              {filtered.length === 0 ? (
+                <Empty title={t("profiles.empty.filteredTitle")}>
+                  {t("profiles.empty.filteredDescription")}
+                </Empty>
+              ) : (
+                <ul
+                  className="list profile-grid"
+                  aria-label={t("profiles.title")}
+                >
+                  {filtered.map((p) => (
+                    <li
+                      key={p.runnerProfileId}
+                      className="list-row profile-card"
+                    >
+                      <div className="list-main profile-card-main">
+                        <div className="profile-card-head">
+                          <span className="list-title profile-title">
+                            {p.name} · {t(labels.workloadKind[p.workloadKind])}{" "}
+                            · {guestOsName(p.guestOs, t)}
+                          </span>
+                          <StateBadge
+                            text={t(labels.priority[p.priority])}
+                            tone={
+                              p.priority === Priority.HIGH
+                                ? BadgeVariant.AccentSubtle
+                                : BadgeVariant.Neutral
+                            }
+                          />
+                        </div>
+                        <span className="muted profile-spec-summary">
+                          {[
+                            p.source.case === "ownsandTemplateId"
+                              ? t("profiles.item.template", {
+                                  id: p.source.value,
+                                })
+                              : t("profiles.item.baseImage"),
+                            t("profiles.item.vcpus", {
+                              count: formatNumber(p.resources?.vcpuCount ?? 0),
+                            }),
+                            t("profiles.item.memory", {
+                              mib: formatNumber(p.resources?.memoryMib ?? 0n),
+                            }),
+                            t("profiles.item.disk", {
+                              gib: formatNumber(p.resources?.diskGib ?? 0n),
+                            }),
+                            t(PRIORITY_SUMMARY[p.priority]),
+                            t("profiles.item.warm", {
+                              count: formatNumber(p.warmCount),
+                            }),
+                            t("profiles.item.maxQueueWait", {
+                              duration: formatDuration(p.maxQueueWait, i18n),
+                            }),
+                          ].join(" · ")}
+                        </span>
+                        {p.guestOs === GuestOs.WINDOWS ? (
+                          <span className="profile-warning" role="note">
+                            {t("profiles.item.windowsUnsupported")}
+                          </span>
+                        ) : null}
+                        {p.workloadKind === WorkloadKind.GITHUB_JOB &&
+                        p.githubLabel !== "" ? (
+                          <span className="profile-meta-chip">
+                            runs-on:{" "}
+                            <CopyValue
+                              label={t("profiles.item.runsOnLabel", {
+                                name: p.name,
+                              })}
+                              value={p.githubLabel}
+                            />
+                          </span>
+                        ) : null}
+                        {p.workloadKind === WorkloadKind.AGENT_SESSION ? (
+                          <span className="muted profile-integration">
+                            {t("profiles.item.integration", {
+                              name:
+                                integrationNames.get(p.agentIntegrationId) ??
+                                p.agentIntegrationId,
+                            })}
+                          </span>
+                        ) : null}
+                        {p.workloadKind === WorkloadKind.DEV_SESSION ? (
+                          <span className="muted">
+                            {rich("profiles.item.workspace", {
+                              path: (
+                                <code className="profile-workspace-path">
+                                  {p.workspacePath}
+                                </code>
+                              ),
+                            })}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="list-actions profile-card-actions">
+                        <Button
+                          variant={ButtonVariant.Secondary}
+                          size={ButtonSize.Small}
+                          onClick={() => void copyText(p.runnerProfileId, t)}
+                        >
+                          {t("profiles.copyId")}
+                        </Button>
+                        {admin ? (
+                          <>
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              onClick={() => setEditing(p)}
+                            >
+                              {t("profiles.edit")}
+                            </Button>
+                            <Button
+                              variant={ButtonVariant.Danger}
+                              size={ButtonSize.Small}
+                              onClick={() => setDeleting(p)}
+                            >
+                              {t("common.delete")}
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           );
         }}
       </QueryBoundary>

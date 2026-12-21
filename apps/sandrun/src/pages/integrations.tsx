@@ -18,6 +18,10 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import {
@@ -48,7 +52,14 @@ import {
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   invalidateServices,
   isAgentIntegrationAbsent,
@@ -93,20 +104,229 @@ import { externalNavigation } from "../navigation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
+enum IntegrationTab {
+  All = "all",
+  OwnSand = "ownsand",
+  GitHub = "github",
+  Agents = "agents",
+}
+
+function readIntegrationTab(): IntegrationTab {
+  if (typeof window === "undefined") return IntegrationTab.All;
+  const value = new URLSearchParams(window.location.search).get("tab");
+  if (
+    value === IntegrationTab.OwnSand ||
+    value === IntegrationTab.GitHub ||
+    value === IntegrationTab.Agents
+  ) {
+    return value;
+  }
+  return IntegrationTab.All;
+}
+
 /** Route `integrations`: the OwnSand link, GitHub and agent integrations. */
 export function IntegrationsPage() {
-  const { t } = useI18n();
-  const { role } = useOrg();
+  const { t, plural } = useI18n();
+  const { organizationId, role } = useOrg();
+  const transport = useTransport();
   const admin = can(role, Permission.ManageIntegrations);
+  const [tab, setTab] = useState<IntegrationTab>(readIntegrationTab);
+
+  useEffect(() => {
+    const onPop = () => setTab(readIntegrationTab());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const selectTab = (next: IntegrationTab) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    if (next === IntegrationTab.All) {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", next);
+    }
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  };
+
+  // Share the exact query keys of the three sections below so the summary
+  // strip adds zero extra RPCs.
+  const linkQuery = useQuery(OwnSandLinkService.method.getOwnSandLink, {
+    organizationId,
+  });
+  const githubQuery = useInfiniteQuery(
+    createInfiniteQueryOptions(
+      GitHubService.method.listGitHubInstallations,
+      { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
+      {
+        transport,
+        pageParamKey: "pageToken",
+        getNextPageParam: (page) => page.nextPageToken || undefined,
+      },
+    ),
+  );
+  const agents = useAgentIntegrations(organizationId);
+
+  const ownSandLink = usableQueryData(linkQuery)?.link;
+  const githubInstallations = useMemo(() => {
+    const data = usableQueryData(githubQuery);
+    const unique = new Map<string, GitHubInstallation>();
+    for (const page of data?.pages ?? []) {
+      for (const installation of page.installations) {
+        unique.set(installation.installationId, installation);
+      }
+    }
+    return unique;
+  }, [githubQuery]);
+  const agentCount = agents.integrations.length;
+
+  const ownSandTone =
+    ownSandLink?.state === OwnSandLinkState.ACTIVE
+      ? BadgeVariant.Success
+      : ownSandLink?.state === OwnSandLinkState.INVALID
+        ? BadgeVariant.DangerSubtle
+        : BadgeVariant.Neutral;
+  const ownSandStatusText =
+    ownSandLink === undefined
+      ? t("integrations.summary.notLinked")
+      : t(labels.ownSandLinkState[ownSandLink.state]);
+
   return (
     <>
       <PageHeader
         title={t("integrations.title")}
         description={t("integrations.description")}
       />
-      <OwnSandLinkSection admin={admin} />
-      <GitHubSection admin={admin} />
-      <AgentIntegrationsSection admin={admin} />
+      <div
+        className="integration-summary-grid"
+        role="region"
+        aria-label={t("integrations.summary.region")}
+      >
+        <button
+          type="button"
+          className="integration-summary-card"
+          data-selected={tab === IntegrationTab.OwnSand}
+          onClick={() =>
+            selectTab(
+              tab === IntegrationTab.OwnSand
+                ? IntegrationTab.All
+                : IntegrationTab.OwnSand,
+            )
+          }
+        >
+          <span className="integration-summary-head">
+            <span className="integration-summary-name">
+              {t("integrations.tabs.ownSand")}
+            </span>
+            <StateBadge text={ownSandStatusText} tone={ownSandTone} />
+          </span>
+          <span className="muted integration-summary-meta">
+            {ownSandLink === undefined
+              ? t("integrations.summary.ownSandEmpty")
+              : ownSandLink.state === OwnSandLinkState.INVALID
+                ? t("integrations.summary.ownSandInvalid")
+                : t("integrations.summary.ownSandActive")}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="integration-summary-card"
+          data-selected={tab === IntegrationTab.GitHub}
+          onClick={() =>
+            selectTab(
+              tab === IntegrationTab.GitHub
+                ? IntegrationTab.All
+                : IntegrationTab.GitHub,
+            )
+          }
+        >
+          <span className="integration-summary-head">
+            <span className="integration-summary-name">GitHub</span>
+            <StateBadge
+              text={
+                githubInstallations.size > 0
+                  ? t("integrations.summary.connected")
+                  : t("integrations.summary.notConnected")
+              }
+              tone={
+                githubInstallations.size > 0
+                  ? BadgeVariant.Success
+                  : BadgeVariant.Neutral
+              }
+            />
+          </span>
+          <span className="muted integration-summary-meta">
+            {plural(
+              "integrations.summary.githubCount",
+              githubInstallations.size,
+            )}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="integration-summary-card"
+          data-selected={tab === IntegrationTab.Agents}
+          onClick={() =>
+            selectTab(
+              tab === IntegrationTab.Agents
+                ? IntegrationTab.All
+                : IntegrationTab.Agents,
+            )
+          }
+        >
+          <span className="integration-summary-head">
+            <span className="integration-summary-name">
+              {t("integrations.tabs.agents")}
+            </span>
+            <StateBadge
+              text={
+                agentCount > 0
+                  ? t("integrations.summary.configured")
+                  : t("integrations.summary.notConfigured")
+              }
+              tone={
+                agentCount > 0
+                  ? BadgeVariant.AccentSubtle
+                  : BadgeVariant.Neutral
+              }
+            />
+          </span>
+          <span className="muted integration-summary-meta">
+            {plural("integrations.summary.agentCount", agentCount)}
+          </span>
+        </button>
+      </div>
+      <div className="tabs-toolbar">
+        <SegmentedControl
+          aria-label={t("integrations.tabs.label")}
+          value={tab}
+          onValueChange={(value) => {
+            if (value) selectTab(value as IntegrationTab);
+          }}
+        >
+          <SegmentedControlItem value={IntegrationTab.All}>
+            {t("integrations.tabs.all")}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={IntegrationTab.OwnSand}>
+            {t("integrations.tabs.ownSand")}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={IntegrationTab.GitHub}>
+            GitHub
+          </SegmentedControlItem>
+          <SegmentedControlItem value={IntegrationTab.Agents}>
+            {t("integrations.tabs.agents")}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
+        <OwnSandLinkSection admin={admin} />
+      ) : null}
+      {tab === IntegrationTab.All || tab === IntegrationTab.GitHub ? (
+        <GitHubSection admin={admin} />
+      ) : null}
+      {tab === IntegrationTab.All || tab === IntegrationTab.Agents ? (
+        <AgentIntegrationsSection admin={admin} />
+      ) : null}
     </>
   );
 }
@@ -294,8 +514,8 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                     text={t(labels.ownSandLinkState[current.state])}
                     tone={
                       current.state === OwnSandLinkState.INVALID
-                        ? BadgeVariant.Danger
-                        : BadgeVariant.Accent
+                        ? BadgeVariant.DangerSubtle
+                        : BadgeVariant.Success
                     }
                   />
                 </Detail>
