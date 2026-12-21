@@ -99,7 +99,9 @@ jobs:
       fail-fast: false
       matrix:
         # Keep the Accounts, OwnSand and SandRun suites on separate Postgres instances.
-        shard: [core, ownsand, sandrun, servers]
+        # The SandRun layer tests also compete with its API and GitHub tests
+        # for CPU and database I/O when they share a runner.
+        shard: [core, ownsand, sandrun, sandrun-layers, servers]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -202,6 +204,7 @@ jobs:
             [[ -n "$package" ]] || continue
             case "$package/" in
               github.com/delinoio/mono/servers/ownsand-api/*) shard=ownsand ;;
+              github.com/delinoio/mono/servers/sandrun-api/internal/layers/*) shard=sandrun-layers ;;
               github.com/delinoio/mono/servers/sandrun-api/*) shard=sandrun ;;
               github.com/delinoio/mono/servers/*) shard=servers ;;
               *) shard=core ;;
