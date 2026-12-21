@@ -101,12 +101,18 @@ func deleteSandboxAndWait(t *testing.T, org *testenv.Org, sandboxID string) {
 // macSnapshotCreate creates a sandbox from the snapshot, on deviceID when it
 // is not empty.
 func macSnapshotCreate(org *testenv.Org, snapID, deviceID string) (*ownsandv1.Sandbox, error) {
+	return macSnapshotCreateWithContext(context.Background(), org, snapID, deviceID)
+}
+
+// macSnapshotCreateWithContext is macSnapshotCreate with a caller-owned
+// context: canceling ctx cancels the pending CreateSandbox RPC.
+func macSnapshotCreateWithContext(ctx context.Context, org *testenv.Org, snapID, deviceID string) (*ownsandv1.Sandbox, error) {
 	req := macCreateReq(org.ID)
 	req.Source = &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_SnapshotId{SnapshotId: snapID}}
 	if deviceID != "" {
 		req.Placement = &ownsandv1.Placement{DeviceId: &deviceID}
 	}
-	resp, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(req))
+	resp, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
 	if err != nil {
 		return nil, err
 	}
