@@ -22,7 +22,11 @@ permissions:
 jobs:
   flaky-test:
     runs-on: ubuntu-latest
-    # Twenty fresh runs of a large browser test file take about two hours.
+    strategy:
+      fail-fast: true
+      matrix:
+        # Split the repetitions of even a single large browser test file.
+        batch: ${{ fromJSON(contains(inputs.flakyRunners, 'e2e') && '[1,2,3,4]' || '[1]') }}
     timeout-minutes: ${{ contains(inputs.flakyRunners, 'e2e') && 360 || 60 }}
     outputs:
       result: ${{ job.status }}
@@ -49,6 +53,7 @@ jobs:
     env:
       CI_BASE: ${{ inputs.base }}
       CI_HEAD: ${{ inputs.head }}
+      FLAKY_BATCH: ${{ matrix.batch }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -129,6 +134,7 @@ jobs:
         run: |
           {
             echo "Comparison: $CI_BASE..$CI_HEAD"
-            echo 'Commands: node scripts/ci/flaky-test.mjs [--browser] (20 runs, stop on first failure)'
+            echo "Batch: $FLAKY_BATCH"
+            echo 'Commands: node scripts/ci/flaky-test.mjs [--browser] (20 runs across all batches, stop on first failure)'
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
