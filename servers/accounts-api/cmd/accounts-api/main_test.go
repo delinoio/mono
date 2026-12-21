@@ -713,6 +713,11 @@ type readDeadlineListener struct {
 	armed int
 	// current is the last deadline programmed on the connection.
 	current time.Time
+	// abortPending is true from just before the TCP setter installs the
+	// deadline that net/http programs to abort its background read until the
+	// next deadline is recorded. The aborted read can fail before record runs,
+	// while current still holds the previous deadline.
+	abortPending bool
 	// reads holds every server read that returned bytes, in call order.
 	reads []readDeadlineRead
 	// pauseAfterInstall simulates a scheduler pause of the observer between the
@@ -805,8 +810,27 @@ func (l *readDeadlineListener) record(requestedAt, deadline time.Time) readDeadl
 		l.armed++
 	}
 	l.current = deadline
+	l.abortPending = false
 	l.events = append(l.events, event)
 	return event
+}
+
+// announceInstall tells the observer that the TCP setter is about to install
+// deadline. Only the deadline that aborts the background read needs it: the read
+// fails as soon as the setter installs it, so the observer cannot wait for record
+// to learn why the read failed.
+func (l *readDeadlineListener) announceInstall(deadline time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.abortPending = deadline.Equal(netHTTPAbortReadDeadline)
+}
+
+// readAbortInProgress reports whether the deadline that aborts the background
+// read is installed or is being installed.
+func (l *readDeadlineListener) readAbortInProgress() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.abortPending || l.current.Equal(netHTTPAbortReadDeadline)
 }
 
 // pauseFor returns the observer pause that applies to the next programmed
@@ -882,7 +906,9 @@ type readDeadlineConn struct {
 
 func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
 	requestedAt := time.Now()
+	c.listener.announceInstall(deadline)
 	if err := c.TCPConn.SetReadDeadline(deadline); err != nil {
+		c.listener.announceInstall(time.Time{})
 		return err
 	}
 	if pause := c.listener.pauseFor(deadline); pause > 0 {
@@ -899,9 +925,12 @@ func (c *readDeadlineConn) Read(p []byte) (int, error) {
 		c.listener.recordRead(at, n)
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		if deadline := c.listener.currentDeadline(); !deadline.Equal(netHTTPAbortReadDeadline) {
+		// The abort deadline may not be recorded yet, so ask the observer
+		// before the deadline: reading current first would report the previous
+		// deadline as a server read timeout.
+		if !c.listener.readAbortInProgress() {
 			select {
-			case c.listener.timedOut <- readDeadlineTimeout{at: at, deadline: deadline}:
+			case c.listener.timedOut <- readDeadlineTimeout{at: at, deadline: c.listener.currentDeadline()}:
 			default:
 			}
 		}

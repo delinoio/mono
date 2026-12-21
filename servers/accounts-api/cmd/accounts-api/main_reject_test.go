@@ -599,9 +599,28 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 // extend it. The record measures the time since that start, not since the late
 // byte.
 func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testing.T) {
+	partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t, nil)
+}
+
+// TestNewServerPartialHeadBufferedKeepsItsStartWithALateAbortObserver stalls
+// the observer after the TCP setter installed the deadline that net/http
+// programs to abort its background read. The aborted read fails before the
+// observer records that deadline. The fixture must not report this failure as
+// a server read timeout.
+func TestNewServerPartialHeadBufferedKeepsItsStartWithALateAbortObserver(t *testing.T) {
+	partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t, map[readDeadlinePhase]time.Duration{
+		readDeadlinePhaseLater: 200 * time.Millisecond,
+	})
+}
+
+func partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t *testing.T, pauses map[readDeadlinePhase]time.Duration) {
+	t.Helper()
 	const headerTimeout = 1500 * time.Millisecond
 	const waitLimit = 10 * time.Second
 	addr, logs, observed := startReadDeadlineServer(t, headerTimeout, readTimeout)
+	for phase, pause := range pauses {
+		observed.pauseObserverAfterInstall(phase, pause)
+	}
 	terminal := observed.terminal
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
