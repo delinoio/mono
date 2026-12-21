@@ -805,7 +805,16 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
   const groups = {
     core: ["cmds/ownsand-agent", "new/pkg"],
     ownsand: ["servers/ownsand-api", "servers/ownsand-api/internal/api"],
-    sandrun: ["servers/sandrun-api", "servers/sandrun-api/internal/layers"],
+    sandrun: [
+      "servers/sandrun-api",
+      "servers/sandrun-api/internal/api",
+      "servers/sandrun-api/internal/github",
+      "servers/sandrun-api/internal/layers-next",
+    ],
+    "sandrun-layers": [
+      "servers/sandrun-api/internal/layers",
+      "servers/sandrun-api/internal/layers/subpackage",
+    ],
     servers: [
       "servers/accounts-api/internal/billing",
       "servers/ownsand-api-next",
