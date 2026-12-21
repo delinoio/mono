@@ -213,11 +213,12 @@ func TestTokenSourceStopsAfterTenRedirects(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	src := NewTokenSource(redirectTokenConfig(srv.URL+"/oidc/token", nil))
-	if _, err := src.Token(context.Background()); err == nil || errors.Is(err, errCrossOriginRedirect) {
+	_, err := src.Token(context.Background())
+	if err == nil || errors.Is(err, errCrossOriginRedirect) {
 		t.Fatalf("error = %v, want the redirect limit error", err)
 	}
 	if got := hits.Load(); got != 10 {
-		t.Fatalf("requests = %d, want 10 (the first request and 9 redirects)", got)
+		t.Fatalf("requests = %d, want 10 (the first request and 9 redirects); error = %v", got, err)
 	}
 }
 
@@ -234,7 +235,9 @@ func TestSuppliedHTTPClientKeepsItsRedirectPolicy(t *testing.T) {
 	}))
 	t.Cleanup(origin.Close)
 
-	supplied := &http.Client{Timeout: time.Minute}
+	// The supplied client has its own transport: a shared one would be closed
+	// by the httptest servers that other parallel tests close.
+	supplied := &http.Client{Timeout: time.Minute, Transport: http.DefaultTransport.(*http.Transport).Clone()}
 	src := NewTokenSource(redirectTokenConfig(origin.URL+"/oidc/token", supplied))
 	if token, err := src.Token(context.Background()); token != "redirect-token" || err != nil {
 		t.Fatalf("token = %q, error = %v", token, err)
@@ -250,8 +253,15 @@ func TestSuppliedHTTPClientKeepsItsRedirectPolicy(t *testing.T) {
 func TestDefaultHTTPClientKeepsTheTimeout(t *testing.T) {
 	t.Parallel()
 
-	if client := newDefaultHTTPClient(); client.Timeout != 30*time.Second || client.CheckRedirect == nil {
+	client := newDefaultHTTPClient()
+	if client.Timeout != 30*time.Second || client.CheckRedirect == nil {
 		t.Fatalf("default client = %+v", client)
+	}
+	// A shared connection pool is closed by the httptest servers that other
+	// tests close, which fails requests of this client in the middle of a
+	// redirect chain.
+	if client.Transport == nil || client.Transport == http.DefaultTransport {
+		t.Fatalf("default client transport = %v, want its own transport", client.Transport)
 	}
 }
 
