@@ -315,29 +315,32 @@ func TestRequestLogOnPanic(t *testing.T) {
 		wantStatus     int
 		wantBytes      int
 		wantClientBody int
+		// wantClientStatus is the status the client received: zero when the
+		// connection closes before any final response, so the GET itself fails.
+		wantClientStatus int
 	}{
 		{"before any write", func(http.ResponseWriter, *http.Request) {
 			panic("boom")
-		}, http.StatusInternalServerError, 0, 0},
+		}, http.StatusInternalServerError, 0, 0, 0},
 		{"after committed status", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 			panic("boom")
-		}, http.StatusAccepted, 0, 0},
+		}, http.StatusAccepted, 0, 0, 0},
 		{"after body write", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("partial"))
 			panic("boom")
-		}, http.StatusOK, len("partial"), 0},
+		}, http.StatusOK, len("partial"), 0, 0},
 		{"after body write and flush", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("partial"))
 			flushOrPanic(w)
 			panic("boom")
-		}, http.StatusOK, len("partial"), len("partial")},
+		}, http.StatusOK, len("partial"), len("partial"), http.StatusOK},
 		{"flush then more body", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("partial"))
 			flushOrPanic(w)
 			_, _ = w.Write([]byte("abc"))
 			panic("boom")
-		}, http.StatusOK, len("partial") + len("abc"), len("partial")},
+		}, http.StatusOK, len("partial") + len("abc"), len("partial"), http.StatusOK},
 		{"full buffer plus one byte", func(w http.ResponseWriter, _ *http.Request) {
 			// The first write fills the 2048-byte net/http buffer exactly. The
 			// second write forces net/http to send that buffer and keep the one
@@ -345,24 +348,38 @@ func TestRequestLogOnPanic(t *testing.T) {
 			_, _ = w.Write(bytes.Repeat([]byte("x"), 2048))
 			_, _ = w.Write([]byte("y"))
 			panic("boom")
-		}, http.StatusOK, 2049, 2048},
-		{"invalid status 0", invalidStatusHandler(0), http.StatusInternalServerError, 0, 0},
-		{"invalid status 99", invalidStatusHandler(99), http.StatusInternalServerError, 0, 0},
-		{"invalid status -1", invalidStatusHandler(-1), http.StatusInternalServerError, 0, 0},
-		{"invalid status 1000", invalidStatusHandler(1000), http.StatusInternalServerError, 0, 0},
-		{"invalid status 99999", invalidStatusHandler(99999), http.StatusInternalServerError, 0, 0},
+		}, http.StatusOK, 2049, 2048, http.StatusOK},
+		{"invalid status 0", invalidStatusHandler(0), http.StatusInternalServerError, 0, 0, 0},
+		{"invalid status 99", invalidStatusHandler(99), http.StatusInternalServerError, 0, 0, 0},
+		{"invalid status -1", invalidStatusHandler(-1), http.StatusInternalServerError, 0, 0, 0},
+		{"invalid status 1000", invalidStatusHandler(1000), http.StatusInternalServerError, 0, 0, 0},
+		{"invalid status 99999", invalidStatusHandler(99999), http.StatusInternalServerError, 0, 0, 0},
 		{"abort handler", func(http.ResponseWriter, *http.Request) {
 			panic(http.ErrAbortHandler)
-		}, http.StatusInternalServerError, 0, 0},
+		}, http.StatusInternalServerError, 0, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clientErr, clientStatus, bodyErr, clientBody, records := serveCommittedRequest(t, tc.handler)
 			// net/http recovers the re-raised panic by closing the connection.
-			// Without a flushed header the client sees a transport error rather
-			// than a 500 status; with one it sees the status followed by a body
-			// read error.
-			if clientErr == nil && bodyErr == nil {
-				t.Errorf("client status = %d with a complete body, want an error from the aborted connection", clientStatus)
+			// Without a flushed header the GET fails with a transport error and
+			// the client has no status. With one, the GET succeeds with that
+			// status and the body read fails. The phases are told apart by which
+			// error is set and by the status, not by the platform-specific text
+			// of the error.
+			if clientStatus != tc.wantClientStatus {
+				t.Errorf("client status = %d, want %d", clientStatus, tc.wantClientStatus)
+			}
+			if tc.wantClientStatus == 0 {
+				if clientErr == nil {
+					t.Errorf("client error = nil, want the aborted connection to fail the GET before any response (body error = %v)", bodyErr)
+				}
+			} else {
+				if clientErr != nil {
+					t.Errorf("client error = %v, want a response with status %d", clientErr, tc.wantClientStatus)
+				}
+				if bodyErr == nil {
+					t.Errorf("body read error = nil, want an error from the aborted connection")
+				}
 			}
 			if clientBody != int64(tc.wantClientBody) {
 				t.Errorf("client received %d body bytes, want %d", clientBody, tc.wantClientBody)
