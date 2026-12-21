@@ -45,10 +45,16 @@ const lifecycleEvents = {
     });
   },
   remount: async () => {
-    await click(screen.getByRole("link", { name: "Delino Accounts" }));
+    await act(async () => {
+      window.history.pushState(null, "", "/unknown");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
     expect(screen.queryByRole("list", { name: "Billing accounts" })).toBeNull();
     // Client-side navigation remounts the list with the same QueryClient.
-    await click(screen.getByRole("link", { name: "Manage billing" }));
+    await act(async () => {
+      window.history.pushState(null, "", "/billing");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
   },
 };
 

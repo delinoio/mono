@@ -51,7 +51,7 @@ import {
   tokenFromFragment,
 } from "./invitation.ts";
 import { can, canManageMember, Permission } from "./roles.ts";
-import { parseRoute, RouteId, routePath } from "./router.tsx";
+import { BillingSection, parseRoute, RouteId, routePath } from "./router.tsx";
 import { sameBillingAccountId, uuidV7 } from "./uuid.ts";
 
 describe("routes", () => {
@@ -61,7 +61,54 @@ describe("routes", () => {
     ["/billing/", { id: RouteId.Billing }],
     ["/billing/invitations/accept", { id: RouteId.BillingInvitation }],
     ["/billing/invitations", { id: RouteId.NotFound }],
-    ["/billing/abc", { id: RouteId.BillingAccount, billingAccountId: "abc" }],
+    [
+      "/billing/abc",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Overview,
+      },
+    ],
+    [
+      "/billing/abc/usage",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Usage,
+      },
+    ],
+    [
+      "/billing/abc/organizations",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Organizations,
+      },
+    ],
+    [
+      "/billing/abc/members",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Members,
+      },
+    ],
+    [
+      "/billing/abc/invoices",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Invoices,
+      },
+    ],
+    [
+      "/billing/abc/settings",
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "abc",
+        section: BillingSection.Settings,
+      },
+    ],
     ["/billing/abc/def", { id: RouteId.NotFound }],
     ["/callback", { id: RouteId.Callback }],
     ["/account", { id: RouteId.NotFound }],
@@ -76,7 +123,21 @@ describe("routes", () => {
       { id: RouteId.Billing },
       { id: RouteId.BillingInvitation },
       { id: RouteId.Callback },
-      { id: RouteId.BillingAccount, billingAccountId: "a/b c" },
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "a/b c",
+        section: BillingSection.Overview,
+      },
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "a/b c",
+        section: BillingSection.Usage,
+      },
+      {
+        id: RouteId.BillingAccount,
+        billingAccountId: "a/b c",
+        section: BillingSection.Settings,
+      },
     ] as const) {
       expect(parseRoute(routePath(route))).toEqual(route);
     }

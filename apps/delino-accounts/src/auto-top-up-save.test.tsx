@@ -57,7 +57,7 @@ function savedApi(): FakeApi {
 async function renderSettings(api: FakeApi) {
   renderApp(`/billing/${ACCOUNT_ID}`, { api });
   await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
-  await click(await screen.findByRole("tab", { name: "Settings" }));
+  await click(await screen.findByRole("link", { name: "Settings" }));
   const amount = (await screen.findByRole("textbox", {
     name: "Top-up amount (USD)",
   })) as HTMLInputElement;

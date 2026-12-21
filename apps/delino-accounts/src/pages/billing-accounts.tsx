@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { Badge } from "delino-ui/badge";
+import {
+  BillingAccountRole,
+  BillingAccountService,
+} from "@delino/accounts-protos/v1/billing_account_pb";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { useState } from "react";
@@ -19,11 +23,10 @@ import {
   RefetchNotice,
 } from "../components/ui.tsx";
 import { checkAccountName } from "../forms.ts";
-import { useAllPages } from "../paging.ts";
-import { labels } from "../format.ts";
+import { formatDate, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, formatUsd } from "../money.ts";
-import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import { useAllPages } from "../paging.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 
 /** Route `billing`: the caller's billing accounts and account creation. */
@@ -38,9 +41,18 @@ export function BillingAccountsPage() {
     (account) => account.billingAccountId,
   );
   const [creating, setCreating] = useState(false);
-  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const { lang, t } = useI18n();
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered =
+    normalizedQuery === ""
+      ? accounts.items
+      : accounts.items.filter((account) =>
+          account.name.toLowerCase().includes(normalizedQuery),
+        );
+
   return (
-    <Page narrow>
+    <Page showSidebar>
       <PageHeader
         title={t("billingAccounts.title")}
         description={t("billingAccounts.description")}
@@ -61,27 +73,70 @@ export function BillingAccountsPage() {
         </Empty>
       ) : (
         <>
-          <ul
-            className="list"
-            role="list"
-            aria-label={t("billingAccounts.title")}
-          >
-            {accounts.items.map((account) => (
-              <li key={account.billingAccountId} className="list-row">
-                <Link
-                  to={routePath({
-                    id: RouteId.BillingAccount,
-                    billingAccountId: account.billingAccountId,
-                  })}
-                  className="list-link"
-                >
-                  <span className="list-title">{account.name}</span>
-                  <Badge>{t(labels.role(account.callerRole))}</Badge>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          {accounts.items.length > 1 ? (
+            <div className="search-bar">
+              <TextField
+                label={t("billingAccounts.search")}
+                placeholder={t("billingAccounts.searchPlaceholder")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                type="search"
+                autoComplete="off"
+              />
+            </div>
+          ) : null}
+          {filtered.length === 0 ? (
+            <Empty title={t("billingAccounts.noMatches")} />
+          ) : (
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("billingAccounts.title")}
+            >
+              {filtered.map((account) => (
+                <li key={account.billingAccountId} className="list-row">
+                  <Link
+                    to={routePath({
+                      id: RouteId.BillingAccount,
+                      billingAccountId: account.billingAccountId,
+                    })}
+                    className="list-link"
+                  >
+                    <div className="list-main">
+                      <span className="list-title">{account.name}</span>
+                      {account.createTime !== undefined ? (
+                        <span className="muted">
+                          {t("billingAccounts.created", {
+                            date: formatDate(account.createTime, lang),
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="list-actions">
+                      <Badge
+                        variant={
+                          account.callerRole === BillingAccountRole.OWNER
+                            ? BadgeVariant.AccentSubtle
+                            : BadgeVariant.Neutral
+                        }
+                      >
+                        {t(labels.role(account.callerRole))}
+                      </Badge>
+                      <span className="chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           <MorePages pages={accounts} />
+          <p className="pricing-callout muted">
+            {t("billingAccounts.pricingInfo", {
+              price: formatUsd(DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, lang),
+            })}
+          </p>
         </>
       )}
       <CreateBillingAccountDialog open={creating} onOpenChange={setCreating} />
@@ -89,7 +144,7 @@ export function BillingAccountsPage() {
   );
 }
 
-function CreateBillingAccountDialog({
+export function CreateBillingAccountDialog({
   open,
   onOpenChange,
 }: {

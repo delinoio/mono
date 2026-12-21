@@ -125,7 +125,7 @@ const FORMS: FormUnderTest[] = [
     async render(api) {
       renderApp(`/billing/${ACCOUNT_ID}`, { api });
       await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
-      await click(await screen.findByRole("tab", { name: "Members" }));
+      await click(await screen.findByRole("link", { name: "Members" }));
       await screen.findByRole("list", { name: "Pending invitations" });
     },
     openButton: () => screen.getByRole("button", { name: "Invite by email" }),
@@ -140,7 +140,7 @@ const FORMS: FormUnderTest[] = [
       expect(shownToasts()).toEqual([expect.stringMatching(this.toast(draft))]);
     },
     expectNoNavigation() {
-      expect(window.location.pathname).toBe(`/billing/${ACCOUNT_ID}`);
+      expect(window.location.pathname).toBe(`/billing/${ACCOUNT_ID}/members`);
     },
   },
   {

@@ -47,7 +47,7 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div>
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {description ? <p className="muted">{description}</p> : null}
       </div>
       {action ? <div className="page-header-action">{action}</div> : null}

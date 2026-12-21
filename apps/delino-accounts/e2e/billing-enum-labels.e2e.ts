@@ -167,9 +167,9 @@ describe("billing enum labels", () => {
       await expect(
         screen.getByText(text.yourRole, { exact: true }),
       ).toBeVisible();
-      await expect(screen.getByRole("tab", text.invoices)).toHaveCount(0);
+      await expect(screen.getByRole("link", text.invoices)).toHaveCount(0);
 
-      await screen.getByRole("tab", text.members).click();
+      await screen.getByRole("link", text.members).click();
       await expect(
         screen.getByText(text.unknownRole, { exact: true }),
       ).toBeVisible();
@@ -179,18 +179,18 @@ describe("billing enum labels", () => {
       );
       await app.screenshot(`billing-enum-roles-${language}`);
 
-      await screen.getByRole("tab", text.usage).click();
+      await screen.getByRole("link", text.usage).click();
       await expect(screen.getByRole("cell", text.unknownMeter)).toBeVisible();
       await expect(screen.getByRole("cell", text.knownMeter)).toBeVisible();
       await app.screenshot(`billing-enum-meters-${language}`);
 
-      await screen.getByRole("tab", text.organizations).click();
+      await screen.getByRole("link", text.organizations).click();
       await expect(
         screen.getByText(text.unknownStatus, { exact: true }),
-      ).toHaveAttribute("data-variant", "danger");
+      ).toHaveAttribute("data-variant", "danger-subtle");
       await expect(
         screen.getByText(text.active, { exact: true }),
-      ).toHaveAttribute("data-variant", "accent");
+      ).toHaveAttribute("data-variant", "success");
       await app.screenshot(`billing-enum-statuses-${language}`);
     });
   }

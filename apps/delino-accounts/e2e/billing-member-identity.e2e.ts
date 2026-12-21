@@ -21,7 +21,7 @@ describe("billing member actions during caller identity loading", () => {
       await app.open(
         `/billing-confirmations?defer-identity&${role.toLowerCase()}`,
       );
-      await screen.getByRole("tab", "Members").click();
+      await screen.getByRole("link", "Members").click();
       const roster = screen.getByRole("list", "Members");
       const self = roster.getByRole("listitem").filter({ hasText: name });
       const viewer = roster
@@ -75,7 +75,9 @@ describe("billing member actions during caller identity loading", () => {
           .getByRole("button", "Remove member")
           .click();
         await expect(viewer).toBeHidden();
-        await expect(browser).toHaveURL(app.baseUrl + `/billing/${ACCOUNT_ID}`);
+        await expect(browser).toHaveURL(
+          app.baseUrl + `/billing/${ACCOUNT_ID}/members`,
+        );
       } else if (role === "Viewer") {
         await expect(roster.getByRole("combobox").first()).toBeHidden();
         await expect(remove).toBeHidden();
@@ -121,7 +123,7 @@ describe("billing member actions for matching names", () => {
       screen,
     }) => {
       await app.open("/billing-confirmations?owner&matching-members");
-      await screen.getByRole("tab", "Members").click();
+      await screen.getByRole("link", "Members").click();
       const roster = screen.getByRole("list", "Members");
       for (const userId of [ADMIN, VIEWER]) {
         const name = `Alex Taylor (${userId})`;
@@ -166,7 +168,7 @@ describe("billing member actions for matching names", () => {
   }) => {
     await browser.setViewport({ width: 320, height: 900 });
     await app.open("/billing-confirmations?owner&long-member-name");
-    await screen.getByRole("tab", "Members").click();
+    await screen.getByRole("link", "Members").click();
     const name = "LongMemberName".repeat(24);
     const roster = screen.getByRole("list", "Members");
     const role = roster.getByRole("combobox", `Role of ${name}`);
@@ -223,7 +225,7 @@ describe("billing member actions for matching names", () => {
     screen,
   }) => {
     await app.open("/billing-confirmations?owner");
-    await screen.getByRole("tab", "Members").click();
+    await screen.getByRole("link", "Members").click();
     const vera = screen.getByRole("combobox", "Role of Vera Viewer");
     const adam = screen.getByRole("combobox", "Role of Adam Admin");
 
@@ -298,7 +300,7 @@ describe("billing member actions for matching names", () => {
     screen,
   }) => {
     await app.open("/billing-confirmations?owner");
-    await screen.getByRole("tab", "Members").click();
+    await screen.getByRole("link", "Members").click();
     const role = screen.getByRole("combobox", "Role of Vera Viewer");
     await browser.evaluate(() => window.billingConfirmations.holdRoleUpdate());
     await role.click();

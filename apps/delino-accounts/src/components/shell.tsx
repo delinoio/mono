@@ -1,78 +1,510 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useQuery as useConnectQuery } from "@connectrpc/connect-query";
+import {
+  type BillingAccountRole,
+  BillingAccountService,
+} from "@delino/accounts-protos/v1/billing_account_pb";
 import type { QueryKey } from "@tanstack/react-query";
+import {
+  AppShell,
+  AppSidebar,
+  AppSidebarGroup,
+  AppSwitcher,
+  AppTopBar,
+  DelinoBrand,
+} from "delino-ui/app-shell";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
-import { createContext, type ReactNode, useContext } from "react";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuTrigger,
+} from "delino-ui/menu";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import { useAuth } from "../auth.tsx";
+import { suiteAppUrls } from "../config.ts";
 import { useI18n } from "../i18n.ts";
-import type { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
-import { Link, RouteId, routePath, useRouter } from "../router.tsx";
+import { can, Permission } from "../roles.ts";
+import {
+  BillingSection,
+  Link,
+  RouteId,
+  routePath,
+  useRouter,
+} from "../router.tsx";
+import type { MessageKey } from "../text.ts";
+import { sameBillingAccountId } from "../uuid.ts";
 import { LanguageSelect } from "./language-select.tsx";
 
-/** The top bar: product name, billing link, language menu and sign-out. */
-export function TopBar() {
-  const auth = useAuth();
-  const { t } = useI18n();
-  const { route } = useRouter();
-  const inBilling =
-    route.id === RouteId.Billing || route.id === RouteId.BillingAccount;
-  return (
-    <header className="topbar">
-      <Link to={routePath({ id: RouteId.Home })} className="brand">
-        Delino Accounts
-      </Link>
-      <nav className="topbar-links" aria-label={t("nav.main")}>
-        <Link
-          to={routePath({ id: RouteId.Billing })}
-          aria-current={route.id === RouteId.Billing ? "page" : undefined}
-          className={inBilling ? "topbar-link-active" : undefined}
+/** Small minimal monochrome line icons matching the Delino Suite shell. */
+function NavIcon({ kind }: { kind: string }) {
+  switch (kind) {
+    case "home":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
         >
-          {t("nav.billing")}
-        </Link>
-        <LanguageSelect />
-        {auth.isAuthenticated && !auth.signOutFailed ? (
-          <Button
-            variant={ButtonVariant.Secondary}
-            size={ButtonSize.Small}
-            pendingAnnouncement={t("common.loading")}
-            onClick={() => auth.signOut()}
-          >
-            {t("nav.signOut")}
-          </Button>
-        ) : null}
-      </nav>
-    </header>
+          <path d="M3 9.5 10 3l7 6.5" />
+          <path d="M5 8.5V17h10V8.5" />
+        </svg>
+      );
+    case "billing":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+          <path d="M2.5 8.5h15" />
+        </svg>
+      );
+    case "overview":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="6" height="6" rx="1.2" />
+          <rect x="11" y="3" width="6" height="6" rx="1.2" />
+          <rect x="3" y="11" width="6" height="6" rx="1.2" />
+          <rect x="11" y="11" width="6" height="6" rx="1.2" />
+        </svg>
+      );
+    case "usage":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4 15.5V9.5M10 15.5V4.5M16 15.5V12" />
+        </svg>
+      );
+    case "organizations":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="7" y="3" width="6" height="4" rx="1" />
+          <rect x="2.5" y="13" width="5" height="4" rx="1" />
+          <rect x="12.5" y="13" width="5" height="4" rx="1" />
+          <path d="M10 7v3M5 13v-2a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v2" />
+        </svg>
+      );
+    case "members":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="7.5" cy="7" r="2.75" />
+          <path d="M2.5 16c0-2.5 2.2-4 5-4s5 1.5 5 4" />
+          <circle cx="14" cy="7.5" r="2" />
+          <path d="M14 11.8c1.9.2 3.5 1.4 3.5 3.7" />
+        </svg>
+      );
+    case "invoices":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17V3z" />
+          <path d="M7.5 7.5h5M7.5 11h5" />
+        </svg>
+      );
+    default:
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="10" r="2.5" />
+          <path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1" />
+        </svg>
+      );
+  }
+}
+
+export const BILLING_SECTIONS: readonly {
+  id: BillingSection;
+  title: MessageKey;
+  permission?: Permission;
+}[] = [
+  { id: BillingSection.Overview, title: "billingAccount.tab.overview" },
+  { id: BillingSection.Usage, title: "billingAccount.tab.usage" },
+  {
+    id: BillingSection.Organizations,
+    title: "billingAccount.tab.organizations",
+  },
+  { id: BillingSection.Members, title: "billingAccount.tab.members" },
+  {
+    id: BillingSection.Invoices,
+    title: "billingAccount.tab.invoices",
+    permission: Permission.ReadInvoices,
+  },
+  { id: BillingSection.Settings, title: "billingAccount.tab.settings" },
+];
+
+function BillingAccountSwitcher({
+  currentId,
+  currentName,
+  section,
+}: {
+  currentId: string;
+  currentName?: string;
+  section: BillingSection;
+}) {
+  const { navigate } = useRouter();
+  const { t } = useI18n();
+  const [opened, setOpened] = useState(false);
+  const accounts = useConnectQuery(
+    BillingAccountService.method.listBillingAccounts,
+    { pageSize: 200, pageToken: "" },
+    {
+      enabled: opened,
+      staleTime: 30_000,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const items = accounts.data?.billingAccounts ?? [];
+  const label =
+    currentName ??
+    items.find((item) => sameBillingAccountId(item.billingAccountId, currentId))
+      ?.name;
+  if (!label) {
+    return null;
+  }
+  return (
+    <div className="account-switcher">
+      <Menu
+        onOpenChange={(open) => {
+          if (open) setOpened(true);
+        }}
+        onAction={(value) => {
+          if (sameBillingAccountId(value, currentId)) return;
+          const next = items.find((item) =>
+            sameBillingAccountId(item.billingAccountId, value),
+          );
+          const nextSection =
+            section === BillingSection.Invoices &&
+            next !== undefined &&
+            !can(next.callerRole, Permission.ReadInvoices)
+              ? BillingSection.Overview
+              : section;
+          navigate(
+            routePath({
+              id: RouteId.BillingAccount,
+              billingAccountId: value,
+              section: nextSection,
+            }),
+          );
+        }}
+      >
+        <MenuTrigger
+          variant={ButtonVariant.Secondary}
+          size={ButtonSize.Small}
+          aria-label={t("nav.billingAccountSwitcher")}
+          className="account-switcher-trigger"
+        >
+          <span className="account-switcher-label">{label}</span>
+          <span aria-hidden="true">▾</span>
+        </MenuTrigger>
+        <MenuContent align="start">
+          <MenuGroup>
+            <MenuGroupLabel>{t("nav.billingAccounts")}</MenuGroupLabel>
+            {accounts.isPending ? (
+              <MenuItem value="__loading" disabled>
+                {t("billingAccounts.loading")}
+              </MenuItem>
+            ) : accounts.error ? (
+              <MenuItem value="__error" disabled>
+                {t("billingAccounts.title")}
+              </MenuItem>
+            ) : (
+              items.map((account) => (
+                <MenuItem
+                  key={account.billingAccountId}
+                  value={account.billingAccountId}
+                >
+                  {account.name}
+                </MenuItem>
+              ))
+            )}
+          </MenuGroup>
+        </MenuContent>
+      </Menu>
+    </div>
   );
 }
 
-/** A page with the top bar. */
+/** The unified Delino Suite top bar for Delino Accounts. */
+export function TopBar({
+  billingAccount,
+}: {
+  billingAccount?: {
+    id: string;
+    name?: string;
+    section: BillingSection;
+  };
+}) {
+  const auth = useAuth();
+  const { route } = useRouter();
+  const { t } = useI18n();
+  const urls = suiteAppUrls();
+  return (
+    <AppTopBar
+      className="topbar"
+      left={
+        <>
+          <AppSwitcher
+            label={t("nav.switchApp")}
+            groupLabel={t("nav.delinoApps")}
+            apps={[
+              {
+                id: "ownsand",
+                name: "OwnSand",
+                description: t("home.services.ownsand"),
+                href: urls.ownsand,
+              },
+              {
+                id: "sandrun",
+                name: "SandRun",
+                description: t("home.services.sandrun"),
+                href: urls.sandrun,
+              },
+              {
+                id: "sandcrew",
+                name: "SandCrew",
+                description: t("home.services.sandcrew"),
+                href: urls.sandcrew,
+              },
+              {
+                id: "accounts",
+                name: "Delino Accounts",
+                description: t("home.description"),
+                href: urls.accounts,
+                current: true,
+              },
+            ]}
+          />
+          <Link
+            to={routePath({ id: RouteId.Home })}
+            className="brand"
+            aria-label="Delino Accounts"
+          >
+            <DelinoBrand product="Accounts" />
+          </Link>
+          {billingAccount !== undefined && auth.isAuthenticated ? (
+            <BillingAccountSwitcher
+              currentId={billingAccount.id}
+              currentName={billingAccount.name}
+              section={billingAccount.section}
+            />
+          ) : null}
+        </>
+      }
+      right={
+        <nav className="topbar-links" aria-label={t("nav.main")}>
+          {!auth.isAuthenticated ? (
+            <Link
+              to={routePath({ id: RouteId.Billing })}
+              aria-current={route.id === RouteId.Billing ? "page" : undefined}
+            >
+              {t("nav.billing")}
+            </Link>
+          ) : null}
+          <LanguageSelect />
+          {auth.isAuthenticated && !auth.signOutFailed ? (
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => auth.signOut()}
+            >
+              {t("nav.signOut")}
+            </Button>
+          ) : null}
+        </nav>
+      }
+    />
+  );
+}
+
+function AccountsSidebar({
+  billingAccount,
+}: {
+  billingAccount?: {
+    id: string;
+    role: BillingAccountRole;
+    section: BillingSection;
+  };
+}) {
+  const { route } = useRouter();
+  const { t } = useI18n();
+  return (
+    <AppSidebar aria-label={t("billingAccount.sections")}>
+      <AppSidebarGroup label={t("nav.accountGroup")}>
+        <li>
+          <Link
+            to={routePath({ id: RouteId.Home })}
+            aria-current={route.id === RouteId.Home ? "page" : undefined}
+          >
+            <NavIcon kind="home" />
+            <span>{t("nav.home")}</span>
+          </Link>
+        </li>
+        <li>
+          <Link
+            to={routePath({ id: RouteId.Billing })}
+            aria-current={route.id === RouteId.Billing ? "page" : undefined}
+          >
+            <NavIcon kind="billing" />
+            <span>{t("nav.billingAccounts")}</span>
+          </Link>
+        </li>
+      </AppSidebarGroup>
+      {billingAccount !== undefined ? (
+        <AppSidebarGroup label={t("nav.billingAccountGroup")}>
+          {BILLING_SECTIONS.filter(
+            (item) =>
+              item.permission === undefined ||
+              can(billingAccount.role, item.permission),
+          ).map((item) => (
+            <li key={item.id}>
+              <Link
+                to={routePath({
+                  id: RouteId.BillingAccount,
+                  billingAccountId: billingAccount.id,
+                  section: item.id,
+                })}
+                aria-current={
+                  billingAccount.section === item.id ? "page" : undefined
+                }
+              >
+                <NavIcon kind={item.id} />
+                <span>{t(item.title)}</span>
+              </Link>
+            </li>
+          ))}
+        </AppSidebarGroup>
+      ) : null}
+    </AppSidebar>
+  );
+}
+
+/** A page framed in the unified Delino Suite shell. */
 export function Page({
   children,
   narrow = false,
+  showSidebar = false,
+  billingAccount,
 }: {
   children: ReactNode;
   narrow?: boolean;
+  showSidebar?: boolean;
+  billingAccount?: {
+    id: string;
+    name?: string;
+    role?: BillingAccountRole;
+    section: BillingSection;
+  };
 }) {
   const auth = useAuth();
   const { t } = useI18n();
+  const sidebar = showSidebar ? (
+    <AccountsSidebar
+      billingAccount={
+        billingAccount !== undefined && billingAccount.role !== undefined
+          ? {
+              id: billingAccount.id,
+              role: billingAccount.role,
+              section: billingAccount.section,
+            }
+          : undefined
+      }
+    />
+  ) : undefined;
   return (
-    <>
-      <TopBar />
-      <main className={narrow ? "content content-narrow" : "content"}>
-        {auth.signOutFailed ? (
-          <div className="notice notice-error" role="alert">
-            <p>{t("auth.sharedSignOutFailed")}</p>
-            <Button
-              variant={ButtonVariant.Secondary}
-              pendingAnnouncement={t("common.loading")}
-              onClick={auth.signOut}
-            >
-              {t("auth.retrySignOut")}
-            </Button>
-          </div>
-        ) : null}
-        {children}
-      </main>
-    </>
+    <AppShell
+      topBar={<TopBar billingAccount={billingAccount} />}
+      sidebar={sidebar}
+      narrow={narrow}
+    >
+      {auth.signOutFailed ? (
+        <div className="notice notice-error" role="alert">
+          <p>{t("auth.sharedSignOutFailed")}</p>
+          <Button
+            variant={ButtonVariant.Secondary}
+            pendingAnnouncement={t("common.loading")}
+            onClick={auth.signOut}
+          >
+            {t("auth.retrySignOut")}
+          </Button>
+        </div>
+      ) : null}
+      {children}
+    </AppShell>
   );
 }
 

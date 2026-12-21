@@ -983,7 +983,7 @@ test("malformed invitation emails stay in the dialog without an RPC", async ({
   });
 
   await app.open(`/billing/${billingAccountId}`);
-  await screen.getByRole("tab", "Members").click();
+  await screen.getByRole("link", "Members").click();
   await screen.getByRole("button", "Invite by email").click();
   const dialog = screen.getByRole("dialog", "Invite by email");
   const email = dialog.getByRole("textbox", "Email");

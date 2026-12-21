@@ -165,7 +165,7 @@ describe("sending a billing invitation", () => {
 
       try {
         await app.open(`/billing/${billingAccountId}`);
-        await screen.getByRole("tab", "Members").click();
+        await screen.getByRole("link", "Members").click();
         const initialRequest = {
           // Exact serialized bytes (hex): a UTF-8 text view would map
           // different wire values to the same string.

@@ -21,13 +21,44 @@ export enum RouteId {
   NotFound = "not-found",
 }
 
+/** Sections of a billing account, mapped to URL paths under `/billing/:id/`. */
+export enum BillingSection {
+  Overview = "overview",
+  Usage = "usage",
+  Organizations = "organizations",
+  Members = "members",
+  Invoices = "invoices",
+  Settings = "settings",
+}
+
+const SECTION_SEGMENTS: ReadonlyMap<string, BillingSection> = new Map([
+  ["usage", BillingSection.Usage],
+  ["organizations", BillingSection.Organizations],
+  ["members", BillingSection.Members],
+  ["invoices", BillingSection.Invoices],
+  ["settings", BillingSection.Settings],
+]);
+
 export type Route =
   | { id: RouteId.Home }
   | { id: RouteId.Billing }
-  | { id: RouteId.BillingAccount; billingAccountId: string }
+  | {
+      id: RouteId.BillingAccount;
+      billingAccountId: string;
+      section: BillingSection;
+    }
   | { id: RouteId.BillingInvitation }
   | { id: RouteId.Callback }
   | { id: RouteId.NotFound };
+
+/** Route argument accepted by `routePath` (`section` defaults to `Overview`). */
+export type RouteTarget =
+  | Exclude<Route, { id: RouteId.BillingAccount }>
+  | {
+      id: RouteId.BillingAccount;
+      billingAccountId: string;
+      section?: BillingSection;
+    };
 
 /**
  * Whether a route belongs to the invitation flow: the invitation page and
@@ -68,22 +99,41 @@ export function parseRoute(pathname: string): Route {
   }
   // `invitations` is the invitation path segment, never a billing account
   // ID (accounts-api generates UUID v7 IDs).
-  if (parts.length === 2 && parts[1] !== "invitations") {
-    return { id: RouteId.BillingAccount, billingAccountId: parts[1]! };
+  if (parts[1] !== "invitations") {
+    if (parts.length === 2) {
+      return {
+        id: RouteId.BillingAccount,
+        billingAccountId: parts[1]!,
+        section: BillingSection.Overview,
+      };
+    }
+    if (parts.length === 3) {
+      const section = SECTION_SEGMENTS.get(parts[2]!);
+      if (section !== undefined) {
+        return {
+          id: RouteId.BillingAccount,
+          billingAccountId: parts[1]!,
+          section,
+        };
+      }
+    }
   }
   return { id: RouteId.NotFound };
 }
 
 /** Builds the path of a route. */
-export function routePath(route: Route): string {
+export function routePath(route: RouteTarget): string {
   switch (route.id) {
     case RouteId.Home:
     case RouteId.NotFound:
       return "/";
     case RouteId.Billing:
       return "/billing";
-    case RouteId.BillingAccount:
-      return `/billing/${encodeURIComponent(route.billingAccountId)}`;
+    case RouteId.BillingAccount: {
+      const base = `/billing/${encodeURIComponent(route.billingAccountId)}`;
+      const section = route.section ?? BillingSection.Overview;
+      return section === BillingSection.Overview ? base : `${base}/${section}`;
+    }
     case RouteId.BillingInvitation:
       return "/billing/invitations/accept";
     case RouteId.Callback:
@@ -160,6 +210,15 @@ export function RouterProvider({
     },
     [onNavigate],
   );
+  const shownPathname = useRef(pathname);
+  useEffect(() => {
+    if (shownPathname.current === pathname) return;
+    shownPathname.current = pathname;
+    const heading = document.querySelector<HTMLElement>(
+      'main h1[tabindex="-1"]',
+    );
+    heading?.focus({ preventScroll: true });
+  }, [pathname]);
   const beginVisit = useCallback(() => {
     const started = visits.current;
     return () => visits.current === started;

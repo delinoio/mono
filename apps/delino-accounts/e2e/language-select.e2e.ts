@@ -68,7 +68,7 @@ test("keeps the latest language choice during a catalog load", async ({
   await browser.reload();
   await expect(html).toHaveAttribute("lang", "en");
   await expect(
-    screen.getByRole("link", "Billing", { exact: true }),
+    screen.getByRole("link", "Billing accounts", { exact: true }),
   ).toBeVisible();
   expect(await storedLanguage()).toBe("en");
   await app.screenshot("english-after-reload");

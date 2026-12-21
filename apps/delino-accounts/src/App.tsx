@@ -214,6 +214,7 @@ function Routes({ config }: { config: AccountsConfig }) {
       return (
         <BillingAccountPage
           billingAccountId={route.billingAccountId}
+          section={route.section}
           key={route.billingAccountId}
         />
       );
@@ -232,18 +233,20 @@ function SignIn({ configured }: { configured: boolean }) {
   const { t } = useI18n();
   return (
     <Page narrow>
-      <PageHeader
-        title={t("signIn.title")}
-        description={t("signIn.description")}
-      />
-      {configured && !auth.storageUnavailable ? (
-        <>
-          <SignInButton pendingAnnouncement={t("common.loading")} />
-          <SignInFailureNotice />
-        </>
-      ) : (
-        <SignInUnavailableNotice />
-      )}
+      <section className="section sign-in-card">
+        <PageHeader
+          title={t("signIn.title")}
+          description={t("signIn.description")}
+        />
+        {configured && !auth.storageUnavailable ? (
+          <>
+            <SignInButton pendingAnnouncement={t("common.loading")} />
+            <SignInFailureNotice />
+          </>
+        ) : (
+          <SignInUnavailableNotice />
+        )}
+      </section>
     </Page>
   );
 }

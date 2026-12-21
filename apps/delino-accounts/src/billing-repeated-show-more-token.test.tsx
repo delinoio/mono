@@ -128,7 +128,7 @@ async function openList(entry: (typeof lists)[number]) {
   api.userId = OWNER;
   entry.seed(api);
   renderApp(ACCOUNT_PATH, { api });
-  await click(await screen.findByRole("tab", { name: entry.tab }));
+  await click(await screen.findByRole("link", { name: entry.tab }));
   await screen.findByText(entry.more, { selector: "button" });
   await waitFor(() => expect(entry.rowCount()).toBe(entry.firstPage));
   return api;

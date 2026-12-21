@@ -140,7 +140,7 @@ describe("billing account pagination", () => {
       app.baseUrl,
       2,
     );
-    await app.open("/");
+    await app.open("/not-found");
 
     const url = `${API_ORIGIN}/delino.accounts.v1.BillingAccountService/ListBillingAccounts`;
     const preflightStatus = await browser.evaluate(
