@@ -870,6 +870,52 @@ func TestDownloadArchiveRepeatedHardLinkName(t *testing.T) {
 	checkDownloadedFiles(t, dir, []string{"anchor", "file"}, []string{"xx", "xx"})
 }
 
+// A hard-link entry whose source is the staged entry of its own name keeps
+// that entry: removing the destination first would remove the source too.
+func TestDownloadArchiveSameNameHardLink(t *testing.T) {
+	for _, tc := range []struct{ name, linkName, linkname string }{
+		{"dot-name", "./file", "file"},
+		{"dot-linkname", "file", "./file"},
+		{"both-dot", "./file", "./file"},
+		{"plain", "file", "file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const name = "file"
+			dir := t.TempDir()
+			extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
+			stats, err := extractor.extractArchive(t.Context(), tarOf(t,
+				&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
+				&tar.Header{Name: tc.linkName, Typeflag: tar.TypeLink, Linkname: tc.linkname},
+			), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name))); err != nil || string(data) != "xxx" {
+				t.Fatalf("%s = %q, %v, want %q", name, data, err, "xxx")
+			}
+			if stats.bytes != 3 {
+				t.Fatalf("bytes = %d, want 3", stats.bytes)
+			}
+		})
+	}
+}
+
+// A later entry of the same name must still replace the entry that a same-name
+// hard link kept, which shows that the name bookkeeping stays consistent.
+func TestDownloadArchiveSameNameHardLinkThenReplace(t *testing.T) {
+	dir := t.TempDir()
+	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
+	_, err := extractor.extractArchive(t.Context(), tarOf(t,
+		&tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
+		&tar.Header{Name: "./file", Typeflag: tar.TypeLink, Linkname: "file"},
+		&tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
+	), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDownloadedFiles(t, dir, []string{"file"}, []string{"xx"})
+}
+
 func TestDownloadArchiveDistinctHardLink(t *testing.T) {
 	for _, tc := range []struct{ name, first, second string }{
 		{"case", "Report.txt", "report.txt"},
