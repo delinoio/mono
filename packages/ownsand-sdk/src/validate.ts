@@ -67,6 +67,18 @@ export function validateSandboxSource(
   }
   switch (selected.case) {
     case "baseImage":
+      // The generated numeric enum also maps names and numeric strings, so
+      // `BaseImage["LINUX"]` and `BaseImage["0"]` are defined. Accept only an
+      // integer number before the lookup.
+      if (
+        typeof selected.value !== "number" ||
+        !Number.isInteger(selected.value)
+      ) {
+        throw new OwnSandValidationError(
+          "source.base_image",
+          "must be a base image enum number",
+        );
+      }
       if (selected.value === BaseImage.UNSPECIFIED) {
         throw new OwnSandValidationError(
           "source.base_image",
