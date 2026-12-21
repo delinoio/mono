@@ -259,7 +259,18 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 					t.Fatalf("rejected frame held the drain: %v", drain.err)
 				}
 			} else {
-				if elapsed := drain.started.Sub(<-httpDraining); elapsed < httpDrainTimeout {
+				// The hook sends the timestamp before HTTP shutdown starts, so it
+				// is already buffered once usage drain and connection closure
+				// were observed. A bare receive would hang until the package
+				// timeout if shutdown skipped the send, so fail instead and let
+				// the registered cleanup release the writer and join the server.
+				var httpDrainStarted time.Time
+				select {
+				case httpDrainStarted = <-httpDraining:
+				default:
+					t.Fatal("missing HTTP drain timestamp after usage drain and connection closure were observed")
+				}
+				if elapsed := drain.started.Sub(httpDrainStarted); elapsed < httpDrainTimeout {
 					t.Fatalf("active relay handler drained after %s, before the HTTP timeout", elapsed)
 				}
 				if !errors.Is(drain.err, api.ErrUsageDrainIncomplete) || !strings.Contains(drain.err.Error(), "1 still running") {
