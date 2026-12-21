@@ -33,29 +33,56 @@ func execFrame(id uint64) *ownsandv1.DataFrame {
 	return &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT, StreamId: id}
 }
 
-// feedEvery sends make() into rc.frames every interval until stop closes.
-func feedEvery(rc *relayConn, interval time.Duration, stop <-chan struct{}, make func() *ownsandv1.DataFrame) {
-	for {
+// skippedFrameSchedule is the finite synthetic schedule of the deadline test.
+// Skipped frames arrive every relayFrameWait/10 until skippedUntil, which lies
+// past the relayFrameWait boundary, and one matching frame arrives at
+// matchAt. A receiver that restarts its timer after each skipped frame would
+// return that matching frame, so the test fails at its frame assertion
+// instead of waiting for an endless feeder.
+const (
+	skippedInterval = relayFrameWait / 10
+	skippedUntil    = relayFrameWait + 2*time.Second
+	matchAt         = relayFrameWait + 4*time.Second
+)
+
+// feedSchedule offers skip() every skippedInterval until skippedUntil and then
+// match() at matchAt, all measured from the call. It returns when the schedule
+// ends or stop closes, including while it waits to send, and closes done on
+// return so the caller can join it.
+func feedSchedule(rc *relayConn, stop <-chan struct{}, done chan<- struct{}, skip, match func() *ownsandv1.DataFrame) {
+	defer close(done)
+	start := time.Now()
+	offer := func(at time.Duration, make func() *ownsandv1.DataFrame) bool {
+		timer := time.NewTimer(at - time.Since(start))
+		defer timer.Stop()
 		select {
 		case <-stop:
-			return
-		case <-time.After(interval):
-			select {
-			case rc.frames <- make():
-			case <-stop:
-				return
-			}
+			return false
+		case <-timer.C:
+		}
+		select {
+		case rc.frames <- make():
+			return true
+		case <-stop:
+			return false
 		}
 	}
+	for at := skippedInterval; at <= skippedUntil; at += skippedInterval {
+		if !offer(at, skip) {
+			return
+		}
+	}
+	offer(matchAt, match)
 }
 
 // TestRelayConnWaitIsBoundedPerCall pins one deadline per next or nextOn call:
 // a steady stream of skipped frames must not keep the wait alive past
-// relayFrameWait. The synthetic clock makes the 20 s bound exact.
+// relayFrameWait. The synthetic clock makes the 20 s bound exact. The feeder
+// follows a finite schedule and a matching frame arrives after the bound, so
+// a regression that renews the timer per skipped frame fails the frame
+// assertion below instead of hanging the test.
 func TestRelayConnWaitIsBoundedPerCall(t *testing.T) {
 	t.Parallel()
-	const interval = relayFrameWait / 10 // Each skipped frame arrives well inside the bound.
-
 	cases := []struct {
 		name string
 		wait func(rc *relayConn, deadline <-chan time.Time) (*ownsandv1.DataFrame, bool)
@@ -83,8 +110,13 @@ func TestRelayConnWaitIsBoundedPerCall(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				rc := &relayConn{t: t, frames: make(chan *ownsandv1.DataFrame, 4096)}
 				stop := make(chan struct{})
-				go feedEvery(rc, interval, stop, tc.skip)
-				defer close(stop)
+				done := make(chan struct{})
+				go feedSchedule(rc, stop, done, tc.skip, func() *ownsandv1.DataFrame { return execFrame(7) })
+				// Stop and join the feeder on success and on failure.
+				defer func() {
+					close(stop)
+					<-done
+				}()
 
 				start := time.Now()
 				deadline := time.NewTimer(relayFrameWait)
