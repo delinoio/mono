@@ -786,7 +786,16 @@ test("CI workflow runs each Go check in its own job", () => {
   assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
   assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
   assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
-  assert.match(testJob, /pnpm install --frozen-lockfile --ignore-scripts/);
+  for (const step of [
+    "uses: pnpm/action-setup@",
+    "uses: actions/setup-node@",
+    "run: pnpm install --frozen-lockfile --ignore-scripts",
+  ]) {
+    assert.ok(
+      testJob.includes(`- if: matrix.shard == 'ownsand'\n        ${step}`),
+      step,
+    );
+  }
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
@@ -804,7 +813,16 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
   const prefix = "github.com/delinoio/mono/";
   const groups = {
     core: ["cmds/ownsand-agent", "new/pkg"],
-    ownsand: ["servers/ownsand-api", "servers/ownsand-api/internal/api"],
+    ownsand: [
+      "servers/ownsand-api",
+      "servers/ownsand-api/cmd/ownsand-api",
+      "servers/ownsand-api/e2e",
+      "servers/ownsand-api/internal/api-next",
+    ],
+    "ownsand-api": [
+      "servers/ownsand-api/internal/api",
+      "servers/ownsand-api/internal/api/subpackage",
+    ],
     sandrun: [
       "servers/sandrun-api",
       "servers/sandrun-api/internal/api",

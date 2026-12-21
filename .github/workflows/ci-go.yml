@@ -99,9 +99,8 @@ jobs:
       fail-fast: false
       matrix:
         # Keep the Accounts, OwnSand and SandRun suites on separate Postgres instances.
-        # The SandRun layer tests also compete with its API and GitHub tests
-        # for CPU and database I/O when they share a runner.
-        shard: [core, ownsand, sandrun, sandrun-layers, servers]
+        # Isolate the two longest packages from other tests that compete for CPU and database I/O.
+        shard: [core, ownsand, ownsand-api, sandrun, sandrun-layers, servers]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -167,15 +166,17 @@ jobs:
           # A run whose `go.sum` differs from main restores the newest main
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      # Only the OwnSand launcher and TypeScript SDK end-to-end tests need Node.js.
+      - if: matrix.shard == 'ownsand'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - if: matrix.shard == 'ownsand'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
           # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
           cache: pnpm
-      # Installed before the Go tests: the OwnSand end-to-end suite runs the
-      # TypeScript SDK test with rstest.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - if: matrix.shard == 'ownsand'
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the module and run Gateway replica tests with the race detector
         if: matrix.shard == 'core'
         env:
@@ -203,6 +204,7 @@ jobs:
           while IFS= read -r package; do
             [[ -n "$package" ]] || continue
             case "$package/" in
+              github.com/delinoio/mono/servers/ownsand-api/internal/api/*) shard=ownsand-api ;;
               github.com/delinoio/mono/servers/ownsand-api/*) shard=ownsand ;;
               github.com/delinoio/mono/servers/sandrun-api/internal/layers/*) shard=sandrun-layers ;;
               github.com/delinoio/mono/servers/sandrun-api/*) shard=sandrun ;;
@@ -239,7 +241,10 @@ jobs:
             if [[ "$SHARD" == core ]]; then
               echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/...'
             fi
-            echo "Shard: $SHARD. Commands: pnpm install --frozen-lockfile --ignore-scripts; go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
+            if [[ "$SHARD" == ownsand ]]; then
+              echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
+            fi
+            echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             echo "Result: $RESULT"
             echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
           } >> "$GITHUB_STEP_SUMMARY"
