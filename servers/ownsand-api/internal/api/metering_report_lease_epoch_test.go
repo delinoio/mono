@@ -50,6 +50,11 @@ func TestMeteringReportStopsWhenTheSameInstanceReacquiresTheLease(t *testing.T) 
 	}
 
 	gate := fake.Hold(accountstest.MethodReportUsage)
+	// Release the held request when the test ends. A local deadline can fail
+	// the test while a request waits at the gate, and the fake server's
+	// cleanup waits for outstanding requests. Gate.Release is idempotent, so
+	// the explicit release after the lease reacquisition stays.
+	t.Cleanup(gate.Release)
 	env.App.Metering.WakeReporter()
 	select {
 	case <-gate.Entered:
