@@ -718,9 +718,21 @@ func failRevisions(t *testing.T, st *store.Store) (restore func()) {
 		if _, err := os.Stat(saved); err != nil {
 			return
 		}
-		if err := os.Remove(agentFile); err != nil {
-			t.Error(err)
-			return
+		// On Windows, a background end retry that reads the directory at
+		// the same moment holds a handle on it, and the removal fails with
+		// "being used by another process". Retry until the handle closes.
+		// Remove this loop only if the manager stops reading the agent file
+		// from a goroutine that outlives the failed operation.
+		var removeErr error
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			if removeErr = os.Remove(agentFile); removeErr == nil {
+				break
+			}
+			if !time.Now().Before(deadline) {
+				t.Error(removeErr)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if err := os.Rename(saved, agentFile); err != nil {
 			t.Error(err)
