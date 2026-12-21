@@ -135,8 +135,18 @@ var errCrossOriginRedirect = errors.New("redirect to a different origin refused"
 // redirect to another host or port, but it keeps the header on a redirect to
 // a subdomain of the host and repeats the request body of a 307 or 308
 // redirect.
+//
+// The client has its own transport, a clone of http.DefaultTransport, so its
+// connection pool is not shared with other code in the process. The shared
+// pool is closed by any caller of http.DefaultTransport.CloseIdleConnections,
+// which httptest.Server.Close also calls; that call breaks a request that is
+// in the middle of a redirect chain with "CloseIdleConnections called".
 func newDefaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: defaultRequestTimeout, CheckRedirect: sameOriginRedirect}
+	client := &http.Client{Timeout: defaultRequestTimeout, CheckRedirect: sameOriginRedirect}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		client.Transport = base.Clone()
+	}
+	return client
 }
 
 // sameOriginRedirect allows a redirect only when its URL has the scheme,
