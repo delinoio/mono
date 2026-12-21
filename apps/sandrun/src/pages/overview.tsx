@@ -2,9 +2,11 @@
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { BadgeVariant } from "delino-ui/badge";
+import { StatCard, StatGrid } from "delino-ui/stat-card";
 import {
   DeviceState,
   OwnSandLinkState,
+  Priority,
   RunnerState,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
@@ -42,7 +44,7 @@ import {
   QueueViewActionKind,
   waitingInQueueOrder,
 } from "../queue.ts";
-import { Link, orgPath, RouteId } from "../router.tsx";
+import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
 
 const RUNNER_ORDER = [
@@ -61,6 +63,26 @@ const LIVE_TEXT = {
   [LiveState.Disconnected]: "overview.live.disconnected",
 } as const satisfies Record<LiveState, MessageKey>;
 
+function liveBadgeTone(live: LiveState): BadgeVariant {
+  if (live === LiveState.Live) return BadgeVariant.Success;
+  if (live === LiveState.Connecting || live === LiveState.Reconnecting) {
+    return BadgeVariant.Warning;
+  }
+  return BadgeVariant.Neutral;
+}
+
+function priorityTone(priority: Priority): BadgeVariant {
+  if (priority === Priority.HIGH) return BadgeVariant.AccentSubtle;
+  return BadgeVariant.Neutral;
+}
+
+function usagePercent(used: bigint, limit: bigint): number {
+  if (limit <= 0n) return 0;
+  if (used <= 0n) return 0;
+  if (used >= limit) return 100;
+  return Number((used * 100n) / limit);
+}
+
 /**
  * Route `overview`: the live queue from `WatchQueue` (reconnects with the
  * SDK helper), runners by state and the device pool from `GetCapacity`.
@@ -73,6 +95,7 @@ export function OverviewPage() {
     [lang],
   );
   const { organizationId } = useOrg();
+  const { navigate } = useRouter();
   const transport = useTransport();
   const [view, dispatch] = useReducer(
     applyQueueEvent,
@@ -122,6 +145,12 @@ export function OverviewPage() {
     state,
     runners: [...view.runners.values()].filter((r) => r.state === state),
   }));
+  const busyRunners =
+    runnersByState.find((entry) => entry.state === RunnerState.BUSY)?.runners
+      .length ?? 0;
+  const warmRunners =
+    runnersByState.find((entry) => entry.state === RunnerState.WARM)?.runners
+      .length ?? 0;
 
   return (
     <>
@@ -136,11 +165,7 @@ export function OverviewPage() {
           >
             <StateBadge
               text={t(LIVE_TEXT[view.live])}
-              tone={
-                view.live === LiveState.Live
-                  ? BadgeVariant.Accent
-                  : BadgeVariant.Neutral
-              }
+              tone={liveBadgeTone(view.live)}
             />
           </span>
         }
@@ -155,8 +180,60 @@ export function OverviewPage() {
           }}
         />
       ) : null}
+      {view.hasSnapshot ? (
+        <StatGrid className="kpi-grid">
+          <button
+            type="button"
+            className="kpi-link-button"
+            onClick={() => navigate(orgPath(RouteId.Requests, organizationId))}
+          >
+            <StatCard
+              label={t("overview.kpi.waiting")}
+              value={formatNumber(waiting.length)}
+            />
+          </button>
+          <button
+            type="button"
+            className="kpi-link-button"
+            onClick={() => navigate(orgPath(RouteId.Requests, organizationId))}
+          >
+            <StatCard
+              label={t("overview.kpi.activeRequests")}
+              value={formatNumber(running.length)}
+            />
+          </button>
+          <button
+            type="button"
+            className="kpi-link-button"
+            onClick={() => navigate(orgPath(RouteId.Runners, organizationId))}
+          >
+            <StatCard
+              label={t("overview.kpi.busyRunners")}
+              value={formatNumber(busyRunners)}
+            />
+          </button>
+          <button
+            type="button"
+            className="kpi-link-button"
+            onClick={() => navigate(orgPath(RouteId.Runners, organizationId))}
+          >
+            <StatCard
+              label={t("overview.kpi.warmRunners")}
+              value={formatNumber(warmRunners)}
+            />
+          </button>
+        </StatGrid>
+      ) : null}
       <section className="section" aria-labelledby="queue-title">
-        <h2 id="queue-title">{t("overview.queue.title")}</h2>
+        <div className="section-header">
+          <h2 id="queue-title">{t("overview.queue.title")}</h2>
+          <Link
+            className="section-link"
+            to={orgPath(RouteId.Requests, organizationId)}
+          >
+            {t("overview.queue.viewAll")}
+          </Link>
+        </div>
         <RunnerProfileNotice query={profiles} />
         {view.live === LiveState.Connecting ? (
           <Loading label={t("overview.queue.loading")} />
@@ -166,7 +243,7 @@ export function OverviewPage() {
           </Empty>
         ) : (
           <div
-            className="table-wrap"
+            className="table-wrap table-wrap-inset"
             role="region"
             aria-label={t("overview.queue.tableRegion")}
             tabIndex={0}
@@ -195,7 +272,12 @@ export function OverviewPage() {
                         <ShortId id={r.runnerProfileId} />
                       )}
                     </td>
-                    <td>{t(labels.priority[r.priority])}</td>
+                    <td>
+                      <StateBadge
+                        text={t(labels.priority[r.priority])}
+                        tone={priorityTone(r.priority)}
+                      />
+                    </td>
                     <td>{formatSpan(queueWaitMs(r, now) ?? 0, i18n)}</td>
                   </tr>
                 ))}
@@ -204,19 +286,31 @@ export function OverviewPage() {
           </div>
         )}
         {view.hasSnapshot && running.length > 0 ? (
-          <p className="muted">
+          <p className="muted section-footnote">
             {plural("overview.queue.running", running.length)}
           </p>
         ) : null}
       </section>
       <section className="section" aria-labelledby="runners-title">
-        <h2 id="runners-title">{t("overview.runners.title")}</h2>
+        <div className="section-header">
+          <h2 id="runners-title">{t("overview.runners.title")}</h2>
+          <Link
+            className="section-link"
+            to={orgPath(RouteId.Runners, organizationId)}
+          >
+            {t("overview.runners.viewAll")}
+          </Link>
+        </div>
         {view.live === LiveState.Connecting ? (
           <Loading label={t("overview.runners.loading")} />
         ) : view.hasSnapshot ? (
-          <dl className="details details-flat">
+          <dl className="runner-state-grid">
             {runnersByState.map(({ state, runners }) => (
-              <div className="detail" key={state}>
+              <div
+                className="runner-state-card"
+                key={state}
+                data-active={runners.length > 0}
+              >
                 <dt>{t(labels.runnerState[state])}</dt>
                 <dd>{formatNumber(runners.length)}</dd>
               </div>
@@ -225,22 +319,24 @@ export function OverviewPage() {
         ) : null}
       </section>
       <section className="section" aria-labelledby="devices-title">
-        <h2 id="devices-title">{t("overview.devices.title")}</h2>
-        <p className="muted">
-          {t("overview.devices.description")}
+        <div className="section-header">
+          <div>
+            <h2 id="devices-title">{t("overview.devices.title")}</h2>
+            <p className="muted section-description">
+              {t("overview.devices.description")}
+            </p>
+          </div>
           {ownSandLink !== undefined ? (
-            <>
-              {" "}
-              <a
-                href={ownsandDevicesUrl(ownSandLink.ownsandOrganizationId)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {t("overview.devices.manage")}
-              </a>
-            </>
+            <a
+              className="section-link"
+              href={ownsandDevicesUrl(ownSandLink.ownsandOrganizationId)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("overview.devices.manage")}
+            </a>
           ) : null}
-        </p>
+        </div>
         <QueryBoundary
           query={link}
           loading={t("overview.devices.loading")}
@@ -300,7 +396,7 @@ function DeviceCapacityTable({
           </Empty>
         ) : (
           <div
-            className="table-wrap"
+            className="table-wrap table-wrap-inset"
             role="region"
             aria-label={t("overview.devices.tableRegion")}
             tabIndex={0}
@@ -334,6 +430,18 @@ function DeviceCapacityTable({
   );
 }
 
+function ResourceMeter({ percent }: { percent: number }) {
+  return (
+    <span className="meter-track" aria-hidden="true">
+      <span
+        className="meter-fill"
+        data-high={percent >= 85}
+        style={{ width: `${percent}%` }}
+      />
+    </span>
+  );
+}
+
 function DeviceRow({
   device: d,
   formatNumber,
@@ -343,6 +451,12 @@ function DeviceRow({
 }) {
   const { lang, t } = useI18n();
   const runners = d.runners.reduce((sum, r) => sum + r.count, 0);
+  const vcpuUsed = d.allocation?.vcpuCount ?? 0n;
+  const vcpuLimit = d.effectiveVcpuLimit;
+  const memUsed = d.allocation?.memoryMib ?? 0n;
+  const memLimit = d.limits?.memoryMib ?? 0n;
+  const diskUsed = d.allocation?.diskGib ?? 0n;
+  const diskLimit = d.limits?.diskGib ?? 0n;
   return (
     <tr>
       <td>{d.name || <ShortId id={d.ownsandDeviceId} />}</td>
@@ -351,7 +465,7 @@ function DeviceRow({
           text={t(labels.deviceState[d.state])}
           tone={
             d.state === DeviceState.ONLINE
-              ? BadgeVariant.Accent
+              ? BadgeVariant.Success
               : BadgeVariant.Neutral
           }
         />
@@ -360,31 +474,47 @@ function DeviceRow({
         {d.hostOs} · {d.arch}
       </td>
       <td>
-        {t("overview.devices.vcpuUsage", {
-          used: formatNumber(d.allocation?.vcpuCount ?? 0n),
-          limit: formatNumber(d.effectiveVcpuLimit),
-        })}
-        {d.limits !== undefined && d.limits.vcpuOvercommitPercent !== 100 ? (
-          <span className="muted">
-            {" "}
-            {t("overview.devices.overcommit", {
-              vcpus: formatNumber(d.limits.vcpuCount),
-              percent: formatNumber(d.limits.vcpuOvercommitPercent),
+        <div className="meter-cell">
+          <span>
+            {t("overview.devices.vcpuUsage", {
+              used: formatNumber(vcpuUsed),
+              limit: formatNumber(vcpuLimit),
+            })}
+            {d.limits !== undefined &&
+            d.limits.vcpuOvercommitPercent !== 100 ? (
+              <span className="muted">
+                {" "}
+                {t("overview.devices.overcommit", {
+                  vcpus: formatNumber(d.limits.vcpuCount),
+                  percent: formatNumber(d.limits.vcpuOvercommitPercent),
+                })}
+              </span>
+            ) : null}
+          </span>
+          <ResourceMeter percent={usagePercent(vcpuUsed, vcpuLimit)} />
+        </div>
+      </td>
+      <td>
+        <div className="meter-cell">
+          <span>
+            {t("overview.devices.memoryUsage", {
+              used: formatNumber(memUsed),
+              limit: formatNumber(memLimit),
             })}
           </span>
-        ) : null}
+          <ResourceMeter percent={usagePercent(memUsed, memLimit)} />
+        </div>
       </td>
       <td>
-        {t("overview.devices.memoryUsage", {
-          used: formatNumber(d.allocation?.memoryMib ?? 0n),
-          limit: formatNumber(d.limits?.memoryMib ?? 0n),
-        })}
-      </td>
-      <td>
-        {t("overview.devices.diskUsage", {
-          used: formatNumber(d.allocation?.diskGib ?? 0n),
-          limit: formatNumber(d.limits?.diskGib ?? 0n),
-        })}
+        <div className="meter-cell">
+          <span>
+            {t("overview.devices.diskUsage", {
+              used: formatNumber(diskUsed),
+              limit: formatNumber(diskLimit),
+            })}
+          </span>
+          <ResourceMeter percent={usagePercent(diskUsed, diskLimit)} />
+        </div>
       </td>
       <td>
         {formatNumber(runners)}

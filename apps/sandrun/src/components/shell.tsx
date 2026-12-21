@@ -6,6 +6,15 @@ import {
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
+import {
+  AppShell,
+  AppSidebar,
+  AppSidebarGroup,
+  AppSwitcher,
+  AppTopBar,
+  DelinoBrand,
+} from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import {
@@ -24,7 +33,7 @@ import {
 } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
-import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL } from "../config.ts";
+import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
 import { labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
@@ -64,60 +73,83 @@ export function useOrg(): OrgContextValue {
   return value;
 }
 
+enum NavGroup {
+  Operations = "operations",
+  Configuration = "configuration",
+  Organization = "organization",
+}
+
+const NAV_GROUPS: readonly { id: NavGroup; label: MessageKey }[] = [
+  { id: NavGroup.Operations, label: "nav.group.operations" },
+  { id: NavGroup.Configuration, label: "nav.group.configuration" },
+  { id: NavGroup.Organization, label: "nav.group.organization" },
+];
+
 const SECTIONS: {
   id: OrgRouteId;
   title: MessageKey;
   permission: Permission;
+  group: NavGroup;
 }[] = [
   {
     id: RouteId.Overview,
     title: "nav.overview",
     permission: Permission.ReadOrganization,
+    group: NavGroup.Operations,
   },
   {
     id: RouteId.Requests,
     title: "nav.requests",
     permission: Permission.ReadOrganization,
+    group: NavGroup.Operations,
   },
   {
     id: RouteId.Runners,
     title: "nav.runners",
     permission: Permission.ReadOrganization,
-  },
-  {
-    id: RouteId.Profiles,
-    title: "nav.profiles",
-    permission: Permission.ReadOrganization,
-  },
-  {
-    id: RouteId.Integrations,
-    title: "nav.integrations",
-    permission: Permission.ReadOrganization,
+    group: NavGroup.Operations,
   },
   {
     id: RouteId.DevSessions,
     title: "nav.devSessions",
     permission: Permission.ReadOrganization,
+    group: NavGroup.Operations,
+  },
+  {
+    id: RouteId.Profiles,
+    title: "nav.profiles",
+    permission: Permission.ReadOrganization,
+    group: NavGroup.Configuration,
+  },
+  {
+    id: RouteId.Integrations,
+    title: "nav.integrations",
+    permission: Permission.ReadOrganization,
+    group: NavGroup.Configuration,
   },
   {
     id: RouteId.Members,
     title: "nav.members",
     permission: Permission.ReadOrganization,
+    group: NavGroup.Organization,
   },
   {
     id: RouteId.ApiKeys,
     title: "nav.apiKeys",
     permission: Permission.ManageOwnApiKeys,
+    group: NavGroup.Organization,
   },
   {
     id: RouteId.Audit,
     title: "nav.audit",
     permission: Permission.ReadOrganization,
+    group: NavGroup.Organization,
   },
   {
     id: RouteId.Settings,
     title: "nav.settings",
     permission: Permission.ChangeSettings,
+    group: NavGroup.Organization,
   },
 ];
 
@@ -136,7 +168,7 @@ export function canOpenSection(role: Role | undefined, id: RouteId): boolean {
   return section === undefined || can(role, section.permission);
 }
 
-/** The top bar: product name, organization switcher and account links. */
+/** The top bar: app switcher, product brand, organization switcher and utility links. */
 export function TopBar({ organizationId }: { organizationId?: string }) {
   const auth = useAuth();
   const { t } = useI18n();
@@ -177,44 +209,101 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
     }
   }
 
+  const urls = suiteAppUrls();
   return (
-    <header className="topbar">
-      <Link to="/" className="brand">
-        SandRun
-      </Link>
-      {switcher ? <div className="org-switcher">{switcher}</div> : null}
-      <nav className="topbar-links" aria-label={t("topBar.account")}>
-        <LanguageSelect />
-        <a href={OWNSAND_CONSOLE_URL} target="_blank" rel="noreferrer">
-          {t("topBar.ownSandConsole")}
-        </a>
-        <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
-          {t("topBar.accountSettings")}
-        </a>
-        <Button
-          variant={ButtonVariant.Secondary}
-          size={ButtonSize.Small}
-          pendingAnnouncement={t("common.loading")}
-          onClick={() => auth.signOut()}
-        >
-          {t("topBar.signOut")}
-        </Button>
-      </nav>
-    </header>
+    <AppTopBar
+      className="topbar"
+      left={
+        <>
+          <AppSwitcher
+            label={t("topBar.switchProduct")}
+            groupLabel={t("topBar.delinoApps")}
+            apps={[
+              {
+                id: "ownsand",
+                name: "OwnSand",
+                description: t("topBar.apps.ownsand"),
+                href: urls.ownsand,
+              },
+              {
+                id: "sandrun",
+                name: "SandRun",
+                description: t("topBar.apps.sandrun"),
+                href: urls.sandrun,
+                current: true,
+              },
+              {
+                id: "sandcrew",
+                name: "SandCrew",
+                description: t("topBar.apps.sandcrew"),
+                href: urls.sandcrew,
+              },
+              {
+                id: "accounts",
+                name: "Delino Accounts",
+                description: t("topBar.apps.accounts"),
+                href: urls.accounts,
+              },
+            ]}
+          />
+          <Link to="/" className="brand" aria-label="SandRun">
+            <DelinoBrand product="SandRun" />
+          </Link>
+          {switcher ? <div className="org-switcher">{switcher}</div> : null}
+        </>
+      }
+      right={
+        <nav className="topbar-links" aria-label={t("topBar.account")}>
+          <LanguageSelect />
+          <a
+            className="topbar-link"
+            href={OWNSAND_CONSOLE_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("topBar.ownSandConsole")}
+          </a>
+          <a
+            className="topbar-link"
+            href={ACCOUNTS_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("topBar.accountSettings")}
+          </a>
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            pendingAnnouncement={t("common.loading")}
+            onClick={() => auth.signOut()}
+          >
+            {t("topBar.signOut")}
+          </Button>
+        </nav>
+      }
+    />
   );
 }
 
 /**
- * The top bar of the pages before sign-in: only the language menu, so the
- * signed-out pages can switch the language too.
+ * The top bar of the pages before sign-in: product mark and language menu, so
+ * the signed-out pages match the Delino Suite shell and can switch language.
  */
 export function SignedOutTopBar() {
   return (
-    <header className="topbar topbar-signed-out">
-      <div className="topbar-links">
-        <LanguageSelect />
-      </div>
-    </header>
+    <AppTopBar
+      className="topbar topbar-signed-out"
+      left={
+        <span className="brand brand-static">
+          <DelinoBrand product="SandRun" />
+        </span>
+      }
+      right={
+        <div className="topbar-links">
+          <LanguageSelect />
+        </div>
+      }
+    />
   );
 }
 
@@ -242,10 +331,15 @@ export function InvalidLinkBanner({
       role="alert"
       aria-label={t("linkBanner.label")}
     >
-      <h2>{t("linkBanner.title")}</h2>
-      <p>{t("linkBanner.description")}</p>
+      <div className="link-banner-body">
+        <h2>{t("linkBanner.title")}</h2>
+        <p>{t("linkBanner.description")}</p>
+      </div>
       <div className="link-banner-actions">
-        <Link to={orgPath(RouteId.Integrations, organizationId)}>
+        <Link
+          className="link-banner-cta"
+          to={orgPath(RouteId.Integrations, organizationId)}
+        >
           {t("common.goToIntegrations")}
         </Link>
       </div>
@@ -295,17 +389,46 @@ export function OrgShell({
     },
   });
   const organization = org.data?.organization;
+  let sidebar: ReactNode;
   let body: ReactNode;
   if (showsFullError(org)) {
-    body = (
-      <main className="content">
-        <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />
-      </main>
-    );
+    body = <ErrorNotice error={org.error} onRetry={() => void org.refetch()} />;
   } else if (organization === undefined) {
     body = <Loading label={t("orgShell.loading")} />;
   } else {
     const role = organization.callerRole;
+    const sections = visibleSections(role);
+    sidebar = (
+      <AppSidebar
+        className="sidenav"
+        aria-label={t("orgShell.navigation")}
+        header={
+          <div className="sidenav-org-header">
+            <p className="sidenav-org">{organization.name}</p>
+            <Badge variant={BadgeVariant.Neutral}>{t(labels.role[role])}</Badge>
+          </div>
+        }
+      >
+        {NAV_GROUPS.map((group) => {
+          const items = sections.filter((s) => s.group === group.id);
+          if (items.length === 0) return null;
+          return (
+            <AppSidebarGroup key={group.id} label={t(group.label)}>
+              {items.map((s) => (
+                <li key={s.id}>
+                  <Link
+                    to={orgPath(s.id, organizationId)}
+                    aria-current={route.id === s.id ? "page" : undefined}
+                  >
+                    {t(s.title)}
+                  </Link>
+                </li>
+              ))}
+            </AppSidebarGroup>
+          );
+        })}
+      </AppSidebar>
+    );
     body = (
       <OrgContext.Provider
         value={{
@@ -316,50 +439,29 @@ export function OrgShell({
           userId: auth.userId,
         }}
       >
-        <div className="org-layout">
-          <nav className="sidenav" aria-label={t("orgShell.navigation")}>
-            <p className="sidenav-org">
-              {organization.name}
-              <span className="muted">
-                {" "}
-                {t("orgShell.role", { role: t(labels.role[role]) })}
-              </span>
-            </p>
-            <ul>
-              {visibleSections(role).map((s) => (
-                <li key={s.id}>
-                  <Link
-                    to={orgPath(s.id, organizationId)}
-                    aria-current={route.id === s.id ? "page" : undefined}
-                  >
-                    {t(s.title)}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <main className="content">
-            {org.error ? <RefreshFailedNotice query={org} /> : null}
-            <InvalidLinkBanner organizationId={organization.organizationId} />
-            {canOpenSection(role, route.id) ? (
-              children
-            ) : (
-              <div className="notice notice-error" role="alert">
-                <p>{t("orgShell.noPermission")}</p>
-                <Link to={orgPath(RouteId.Overview, organizationId)}>
-                  {t("orgShell.goToOverview")}
-                </Link>
-              </div>
-            )}
-          </main>
-        </div>
+        {org.error ? <RefreshFailedNotice query={org} /> : null}
+        <InvalidLinkBanner organizationId={organization.organizationId} />
+        {canOpenSection(role, route.id) ? (
+          children
+        ) : (
+          <div className="notice notice-error" role="alert">
+            <p>{t("orgShell.noPermission")}</p>
+            <Link to={orgPath(RouteId.Overview, organizationId)}>
+              {t("orgShell.goToOverview")}
+            </Link>
+          </div>
+        )}
       </OrgContext.Provider>
     );
   }
+
   return (
-    <>
-      <TopBar organizationId={organizationId} />
+    <AppShell
+      topBar={<TopBar organizationId={organizationId} />}
+      sidebar={sidebar}
+      narrow={organization === undefined}
+    >
       {body}
-    </>
+    </AppShell>
   );
 }

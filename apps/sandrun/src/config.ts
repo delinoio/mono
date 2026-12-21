@@ -21,6 +21,30 @@ export const ACCOUNTS_URL = "https://accounts.delino.io";
  */
 export const OWNSAND_CONSOLE_URL = "https://ownsand.delino.io";
 
+/** URLs for the Delino Suite app switcher, matching the current environment. */
+export function suiteAppUrls(): {
+  accounts: string;
+  ownsand: string;
+  sandrun: string;
+  sandcrew: string;
+} {
+  const host = typeof window !== "undefined" ? window.location.hostname : "";
+  if (host.endsWith(".delino.localhost")) {
+    return {
+      accounts: "https://accounts.delino.localhost/",
+      ownsand: "https://ownsand.delino.localhost/",
+      sandrun: "https://sandrun.delino.localhost/",
+      sandcrew: "https://sandcrew.delino.localhost/",
+    };
+  }
+  return {
+    accounts: ACCOUNTS_URL,
+    ownsand: OWNSAND_CONSOLE_URL,
+    sandrun: "https://sandrun.delino.io",
+    sandcrew: "https://sandcrew.delino.io",
+  };
+}
+
 /** The devices page of an OwnSand organization in the OwnSand console. */
 export function ownsandDevicesUrl(ownsandOrganizationId: string): string {
   return `${OWNSAND_CONSOLE_URL}/orgs/${encodeURIComponent(ownsandOrganizationId)}/devices`;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
-import { Badge } from "delino-ui/badge";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import { TextField } from "delino-ui/text-field";
@@ -82,7 +82,9 @@ export function OrganizationsPage() {
                       to={orgPath(RouteId.Overview, org.organizationId)}
                     >
                       <span className="list-title">{org.name}</span>
-                      <Badge>{t(labels.role[org.callerRole])}</Badge>
+                      <Badge variant={BadgeVariant.Neutral}>
+                        {t(labels.role[org.callerRole])}
+                      </Badge>
                     </Link>
                   </li>
                 ))}

@@ -16,6 +16,7 @@ import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
+import { StatCard, StatGrid } from "delino-ui/stat-card";
 import {
   RequestState,
   WorkloadKind,
@@ -26,7 +27,7 @@ import {
   type Request,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   invalidateOrganizationAudit,
   invalidateServices,
@@ -83,9 +84,12 @@ const STATES = [
 ];
 
 export function requestStateTone(state: RequestState): BadgeVariant {
-  if (state === RequestState.FAILED || state === RequestState.EXPIRED)
-    return BadgeVariant.Danger;
-  if (state === RequestState.RUNNING) return BadgeVariant.Accent;
+  if (state === RequestState.FAILED || state === RequestState.EXPIRED) {
+    return BadgeVariant.DangerSubtle;
+  }
+  if (state === RequestState.RUNNING) return BadgeVariant.Success;
+  if (state === RequestState.STARTING) return BadgeVariant.AccentSubtle;
+  if (state === RequestState.QUEUED) return BadgeVariant.Warning;
   return BadgeVariant.Neutral;
 }
 
@@ -201,6 +205,35 @@ export function RequestsPage() {
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
   const requests = requestsById(usableQueryData(list));
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
+  const summary = useMemo(() => {
+    let queued = 0;
+    let running = 0;
+    let ended = 0;
+    let failed = 0;
+    for (const r of requests.values()) {
+      if (r.state === RequestState.QUEUED) queued++;
+      else if (
+        r.state === RequestState.RUNNING ||
+        r.state === RequestState.STARTING
+      ) {
+        running++;
+      } else if (
+        r.state === RequestState.FAILED ||
+        r.state === RequestState.EXPIRED
+      ) {
+        failed++;
+      } else if (TERMINAL_REQUEST_STATES.has(r.state)) {
+        ended++;
+      }
+    }
+    return { queued, running, ended, failed };
+  }, [requests]);
+  const hasActiveFilters =
+    kind !== ALL || state !== ALL || effectiveProfileId !== "" || includeEnded;
   const canCancelSelection = (
     requests: ReadonlyMap<string, Request>,
     rejections: ReadonlyMap<string, number> | undefined,
@@ -224,7 +257,27 @@ export function RequestsPage() {
         title={t("requests.title")}
         description={t("requests.description")}
       />
-      <div className="filters">
+      {usableQueryData(list) !== undefined ? (
+        <StatGrid className="kpi-grid">
+          <StatCard
+            label={t("requests.kpi.queued")}
+            value={formatNumber(summary.queued)}
+          />
+          <StatCard
+            label={t("requests.kpi.running")}
+            value={formatNumber(summary.running)}
+          />
+          <StatCard
+            label={t("requests.kpi.ended")}
+            value={formatNumber(summary.ended)}
+          />
+          <StatCard
+            label={t("requests.kpi.failed")}
+            value={formatNumber(summary.failed)}
+          />
+        </StatGrid>
+      ) : null}
+      <div className="filters filters-card">
         <Select
           label={t("common.column.kind")}
           value={kind}
@@ -264,6 +317,20 @@ export function RequestsPage() {
           disabled={hasStateFilter}
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
+        {hasActiveFilters ? (
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={() => {
+              setKind(ALL);
+              setState(ALL);
+              setProfileId("");
+              setIncludeEnded(false);
+            }}
+          >
+            {t("common.clearFilters")}
+          </Button>
+        ) : null}
       </div>
       {showCancellationRejection ? (
         <div className="notice" role="alert">

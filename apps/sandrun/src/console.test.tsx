@@ -38,6 +38,7 @@ import {
 import {
   ApiKeyService,
   type ListApiKeysRequest,
+  ListApiKeysResponseSchema,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   AgentIntegrationService,
@@ -50,6 +51,7 @@ import {
 import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   AgentVendor,
+  ApiKeyState,
   GitHubInstallationState,
   GuestOs,
   InvitationState,
@@ -1324,7 +1326,7 @@ describe("leave organization confirmation", () => {
       const navigation = screen.getByRole("navigation", {
         name: "Organization",
       });
-      await within(navigation).findByText("· Owner");
+      await within(navigation).findByText("Owner");
       await click(staleConfirm);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
@@ -8050,7 +8052,7 @@ describe("overview", () => {
 
       await act(async () => completeSnapshot());
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
-        "accent",
+        "success",
       );
       expect(screen.getByText("No request is waiting")).toBeTruthy();
       expect(
@@ -8120,7 +8122,7 @@ describe("overview", () => {
         screen.getByText("Warm", { selector: "dt" }).nextElementSibling
           ?.textContent;
       const live = await status.findByText("Live");
-      expect(live.getAttribute("data-variant")).toBe("accent");
+      expect(live.getAttribute("data-variant")).toBe("success");
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
 
@@ -8146,7 +8148,7 @@ describe("overview", () => {
 
       await act(async () => completeSnapshot());
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
-        "accent",
+        "success",
       );
       expect(screen.getByText("No request is waiting")).toBeTruthy();
       expect(warmCount()).toBe("0");
@@ -14079,4 +14081,230 @@ describe("localized copy corrections", () => {
       }
     },
   );
+});
+
+describe("dev sessions quick start", () => {
+  test("includes the required profile placeholder and profile selection instructions", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    await screen.findByRole("heading", { name: "Dev sessions", level: 1 });
+    const quickStart = screen.getByRole("region", {
+      name: "CLI & MCP quick start",
+    });
+    expect(
+      within(quickStart).getByText("sandrun session create <profile-name>"),
+    ).toBeTruthy();
+    expect(
+      within(quickStart).getByText("sandrun session profiles"),
+    ).toBeTruthy();
+    const profilesLink = within(quickStart).getByRole("link", {
+      name: "View runner profiles",
+    });
+    expect(profilesLink.getAttribute("href")).toBe(
+      `/orgs/${MOCK_IDS.acme}/profiles`,
+    );
+  });
+});
+
+describe("integrations tab URL sync", () => {
+  test("resets the selected category when in-app navigation clears ?tab=", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/integrations`);
+    await screen.findByRole("heading", { name: "Integrations", level: 1 });
+    await screen.findByRole("heading", { name: "OwnSand link", level: 2 });
+
+    const tabs = screen.getByRole("radiogroup", {
+      name: "Integration category",
+    });
+    await click(within(tabs).getByRole("radio", { name: "GitHub" }));
+    expect(window.location.search).toBe("?tab=github");
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "GitHub", level: 2 }),
+    ).toBeTruthy();
+
+    // Clicking the Integrations sidebar link pushes the base URL without ?tab=.
+    const nav = screen.getByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Integrations" }));
+    expect(window.location.search).toBe("");
+    expect(
+      screen.getByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Agent integrations", level: 2 }),
+    ).toBeTruthy();
+
+    // Clicking the invalid-link banner's Go to integrations restores OwnSand.
+    await click(within(tabs).getByRole("radio", { name: "Coding agents" }));
+    expect(window.location.search).toBe("?tab=agents");
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+
+    const banner = await screen.findByRole("alert", { name: "OwnSand link" });
+    await click(
+      within(banner).getByRole("link", { name: "Go to integrations" }),
+    );
+    expect(window.location.search).toBe("");
+    expect(
+      screen.getByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeTruthy();
+
+    // Browser history popstate back to ?tab=github selects GitHub again.
+    await act(async () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/orgs/${MOCK_IDS.northwind}/integrations?tab=github`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "GitHub", level: 2 }),
+    ).toBeTruthy();
+  });
+});
+
+describe("api keys active filter pagination", () => {
+  test("indicates unloaded pages before declaring no active keys exist", async () => {
+    const mock = createMockTransport();
+    const { apiKeys } = await createClient(ApiKeyService, mock).listApiKeys({
+      organizationId: MOCK_IDS.acme,
+    });
+    const baseKey = apiKeys[0]!;
+    const revokedKey = {
+      ...baseKey,
+      apiKeyId: "0193a000-0000-7000-8000-000000000801",
+      name: "old-revoked-key",
+      state: ApiKeyState.REVOKED,
+    };
+    const activeLaterKey = {
+      ...baseKey,
+      apiKeyId: "0193a000-0000-7000-8000-000000000802",
+      name: "later-page-active-key",
+      state: ApiKeyState.ACTIVE,
+    };
+    const transport: Transport = {
+      ...mock,
+      unary: async (
+        method,
+        signal,
+        timeoutMs,
+        header,
+        input,
+        contextValues,
+      ) => {
+        if (method.name === "ListApiKeys") {
+          const req = input as { pageToken?: string };
+          if (req.pageToken === "page-2") {
+            return {
+              stream: false,
+              service: ApiKeyService,
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              message: create(ListApiKeysResponseSchema, {
+                apiKeys: [activeLaterKey],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return {
+            stream: false,
+            service: ApiKeyService,
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            message: create(ListApiKeysResponseSchema, {
+              apiKeys: [revokedKey],
+              nextPageToken: "page-2",
+            }),
+          } as never;
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
+    await screen.findByText(/old-revoked-key · Revoked/);
+
+    const filterGroup = screen.getByRole("radiogroup", {
+      name: "API key state",
+    });
+    await click(within(filterGroup).getByRole("radio", { name: "Active" }));
+
+    expect(screen.getByText("No active keys in the loaded pages")).toBeTruthy();
+    expect(screen.queryByText("No active personal API keys")).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Show more" }));
+    expect(
+      await screen.findByText(/later-page-active-key · Active/),
+    ).toBeTruthy();
+  });
+
+  test("declares no active keys once all pages are loaded", async () => {
+    const mock = createMockTransport();
+    const { apiKeys } = await createClient(ApiKeyService, mock).listApiKeys({
+      organizationId: MOCK_IDS.acme,
+    });
+    const revokedKey = {
+      ...apiKeys[0]!,
+      apiKeyId: "0193a000-0000-7000-8000-000000000803",
+      name: "only-revoked-key",
+      state: ApiKeyState.REVOKED,
+    };
+    const transport: Transport = {
+      ...mock,
+      unary: async (
+        method,
+        signal,
+        timeoutMs,
+        header,
+        input,
+        contextValues,
+      ) => {
+        if (method.name === "ListApiKeys") {
+          return {
+            stream: false,
+            service: ApiKeyService,
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            message: create(ListApiKeysResponseSchema, {
+              apiKeys: [revokedKey],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
+    await screen.findByText(/only-revoked-key · Revoked/);
+
+    const filterGroup = screen.getByRole("radiogroup", {
+      name: "API key state",
+    });
+    await click(within(filterGroup).getByRole("radio", { name: "Active" }));
+
+    expect(screen.getByText("No active personal API keys")).toBeTruthy();
+  });
 });

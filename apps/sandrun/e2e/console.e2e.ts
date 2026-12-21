@@ -666,7 +666,9 @@ describe("leave organization confirmation", () => {
         await window.sandrunRefreshLeaveRole(ownerRole);
         return null;
       }, Role.OWNER);
-      await expect(navigation.getByText("· Owner")).toBeVisible();
+      await expect(
+        navigation.getByText("Owner", { exact: true }),
+      ).toBeVisible();
       await browser.evaluate(() => {
         window.sandrunStaleLeaveConfirm!.click();
         delete window.sandrunStaleLeaveConfirm;
@@ -1059,7 +1061,10 @@ describe("organizations", () => {
       await app.open(path);
       await expect(
         screen.getByRole("navigation", "Organization"),
-      ).toContainText("Globex · Admin");
+      ).toContainText("Globex");
+      await expect(
+        screen.getByRole("navigation", "Organization"),
+      ).toContainText("Admin");
       await expect(
         screen.getByRole("heading", "Settings", { level: 1 }),
       ).toBeVisible();
@@ -1285,9 +1290,10 @@ function measureOrganizationHeading() {
   const navigation = document.querySelector(
     '[aria-label="Organization"].sidenav',
   );
-  const heading = navigation?.querySelector(".sidenav-org");
+  const header = navigation?.querySelector(".sidenav-org-header");
+  const heading = header?.querySelector(".sidenav-org");
   const name = heading?.firstChild;
-  const role = heading?.querySelector(".muted");
+  const role = header?.querySelector(".dui-badge");
   if (!navigation || !name || !role) {
     throw new Error("Missing organization name or role in the navigation");
   }
@@ -1309,7 +1315,7 @@ function measureOrganizationHeading() {
 
   return {
     nameLines: lines(nameRects),
-    headingLines: lines([...nameRects, ...roleRects]),
+    roleLines: lines(roleRects),
     nameFits: fits(nameRects),
     roleFits: fits(roleRects),
     documentFits: root.scrollWidth === root.clientWidth,
@@ -1482,7 +1488,7 @@ describe("organization layout", () => {
     for (const width of [320, 390, 760]) {
       await browser.setViewport({ width, height: 844 });
       const layout = await browser.evaluate(() => {
-        const list = document.querySelector(".sidenav ul");
+        const list = document.querySelector(".sidenav .dui-sidebar-groups");
         if (!list) throw new Error("Missing organization section list");
         const root = document.documentElement;
         return {
@@ -1504,7 +1510,8 @@ describe("organization layout", () => {
         "auto",
       );
       const heading = await browser.evaluate(measureOrganizationHeading);
-      expect(heading.headingLines, `${width}px short heading`).toBe(1);
+      expect(heading.nameLines, `${width}px short name`).toBe(1);
+      expect(heading.roleLines, `${width}px role badge`).toBe(1);
       expect(
         heading.nameFits && heading.roleFits,
         `${width}px heading fits`,
@@ -1512,7 +1519,7 @@ describe("organization layout", () => {
     }
   });
 
-  test("keeps the 220 px vertical navigation column at desktop widths", async ({
+  test("keeps the 240 px vertical navigation column at desktop widths", async ({
     app,
     screen,
     browser,
@@ -1540,13 +1547,14 @@ describe("organization layout", () => {
         };
       });
 
-      expect(layout.columnWidth, `${width}px navigation column`).toBe(220);
+      expect(layout.columnWidth, `${width}px navigation column`).toBe(240);
       expect(
         layout.secondTop,
         `${width}px section list`,
       ).toBeGreaterThanOrEqual(layout.firstBottom);
       const heading = await browser.evaluate(measureOrganizationHeading);
-      expect(heading.headingLines, `${width}px short heading`).toBe(1);
+      expect(heading.nameLines, `${width}px short name`).toBe(1);
+      expect(heading.roleLines, `${width}px role badge`).toBe(1);
       expect(
         heading.nameFits && heading.roleFits,
         `${width}px heading fits`,
@@ -2025,7 +2033,7 @@ describe("overview", () => {
     );
     await expect(screen.getByText("Live")).toHaveAttribute(
       "data-variant",
-      "accent",
+      "success",
     );
     await expect(screen.getByRole("table", "Waiting requests")).toContainText(
       "GitHub job",
@@ -6943,6 +6951,7 @@ describe("runner profile integration names", () => {
     await app.screenshot("runner-profile-integration-1024");
 
     await browser.setViewport({ width: 320, height: 844 });
+    await expect(row.getByRole("button", "Copy ID")).toBeVisible();
     await expect(row.getByRole("button", "Edit")).toBeVisible();
     await expect(row.getByRole("button", "Delete")).toBeVisible();
     const narrow = await browser.evaluate(
@@ -6952,7 +6961,7 @@ describe("runner profile integration names", () => {
     expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
     expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
     expect(narrow.fitsList, "320px: integration fits list").toBe(true);
-    expect(narrow.actionCount).toBe(2);
+    expect(narrow.actionCount).toBe(3);
     expect(narrow.actionsFit, "320px: actions fit").toBe(true);
     expect(narrow.clearsActions, "320px: integration clears actions").toBe(
       true,
