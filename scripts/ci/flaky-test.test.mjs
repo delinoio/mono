@@ -27,6 +27,35 @@ test("repeat launches 20 independent commands and propagates the first failure",
   assert.equal(attempts, 4);
 });
 
+test("each selected command runs in all 20 rounds across four batches", (t) => {
+  const commands = [
+    { cwd: ".", args: ["node", "--test", "./a.test.js"] },
+    { cwd: "apps/example", args: ["pnpm", "exec", "e2e", "run"] },
+  ];
+  const rounds = new Map(commands.map(({ cwd }) => [cwd, []]));
+  t.mock.method(console, "log", (line) => {
+    const { cwd, round } = JSON.parse(line);
+    rounds.get(cwd).push(round);
+  });
+  for (let batch = 1; batch <= 4; batch++) {
+    const execute = t.mock.fn();
+    repeat(commands, execute, `${batch}/4`);
+    assert.equal(execute.mock.callCount(), 5 * commands.length);
+  }
+  for (const actual of rounds.values()) {
+    assert.deepEqual(
+      actual,
+      Array.from({ length: 20 }, (_, i) => i + 1),
+    );
+  }
+});
+
+test("invalid batches cannot silently skip changed tests", () => {
+  for (const batch of ["", "2", "0/4", "1/0", "5/4", "1/21", "1/4/5"]) {
+    assert.throws(() => repeat([], undefined, batch), /Invalid test batch/);
+  }
+});
+
 test("repeat uses package-local test runners without Turbo result caches or retries", () => {
   const packages = [{ dir: "apps/a" }, { dir: "packages/b" }];
   const tests = new Map([
