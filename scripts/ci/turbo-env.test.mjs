@@ -59,6 +59,15 @@ const expectedPassThroughEnv = {
     "USAGE_TTL",
     "WEBHOOKS",
   ],
+  "@servers/gateway-api#dev": [
+    "DATABASE_URL",
+    "LOGTO_ISSUER",
+    "MASTER_KEY",
+    "OTEL_*",
+    "PROVIDER_ORIGINS",
+    "PYROSCOPE_*",
+    "SENTRY_*",
+  ],
   "@servers/accounts-api#dev": [
     "ADDR",
     "CORS_ORIGINS",

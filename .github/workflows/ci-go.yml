@@ -186,6 +186,7 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
+          GATEWAY_API_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           ACCOUNTS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
@@ -433,9 +434,9 @@ jobs:
       - name: Test Go module
         if: matrix.check != 'vet'
         # No Postgres service: Docker service containers run only on Linux
-        # runners. The Postgres-backed accounts-api, ownsand-api and sandrun-api
+        # runners. The Postgres-backed accounts-api, gateway-api, ownsand-api and sandrun-api
         # tests and the OwnSand end-to-end suite skip without
-        # ACCOUNTS_TEST_DATABASE_URL, OWNSAND_TEST_DATABASE_URL,
+        # ACCOUNTS_TEST_DATABASE_URL, GATEWAY_API_TEST_DATABASE_URL, OWNSAND_TEST_DATABASE_URL,
         # SANDRUN_TEST_DATABASE_URL and OWNSAND_E2E; the go-test job runs them
         # on Linux. The hypervisor
         # integration tests skip without their image variables.

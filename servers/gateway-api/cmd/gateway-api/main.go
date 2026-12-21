@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+// Command gateway-api hosts Delino Gateway Cloud.
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"flag"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/delinoio/mono/gateway"
+	"github.com/delinoio/mono/gateway/monitor"
+	"github.com/delinoio/mono/servers/internal/listenaddr"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/delinoio/mono/servers/internal/weborigin"
+)
+
+const resource = "https://gateway.api.delino.io"
+
+type config struct {
+	addr, database, issuer string
+	key                    []byte
+	providers              map[string]bool
+}
+
+func validOrigin(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	origin, ok := weborigin.Canonical(u)
+	return ok && origin == value
+}
+
+func load(get func(string) string, dev bool) (config, error) {
+	c := config{addr: get("ADDR"), database: get("DATABASE_URL"), issuer: get("LOGTO_ISSUER"), providers: map[string]bool{}}
+	if dev {
+		c.addr = "127.0.0.1:18800"
+	}
+	if listenaddr.Validate("ADDR", c.addr) != nil || c.database == "" {
+		return config{}, errors.New("invalid listener or database configuration")
+	}
+	key, err := base64.StdEncoding.DecodeString(get("MASTER_KEY"))
+	if err != nil || len(key) != 32 {
+		return config{}, errors.New("invalid master key")
+	}
+	c.key = key
+	tenant, ok := strings.CutSuffix(c.issuer, "/oidc")
+	if !ok || !validOrigin(tenant) {
+		return config{}, errors.New("invalid issuer")
+	}
+	origins := get("PROVIDER_ORIGINS")
+	if origins == "" {
+		origins = "https://api.openai.com"
+	}
+	for origin := range strings.SplitSeq(origins, ",") {
+		origin = strings.TrimSpace(origin)
+		if !validOrigin(origin) {
+			return config{}, errors.New("invalid provider origin")
+		}
+		c.providers[origin] = true
+	}
+	return c, nil
+}
+
+func main() {
+	dev := flag.Bool("dev", false, "use the workspace development listener")
+	flag.Parse()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if *dev && (os.Getenv("DATABASE_URL") == "" || os.Getenv("MASTER_KEY") == "" || os.Getenv("LOGTO_ISSUER") == "") {
+		slog.Info("gateway_api_dev_skipped")
+		return
+	}
+	cfg, err := load(os.Getenv, *dev)
+	if err != nil {
+		slog.Error("gateway_config_failed", "reason", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, cfg); err != nil {
+		slog.Error("gateway_server_failed", "stage", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, c config) error {
+	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
+	if err != nil {
+		return errors.New("telemetry")
+	}
+	slog.SetDefault(tel.Logger)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+		defer cancel()
+		_ = tel.Shutdown(ctx)
+	}()
+	shutdown, err := monitor.Init(ctx)
+	if err != nil {
+		return errors.New("tracing")
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+		defer cancel()
+		_ = shutdown(ctx)
+	}()
+	engine, err := gateway.OpenManaged(ctx, c.database, c.key, func(origin string) bool { return c.providers[origin] })
+	if err != nil {
+		return errors.New("database")
+	}
+	defer engine.Close()
+	api := &server{engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
+	if err != nil {
+		return errors.New("listen")
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
+	defer func() { cancel(); <-stopped }()
+	srv := http.Server{Handler: api.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	slog.Info("gateway_server_started")
+	select {
+	case <-done:
+		return errors.New("serve")
+	case <-ctx.Done():
+		timeout, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		if err := srv.Shutdown(timeout); err != nil {
+			_ = srv.Close()
+			return errors.New("shutdown")
+		}
+		<-done
+		return nil
+	}
+}

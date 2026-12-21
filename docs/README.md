@@ -31,6 +31,11 @@
 - [Connect RPC API](protos-delino-gateway-contract.md)
 - [Distribution](packages-delino-gateway-contract.md)
 
+### delino-gateway-cloud
+
+- [Project index](project-delino-gateway-cloud.md)
+- [Hosted Gateway API](servers-gateway-api-contract.md)
+
 ### delino-site
 
 - [Project index](project-delino-site.md)

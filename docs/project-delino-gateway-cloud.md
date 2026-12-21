@@ -1,0 +1,32 @@
+# Delino Gateway Cloud
+
+## Goal
+
+Let people run model requests through a Delino-hosted endpoint with their own provider credentials, routing policies and workspace budgets.
+
+## Project ID
+
+`delino-gateway-cloud`
+
+## Domain Ownership Map
+
+- `servers/gateway-api/` owns the FSL-1.1-ALv2 service at `gateway.api.delino.io`.
+- The [Gateway project](project-delino-gateway.md) owns the shared Apache-2.0 engine, operator command and v1 Connect API.
+
+## Domain Contract Documents
+
+- [Hosted Gateway API](servers-gateway-api-contract.md)
+
+## Cross-Domain Invariants
+
+Only a verified Logto user can manage hosted workspaces. A manager can issue a virtual key for programs. It grants inference in one workspace, subject to current owner permissions, key restrictions, expiry and revocation. The server retains only the digest of the bearer credential. The key grants no management access. The self-hosted command runs independently of this service.
+
+This preview uses customer-paid provider accounts. The service tracks provider costs in micro-USD for workspace budgets. It charges no Delino fees and needs no billing link. Account settings and billing belong to [Delino Accounts](project-delino-accounts.md).
+
+## Change Policy
+
+Update the API contract with changes to authorization, persistence and provider handling. Keep hosted dependencies out of the standalone command.
+
+## References
+
+[Defaults](repository-defaults.md) · [Authentication](repository-auth-contract.md) · [Billing](repository-billing-contract.md) · [Environment](repository-environment-contract.md)

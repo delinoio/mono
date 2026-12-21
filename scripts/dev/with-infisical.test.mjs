@@ -380,6 +380,7 @@ test("each launcher folder is the package directory", () => {
     "gateway#dev",
     "gateway#dev:gateway",
     "servers/accounts-api#dev",
+    "servers/gateway-api#dev",
     "servers/ownsand-api#dev",
     "servers/sandrun-api#dev",
   ]);
