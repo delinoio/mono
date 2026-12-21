@@ -4796,6 +4796,56 @@ describe("settings: credential deletion while the list fails", () => {
 });
 
 describe("settings", () => {
+  test("synchronizes user settings tabs on in-app navigation and popstate", async () => {
+    const transport = createMockTransport({ agentStepMs: 5 });
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await screen.findByRole("heading", { name: "Your vendor credentials" });
+    expect(
+      screen.getByRole("heading", { name: "Session secrets" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
+
+    const tabs = screen.getByRole("radiogroup", { name: "Settings category" });
+    await click(within(tabs).getByRole("radio", { name: "Session secrets" }));
+    expect(window.location.search).toBe("?tab=secrets");
+    expect(
+      screen.queryByRole("heading", { name: "Your vendor credentials" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Session secrets" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Notifications" })).toBeNull();
+
+    // Clicking the sidebar Settings link navigates in-app to the query-free path.
+    const nav = screen.getByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    expect(window.location.search).toBe("");
+    expect(
+      screen.getByRole("heading", { name: "Your vendor credentials" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Session secrets" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
+
+    // Browser history traversal updates the selected tab as well.
+    window.history.replaceState(
+      null,
+      "",
+      `/orgs/${ACME}/settings?tab=notifications`,
+    );
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen.queryByRole("heading", { name: "Your vendor credentials" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Session secrets" }),
+    ).toBeNull();
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeTruthy();
+  });
+
   test("saves a vendor credential without showing or storing its value", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),

@@ -22,7 +22,7 @@ import {
 } from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -37,6 +37,7 @@ import {
 import { formatTime } from "../format.ts";
 import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { usePushSubscriptions, useSessionSecrets } from "../queries.ts";
+import { useRouter } from "../router.tsx";
 import { secretNameError } from "../session-secret.ts";
 import {
   browserLabel,
@@ -65,9 +66,8 @@ enum UserSettingsTab {
   Notifications = "notifications",
 }
 
-function readUserSettingsTab(): UserSettingsTab {
-  if (typeof window === "undefined") return UserSettingsTab.All;
-  const value = new URLSearchParams(window.location.search).get("tab");
+function readUserSettingsTab(search: string): UserSettingsTab {
+  const value = new URLSearchParams(search).get("tab");
   if (
     value === UserSettingsTab.Credentials ||
     value === UserSettingsTab.Secrets ||
@@ -86,23 +86,20 @@ export function UserSettingsPage({
   pushEnvironment?: PushEnvironment;
 }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<UserSettingsTab>(readUserSettingsTab);
-
-  useEffect(() => {
-    const onPop = () => setTab(readUserSettingsTab());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  const { search, navigate } = useRouter();
+  const tab = readUserSettingsTab(search);
 
   const selectTab = (next: UserSettingsTab) => {
-    setTab(next);
     const url = new URL(window.location.href);
     if (next === UserSettingsTab.All) {
       url.searchParams.delete("tab");
     } else {
       url.searchParams.set("tab", next);
     }
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    navigate(url.pathname + url.search + url.hash, {
+      replace: true,
+      scroll: false,
+    });
   };
 
   return (
