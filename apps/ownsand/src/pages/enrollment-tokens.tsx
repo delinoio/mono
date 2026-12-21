@@ -48,6 +48,9 @@ import { enumText } from "../text.ts";
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
 const TTL_HOURS = [1, 6, 12, 24] as const;
 
+/** CLI command for enrolling a host with a one-time enrollment token. */
+const ENROLL_COMMAND = "ownsand-agent enroll";
+
 enum TokenFilter {
   All = "all",
   Active = "active",
@@ -140,10 +143,9 @@ export function EnrollmentTokensPage() {
     (item) => item.state === EnrollmentTokenState.PENDING,
   );
   const visibleTokens = filter === TokenFilter.Active ? activeTokens : tokens;
-  const enrollCommand = `ownsand-agent enroll --org ${organizationId}`;
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText(enrollCommand);
+      await navigator.clipboard.writeText(ENROLL_COMMAND);
       toast.success(t("secret.copied"));
     } catch {
       toast.error(t("secret.copyFailed"));
@@ -165,7 +167,7 @@ export function EnrollmentTokensPage() {
         <h2 id="enroll-howto-title">{t("enrollmentTokens.howto.title")}</h2>
         <p className="muted">{t("enrollmentTokens.howto.description")}</p>
         <div className="cli-box">
-          <code>{enrollCommand}</code>
+          <code>{ENROLL_COMMAND}</code>
           <Button
             type="button"
             variant={ButtonVariant.Secondary}
@@ -331,7 +333,7 @@ export function EnrollmentTokensPage() {
         label={t("enrollmentTokens.secret.label")}
         secret={token}
         hint={t("enrollmentTokens.secret.hint", {
-          command: "ownsand-agent enroll",
+          command: ENROLL_COMMAND,
         })}
         onClose={() => setToken(undefined)}
       />

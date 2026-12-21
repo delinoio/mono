@@ -5172,4 +5172,14 @@ describe("enrollment token expiry", () => {
       null,
     );
   });
+
+  test("renders the supported ownsand-agent enroll command without --org", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`);
+    const howto = await screen.findByRole("region", {
+      name: "How to enroll a device",
+    });
+    const code = howto.querySelector("code");
+    expect(code?.textContent).toBe("ownsand-agent enroll");
+    expect(code?.textContent).not.toContain("--org");
+  });
 });
