@@ -97,7 +97,7 @@ Each export is a stable interface. Exported enums are the stable identifiers for
   - `Toggle`: a styled UI SDK `Toggle` with all its props and `size` (`ButtonSize`, default `Medium`). It reports its state with `aria-pressed`.
   - `ToggleGroup`: a styled UI SDK `ToggleGroup` with all its props. `ToggleGroup` and `ToggleGroupProps` keep the UI SDK type parameter (toggle value type, default `string`), so a union `value` or `defaultValue` types `onValueChange` and `controller` with that union. Each `Toggle` inside has a `value`; one is pressed at a time unless `multiple` is set. Consumers name it with `aria-label`.
 - `delino-ui/accordion`
-  - `Accordion`: a styled UI SDK `Accordion` with all its props. The value is an array of open item values; one item opens at a time unless `multiple` is set.
+  - `Accordion`: a styled UI SDK `Accordion` with all its props. The value is an array of open item values; one item opens at a time unless `multiple` is set. Without `multiple`, a `value` or `defaultValue` with several items opens only its first item, in the server markup and in controlled updates too, and the normalization calls no `onValueChange`. Omitted, empty and one-item arrays are unchanged, and `multiple` keeps every item.
   - `AccordionItem`: one section. Props: `title` (required, the heading text), `headingLevel` (`AccordionHeadingLevel`), `children` (the panel content) and the other UI SDK `AccordionItem` props such as `value` and `disabled`. It renders the heading, trigger button and panel; the panel height animates.
   - `AccordionHeadingLevel`: `H2` (`h2`) to `H6` (`h6`). The default is `H3`.
   - `createAccordionController` and the `AccordionController` type are re-exported from UI SDK.
