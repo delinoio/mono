@@ -21,6 +21,7 @@ import {
 
 const params = new URLSearchParams(location.search);
 const policy = params.has("policy");
+const lists = params.has("lists");
 const action = policy ? "UpdateAgentVersionPolicy" : "ExportSnapshot";
 const logto = { endpoint: "https://logto.test", appId: "app", scopes: [] };
 const mock = createMockTransport();
@@ -31,11 +32,11 @@ let signInAttempts = 0;
 const transport: typeof mock = {
   ...mock,
   async unary(method, ...args) {
-    // Both lists of the snapshots page end with the same session failure, so
+    // Both lists of the members page end with the same session failure, so
     // the page shows two sign-in controls at once.
     if (
-      params.has("lists") &&
-      (method.name === "ListSnapshots" || method.name === "ListTemplates")
+      lists &&
+      (method.name === "ListMembers" || method.name === "ListInvitations")
     ) {
       throw new ConnectError("Session ended.", Code.Unauthenticated);
     }
@@ -87,7 +88,7 @@ class ActionLogtoClient extends FakeLogtoClient {
 history.replaceState(
   null,
   "",
-  `/orgs/${MOCK_IDS.acme}/${policy ? "settings" : "snapshots"}`,
+  `/orgs/${MOCK_IDS.acme}/${policy ? "settings" : lists ? "members" : "snapshots"}`,
 );
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");

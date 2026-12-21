@@ -84,11 +84,13 @@ describe("template deletion", () => {
         "button",
         "Make template from snapshot 0193a000…00b1",
       );
+      await expect(source).toBeVisible();
+
+      await screen.getByRole("radio", /^Templates/).tap();
       const other = screen.getByRole(
         "button",
         /^Delete template Template 002 /,
       );
-      await expect(source).toBeVisible();
       await expect(other).toBeVisible();
 
       await screen.getByRole("button", target).tap();
@@ -97,15 +99,19 @@ describe("template deletion", () => {
 
       await expect(confirmation).toBeHidden();
       await expect(screen.getByRole("button", target)).toHaveCount(0);
-      await expect(source).toBeVisible();
       await expect(other).toBeVisible();
+
+      await screen.getByRole("radio", /^Snapshots/).tap();
+      await expect(source).toBeVisible();
     },
   );
 
   pagedSources(
     "shows the missing template error in a stale confirmation",
     async ({ app, screen, sources }) => {
-      await sources.open("snapshots", { "stale-template-delete": "true" });
+      await sources.open("snapshots?tab=templates", {
+        "stale-template-delete": "true",
+      });
       await screen.getByRole("button", target).tap();
       const confirmation = screen.getByRole("alertdialog", title);
       await confirmation.getByRole("button", "Delete template").tap();
@@ -143,7 +149,7 @@ describe("focus after a template deletion removed the opener", () => {
   }>({
     deleteWithHeldRefresh: async ({ browser, screen, sources }, use) => {
       await use(async () => {
-        await sources.open("snapshots");
+        await sources.open("snapshots?tab=templates");
         const opener = screen.getByRole("button", target);
         await expect(opener).toBeVisible();
         await sources.hold(refresh);
@@ -206,7 +212,7 @@ describe("focus after a template deletion removed the opener", () => {
   pagedSources(
     "keeps the focus on the opener when the deletion is cancelled",
     async ({ browser, screen, sources }) => {
-      await sources.open("snapshots");
+      await sources.open("snapshots?tab=templates");
       const opener = screen.getByRole("button", target);
       await opener.tap();
       const confirmation = screen.getByRole("alertdialog", title);
@@ -302,6 +308,7 @@ describe("open template form after a snapshot refresh", () => {
       await expect(name).toHaveValue(draft);
       await submit.tap();
       await expect(form).toBeHidden();
+      await screen.getByRole("radio", /^Templates/).tap();
       await expect(screen.getByText(draft, { exact: true })).toBeVisible();
       expect(await sources.value("template-source-snapshot")).toBe(
         "0193a000-0000-7000-8000-0000000000b1",
@@ -407,11 +414,17 @@ describe("snapshot write completion", () => {
       async ({ app, screen, sources }) => {
         // The second snapshot has no template references and can be deleted.
         const deletingSnapshot = action.method === "DeleteSnapshot";
+        const onTemplatesTab = action.method === "DeleteTemplate";
         await sources.open(
-          "snapshots",
+          onTemplatesTab ? "snapshots?tab=templates" : "snapshots",
           deletingSnapshot ? {} : { "paged-list": "" },
         );
-        await expect(screen.getByRole("list", "Templates")).toBeVisible();
+        await expect(
+          screen.getByRole("list", onTemplatesTab ? "Templates" : "Snapshots"),
+        ).toBeVisible();
+        await expect(
+          screen.getByRole("radio", /^Templates \([1-9]/),
+        ).toBeVisible();
         const opener = screen
           .getByRole("button", action.action)
           .nth(deletingSnapshot ? 1 : 0);
@@ -473,9 +486,9 @@ describe("snapshot and template pagination", () => {
         "template-first-page": "hold",
         "paged-list": "",
       });
-      await expect(
-        screen.getByRole("status", "Loading templates"),
-      ).toBeVisible();
+      await expect
+        .poll(() => sources.value("template-first-page"))
+        .toBe("held");
       const opener = screen.getByRole("button", /^Make template/);
       await opener.tap();
       const form = screen.getByRole("dialog", "Make a template");
@@ -497,16 +510,13 @@ describe("snapshot and template pagination", () => {
         return true;
       });
 
-      const deleteTemplate = screen.getByRole(
-        "button",
-        /^Delete template review-template /,
-      );
-      const row = browser
-        .locator('ul[aria-label="Templates"] li')
-        .filter({ hasText: "review-template" });
-      await expect(row).toHaveCount(1);
+      await expect
+        .poll(() => sources.value("template-list-tokens"))
+        .toBe('["",""]');
+      await expect(
+        browser.locator('[role="radio"]').filter({ hasText: "Templates (2)" }),
+      ).toHaveCount(1);
       await expect(name).toHaveValue("another-template");
-      expect(await sources.value("template-list-tokens")).toBe('["",""]');
       expect(await sources.value("template-first-page")).toBe("held");
       await browser.evaluate(() => {
         window.dispatchEvent(
@@ -515,11 +525,22 @@ describe("snapshot and template pagination", () => {
         return true;
       });
 
-      expect(await sources.value("template-first-page")).toBe("delivered");
+      await expect
+        .poll(() => sources.value("template-first-page"))
+        .toBe("delivered");
       await expect(name).toHaveValue("another-template");
       await browser.keyboard.press("Escape");
-      await expect(deleteTemplate).toBeVisible();
       await expect(browser.locator(".dui-dialog-backdrop")).toHaveCount(0);
+      await screen.getByRole("radio", /^Templates/).tap();
+      const deleteTemplate = screen.getByRole(
+        "button",
+        /^Delete template review-template /,
+      );
+      const row = browser
+        .locator('ul[aria-label="Templates"] li')
+        .filter({ hasText: "review-template" });
+      await expect(row).toHaveCount(1);
+      await expect(deleteTemplate).toBeVisible();
       await app.screenshot("fresh-template-after-late-first-page");
     },
   );
@@ -528,7 +549,8 @@ describe("snapshot and template pagination", () => {
     "refreshes the uncached Source picker after a dismissed create",
     async ({ app, browser, screen, sources }) => {
       await sources.open("snapshots", { "paged-list": "" });
-      await expect(screen.getByRole("list", "Templates")).toBeVisible();
+      await expect(screen.getByRole("list", "Snapshots")).toBeVisible();
+      await expect(screen.getByRole("radio", "Templates (1)")).toBeVisible();
       await screen.getByRole("button", /^Make template from snapshot/).tap();
 
       const write = "hold-write-CreateTemplate";
@@ -580,7 +602,7 @@ describe("snapshot and template pagination", () => {
         .getByRole("list", "Templates")
         .getByRole("listitem");
       await expect(snapshots).toHaveCount(200);
-      await expect(templates).toHaveCount(200);
+      await expect(screen.getByRole("radio", "Templates (200)")).toBeVisible();
       const showSnapshots = screen.getByRole("button", "Show more snapshots");
       const showTemplates = screen.getByRole("button", "Show more templates");
 
@@ -588,7 +610,7 @@ describe("snapshot and template pagination", () => {
       await expect(snapshots).toHaveCount(201);
       await expect(snapshots.last().getByText(/Exporting/)).toBeVisible();
       await expect(showSnapshots).toBeHidden();
-      await expect(templates).toHaveCount(200);
+      await expect(screen.getByRole("radio", "Templates (200)")).toBeVisible();
       expect((await sources.tokens("ListTemplates")).filter(Boolean)).toEqual(
         [],
       );
@@ -633,6 +655,8 @@ describe("snapshot and template pagination", () => {
       await expect(snapshots.last().getByText(/Exported/)).toBeVisible();
       await app.screenshot("later-snapshot-exported");
 
+      await screen.getByRole("radio", /^Templates/).tap();
+      await expect(templates).toHaveCount(200);
       await showTemplates.tap();
       await expect(templates).toHaveCount(201);
       await expect(showTemplates).toBeHidden();
@@ -651,6 +675,7 @@ describe("snapshot and template pagination", () => {
       expect(laterSnapshotId).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
       );
+      await screen.getByRole("radio", /^Snapshots/).tap();
       await snapshots
         .last()
         .getByRole("button", "Make template", { exact: false })
@@ -658,6 +683,8 @@ describe("snapshot and template pagination", () => {
       const form = screen.getByRole("dialog", "Make a template");
       await form.getByLabel("Template name").fill("From snapshot 201");
       await form.getByRole("button", "Create template").tap();
+      await expect(form).toBeHidden();
+      await screen.getByRole("radio", /^Templates/).tap();
       await expect(
         templates.filter({ hasText: "From snapshot 201" }),
       ).toHaveCount(1);
@@ -774,6 +801,7 @@ describe("snapshot and template pagination", () => {
         await expect(
           screen.getByRole("list", "Snapshots").getByRole("listitem"),
         ).toHaveCount(200);
+        await screen.getByRole("radio", /^Templates/).tap();
         await expect(
           screen.getByRole("list", "Templates").getByRole("listitem"),
         ).toHaveCount(200);

@@ -2174,6 +2174,11 @@ const OWNER_SNAPSHOTS_PAGE: PageUnderTest = {
   heading: "Snapshots",
   listContent: (screen) => [ownerSnapshot(screen)],
 };
+const OWNER_TEMPLATES_PAGE: PageUnderTest = {
+  path: "snapshots?tab=templates",
+  heading: "Snapshots",
+  listContent: (screen) => [ownerTemplate(screen)],
+};
 const OWNER_PAGES: PageUnderTest[] = [
   {
     path: "sandboxes",
@@ -2516,16 +2521,16 @@ describe("narrow screens", () => {
     }
   });
 
-  for (const { method, loading, sibling } of [
+  for (const { method, loading, page } of [
     {
       method: "ListSnapshots",
       loading: "Loading snapshots",
-      sibling: ownerTemplate,
+      page: OWNER_SNAPSHOTS_PAGE,
     },
     {
       method: "ListTemplates",
       loading: "Loading templates",
-      sibling: ownerSnapshot,
+      page: OWNER_TEMPLATES_PAGE,
     },
   ]) {
     test(`waits for initial ${method} before measuring Snapshots at 320 px`, async ({
@@ -2541,7 +2546,7 @@ describe("narrow screens", () => {
         sessionStorage.setItem(key, "hold");
         return null;
       }, key);
-      await app.open(`/orgs/${ACME}/snapshots`);
+      await app.open(`/orgs/${ACME}/${page.path}`);
 
       let releasing = false;
       const measurement: LayoutBrowser = {
@@ -2553,13 +2558,12 @@ describe("narrow screens", () => {
         },
       };
       await Promise.all([
-        expectNarrowLayout(measurement, screen, OWNER_SNAPSHOTS_PAGE, 320),
+        expectNarrowLayout(measurement, screen, page, 320),
         (async () => {
           try {
             await expect(
               screen.getByRole("heading", "Snapshots", { level: 1 }),
             ).toBeVisible();
-            await expect(sibling(screen)).toBeVisible();
             await expect(screen.getByRole("status", loading)).toBeVisible();
             await expect
               .poll(() =>
