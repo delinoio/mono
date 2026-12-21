@@ -5,9 +5,11 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -50,10 +52,12 @@ func TestLockWaitObserverMatchesHolderAndStatement(t *testing.T) {
 	// decoys instead of waiting for an application pool slot.
 	observer, closeObserver := openLockFixtureConn(t, t.Context(), env, "observer")
 	t.Cleanup(closeObserver)
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	// One bounded query must complete with no rows while only the decoys wait.
+	// A timeout would not show that the matcher rejected them.
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
 	defer cancel()
-	if pid, err := observeLockWaiter(ctx, observer, wait); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("observe with only unrelated waiters = (%d, %v), want deadline exceeded", pid, err)
+	if err := requireNoLockWaiter(ctx, observer, wait); err != nil {
+		t.Fatalf("observe with only unrelated waiters: %v", err)
 	}
 
 	target := start(targetSQL, 101)
@@ -154,5 +158,63 @@ func requireLockWaitDeadline(t *testing.T, result <-chan error) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("lock observation did not return after its deadline")
+	}
+}
+
+// scriptedLockWaitQuerier returns one scripted result from QueryRow.
+type scriptedLockWaitQuerier struct {
+	pid int32
+	err error
+}
+
+func (q scriptedLockWaitQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
+	return scriptedLockWaitRow(q)
+}
+
+type scriptedLockWaitRow scriptedLockWaitQuerier
+
+func (r scriptedLockWaitRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	*dest[0].(*int32) = r.pid
+	return nil
+}
+
+func TestLockWaitNegativeObservation(t *testing.T) {
+	t.Parallel()
+	wait := lockWait{blockerPID: 1, query: "SELECT pg_advisory_xact_lock($1)"}
+	tests := []struct {
+		name    string
+		querier scriptedLockWaitQuerier
+	}{
+		{name: "no rows", querier: scriptedLockWaitQuerier{err: pgx.ErrNoRows}},
+		{name: "returned PID", querier: scriptedLockWaitQuerier{pid: 42}},
+		{name: "deadline", querier: scriptedLockWaitQuerier{err: context.DeadlineExceeded}},
+		{name: "other query error", querier: scriptedLockWaitQuerier{err: errors.New("connection reset")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := requireNoLockWaiter(t.Context(), tt.querier, wait)
+			switch tt.name {
+			case "no rows":
+				if err != nil {
+					t.Fatalf("no rows = %v, want pass", err)
+				}
+			case "returned PID":
+				if err == nil || !strings.Contains(err.Error(), "PID 42") {
+					t.Fatalf("returned PID = %v, want failure naming PID 42", err)
+				}
+			case "deadline":
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("deadline = %v, want failure wrapping deadline exceeded", err)
+				}
+			default:
+				if err == nil || errors.Is(err, pgx.ErrNoRows) {
+					t.Fatalf("query error = %v, want failure", err)
+				}
+			}
+		})
 	}
 }
