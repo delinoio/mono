@@ -787,13 +787,13 @@ describe("last-known sandbox states", () => {
         within(sandbox.closest("tr")!)
           .getByText(label)
           .getAttribute("data-variant"),
-      ).toBe("danger");
+      ).toBe("danger-subtle");
 
       fireEvent.click(sandbox);
       await screen.findByRole("heading", { name: "Sandbox", level: 1 });
       expect(
         (await screen.findByText(label)).getAttribute("data-variant"),
-      ).toBe("danger");
+      ).toBe("danger-subtle");
       expect(
         await screen.findByRole("link", { name: "studio-mac" }),
       ).toBeTruthy();
@@ -1056,12 +1056,12 @@ describe("API key revoke identity", () => {
     expect(within(secondDialog).getByText(SECOND_KEY_ID)).toBeTruthy();
     expect(within(secondDialog).queryByText(FIRST_KEY_ID)).toBeNull();
     await choose(secondDialog, "Revoke key");
-    await screen.findByText("ci-key · Revoked");
+    await screen.findByText("Revoked");
     expect(requests).toEqual([
       { organizationId: MOCK_IDS.acme, apiKeyId: SECOND_KEY_ID },
     ]);
     expect(second.closest("li")).toBeNull();
-    expect(first.closest("li")?.textContent).toContain("ci-key · Active");
+    expect(first.closest("li")?.textContent).toContain("Active");
     expect(screen.getByRole("button", { name: baseLabel })).toBe(first);
   });
 
@@ -1088,7 +1088,7 @@ describe("API key revoke identity", () => {
     );
 
     await choose(dialog, "Revoke key");
-    await screen.findByText("ci-key · Revoked");
+    await screen.findByText("Revoked");
     expect(requests).toEqual([
       { organizationId: MOCK_IDS.acme, apiKeyId: FIRST_KEY_ID },
     ]);
@@ -1314,7 +1314,9 @@ describe("confirmation dialog requests", () => {
   }
 
   async function openRevokeOf(name: string) {
-    const row = screen.getByText(new RegExp(`^${name} `)).closest("li")!;
+    const row = screen
+      .getByText(name, { selector: ".list-title *" })
+      .closest("li")!;
     await act(async () => {
       fireEvent.click(within(row).getByRole("button", { name: /^Revoke/ }));
     });
@@ -1728,7 +1730,9 @@ describe("cached lists after a mutation that changes another service", () => {
   };
 
   test("a removed device's sandboxes, snapshots and templates leave the fresh cached lists", async () => {
-    const { calls } = renderCounting(`/orgs/${MOCK_IDS.acme}/snapshots`);
+    const { calls } = renderCounting(
+      `/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`,
+    );
     expect(await screen.findByText("node-24-toolchain")).toBeTruthy();
     await open("Sandboxes");
     await open("Devices");
@@ -3697,8 +3701,10 @@ describe("billing settings", () => {
         const { transport, calls } = countingTransport(
           createMockTransport({ userId, billing: { [MOCK_IDS.acme]: state } }),
         );
-        renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
-        await screen.findByRole("heading", { name: "Agent version policy" });
+        renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
+          transport,
+        });
+        await screen.findByRole("heading", { name: "Settings", level: 1 });
         await settle(60);
         const section = screen.queryByRole("region", { name: "Billing" });
         if (roleName === "member") {
@@ -3797,7 +3803,7 @@ describe("billing settings", () => {
         return source.unary(method, ...rest);
       },
     });
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
       queryClient,
       transport,
     });
@@ -4077,7 +4083,7 @@ describe("billing settings", () => {
   });
 
   test("the owner links a billing account and the block ends", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
       transport: createMockTransport({
         billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
       }),
@@ -4112,7 +4118,7 @@ describe("billing settings", () => {
   });
 
   test("Escape closes the link dialog", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
       transport: createMockTransport({
         billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
       }),
@@ -4127,7 +4133,7 @@ describe("billing settings", () => {
   });
 
   test("explains where to create a billing account when none can be linked", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
       transport: createMockTransport({
         billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
         linkableBillingAccounts: [],
@@ -4150,7 +4156,7 @@ describe("billing settings", () => {
   });
 
   test("the owner unlinks after a confirmation and the organization is blocked at once", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     const section = await screen.findByRole("region", { name: "Billing" });
     const unlink = await within(section).findByRole("button", {
       name: "Unlink billing account",
@@ -4182,8 +4188,8 @@ describe("billing settings", () => {
   });
 
   test("the ownership transfer confirmation says that it removes the billing link", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
-    await screen.findByRole("region", { name: "Billing" });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`);
+    await screen.findByRole("combobox", { name: "New owner" });
     await settle(60);
     await act(async () => {
       fireEvent.click(screen.getByRole("combobox", { name: "New owner" }));
@@ -4350,7 +4356,7 @@ describe("leaving and deleting an organization", () => {
     },
     {
       scenario: "deleting as the owner",
-      path: `/orgs/${MOCK_IDS.acme}/settings`,
+      path: `/orgs/${MOCK_IDS.acme}/settings?tab=danger`,
       action: "Delete organization",
       removedLink: { name: /Acme Robotics/ },
       survivingLink: { name: /Northwind Labs/ },
@@ -4467,7 +4473,7 @@ describe("leaving and deleting an organization", () => {
   });
 
   test("a failed delete shows the error in the dialog and keeps the path", async () => {
-    const path = `/orgs/${MOCK_IDS.acme}/settings`;
+    const path = `/orgs/${MOCK_IDS.acme}/settings?tab=danger`;
     renderConsole(path, {
       transport: slowTransport(["DeleteOrganization"]),
       queryClient: createQueryClient(),
@@ -4480,7 +4486,7 @@ describe("leaving and deleting an organization", () => {
     const dialog = await confirmIn("Delete organization");
     await settle(200);
     expect(dialog.querySelector(".notice-error")).not.toBeNull();
-    expect(window.location.pathname).toBe(path);
+    expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.acme}/settings`);
   });
 
   test("removing another member refreshes the members list", async () => {
@@ -5013,7 +5019,7 @@ describe("a failed refetch of loaded data", () => {
     },
     {
       name: "billing section",
-      path: "settings",
+      path: "settings?tab=billing",
       method: "GetBillingStatus",
       // Shown only for the owner of a linked billing account.
       locate: roleName("button", "Unlink billing account"),
@@ -5165,5 +5171,62 @@ describe("enrollment token expiry", () => {
     expect(within(expired).queryByRole("button", { name: /^Revoke/ })).toBe(
       null,
     );
+  });
+
+  test("renders the supported ownsand-agent enroll command without --org", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`);
+    const howto = await screen.findByRole("region", {
+      name: "How to enroll a device",
+    });
+    const code = howto.querySelector("code");
+    expect(code?.textContent).toBe("ownsand-agent enroll");
+    expect(code?.textContent).not.toContain("--org");
+  });
+
+  test("switches Settings to Billing & Usage when clicking the billing banner link while already on Settings", async () => {
+    const transport = createMockTransport({
+      billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
+    await screen.findByRole("region", { name: "Agent version policy" });
+    const bannerLink = await screen.findByRole("link", {
+      name: "Link a billing account",
+    });
+
+    fireEvent.click(bannerLink);
+    await screen.findByRole("region", { name: "Billing" });
+    expect(window.location.search).toBe("?tab=billing");
+
+    // Switching back to General updates the URL so a second click on the
+    // banner link also reopens Billing & Usage.
+    fireEvent.click(screen.getByRole("radio", { name: "General & Policy" }));
+    await screen.findByRole("region", { name: "Agent version policy" });
+    expect(window.location.search).toBe("");
+
+    fireEvent.click(bannerLink);
+    await screen.findByRole("region", { name: "Billing" });
+    expect(window.location.search).toBe("?tab=billing");
+  });
+
+  test("synchronizes the Snapshots view with sidebar navigation and segmented control clicks", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`);
+    await screen.findByRole("list", { name: "Templates" });
+    expect(window.location.search).toBe("?tab=templates");
+
+    // Clicking the sidebar Snapshots link clears the query and switches back
+    // to Snapshots even though SnapshotsPage stays mounted.
+    const sidebarLink = screen.getByRole("link", { name: "Snapshots" });
+    fireEvent.click(sidebarLink);
+    await screen.findByRole("list", { name: "Snapshots" });
+    expect(window.location.search).toBe("");
+
+    // Switching via the segmented control keeps the query string in sync.
+    fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+    await screen.findByRole("list", { name: "Templates" });
+    expect(window.location.search).toBe("?tab=templates");
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    await screen.findByRole("list", { name: "Snapshots" });
+    expect(window.location.search).toBe("");
   });
 });

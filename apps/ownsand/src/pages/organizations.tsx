@@ -2,9 +2,10 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { Badge } from "delino-ui/badge";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
+import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { type FormEvent, useState } from "react";
 import { TopBar } from "../components/shell.tsx";
@@ -86,7 +87,13 @@ export function OrganizationsPage() {
                         })}
                       >
                         <span className="list-title">{org.name}</span>
-                        <Badge>
+                        <Badge
+                          variant={
+                            org.callerRole === Role.OWNER
+                              ? BadgeVariant.AccentSubtle
+                              : BadgeVariant.Neutral
+                          }
+                        >
                           {enumText(i18n, labels.role, org.callerRole)}
                         </Badge>
                       </Link>

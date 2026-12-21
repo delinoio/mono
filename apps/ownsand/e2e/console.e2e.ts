@@ -125,7 +125,7 @@ describe("routing", () => {
       await expect(
         screen.getByRole("heading", "Sandbox", { level: 1 }),
       ).toBeVisible();
-      await expect(screen.getByText("0193a000…00a1")).toBeVisible();
+      await expect(screen.getByText("0193a000…00a1").first()).toBeVisible();
       await expect(screen.getByRole("button", "Pause")).toBeVisible();
       if (screenshot !== undefined) await app.screenshot(screenshot);
     }
@@ -804,7 +804,11 @@ describe("API keys", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(screen.getByText("nightly-ci · Active")).toBeVisible();
+    const nightlyRow = screen
+      .getByRole("list", "API keys")
+      .getByRole("listitem")
+      .filter({ hasText: "nightly-ci" });
+    await expect(nightlyRow.getByText("Active", { exact: true })).toBeVisible();
     await expect(screen.getByRole("button", "Create API key")).toBeFocused();
   });
 
@@ -822,7 +826,11 @@ describe("API keys", () => {
       .getByRole("button", "Revoke key")
       .tap();
 
-    await expect(screen.getByText("ci-runner · Revoked")).toBeVisible();
+    const runnerRow = screen
+      .getByRole("list", "API keys")
+      .getByRole("listitem")
+      .filter({ hasText: "ci-runner" });
+    await expect(runnerRow.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(revoke).toBeHidden();
   });
 });
@@ -1328,7 +1336,7 @@ describe("billing", () => {
       }, now);
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}/settings`);
+      await app.open(`/orgs/${ACME}/settings?tab=billing`);
 
       const section = screen.getByRole("region", "Billing");
       await expect(section).toContainText("Acme Robotics billing");
@@ -1363,7 +1371,7 @@ describe("billing", () => {
       );
       return null;
     });
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
     const dialog = await openBillingLinkDialog(screen);
     await expect(dialog.getByRole("radio").first()).toBeVisible();
     await app.screenshot("linkable-billing-accounts-first-page");
@@ -1390,7 +1398,7 @@ describe("billing", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
 
     await expect(screen.getByRole("region", "Billing")).toContainText(
       "Acme Robotics billing",
@@ -1440,7 +1448,7 @@ describe("billing", () => {
     }) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}/settings`);
+      await app.open(`/orgs/${ACME}/settings?tab=billing`);
       const dialog = await openBillingLinkDialog(screen);
       const link = dialog.getByRole("button", "Link");
       const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
@@ -1510,7 +1518,7 @@ describe("billing", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
     const dialog = await openBillingLinkDialog(screen);
     const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
     await acme.tap();
@@ -2069,13 +2077,18 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
   return browser.evaluate(() => {
     const doc = document.documentElement;
     const nav = document.querySelector(".sidenav");
-    const list = document.querySelector(".sidenav ul");
+    const list = document.querySelector(".sidenav .dui-sidebar-groups");
     const links = list?.querySelectorAll("a[href]") ?? [];
     const offscreen: string[] = [];
     for (const el of Array.from(
       document.querySelectorAll("a, button, input, select, textarea"),
     )) {
-      if (el.closest(".table-wrap") || el.closest(".sidenav ul")) continue;
+      if (
+        el.closest(".table-wrap") ||
+        el.closest(".sidenav .dui-sidebar-groups")
+      ) {
+        continue;
+      }
       const box = el.getBoundingClientRect();
       if (box.width === 0 || box.height === 0) continue;
       if (box.right > doc.clientWidth + 0.5 || box.left < -0.5) {
@@ -2160,7 +2173,12 @@ const ownerTemplate = (screen: Screen) =>
 const OWNER_SNAPSHOTS_PAGE: PageUnderTest = {
   path: "snapshots",
   heading: "Snapshots",
-  listContent: (screen) => [ownerSnapshot(screen), ownerTemplate(screen)],
+  listContent: (screen) => [ownerSnapshot(screen)],
+};
+const OWNER_TEMPLATES_PAGE: PageUnderTest = {
+  path: "snapshots?tab=templates",
+  heading: "Snapshots",
+  listContent: (screen) => [ownerTemplate(screen)],
 };
 const OWNER_PAGES: PageUnderTest[] = [
   {
@@ -2208,7 +2226,7 @@ const OWNER_PAGES: PageUnderTest[] = [
     listContent: (screen) => [
       screen
         .getByRole("list", "API keys", { exact: true })
-        .getByText("ci-runner · Active", { exact: true }),
+        .getByText("ci-runner", { exact: true }),
       screen.getByRole("button", "Create API key"),
     ],
   },
@@ -2219,6 +2237,12 @@ const OWNER_PAGES: PageUnderTest[] = [
       screen
         .getByRole("region", "Agent version policy")
         .getByRole("radiogroup", "Update mode"),
+    ],
+  },
+  {
+    path: "settings?tab=billing",
+    heading: "Settings",
+    listContent: (screen) => [
       screen
         .getByRole("region", "Billing")
         .getByText("Acme Robotics billing", { exact: true }),
@@ -2241,9 +2265,6 @@ const MEMBER_PAGES: PageUnderTest[] = [
     heading: "Snapshots",
     listContent: (screen) => [
       screen.getByText("No snapshots", { exact: true }),
-      screen
-        .getByRole("region", "Templates")
-        .getByText("No templates", { exact: true }),
     ],
   },
   {
@@ -2273,9 +2294,13 @@ async function expectLoaded(
   }
 }
 
-// The section links that the role of `pages` sees: one per section page.
+// The section links that the role of `pages` sees: one per unique section path.
 const sectionCount = (pages: PageUnderTest[]): number =>
-  pages.filter((page) => page.heading !== undefined).length;
+  new Set(
+    pages
+      .filter((page) => page.heading !== undefined)
+      .map((page) => page.path.split("?")[0]),
+  ).size;
 
 async function expectNarrowLayout(
   browser: LayoutBrowser,
@@ -2354,7 +2379,7 @@ async function wheelSectionListToSettings(
 }> {
   const measure = () =>
     browser.evaluate((path) => {
-      const list = document.querySelector(".sidenav ul");
+      const list = document.querySelector(".sidenav .dui-sidebar-groups");
       const settings = list?.querySelector(`a[href="${path}"]`);
       if (!list || !settings) return null;
 
@@ -2476,9 +2501,11 @@ describe("narrow screens", () => {
       // Hide a link other than the last (Settings) one, so a check of only
       // the end of the list would not notice it.
       await browser.evaluate((style) => {
-        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        const link = document.querySelectorAll(
+          ".sidenav .dui-sidebar-groups a[href]",
+        )[1];
         if (link instanceof HTMLElement) link.style.cssText = style;
-        return link !== null;
+        return link !== undefined;
       }, style);
       const hidden = await measureLayout(browser);
       expect(hidden.navListLinkCount, style).toBe(before.navListLinkCount);
@@ -2486,23 +2513,25 @@ describe("narrow screens", () => {
         before.navListLinkCount - 1,
       );
       await browser.evaluate(() => {
-        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        const link = document.querySelectorAll(
+          ".sidenav .dui-sidebar-groups a[href]",
+        )[1];
         if (link instanceof HTMLElement) link.removeAttribute("style");
-        return link !== null;
+        return link !== undefined;
       });
     }
   });
 
-  for (const { method, loading, sibling } of [
+  for (const { method, loading, page } of [
     {
       method: "ListSnapshots",
       loading: "Loading snapshots",
-      sibling: ownerTemplate,
+      page: OWNER_SNAPSHOTS_PAGE,
     },
     {
       method: "ListTemplates",
       loading: "Loading templates",
-      sibling: ownerSnapshot,
+      page: OWNER_TEMPLATES_PAGE,
     },
   ]) {
     test(`waits for initial ${method} before measuring Snapshots at 320 px`, async ({
@@ -2518,7 +2547,7 @@ describe("narrow screens", () => {
         sessionStorage.setItem(key, "hold");
         return null;
       }, key);
-      await app.open(`/orgs/${ACME}/snapshots`);
+      await app.open(`/orgs/${ACME}/${page.path}`);
 
       let releasing = false;
       const measurement: LayoutBrowser = {
@@ -2530,13 +2559,12 @@ describe("narrow screens", () => {
         },
       };
       await Promise.all([
-        expectNarrowLayout(measurement, screen, OWNER_SNAPSHOTS_PAGE, 320),
+        expectNarrowLayout(measurement, screen, page, 320),
         (async () => {
           try {
             await expect(
               screen.getByRole("heading", "Snapshots", { level: 1 }),
             ).toBeVisible();
-            await expect(sibling(screen)).toBeVisible();
             await expect(screen.getByRole("status", loading)).toBeVisible();
             await expect
               .poll(() =>
@@ -2606,7 +2634,7 @@ describe("narrow screens", () => {
       expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
       await browser.evaluate(() => {
         document
-          .querySelector('[role="radiogroup"]')
+          .querySelector(".mode-control")
           ?.scrollIntoView({ block: "center" });
         return null;
       });
@@ -2616,7 +2644,7 @@ describe("narrow screens", () => {
       await browser.evaluate(() => {
         (
           document.querySelector(
-            '[role="radio"][aria-checked="true"]',
+            '.mode-control [role="radio"][aria-checked="true"]',
           ) as HTMLElement | null
         )?.focus();
         return null;
@@ -2701,7 +2729,8 @@ describe("narrow screens", () => {
     await browser.evaluate(() => {
       const style = document.createElement("style");
       style.dataset.control = "section-list-no-scroll";
-      style.textContent = ".sidenav ul { overflow: hidden !important; }";
+      style.textContent =
+        ".sidenav .dui-sidebar-groups { overflow: hidden !important; }";
       document.head.append(style);
       return true;
     });
@@ -2733,7 +2762,7 @@ describe("narrow screens", () => {
       ).toBeVisible();
       const m = await measureLayout(browser);
       expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
-      expect(m.navColumnWidth).toBe(220);
+      expect(m.navColumnWidth).toBe(240);
       expect(m.navListScrollWidth).toBeLessThanOrEqual(m.navListClientWidth);
       expect(m.navListLinksInSeparateRows).toBe(true);
     }
@@ -2872,12 +2901,13 @@ describe("template creation", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await app.open(`/orgs/${ACME}/snapshots`);
+    await app.open(`/orgs/${ACME}/snapshots?tab=templates`);
 
     const rows = browser.locator('ul[aria-label="Templates"] li');
     const original = rows.filter({ hasText: "node-24-toolchain" });
     await expect(original).toBeVisible();
     await expect(rows).toHaveCount(1);
+    await screen.getByRole("radio", /^Snapshots \(/).tap();
     await screen.getByRole("button", /^Make template from snapshot/).tap();
     const form = screen.getByRole("dialog", "Make a template");
     const name = form.getByLabel("Template name");
@@ -2889,12 +2919,12 @@ describe("template creation", () => {
       form.getByText("a template with this name exists"),
     ).toBeVisible();
     await expect(name).toHaveValue("node-24-toolchain");
-    await expect(rows).toHaveCount(1);
-    await expect(original).toHaveCount(1);
 
     await name.fill("review-template");
     await submit.tap();
     await expect(form).toBeHidden();
+    await waitForDialogExit(browser);
+    await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(rows.filter({ hasText: "review-template" })).toBeVisible();
     await expect(rows).toHaveCount(2);
     await expect(original).toHaveCount(1);
@@ -2930,6 +2960,7 @@ describe("long names", () => {
     // also wait for its backdrop to unmount.
     await expect(screen.getByRole("dialog", "Make a template")).toBeHidden();
     await waitForDialogExit(browser);
+    await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(
       screen.getByText(LONG_NAME, { exact: false }).first(),
     ).toBeVisible();

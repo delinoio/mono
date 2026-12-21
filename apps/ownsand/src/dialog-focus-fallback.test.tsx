@@ -113,7 +113,7 @@ describe("focus after a confirmed action removed the opener", () => {
   test(
     "Unlink billing account keeps the focus on the reused button",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const section = await screen.findByRole("region", { name: "Billing" });
       await press(
         await within(section).findByRole("button", {
@@ -132,7 +132,7 @@ describe("focus after a confirmed action removed the opener", () => {
   test(
     "Link a billing account keeps the focus on the reused button",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`, {
         transport: createMockTransport({
           billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
         }),
@@ -164,8 +164,8 @@ describe("focus after a confirmed action removed the opener", () => {
   test(
     "Transfer ownership",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
-      await screen.findByRole("region", { name: "Billing" });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`);
+      await screen.findByRole("combobox", { name: "New owner" });
       await settle(60);
       await act(async () => {
         fireEvent.click(screen.getByRole("combobox", { name: "New owner" }));
@@ -198,7 +198,7 @@ async function transferWithHeldRoster(focusAfterUnmount?: () => void) {
     () => transferred,
     createMockTransport(),
   );
-  renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+  renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
     transport: {
       ...held.transport,
       async unary(method, ...rest) {
@@ -208,7 +208,7 @@ async function transferWithHeldRoster(focusAfterUnmount?: () => void) {
       },
     },
   });
-  await screen.findByRole("region", { name: "Billing" });
+  await screen.findByRole("combobox", { name: "New owner" });
   await settle(60);
   await act(async () => {
     fireEvent.click(screen.getByRole("combobox", { name: "New owner" }));
@@ -258,7 +258,7 @@ describe("focus after a navigation that removed the opener", () => {
   test(
     "Delete organization ends on the Organizations heading",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`);
       await press(
         await screen.findByRole("button", { name: "Delete organization" }),
       );
@@ -394,7 +394,7 @@ async function deleteTemplateWithHeldRefresh(extraTemplates = 0) {
   let deleted = false;
   const mock = createMockTransport({ extraTemplates });
   const held = holdingTransport(["ListTemplates"], () => deleted, mock);
-  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
+  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
     transport: {
       ...held.transport,
       async unary(method, ...rest) {
@@ -443,9 +443,7 @@ describe("focus after a deleted template row removed the opener", () => {
     "a control that the user focused keeps the focus",
     async () => {
       const { release } = await deleteTemplateWithHeldRefresh(1);
-      const other = screen.getAllByRole("button", {
-        name: /^Export snapshot/,
-      })[0]!;
+      const other = screen.getByRole("radio", { name: /^Snapshots \(/ });
       act(() => other.focus());
       await release();
       expect(document.activeElement).toBe(other);
@@ -470,7 +468,7 @@ describe("focus after a deleted template row removed the opener", () => {
   test(
     "Cancel returns the focus to the opener and a later refresh does not move it",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`);
       const list = await screen.findByRole("list", { name: "Templates" }, WAIT);
       const opener = within(list).getByRole("button", {
         name: /^Delete template/,

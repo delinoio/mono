@@ -11,7 +11,7 @@ describe("ownership transfer focus", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`);
     const transfer = screen.getByRole("button", "Transfer");
     await screen.getByRole("combobox", "New owner").tap();
     await screen.getByRole("option", "Jun Park").tap();

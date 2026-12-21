@@ -76,7 +76,7 @@ const FLOWS: Flow[] = [
   {
     name: "organization deletion",
     method: "DeleteOrganization",
-    path: `/orgs/${MOCK_IDS.acme}/settings`,
+    path: `/orgs/${MOCK_IDS.acme}/settings?tab=danger`,
     opener: "Delete organization",
     confirm: "Delete organization",
     redirect: "/",

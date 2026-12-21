@@ -225,7 +225,7 @@ describe("ownership transfer picker", () => {
         MemberService.method.listMembers,
         transport,
       );
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, refresh);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, refresh);
       await openOwnerPicker();
       await screen.findByRole("option", { name: MEMBER }, WAIT);
       expect(screen.getByRole("option", { name: "Jun Park" })).toBeTruthy();
@@ -272,7 +272,7 @@ describe("ownership transfer picker", () => {
         MemberService.method.listMembers,
         held.transport,
       );
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, refresh);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, refresh);
 
       await openOwnerPicker();
       await act(async () =>
@@ -349,7 +349,7 @@ describe("ownership transfer picker", () => {
         MemberService.method.listMembers,
         held.transport,
       );
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, refresh);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, refresh);
       await openOwnerPicker();
       await act(async () =>
         fireEvent.click(
@@ -398,7 +398,9 @@ describe("ownership transfer picker", () => {
     "sends one request when the response has no token",
     async () => {
       const { transport, state } = await pagedMembers([[OWNER, ADMIN, MEMBER]]);
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
+        transport,
+      });
       await openOwnerPicker();
       await screen.findByRole("option", { name: "Jun Park" }, WAIT);
       await flush();
@@ -413,7 +415,7 @@ describe("ownership transfer picker", () => {
       const { transport, queryClient, refetch, failedTokens, seen } =
         fullListRefresh(MemberService.method.listMembers);
 
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
         transport,
         queryClient,
       });
@@ -487,7 +489,9 @@ describe("ownership transfer picker", () => {
         () => true,
         paged.transport,
       );
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
+        transport,
+      });
       await waitFor(() => expect(calls.ListMembers).toHaveLength(1), WAIT);
       await act(async () => calls.ListMembers![0]!.settle());
       await openOwnerPicker();
@@ -558,7 +562,9 @@ describe("ownership transfer picker", () => {
         [MEMBER],
       ]);
       state.failPage = 2;
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, { transport });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
+        transport,
+      });
       expect(
         await screen.findByText("Some members are not shown yet.", {}, WAIT),
       ).toBeTruthy();

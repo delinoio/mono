@@ -60,7 +60,9 @@ async function renderTemplates(names: string[]) {
       ).template!.templateId,
     );
   }
-  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, { transport });
+  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
+    transport,
+  });
   await screen.findByRole("list", { name: "Templates" });
   await settle(60);
   return { ids, deleted };
@@ -151,8 +153,11 @@ describe("templates whose names look the same", () => {
     );
     expect(remaining).toHaveLength(1);
     expect(remaining[0]!.textContent).not.toContain("Template ");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    });
     expect(
-      within(screen.getByRole("list", { name: "Snapshots" })).getByText(
+      within(await screen.findByRole("list", { name: "Snapshots" })).getByText(
         shortIdText(MOCK_IDS.snapshot),
       ),
     ).toBeTruthy();

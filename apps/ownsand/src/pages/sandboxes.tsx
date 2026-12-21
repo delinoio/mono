@@ -26,9 +26,12 @@ import {
   type NumberInputIntegerBoundsDraft,
 } from "delino-ui/number-input";
 import { Select, SelectOption } from "delino-ui/select";
+import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
+import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import {
   BaseImage,
+  DeviceState,
   NetworkMode,
   SandboxState,
   SnapshotState,
@@ -87,6 +90,7 @@ import {
   cancelUncachedList,
   refetchUnlessRetryableLaterPageFailed,
 } from "../pagination.ts";
+import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
@@ -141,11 +145,12 @@ function isCreateRejection(error: unknown): boolean {
 
 /** Route `sandboxes`: the sandbox list with filters and creation. */
 export function SandboxesPage() {
-  const { organizationId } = useOrg();
+  const { organizationId, name: orgName, role } = useOrg();
   const i18n = useI18n();
-  const { t } = i18n;
+  const { t, lang } = i18n;
   const queryClient = useQueryClient();
   const [state, setState] = useState<string>(ALL);
+  const [search, setSearch] = useState("");
   // `missing` becomes true once a complete inventory omits the selected device.
   // It stays true across later pending, partial or failed inventory reads until
   // the inventory lists the device again or the user changes the filter.
@@ -277,6 +282,42 @@ export function SandboxesPage() {
     }
   }
   const sandboxes = list.data?.pages.flatMap((p) => p.sandboxes) ?? [];
+  const normalizedSearch = search.trim().toLowerCase();
+  const visibleSandboxes =
+    normalizedSearch === ""
+      ? sandboxes
+      : sandboxes.filter((s) => {
+          if (s.sandboxId.toLowerCase().includes(normalizedSearch)) return true;
+          const dName = deviceNames.get(s.deviceId);
+          if (dName && dName.toLowerCase().includes(normalizedSearch)) {
+            return true;
+          }
+          return Object.entries(s.labels).some(
+            ([k, v]) =>
+              `${k}=${v}`.toLowerCase().includes(normalizedSearch) ||
+              k.toLowerCase().includes(normalizedSearch) ||
+              v.toLowerCase().includes(normalizedSearch),
+          );
+        });
+  const onlineDeviceCount = devices.filter(
+    (d) => d.state === DeviceState.ONLINE,
+  ).length;
+  const runningCount = sandboxes.filter(
+    (s) => s.state === SandboxState.RUNNING,
+  ).length;
+  const pausedCount = sandboxes.filter(
+    (s) => s.state === SandboxState.PAUSED,
+  ).length;
+  const startingCount = sandboxes.filter(
+    (s) => s.state === SandboxState.CREATING,
+  ).length;
+  const activeVcpus = sandboxes.reduce(
+    (sum, s) =>
+      s.state === SandboxState.RUNNING || s.state === SandboxState.CREATING
+        ? sum + (s.resources?.vcpuCount ?? 0)
+        : sum,
+    0,
+  );
   // A failed "Show more" request is not a failed refresh of the list: the
   // loaded rows stay, and the error and its retry sit next to the button
   // (`QueryBoundary` would offer `refetch`, which reads the first page again
@@ -304,7 +345,68 @@ export function SandboxesPage() {
           </Button>
         }
       />
+      {!deviceList.boundary.isPending && !deviceList.boundary.error ? (
+        <div className="status-strip">
+          <span className="status-strip-copy">
+            <strong>{orgName}</strong>
+            <span className="muted" aria-hidden="true">
+              ·
+            </span>
+            <span className="muted">
+              {t("sandboxes.status.devicesOnline", {
+                count: formatPlainNumber(onlineDeviceCount, lang),
+              })}
+            </span>
+          </span>
+          <div className="actions">
+            {can(role, Permission.ViewBilling) ? (
+              <Link
+                to={`${routePath({ id: RouteId.Settings, organizationId })}?tab=billing`}
+              >
+                {t("sandboxes.status.viewBilling")} →
+              </Link>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {!list.isPending && !list.error && sandboxes.length > 0 ? (
+        <div className="kpi-strip">
+          <StatGrid>
+            <StatCard
+              label={t("sandboxes.kpi.running")}
+              value={formatPlainNumber(runningCount, lang)}
+              tone={runningCount > 0 ? StatTone.Success : StatTone.Default}
+            />
+            <StatCard
+              label={t("sandboxes.kpi.paused")}
+              value={formatPlainNumber(pausedCount, lang)}
+            />
+            <StatCard
+              label={t("sandboxes.kpi.starting")}
+              value={formatPlainNumber(startingCount, lang)}
+              tone={startingCount > 0 ? StatTone.Warning : StatTone.Default}
+            />
+            <StatCard
+              label={t("sandboxes.kpi.activeVcpus")}
+              value={t("sandboxes.kpi.vcpuUnit", {
+                count: formatPlainNumber(activeVcpus, lang),
+              })}
+              tone={activeVcpus > 0 ? StatTone.Accent : StatTone.Default}
+            />
+          </StatGrid>
+        </div>
+      ) : null}
       <div className="filters">
+        <div className="filters-search">
+          <TextField
+            label={t("sandboxes.filters.search")}
+            placeholder={t("sandboxes.filters.searchPlaceholder")}
+            value={search}
+            onValueChange={setSearch}
+            type="search"
+            autoComplete="off"
+          />
+        </div>
         <Select
           label={t("sandboxes.filters.state")}
           value={state}
@@ -360,9 +462,24 @@ export function SandboxesPage() {
       <QueryBoundary query={boundaryQuery} loading={t("sandboxes.loading")}>
         {() => (
           <>
-            {sandboxes.length === 0 ? (
+            {visibleSandboxes.length === 0 ? (
               <Empty title={t("sandboxes.empty.title")}>
                 {t("sandboxes.empty.description")}
+                {deviceList.isComplete &&
+                devices.length === 0 &&
+                can(role, Permission.ManageEnrollmentTokens) ? (
+                  <div className="empty-actions">
+                    <Link
+                      className="button-link"
+                      to={routePath({
+                        id: RouteId.EnrollmentTokens,
+                        organizationId,
+                      })}
+                    >
+                      {t("devices.add")}
+                    </Link>
+                  </div>
+                ) : null}
               </Empty>
             ) : (
               <TableRegion label={t("sandboxes.table.label")}>
@@ -379,7 +496,7 @@ export function SandboxesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sandboxes.map((s) => (
+                    {visibleSandboxes.map((s) => (
                       <SandboxRow
                         key={s.sandboxId}
                         sandbox={s}

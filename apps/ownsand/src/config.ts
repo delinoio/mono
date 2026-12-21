@@ -15,6 +15,37 @@ export const REQUIRED_API_SCOPE = "ownsand:use";
 /** Account settings live in delino-accounts. */
 export const ACCOUNTS_URL = "https://accounts.delino.io";
 
+/** URLs of sibling Delino consoles for the shared app switcher. */
+export interface SuiteAppUrls {
+  accounts: string;
+  ownsand: string;
+  sandrun: string;
+  sandcrew: string;
+}
+
+/**
+ * Resolves sibling Delino console URLs, matching `.delino.localhost` during
+ * local portless development and `.delino.io` everywhere else.
+ */
+export function suiteAppUrls(): SuiteAppUrls {
+  const host =
+    typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  if (host.endsWith(".delino.localhost")) {
+    return {
+      accounts: "https://accounts.delino.localhost/",
+      ownsand: "https://ownsand.delino.localhost/",
+      sandrun: "https://sandrun.delino.localhost/",
+      sandcrew: "https://sandcrew.delino.localhost/",
+    };
+  }
+  return {
+    accounts: "https://accounts.delino.io/",
+    ownsand: "https://ownsand.delino.io/",
+    sandrun: "https://sandrun.delino.io/",
+    sandcrew: "https://sandcrew.delino.io/",
+  };
+}
+
 /** How the console signs people in. */
 export enum AuthMode {
   /** Logto single-page application sign-in. */

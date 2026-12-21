@@ -510,9 +510,11 @@ export function TableRegion({
 }
 
 const SANDBOX_BADGE: Partial<Record<SandboxState, BadgeVariant>> = {
-  [SandboxState.RUNNING]: BadgeVariant.Accent,
-  [SandboxState.FAILED]: BadgeVariant.Danger,
-  [SandboxState.UNREACHABLE]: BadgeVariant.Danger,
+  [SandboxState.RUNNING]: BadgeVariant.Success,
+  [SandboxState.CREATING]: BadgeVariant.Warning,
+  [SandboxState.DELETING]: BadgeVariant.Warning,
+  [SandboxState.FAILED]: BadgeVariant.DangerSubtle,
+  [SandboxState.UNREACHABLE]: BadgeVariant.DangerSubtle,
 };
 
 export function SandboxStateBadge({
@@ -541,9 +543,9 @@ export function DeviceStateBadge({ state }: { state: DeviceState }) {
   const i18n = useI18n();
   const variant =
     state === DeviceState.ONLINE
-      ? BadgeVariant.Accent
+      ? BadgeVariant.Success
       : state === DeviceState.REMOVED
-        ? BadgeVariant.Danger
+        ? BadgeVariant.DangerSubtle
         : BadgeVariant.Neutral;
   return (
     <Badge variant={variant}>{enumText(i18n, labels.deviceState, state)}</Badge>

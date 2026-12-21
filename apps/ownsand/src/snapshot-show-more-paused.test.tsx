@@ -75,10 +75,15 @@ describe.each([
         const queryClient = new QueryClient({
           defaultOptions: { queries: { retry: false } },
         });
-        renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
-          transport,
-          queryClient,
-        });
+        renderConsole(
+          list === "Templates"
+            ? `/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`
+            : `/orgs/${MOCK_IDS.acme}/snapshots`,
+          {
+            transport,
+            queryClient,
+          },
+        );
         const rows = () =>
           within(screen.getByRole("list", { name: list })).getAllByRole(
             "listitem",

@@ -68,7 +68,12 @@ describe("API key revoke identity", () => {
       await expect(dialog.getByText(SECOND_KEY_ID)).toBeVisible();
       await app.screenshot("api-key-collision-second-confirmation");
       await dialog.getByRole("button", "Revoke key").tap();
-      await expect(screen.getByText("ci-key · Revoked")).toBeVisible();
+      const revokedRow = screen
+        .getByRole("list", "API keys")
+        .getByRole("listitem")
+        .filter({ hasText: "ci-key" })
+        .filter({ hasText: "Revoked" });
+      await expect(revokedRow).toHaveCount(1);
       await expect(screen.getByRole("button", revokeLabel)).toHaveCount(1);
       expect(await revokeRequests()).toEqual([
         { organizationId: ACME, apiKeyId: SECOND_KEY_ID },
@@ -97,7 +102,12 @@ describe("API key revoke identity", () => {
       await expect(dialog.getByText(SECOND_KEY_ID)).toHaveCount(0);
       await app.screenshot("api-key-collision-after-continuation");
       await dialog.getByRole("button", "Revoke key").tap();
-      await expect(screen.getByText("ci-key · Revoked")).toBeVisible();
+      const revokedRow = screen
+        .getByRole("list", "API keys")
+        .getByRole("listitem")
+        .filter({ hasText: "ci-key" })
+        .filter({ hasText: "Revoked" });
+      await expect(revokedRow).toHaveCount(1);
       expect(await revokeRequests()).toEqual([
         { organizationId: ACME, apiKeyId: FIRST_KEY_ID },
       ]);

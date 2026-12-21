@@ -100,7 +100,7 @@ describe("the billing usage table", () => {
   test(
     "stays in a plain wrapper that is not a focus stop",
     async () => {
-      renderConsole(`/orgs/${MOCK_IDS.acme}/settings`);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const table = await screen.findByRole(
         "table",
         { name: usageTableName() },

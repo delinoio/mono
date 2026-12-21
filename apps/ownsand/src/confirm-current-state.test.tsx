@@ -219,7 +219,7 @@ describe("ownership transfer confirmation", () => {
       () => true,
     );
     const queryClient = newQueryClient();
-    renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`, {
       transport,
       queryClient,
     });

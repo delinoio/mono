@@ -7,9 +7,11 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
 import { Select, SelectOption } from "delino-ui/select";
+import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
@@ -90,12 +92,64 @@ function agentText(d: Device, text: Text): string {
   });
 }
 
+function meterPercent(allocated: bigint, limit: bigint): number {
+  if (limit <= 0n || allocated <= 0n) return 0;
+  const pct = Number((allocated * 100n) / limit);
+  return Math.max(0, Math.min(100, pct));
+}
+
+function meterTone(percent: number): "warning" | "danger" | undefined {
+  if (percent >= 90) return "danger";
+  if (percent >= 75) return "warning";
+  return undefined;
+}
+
+function deviceNeedsLimits(d: Device): boolean {
+  const l = d.limits;
+  if (l === undefined) return true;
+  return l.vcpuCount === 0 && l.memoryMib === 0n && l.diskGib === 0n;
+}
+
+function formatMibHelper(raw: string, lang: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  try {
+    const mib = BigInt(trimmed);
+    if (mib === 0n) return undefined;
+    return formatMib(mib, lang);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Route `devices`: devices with state, limits, allocation and agent version. */
 export function DevicesPage() {
   const { organizationId, role } = useOrg();
   const { devices, boundary, pages } = useDevices(organizationId);
   const i18n = useI18n();
   const { t, lang } = i18n;
+  const onlineCount = devices.filter(
+    (d) => d.state === DeviceState.ONLINE,
+  ).length;
+  const offlineCount = devices.filter(
+    (d) => d.state === DeviceState.OFFLINE,
+  ).length;
+  const totalVcpuAllocated = devices.reduce(
+    (sum, d) => sum + deviceAllocatedVcpu(d),
+    0n,
+  );
+  const totalVcpuEffective = devices.reduce(
+    (sum, d) => sum + d.effectiveVcpuLimitCount,
+    0n,
+  );
+  const totalMemoryAllocated = devices.reduce(
+    (sum, d) => sum + (d.allocation?.memoryMib ?? 0n),
+    0n,
+  );
+  const totalMemoryLimit = devices.reduce(
+    (sum, d) => sum + (d.limits?.memoryMib ?? 0n),
+    0n,
+  );
   return (
     <>
       <PageHeader
@@ -120,67 +174,179 @@ export function DevicesPage() {
           devices.length === 0 ? (
             <Empty title={t("devices.empty.title")}>
               {t("devices.empty.description")}
+              {can(role, Permission.ManageEnrollmentTokens) ? (
+                <div className="empty-actions">
+                  <Link
+                    className="button-link"
+                    to={routePath({
+                      id: RouteId.EnrollmentTokens,
+                      organizationId,
+                    })}
+                  >
+                    {t("devices.add")}
+                  </Link>
+                </div>
+              ) : null}
             </Empty>
           ) : (
-            <TableRegion label={t("devices.table.label")}>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">{t("devices.table.device")}</th>
-                    <th scope="col">{t("devices.table.state")}</th>
-                    <th scope="col">{t("devices.table.platform")}</th>
-                    <th scope="col">{t("devices.table.vcpus")}</th>
-                    <th scope="col">{t("devices.table.memory")}</th>
-                    <th scope="col">{t("devices.table.disk")}</th>
-                    <th scope="col">{t("devices.table.agent")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {devices.map((d) => (
-                    <tr key={d.deviceId}>
-                      <td>
-                        <Link
-                          to={routePath({
-                            id: RouteId.Device,
-                            organizationId,
-                            deviceId: d.deviceId,
-                          })}
-                        >
-                          {d.name || d.deviceId}
-                        </Link>
-                      </td>
-                      <td>
-                        <DeviceStateBadge state={d.state} />
-                      </td>
-                      <td>{platformText(d, i18n)}</td>
-                      <td>{vcpuSummary(d, i18n)}</td>
-                      <td>
-                        {t("devices.memoryAllocated", {
-                          allocated: formatMib(
-                            d.allocation?.memoryMib ?? 0n,
-                            lang,
-                          ),
-                          limit: formatMib(d.limits?.memoryMib ?? 0n, lang),
-                        })}
-                      </td>
-                      <td>
-                        {t("devices.diskAllocated", {
-                          allocated: formatPlainNumber(
-                            d.allocation?.diskGib ?? 0n,
-                            lang,
-                          ),
-                          limit: formatPlainNumber(
-                            d.limits?.diskGib ?? 0n,
-                            lang,
-                          ),
-                        })}
-                      </td>
-                      <td>{agentText(d, i18n)}</td>
+            <>
+              <div className="kpi-strip">
+                <StatGrid>
+                  <StatCard
+                    label={t("devices.kpi.online")}
+                    value={formatPlainNumber(onlineCount, lang)}
+                    tone={onlineCount > 0 ? StatTone.Success : StatTone.Default}
+                  />
+                  <StatCard
+                    label={t("devices.kpi.offline")}
+                    value={formatPlainNumber(offlineCount, lang)}
+                    tone={
+                      offlineCount > 0 ? StatTone.Warning : StatTone.Default
+                    }
+                  />
+                  <StatCard
+                    label={t("devices.kpi.vcpus")}
+                    value={`${formatPlainNumber(totalVcpuAllocated, lang)} / ${formatPlainNumber(totalVcpuEffective, lang)}`}
+                    tone={StatTone.Accent}
+                  />
+                  <StatCard
+                    label={t("devices.kpi.memory")}
+                    value={t("devices.memoryAllocated", {
+                      allocated: formatMib(totalMemoryAllocated, lang),
+                      limit: formatMib(totalMemoryLimit, lang),
+                    })}
+                  />
+                </StatGrid>
+              </div>
+              <TableRegion label={t("devices.table.label")}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("devices.table.device")}</th>
+                      <th scope="col">{t("devices.table.state")}</th>
+                      <th scope="col">{t("devices.table.platform")}</th>
+                      <th scope="col">{t("devices.table.vcpus")}</th>
+                      <th scope="col">{t("devices.table.memory")}</th>
+                      <th scope="col">{t("devices.table.disk")}</th>
+                      <th scope="col">{t("devices.table.agent")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableRegion>
+                  </thead>
+                  <tbody>
+                    {devices.map((d) => {
+                      const vcpuPct = meterPercent(
+                        BigInt(deviceAllocatedVcpu(d)),
+                        BigInt(d.effectiveVcpuLimitCount),
+                      );
+                      const memPct = meterPercent(
+                        d.allocation?.memoryMib ?? 0n,
+                        d.limits?.memoryMib ?? 0n,
+                      );
+                      const diskPct = meterPercent(
+                        d.allocation?.diskGib ?? 0n,
+                        d.limits?.diskGib ?? 0n,
+                      );
+                      return (
+                        <tr key={d.deviceId}>
+                          <td>
+                            <div className="list-title-row">
+                              <Link
+                                to={routePath({
+                                  id: RouteId.Device,
+                                  organizationId,
+                                  deviceId: d.deviceId,
+                                })}
+                              >
+                                {d.name || d.deviceId}
+                              </Link>
+                              {d.state !== DeviceState.REMOVED &&
+                              deviceNeedsLimits(d) ? (
+                                <Badge variant={BadgeVariant.Warning}>
+                                  {t("devices.needsLimits")}
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td>
+                            <DeviceStateBadge state={d.state} />
+                          </td>
+                          <td>{platformText(d, i18n)}</td>
+                          <td>
+                            <div className="cell-meter">
+                              <span className="cell-meter-text">
+                                {vcpuSummary(d, i18n)}
+                              </span>
+                              <div
+                                className="cell-meter-track"
+                                aria-hidden="true"
+                              >
+                                <div
+                                  className="meter-bar-fill"
+                                  data-tone={meterTone(vcpuPct)}
+                                  style={{ width: `${vcpuPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="cell-meter">
+                              <span className="cell-meter-text">
+                                {t("devices.memoryAllocated", {
+                                  allocated: formatMib(
+                                    d.allocation?.memoryMib ?? 0n,
+                                    lang,
+                                  ),
+                                  limit: formatMib(
+                                    d.limits?.memoryMib ?? 0n,
+                                    lang,
+                                  ),
+                                })}
+                              </span>
+                              <div
+                                className="cell-meter-track"
+                                aria-hidden="true"
+                              >
+                                <div
+                                  className="meter-bar-fill"
+                                  data-tone={meterTone(memPct)}
+                                  style={{ width: `${memPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="cell-meter">
+                              <span className="cell-meter-text">
+                                {t("devices.diskAllocated", {
+                                  allocated: formatPlainNumber(
+                                    d.allocation?.diskGib ?? 0n,
+                                    lang,
+                                  ),
+                                  limit: formatPlainNumber(
+                                    d.limits?.diskGib ?? 0n,
+                                    lang,
+                                  ),
+                                })}
+                              </span>
+                              <div
+                                className="cell-meter-track"
+                                aria-hidden="true"
+                              >
+                                <div
+                                  className="meter-bar-fill"
+                                  data-tone={meterTone(diskPct)}
+                                  style={{ width: `${diskPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td>{agentText(d, i18n)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </TableRegion>
+            </>
           )
         }
       </QueryBoundary>
@@ -390,14 +556,121 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     }
   };
 
+  const vcpuAlloc = deviceAllocatedVcpu(d);
+  const vcpuPct = meterPercent(
+    BigInt(vcpuAlloc),
+    BigInt(d.effectiveVcpuLimitCount),
+  );
+  const memAlloc = d.allocation?.memoryMib ?? 0n;
+  const memLimit = d.limits?.memoryMib ?? 0n;
+  const memPct = meterPercent(memAlloc, memLimit);
+  const diskAlloc = d.allocation?.diskGib ?? 0n;
+  const diskLimit = d.limits?.diskGib ?? 0n;
+  const diskPct = meterPercent(diskAlloc, diskLimit);
+  const memoryHelper = formatMibHelper(memory, lang);
+  const guestList =
+    new Intl.ListFormat(lang, { type: "unit", style: "short" }).format(
+      d.capabilities?.guestOses.map((g) => enumText(i18n, labels.guestOs, g)) ??
+        [],
+    ) || "—";
+
   return (
     <>
       {query.error ? <RefreshFailedNotice query={query} /> : null}
+      <p className="breadcrumb">
+        <Link
+          to={routePath({ id: RouteId.Devices, organizationId })}
+          aria-label={t("devices.table.label")}
+        >
+          {t("nav.devices")}
+        </Link>
+        <span className="muted" aria-hidden="true">
+          /
+        </span>
+        <span className="muted">{d.name || d.deviceId}</span>
+      </p>
       <PageHeader
         title={d.name || t("device.title")}
-        description={<DeviceStateBadge state={d.state} />}
+        description={
+          <span className="header-meta-row">
+            <DeviceStateBadge state={d.state} />
+            <span>{platformText(d, i18n)}</span>
+            <span aria-hidden="true">·</span>
+            <span>{agentText(d, i18n)}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {t("device.details.lastSeen")}: {formatTime(d.lastSeenTime, lang)}
+            </span>
+          </span>
+        }
       />
       {signInError ? <ErrorNotice error={signInError} /> : null}
+      <div className="meter-grid">
+        <div className="meter-card">
+          <span className="meter-card-label">{t("devices.table.vcpus")}</span>
+          <span className="meter-card-value">
+            {formatPlainNumber(vcpuAlloc, lang)} /{" "}
+            {formatPlainNumber(d.effectiveVcpuLimitCount, lang)}
+          </span>
+          <div className="meter-bar-track" aria-hidden="true">
+            <div
+              className="meter-bar-fill"
+              data-tone={meterTone(vcpuPct)}
+              style={{ width: `${vcpuPct}%` }}
+            />
+          </div>
+          <span className="meter-card-sub">
+            {d.capabilities
+              ? t("device.meter.hostCpus", {
+                  cpus: formatPlainNumber(d.capabilities.logicalCpuCount, lang),
+                })
+              : "—"}
+          </span>
+        </div>
+        <div className="meter-card">
+          <span className="meter-card-label">{t("devices.table.memory")}</span>
+          <span className="meter-card-value">
+            {formatMib(memAlloc, lang)} / {formatMib(memLimit, lang)}
+          </span>
+          <div className="meter-bar-track" aria-hidden="true">
+            <div
+              className="meter-bar-fill"
+              data-tone={meterTone(memPct)}
+              style={{ width: `${memPct}%` }}
+            />
+          </div>
+          <span className="meter-card-sub">
+            {d.capabilities
+              ? t("device.meter.hostMemory", {
+                  memory: formatMib(d.capabilities.memoryMib, lang),
+                })
+              : "—"}
+          </span>
+        </div>
+        <div className="meter-card">
+          <span className="meter-card-label">{t("devices.table.disk")}</span>
+          <span className="meter-card-value">
+            {t("devices.diskAllocated", {
+              allocated: formatPlainNumber(diskAlloc, lang),
+              limit: formatPlainNumber(diskLimit, lang),
+            })}
+          </span>
+          <div className="meter-bar-track" aria-hidden="true">
+            <div
+              className="meter-bar-fill"
+              data-tone={meterTone(diskPct)}
+              style={{ width: `${diskPct}%` }}
+            />
+          </div>
+          <span className="meter-card-sub">
+            {d.capabilities
+              ? t("device.meter.hostDisk", {
+                  disk: formatBytes(d.capabilities.freeDiskBytes, lang),
+                })
+              : "—"}
+          </span>
+        </div>
+      </div>
       <dl className="details">
         <Detail term={t("device.details.platform")}>
           {platformText(d, i18n)}
@@ -415,18 +688,12 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               })
             : "—"}
         </Detail>
-        <Detail term={t("device.details.guests")}>
-          {new Intl.ListFormat(lang, { type: "unit", style: "short" }).format(
-            d.capabilities?.guestOses.map((g) =>
-              enumText(i18n, labels.guestOs, g),
-            ) ?? [],
-          ) || "—"}
-        </Detail>
+        <Detail term={t("device.details.guests")}>{guestList}</Detail>
         <Detail term={t("device.details.allocated")}>
           {t("sandboxes.resourcesValue", {
-            vcpu: formatPlainNumber(deviceAllocatedVcpu(d), lang),
-            memory: formatMib(d.allocation?.memoryMib ?? 0n, lang),
-            disk: formatPlainNumber(d.allocation?.diskGib ?? 0n, lang),
+            vcpu: formatPlainNumber(vcpuAlloc, lang),
+            memory: formatMib(memAlloc, lang),
+            disk: formatPlainNumber(diskAlloc, lang),
           })}
         </Detail>
       </dl>
@@ -434,7 +701,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         <h2 id="limits-title">{t("device.limits.title")}</h2>
         <p className="muted">{t("device.limits.description")}</p>
         <form className="form" onSubmit={save}>
-          <div className="field-row">
+          <div className="field-grid-2">
             <NumberInput
               // The input keeps its own text. A new key for the read-only
               // form and for the editable form drops text that never
@@ -455,14 +722,19 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               error={errorOf(DeviceLimitField.Vcpu)}
               disabled={!admin || pending}
             />
-            <TextField
-              label={t("device.limits.memory")}
-              value={memory}
-              onValueChange={edit(DeviceLimitField.Memory, "memory")}
-              inputMode="numeric"
-              error={errorOf(DeviceLimitField.Memory)}
-              disabled={!admin || pending}
-            />
+            <div>
+              <TextField
+                label={t("device.limits.memory")}
+                value={memory}
+                onValueChange={edit(DeviceLimitField.Memory, "memory")}
+                inputMode="numeric"
+                error={errorOf(DeviceLimitField.Memory)}
+                disabled={!admin || pending}
+              />
+              {memoryHelper ? (
+                <p className="field-helper">{`= ${memoryHelper}`}</p>
+              ) : null}
+            </div>
             <TextField
               label={t("device.limits.disk")}
               value={disk}
@@ -471,56 +743,60 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               error={errorOf(DeviceLimitField.Disk)}
               disabled={!admin || pending}
             />
+            <Select
+              label={t("device.limits.overcommit")}
+              value={overcommit}
+              onValueChange={(v) =>
+                v && setDraft((c) => ({ ...c, overcommit: v }))
+              }
+              disabled={!admin || pending}
+            >
+              {OVERCOMMIT_PERCENTAGES.map((p) => (
+                <SelectOption key={p} value={String(p)}>
+                  {p === 100
+                    ? t("device.limits.overcommitNone", {
+                        percent: formatPercent(p, lang),
+                      })
+                    : t("device.limits.overcommitValue", {
+                        percent: formatPercent(p, lang),
+                        ratio: formatPlainNumber(p / 100, lang),
+                      })}
+                </SelectOption>
+              ))}
+            </Select>
           </div>
-          <Select
-            label={t("device.limits.overcommit")}
-            value={overcommit}
-            onValueChange={(v) =>
-              v && setDraft((c) => ({ ...c, overcommit: v }))
-            }
-            disabled={!admin || pending}
-          >
-            {OVERCOMMIT_PERCENTAGES.map((p) => (
-              <SelectOption key={p} value={String(p)}>
-                {p === 100
-                  ? t("device.limits.overcommitNone", {
-                      percent: formatPercent(p, lang),
-                    })
-                  : t("device.limits.overcommitValue", {
-                      percent: formatPercent(p, lang),
-                      ratio: formatPlainNumber(p / 100, lang),
-                    })}
-              </SelectOption>
-            ))}
-          </Select>
-          <p
-            className="callout"
-            role="status"
-            aria-label={t("device.limits.effective")}
-          >
-            {rich("device.limits.effectiveValue", {
-              value: <strong>{formatPlainNumber(effective, lang)}</strong>,
-            })}
-          </p>
-          {admin ? (
-            <div className="actions">
+          <div className="callout callout-row">
+            <p
+              style={{ margin: 0 }}
+              role="status"
+              aria-label={t("device.limits.effective")}
+            >
+              {rich("device.limits.effectiveValue", {
+                value: <strong>{formatPlainNumber(effective, lang)}</strong>,
+              })}
+            </p>
+            {admin ? (
               <Button type="submit" disabled={pending}>
                 {t("device.limits.save")}
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </form>
       </section>
       {admin ? (
         <section className="section danger-zone" aria-labelledby="remove-title">
-          <h2 id="remove-title">{t("device.remove.title")}</h2>
-          <p className="muted">{t("device.remove.description")}</p>
-          <Button
-            variant={ButtonVariant.Danger}
-            onClick={() => setConfirmRemove(true)}
-          >
-            {t("device.remove.button")}
-          </Button>
+          <div className="danger-zone-row">
+            <div className="danger-zone-copy">
+              <h2 id="remove-title">{t("device.remove.title")}</h2>
+              <p className="muted">{t("device.remove.description")}</p>
+            </div>
+            <Button
+              variant={ButtonVariant.Danger}
+              onClick={() => setConfirmRemove(true)}
+            >
+              {t("device.remove.button")}
+            </Button>
+          </div>
         </section>
       ) : null}
       <ConfirmDialog

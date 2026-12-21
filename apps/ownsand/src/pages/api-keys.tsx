@@ -5,7 +5,12 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { ApiKeyState } from "@delino/ownsand-protos/v1/common_pb";
 import {
@@ -38,9 +43,15 @@ import {
 } from "../pagination.ts";
 import { enumText } from "../text.ts";
 
+enum KeyFilter {
+  All = "all",
+  Active = "active",
+}
+
 /** Route `api-keys`: create, list and revoke organization API keys. */
 export function ApiKeysPage() {
   const { organizationId } = useOrg();
+  const [filter, setFilter] = useState<KeyFilter>(KeyFilter.All);
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -107,6 +118,9 @@ export function ApiKeysPage() {
     setRevoking(undefined);
   }
 
+  const activeKeys = apiKeys.filter((k) => k.state === ApiKeyState.ACTIVE);
+  const visibleKeys = filter === KeyFilter.Active ? activeKeys : apiKeys;
+
   return (
     <>
       <PageHeader
@@ -118,31 +132,51 @@ export function ApiKeysPage() {
           </Button>
         }
       />
+      <div className="subnav-bar">
+        <SegmentedControl
+          aria-label={t("apiKeys.filter")}
+          value={filter}
+          onValueChange={(next) => {
+            if (next === KeyFilter.All || next === KeyFilter.Active) {
+              setFilter(next);
+            }
+          }}
+        >
+          <SegmentedControlItem value={KeyFilter.All}>
+            {`${t("apiKeys.filter.all")} (${apiKeys.length})`}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={KeyFilter.Active}>
+            {`${t("apiKeys.filter.active")} (${activeKeys.length})`}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
       <QueryBoundary
         query={boundaryOf(list, pages)}
         loading={t("apiKeys.loading")}
       >
         {() =>
-          apiKeys.length === 0 && !pages.isIncomplete ? (
+          visibleKeys.length === 0 && !pages.isIncomplete ? (
             <Empty title={t("apiKeys.empty")} />
           ) : (
             <>
-              {apiKeys.length > 0 ? (
+              {visibleKeys.length > 0 ? (
                 <ul className="list" aria-label={t("apiKeys.list")}>
-                  {apiKeys.map((k) => {
+                  {visibleKeys.map((k) => {
                     const showId = collidingIds.has(k.apiKeyId);
                     return (
                       <li key={k.apiKeyId} className="list-row">
                         <div className="list-main">
-                          <span className="list-title">
-                            {t("apiKeys.rowTitle", {
-                              name: k.name,
-                              state: enumText(
-                                i18n,
-                                labels.apiKeyState,
-                                k.state,
-                              ),
-                            })}
+                          <span className="list-title list-title-row">
+                            <span>{k.name}</span>
+                            <Badge
+                              variant={
+                                k.state === ApiKeyState.ACTIVE
+                                  ? BadgeVariant.Success
+                                  : BadgeVariant.Neutral
+                              }
+                            >
+                              {enumText(i18n, labels.apiKeyState, k.state)}
+                            </Badge>
                           </span>
                           <span className="muted">
                             {i18n.rich("apiKeys.rowDetails", {

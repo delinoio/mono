@@ -13,12 +13,14 @@ import {
   useQuery as useReactQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { RadioGroup, RadioGroupItem } from "delino-ui/radio-group";
 import { toast } from "delino-ui/toast";
 import {
   BillingMeter,
   type BillingMeterUsage,
+  BillingPhase,
   type GetBillingStatusResponse,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
@@ -252,7 +254,7 @@ export function BillingSection() {
       );
       usageBody = (
         <>
-          <dl className="details details-flat">
+          <dl className="billing-summary-strip">
             <Detail term={t("billing.account")}>
               {data.billingAccountName}
             </Detail>
@@ -275,16 +277,22 @@ export function BillingSection() {
               <thead>
                 <tr>
                   <th scope="col">{t("billing.meter")}</th>
-                  <th scope="col">{t("billing.usage")}</th>
-                  <th scope="col">{t("billing.cost")}</th>
+                  <th scope="col" className="numeric">
+                    {t("billing.usage")}
+                  </th>
+                  <th scope="col" className="numeric">
+                    {t("billing.cost")}
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {data.meterUsages.map((u) => (
                   <tr key={u.meter}>
                     <td>{enumText(i18n, labels.billingMeter, u.meter)}</td>
-                    <td>{meterQuantity(u, i18n)}</td>
-                    <td>{formatUsageCostUsdMicros(u.amountUsdMicros, lang)}</td>
+                    <td className="numeric">{meterQuantity(u, i18n)}</td>
+                    <td className="numeric">
+                      {formatUsageCostUsdMicros(u.amountUsdMicros, lang)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -320,9 +328,29 @@ export function BillingSection() {
     );
   }
 
+  const billingPhase = status.data?.billing?.phase;
   return (
     <section className="section" aria-labelledby="billing-title">
-      <h2 id="billing-title">{t("billing.title")}</h2>
+      <div className="section-header">
+        <div className="list-title-row">
+          <h2 id="billing-title">{t("billing.title")}</h2>
+          {linked && billingPhase === BillingPhase.ALLOWED ? (
+            <Badge variant={BadgeVariant.Success}>
+              {t("labels.apiKeyState.active")}
+            </Badge>
+          ) : billingPhase === BillingPhase.BLOCKED ||
+            billingPhase === BillingPhase.SUSPENDED ? (
+            <Badge variant={BadgeVariant.DangerSubtle}>
+              {billingPhase === BillingPhase.SUSPENDED
+                ? t("billingBanner.suspendedTitle")
+                : t("billingBanner.blockedTitle")}
+            </Badge>
+          ) : null}
+        </div>
+        <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
+          {t("billingBanner.manageBilling", { site: ACCOUNTS_HOST })} →
+        </a>
+      </div>
       <p className="muted">
         {rich("billing.description", { site: <AccountsLink /> })}
       </p>
