@@ -44,28 +44,7 @@ import (
 var guestBinary string
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "ownsand-ops-test-")
-	if err != nil {
-		panic(err)
-	}
-	guestBinary = filepath.Join(dir, "ownsand-guest")
-	out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput()
-	if err != nil {
-		os.RemoveAll(dir)
-		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
-	}
-	// The process runtime starts the helper with the environment of this test
-	// binary, and the helper exits before it listens when its inherited
-	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
-	// runs, so a log level in the caller's shell cannot stop the fixtures
-	// before their assertions. The helper still validates its level.
-	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
-		os.RemoveAll(dir)
-		panic(err)
-	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
+	os.Exit(run(m))
 }
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
