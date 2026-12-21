@@ -31,11 +31,21 @@ const help = `Delino Gateway
   delino-gateway bootstrap EMAIL
   delino-gateway login EMAIL
   delino-gateway rpc ACTION [--input FILE|-]
+  delino-gateway cloud login
+  delino-gateway cloud rpc ACTION [--input FILE|-]
+  delino-gateway cloud register NAME
+  delino-gateway cloud list
+  delino-gateway cloud get ID [BEFORE_UNIX]
+  delino-gateway cloud publish ID EXPECTED_VERSION --input FILE|-
+  delino-gateway cloud rotate ID
+  delino-gateway cloud revoke ID
   delino-gateway version
 
 Options: --json, --url URL, --workspace ID
 Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
 RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
+Cloud uses DELINO_GATEWAY_CLOUD_TOKEN and https://gateway.api.delino.io.
+Set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID for cloud login.
 Input defaults to {}. Use --input - for a JSON object on stdin.
 `
 
@@ -46,10 +56,7 @@ type options struct {
 }
 
 func parse(args []string) (options, error) {
-	o := options{url: os.Getenv("DELINO_GATEWAY_URL"), workspace: os.Getenv("DELINO_GATEWAY_WORKSPACE")}
-	if o.url == "" {
-		o.url = "http://127.0.0.1:8080"
-	}
+	var o options
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
@@ -76,6 +83,21 @@ func parse(args []string) (options, error) {
 				return o, errors.New("unknown option. Run delino-gateway help")
 			}
 			o.args = append(o.args, arg)
+		}
+	}
+	if len(o.args) > 0 && o.args[0] == "cloud" {
+		if o.url == "" {
+			o.url = cloudResource
+		}
+	} else {
+		if o.url == "" {
+			o.url = os.Getenv("DELINO_GATEWAY_URL")
+		}
+		if o.url == "" {
+			o.url = "http://127.0.0.1:8080"
+		}
+		if o.workspace == "" {
+			o.workspace = os.Getenv("DELINO_GATEWAY_WORKSPACE")
 		}
 	}
 	return o, nil
@@ -117,6 +139,9 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		o.args = []string{"help"}
 	}
 	command := o.args[0]
+	if command == "cloud" {
+		return o.cloud(ctx, in, out, os.Stderr)
+	}
 	if command != "rpc" && o.input != "" {
 		return errors.New("use --input with rpc")
 	}

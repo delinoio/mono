@@ -12,6 +12,7 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 
 - `servers/gateway-api/` owns the FSL-1.1-ALv2 service at `gateway.api.delino.io`.
 - The [Gateway project](project-delino-gateway.md) owns the shared Apache-2.0 engine, operator command and v1 Connect API.
+- [Cloud commands](cmds-delino-gateway-contract.md) use the shared Logto device flow for both hosted workspaces and customer installations.
 
 ## Domain Contract Documents
 

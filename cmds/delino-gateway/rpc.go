@@ -73,6 +73,15 @@ func failure(header http.Header, b []byte) error {
 }
 
 func (o options) execute(ctx context.Context, out io.Writer, action string, input []byte) error {
+	token := os.Getenv("DELINO_GATEWAY_TOKEN")
+	switch action {
+	case "login", "oidc.login", "accept", "reset":
+		token = ""
+	}
+	return o.executeWithToken(ctx, out, action, input, token)
+}
+
+func (o options) executeWithToken(ctx context.Context, out io.Writer, action string, input []byte, token string) error {
 	address, err := endpoint(o.url)
 	if err != nil {
 		return err
@@ -84,12 +93,8 @@ func (o options) execute(ctx context.Context, out io.Writer, action string, inpu
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
-	if token := os.Getenv("DELINO_GATEWAY_TOKEN"); token != "" {
-		switch action {
-		case "login", "oidc.login", "accept", "reset":
-		default:
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := http.Client{
 		Timeout: 2 * time.Minute,
