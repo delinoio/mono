@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,57 @@ func releaseOnPostgresWait(ctx context.Context, tx lockHolderTx, holderPID int32
 	return releaseOnVerifiedWait(ctx, tx, holderPID, pgBlockedAcceptanceObserver(conn), pauseBetweenPolls, advance)
 }
 
+// Stages of the holder setup. A setup failure names the stage that failed and
+// wraps the original error.
+const (
+	holderSetupStageOpen = "connect/begin holder"
+	holderSetupStageLock = "lock account row"
+	holderSetupStagePID  = "read holder pid"
+)
+
+// holderSetupTx is the part of pgx.Tx that the holder setup uses, and that the
+// fixture ends the holder with.
+type holderSetupTx interface {
+	lockHolderTx
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// openHolderFunc opens the holder connection and its transaction within ctx.
+// The release function that it returns rolls back and closes the connection.
+type openHolderFunc func(ctx context.Context) (holderSetupTx, func(), error)
+
+// setupAccountLockHolder opens the holder, locks the billing account row and
+// reads the holder backend PID. All three stages share the deadline of
+// setupCtx. The directory hook that calls the fixture cannot return while a
+// stage stalls, and the observation deadline starts only after setup, so
+// setupCtx is the only bound for these stages.
+//
+// When a stage fails, the error names the stage and wraps the original error.
+// After the transaction started, the holder is rolled back with a fresh
+// bounded context and its connection is released before this function
+// returns, so the row lock is free. The result then carries that error; the
+// clock was not touched.
+func setupAccountLockHolder(setupCtx context.Context, open openHolderFunc, accountID string) (holderSetupTx, func(), int32, *lockHolderResult) {
+	tx, release, err := open(setupCtx)
+	if err != nil {
+		return nil, nil, 0, &lockHolderResult{waitErr: fmt.Errorf("%s: %w", holderSetupStageOpen, err)}
+	}
+	fail := func(stage string, err error) (holderSetupTx, func(), int32, *lockHolderResult) {
+		res := rollbackAfterFailedWait(tx, fmt.Errorf("%s: %w", stage, err))
+		release()
+		return nil, nil, 0, &res
+	}
+	if _, err := tx.Exec(setupCtx, `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
+		return fail(holderSetupStageLock, err)
+	}
+	var pid int32
+	if err := tx.QueryRow(setupCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		return fail(holderSetupStagePID, err)
+	}
+	return tx, release, pid, nil
+}
+
 // holdAccountLock starts a transaction that locks the billing account and
 // returns a channel with exactly one result. The holder is committed after
 // advance, once the acceptance is observed waiting for the lock. It is meant
@@ -150,25 +202,20 @@ func releaseOnPostgresWait(ctx context.Context, tx lockHolderTx, holderPID int32
 // not take a pooled connection from the acceptance when the pool has one
 // connection. The connection is closed after the commit or rollback on every
 // path, before the result is sent.
+//
+// One lockObservationTimeout deadline bounds the setup (the connection, the
+// transaction start, the row lock and the PID lookup). The separate
+// lockWaitDeadline starts after the setup and bounds only the observation.
 func holdAccountLock(env *testenv.Env, accountID string, advance func()) <-chan lockHolderResult {
 	done := make(chan lockHolderResult, 1)
-	tx, release, err := openDedicatedHolder(env)
-	if err != nil {
-		done <- lockHolderResult{waitErr: err}
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), lockObservationTimeout)
+	defer cancelSetup()
+	tx, release, pid, failed := setupAccountLockHolder(setupCtx, func(ctx context.Context) (holderSetupTx, func(), error) {
+		return openDedicatedHolderContext(ctx, env)
+	}, accountID)
+	if failed != nil {
+		done <- *failed
 		return done
-	}
-	fail := func(err error) <-chan lockHolderResult {
-		res := rollbackAfterFailedWait(tx, err)
-		release()
-		done <- res
-		return done
-	}
-	if _, err := tx.Exec(context.Background(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
-		return fail(err)
-	}
-	var pid int32
-	if err := tx.QueryRow(context.Background(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-		return fail(err)
 	}
 	go func() {
 		waitCtx, cancel := context.WithTimeout(context.Background(), lockWaitDeadline)
@@ -477,4 +524,181 @@ func TestReleaseOnPostgresWaitRollsBackOnObserverFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingHolderTx fails one statement of the holder setup with err, to show
+// the failure stage without a database fault.
+type failingHolderTx struct {
+	pgx.Tx
+	failExec     error
+	failQueryRow error
+}
+
+func (f failingHolderTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if f.failExec != nil {
+		return pgconn.CommandTag{}, f.failExec
+	}
+	return f.Tx.Exec(ctx, sql, args...)
+}
+
+func (f failingHolderTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if f.failQueryRow != nil {
+		return errRow{err: f.failQueryRow}
+	}
+	return f.Tx.QueryRow(ctx, sql, args...)
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+// setupHolderBackends counts the backends that the holder setup of a test
+// opened, by application name.
+func setupHolderBackends(t *testing.T, env *testenv.Env, applicationName string) int {
+	t.Helper()
+	var n int
+	if err := env.DB.Pool.QueryRow(t.Context(),
+		`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`,
+		applicationName).Scan(&n); err != nil {
+		t.Fatalf("count the holder setup backends: %v", err)
+	}
+	return n
+}
+
+// openNamedHolder opens the holder like holdAccountLock does, on a connection
+// that setupHolderBackends can find, and wraps the transaction with wrap.
+func openNamedHolder(env *testenv.Env, applicationName string, wrap func(pgx.Tx) holderSetupTx) openHolderFunc {
+	return func(ctx context.Context) (holderSetupTx, func(), error) {
+		config := env.DB.Pool.Config().ConnConfig.Copy()
+		config.RuntimeParams["application_name"] = applicationName
+		conn, err := pgx.ConnectConfig(ctx, config)
+		if err != nil {
+			return nil, nil, err
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			closeLockObserver(conn)
+			return nil, nil, err
+		}
+		return wrap(tx), func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+			defer cancel()
+			_ = tx.Rollback(cleanupCtx)
+			closeLockObserver(conn)
+		}, nil
+	}
+}
+
+// requireAccountRowFree fails when a fresh session cannot lock the account row
+// at once, which is the case while a holder transaction is still open.
+func requireAccountRowFree(t *testing.T, env *testenv.Env, accountID string) {
+	t.Helper()
+	tx, err := env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackLockHolder(t, tx)
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE NOWAIT`, accountID); err != nil {
+		t.Fatalf("a fresh session cannot lock the account row after the setup failure: %v", err)
+	}
+}
+
+// Every setup stage reports its own name and the original error, rolls the
+// holder back and releases its connection before it returns.
+func TestHoldAccountLockSetupFailureStages(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	injected := errors.New("injected failure")
+
+	t.Run("connect", func(t *testing.T) {
+		open := func(context.Context) (holderSetupTx, func(), error) { return nil, nil, injected }
+		_, _, _, failed := setupAccountLockHolder(t.Context(), open, accountID)
+		if failed == nil || !errors.Is(failed.waitErr, injected) || !strings.HasPrefix(failed.waitErr.Error(), holderSetupStageOpen+": ") {
+			t.Fatalf("result = %+v, want the %q stage with the injected error", failed, holderSetupStageOpen)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		stage string
+		wrap  func(pgx.Tx) holderSetupTx
+	}{
+		{"row lock", holderSetupStageLock, func(tx pgx.Tx) holderSetupTx { return failingHolderTx{Tx: tx, failExec: injected} }},
+		{"pid lookup after the row lock", holderSetupStagePID, func(tx pgx.Tx) holderSetupTx { return failingHolderTx{Tx: tx, failQueryRow: injected} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			applicationName := "test_holder_setup_" + strings.ReplaceAll(tc.name, " ", "_")
+			open := openNamedHolder(env, applicationName, tc.wrap)
+			_, _, _, failed := setupAccountLockHolder(t.Context(), open, accountID)
+			if failed == nil || !errors.Is(failed.waitErr, injected) || !strings.HasPrefix(failed.waitErr.Error(), tc.stage+": ") {
+				t.Fatalf("result = %+v, want the %q stage with the injected error", failed, tc.stage)
+			}
+			if failed.commitErr != nil {
+				t.Fatalf("rollback error = %v", failed.commitErr)
+			}
+			if n := setupHolderBackends(t, env, applicationName); n != 0 {
+				t.Fatalf("%d holder backends remain after the setup failure, want 0", n)
+			}
+			requireAccountRowFree(t, env, accountID)
+		})
+	}
+}
+
+// A stalled connection ends with the setup deadline, and a stalled row lock
+// ends with the same deadline while a competing session keeps the lock.
+func TestHoldAccountLockSetupStallsEndWithTheDeadline(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+
+	t.Run("connect", func(t *testing.T) {
+		config := env.DB.Pool.Config().ConnConfig.Copy()
+		config.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		open := func(ctx context.Context) (holderSetupTx, func(), error) {
+			_, err := pgx.ConnectConfig(ctx, config)
+			return nil, nil, err
+		}
+		setupCtx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		_, _, _, failed := setupAccountLockHolder(setupCtx, open, accountID)
+		if failed == nil || !errors.Is(failed.waitErr, context.DeadlineExceeded) || !strings.HasPrefix(failed.waitErr.Error(), holderSetupStageOpen+": ") {
+			t.Fatalf("result = %+v, want the %q stage with a deadline error", failed, holderSetupStageOpen)
+		}
+	})
+
+	t.Run("row lock", func(t *testing.T) {
+		// The competing session holds the row until the holder reports its
+		// row-lock timeout, and is released only afterwards.
+		competing := beginDedicatedHolder(t, env)
+		if _, err := competing.Exec(t.Context(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
+			t.Fatalf("hold the account row on a separate session: %v", err)
+		}
+		const applicationName = "test_holder_setup_row_lock_timeout"
+		open := openNamedHolder(env, applicationName, func(tx pgx.Tx) holderSetupTx { return tx })
+		setupCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, _, _, failed := setupAccountLockHolder(setupCtx, open, accountID)
+		if failed == nil || !errors.Is(failed.waitErr, context.DeadlineExceeded) || !strings.HasPrefix(failed.waitErr.Error(), holderSetupStageLock+": ") {
+			t.Fatalf("result = %+v, want the %q stage with a deadline error", failed, holderSetupStageLock)
+		}
+		// The competing lock was held for the whole attempt.
+		if err := competing.QueryRow(t.Context(), `SELECT 1`).Scan(new(int)); err != nil {
+			t.Fatalf("the competing session ended before the holder timed out: %v", err)
+		}
+		// The holder released its connection, and its server-side wait ended.
+		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, "check the holder setup cleanup",
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`,
+			func(n int) (bool, error) { return n == 0, nil }, applicationName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rollbackLockHolder(t, competing)
+		requireAccountRowFree(t, env, accountID)
+	})
 }

@@ -97,10 +97,20 @@ func beginDedicatedHolder(t *testing.T, env *testenv.Env) pgx.Tx {
 // test goroutine, such as an HTTP handler, where t.Fatalf and t.Cleanup are not
 // allowed. It returns an error instead, and a release function that rolls the
 // transaction back (a no-op after a commit) and then closes the connection.
-// The caller must call release on every path.
+// The caller must call release on every path. Connecting and beginning share
+// one lockObservationTimeout budget.
 func openDedicatedHolder(env *testenv.Env) (pgx.Tx, func(), error) {
 	setupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
 	defer cancel()
+	return openDedicatedHolderContext(setupCtx, env)
+}
+
+// openDedicatedHolderContext is openDedicatedHolder with the caller's setup
+// context, so that the caller can share one deadline between the connection,
+// the transaction start and the statements that follow. The context only
+// bounds the setup; the returned release function uses its own bounded
+// context.
+func openDedicatedHolderContext(setupCtx context.Context, env *testenv.Env) (pgx.Tx, func(), error) {
 	conn, err := pgx.ConnectConfig(setupCtx, env.DB.Pool.Config().ConnConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect lock holder: %w", err)
