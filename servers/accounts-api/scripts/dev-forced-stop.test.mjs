@@ -280,6 +280,26 @@ const defaultIo = {
   rmSync,
 };
 
+// The fixture selectors that the fake server and the fake Go toolchain read
+// from their environment. A value that the developer's shell or the CI runner
+// exports must not select a scenario for a case that did not ask for it.
+const FixtureSelectors = [
+  "FAKE_MODE",
+  "FAKE_PHASE",
+  "FAKE_STUBBORN",
+  "FAKE_HOLD_DESCENDANT_PID",
+];
+
+// Builds the launcher environment from a copy of the parent environment, which
+// stays untouched. The inherited fixture selectors are removed before the
+// explicit case overrides apply, so that only a case that sets a selector
+// controls the fake processes. Unrelated inherited variables are kept.
+function inheritedFixtureEnv(parentEnv = process.env) {
+  const inherited = { ...parentEnv };
+  for (const name of FixtureSelectors) delete inherited[name];
+  return inherited;
+}
+
 function startLauncher(
   t,
   { env = {}, holdGrace = false, traceCleanup = false } = {},
@@ -302,7 +322,7 @@ function startLauncher(
   io.mkdirSync(markerDir);
   io.mkdirSync(buildTmp);
   const childEnv = {
-    ...process.env,
+    ...inheritedFixtureEnv(),
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
     ADDR: "127.0.0.1:0",
     MARKER_DIR: markerDir,
@@ -522,6 +542,62 @@ for (const [failOn, options] of [
     },
   );
 }
+
+test(
+  "inherited fixture selectors never reach the launcher, and explicit ones win",
+  { skip },
+  () => {
+    const parent = {
+      FAKE_MODE: "hold",
+      FAKE_PHASE: "build",
+      FAKE_STUBBORN: "1",
+      FAKE_HOLD_DESCENDANT_PID: "1",
+      UNRELATED_FIXTURE_VALUE: "kept",
+    };
+    const saved = Object.fromEntries(
+      Object.keys(parent).map((name) => [name, process.env[name]]),
+    );
+    Object.assign(process.env, parent);
+    try {
+      const spawned = [];
+      const launch = (options) => {
+        const h = setupHarness();
+        const spawn = h.io.spawn;
+        h.io.spawn = (...args) => {
+          spawned.push(args[2].env);
+          return spawn(...args);
+        };
+        startLauncher(h.t, options, h.io);
+        h.teardown();
+        return spawned.at(-1);
+      };
+
+      const plain = launch({});
+      for (const name of FixtureSelectors) {
+        assert.equal(name in plain, false, `${name} leaked to the launcher`);
+      }
+      assert.equal(plain.UNRELATED_FIXTURE_VALUE, "kept");
+
+      const explicit = launch({
+        env: { FAKE_MODE: "child", FAKE_PHASE: "fd" },
+      });
+      assert.equal(explicit.FAKE_MODE, "child");
+      assert.equal(explicit.FAKE_PHASE, "fd");
+      assert.equal("FAKE_STUBBORN" in explicit, false);
+      assert.equal("FAKE_HOLD_DESCENDANT_PID" in explicit, false);
+
+      // The parent environment is never mutated.
+      for (const [name, value] of Object.entries(parent)) {
+        assert.equal(process.env[name], value, `${name} was changed`);
+      }
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  },
+);
 
 test(
   "the teardown of a started launcher stops it before it removes the scratch root",
