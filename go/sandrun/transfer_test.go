@@ -848,38 +848,52 @@ func TestReadGuestFileWriteErrorKeepsContext(t *testing.T) {
 		{"live context short write", true, nil, io.ErrShortWrite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-				if err := transferTestChunk(stream, 0, "data"); err != nil {
-					return err
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			}})
-			// The idle budget outlasts the test, so only the caller context can end the window.
-			c.timing.retryBudget = time.Minute
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.name == "deadline" {
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+			// Fake time keeps the 200 ms deadline from expiring before the
+			// transfer reaches Write, however slow the runner is: the clock
+			// advances only when every goroutine of the bubble waits.
+			synctest.Test(t, func(t *testing.T) {
+				c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+					if err := transferTestChunk(stream, 0, "data"); err != nil {
+						return err
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}})
+				// The idle budget outlasts the test, so only the caller context can end the window.
+				c.timing.retryBudget = time.Minute
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-			}
-			w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{}), err: writeErr}
-			if tc.short {
-				w.err, w.n = nil, 1
-			}
-			done := make(chan error, 1)
-			go func() {
-				_, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, w, nil)
-				done <- err
-			}()
-			<-w.entered
-			if tc.end != nil {
-				tc.end(cancel, ctx)
-			}
-			close(w.release)
-			if err := <-done; !errors.Is(err, tc.want) {
-				t.Fatalf("readGuestFile error = %v, want %v", err, tc.want)
-			}
+				if tc.name == "deadline" {
+					ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+					defer cancel()
+				}
+				w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{}), err: writeErr}
+				if tc.short {
+					w.err, w.n = nil, 1
+				}
+				done := make(chan error, 1)
+				go func() {
+					_, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, w, nil)
+					done <- err
+				}()
+				// Wait for the writer, and fail at once when the transfer ends
+				// first (for example when the context ends before the first
+				// chunk reaches Write), because nothing else signals entry.
+				select {
+				case <-w.entered:
+				case err := <-done:
+					t.Fatalf("readGuestFile returned before the writer was entered: %v", err)
+				case <-time.After(10 * time.Second):
+					t.Fatal("the writer was not entered within 10 s of fake time")
+				}
+				if tc.end != nil {
+					tc.end(cancel, ctx)
+				}
+				close(w.release)
+				if err := <-done; !errors.Is(err, tc.want) {
+					t.Fatalf("readGuestFile error = %v, want %v", err, tc.want)
+				}
+			})
 		})
 	}
 }
