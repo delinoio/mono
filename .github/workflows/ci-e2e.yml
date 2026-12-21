@@ -23,7 +23,14 @@ jobs:
       fail-fast: false
       matrix:
         # Give each shard its own job and artifact name.
-        suite: [ownsand-1, ownsand-2, sandrun-1, sandrun-2, other]
+        suite:
+          - ownsand-1
+          - ownsand-2
+          - ownsand-3
+          - sandrun-1
+          - sandrun-2
+          - sandrun-3
+          - other
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -79,9 +86,9 @@ jobs:
           args=(--reporter 'list,junit')
           # The exclusions keep new suites in CI without a second app list.
           case "$SUITE" in
-            ownsand-[12]|sandrun-[12])
+            ownsand-[123]|sandrun-[123])
               filters=("--filter=./apps/${SUITE%-*}")
-              args+=(--shard "${SUITE##*-}/2")
+              args+=(--shard "${SUITE##*-}/3")
               ;;
             other) filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun') ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;
