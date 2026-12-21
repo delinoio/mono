@@ -2621,7 +2621,7 @@ describe("narrow screens", () => {
       expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
       await browser.evaluate(() => {
         document
-          .querySelector('[role="radiogroup"]')
+          .querySelector(".mode-control")
           ?.scrollIntoView({ block: "center" });
         return null;
       });
@@ -2631,7 +2631,7 @@ describe("narrow screens", () => {
       await browser.evaluate(() => {
         (
           document.querySelector(
-            '[role="radio"][aria-checked="true"]',
+            '.mode-control [role="radio"][aria-checked="true"]',
           ) as HTMLElement | null
         )?.focus();
         return null;

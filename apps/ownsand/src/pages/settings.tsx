@@ -70,23 +70,27 @@ const MODES = [
 // (German) need over 300 px side by side, which does not fit a 320 px screen.
 const NARROW_MODES_QUERY = "(max-width: 480px)";
 
+// Widest viewport that stacks the Settings tabs. Long localized labels
+// (German) need over 450 px side by side.
+const NARROW_TABS_QUERY = "(max-width: 560px)";
+
 /**
- * Whether the viewport is narrow enough to stack the update modes. It is
- * `false` where `matchMedia` is missing (server rendering, unit tests).
+ * Whether `mediaQuery` matches the current viewport. It is `false` where
+ * `matchMedia` is missing (server rendering, unit tests).
  */
-function useNarrowModes(): boolean {
+function useMediaQuery(mediaQuery: string): boolean {
   return useSyncExternalStore(
     (notify) => {
       if (typeof window.matchMedia !== "function") {
         return () => {};
       }
-      const query = window.matchMedia(NARROW_MODES_QUERY);
+      const query = window.matchMedia(mediaQuery);
       query.addEventListener("change", notify);
       return () => query.removeEventListener("change", notify);
     },
     () =>
       typeof window.matchMedia === "function" &&
-      window.matchMedia(NARROW_MODES_QUERY).matches,
+      window.matchMedia(mediaQuery).matches,
     () => false,
   );
 }
@@ -120,6 +124,7 @@ export function SettingsPage() {
   const { t } = i18n;
   const canViewBilling = can(role, Permission.ViewBilling);
   const canTransfer = can(role, Permission.TransferOwnership);
+  const narrowTabs = useMediaQuery(NARROW_TABS_QUERY);
   const effectiveTab = settingsTabFromSearch(
     search,
     canViewBilling,
@@ -152,6 +157,8 @@ export function SettingsPage() {
       {canViewBilling || canTransfer ? (
         <div className="subnav-bar">
           <SegmentedControl
+            className="subnav-control"
+            orientation={narrowTabs ? "vertical" : "horizontal"}
             aria-label={t("settings.tabs.label")}
             value={effectiveTab}
             onValueChange={(next) => {
@@ -286,7 +293,7 @@ function AgentPolicy() {
   const version = draft.version ?? current?.pinnedVersion ?? "";
   const pinnedVersion = version.trim();
   const isPin = mode === AgentVersionPolicyMode.PIN;
-  const narrowModes = useNarrowModes();
+  const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
   // The mutation stays pending through the readback. The fields stay disabled
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
