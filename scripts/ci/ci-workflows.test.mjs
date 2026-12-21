@@ -786,45 +786,28 @@ test("CI workflow runs each Go check in its own job", () => {
   assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
   assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
   assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
-  assert.match(testJob, /pnpm install --frozen-lockfile --ignore-scripts/);
+  for (const step of [
+    "uses: pnpm/action-setup@",
+    "uses: actions/setup-node@",
+    "run: pnpm install --frozen-lockfile --ignore-scripts",
+  ]) {
+    assert.ok(
+      testJob.includes(`- if: matrix.shard == 'ownsand'\n        ${step}`),
+      step,
+    );
+  }
   for (const job of [fmtJob, vetJob]) {
     assert.doesNotMatch(job, /services:|go test|pnpm install/);
   }
 });
 
-test("Linux Go jobs test each package once and propagate errors", (t) => {
-  if (spawnSync("bash", ["--version"]).error?.code === "ENOENT")
-    return t.skip("bash is not installed");
-  const job = validationJobs().get("go-test");
+function goTestRunner(job, packages) {
   const step = job
     .split("      - name: Test Go module\n")[1]
     .split("      - name:")[0];
   const script = step.split("        run: |\n")[1];
   assert.match(step, /SHARD: \$\{\{ matrix\.shard \}\}/);
-  const prefix = "github.com/delinoio/mono/";
-  const groups = {
-    core: ["cmds/ownsand-agent", "new/pkg"],
-    ownsand: ["servers/ownsand-api", "servers/ownsand-api/internal/api"],
-    sandrun: [
-      "servers/sandrun-api",
-      "servers/sandrun-api/internal/api",
-      "servers/sandrun-api/internal/github",
-      "servers/sandrun-api/internal/layers-next",
-    ],
-    "sandrun-layers": [
-      "servers/sandrun-api/internal/layers",
-      "servers/sandrun-api/internal/layers/subpackage",
-    ],
-    servers: [
-      "servers/accounts-api/internal/billing",
-      "servers/ownsand-api-next",
-      "servers/sandrun-api-next",
-    ],
-  };
-  const packages = Object.values(groups)
-    .flat()
-    .map((path) => prefix + path);
-  const run = (shard, listStatus = 0, testStatus = 0) =>
+  return (shard, listStatus = 0, testStatus = 0) =>
     spawnSync(
       "bash",
       [
@@ -851,6 +834,45 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
         },
       },
     );
+}
+
+test("Linux Go jobs test each package once and propagate errors", (t) => {
+  if (spawnSync("bash", ["--version"]).error?.code === "ENOENT")
+    return t.skip("bash is not installed");
+  const job = validationJobs().get("go-test");
+  const prefix = "github.com/delinoio/mono/";
+  const groups = {
+    core: ["cmds/ownsand-agent", "new/pkg"],
+    ownsand: [
+      "servers/ownsand-api",
+      "servers/ownsand-api/cmd/ownsand-api",
+      "servers/ownsand-api/e2e",
+      "servers/ownsand-api/internal/api-next",
+    ],
+    "ownsand-api": [
+      "servers/ownsand-api/internal/api",
+      "servers/ownsand-api/internal/api/subpackage",
+    ],
+    sandrun: [
+      "servers/sandrun-api",
+      "servers/sandrun-api/internal/api",
+      "servers/sandrun-api/internal/github",
+      "servers/sandrun-api/internal/layers-next",
+    ],
+    "sandrun-layers": [
+      "servers/sandrun-api/internal/layers",
+      "servers/sandrun-api/internal/layers/subpackage",
+    ],
+    servers: [
+      "servers/accounts-api/internal/billing",
+      "servers/ownsand-api-next",
+      "servers/sandrun-api-next",
+    ],
+  };
+  const packages = Object.values(groups)
+    .flat()
+    .map((path) => prefix + path);
+  const run = goTestRunner(job, packages);
   const shards = /shard: \[([^\]]+)\]/.exec(job)[1].split(", ");
   assert.deepEqual(shards, Object.keys(groups));
   for (const shard of shards) {
@@ -865,6 +887,37 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
   assert.equal(run("unknown").status, 1);
   assert.equal(run("core", 3).status, 3);
   assert.equal(run("servers", 0, 4).status, 4);
+});
+
+test("platform Go jobs split the full suite and propagate errors", (t) => {
+  if (spawnSync("bash", ["--version"]).error?.code === "ENOENT")
+    return t.skip("bash is not installed");
+  const job = validationJobs().get("go-platforms");
+  const prefix = "github.com/delinoio/mono/";
+  const agent = [
+    prefix + "cmds/ownsand-agent",
+    prefix + "cmds/ownsand-agent/internal/agent",
+  ];
+  const other = [
+    prefix + "cmds/ownsand-agent-next",
+    prefix + "go/sandrun",
+    prefix + "new/pkg",
+  ];
+  const all = [...agent, ...other];
+  const run = goTestRunner(job, all);
+  for (const [shard, packages] of Object.entries({ agent, other, all })) {
+    const result = run(shard);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
+      "test",
+      "-count=1",
+      ...packages,
+    ]);
+    assert.equal(run(shard, 3).status, 3);
+    assert.equal(run(shard, 0, 4).status, 4);
+  }
+  assert.equal(goTestRunner(job, other)("agent").status, 1);
+  assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
 test("the repeat job runs both test groups against the planned comparison", () => {
@@ -936,36 +989,24 @@ test("CI workflow runs the Go and Rust checks on macOS and Windows", () => {
   assert.match(goJob, /platform: \[macOS, Windows\]/);
   assert.ok(
     goJob.includes(
-      `fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["vet","test"]')`,
+      `fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["agent","other"]')`,
     ),
   );
-  assert.match(goJob, /Vet Go module\n +if: matrix\.check != 'test'/);
+  assert.match(goJob, /Vet Go module\n +if: matrix\.shard != 'other'/);
   assert.match(
     goJob,
-    /Vet the other build configurations of the host OS\n +if: matrix\.check != 'test'/,
+    /Vet the other build configurations of the host OS\n +if: matrix\.shard != 'other'/,
   );
-  assert.match(goJob, /Test Go module\n +if: matrix\.check != 'vet'/);
+  assert.match(goJob, /shard: \$\{\{ fromJSON/);
+  assert.match(
+    goJob,
+    /if: \$\{\{ !cancelled\(\) && steps\.go-cache\.outcome == 'success' \}\}/,
+  );
   assert.match(goJob, /^\s+run: go vet \.\/\.\.\.$/m);
   assert.match(
     goJob,
     /GOARCH="\$other_arch" CGO_ENABLED=1 go vet \.\/\.\.\.$/m,
   );
-  // Known failing packages leave only the blocking run; the job still tests
-  // them without blocking, and it fails when a listed package is gone.
-  assert.match(
-    goJob,
-    /^\s+go test -count=1 "\$\{tested\[@\]\}" \|\| status=\$\?$/m,
-  );
-  assert.match(goJob, /^\s+if go test -count=1 "\$package"; then$/m);
-  assert.match(goJob, /does not exist; remove it from the list/);
-  // bash 3.2 on macOS runners fails on an empty array expansion under
-  // `set -u`, so an empty list is expanded with the `+` form and skips the
-  // non-blocking run.
-  assert.match(
-    goJob,
-    /^\s+for package in \$\{known_failures\[@\]\+"\$\{known_failures\[@\]\}"\}; do$/m,
-  );
-  assert.match(goJob, /^\s+if \(\(\$\{#skipped\[@\]\} == 0\)\); then$/m);
   assert.doesNotMatch(goJob, /services:|OWNSAND_E2E: "1"/);
   assert.match(
     rustJob,

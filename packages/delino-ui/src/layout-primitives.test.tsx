@@ -15,6 +15,7 @@ import { DataTableRegion } from "./data-table.tsx";
 import { EmptyState } from "./empty-state.tsx";
 import { PageHeader } from "./page-header.tsx";
 import { StatCard, StatGrid, StatTone } from "./stat-card.tsx";
+import { block, effectiveDeclaration } from "./stylesheet-source.ts";
 
 afterEach(cleanup);
 
@@ -128,7 +129,64 @@ describe("AppShell and suite primitives", () => {
     expect(screen.getByText("Nothing here")).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Switch Delino app" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /OwnSand/ }));
+    const currentAppItem = screen.getByRole("menuitem", { name: /Accounts/ });
+    const otherAppItem = screen.getByRole("menuitem", { name: /OwnSand/ });
+    expect(currentAppItem.getAttribute("aria-current")).toBe("true");
+    expect(
+      currentAppItem
+        .querySelector(".dui-app-switcher-dot")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(otherAppItem.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(otherAppItem);
     expect(selected).toEqual(["ownsand"]);
+  });
+
+  test("includes standalone AppShell main padding within its declared width", () => {
+    render(
+      <AppShell topBar={<AppTopBar left={<DelinoBrand />} />}>
+        <p>Standalone content</p>
+      </AppShell>,
+    );
+
+    const main = screen.getByRole("main");
+    expect(main.classList.contains("dui-app-main")).toBe(true);
+    expect(main.classList.contains("dui-app-main-standalone")).toBe(true);
+    expect(
+      effectiveDeclaration(block(".dui-app-main-standalone"), "box-sizing"),
+    ).toBe("border-box");
+  });
+
+  test("styles every non-default StatTone variant", () => {
+    const tones: ReadonlyArray<readonly [StatTone, string]> = [
+      [StatTone.Accent, "var(--dui-color-accent-text)"],
+      [StatTone.Success, "var(--dui-color-success-text)"],
+      [StatTone.Warning, "var(--dui-color-warning-text)"],
+      [StatTone.Danger, "var(--dui-color-danger-text)"],
+    ];
+
+    render(
+      <StatGrid>
+        {tones.map(([tone]) => (
+          <StatCard
+            key={tone}
+            label={`Tone ${tone}`}
+            value={tone}
+            tone={tone}
+          />
+        ))}
+      </StatGrid>,
+    );
+
+    for (const [tone, expectedColor] of tones) {
+      const card = screen.getByText(`Tone ${tone}`).closest(".dui-stat-card");
+      expect(card?.getAttribute("data-tone")).toBe(tone);
+      expect(
+        effectiveDeclaration(
+          block(`.dui-stat-card[data-tone="${tone}"] .dui-stat-value`),
+          "color",
+        ),
+      ).toBe(expectedColor);
+    }
   });
 });
