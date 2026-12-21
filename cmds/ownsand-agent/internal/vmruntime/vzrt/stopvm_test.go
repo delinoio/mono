@@ -71,20 +71,28 @@ func TestStopMachineTerminalSkipsStop(t *testing.T) {
 	}
 }
 
+// The fake-outcome cases below run in a synctest bubble. The synthetic clock
+// advances only when every goroutine in the bubble is blocked, so a scheduler
+// delay of the fake stop request cannot make the stop deadline win.
+
 func TestStopMachineRejectedStopIsAnError(t *testing.T) {
-	rejected := errors.New("framework rejected the stop")
-	m := &fakeMachine{canStop: true, stopErr: rejected}
-	err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil)
-	if !errors.Is(err, rejected) {
-		t.Fatalf("error %v, want the rejection", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rejected := errors.New("framework rejected the stop")
+		m := &fakeMachine{canStop: true, stopErr: rejected}
+		err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil)
+		if !errors.Is(err, rejected) {
+			t.Fatalf("error %v, want the rejection", err)
+		}
+	})
 }
 
 func TestStopMachineRejectedStopOfAnEndedMachineSucceeds(t *testing.T) {
-	m := &endsDuringStop{fakeMachine: fakeMachine{canStop: true, stopErr: errors.New("already stopped")}}
-	if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		m := &endsDuringStop{fakeMachine: fakeMachine{canStop: true, stopErr: errors.New("already stopped")}}
+		if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // endsDuringStop becomes terminal inside Stop and also rejects the stop.
@@ -139,10 +147,12 @@ func TestStopMachineNotificationClosed(t *testing.T) {
 
 func TestStopMachineMissingNotificationUsesTheState(t *testing.T) {
 	// The state-change notification never arrives, but the state read does.
-	m := &fakeMachine{canStop: true, stopEnds: true}
-	if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		m := &fakeMachine{canStop: true, stopEnds: true}
+		if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 type fakeVM struct{ id string }
@@ -151,48 +161,50 @@ type fakeVM struct{ id string }
 // path: a rejected stop and a terminal-state timeout keep the tracked handle
 // and skip the cleanup; the retry that succeeds cleans up exactly once.
 func TestReleaseAfterStopRetainsHandleUntilTheStopSucceeds(t *testing.T) {
-	var mu sync.Mutex
-	v := &fakeVM{id: "sb-1"}
-	other := &fakeVM{id: "sb-2"}
-	tracked := map[string]*fakeVM{v.id: v, other.id: other}
-	m := &fakeMachine{canStop: true, stopErr: errors.New("stop rejected")}
-	var released atomic.Int32
-	var stopper machineStopper[watchTestState]
-	run := func() error {
-		return releaseAfterStop(&mu, tracked, v.id, v,
-			func() error { return stopper.stopMachine(m, make(chan struct{}), testStopTimeout, nil) },
-			func() error { released.Add(1); return nil })
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		v := &fakeVM{id: "sb-1"}
+		other := &fakeVM{id: "sb-2"}
+		tracked := map[string]*fakeVM{v.id: v, other.id: other}
+		m := &fakeMachine{canStop: true, stopErr: errors.New("stop rejected")}
+		var released atomic.Int32
+		var stopper machineStopper[watchTestState]
+		run := func() error {
+			return releaseAfterStop(&mu, tracked, v.id, v,
+				func() error { return stopper.stopMachine(m, make(chan struct{}), testStopTimeout, nil) },
+				func() error { released.Add(1); return nil })
+		}
 
-	// 1: the framework rejects the stop.
-	if err := run(); err == nil {
-		t.Fatal("a rejected stop returned nil")
-	}
-	if tracked[v.id] != v || released.Load() != 0 {
-		t.Fatalf("handle tracked=%v released=%d after a rejected stop", tracked[v.id] == v, released.Load())
-	}
+		// 1: the framework rejects the stop.
+		if err := run(); err == nil {
+			t.Fatal("a rejected stop returned nil")
+		}
+		if tracked[v.id] != v || released.Load() != 0 {
+			t.Fatalf("handle tracked=%v released=%d after a rejected stop", tracked[v.id] == v, released.Load())
+		}
 
-	// 2: the stop is accepted but the VM never reaches a terminal state.
-	m.set(func(f *fakeMachine) { f.stopErr = nil })
-	err := run()
-	if !errors.Is(err, errStopTimeout) {
-		t.Fatalf("error %v, want errStopTimeout", err)
-	}
-	if tracked[v.id] != v || released.Load() != 0 {
-		t.Fatalf("handle tracked=%v released=%d after a stop timeout", tracked[v.id] == v, released.Load())
-	}
+		// 2: the stop is accepted but the VM never reaches a terminal state.
+		m.set(func(f *fakeMachine) { f.stopErr = nil })
+		err := run()
+		if !errors.Is(err, errStopTimeout) {
+			t.Fatalf("error %v, want errStopTimeout", err)
+		}
+		if tracked[v.id] != v || released.Load() != 0 {
+			t.Fatalf("handle tracked=%v released=%d after a stop timeout", tracked[v.id] == v, released.Load())
+		}
 
-	// 3: the retry succeeds and cleans up once.
-	m.set(func(f *fakeMachine) { f.stopEnds = true })
-	if err := run(); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := tracked[v.id]; ok || released.Load() != 1 {
-		t.Fatalf("handle tracked=%v released=%d after the successful stop", ok, released.Load())
-	}
-	if tracked[other.id] != other {
-		t.Fatal("another sandbox's handle was removed")
-	}
+		// 3: the retry succeeds and cleans up once.
+		m.set(func(f *fakeMachine) { f.stopEnds = true })
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := tracked[v.id]; ok || released.Load() != 1 {
+			t.Fatalf("handle tracked=%v released=%d after the successful stop", ok, released.Load())
+		}
+		if tracked[other.id] != other {
+			t.Fatal("another sandbox's handle was removed")
+		}
+	})
 }
 
 func TestReleaseAfterStopReturnsReleaseError(t *testing.T) {
@@ -224,14 +236,16 @@ func TestStopForCleanupTerminalKeepsThePrimaryError(t *testing.T) {
 }
 
 func TestStopForCleanupStopReachesTerminal(t *testing.T) {
-	primary := errors.New("first boot failed")
-	m := &fakeMachine{canStop: true, stopEnds: true}
-	if err := stopForCleanup(primary, m, make(chan struct{}), testStopTimeout); err != primary {
-		t.Fatalf("error %v, want exactly the primary error", err)
-	}
-	if m.stops != 1 {
-		t.Fatalf("Stop called %d times, want 1", m.stops)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		primary := errors.New("first boot failed")
+		m := &fakeMachine{canStop: true, stopEnds: true}
+		if err := stopForCleanup(primary, m, make(chan struct{}), testStopTimeout); err != primary {
+			t.Fatalf("error %v, want exactly the primary error", err)
+		}
+		if m.stops != 1 {
+			t.Fatalf("Stop called %d times, want 1", m.stops)
+		}
+	})
 }
 
 func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
