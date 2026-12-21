@@ -359,13 +359,60 @@ func TestRelayDeadlineTimerStopsWhenGrantLeaves(t *testing.T) {
 	t.Run("sweep release", func(t *testing.T) {
 		t.Parallel()
 		f := newDeadlineFixture(t, 4)
-		g, _ := f.armedGrant(deadline) // No stream: the idle time releases the grant.
+		idle := f.r.d.timing.GrantIdle
+		// The stream deadline is far behind the idle time, so the sweep takes
+		// the idle release branch and not the deadline branch, which
+		// disarms the timer on its own.
+		streamDeadline := idle + 10*time.Minute
+		g, _ := f.armedGrant(streamDeadline) // No stream: the idle time releases the grant.
 		f.r.mu.Lock()
 		g.opened = false // The sweep asks no dispatcher about an unused exec grant.
+		g.idleSince = f.start
 		f.r.mu.Unlock()
-		f.r.sweep(f.start.Add(f.r.d.timing.GrantIdle + time.Second))
+		f.r.sweep(f.start.Add(idle - time.Nanosecond))
+		if !f.installed(g) {
+			t.Fatal("the sweep released the grant before its idle time")
+		}
+		if n := f.clock.activeTimers(); n != 1 {
+			t.Fatalf("%d timers just before the idle release, want 1", n)
+		}
+		f.r.sweep(f.start.Add(idle))
+		if f.installed(g) {
+			t.Fatal("the sweep kept the grant at its idle time")
+		}
 		if n := f.clock.activeTimers(); n != 0 {
 			t.Fatalf("%d timers remain after the idle release", n)
+		}
+		if !f.start.Add(idle).Before(f.start.Add(streamDeadline)) {
+			t.Fatal("the stream deadline is not in the future of the idle release")
+		}
+		if frames := f.drain(); len(frames) != 0 {
+			t.Fatalf("frames %v, want none: the idle release ends no stream", frames)
+		}
+	})
+	t.Run("sweep expiry", func(t *testing.T) {
+		t.Parallel()
+		f := newDeadlineFixture(t, 4)
+		// Control: the stream deadline ends a grant that is not idle yet, and
+		// the sweep disarms its timer.
+		g, _ := f.armedGrant(deadline)
+		f.r.mu.Lock()
+		g.opened = false
+		g.idleSince = f.start
+		f.r.mu.Unlock()
+		f.r.sweep(f.start.Add(deadline - time.Nanosecond))
+		if !f.installed(g) {
+			t.Fatal("the sweep ended the grant before its deadline")
+		}
+		if n := f.clock.activeTimers(); n != 1 {
+			t.Fatalf("%d timers just before the deadline, want 1", n)
+		}
+		f.r.sweep(f.start.Add(deadline))
+		if f.installed(g) {
+			t.Fatal("the sweep kept the grant at its deadline")
+		}
+		if n := f.clock.activeTimers(); n != 0 {
+			t.Fatalf("%d timers remain after the deadline", n)
 		}
 	})
 	t.Run("installed grant", func(t *testing.T) {
