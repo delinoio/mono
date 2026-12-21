@@ -279,20 +279,32 @@ func TestObserveTerminalFrameLeavesOtherStreamsActive(t *testing.T) {
 	}
 }
 
-// TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission pauses the
-// relay in the window between a receive and the admission of its frame. The
-// frame must stay unrecorded, wake no WaitFrame waiter and not reach OnRequest
-// until ResumeReads, which then delivers the buffered frames once and in order.
-func TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission(t *testing.T) {
-	t.Parallel()
+// startPausedRelay starts an in-memory FakeRelay whose reader pauses on its
+// first receive, before the frame is admitted, and returns once the pause is in
+// effect. The reader then holds the open and request frames back at the
+// admission gate. Cleanup closes the receive side, resumes the reads and waits
+// for the reader to exit, so a test that returns before ResumeReads does not
+// leak the reader.
+func startPausedRelay(t *testing.T) (r *FakeRelay, open, request *ownsandv1.DataFrame, requests chan *ownsandv1.DataFrame) {
+	t.Helper()
 
-	r := newObserveRelay()
-	open := datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamOpen{GrantId: "grant"})
-	request := datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecRequest{})
+	r = newObserveRelay()
+	open = datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamOpen{GrantId: "grant"})
+	request = datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecRequest{})
 	queue := []*ownsandv1.DataFrame{open, request}
 	end := make(chan struct{})
-	t.Cleanup(func() { close(end) })
-	requests := make(chan *ownsandv1.DataFrame, 4)
+	t.Cleanup(func() {
+		close(end)
+		// The reader waits at the admission gate while reads are paused and
+		// cannot see end until it passes the gate.
+		r.ResumeReads()
+		select {
+		case <-r.Closed():
+		case <-time.After(10 * time.Second):
+			t.Error("the fake relay reader did not exit after cleanup")
+		}
+	})
+	requests = make(chan *ownsandv1.DataFrame, 4)
 	r.OnRequest = func(_ *RelayStream, f *ownsandv1.DataFrame) { requests <- f }
 
 	// The hook pauses on the first receive only: the frame was already read
@@ -315,6 +327,35 @@ func TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission(t *testing
 		return &ownsandv1.ConnectResponse{Frame: f}, nil
 	})
 	<-paused
+	return r, open, request, requests
+}
+
+// TestFakeRelayPauseReadsReleasesTheReaderOnEarlyExit checks that the fixture
+// cleanup releases a reader that is still paused at the admission gate. The
+// subtest returns before ResumeReads, and its reader must already be closed
+// when the subtest ends.
+func TestFakeRelayPauseReadsReleasesTheReaderOnEarlyExit(t *testing.T) {
+	t.Parallel()
+
+	var r *FakeRelay
+	t.Run("exits while paused", func(t *testing.T) {
+		r, _, _, _ = startPausedRelay(t)
+	})
+	select {
+	case <-r.Closed():
+	default:
+		t.Fatal("the fake relay reader was still running after the early exit")
+	}
+}
+
+// TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission pauses the
+// relay in the window between a receive and the admission of its frame. The
+// frame must stay unrecorded, wake no WaitFrame waiter and not reach OnRequest
+// until ResumeReads, which then delivers the buffered frames once and in order.
+func TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission(t *testing.T) {
+	t.Parallel()
+
+	r, open, request, requests := startPausedRelay(t)
 
 	// A waiter that starts while the relay is paused must not wake for the
 	// frames that the paused loop holds back.
