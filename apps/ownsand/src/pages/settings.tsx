@@ -91,6 +91,23 @@ function useNarrowModes(): boolean {
   );
 }
 
+enum SettingsTab {
+  General = "general",
+  Billing = "billing",
+  Danger = "danger",
+}
+
+function initialSettingsTab(
+  canBilling: boolean,
+  canDanger: boolean,
+): SettingsTab {
+  if (typeof window === "undefined") return SettingsTab.General;
+  const param = new URLSearchParams(window.location.search).get("tab");
+  if (param === SettingsTab.Billing && canBilling) return SettingsTab.Billing;
+  if (param === SettingsTab.Danger && canDanger) return SettingsTab.Danger;
+  return SettingsTab.General;
+}
+
 /**
  * Route `settings`: the agent version policy (read for members, changed by
  * admins), billing (owner and admins; linking by the owner), ownership
@@ -100,7 +117,17 @@ export function SettingsPage() {
   const { organizationId, name, role } = useOrg();
   const i18n = useI18n();
   const { t } = i18n;
+  const canViewBilling = can(role, Permission.ViewBilling);
   const canTransfer = can(role, Permission.TransferOwnership);
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    initialSettingsTab(canViewBilling, canTransfer),
+  );
+  const effectiveTab =
+    tab === SettingsTab.Billing && !canViewBilling
+      ? SettingsTab.General
+      : tab === SettingsTab.Danger && !canTransfer
+        ? SettingsTab.General
+        : tab;
   // Set while a confirmed ownership transfer is under way. The role refresh
   // can remove the owner section, with its open dialog, before the dialog
   // reports that it closed, so the dialog cannot restore the focus. This
@@ -111,21 +138,76 @@ export function SettingsPage() {
     transferConfirmed.current = false;
     focusPageHeading();
   }, [canTransfer]);
+  const copyOrgId = async () => {
+    try {
+      await navigator.clipboard.writeText(organizationId);
+      toast.success(t("secret.copied"));
+    } catch {
+      toast.error(t("secret.copyFailed"));
+    }
+  };
   return (
     <>
-      <PageHeader title={t("settings.title")} />
-      <dl className="details">
-        <Detail term={t("settings.organization")}>{name}</Detail>
-        <Detail term={t("settings.organizationId")}>
-          <code>{organizationId}</code>
-        </Detail>
-        <Detail term={t("settings.yourRole")}>
-          {enumText(i18n, labels.role, role)}
-        </Detail>
-      </dl>
-      <AgentPolicy />
-      {can(role, Permission.ViewBilling) ? <BillingSection /> : null}
-      {canTransfer ? (
+      <PageHeader
+        title={t("settings.title")}
+        description={t("settings.description")}
+      />
+      {canViewBilling || canTransfer ? (
+        <div className="subnav-bar">
+          <SegmentedControl
+            aria-label={t("settings.tabs.label")}
+            value={effectiveTab}
+            onValueChange={(next) => {
+              if (
+                next === SettingsTab.General ||
+                next === SettingsTab.Billing ||
+                next === SettingsTab.Danger
+              ) {
+                setTab(next);
+              }
+            }}
+          >
+            <SegmentedControlItem value={SettingsTab.General}>
+              {t("settings.tabs.general")}
+            </SegmentedControlItem>
+            {canViewBilling ? (
+              <SegmentedControlItem value={SettingsTab.Billing}>
+                {t("settings.tabs.billing")}
+              </SegmentedControlItem>
+            ) : null}
+            {canTransfer ? (
+              <SegmentedControlItem value={SettingsTab.Danger}>
+                {t("settings.tabs.danger")}
+              </SegmentedControlItem>
+            ) : null}
+          </SegmentedControl>
+        </div>
+      ) : null}
+      {effectiveTab === SettingsTab.General ? (
+        <>
+          <dl className="details">
+            <Detail term={t("settings.organization")}>{name}</Detail>
+            <Detail term={t("settings.organizationId")}>
+              <span className="list-title-row">
+                <code>{organizationId}</code>
+                <Button
+                  type="button"
+                  variant={ButtonVariant.Secondary}
+                  onClick={copyOrgId}
+                >
+                  {t("secret.copy")}
+                </Button>
+              </span>
+            </Detail>
+            <Detail term={t("settings.yourRole")}>
+              {enumText(i18n, labels.role, role)}
+            </Detail>
+          </dl>
+          <AgentPolicy />
+        </>
+      ) : effectiveTab === SettingsTab.Billing && canViewBilling ? (
+        <BillingSection />
+      ) : canTransfer ? (
         <OwnerActions transferConfirmed={transferConfirmed} />
       ) : null}
     </>
@@ -397,14 +479,18 @@ function OwnerActions({
         </QueryBoundary>
       </section>
       <section className="section danger-zone" aria-labelledby="delete-title">
-        <h2 id="delete-title">{t("deleteOrganization.title")}</h2>
-        <p className="muted">{t("deleteOrganization.description")}</p>
-        <Button
-          variant={ButtonVariant.Danger}
-          onClick={() => setConfirmDelete(true)}
-        >
-          {t("deleteOrganization.title")}
-        </Button>
+        <div className="danger-zone-row">
+          <div className="danger-zone-copy">
+            <h2 id="delete-title">{t("deleteOrganization.title")}</h2>
+            <p className="muted">{t("deleteOrganization.description")}</p>
+          </div>
+          <Button
+            variant={ButtonVariant.Danger}
+            onClick={() => setConfirmDelete(true)}
+          >
+            {t("deleteOrganization.title")}
+          </Button>
+        </div>
       </section>
       <ConfirmDialog
         open={

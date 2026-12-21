@@ -41,7 +41,7 @@ const WAIT = { timeout: 10_000 };
 const UNLINK_ERROR_WAIT_MS = 3_000;
 
 const ADMIN = "user-admin-jun";
-const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings`;
+const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
 
 beforeEach(() => {
   window.sessionStorage.clear();

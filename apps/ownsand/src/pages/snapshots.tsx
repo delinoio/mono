@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
 import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import {
@@ -46,8 +51,49 @@ import {
 } from "../snapshot-lists.ts";
 import { enumText, type MessageKey } from "../text.ts";
 
+enum SnapshotsView {
+  Snapshots = "snapshots",
+  Templates = "templates",
+}
+
+function snapshotStateVariant(state: SnapshotState): BadgeVariant {
+  switch (state) {
+    case SnapshotState.READY:
+      return BadgeVariant.Success;
+    case SnapshotState.CREATING:
+    case SnapshotState.DELETING:
+      return BadgeVariant.Warning;
+    case SnapshotState.FAILED:
+      return BadgeVariant.DangerSubtle;
+    default:
+      return BadgeVariant.Neutral;
+  }
+}
+
+function exportStateVariant(state: SnapshotExportState): BadgeVariant {
+  switch (state) {
+    case SnapshotExportState.EXPORTED:
+      return BadgeVariant.AccentSubtle;
+    case SnapshotExportState.EXPORTING:
+      return BadgeVariant.Warning;
+    case SnapshotExportState.EXPORT_FAILED:
+      return BadgeVariant.DangerSubtle;
+    default:
+      return BadgeVariant.Neutral;
+  }
+}
+
+function initialSnapshotsView(): SnapshotsView {
+  if (typeof window === "undefined") return SnapshotsView.Snapshots;
+  return new URLSearchParams(window.location.search).get("tab") ===
+    SnapshotsView.Templates
+    ? SnapshotsView.Templates
+    : SnapshotsView.Snapshots;
+}
+
 /** Route `snapshots`: snapshots, their export, and templates. */
 export function SnapshotsPage() {
+  const [view, setView] = useState<SnapshotsView>(initialSnapshotsView);
   const { organizationId } = useOrg();
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
@@ -193,200 +239,232 @@ export function SnapshotsPage() {
         description={t("snapshots.description")}
       />
       {signInError ? <ErrorNotice error={signInError} /> : null}
-      <QueryBoundary
-        query={snapshots.boundary}
-        loading={t("snapshots.loading")}
-      >
-        {() =>
-          snapshots.rows.length === 0 ? (
-            <Empty title={t("snapshots.empty.title")}>
-              {t("snapshots.empty.description")}
-            </Empty>
-          ) : (
-            <ul className="list" aria-label={t("snapshots.list")}>
-              {snapshots.rows.map((s) => {
-                const displayId = snapshotLabel(s.snapshotId);
-                const exportable =
-                  s.state === SnapshotState.READY &&
-                  (s.exportState === SnapshotExportState.NOT_EXPORTED ||
-                    s.exportState === SnapshotExportState.EXPORT_FAILED);
-                return (
-                  <li key={s.snapshotId} className="list-row snapshot-row">
-                    <div className="list-main">
-                      <span className="list-title">
-                        {i18n.rich("snapshots.rowTitle", {
-                          id:
-                            displayId === shortIdText(s.snapshotId) ? (
+      <div className="subnav-bar">
+        <SegmentedControl
+          aria-label={t("snapshots.view")}
+          value={view}
+          onValueChange={(next) => {
+            if (
+              next === SnapshotsView.Snapshots ||
+              next === SnapshotsView.Templates
+            ) {
+              setView(next);
+            }
+          }}
+        >
+          <SegmentedControlItem value={SnapshotsView.Snapshots}>
+            {`${t("snapshots.title")} (${snapshots.rows.length})`}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={SnapshotsView.Templates}>
+            {`${t("templates.title")} (${templates.rows.length})`}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {view === SnapshotsView.Snapshots ? (
+        <>
+          <QueryBoundary
+            query={snapshots.boundary}
+            loading={t("snapshots.loading")}
+          >
+            {() =>
+              snapshots.rows.length === 0 ? (
+                <Empty title={t("snapshots.empty.title")}>
+                  {t("snapshots.empty.description")}
+                </Empty>
+              ) : (
+                <ul className="list" aria-label={t("snapshots.list")}>
+                  {snapshots.rows.map((s) => {
+                    const displayId = snapshotLabel(s.snapshotId);
+                    const exportable =
+                      s.state === SnapshotState.READY &&
+                      (s.exportState === SnapshotExportState.NOT_EXPORTED ||
+                        s.exportState === SnapshotExportState.EXPORT_FAILED);
+                    return (
+                      <li key={s.snapshotId} className="list-row snapshot-row">
+                        <div className="list-main">
+                          <span className="list-title list-title-row">
+                            {displayId === shortIdText(s.snapshotId) ? (
                               <ShortId id={s.snapshotId} />
                             ) : (
                               <code>{displayId}</code>
-                            ),
-                          state: enumText(i18n, labels.snapshotState, s.state),
-                          exportState: enumText(
-                            i18n,
-                            labels.exportState,
-                            s.exportState,
-                          ),
-                        })}
-                      </span>
-                      <span className="muted">
-                        {i18n.rich(
-                          s.hasMemoryState
-                            ? "snapshots.rowDetailsWithMemory"
-                            : "snapshots.rowDetails",
-                          {
-                            os: enumText(i18n, labels.guestOs, s.guestOs),
-                            size: formatBytes(s.sizeBytes, lang),
-                            sandbox: (
-                              <Link
-                                to={routePath({
-                                  id: RouteId.Sandbox,
-                                  organizationId,
-                                  sandboxId: s.sourceSandboxId,
+                            )}
+                            <Badge variant={snapshotStateVariant(s.state)}>
+                              {enumText(i18n, labels.snapshotState, s.state)}
+                            </Badge>
+                            <Badge variant={exportStateVariant(s.exportState)}>
+                              {enumText(
+                                i18n,
+                                labels.exportState,
+                                s.exportState,
+                              )}
+                            </Badge>
+                          </span>
+                          <span className="muted">
+                            {i18n.rich(
+                              s.hasMemoryState
+                                ? "snapshots.rowDetailsWithMemory"
+                                : "snapshots.rowDetails",
+                              {
+                                os: enumText(i18n, labels.guestOs, s.guestOs),
+                                size: formatBytes(s.sizeBytes, lang),
+                                sandbox: (
+                                  <Link
+                                    to={routePath({
+                                      id: RouteId.Sandbox,
+                                      organizationId,
+                                      sandboxId: s.sourceSandboxId,
+                                    })}
+                                  >
+                                    <ShortId id={s.sourceSandboxId} />
+                                  </Link>
+                                ),
+                                time: formatTime(s.createTime, lang),
+                              },
+                            )}
+                          </span>
+                        </div>
+                        <div className="list-actions">
+                          {exportable ? (
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              aria-label={t("snapshots.exportNamed", {
+                                id: displayId,
+                              })}
+                              pendingAnnouncement={t("common.loading")}
+                              onClick={async () => {
+                                const action = startAction();
+                                try {
+                                  await exportSnapshot.mutateAsync({
+                                    organizationId,
+                                    snapshotId: s.snapshotId,
+                                  });
+                                  action.reportSuccess();
+                                  toast.success(t("snapshots.exportStarted"));
+                                } catch (error) {
+                                  action.reportActionError(error);
+                                }
+                              }}
+                            >
+                              {t("snapshots.export")}
+                            </Button>
+                          ) : null}
+                          {s.state === SnapshotState.READY ? (
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              aria-label={t("snapshots.makeTemplateNamed", {
+                                id: displayId,
+                              })}
+                              onClick={() =>
+                                setTemplateFrom({
+                                  snapshotId: s.snapshotId,
+                                  unavailable: false,
+                                })
+                              }
+                            >
+                              {t("snapshots.makeTemplate")}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant={ButtonVariant.Danger}
+                            size={ButtonSize.Small}
+                            aria-label={t("snapshots.deleteNamed", {
+                              id: displayId,
+                            })}
+                            onClick={() => setDeletingSnapshot(s)}
+                          >
+                            {t("common.delete")}
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            }
+          </QueryBoundary>
+          <ShowMore noun={ListNoun.Snapshots} list={snapshots} />
+        </>
+      ) : (
+        <section className="section" aria-labelledby="templates-title">
+          <h2 id="templates-title">{t("templates.title")}</h2>
+          <QueryBoundary
+            query={templates.boundary}
+            loading={t("templates.loading")}
+          >
+            {() =>
+              templates.rows.length === 0 ? (
+                <Empty title={t("templates.empty.title")}>
+                  {t("templates.empty.description")}
+                </Empty>
+              ) : (
+                <ul className="list" aria-label={t("templates.list")}>
+                  {templates.rows.map((template) => {
+                    const collides = isNameCollision(template);
+                    const label = templateLabel(template.templateId);
+                    return (
+                      <li key={template.templateId} className="list-row">
+                        <div className="list-main">
+                          <span className="list-title">{template.name}</span>
+                          <span className="muted">
+                            {collides
+                              ? i18n.rich("templates.rowDetailsWithId", {
+                                  snapshot: (
+                                    <ShortId id={template.snapshotId} />
+                                  ),
+                                  time: formatTime(template.createTime, lang),
+                                  template:
+                                    label ===
+                                    shortIdText(template.templateId) ? (
+                                      <ShortId id={template.templateId} />
+                                    ) : (
+                                      <code className="id">{label}</code>
+                                    ),
+                                })
+                              : i18n.rich("templates.rowDetails", {
+                                  snapshot: (
+                                    <ShortId id={template.snapshotId} />
+                                  ),
+                                  time: formatTime(template.createTime, lang),
                                 })}
-                              >
-                                <ShortId id={s.sourceSandboxId} />
-                              </Link>
-                            ),
-                            time: formatTime(s.createTime, lang),
-                          },
-                        )}
-                      </span>
-                    </div>
-                    <div className="list-actions">
-                      {exportable ? (
+                          </span>
+                        </div>
                         <Button
-                          variant={ButtonVariant.Secondary}
+                          variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
-                          aria-label={t("snapshots.exportNamed", {
-                            id: displayId,
-                          })}
-                          pendingAnnouncement={t("common.loading")}
-                          onClick={async () => {
-                            const action = startAction();
-                            try {
-                              await exportSnapshot.mutateAsync({
-                                organizationId,
-                                snapshotId: s.snapshotId,
-                              });
-                              action.reportSuccess();
-                              toast.success(t("snapshots.exportStarted"));
-                            } catch (error) {
-                              action.reportActionError(error);
-                            }
+                          aria-label={
+                            collides
+                              ? t("templates.deleteNamedWithId", {
+                                  name: template.name,
+                                  template: label,
+                                  id: shortIdText(template.snapshotId),
+                                })
+                              : t("templates.deleteNamed", {
+                                  name: template.name,
+                                  id: shortIdText(template.snapshotId),
+                                })
+                          }
+                          onClick={(event) => {
+                            setTemplateOpener(event.currentTarget);
+                            setDeletingTemplateLabel(
+                              collides ? label : undefined,
+                            );
+                            setDeletingTemplate(template);
                           }}
                         >
-                          {t("snapshots.export")}
+                          {t("common.delete")}
                         </Button>
-                      ) : null}
-                      {s.state === SnapshotState.READY ? (
-                        <Button
-                          variant={ButtonVariant.Secondary}
-                          size={ButtonSize.Small}
-                          aria-label={t("snapshots.makeTemplateNamed", {
-                            id: displayId,
-                          })}
-                          onClick={() =>
-                            setTemplateFrom({
-                              snapshotId: s.snapshotId,
-                              unavailable: false,
-                            })
-                          }
-                        >
-                          {t("snapshots.makeTemplate")}
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant={ButtonVariant.Danger}
-                        size={ButtonSize.Small}
-                        aria-label={t("snapshots.deleteNamed", {
-                          id: displayId,
-                        })}
-                        onClick={() => setDeletingSnapshot(s)}
-                      >
-                        {t("common.delete")}
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )
-        }
-      </QueryBoundary>
-      <ShowMore noun={ListNoun.Snapshots} list={snapshots} />
-      <section className="section" aria-labelledby="templates-title">
-        <h2 id="templates-title">{t("templates.title")}</h2>
-        <QueryBoundary
-          query={templates.boundary}
-          loading={t("templates.loading")}
-        >
-          {() =>
-            templates.rows.length === 0 ? (
-              <Empty title={t("templates.empty.title")}>
-                {t("templates.empty.description")}
-              </Empty>
-            ) : (
-              <ul className="list" aria-label={t("templates.list")}>
-                {templates.rows.map((template) => {
-                  const collides = isNameCollision(template);
-                  const label = templateLabel(template.templateId);
-                  return (
-                    <li key={template.templateId} className="list-row">
-                      <div className="list-main">
-                        <span className="list-title">{template.name}</span>
-                        <span className="muted">
-                          {collides
-                            ? i18n.rich("templates.rowDetailsWithId", {
-                                snapshot: <ShortId id={template.snapshotId} />,
-                                time: formatTime(template.createTime, lang),
-                                template:
-                                  label === shortIdText(template.templateId) ? (
-                                    <ShortId id={template.templateId} />
-                                  ) : (
-                                    <code className="id">{label}</code>
-                                  ),
-                              })
-                            : i18n.rich("templates.rowDetails", {
-                                snapshot: <ShortId id={template.snapshotId} />,
-                                time: formatTime(template.createTime, lang),
-                              })}
-                        </span>
-                      </div>
-                      <Button
-                        variant={ButtonVariant.Danger}
-                        size={ButtonSize.Small}
-                        aria-label={
-                          collides
-                            ? t("templates.deleteNamedWithId", {
-                                name: template.name,
-                                template: label,
-                                id: shortIdText(template.snapshotId),
-                              })
-                            : t("templates.deleteNamed", {
-                                name: template.name,
-                                id: shortIdText(template.snapshotId),
-                              })
-                        }
-                        onClick={(event) => {
-                          setTemplateOpener(event.currentTarget);
-                          setDeletingTemplateLabel(
-                            collides ? label : undefined,
-                          );
-                          setDeletingTemplate(template);
-                        }}
-                      >
-                        {t("common.delete")}
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )
-          }
-        </QueryBoundary>
-        <ShowMore noun={ListNoun.Templates} list={templates} />
-      </section>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            }
+          </QueryBoundary>
+          <ShowMore noun={ListNoun.Templates} list={templates} />
+        </section>
+      )}
       <FormDialog
         open={templateFrom !== undefined}
         onOpenChange={(open) => {

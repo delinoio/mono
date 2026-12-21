@@ -20,7 +20,7 @@ describe("billing toast action", () => {
 
       // Unlink billing so that the organization is blocked and the next
       // sandbox action fails with a billing reason.
-      await app.open(`/orgs/${ACME}/settings`);
+      await app.open(`/orgs/${ACME}/settings?tab=billing`);
       await screen.getByRole("button", "Unlink billing account").tap();
       const confirm = screen.getByRole("alertdialog");
       await confirm.getByRole("button", "Unlink billing account").tap();

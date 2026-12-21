@@ -109,9 +109,9 @@ describe("snapshot row layout", () => {
       async ({ browser, screen, openSnapshots }) => {
         await openSnapshots(exportFailed);
         const row = screen.getByRole("list", "Snapshots").getByRole("listitem");
-        await expect(
-          row.getByText("Snapshot 0193a000…00b1 · Ready · " + status),
-        ).toBeVisible();
+        await expect(row.getByText("0193a000…00b1")).toBeVisible();
+        await expect(row.getByText("Ready")).toBeVisible();
+        await expect(row.getByText(status)).toBeVisible();
         const source = row.getByRole("link", "0193a000…00a1");
         await expect(source).toHaveAttribute(
           "href",
@@ -148,12 +148,16 @@ describe("snapshot row layout", () => {
     async ({ browser, screen, openSnapshots }) => {
       await openSnapshots();
       await expect(screen.getByRole("button", ACTION_NAMES[0])).toBeVisible();
-      await expect(screen.getByText("node-24-toolchain")).toBeVisible();
       for (const width of [761, 1024]) {
         await browser.setViewport({ width, height: 844 });
         expect((await measureSnapshotRow(browser)).detailsBesideActions).toBe(
           true,
         );
+      }
+      await screen.getByRole("radio", /^Templates \(/).tap();
+      await expect(screen.getByText("node-24-toolchain")).toBeVisible();
+      for (const width of [761, 1024]) {
+        await browser.setViewport({ width, height: 844 });
         const templateDetailsBesideAction = await browser.evaluate(() => {
           const row = document.querySelector(
             'ul[aria-label="Templates"] > li',
@@ -182,9 +186,9 @@ describe("snapshot row layout", () => {
       const row = screen.getByRole("list", "Snapshots").getByRole("listitem");
       const exportButton = row.getByRole("button", ACTION_NAMES[0]);
       await exportButton.tap();
-      await expect(
-        row.getByText("Snapshot 0193a000…00b1 · Ready · Exported"),
-      ).toBeVisible();
+      await expect(row.getByText("0193a000…00b1")).toBeVisible();
+      await expect(row.getByText("Ready")).toBeVisible();
+      await expect(row.getByText("Exported")).toBeVisible();
       await expect(exportButton).toHaveCount(0);
       await expect(row.getByRole("button")).toHaveCount(2);
       await row.getByRole("link", "0193a000…00a1").focus();
@@ -220,9 +224,9 @@ describe("snapshot IDs with the same abbreviation", () => {
       const secondId = SECOND_COLLIDING_SNAPSHOT_ID;
       for (const id of [firstId, secondId]) {
         const row = rows.filter({ hasText: id });
-        await expect(
-          row.getByText(`Snapshot ${id} · Ready · Only on its device`),
-        ).toBeVisible();
+        await expect(row.getByText(id)).toBeVisible();
+        await expect(row.getByText("Ready")).toBeVisible();
+        await expect(row.getByText("Only on its device")).toBeVisible();
         for (const action of [
           `Export snapshot ${id}`,
           `Make template from snapshot ${id}`,
@@ -320,9 +324,9 @@ describe("snapshot IDs with the same abbreviation", () => {
         `Export snapshot ${firstId}`,
       );
       await exportButton.tap();
-      await expect(
-        firstRow.getByText(`Snapshot ${firstId} · Ready · Exported`),
-      ).toBeVisible();
+      await expect(firstRow.getByText(firstId)).toBeVisible();
+      await expect(firstRow.getByText("Ready")).toBeVisible();
+      await expect(firstRow.getByText("Exported")).toBeVisible();
       await expect(exportButton).toHaveCount(0);
 
       await rows
@@ -334,6 +338,7 @@ describe("snapshot IDs with the same abbreviation", () => {
         .getByRole("textbox", "Template name")
         .fill("collision-template");
       await dialog.getByRole("button", "Create template").tap();
+      await screen.getByRole("radio", /^Templates \(/).tap();
       await expect(screen.getByText("collision-template")).toBeVisible();
       expect(await snapshotRequests()).toEqual([
         { method: "ExportSnapshot", organizationId: ACME, snapshotId: firstId },

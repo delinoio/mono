@@ -48,6 +48,7 @@ describe("member pagination", () => {
     await app.screenshot("member-list-after-pagination");
 
     await screen.getByRole("link", "Settings").tap();
+    await screen.getByRole("radio", "Danger Zone").tap();
     await screen.getByRole("combobox", "New owner").tap();
     await screen.getByRole("option", "Fixture member 198").tap();
     await screen.getByRole("button", "Transfer", { exact: true }).tap();
@@ -158,7 +159,7 @@ const ownershipTest = test.extend<{
         }
         return null;
       }, error ?? null);
-      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=danger`);
     });
   },
 });

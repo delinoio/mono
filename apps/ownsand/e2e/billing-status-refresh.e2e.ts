@@ -173,7 +173,7 @@ describe("billing dialogs after ownership changes", () => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await browser.evaluate(enableBillingLinkFixture);
-      const settings = `/orgs/${MOCK_IDS.acme}/settings`;
+      const settings = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
       await app.open(settings);
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const isLink = action === "link";
@@ -248,7 +248,7 @@ describe("billing link account identity", () => {
         width: index === 0 ? 320 : 1024,
         height: 844,
       });
-      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const billing = screen.getByRole("region", "Billing", { exact: true });
       await billing.getByRole("button", settingsLink).tap();
       const dialog = screen.getByRole("dialog", settingsLink);
@@ -282,7 +282,7 @@ describe("billing Link dialog status refresh", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     const billing = screen.getByRole("region", "Billing", { exact: true });
     const opener = billing.getByRole("button", settingsLink);
     const opening = screen.getByRole("dialog", settingsLink);
@@ -333,7 +333,7 @@ describe("billing Link dialog status refresh", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     const billing = screen.getByRole("region", "Billing", { exact: true });
     await billing.getByRole("button", settingsLink).tap();
     const opening = screen.getByRole("dialog", settingsLink);
@@ -402,7 +402,7 @@ describe("billing action recovery", () => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await browser.evaluate(enableBillingLinkFixture);
-      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const isLink = action === "Link";
@@ -466,7 +466,7 @@ describe("billing action recovery", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.evaluate(enableBillingLinkFixture);
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     await browser.evaluate(refreshBillingLinkStatus, "link");
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
@@ -529,6 +529,7 @@ describe("sandbox refresh after a billing relink", () => {
       await expect(screen.getByText("Paused", { exact: true })).toBeVisible();
       await app.screenshot(`billing-relink-${outcome}-before`);
       await nav.getByRole("link", "Settings").tap();
+      await screen.getByRole("radio", "Billing & Usage").tap();
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const unlinkLabel = "Unlink billing account";
@@ -654,7 +655,7 @@ describe("billing usage refresh", () => {
         screen.getByRole("heading", "Organizations", { level: 1 }),
       ).toBeVisible();
       await browser.evaluate(enableBillingUsageFixture, "owner");
-      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
       const table = billing.getByRole("table", usageTableName());
@@ -771,7 +772,7 @@ describe("billing usage refresh", () => {
       screen.getByRole("heading", "Organizations", { level: 1 }),
     ).toBeVisible();
     await browser.evaluate(enableBillingUsageFixture, "admin");
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
     await expect(billing.getByText("Acme Robotics billing")).toBeVisible();
@@ -821,7 +822,7 @@ describe("sandbox billing recovery", () => {
         sessionStorage.setItem("ownsand-e2e-billing-status-seed", "suspended");
         return true;
       });
-      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const banner = screen.getByRole(
         "region",
         "This organization is suspended",

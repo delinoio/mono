@@ -5,7 +5,12 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
 import { EnrollmentTokenState } from "@delino/ownsand-protos/v1/common_pb";
@@ -43,9 +48,28 @@ import { enumText } from "../text.ts";
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
 const TTL_HOURS = [1, 6, 12, 24] as const;
 
+enum TokenFilter {
+  All = "all",
+  Active = "active",
+}
+
+function tokenStateVariant(state: EnrollmentTokenState): BadgeVariant {
+  switch (state) {
+    case EnrollmentTokenState.PENDING:
+      return BadgeVariant.AccentSubtle;
+    case EnrollmentTokenState.USED:
+      return BadgeVariant.Success;
+    case EnrollmentTokenState.REVOKED:
+      return BadgeVariant.DangerSubtle;
+    default:
+      return BadgeVariant.Neutral;
+  }
+}
+
 /** Route `enrollment-tokens`: create, list and revoke enrollment tokens. */
 export function EnrollmentTokensPage() {
   const { organizationId } = useOrg();
+  const [filter, setFilter] = useState<TokenFilter>(TokenFilter.All);
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
@@ -112,6 +136,20 @@ export function EnrollmentTokensPage() {
     setRevoking(undefined);
   }
 
+  const activeTokens = tokens.filter(
+    (item) => item.state === EnrollmentTokenState.PENDING,
+  );
+  const visibleTokens = filter === TokenFilter.Active ? activeTokens : tokens;
+  const enrollCommand = `ownsand-agent enroll --org ${organizationId}`;
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(enrollCommand);
+      toast.success(t("secret.copied"));
+    } catch {
+      toast.error(t("secret.copyFailed"));
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -123,28 +161,61 @@ export function EnrollmentTokensPage() {
           </Button>
         }
       />
+      <section className="section" aria-labelledby="enroll-howto-title">
+        <h2 id="enroll-howto-title">{t("enrollmentTokens.howto.title")}</h2>
+        <p className="muted">{t("enrollmentTokens.howto.description")}</p>
+        <div className="cli-box">
+          <code>{enrollCommand}</code>
+          <Button
+            type="button"
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={copyCommand}
+          >
+            {t("secret.copy")}
+          </Button>
+        </div>
+      </section>
+      <div className="subnav-bar" style={{ marginTop: 20 }}>
+        <SegmentedControl
+          aria-label={t("enrollmentTokens.filter")}
+          value={filter}
+          onValueChange={(next) => {
+            if (next === TokenFilter.All || next === TokenFilter.Active) {
+              setFilter(next);
+            }
+          }}
+        >
+          <SegmentedControlItem value={TokenFilter.All}>
+            {`${t("enrollmentTokens.filter.all")} (${tokens.length})`}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={TokenFilter.Active}>
+            {`${t("enrollmentTokens.filter.active")} (${activeTokens.length})`}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
       <QueryBoundary
         query={boundaryOf(list, pages)}
         loading={t("enrollmentTokens.loading")}
       >
         {() =>
-          tokens.length === 0 && !pages.isIncomplete ? (
+          visibleTokens.length === 0 && !pages.isIncomplete ? (
             <Empty title={t("enrollmentTokens.empty")} />
           ) : (
             <>
-              {tokens.length > 0 ? (
+              {visibleTokens.length > 0 ? (
                 <ul className="list" aria-label={t("enrollmentTokens.list")}>
-                  {tokens.map((t) => {
+                  {visibleTokens.map((t) => {
                     const pending = t.state === EnrollmentTokenState.PENDING;
                     const showId = pending && collisions.has(t.tokenPrefix);
                     return (
                       <li key={t.enrollmentTokenId} className="list-row">
                         <div className="list-main">
-                          <span className="list-title">
-                            {i18n.rich("enrollmentTokens.rowTitle", {
-                              prefix: <code>{t.tokenPrefix}…</code>,
-                              state: enumText(i18n, labels.tokenState, t.state),
-                            })}
+                          <span className="list-title list-title-row">
+                            <code>{t.tokenPrefix}…</code>
+                            <Badge variant={tokenStateVariant(t.state)}>
+                              {enumText(i18n, labels.tokenState, t.state)}
+                            </Badge>
                           </span>
                           <span className="muted">
                             {i18n.t("enrollmentTokens.rowTimes", {

@@ -33,7 +33,7 @@ import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
-const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings`;
+const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
 const CATALOGS: Record<string, Record<string, string>> = {
   en,
   ko,

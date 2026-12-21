@@ -23,7 +23,7 @@ import {
 import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
-const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings`;
+const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
 
 beforeEach(() => {
   window.sessionStorage.clear();

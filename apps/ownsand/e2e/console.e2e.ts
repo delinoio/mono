@@ -1327,7 +1327,7 @@ describe("billing", () => {
       }, now);
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}/settings`);
+      await app.open(`/orgs/${ACME}/settings?tab=billing`);
 
       const section = screen.getByRole("region", "Billing");
       await expect(section).toContainText("Acme Robotics billing");
@@ -1362,7 +1362,7 @@ describe("billing", () => {
       );
       return null;
     });
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
     const dialog = await openBillingLinkDialog(screen);
     await expect(dialog.getByRole("radio").first()).toBeVisible();
     await app.screenshot("linkable-billing-accounts-first-page");
@@ -1389,7 +1389,7 @@ describe("billing", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
 
     await expect(screen.getByRole("region", "Billing")).toContainText(
       "Acme Robotics billing",
@@ -1509,7 +1509,7 @@ describe("billing", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
+    await app.open(`/orgs/${ACME}/settings?tab=billing`);
     const dialog = await openBillingLinkDialog(screen);
     const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
     await acme.tap();
@@ -2159,7 +2159,7 @@ const ownerTemplate = (screen: Screen) =>
 const OWNER_SNAPSHOTS_PAGE: PageUnderTest = {
   path: "snapshots",
   heading: "Snapshots",
-  listContent: (screen) => [ownerSnapshot(screen), ownerTemplate(screen)],
+  listContent: (screen) => [ownerSnapshot(screen)],
 };
 const OWNER_PAGES: PageUnderTest[] = [
   {
@@ -2207,7 +2207,7 @@ const OWNER_PAGES: PageUnderTest[] = [
     listContent: (screen) => [
       screen
         .getByRole("list", "API keys", { exact: true })
-        .getByText("ci-runner · Active", { exact: true }),
+        .getByText("ci-runner", { exact: true }),
       screen.getByRole("button", "Create API key"),
     ],
   },
@@ -2218,6 +2218,12 @@ const OWNER_PAGES: PageUnderTest[] = [
       screen
         .getByRole("region", "Agent version policy")
         .getByRole("radiogroup", "Update mode"),
+    ],
+  },
+  {
+    path: "settings?tab=billing",
+    heading: "Settings",
+    listContent: (screen) => [
       screen
         .getByRole("region", "Billing")
         .getByText("Acme Robotics billing", { exact: true }),
@@ -2240,9 +2246,6 @@ const MEMBER_PAGES: PageUnderTest[] = [
     heading: "Snapshots",
     listContent: (screen) => [
       screen.getByText("No snapshots", { exact: true }),
-      screen
-        .getByRole("region", "Templates")
-        .getByText("No templates", { exact: true }),
     ],
   },
   {
@@ -2871,12 +2874,13 @@ describe("template creation", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await app.open(`/orgs/${ACME}/snapshots`);
+    await app.open(`/orgs/${ACME}/snapshots?tab=templates`);
 
     const rows = browser.locator('ul[aria-label="Templates"] li');
     const original = rows.filter({ hasText: "node-24-toolchain" });
     await expect(original).toBeVisible();
     await expect(rows).toHaveCount(1);
+    await screen.getByRole("radio", /^Snapshots \(/).tap();
     await screen.getByRole("button", /^Make template from snapshot/).tap();
     const form = screen.getByRole("dialog", "Make a template");
     const name = form.getByLabel("Template name");
@@ -2888,12 +2892,11 @@ describe("template creation", () => {
       form.getByText("a template with this name exists"),
     ).toBeVisible();
     await expect(name).toHaveValue("node-24-toolchain");
-    await expect(rows).toHaveCount(1);
-    await expect(original).toHaveCount(1);
 
     await name.fill("review-template");
     await submit.tap();
     await expect(form).toBeHidden();
+    await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(rows.filter({ hasText: "review-template" })).toBeVisible();
     await expect(rows).toHaveCount(2);
     await expect(original).toHaveCount(1);
@@ -2927,6 +2930,7 @@ describe("long names", () => {
     // Wait for the form dialog to finish closing, because it keeps the page
     // inert until then.
     await expect(screen.getByRole("dialog", "Make a template")).toBeHidden();
+    await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(
       screen.getByText(LONG_NAME, { exact: false }).first(),
     ).toBeVisible();

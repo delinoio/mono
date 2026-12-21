@@ -366,7 +366,7 @@ describe("continuation errors", () => {
   paginationTest(
     "discards an open ownership transfer and hides loaded members",
     async ({ app, pagedList, screen }) => {
-      await pagedList.open("ListMembers", `/orgs/${ACME}/settings`);
+      await pagedList.open("ListMembers", `/orgs/${ACME}/settings?tab=danger`);
       await screen.getByRole("combobox", "New owner").tap();
       await screen.getByRole("option", "Jun Park").tap();
       await screen.getByRole("button", "Transfer", { exact: true }).tap();
@@ -720,7 +720,11 @@ describe("terminal full refresh errors", () => {
   refreshTest(
     "clears the chosen owner and leaves deletion available",
     async ({ app, browser, refresh, screen }) => {
-      await refresh.open("settings", "ListMembers", "TransferOwnership");
+      await refresh.open(
+        "settings?tab=danger",
+        "ListMembers",
+        "TransferOwnership",
+      );
       const picker = screen.getByRole("combobox", "New owner");
       const transfer = screen.getByRole("button", "Transfer", { exact: true });
       const dialog = screen.getByRole(
@@ -757,7 +761,11 @@ describe("ownership transfer roster refresh", () => {
   refreshTest(
     "requires a new confirmation when the selected member leaves the roster",
     async ({ app, browser, refresh, screen }) => {
-      await refresh.open("settings", "ListMembers", "TransferOwnership");
+      await refresh.open(
+        "settings?tab=danger",
+        "ListMembers",
+        "TransferOwnership",
+      );
       const picker = screen.getByRole("combobox", "New owner");
       const transfer = screen.getByRole("button", "Transfer", { exact: true });
       const dialog = screen.getByRole("alertdialog");

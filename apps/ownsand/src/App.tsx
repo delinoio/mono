@@ -3,6 +3,7 @@ import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DelinoLogoMark } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
@@ -264,6 +265,7 @@ function SignIn({ configured }: { configured: boolean }) {
       {/* The heading below already names the product. */}
       <PublicTopBar brand={false} />
       <main className="sign-in">
+        <DelinoLogoMark />
         {/* tabindex="-1" makes the heading a focus target, like PageHeader's,
             so a navigation to this page can focus it; it is not a Tab stop. */}
         <h1 tabIndex={-1}>OwnSand</h1>

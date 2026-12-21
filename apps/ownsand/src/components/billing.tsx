@@ -95,7 +95,9 @@ export function BillingBanner({
       )}
       <p className="billing-banner-actions">
         {billing.linked ? null : role === Role.OWNER ? (
-          <Link to={routePath({ id: RouteId.Settings, organizationId })}>
+          <Link
+            to={`${routePath({ id: RouteId.Settings, organizationId })}?tab=billing`}
+          >
             {t("billingBanner.linkAccount")}
           </Link>
         ) : (

@@ -92,7 +92,12 @@ describe("snapshot and template rows", () => {
         row.getByRole("button", { name: `Delete snapshot ${shortId}` }),
       ).toBeTruthy();
     }
-    const templates = namesOf(screen.getByRole("list", { name: "Templates" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+    });
+    const templates = namesOf(
+      await screen.findByRole("list", { name: "Templates" }),
+    );
     expect(templates).toEqual([
       `Delete template node-24-toolchain from snapshot ${firstShort}`,
       `Delete template row-action-template from snapshot ${secondShort}`,
@@ -105,8 +110,11 @@ describe("snapshot and template rows", () => {
         expect(label.startsWith(button.textContent!.trim())).toBe(true);
       }
     }
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    });
     expect(
-      snapshots
+      within(await screen.findByRole("list", { name: "Snapshots" }))
         .getAllByRole("button")
         .map((b) => b.textContent)
         .filter((t) => t === "Delete"),
@@ -132,8 +140,11 @@ describe("snapshot and template rows", () => {
 
     // A snapshot with a template cannot be deleted; delete that template
     // first, then the snapshot.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+    });
     await press(
-      screen.getByRole("button", {
+      await screen.findByRole("button", {
         name: `Delete template row-action-template from snapshot ${secondShort}`,
       }),
     );
@@ -141,8 +152,13 @@ describe("snapshot and template rows", () => {
     await press(
       within(dialog).getByRole("button", { name: "Delete template" }),
     );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    });
     await press(
-      screen.getByRole("button", { name: `Delete snapshot ${secondShort}` }),
+      await screen.findByRole("button", {
+        name: `Delete snapshot ${secondShort}`,
+      }),
     );
     dialog = await screen.findByRole("alertdialog", {
       name: `Delete the snapshot ${secondShort}?`,

@@ -250,7 +250,6 @@ describe("snapshot source lists", () => {
       state.laterSnapshotError = code;
       renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, { transport });
       await waitForRows("Snapshots", 1);
-      await waitForRows("Templates", 1);
       fireEvent.click(showMore());
 
       await waitFor(() => {
@@ -260,6 +259,8 @@ describe("snapshot source lists", () => {
         ).toBeNull();
       });
       expect(screen.getByText(notice)).toBeTruthy();
+      fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+      await waitForRows("Templates", 1);
       expect(itemsOf("Templates")).toHaveLength(1);
     },
     2 * WAIT.timeout + DEFAULT_WAIT_MS + TEST_SETUP_MS,
@@ -472,6 +473,7 @@ describe("template creation and management pages", () => {
         expect(screen.getByRole("dialog", { name: formTitle })).toBe(newerForm);
         fireEvent.keyDown(newerForm, { key: "Escape" });
       }
+      fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
       await deleteAction();
       expect(
         requests.map(({ organizationId, pageSize, pageToken }) => [
@@ -506,6 +508,7 @@ describe("template creation and management pages", () => {
       await within(form).findByText("Template creation failed"),
     ).toBeTruthy();
     await act(async () => releaseFirstPage());
+    fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
     expect(await screen.findByText("No templates")).toBeTruthy();
     expect(requests).toHaveLength(1);
   });
@@ -514,7 +517,11 @@ describe("template creation and management pages", () => {
     "refreshes cached templates from the first page and keeps the continuation",
     async () => {
       const { calls, requests } = renderTemplates({ pageSize: 1 });
+      fireEvent.click(
+        await screen.findByRole("radio", { name: /^Templates \(/ }),
+      );
       await waitForRows("Templates", 1);
+      fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
       const form = await openForm(templateName);
       submit(form);
       await waitFor(() => expect(calls.CreateTemplate).toHaveLength(1));
@@ -523,6 +530,8 @@ describe("template creation and management pages", () => {
         expect(screen.queryByRole("dialog", { name: formTitle })).toBeNull(),
       );
       expect(requests.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+      fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+      await waitForRows("Templates", 1);
       expect(itemsOf("Templates")).toHaveLength(1);
       fireEvent.click(
         screen.getByRole("button", { name: "Show more templates" }),
@@ -637,13 +646,19 @@ describe("snapshot and template writes with an uncached picker list", () => {
 
   async function startWithHeldPicker(
     fixture: ReturnType<typeof heldPickerList>,
+    tab?: "templates",
   ) {
     const unsubscribe = fixture.picker.subscribe(() => {});
     await waitFor(() => expect(fixture.requests).toHaveLength(1));
-    renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
-      transport: fixture.transport,
-      queryClient: fixture.queryClient,
-    });
+    renderConsole(
+      tab
+        ? `/orgs/${MOCK_IDS.acme}/snapshots?tab=${tab}`
+        : `/orgs/${MOCK_IDS.acme}/snapshots`,
+      {
+        transport: fixture.transport,
+        queryClient: fixture.queryClient,
+      },
+    );
     return unsubscribe;
   }
 
@@ -665,7 +680,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
     "template deletion restarts an uncached picker read (dismissed: %s)",
     async (dismissed) => {
       const fixture = heldPickerList("ListTemplates");
-      const unsubscribe = await startWithHeldPicker(fixture);
+      const unsubscribe = await startWithHeldPicker(fixture, "templates");
       try {
         await press(
           await screen.findByRole("button", {
@@ -775,7 +790,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
       await waitFor(() =>
         expect(picker.getCurrentResult().isSuccess).toBe(true),
       );
-      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
         transport: held.transport,
         queryClient,
       });
@@ -1966,9 +1981,7 @@ test(
     await waitFor(() => expect(queryClient.isMutating()).toBe(0), WAIT);
 
     await refetch();
-    expect(
-      await screen.findByText("ci-runner · Revoked", {}, WAIT),
-    ).toBeTruthy();
+    expect(await screen.findByText("Revoked", {}, WAIT)).toBeTruthy();
     expect(held.seen.RevokeApiKey).toBe(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   },

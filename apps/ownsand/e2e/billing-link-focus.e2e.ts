@@ -37,7 +37,7 @@ describe("billing link focus", () => {
       sessionStorage.setItem("ownsand-e2e-billing-list-initial", "hold");
       return true;
     });
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     const opener = screen.getByRole("button", "Link a billing account");
     await opener.tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
@@ -83,7 +83,7 @@ describe("billing link focus", () => {
       sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
       return true;
     });
-    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
     await screen.getByRole("button", "Link a billing account").tap();
     const dialog = screen.getByRole("dialog", "Link a billing account");
     const first = dialog.getByRole("radio", "Acme Robotics billing · Owner");

@@ -8,7 +8,7 @@ import {
 } from "@connectrpc/connect-query";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
@@ -30,7 +30,6 @@ import {
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
-  Detail,
   ErrorNotice,
   isTerminalError,
   Loading,
@@ -231,12 +230,51 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     }
   }
 
+  const copySandboxId = async () => {
+    try {
+      await navigator.clipboard.writeText(s.sandboxId);
+      toast.success(t("secret.copied"));
+    } catch {
+      toast.error(t("secret.copyFailed"));
+    }
+  };
+
   return (
     <>
       {query.error ? <RefreshFailedNotice query={query} /> : null}
+      <p className="breadcrumb">
+        <Link
+          to={routePath({ id: RouteId.Sandboxes, organizationId })}
+          aria-label={t("orgShell.goToSandboxes")}
+        >
+          {t("nav.sandboxes")}
+        </Link>
+        <span className="muted" aria-hidden="true">
+          /
+        </span>
+        <span className="muted">
+          <ShortId id={s.sandboxId} />
+        </span>
+      </p>
       <PageHeader
         title={t("sandbox.title")}
-        description={<ShortId id={s.sandboxId} />}
+        description={
+          <span className="header-meta-row">
+            <ShortId id={s.sandboxId} />
+            <SandboxStateBadge
+              state={s.state}
+              lastKnownState={s.lastKnownState}
+            />
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              onClick={copySandboxId}
+            >
+              {t("sandbox.copyId")}
+            </Button>
+          </span>
+        }
         action={
           <div className="actions">
             {s.state === SandboxState.RUNNING ? (
@@ -309,70 +347,102 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         }
       />
       {signInError ? <ErrorNotice error={signInError} /> : null}
-      <dl className="details">
-        <Detail term={t("sandbox.details.state")}>
-          <SandboxStateBadge
-            state={s.state}
-            lastKnownState={s.lastKnownState}
-          />
-        </Detail>
-        {s.endReason !== undefined ? (
-          <Detail term={t("sandbox.details.endReason")}>
-            {enumText(i18n, labels.endReason, s.endReason)}
-          </Detail>
-        ) : null}
-        <Detail term={t("sandbox.details.device")}>
-          <Link
-            to={routePath({
-              id: RouteId.Device,
-              organizationId,
-              deviceId: s.deviceId,
-            })}
-          >
-            {deviceName === undefined || deviceName === ""
-              ? s.deviceId
-              : deviceName}
-          </Link>
-        </Detail>
-        <Detail term={t("sandbox.details.source")}>
-          {sourceText(
-            s,
-            templates.isError ? [] : (templates.data?.templates ?? []),
-            i18n,
-          )}
-        </Detail>
-        <Detail term={t("sandbox.details.resources")}>
-          {resourcesText(s.resources, i18n, "sandbox.resourcesValue")}
-        </Detail>
-        <Detail term={t("sandbox.details.guest")}>
-          {t("sandbox.guestValue", {
-            guest: enumText(i18n, labels.guestOs, s.guestOs),
-            host: enumText(i18n, labels.hostOs, s.hostOs),
-            arch: enumText(i18n, labels.arch, s.arch),
-          })}
-        </Detail>
-        <Detail term={t("sandbox.details.network")}>
-          {enumText(i18n, labels.network, s.network?.mode ?? 0)}
-        </Detail>
-        <Detail term={t("sandbox.details.idleTtl")}>
-          {formatDuration(s.idleTtl, i18n)}
-        </Detail>
-        <Detail term={t("sandbox.details.maxTtl")}>
-          {formatDuration(s.maxTtl, i18n)}
-        </Detail>
-        <Detail term={t("sandbox.details.idleDeadline")}>
-          {ended ? "—" : formatTime(s.idleDeadline, lang)}
-        </Detail>
-        <Detail term={t("sandbox.details.maxDeadline")}>
-          {ended ? "—" : formatTime(s.maxDeadline, lang)}
-        </Detail>
-        <Detail term={t("sandbox.details.created")}>
-          {formatTime(s.createTime, lang)}
-        </Detail>
-        <Detail term={t("sandbox.details.labels")}>
+      <div className="detail-cards-grid">
+        <section
+          className="detail-card"
+          aria-labelledby="sandbox-compute-title"
+        >
+          <h2 id="sandbox-compute-title">{t("sandbox.section.compute")}</h2>
+          <dl className="detail-kv">
+            {s.endReason !== undefined ? (
+              <div className="detail-kv-row">
+                <dt>{t("sandbox.details.endReason")}</dt>
+                <dd>{enumText(i18n, labels.endReason, s.endReason)}</dd>
+              </div>
+            ) : null}
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.resources")}</dt>
+              <dd>
+                {resourcesText(s.resources, i18n, "sandbox.resourcesValue")}
+              </dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.guest")}</dt>
+              <dd>
+                {t("sandbox.guestValue", {
+                  guest: enumText(i18n, labels.guestOs, s.guestOs),
+                  host: enumText(i18n, labels.hostOs, s.hostOs),
+                  arch: enumText(i18n, labels.arch, s.arch),
+                })}
+              </dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.network")}</dt>
+              <dd>{enumText(i18n, labels.network, s.network?.mode ?? 0)}</dd>
+            </div>
+          </dl>
+        </section>
+        <section
+          className="detail-card"
+          aria-labelledby="sandbox-placement-title"
+        >
+          <h2 id="sandbox-placement-title">{t("sandbox.section.placement")}</h2>
+          <dl className="detail-kv">
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.device")}</dt>
+              <dd>
+                <Link
+                  to={routePath({
+                    id: RouteId.Device,
+                    organizationId,
+                    deviceId: s.deviceId,
+                  })}
+                >
+                  {deviceName === undefined || deviceName === ""
+                    ? s.deviceId
+                    : deviceName}
+                </Link>
+              </dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.source")}</dt>
+              <dd>
+                {sourceText(
+                  s,
+                  templates.isError ? [] : (templates.data?.templates ?? []),
+                  i18n,
+                )}
+              </dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.created")}</dt>
+              <dd>{formatTime(s.createTime, lang)}</dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.idleTtl")}</dt>
+              <dd>{formatDuration(s.idleTtl, i18n)}</dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.maxTtl")}</dt>
+              <dd>{formatDuration(s.maxTtl, i18n)}</dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.idleDeadline")}</dt>
+              <dd>{ended ? "—" : formatTime(s.idleDeadline, lang)}</dd>
+            </div>
+            <div className="detail-kv-row">
+              <dt>{t("sandbox.details.maxDeadline")}</dt>
+              <dd>{ended ? "—" : formatTime(s.maxDeadline, lang)}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+      <section className="detail-card" aria-labelledby="sandbox-labels-title">
+        <h2 id="sandbox-labels-title">{t("sandbox.details.labels")}</h2>
+        <div className="detail">
           <LabelList labels={s.labels} />
-        </Detail>
-      </dl>
+        </div>
+      </section>
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

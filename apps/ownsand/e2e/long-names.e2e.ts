@@ -228,6 +228,7 @@ describe("long names", () => {
     await expect(screen.getByLabel("Template name")).toBeFocused();
     await browser.keyboard.type(name);
     await screen.getByRole("button", "Create template").tap();
+    await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(screen.getByText(name)).toBeVisible();
 
     await expectRowContained(browser, "TPLNAME_", Neighbor.Button);
@@ -246,7 +247,7 @@ describe("long names", () => {
     await browser.keyboard.type(name);
     await screen.getByRole("button", "Create key").tap();
     await browser.keyboard.press("Escape");
-    await expect(screen.getByText(`${name} · Active`)).toBeVisible();
+    await expect(screen.getByText(name)).toBeVisible();
 
     await expectRowContained(browser, "KEYNAME_", Neighbor.Button);
   });
@@ -314,7 +315,7 @@ describe("long names", () => {
     // The row keeps its 64 px minimum height.
     expect(org.rowHeight).toBeLessThanOrEqual(64.5);
 
-    await app.open(`/orgs/${ACME}/snapshots`);
+    await app.open(`/orgs/${ACME}/snapshots?tab=templates`);
     await expect(screen.getByText("node-24-toolchain")).toBeVisible();
     const template = await measureRow(
       browser,

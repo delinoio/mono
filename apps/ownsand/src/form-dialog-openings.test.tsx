@@ -159,7 +159,7 @@ const FORMS: Form[] = [
   },
   {
     name: "billing link",
-    path: `/orgs/${MOCK_IDS.acme}/settings`,
+    path: `/orgs/${MOCK_IDS.acme}/settings?tab=billing`,
     opener: "Link a billing account",
     dialog: "Link a billing account",
     submit: "Link",

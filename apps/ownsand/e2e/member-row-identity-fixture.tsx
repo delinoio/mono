@@ -270,7 +270,7 @@ function MemberIdentityFixture() {
 history.replaceState(
   null,
   "",
-  `/orgs/${MOCK_IDS.acme}/${transfer ? "settings" : "members"}`,
+  `/orgs/${MOCK_IDS.acme}/${transfer ? "settings?tab=danger" : "members"}`,
 );
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");
