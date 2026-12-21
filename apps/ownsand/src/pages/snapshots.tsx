@@ -41,7 +41,7 @@ import { formatBytes, formatTime, labels } from "../format.ts";
 import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { cancelUncachedList } from "../pagination.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
+import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
   snapshotListOptions,
@@ -83,18 +83,17 @@ function exportStateVariant(state: SnapshotExportState): BadgeVariant {
   }
 }
 
-function initialSnapshotsView(): SnapshotsView {
-  if (typeof window === "undefined") return SnapshotsView.Snapshots;
-  return new URLSearchParams(window.location.search).get("tab") ===
-    SnapshotsView.Templates
+function snapshotsViewFromSearch(search: string): SnapshotsView {
+  return new URLSearchParams(search).get("tab") === SnapshotsView.Templates
     ? SnapshotsView.Templates
     : SnapshotsView.Snapshots;
 }
 
 /** Route `snapshots`: snapshots, their export, and templates. */
 export function SnapshotsPage() {
-  const [view, setView] = useState<SnapshotsView>(initialSnapshotsView);
   const { organizationId } = useOrg();
+  const { search, navigate } = useRouter();
+  const view = snapshotsViewFromSearch(search);
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
@@ -248,7 +247,18 @@ export function SnapshotsPage() {
               next === SnapshotsView.Snapshots ||
               next === SnapshotsView.Templates
             ) {
-              setView(next);
+              const base = routePath({
+                id: RouteId.Snapshots,
+                organizationId,
+              });
+              const params = new URLSearchParams(search);
+              if (next === SnapshotsView.Snapshots) {
+                params.delete("tab");
+              } else {
+                params.set("tab", next);
+              }
+              const query = params.toString();
+              navigate(query ? `${base}?${query}` : base, { replace: true });
             }
           }}
         >

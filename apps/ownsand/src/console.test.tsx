@@ -5207,4 +5207,26 @@ describe("enrollment token expiry", () => {
     await screen.findByRole("region", { name: "Billing" });
     expect(window.location.search).toBe("?tab=billing");
   });
+
+  test("synchronizes the Snapshots view with sidebar navigation and segmented control clicks", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`);
+    await screen.findByRole("list", { name: "Templates" });
+    expect(window.location.search).toBe("?tab=templates");
+
+    // Clicking the sidebar Snapshots link clears the query and switches back
+    // to Snapshots even though SnapshotsPage stays mounted.
+    const sidebarLink = screen.getByRole("link", { name: "Snapshots" });
+    fireEvent.click(sidebarLink);
+    await screen.findByRole("list", { name: "Snapshots" });
+    expect(window.location.search).toBe("");
+
+    // Switching via the segmented control keeps the query string in sync.
+    fireEvent.click(screen.getByRole("radio", { name: /^Templates \(/ }));
+    await screen.findByRole("list", { name: "Templates" });
+    expect(window.location.search).toBe("?tab=templates");
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    await screen.findByRole("list", { name: "Snapshots" });
+    expect(window.location.search).toBe("");
+  });
 });
