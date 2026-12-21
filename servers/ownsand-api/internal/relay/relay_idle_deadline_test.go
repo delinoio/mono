@@ -27,7 +27,13 @@ var idleDeadlineLimits = Limits{
 // bubble, where that clock is fake and moves only when every goroutine
 // blocks. It returns the connection, the feed for received frames and a
 // function that reports when the connection closed, relative to start.
-func idleDeadlineConn(t *testing.T) (c *Conn, deliver func(), closedAfter func() time.Duration) {
+//
+// deliver hands one keepalive to the connection and returns the connection's
+// close cause when the connection closed before the handoff or while the
+// reader settled after it, and nil otherwise. It never blocks on a connection
+// whose reader has exited, so a test can report an early close and still run
+// its cleanup.
+func idleDeadlineConn(t *testing.T) (c *Conn, deliver func() error, closedAfter func() time.Duration) {
 	t.Helper()
 	start := time.Now()
 	c = NewConn(context.Background(), "device", 1, idleDeadlineLimits)
@@ -60,9 +66,15 @@ func idleDeadlineConn(t *testing.T) (c *Conn, deliver func(), closedAfter func()
 		<-runDone
 		<-closed
 	})
-	deliver = func() {
-		recvCh <- datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{})
+	deliver = func() error {
+		select {
+		case recvCh <- datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}):
+		case <-c.Done():
+			return c.Err()
+		}
 		synctest.Wait()
+		// The close may have happened while the reader consumed the frame.
+		return c.Err()
 	}
 	closedAfter = func() time.Duration {
 		synctest.Wait()
@@ -91,7 +103,10 @@ func TestIdleClosesAtLastReceivePlusIdleTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, deliver, closedAfter := idleDeadlineConn(t)
 		time.Sleep(time.Second)
-		deliver() // a complete frame at t=1s
+		// A complete frame at t=1s.
+		if err := deliver(); err != nil {
+			t.Fatalf("relay closed (%v) before keepalive scheduled at %v", err, time.Second)
+		}
 		// One nanosecond before t=91s the connection is still open.
 		requireOpenFor(t, c, idleDeadlineLimits.IdleTimeout-time.Nanosecond)
 		time.Sleep(time.Nanosecond)
@@ -109,9 +124,14 @@ func TestIdleDeadlineRenewedByTimelyFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, deliver, closedAfter := idleDeadlineConn(t)
 		time.Sleep(time.Second)
-		deliver() // t=1s
+		if err := deliver(); err != nil { // t=1s
+			t.Fatalf("relay closed (%v) before keepalive scheduled at %v", err, time.Second)
+		}
 		time.Sleep(60 * time.Second)
-		deliver() // t=61s, before the first deadline of t=91s
+		// t=61s, before the first deadline of t=91s.
+		if err := deliver(); err != nil {
+			t.Fatalf("relay closed (%v) before keepalive scheduled at %v", err, 61*time.Second)
+		}
 		// The old deadline passes and the connection stays open.
 		requireOpenFor(t, c, 40*time.Second) // t=101s
 		// The renewed deadline is t=61s+90s=151s.
@@ -122,6 +142,27 @@ func TestIdleDeadlineRenewedByTimelyFrame(t *testing.T) {
 		}
 		if err := c.Err(); !errors.Is(err, ErrIdle) {
 			t.Fatalf("close cause = %v, want ErrIdle", err)
+		}
+	})
+}
+
+// TestIdleDeadlineDeliverReportsEarlyClose pins the fixture: a delivery after
+// the connection closed returns the close cause and does not block, so the
+// test can report the cause and run its cleanup.
+func TestIdleDeadlineDeliverReportsEarlyClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, deliver, _ := idleDeadlineConn(t)
+		sentinel := errors.New("early close")
+		time.Sleep(time.Second)
+		if err := deliver(); err != nil { // t=1s
+			t.Fatalf("relay closed (%v) before keepalive scheduled at %v", err, time.Second)
+		}
+		c.Close(sentinel)
+		synctest.Wait() // The reader exits on the close.
+		time.Sleep(60 * time.Second)
+		// t=61s: no reader remains, so a plain send would deadlock here.
+		if err := deliver(); !errors.Is(err, sentinel) {
+			t.Fatalf("deliver after close = %v, want %v", err, sentinel)
 		}
 	})
 }
