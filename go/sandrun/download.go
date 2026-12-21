@@ -156,7 +156,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	kind, sizeText, _ := strings.Cut(strings.TrimSpace(lastLine(string(pr.stdout))), " ")
 	probeSize, perr := strconv.ParseInt(strings.TrimSpace(sizeText), 10, 64)
-	if perr != nil || (kind != "file" && kind != "dir") {
+	if perr != nil || probeSize < 0 || (kind != "file" && kind != "dir") {
 		return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest probe returned an unexpected result"))
 	}
 	dir := kind == "dir"
