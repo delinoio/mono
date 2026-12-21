@@ -923,6 +923,15 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
 test("the repeat job runs both test groups against the planned comparison", () => {
   const jobs = validationJobs();
   const job = jobs.get("flaky-test");
+  assert.match(job, /^ +fail-fast: true$/m);
+  assert.ok(
+    job.includes(
+      "batch: ${{ fromJSON(contains(inputs.flakyRunners, 'e2e') && '[1,2,3,4]' || '[1]') }}",
+    ),
+  );
+  assert.ok(
+    job.includes("FLAKY_BATCH: ${{ matrix.batch }}/${{ strategy.job-total }}"),
+  );
   assert.match(job, /^ {4}services:\n {6}postgres:$/m);
   assert.match(
     workflowJobs().get("changes"),
