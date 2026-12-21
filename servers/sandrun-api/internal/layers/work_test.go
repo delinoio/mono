@@ -619,22 +619,21 @@ func TestProfileDeletionStopsInlineSandboxDeletesOnCancel(t *testing.T) {
 	eventually(t, "two late warm runners", func() bool {
 		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 2
 	})
-	var deleteCalls, canceledCalls atomic.Int32
-	entered := make(chan struct{}, 8)
+	// A runner driver can see the committed DELETING state before the
+	// request calls DeleteSandbox. Drain the drivers while Prepare still
+	// holds the request so only the inline sweep can reach the hook.
+	w.env.StopBackground()
+	var deleteCalls atomic.Int32
+	entered := make(chan struct{})
+	canceled := make(chan error, 1)
 	w.fake.SetDeleteHook(func(ctx context.Context) error {
-		// Only the first, inline attempt blocks; the reconciler's later
-		// attempts pass through.
 		if deleteCalls.Add(1) > 1 {
 			return nil
 		}
-		entered <- struct{}{}
-		select {
-		case <-ctx.Done():
-			canceledCalls.Add(1)
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
-			return nil
-		}
+		close(entered)
+		<-ctx.Done()
+		canceled <- ctx.Err()
+		return ctx.Err()
 	})
 	close(continueDelete)
 	select {
@@ -643,11 +642,33 @@ func TestProfileDeletionStopsInlineSandboxDeletesOnCancel(t *testing.T) {
 		t.Fatal("no inline sandbox deletion started")
 	}
 	cancelReq()
-	eventually(t, "in-flight inline delete ends", func() bool { return canceledCalls.Load() >= 1 })
+	select {
+	case err := <-canceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("inline delete ended with %v, want request cancellation", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("in-flight inline delete did not stop")
+	}
 	<-done
-	// The cancellation leaves the committed outcome: both runners stay
-	// DELETING until the reconciler deletes their sandboxes.
+	// The client can return before the server finishes the sweep.
+	eventually(t, "profile deletion handler returns", func() bool {
+		return w.env.InFlightRequests(sandrunv1connect.RunnerProfileServiceDeleteRunnerProfileProcedure) == 0
+	})
+	if got := deleteCalls.Load(); got != 1 {
+		t.Fatalf("got %d inline deletes, want 1", got)
+	}
+	if got := profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_DELETING); got != 2 {
+		t.Fatalf("got %d DELETING runners after cancellation, want 2", got)
+	}
+
 	w.fake.SetDeleteHook(nil)
+	reconciled := make(chan struct{})
+	go func() {
+		defer close(reconciled)
+		_ = w.l.Engine.RunReconciler(t.Context())
+	}()
+	t.Cleanup(func() { <-reconciled })
 	eventually(t, "reconciler finishes the DELETING runners", func() bool {
 		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_DELETED) == 2 && w.fake.Active(w.osOrg) == 0
 	})
