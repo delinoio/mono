@@ -147,4 +147,37 @@ describe("AppShell and suite primitives", () => {
       effectiveDeclaration(block(".dui-app-main-standalone"), "box-sizing"),
     ).toBe("border-box");
   });
+
+  test("styles every non-default StatTone variant", () => {
+    const tones: ReadonlyArray<readonly [StatTone, string]> = [
+      [StatTone.Accent, "var(--dui-color-accent-text)"],
+      [StatTone.Success, "var(--dui-color-success-text)"],
+      [StatTone.Warning, "var(--dui-color-warning-text)"],
+      [StatTone.Danger, "var(--dui-color-danger-text)"],
+    ];
+
+    render(
+      <StatGrid>
+        {tones.map(([tone]) => (
+          <StatCard
+            key={tone}
+            label={`Tone ${tone}`}
+            value={tone}
+            tone={tone}
+          />
+        ))}
+      </StatGrid>,
+    );
+
+    for (const [tone, expectedColor] of tones) {
+      const card = screen.getByText(`Tone ${tone}`).closest(".dui-stat-card");
+      expect(card?.getAttribute("data-tone")).toBe(tone);
+      expect(
+        effectiveDeclaration(
+          block(`.dui-stat-card[data-tone="${tone}"] .dui-stat-value`),
+          "color",
+        ),
+      ).toBe(expectedColor);
+    }
+  });
 });

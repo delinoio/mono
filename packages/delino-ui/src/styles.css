@@ -2435,6 +2435,18 @@
     overflow-wrap: anywhere;
   }
 
+  .dui-stat-card[data-tone="accent"] .dui-stat-value {
+    color: var(--dui-color-accent-text);
+  }
+
+  .dui-stat-card[data-tone="success"] .dui-stat-value {
+    color: var(--dui-color-success-text);
+  }
+
+  .dui-stat-card[data-tone="warning"] .dui-stat-value {
+    color: var(--dui-color-warning-text);
+  }
+
   .dui-stat-card[data-tone="danger"] .dui-stat-value {
     color: var(--dui-color-danger-text);
   }
