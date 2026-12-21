@@ -6,22 +6,29 @@ import {
   OrganizationService,
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import { useQueryClient } from "@tanstack/react-query";
+import {
+  AppShell,
+  AppSidebar,
+  AppSidebarGroup,
+  AppSwitcher,
+  AppTopBar,
+  DelinoBrand,
+} from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import {
   createContext,
   type ReactNode,
-  type RefObject,
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
 import { invalidateServices, useAllPages } from "../api.ts";
 import { useAuth } from "../auth.tsx";
-import { ACCOUNTS_URL, SANDRUN_CONSOLE_URL } from "../config.ts";
+import { ACCOUNTS_URL, SANDRUN_CONSOLE_URL, suiteAppUrls } from "../config.ts";
 import { labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
@@ -101,36 +108,51 @@ export function OrgContextProvider({
   );
 }
 
+enum NavGroup {
+  Workspace = "workspace",
+  Preferences = "preferences",
+}
+
+const NAV_GROUPS: readonly { id: NavGroup; label: MessageKey }[] = [
+  { id: NavGroup.Workspace, label: "nav.group.workspace" },
+  { id: NavGroup.Preferences, label: "nav.group.preferences" },
+];
+
 const SECTIONS: {
   id: OrgRouteId;
   title: MessageKey;
   /** Also current for these routes. */
   covers: RouteId[];
   managersOnly: boolean;
+  group: NavGroup;
 }[] = [
   {
     id: RouteId.SessionList,
     title: "nav.sessions",
     covers: [RouteId.SessionChat],
     managersOnly: false,
+    group: NavGroup.Workspace,
   },
   {
     id: RouteId.SessionNew,
     title: "nav.newSession",
     covers: [],
     managersOnly: false,
+    group: NavGroup.Workspace,
   },
   {
     id: RouteId.SettingsUser,
     title: "nav.settings",
     covers: [],
     managersOnly: false,
+    group: NavGroup.Preferences,
   },
   {
     id: RouteId.SettingsOrg,
     title: "nav.organizationSettings",
     covers: [],
     managersOnly: true,
+    group: NavGroup.Preferences,
   },
 ];
 
@@ -140,48 +162,25 @@ export function visibleSections(role: Role | undefined) {
 }
 
 /**
- * Publishes the rendered height of the sticky top bar as `--topbar-height`
- * on the document element. `index.css` uses it as the scroll padding of the
- * page, so that an element that the browser scrolls into view (a Markdown
- * footnote or its return link) stays below the bar. The bar wraps, so its
- * height depends on the width and the language and a fixed offset would be
- * wrong.
- */
-function useTopBarHeight(ref: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => {
-    const bar = ref.current;
-    if (!bar) return;
-    const root = document.documentElement;
-    const publish = () =>
-      root.style.setProperty(
-        "--topbar-height",
-        `${bar.getBoundingClientRect().height}px`,
-      );
-    publish();
-    // Environments without ResizeObserver keep the height of the first render.
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(publish);
-    observer?.observe(bar, { box: "border-box" });
-    return () => {
-      observer?.disconnect();
-      root.style.removeProperty("--topbar-height");
-    };
-  }, [ref]);
-}
-
-/**
  * The top bar of every signed-out page, including a failed sign-in callback,
- * so that signed-out visitors can switch the language too.
+ * so that signed-out visitors can switch the language too. `AppTopBar` also
+ * publishes `--topbar-height` for scroll padding.
  */
 export function SignedOutTopBar() {
-  const barRef = useRef<HTMLElement>(null);
-  useTopBarHeight(barRef);
   return (
-    <header ref={barRef} className="topbar topbar-signed-out">
-      <LanguageSelect />
-    </header>
+    <AppTopBar
+      className="topbar topbar-signed-out"
+      left={
+        <span className="brand brand-static">
+          <DelinoBrand product="SandCrew" />
+        </span>
+      }
+      right={
+        <div className="topbar-links">
+          <LanguageSelect />
+        </div>
+      }
+    />
   );
 }
 
@@ -190,7 +189,7 @@ export function sameOrganizationId(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
-/** The top bar: product name, organization switcher and account links. */
+/** The top bar: app switcher, product brand, organization switcher and account links. */
 export function TopBar({
   organizationSwitcher,
 }: {
@@ -202,8 +201,7 @@ export function TopBar({
   const auth = useAuth();
   const { t } = useI18n();
   const { route, navigate } = useRouter();
-  const barRef = useRef<HTMLElement>(null);
-  useTopBarHeight(barRef);
+  const urls = suiteAppUrls();
   const section: OrgRouteId =
     route.id === RouteId.SessionList ||
     route.id === RouteId.SessionNew ||
@@ -245,26 +243,69 @@ export function TopBar({
 
   return (
     <>
-      <header ref={barRef} className="topbar">
-        <Link to="/" className="brand">
-          SandCrew
-        </Link>
-        {switcher ? <div className="org-switcher">{switcher}</div> : null}
-        <nav className="topbar-links" aria-label={t("shell.account")}>
-          <LanguageSelect />
-          <a href={ACCOUNTS_URL} target="_blank" rel="noopener noreferrer">
-            {t("shell.accountSettings")}
-          </a>
-          <Button
-            variant={ButtonVariant.Secondary}
-            size={ButtonSize.Small}
-            pendingAnnouncement={t("common.loading")}
-            onClick={() => auth.signOut()}
-          >
-            {t("shell.signOut")}
-          </Button>
-        </nav>
-      </header>
+      <AppTopBar
+        className="topbar"
+        left={
+          <>
+            <AppSwitcher
+              label={t("shell.switchProduct")}
+              groupLabel={t("shell.delinoApps")}
+              apps={[
+                {
+                  id: "ownsand",
+                  name: "OwnSand",
+                  description: t("shell.apps.ownsand"),
+                  href: urls.ownsand,
+                },
+                {
+                  id: "sandrun",
+                  name: "SandRun",
+                  description: t("shell.apps.sandrun"),
+                  href: urls.sandrun,
+                },
+                {
+                  id: "sandcrew",
+                  name: "SandCrew",
+                  description: t("shell.apps.sandcrew"),
+                  href: urls.sandcrew,
+                  current: true,
+                },
+                {
+                  id: "accounts",
+                  name: "Delino Accounts",
+                  description: t("shell.apps.accounts"),
+                  href: urls.accounts,
+                },
+              ]}
+            />
+            <Link to="/" className="brand" aria-label="SandCrew">
+              <DelinoBrand product="SandCrew" />
+            </Link>
+            {switcher ? <div className="org-switcher">{switcher}</div> : null}
+          </>
+        }
+        right={
+          <nav className="topbar-links" aria-label={t("shell.account")}>
+            <LanguageSelect />
+            <a
+              className="topbar-link"
+              href={ACCOUNTS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t("shell.accountSettings")}
+            </a>
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => auth.signOut()}
+            >
+              {t("shell.signOut")}
+            </Button>
+          </nav>
+        }
+      />
       <SignOutFailureNotice />
     </>
   );
@@ -387,31 +428,52 @@ export function OrgShell({
   // cached list, so it gets the full error with a retry.
   const fullError =
     showsFullError(orgs) || (value === undefined && orgs.error != null);
+  let sidebar: ReactNode;
   let body: ReactNode;
   if (fullError) {
     body = (
-      <main className="content content-narrow">
-        <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
-      </main>
+      <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
     );
   } else if (value === undefined) {
     body = <Loading label={t("shell.loadingOrganization")} />;
   } else {
     const allowed =
       route.id !== RouteId.SettingsOrg || canManageOrganization(value.role);
-    body = (
-      <OrgContextProvider value={value}>
-        <div className="org-layout">
-          <nav className="sidenav" aria-label={t("shell.organization")}>
-            <p className="sidenav-org">
-              {value.organization.name}
-              <span className="muted">
-                {" "}
-                · {t(labels.role[value.role] ?? "enum.unknown")}
-              </span>
-            </p>
-            <ul>
-              {visibleSections(value.role).map((s) => {
+    const sections = visibleSections(value.role);
+    sidebar = (
+      <AppSidebar
+        className="sidenav"
+        aria-label={t("shell.organization")}
+        header={
+          <div className="sidenav-org">
+            <span className="sidenav-org-name">{value.organization.name}</span>
+            <Badge variant={BadgeVariant.Neutral}>
+              {t(labels.role[value.role] ?? "enum.unknown")}
+            </Badge>
+          </div>
+        }
+        footer={
+          <p className="sidenav-footer muted">
+            {rich("shell.managedInSandRun", {
+              link: (
+                <a
+                  href={SANDRUN_CONSOLE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t("shell.sandrunConsole")}
+                </a>
+              ),
+            })}
+          </p>
+        }
+      >
+        {NAV_GROUPS.map((group) => {
+          const items = sections.filter((s) => s.group === group.id);
+          if (items.length === 0) return null;
+          return (
+            <AppSidebarGroup key={group.id} label={t(group.label)}>
+              {items.map((s) => {
                 const current =
                   route.id === s.id || s.covers.includes(route.id);
                 return (
@@ -425,48 +487,42 @@ export function OrgShell({
                   </li>
                 );
               })}
-            </ul>
-            <p className="sidenav-footer muted">
-              {rich("shell.managedInSandRun", {
-                link: (
-                  <a
-                    href={SANDRUN_CONSOLE_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {t("shell.sandrunConsole")}
-                  </a>
-                ),
-              })}
-            </p>
-          </nav>
-          <main className="content">
-            {orgs.error ? <RefreshFailedNotice query={orgs} /> : null}
-            {allowed ? (
-              children
-            ) : (
-              <div className="notice notice-error" role="alert">
-                <p>{t("shell.managersOnly")}</p>
-                <Link to={orgPath(RouteId.SessionList, apiOrganizationId)}>
-                  {t("shell.goToSessions")}
-                </Link>
-              </div>
-            )}
-          </main>
-        </div>
+            </AppSidebarGroup>
+          );
+        })}
+      </AppSidebar>
+    );
+    body = (
+      <OrgContextProvider value={value}>
+        {orgs.error ? <RefreshFailedNotice query={orgs} /> : null}
+        {allowed ? (
+          children
+        ) : (
+          <div className="notice notice-error" role="alert">
+            <p>{t("shell.managersOnly")}</p>
+            <Link to={orgPath(RouteId.SessionList, apiOrganizationId)}>
+              {t("shell.goToSessions")}
+            </Link>
+          </div>
+        )}
       </OrgContextProvider>
     );
   }
   return (
-    <>
-      <TopBar
-        organizationSwitcher={
-          fullError || organizations === undefined
-            ? undefined
-            : { organizationId: apiOrganizationId, organizations }
-        }
-      />
+    <AppShell
+      topBar={
+        <TopBar
+          organizationSwitcher={
+            fullError || organizations === undefined
+              ? undefined
+              : { organizationId: apiOrganizationId, organizations }
+          }
+        />
+      }
+      sidebar={sidebar}
+      narrow={value === undefined}
+    >
       {body}
-    </>
+    </AppShell>
   );
 }

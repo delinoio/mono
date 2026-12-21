@@ -354,5 +354,21 @@
   "push.restoreFailed": "The session ended: its saved state could not be restored.",
   "push.pausedRetentionExpired": "The session ended: the paused-session retention ended.",
   "push.bridgeUnsupported": "The session ended: it uses an unsupported bridge version.",
-  "push.attention": "Your SandCrew session needs attention."
+  "push.attention": "Your SandCrew session needs attention.",
+  "nav.group.workspace": "Workspace",
+  "nav.group.preferences": "Preferences",
+  "shell.switchProduct": "Switch Delino product",
+  "shell.delinoApps": "Delino apps",
+  "shell.apps.ownsand": "Sandboxes & devices",
+  "shell.apps.sandrun": "Runners & CI jobs",
+  "shell.apps.sandcrew": "Agent sessions",
+  "shell.apps.accounts": "Billing & account",
+  "sessions.kpi.active": "Active sessions",
+  "sessions.kpi.needsInput": "Needs input",
+  "sessions.kpi.paused": "Paused sessions",
+  "sessions.kpi.ended": "Ended sessions",
+  "sessions.live": "Live",
+  "userSettings.tabs.label": "Settings category",
+  "userSettings.tabs.all": "All",
+  "userSettings.tabs.credentials": "Credentials"
 }

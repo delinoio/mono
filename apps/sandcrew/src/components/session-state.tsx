@@ -14,9 +14,10 @@ const ACTIVE: ReadonlySet<SessionState> = new Set([
 
 /** The badge color of a session state; the text always says the state. */
 export function sessionStateTone(state: SessionState): BadgeVariant {
-  if (state === SessionState.WAITING_FOR_INPUT) return BadgeVariant.Accent;
-  if (state === SessionState.DISCONNECTED) return BadgeVariant.Danger;
-  if (ACTIVE.has(state)) return BadgeVariant.Accent;
+  if (state === SessionState.RUNNING) return BadgeVariant.Success;
+  if (state === SessionState.WAITING_FOR_INPUT) return BadgeVariant.Warning;
+  if (state === SessionState.DISCONNECTED) return BadgeVariant.DangerSubtle;
+  if (ACTIVE.has(state)) return BadgeVariant.AccentSubtle;
   return BadgeVariant.Neutral;
 }
 

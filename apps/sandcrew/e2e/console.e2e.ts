@@ -546,6 +546,7 @@ describe("localized account navigation", () => {
         ).toEqual({ viewportWidth: 320, pageOverflow: 0 });
         await app.screenshot(`account-controls-${lang}-${page}`);
 
+        await browser.keyboard.press("Tab"); // App switcher
         await browser.keyboard.press("Tab"); // Brand link
         if (page === "organization") await browser.keyboard.press("Tab"); // Organization switcher
         await browser.keyboard.press("Tab");
@@ -633,6 +634,7 @@ describe("account navigation at intermediate widths", () => {
         messages["shell.accountSettings"],
       );
       const signOut = screen.getByRole("button", messages["shell.signOut"]);
+      await browser.keyboard.press("Tab"); // App switcher
       await browser.keyboard.press("Tab"); // Brand link
       await browser.keyboard.press("Tab"); // Organization switcher
       await browser.keyboard.press("Tab");

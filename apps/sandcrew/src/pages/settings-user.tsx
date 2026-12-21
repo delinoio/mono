@@ -16,9 +16,13 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -54,6 +58,26 @@ const PUSH_OPT_IN_MESSAGES: Record<PushOptInFailure, MessageKey> = {
   [PushOptInFailure.PermissionNotGranted]: "notifications.notGranted",
 };
 
+enum UserSettingsTab {
+  All = "all",
+  Credentials = "credentials",
+  Secrets = "secrets",
+  Notifications = "notifications",
+}
+
+function readUserSettingsTab(): UserSettingsTab {
+  if (typeof window === "undefined") return UserSettingsTab.All;
+  const value = new URLSearchParams(window.location.search).get("tab");
+  if (
+    value === UserSettingsTab.Credentials ||
+    value === UserSettingsTab.Secrets ||
+    value === UserSettingsTab.Notifications
+  ) {
+    return value;
+  }
+  return UserSettingsTab.All;
+}
+
 /** Route `SETTINGS_USER`. */
 export function UserSettingsPage({
   pushEnvironment,
@@ -62,19 +86,66 @@ export function UserSettingsPage({
   pushEnvironment?: PushEnvironment;
 }) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<UserSettingsTab>(readUserSettingsTab);
+
+  useEffect(() => {
+    const onPop = () => setTab(readUserSettingsTab());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const selectTab = (next: UserSettingsTab) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    if (next === UserSettingsTab.All) {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", next);
+    }
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  };
+
   return (
     <>
       <PageHeader
         title={t("nav.settings")}
         description={t("userSettings.description")}
       />
-      <section className="section" aria-labelledby="credentials-heading">
-        <h2 id="credentials-heading">{t("credentials.userList")}</h2>
-        <p className="muted">{t("userSettings.credentialsHelp")}</p>
-        <VendorCredentialSection scope={CredentialScope.USER} />
-      </section>
-      <SessionSecretsSection />
-      <NotificationsSection pushEnvironment={pushEnvironment} />
+      <div className="tabs-toolbar">
+        <SegmentedControl
+          aria-label={t("userSettings.tabs.label")}
+          value={tab}
+          onValueChange={(value) => {
+            if (value) selectTab(value as UserSettingsTab);
+          }}
+        >
+          <SegmentedControlItem value={UserSettingsTab.All}>
+            {t("userSettings.tabs.all")}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={UserSettingsTab.Credentials}>
+            {t("userSettings.tabs.credentials")}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={UserSettingsTab.Secrets}>
+            {t("secrets.title")}
+          </SegmentedControlItem>
+          <SegmentedControlItem value={UserSettingsTab.Notifications}>
+            {t("notifications.title")}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {tab === UserSettingsTab.All || tab === UserSettingsTab.Credentials ? (
+        <section className="section" aria-labelledby="credentials-heading">
+          <h2 id="credentials-heading">{t("credentials.userList")}</h2>
+          <p className="muted">{t("userSettings.credentialsHelp")}</p>
+          <VendorCredentialSection scope={CredentialScope.USER} />
+        </section>
+      ) : null}
+      {tab === UserSettingsTab.All || tab === UserSettingsTab.Secrets ? (
+        <SessionSecretsSection />
+      ) : null}
+      {tab === UserSettingsTab.All || tab === UserSettingsTab.Notifications ? (
+        <NotificationsSection pushEnvironment={pushEnvironment} />
+      ) : null}
     </>
   );
 }

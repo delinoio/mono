@@ -31,6 +31,30 @@ export function sandrunProfilesUrl(organizationId: string): string {
   return `${SANDRUN_CONSOLE_URL}/orgs/${encodeURIComponent(organizationId)}/profiles`;
 }
 
+/** URLs for the Delino Suite app switcher, matching the current environment. */
+export function suiteAppUrls(): {
+  accounts: string;
+  ownsand: string;
+  sandrun: string;
+  sandcrew: string;
+} {
+  const host = typeof window !== "undefined" ? window.location.hostname : "";
+  if (host.endsWith(".delino.localhost")) {
+    return {
+      accounts: "https://accounts.delino.localhost/",
+      ownsand: "https://ownsand.delino.localhost/",
+      sandrun: "https://sandrun.delino.localhost/",
+      sandcrew: "https://sandcrew.delino.localhost/",
+    };
+  }
+  return {
+    accounts: ACCOUNTS_URL,
+    ownsand: "https://ownsand.delino.io",
+    sandrun: SANDRUN_CONSOLE_URL,
+    sandcrew: "https://sandcrew.delino.io",
+  };
+}
+
 /** How the console signs people in. */
 export enum AuthMode {
   /** Logto single-page application sign-in. */

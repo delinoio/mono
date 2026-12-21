@@ -354,5 +354,21 @@
   "push.attention": "请查看你的 SandCrew 会话。",
   "chat.diff.lineEndingsChanged": "换行符格式已更改",
   "chat.diff.finalNewlineAdded": "已添加文件末尾换行符",
-  "chat.diff.finalNewlineRemoved": "已移除文件末尾换行符"
+  "chat.diff.finalNewlineRemoved": "已移除文件末尾换行符",
+  "nav.group.workspace": "工作区",
+  "nav.group.preferences": "偏好设置",
+  "shell.switchProduct": "切换 Delino 产品",
+  "shell.delinoApps": "Delino 应用",
+  "shell.apps.ownsand": "沙盒与设备",
+  "shell.apps.sandrun": "运行器与 CI 作业",
+  "shell.apps.sandcrew": "智能体会话",
+  "shell.apps.accounts": "账单与账户",
+  "sessions.kpi.active": "活动会话",
+  "sessions.kpi.needsInput": "等待输入",
+  "sessions.kpi.paused": "已暂停会话",
+  "sessions.kpi.ended": "已结束会话",
+  "sessions.live": "实时",
+  "userSettings.tabs.label": "设置类别",
+  "userSettings.tabs.all": "全部",
+  "userSettings.tabs.credentials": "凭据"
 }

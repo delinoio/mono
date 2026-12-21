@@ -354,5 +354,21 @@
   "push.attention": "SandCrew のセッションを確認してください。",
   "chat.diff.lineEndingsChanged": "改行コードが変更されました",
   "chat.diff.finalNewlineAdded": "ファイル末尾の改行を追加",
-  "chat.diff.finalNewlineRemoved": "ファイル末尾の改行を削除"
+  "chat.diff.finalNewlineRemoved": "ファイル末尾の改行を削除",
+  "nav.group.workspace": "ワークスペース",
+  "nav.group.preferences": "環境設定",
+  "shell.switchProduct": "Delino製品を切り替え",
+  "shell.delinoApps": "Delino アプリ",
+  "shell.apps.ownsand": "サンドボックスとデバイス",
+  "shell.apps.sandrun": "ランナーと CI ジョブ",
+  "shell.apps.sandcrew": "エージェントセッション",
+  "shell.apps.accounts": "請求とアカウント",
+  "sessions.kpi.active": "アクティブなセッション",
+  "sessions.kpi.needsInput": "入力待ち",
+  "sessions.kpi.paused": "一時停止中のセッション",
+  "sessions.kpi.ended": "終了したセッション",
+  "sessions.live": "ライブ",
+  "userSettings.tabs.label": "設定カテゴリー",
+  "userSettings.tabs.all": "すべて",
+  "userSettings.tabs.credentials": "認証情報"
 }
