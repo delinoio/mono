@@ -2068,13 +2068,18 @@ async function measureLayout(browser: LayoutBrowser): Promise<LayoutMetrics> {
   return browser.evaluate(() => {
     const doc = document.documentElement;
     const nav = document.querySelector(".sidenav");
-    const list = document.querySelector(".sidenav ul");
+    const list = document.querySelector(".sidenav .dui-sidebar-groups");
     const links = list?.querySelectorAll("a[href]") ?? [];
     const offscreen: string[] = [];
     for (const el of Array.from(
       document.querySelectorAll("a, button, input, select, textarea"),
     )) {
-      if (el.closest(".table-wrap") || el.closest(".sidenav ul")) continue;
+      if (
+        el.closest(".table-wrap") ||
+        el.closest(".sidenav .dui-sidebar-groups")
+      ) {
+        continue;
+      }
       const box = el.getBoundingClientRect();
       if (box.width === 0 || box.height === 0) continue;
       if (box.right > doc.clientWidth + 0.5 || box.left < -0.5) {
@@ -2275,9 +2280,13 @@ async function expectLoaded(
   }
 }
 
-// The section links that the role of `pages` sees: one per section page.
+// The section links that the role of `pages` sees: one per unique section path.
 const sectionCount = (pages: PageUnderTest[]): number =>
-  pages.filter((page) => page.heading !== undefined).length;
+  new Set(
+    pages
+      .filter((page) => page.heading !== undefined)
+      .map((page) => page.path.split("?")[0]),
+  ).size;
 
 async function expectNarrowLayout(
   browser: LayoutBrowser,
@@ -2356,7 +2365,7 @@ async function wheelSectionListToSettings(
 }> {
   const measure = () =>
     browser.evaluate((path) => {
-      const list = document.querySelector(".sidenav ul");
+      const list = document.querySelector(".sidenav .dui-sidebar-groups");
       const settings = list?.querySelector(`a[href="${path}"]`);
       if (!list || !settings) return null;
 
@@ -2478,9 +2487,11 @@ describe("narrow screens", () => {
       // Hide a link other than the last (Settings) one, so a check of only
       // the end of the list would not notice it.
       await browser.evaluate((style) => {
-        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        const link = document.querySelectorAll(
+          ".sidenav .dui-sidebar-groups a[href]",
+        )[1];
         if (link instanceof HTMLElement) link.style.cssText = style;
-        return link !== null;
+        return link !== undefined;
       }, style);
       const hidden = await measureLayout(browser);
       expect(hidden.navListLinkCount, style).toBe(before.navListLinkCount);
@@ -2488,9 +2499,11 @@ describe("narrow screens", () => {
         before.navListLinkCount - 1,
       );
       await browser.evaluate(() => {
-        const link = document.querySelector(".sidenav ul li:nth-child(2) a");
+        const link = document.querySelectorAll(
+          ".sidenav .dui-sidebar-groups a[href]",
+        )[1];
         if (link instanceof HTMLElement) link.removeAttribute("style");
-        return link !== null;
+        return link !== undefined;
       });
     }
   });
@@ -2703,7 +2716,8 @@ describe("narrow screens", () => {
     await browser.evaluate(() => {
       const style = document.createElement("style");
       style.dataset.control = "section-list-no-scroll";
-      style.textContent = ".sidenav ul { overflow: hidden !important; }";
+      style.textContent =
+        ".sidenav .dui-sidebar-groups { overflow: hidden !important; }";
       document.head.append(style);
       return true;
     });
@@ -2735,7 +2749,7 @@ describe("narrow screens", () => {
       ).toBeVisible();
       const m = await measureLayout(browser);
       expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
-      expect(m.navColumnWidth).toBe(220);
+      expect(m.navColumnWidth).toBe(240);
       expect(m.navListScrollWidth).toBeLessThanOrEqual(m.navListClientWidth);
       expect(m.navListLinksInSeparateRows).toBe(true);
     }
