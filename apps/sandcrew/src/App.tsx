@@ -3,6 +3,7 @@ import { useSignInOnEntry } from "delino-auth";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DelinoLogoMark } from "delino-ui/app-shell";
 import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
@@ -199,7 +200,10 @@ function SignIn({ configured }: { configured: boolean }) {
     <>
       <SignedOutTopBar />
       <main className="sign-in">
-        <h1>SandCrew</h1>
+        <div className="sign-in-brand">
+          <DelinoLogoMark className="sign-in-logo" />
+          <h1>SandCrew</h1>
+        </div>
         <p className="muted">{t("auth.intro")}</p>
         <SignOutFailureNotice />
         {storageUnavailable ? (

@@ -10,6 +10,7 @@ import {
   createClient,
   type Transport,
 } from "@connectrpc/connect";
+import { SessionState } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   type ListSessionsResponse,
   type Session,
@@ -24,11 +25,13 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { BadgeVariant } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "delino-ui/segmented-control";
+import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { useEffect, useMemo, useState } from "react";
 import { SESSION_PAGE_SIZE } from "../api.ts";
 import {
@@ -42,6 +45,8 @@ import {
   ListPagination,
   PageHeader,
   QueryBoundary,
+  StateBadge,
+  showsFullError,
 } from "../components/ui.tsx";
 import { formatTime, sessionTitle, vendorName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -373,9 +378,13 @@ function useWatchSessions(
 export function SessionListPage() {
   const { organizationId, userId, leaveOnNotFound } = useOrg();
   const { navigate } = useRouter();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [filter, setFilter] = useState(readSessionFilter);
   const transport = useTransport();
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(lang).format,
+    [lang],
+  );
   const lists = useMemo(
     () => ({
       [SessionFilter.Mine]: createSessionListOptions(
@@ -400,6 +409,32 @@ export function SessionListPage() {
     leaveOnNotFound(watch.error);
   }, [list.error, watch.error, leaveOnNotFound]);
 
+  const loadedSessions =
+    !showsFullError(list) && list.data !== undefined
+      ? list.data.pages.flatMap((p) => p.sessions)
+      : undefined;
+  const summary = useMemo(() => {
+    let active = 0;
+    let needsInput = 0;
+    let paused = 0;
+    let ended = 0;
+    for (const s of loadedSessions ?? []) {
+      if (s.state === SessionState.WAITING_FOR_INPUT) {
+        needsInput++;
+      } else if (
+        s.state === SessionState.PAUSED ||
+        s.state === SessionState.PAUSING
+      ) {
+        paused++;
+      } else if (s.state === SessionState.ENDED) {
+        ended++;
+      } else {
+        active++;
+      }
+    }
+    return { active, needsInput, paused, ended };
+  }, [loadedSessions]);
+
   return (
     <>
       <PageHeader
@@ -415,7 +450,31 @@ export function SessionListPage() {
           </Button>
         }
       />
-      <div className="toolbar">
+      {loadedSessions !== undefined && loadedSessions.length > 0 ? (
+        <StatGrid className="kpi-grid">
+          <StatCard
+            label={t("sessions.kpi.active")}
+            value={formatNumber(summary.active)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
+          />
+          <StatCard
+            label={t("sessions.kpi.needsInput")}
+            value={formatNumber(summary.needsInput)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
+          />
+          <StatCard
+            label={t("sessions.kpi.paused")}
+            value={formatNumber(summary.paused)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
+          />
+          <StatCard
+            label={t("sessions.kpi.ended")}
+            value={formatNumber(summary.ended)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
+          />
+        </StatGrid>
+      ) : null}
+      <div className="toolbar toolbar-card">
         <SegmentedControl
           aria-label={t("sessions.filter")}
           value={filter}
@@ -435,11 +494,16 @@ export function SessionListPage() {
             {t("sessions.all")}
           </SegmentedControlItem>
         </SegmentedControl>
-        {watch.status === StreamStatus.Reconnecting ? (
-          <span className="muted" role="status">
-            {t("sessions.reconnecting")}
-          </span>
-        ) : null}
+        <div className="toolbar-status">
+          {watch.status === StreamStatus.Live ? (
+            <StateBadge text={t("sessions.live")} tone={BadgeVariant.Success} />
+          ) : null}
+          {watch.status === StreamStatus.Reconnecting ? (
+            <span className="muted" role="status">
+              {t("sessions.reconnecting")}
+            </span>
+          ) : null}
+        </div>
       </div>
       {watch.status === StreamStatus.Failed ? (
         // The cached list stays visible, but it no longer changes.

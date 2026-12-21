@@ -190,207 +190,230 @@ export function SessionNewPage() {
               organizationId={organizationId}
             />
           ) : (
-            <form className="form form-page" onSubmit={submit} noValidate>
-              <Textarea
-                label={t("newSession.firstMessage")}
-                description={t("newSession.firstMessageHelp")}
-                value={message}
-                onValueChange={(v: string) => {
-                  setMessage(v);
-                  setErrors((e) => ({ ...e, message: undefined }));
-                }}
-                error={
-                  errors.message === undefined ? undefined : t(errors.message)
-                }
-                autoFocus
-                autoResize
-                rows={4}
-              />
-              <Select
-                label={t("newSession.agent")}
-                value={String(vendor)}
-                onValueChange={(v) => {
-                  if (v === null) return;
-                  setVendor(Number(v) as AgentVendor);
-                  setModeId(AGENT_DEFAULT);
-                  setOptionValues(new Map());
-                }}
-              >
-                {VENDORS.map((v) => (
-                  <SelectOption key={v} value={String(v)}>
-                    {vendorName(v, t)}
-                  </SelectOption>
-                ))}
-              </Select>
-              {/* A failed credential read is not a missing credential: show
-                  the failure and its retry instead of the notice. */}
-              <QueryBoundary
-                query={credentials}
-                loading={t("credentials.loading")}
-                organizationScoped
-              >
-                {() =>
-                  hasCredential ? null : (
-                    <div className="notice notice-warning" role="alert">
-                      <p>
-                        {t("newSession.noCredential", {
-                          vendor: vendorName(vendor, t),
-                        })}
-                      </p>
-                      <Link to={orgPath(RouteId.SettingsUser, organizationId)}>
-                        {t("newSession.addCredential")}
-                      </Link>
-                    </div>
-                  )
-                }
-              </QueryBoundary>
-              <Select
-                label={t("newSession.runnerProfile")}
-                description={
-                  selectedProfile === undefined
-                    ? undefined
-                    : profileSummary(selectedProfile, i18n)
-                }
-                value={selectedProfile?.runnerProfileId ?? null}
-                error={
-                  selectedProfile === undefined
-                    ? t("newSession.error.runnerProfile")
-                    : undefined
-                }
-                onValueChange={(v) => {
-                  if (v !== null) setExplicitProfileId(v);
-                }}
-                onOpenChange={(open, details) => {
-                  if (!open && details.reason === "item-press") {
-                    // Selecting the displayed default does not change the value.
-                    setExplicitProfileId(
-                      (current) => current ?? selectedProfile?.runnerProfileId,
-                    );
+            <form
+              className="form new-session-form"
+              onSubmit={submit}
+              noValidate
+            >
+              <section className="section form-card">
+                <Textarea
+                  label={t("newSession.firstMessage")}
+                  description={t("newSession.firstMessageHelp")}
+                  value={message}
+                  onValueChange={(v: string) => {
+                    setMessage(v);
+                    setErrors((e) => ({ ...e, message: undefined }));
+                  }}
+                  error={
+                    errors.message === undefined ? undefined : t(errors.message)
                   }
-                }}
-              >
-                {selectable.map((p) => (
-                  <SelectOption
-                    key={p.runnerProfileId}
-                    value={p.runnerProfileId}
-                  >
-                    {p.name}
-                  </SelectOption>
-                ))}
-              </Select>
-              {options.isPending ? (
-                <Loading label={t("newSession.loadingOptions")} />
-              ) : null}
-              {options.isError ? (
-                <ErrorNotice
-                  title={t("newSession.error.options")}
-                  error={options.error}
-                  onRetry={() => void options.refetch({ cancelRefetch: false })}
+                  autoFocus
+                  autoResize
+                  rows={4}
                 />
-              ) : null}
-              {modes.length > 0 ? (
-                <Select
-                  label={t("newSession.mode")}
-                  value={selectedModeId}
-                  onValueChange={(v) => setModeId(v ?? AGENT_DEFAULT)}
-                >
-                  <SelectOption value={AGENT_DEFAULT}>
-                    {t("chat.agentDefaultMode")}
-                  </SelectOption>
-                  {modes.map((m) => (
-                    <SelectOption key={m.modeId} value={m.modeId}>
-                      {m.name}
-                    </SelectOption>
-                  ))}
-                </Select>
-              ) : null}
-              {modelOptions.map((o) => (
-                <Select
-                  key={o.configOptionId}
-                  label={o.name}
-                  value={
-                    selectedOptionValues.get(o.configOptionId) ?? AGENT_DEFAULT
+                <TextField
+                  label={t("newSession.label")}
+                  description={t("newSession.labelHelp")}
+                  value={label}
+                  onValueChange={(v: string) => {
+                    setLabel(v);
+                    setErrors((e) => ({ ...e, label: undefined }));
+                  }}
+                  error={
+                    errors.label === undefined
+                      ? undefined
+                      : t(errors.label, { limit: LABEL_LIMIT })
                   }
-                  onValueChange={(v) =>
-                    setOptionValues((current) => {
-                      const next = new Map(current);
-                      if (v === null || v === AGENT_DEFAULT) {
-                        next.delete(o.configOptionId);
-                      } else {
-                        next.set(o.configOptionId, v);
+                  autoComplete="off"
+                />
+              </section>
+              <section className="section form-card">
+                <div className="field-row">
+                  <Select
+                    label={t("newSession.agent")}
+                    value={String(vendor)}
+                    onValueChange={(v) => {
+                      if (v === null) return;
+                      setVendor(Number(v) as AgentVendor);
+                      setModeId(AGENT_DEFAULT);
+                      setOptionValues(new Map());
+                    }}
+                  >
+                    {VENDORS.map((v) => (
+                      <SelectOption key={v} value={String(v)}>
+                        {vendorName(v, t)}
+                      </SelectOption>
+                    ))}
+                  </Select>
+                  <Select
+                    label={t("newSession.runnerProfile")}
+                    description={
+                      selectedProfile === undefined
+                        ? undefined
+                        : profileSummary(selectedProfile, i18n)
+                    }
+                    value={selectedProfile?.runnerProfileId ?? null}
+                    error={
+                      selectedProfile === undefined
+                        ? t("newSession.error.runnerProfile")
+                        : undefined
+                    }
+                    onValueChange={(v) => {
+                      if (v !== null) setExplicitProfileId(v);
+                    }}
+                    onOpenChange={(open, details) => {
+                      if (!open && details.reason === "item-press") {
+                        // Selecting the displayed default does not change the value.
+                        setExplicitProfileId(
+                          (current) =>
+                            current ?? selectedProfile?.runnerProfileId,
+                        );
                       }
-                      return next;
-                    })
-                  }
-                >
-                  <SelectOption value={AGENT_DEFAULT}>
-                    {t("chat.agentDefaultMode")}
-                  </SelectOption>
-                  {o.values.map((value) => (
-                    <SelectOption key={value.valueId} value={value.valueId}>
-                      {value.name}
-                    </SelectOption>
-                  ))}
-                </Select>
-              ))}
-              <TextField
-                label={t("newSession.label")}
-                description={t("newSession.labelHelp")}
-                value={label}
-                onValueChange={(v: string) => {
-                  setLabel(v);
-                  setErrors((e) => ({ ...e, label: undefined }));
-                }}
-                error={
-                  errors.label === undefined
-                    ? undefined
-                    : t(errors.label, { limit: LABEL_LIMIT })
-                }
-                autoComplete="off"
-              />
-              <fieldset className="fieldset">
-                <legend>{t("secrets.title")}</legend>
-                <p className="muted">{t("newSession.secretsHelp")}</p>
+                    }}
+                  >
+                    {selectable.map((p) => (
+                      <SelectOption
+                        key={p.runnerProfileId}
+                        value={p.runnerProfileId}
+                      >
+                        {p.name}
+                      </SelectOption>
+                    ))}
+                  </Select>
+                </div>
+                {/* A failed credential read is not a missing credential: show
+                    the failure and its retry instead of the notice. */}
                 <QueryBoundary
-                  query={secrets}
-                  loading={t("secrets.loading")}
+                  query={credentials}
+                  loading={t("credentials.loading")}
                   organizationScoped
                 >
-                  {(list) =>
-                    list.length === 0 ? (
-                      <p className="muted">
-                        {t("newSession.noSecrets")}{" "}
+                  {() =>
+                    hasCredential ? null : (
+                      <div className="notice notice-warning" role="alert">
+                        <p>
+                          {t("newSession.noCredential", {
+                            vendor: vendorName(vendor, t),
+                          })}
+                        </p>
                         <Link
                           to={orgPath(RouteId.SettingsUser, organizationId)}
                         >
-                          {t("newSession.addSecret")}
+                          {t("newSession.addCredential")}
                         </Link>
-                      </p>
-                    ) : (
-                      <div className="checkbox-list">
-                        {list.map((s) => (
-                          <Checkbox
-                            key={s.sessionSecretId}
-                            label={s.name}
-                            checked={secretIds.has(s.sessionSecretId)}
-                            onCheckedChange={(checked) =>
-                              setSecretIds((current) => {
-                                const next = new Set(current);
-                                if (checked === true) {
-                                  next.add(s.sessionSecretId);
-                                } else {
-                                  next.delete(s.sessionSecretId);
-                                }
-                                return next;
-                              })
-                            }
-                          />
-                        ))}
                       </div>
                     )
                   }
                 </QueryBoundary>
-              </fieldset>
+                {options.isPending ? (
+                  <Loading label={t("newSession.loadingOptions")} />
+                ) : null}
+                {options.isError ? (
+                  <ErrorNotice
+                    title={t("newSession.error.options")}
+                    error={options.error}
+                    onRetry={() =>
+                      void options.refetch({ cancelRefetch: false })
+                    }
+                  />
+                ) : null}
+                {modes.length > 0 || modelOptions.length > 0 ? (
+                  <div className="field-row">
+                    {modes.length > 0 ? (
+                      <Select
+                        label={t("newSession.mode")}
+                        value={selectedModeId}
+                        onValueChange={(v) => setModeId(v ?? AGENT_DEFAULT)}
+                      >
+                        <SelectOption value={AGENT_DEFAULT}>
+                          {t("chat.agentDefaultMode")}
+                        </SelectOption>
+                        {modes.map((m) => (
+                          <SelectOption key={m.modeId} value={m.modeId}>
+                            {m.name}
+                          </SelectOption>
+                        ))}
+                      </Select>
+                    ) : null}
+                    {modelOptions.map((o) => (
+                      <Select
+                        key={o.configOptionId}
+                        label={o.name}
+                        value={
+                          selectedOptionValues.get(o.configOptionId) ??
+                          AGENT_DEFAULT
+                        }
+                        onValueChange={(v) =>
+                          setOptionValues((current) => {
+                            const next = new Map(current);
+                            if (v === null || v === AGENT_DEFAULT) {
+                              next.delete(o.configOptionId);
+                            } else {
+                              next.set(o.configOptionId, v);
+                            }
+                            return next;
+                          })
+                        }
+                      >
+                        <SelectOption value={AGENT_DEFAULT}>
+                          {t("chat.agentDefaultMode")}
+                        </SelectOption>
+                        {o.values.map((value) => (
+                          <SelectOption
+                            key={value.valueId}
+                            value={value.valueId}
+                          >
+                            {value.name}
+                          </SelectOption>
+                        ))}
+                      </Select>
+                    ))}
+                  </div>
+                ) : null}
+                <fieldset className="fieldset secrets-fieldset">
+                  <legend>{t("secrets.title")}</legend>
+                  <p className="muted">{t("newSession.secretsHelp")}</p>
+                  <QueryBoundary
+                    query={secrets}
+                    loading={t("secrets.loading")}
+                    organizationScoped
+                  >
+                    {(list) =>
+                      list.length === 0 ? (
+                        <p className="muted">
+                          {t("newSession.noSecrets")}{" "}
+                          <Link
+                            to={orgPath(RouteId.SettingsUser, organizationId)}
+                          >
+                            {t("newSession.addSecret")}
+                          </Link>
+                        </p>
+                      ) : (
+                        <div className="checkbox-list checkbox-inset">
+                          {list.map((s) => (
+                            <Checkbox
+                              key={s.sessionSecretId}
+                              label={s.name}
+                              checked={secretIds.has(s.sessionSecretId)}
+                              onCheckedChange={(checked) =>
+                                setSecretIds((current) => {
+                                  const next = new Set(current);
+                                  if (checked === true) {
+                                    next.add(s.sessionSecretId);
+                                  } else {
+                                    next.delete(s.sessionSecretId);
+                                  }
+                                  return next;
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      )
+                    }
+                  </QueryBoundary>
+                </fieldset>
+              </section>
               {create.error ? <ErrorNotice error={create.error} /> : null}
               {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
               <div className="form-actions">

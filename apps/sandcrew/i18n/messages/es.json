@@ -354,5 +354,22 @@
   "push.attention": "Tu sesión de SandCrew requiere atención.",
   "chat.diff.lineEndingsChanged": "Cambió el formato de los finales de línea",
   "chat.diff.finalNewlineAdded": "Salto de línea final añadido",
-  "chat.diff.finalNewlineRemoved": "Salto de línea final eliminado"
+  "chat.diff.finalNewlineRemoved": "Salto de línea final eliminado",
+  "nav.group.workspace": "Espacio de trabajo",
+  "nav.group.preferences": "Preferencias",
+  "shell.switchProduct": "Cambiar de producto Delino",
+  "shell.delinoApps": "Aplicaciones de Delino",
+  "shell.apps.ownsand": "Sandboxes y dispositivos",
+  "shell.apps.sandrun": "Runners y trabajos de CI",
+  "shell.apps.sandcrew": "Sesiones de agentes",
+  "shell.apps.accounts": "Facturación y cuenta",
+  "sessions.kpi.active": "Sesiones activas",
+  "sessions.kpi.needsInput": "Requiere respuesta",
+  "sessions.kpi.paused": "Sesiones en pausa",
+  "sessions.kpi.ended": "Sesiones finalizadas",
+  "sessions.live": "En vivo",
+  "userSettings.tabs.label": "Categoría de configuración",
+  "userSettings.tabs.all": "Todo",
+  "userSettings.tabs.credentials": "Credenciales",
+  "sessions.kpi.loadedOnly": "Solo sesiones cargadas"
 }
