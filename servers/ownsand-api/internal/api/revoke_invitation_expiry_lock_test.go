@@ -24,16 +24,18 @@ func TestRevokeInvitationExpiryAfterLockWait(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheDescribe, pgx.QueryExecModeSimpleProtocol, pgx.QueryExecModeCacheStatement} {
 		t.Run(mode.String(), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
 			expiresWhileWaiting := mode != pgx.QueryExecModeCacheStatement
 			lockNotice := make(chan struct{}, 1)
 			env := testenv.New(t, func(o *app.Options) {
+				// Fixture provisioning can wait for a shared database slot before
+				// this callback runs, so the setup work gets its own deadline.
+				setupCtx, cancelSetup := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancelSetup()
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.DefaultQueryExecMode = mode
 				if expiresWhileWaiting {
 					var canSet bool
-					if err := o.DB.Pool.QueryRow(ctx, "SELECT has_parameter_privilege(current_user, 'log_lock_waits', 'SET')").Scan(&canSet); err != nil {
+					if err := o.DB.Pool.QueryRow(setupCtx, "SELECT has_parameter_privilege(current_user, 'log_lock_waits', 'SET')").Scan(&canSet); err != nil {
 						t.Fatal(err)
 					}
 					if !canSet {
@@ -50,7 +52,7 @@ func TestRevokeInvitationExpiryAfterLockWait(t *testing.T) {
 						}
 					}
 				}
-				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				pool, err := pgxpool.NewWithConfig(setupCtx, cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -60,6 +62,10 @@ func TestRevokeInvitationExpiryAfterLockWait(t *testing.T) {
 			org := env.NewOrg("alice")
 			invID, _ := newInvitation(t, org)
 
+			// Start the scenario deadline only after provisioning and seeding, so
+			// slow fixture setup does not shorten the lock and expiry observation.
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
 			holder, err := env.DB.Pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
