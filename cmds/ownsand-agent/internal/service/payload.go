@@ -213,8 +213,10 @@ var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:
 
 // stagingPayloadName matches the temporary files that store.WriteFileAtomic
 // creates for the payload writers: payload-<digest>.exe, run-<digest>.exe and
-// the updater's run-<digest>.exe.new. The suffix is a decimal number.
-var stagingPayloadName = regexp.MustCompile(`^\.(?:payload|run)-[a-f0-9]{64}\.exe(?:\.new)?\.tmp-[0-9]+$`)
+// the updater's run-<digest>.exe.new. The suffix is a decimal number. Only the
+// working executable can carry .new: no writer stages payload-<digest>.exe.new,
+// so a file with that name belongs to someone else and stays.
+var stagingPayloadName = regexp.MustCompile(`^\.(?:payload-[a-f0-9]{64}\.exe|run-[a-f0-9]{64}\.exe(?:\.new)?)\.tmp-[0-9]+$`)
 
 // stagingSelectionName matches the temporary file that store.WriteFileAtomic
 // creates for the selection record: .selected.tmp-<n> with a decimal number.

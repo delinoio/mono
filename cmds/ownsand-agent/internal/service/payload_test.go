@@ -140,6 +140,7 @@ func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
 		".run-" + digest + ".exe.new.tmp-4294967295",
 	}
 	active := ".run-" + digest + ".exe.new.tmp-42"
+	lookalike := ".payload-" + digest + ".exe.new.tmp-7"
 	unrelated := []string{
 		"notes.txt",
 		".run-" + digest + ".exe.tmp-",
@@ -147,6 +148,9 @@ func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
 		".run-short.exe.tmp-1",
 		".other-" + digest + ".exe.tmp-1",
 		".payload-" + digest + ".exe.old.tmp-1",
+		// The updater stages only run-<digest>.exe.new, so a retained payload
+		// name with the .new suffix is not a staging file of this package.
+		lookalike,
 	}
 	old := time.Now().Add(-time.Hour)
 	for _, name := range append(append([]string{active}, stale...), unrelated...) {
@@ -175,6 +179,7 @@ func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
 			t.Errorf("%s: %v, want it kept", name, err)
 		}
 	}
+	assertPayloadBytes(t, filepath.Join(payloads.Dir, lookalike), []byte("x"))
 	// The launcher still recovers after the interrupted writes.
 	if _, err := payloads.Recover(); err != nil {
 		t.Fatal(err)
