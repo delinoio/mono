@@ -20,6 +20,8 @@ Use `delino.gateway.v1` for authenticated operations and error details. Preserve
 
 The management service exposes `Execute` at `/delino.gateway.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../gateway/OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
 
+The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. Omit these fields for manual entries.
+
 ## Storage
 
 Do not use transport messages as a plaintext credential store.

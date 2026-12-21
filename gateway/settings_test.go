@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/gateway/catalog"
 	"github.com/delinoio/mono/gateway/config"
 	"github.com/delinoio/mono/gateway/keys"
 	"github.com/delinoio/mono/gateway/metering"
+	"github.com/delinoio/mono/gateway/native"
 	"github.com/delinoio/mono/gateway/routing"
 	"github.com/delinoio/mono/gateway/secrets"
 )
@@ -29,6 +31,37 @@ func settingsCall(t *testing.T, s *state, ws, action string, params any, ok bool
 		t.Fatalf("%s: expected success %t, error %v", action, ok, err)
 	}
 	return result
+}
+
+func TestProviderPresets(t *testing.T) {
+	paths := make(map[string]bool)
+	for _, operation := range native.Operations() {
+		_, path, _ := strings.Cut(operation, " ")
+		paths[path] = true
+	}
+	for _, p := range catalog.Search("") {
+		if p.ProviderDefaults == nil {
+			continue
+		}
+		t.Run(p.ID, func(t *testing.T) {
+			input := struct {
+				Name       string
+				CreateOnly bool
+				*catalog.ProviderDefaults
+			}{p.ID, true, p.ProviderDefaults}
+			s := &state{}
+			settingsCall(t, s, "w", "provider.set", input, true)
+			got := s.space("w").Config.Providers[p.ID]
+			if got.BaseURL != p.BaseURL || got.RequiresKey != p.RequiresKey || got.Local || !slices.Equal(got.Operations, p.Operations) {
+				t.Fatalf("unexpected provider settings: %+v", got)
+			}
+			for _, path := range got.Operations {
+				if !paths[path] {
+					t.Errorf("unsupported operation: %s", path)
+				}
+			}
+		})
+	}
 }
 
 func TestSettingsCredentialScope(t *testing.T) {

@@ -32,6 +32,14 @@ import type { PageContext } from "./types";
    Providers Page
    ========================================================================== */
 
+interface ProviderPreset {
+  ID: string;
+  Name: string;
+  BaseURL?: string;
+  RequiresKey?: boolean;
+  Operations?: string[];
+}
+
 export function ProvidersPage({
   session,
   permissions,
@@ -42,7 +50,7 @@ export function ProvidersPage({
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState<"all" | "real" | "local" | "mock">("all");
   const [presetQuery, setPresetQuery] = useState("");
-  const [presets, setPresets] = useState<Values[] | null>(null);
+  const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
   const [presetBusy, setPresetBusy] = useState(false);
   const [presetError, setPresetError] = useState("");
 
@@ -58,7 +66,7 @@ export function ProvidersPage({
         "catalog.search",
         query.trim() ? { Query: query.trim() } : {},
       );
-      setPresets(asArray<Values>(res.data));
+      setPresets(asArray<ProviderPreset>(res.data));
     } catch (error) {
       setPresetError(friendly(error));
     } finally {
@@ -317,8 +325,8 @@ export function ProvidersPage({
             <div>
               <h2>Provider presets</h2>
               <p className="card-subtitle">
-                Search built-in provider definitions and pre-fill a new provider
-                form.
+                Review the endpoint, key requirement, and allowed paths before
+                saving. Add provider keys separately.
               </p>
             </div>
           </div>
@@ -347,34 +355,35 @@ export function ProvidersPage({
           )}
           {presets && presets.length > 0 ? (
             <div className="inset-list">
-              {presets.map((preset, idx) => {
-                const name = String(
-                  preset.Name ?? preset.ID ?? `preset-${idx}`,
-                );
-                const baseUrl = String(preset.BaseURL ?? "");
+              {presets.map((preset) => {
+                const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
+                const ready =
+                  BaseURL &&
+                  Operations?.length &&
+                  typeof RequiresKey === "boolean";
+                const initial: Record<string, string> = { Name: ID };
+                if (ready) {
+                  initial.BaseURL = BaseURL;
+                  initial["Operations?"] = Operations.join(", ");
+                  if (RequiresKey) initial["RequiresKey?"] = "on";
+                }
                 return (
-                  <div className="inset-row" key={name + idx}>
+                  <div className="inset-row" key={ID}>
                     <div className="entity-card-title-block">
-                      <span className="cell-strong">{name}</span>
-                      {baseUrl && (
-                        <span className="cell-mono caption">{baseUrl}</span>
-                      )}
+                      <span className="cell-strong">{Name}</span>
+                      <span className="cell-mono caption">
+                        {ready ? BaseURL : "Manual configuration required"}
+                      </span>
                     </div>
                     {canManageKeys && (
                       <button
                         type="button"
                         className="small"
                         onClick={() =>
-                          open({
-                            action: "provider.set",
-                            initial: {
-                              Name: name,
-                              BaseURL: baseUrl,
-                            },
-                          })
+                          open({ action: "provider.set", initial })
                         }
                       >
-                        Use preset
+                        {ready ? "Use preset" : "Set up manually"}
                       </button>
                     )}
                   </div>

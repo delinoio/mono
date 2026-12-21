@@ -166,6 +166,96 @@ test("a restored session can inspect records and submit a provider form", async 
   ).toMatchObject({ Name: "Local", CreateOnly: true, Mock: true });
 });
 
+test("a preset opens an editable provider draft and saves only the reviewed fields", async () => {
+  const paths = ["/v1/messages", "/v1/messages/count_tokens"];
+  const calls = mockGateway({
+    "catalog.search": [
+      {
+        ID: "anthropic",
+        Name: "Anthropic",
+        BaseURL: "https://api.anthropic.com",
+        RequiresKey: true,
+        Operations: paths,
+      },
+    ],
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByText("Providers"),
+  );
+  fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
+  await screen.findByText("https://api.anthropic.com");
+  fireEvent.click(button("Use preset"));
+  expect(document.activeElement).toBe(screen.getByDisplayValue("anthropic"));
+  expect(screen.getByDisplayValue("https://api.anthropic.com")).toBeTruthy();
+  expect(screen.getByDisplayValue(paths.join(", "))).toBeTruthy();
+  expect(
+    screen.getByRole("checkbox", {
+      name: /Require a provider key/,
+      checked: true,
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("checkbox", {
+      name: /Self-hosted provider/,
+      checked: false,
+    }),
+  ).toBeTruthy();
+  expect(calls.some((call) => call.action === "provider.set")).toBe(false);
+  enter("Name", "claude-team");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Add provider",
+    }),
+  );
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "provider.set")?.input).toEqual(
+      {
+        Name: "claude-team",
+        BaseURL: "https://api.anthropic.com",
+        RequiresKey: true,
+        Operations: paths,
+        CreateOnly: true,
+      },
+    ),
+  );
+});
+
+test("catalog listings without defaults never use a discovery URL as an endpoint", async () => {
+  mockGateway({
+    "catalog.search": [
+      {
+        ID: "amazon-bedrock",
+        Name: "Bedrock",
+        Listings: [{ URL: "https://example.org/docs" }],
+      },
+    ],
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(
+    within(screen.getByRole("navigation")).getByText("Providers"),
+  );
+  fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Set up manually" }),
+  );
+  expect(screen.queryByRole("button", { name: "Use preset" })).toBeNull();
+  expect(screen.getByDisplayValue("amazon-bedrock")).toBeTruthy();
+  expect((screen.getByLabelText("Base URL") as HTMLInputElement).value).toBe(
+    "",
+  );
+  expect(
+    screen.getByRole("checkbox", {
+      name: /Require a provider key/,
+      checked: false,
+    }),
+  ).toBeTruthy();
+});
+
 test("configuration confirmation submits exactly the previewed input", async () => {
   const calls = mockGateway({
     "config.get": { DefaultAlias: "coding-primary", TimeoutSeconds: 60 },
