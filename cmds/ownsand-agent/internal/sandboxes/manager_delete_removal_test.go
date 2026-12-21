@@ -115,13 +115,16 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 	started, block := make(chan struct{}), make(chan struct{})
 	e.rt.deleteStarted, e.rt.deleteBlock = started, block
 	release := sync.OnceFunc(func() { close(block) })
-	defer release()
+	// Register the join after newEnv so that it runs before the store and
+	// manager cleanup, whichever way the test ends.
+	var workers workerGroup
+	t.Cleanup(func() { workers.cleanup(t, release, fixtureWorkerJoinBound) })
 
 	deleted := make(chan error, 1)
-	go func() {
+	workers.start(func() {
 		_, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
 		deleted <- err
-	}()
+	})
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
@@ -138,7 +141,7 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 	seedRemovalOwnedState(t, e.st)
 
 	removed := make(chan error, 1)
-	go func() {
+	workers.start(func() {
 		if err := e.removeAllAndWipe(t.Context()); err != nil {
 			removed <- err
 			return
@@ -151,7 +154,7 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 			return
 		}
 		removed <- e.st.Reset()
-	}()
+	})
 	// Wait for RemoveAll to fence admission while Delete holds cmdMu.
 	deadline := time.Now().Add(5 * time.Second)
 	for !time.Now().After(deadline) {
@@ -189,6 +192,135 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 		t.Errorf("state after removal = %v, %v, want only %s", entries, err, store.EnrollmentLockFile)
 	}
 }
+
+// fixtureWorkerJoinBound bounds how long a test cleanup waits for the workers
+// that the test started.
+const fixtureWorkerJoinBound = 5 * time.Second
+
+// workerGroup tracks goroutines that a test starts and that use test-owned
+// state, such as the store. Completion is observable through the wait group,
+// not through the workers' result channels, so the cleanup can join workers
+// whose results the test body already consumed.
+type workerGroup struct {
+	wg sync.WaitGroup
+}
+
+// start runs fn on its own goroutine and tracks it.
+func (g *workerGroup) start(fn func()) {
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		fn()
+	}()
+}
+
+// cleanup releases the gate that blocks the workers, then waits at most bound
+// for every started worker. It reports a worker that does not finish, and
+// runs on every exit path of the test, including t.Fatal.
+func (g *workerGroup) cleanup(t testing.TB, release func(), bound time.Duration) {
+	t.Helper()
+	release()
+	finished := make(chan struct{})
+	go func() {
+		g.wg.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(bound):
+		t.Errorf("fixture workers did not finish within %v of the release", bound)
+	}
+}
+
+// TestWorkerGroupCleanupJoinsStartedWorkersBeforeEarlierCleanup checks the
+// ordering that TestRemoveAllWaitsForAdmittedDeleteBeforeWipe relies on with
+// controlled workers: a cleanup registered earlier, like the store cleanup,
+// runs only after the release and after every started worker returned.
+func TestWorkerGroupCleanupJoinsStartedWorkersBeforeEarlierCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		workers int
+		// consume reads each worker result before cleanup, like the normal
+		// path of the fixture.
+		consume bool
+	}{
+		{"only Delete started", 1, false},
+		{"both workers started", 2, false},
+		{"results consumed before cleanup", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu     sync.Mutex
+				events []string
+			)
+			record := func(event string) {
+				mu.Lock()
+				defer mu.Unlock()
+				events = append(events, event)
+			}
+			t.Run("body", func(t *testing.T) {
+				// Registered first, so it runs last, like the store cleanup.
+				t.Cleanup(func() { record("store cleanup") })
+				block := make(chan struct{})
+				release := sync.OnceFunc(func() {
+					record("release")
+					close(block)
+				})
+				var workers workerGroup
+				t.Cleanup(func() { workers.cleanup(t, release, fixtureWorkerJoinBound) })
+				results := make([]chan struct{}, tc.workers)
+				for i := range results {
+					results[i] = make(chan struct{}, 1)
+					workers.start(func() {
+						<-block
+						// Keep the worker running after the release, like
+						// Delete saving terminal state.
+						time.Sleep(20 * time.Millisecond)
+						record(fmt.Sprintf("worker %d done", i))
+						results[i] <- struct{}{}
+					})
+				}
+				if tc.consume {
+					release()
+					for _, result := range results {
+						<-result
+					}
+				}
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if len(events) < 2 || events[0] != "release" || events[len(events)-1] != "store cleanup" {
+				t.Fatalf("cleanup events = %v, want release first and store cleanup last", events)
+			}
+			if got, want := len(events), tc.workers+2; got != want {
+				t.Errorf("cleanup events = %v, want %d entries with every worker done before store cleanup", events, want)
+			}
+		})
+	}
+}
+
+func TestWorkerGroupCleanupBoundsAWorkerThatNeverFinishes(t *testing.T) {
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	var workers workerGroup
+	workers.start(func() { <-stuck })
+	rec := &failureRecorder{}
+	released := false
+	workers.cleanup(rec, func() { released = true }, 20*time.Millisecond)
+	if !released || !rec.failed {
+		t.Errorf("released = %v, failed = %v, want both true", released, rec.failed)
+	}
+}
+
+// failureRecorder is a testing.TB that records Errorf instead of failing the
+// real test.
+type failureRecorder struct {
+	testing.TB
+	failed bool
+}
+
+func (r *failureRecorder) Helper()               {}
+func (r *failureRecorder) Errorf(string, ...any) { r.failed = true }
 
 // removalOwnedFiles are the seeded state paths below the state directory that
 // device removal owns, outside the sandbox record.
