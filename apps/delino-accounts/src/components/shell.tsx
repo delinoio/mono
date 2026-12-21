@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   type BillingAccountRole,
   BillingAccountService,
@@ -24,6 +25,7 @@ import {
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { useAuth } from "../auth.tsx";
 import { suiteAppUrls } from "../config.ts";
+import { errorMessage } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useAllPages } from "../paging.ts";
 import { can, Permission } from "../roles.ts";
@@ -205,6 +207,16 @@ export const BILLING_SECTIONS: readonly {
   { id: BillingSection.Settings, title: "billingAccount.tab.settings" },
 ];
 
+enum SwitcherAction {
+  Retry = "__retry",
+  RetryContinuation = "__retry_continuation",
+  SignIn = "__sign_in",
+}
+
+function isUnauthenticated(error: unknown): boolean {
+  return error instanceof ConnectError && error.code === Code.Unauthenticated;
+}
+
 function BillingAccountSwitcher({
   currentId,
   currentName,
@@ -214,8 +226,10 @@ function BillingAccountSwitcher({
   currentName?: string;
   section: BillingSection;
 }) {
+  const auth = useAuth();
   const { navigate } = useRouter();
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const [opened, setOpened] = useState(false);
   const accounts = useAllPages(
     BillingAccountService.method.listBillingAccounts,
@@ -244,9 +258,37 @@ function BillingAccountSwitcher({
     <div className="account-switcher">
       <Menu
         onOpenChange={(open) => {
-          if (open) setOpened(true);
+          if (!open) return;
+          if (!opened) {
+            setOpened(true);
+            return;
+          }
+          if (
+            (accounts.error !== undefined &&
+              !isUnauthenticated(accounts.error)) ||
+            (accounts.refreshError !== undefined &&
+              !isUnauthenticated(accounts.refreshError))
+          ) {
+            void accounts.refetch();
+          } else if (
+            accounts.continuationError !== undefined &&
+            !isUnauthenticated(accounts.continuationError)
+          ) {
+            void accounts.retryContinuation();
+          }
         }}
         onAction={(value) => {
+          if (value === SwitcherAction.SignIn) {
+            return auth.signIn();
+          }
+          if (value === SwitcherAction.Retry) {
+            void accounts.refetch();
+            return;
+          }
+          if (value === SwitcherAction.RetryContinuation) {
+            void accounts.retryContinuation();
+            return;
+          }
           if (sameBillingAccountId(value, currentId)) return;
           const next = items.find((item) =>
             sameBillingAccountId(item.billingAccountId, value),
@@ -278,14 +320,26 @@ function BillingAccountSwitcher({
         <MenuContent align="start">
           <MenuGroup>
             <MenuGroupLabel>{t("nav.billingAccounts")}</MenuGroupLabel>
-            {accounts.isPending ? (
+            {accounts.isPending ||
+            (accounts.error !== undefined && accounts.isFetching) ? (
               <MenuItem value="__loading" disabled>
                 {t("billingAccounts.loading")}
               </MenuItem>
-            ) : accounts.error ? (
-              <MenuItem value="__error" disabled>
-                {t("billingAccounts.title")}
-              </MenuItem>
+            ) : accounts.error !== undefined ? (
+              <>
+                <MenuItem value="__error" disabled>
+                  {errorMessage(accounts.error, i18n)}
+                </MenuItem>
+                {isUnauthenticated(accounts.error) ? (
+                  <MenuItem value={SwitcherAction.SignIn}>
+                    {t("auth.signInWithDelino")}
+                  </MenuItem>
+                ) : (
+                  <MenuItem value={SwitcherAction.Retry} closeOnSelect={false}>
+                    {t("common.tryAgain")}
+                  </MenuItem>
+                )}
+              </>
             ) : (
               <>
                 {items.map((account) => (
@@ -296,10 +350,25 @@ function BillingAccountSwitcher({
                     {account.name}
                   </MenuItem>
                 ))}
-                {accounts.isLoadingMore ? (
+                {accounts.isLoadingMore ||
+                (accounts.continuationError !== undefined &&
+                  accounts.isFetching) ? (
                   <MenuItem value="__loading_more" disabled>
                     {t("common.loadingMore")}
                   </MenuItem>
+                ) : accounts.continuationError !== undefined ? (
+                  isUnauthenticated(accounts.continuationError) ? (
+                    <MenuItem value={SwitcherAction.SignIn}>
+                      {t("auth.signInWithDelino")}
+                    </MenuItem>
+                  ) : (
+                    <MenuItem
+                      value={SwitcherAction.RetryContinuation}
+                      closeOnSelect={false}
+                    >
+                      {t("common.tryAgain")}
+                    </MenuItem>
+                  )
                 ) : null}
               </>
             )}

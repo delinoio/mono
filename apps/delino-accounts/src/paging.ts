@@ -43,6 +43,8 @@ export interface AllPages<Item> {
   items: Item[];
   /** The first page is still loading. */
   isPending: boolean;
+  /** Any page request or refresh for this list is currently in flight. */
+  isFetching: boolean;
   /**
    * The first request failed, so no item has loaded. Retrying it reads the
    * list again from the first page.
@@ -322,6 +324,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   return {
     items,
     isPending: query.isPending,
+    isFetching: fetchStatus === "fetching",
     error: query.isLoadingError ? query.error : undefined,
     // TanStack Query reports a failed next page as `isFetchNextPageError` and
     // not as `isRefetchError` (the observer excludes it), so the two errors
