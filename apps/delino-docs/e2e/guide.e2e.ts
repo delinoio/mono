@@ -2599,6 +2599,9 @@ describe("brand colors", () => {
       browser,
     }) => {
       await app.open("/");
+      // The development server renders the home page on the client, so the hero
+      // button does not exist until React has mounted after the load event.
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
       await browser.evaluate(installColorKit());
       await browser.evaluate(
         ({ selector, image }) => {
