@@ -20,6 +20,14 @@ For `catalog.search`, match original listings and aliases against the canonical 
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.
 
+### Embedding
+
+A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.
+
+The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. The standalone command does not select this mode or accept external subjects.
+
+For a Hybrid publisher, validate the structure of the complete settings map before publication. Credential names can refer only to one provider per workspace. The installation remains authoritative for the actual bindings, workspace membership and exact provider registry.
+
 ## Storage
 
 Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
@@ -73,9 +81,3 @@ Update this contract and affected consumers when interfaces, persistence or perm
 ## References
 
 [Project](project-delino-gateway.md) · [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md)
-
-## Embedding
-
-A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.
-
-The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. The standalone command does not select this mode or accept external subjects.

@@ -23,6 +23,8 @@ Only a verified Logto user can manage hosted workspaces. A manager can issue a v
 
 This preview uses customer-paid provider accounts. The service tracks provider costs in micro-USD for workspace budgets. It charges no Delino fees and needs no billing link. Account settings and billing belong to [Delino Accounts](project-delino-accounts.md).
 
+Customers can also keep inference on a self-hosted installation. Its owner registers it with Cloud after Logto authentication. An installation-specific token authorizes only policy fetch and signed event submission for that ID. An independent signing key authenticates status and aggregate usage. Neither credential grants management or inference access. Keep provider secrets and inference data local.
+
 ## Change Policy
 
 Update the API contract with changes to authorization, persistence and provider handling. Keep hosted dependencies out of the standalone command.

@@ -18,6 +18,16 @@ Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call
 
 Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity.
 
+### Hybrid management
+
+`CloudService` requires the same Logto user scope as hosted management. Each installation belongs to the registering subject. Only that user can list, inspect, publish, rotate or revoke it. Registration and rotation disclose a new random token and a separate 32-byte signing key once. Rotation invalidates both old credentials. Revocation is permanent. It stops renewals and delivery. A disconnected installation can still serve until its last lease expires.
+
+Publish a complete JSON map from local workspace IDs to Gateway settings, at most 2 MiB. Use version zero on first publication. Each matching update increments the version. A stale update fails. Never include credential values or customer inputs. The installation validates the complete policy, including the local provider registry and credential names. Each successful Fetch renews a five-minute lease on the current bytes. A local shorter cap still applies.
+
+Only an installation token for the requested ID authorizes Fetch and Deliver. Deliver also verifies the v1 HMAC. The server stores the event digest and updates status or adds a closed UTC hour's delta in one transaction. Identical retries succeed without changing totals. Reuse of an ID with different data fails. The most recent status includes the receipt time. GetInstallation returns up to 168 usage hours newest first. Use the oldest returned hour as the exclusive upper bound for the next page. Provider totals do not create a Delino charge.
+
+Use forward-only Goose migrations at startup with a direct PostgreSQL session. The installation table stores the token digest, encrypted signing key and policy. Keep event digests for the installation lifetime so delayed retries remain idempotent. The database contains aggregate counts and costs only for Hybrid installations.
+
 ## Storage
 
 Use a dedicated database and the same 32-byte encryption key on all replicas. The shared store initializes the versioned `delino-gateway-managed` row under an advisory lock. It encrypts the snapshot and serializes writes across all workspaces. This limits throughput. Size the preview for the retained state. Keep daily database backups and retain the key separately. Restore both together before accepting traffic. The default request, usage, audit and idempotency retention periods are 30 days, 365 days, 365 days and 24 hours respectively.

@@ -120,7 +120,12 @@ func run(ctx context.Context, c config) error {
 		return errors.New("database")
 	}
 	defer engine.Close()
-	api := &server{engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
+	control, err := openControl(ctx, c.database, c.key)
+	if err != nil {
+		return errors.New("hybrid database")
+	}
+	defer control.pool.Close()
+	api := &server{control: control, engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
 	if err != nil {
 		return errors.New("listen")

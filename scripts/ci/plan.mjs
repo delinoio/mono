@@ -268,11 +268,12 @@ const goWorkspaceInputs = new Set([
   "pnpm-workspace.yaml",
 ]);
 
-// The accounts-api, ownsand-api and sandrun-api schema migrations, embedded into
+// The API schema migrations, embedded into
 // each service and applied by the Postgres-backed tests (and the OwnSand
 // end-to-end suite) that the go-test job runs.
 const goMigrations = [
   "servers/accounts-api/internal/db/migrations/",
+  "servers/gateway-api/internal/db/migrations/",
   "servers/ownsand-api/internal/db/migrations/",
   "servers/sandrun-api/internal/db/migrations/",
 ];

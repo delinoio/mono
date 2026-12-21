@@ -66,3 +66,34 @@ func applyPolicy(s *state, rev hybrid.Revision, now time.Time) error {
 		return nil
 	})
 }
+
+// ValidateHybridConfiguration checks the policy before publication without
+// asking for local secrets. The installation checks the inferred bindings
+// against its own credential and provider registries during Apply.
+func ValidateHybridConfiguration(raw []byte) error {
+	var changes map[string]*settings
+	if decode(raw, &changes) != nil || len(changes) == 0 {
+		return errInvalid
+	}
+	for ws, cfg := range changes {
+		if cfg == nil || !settingName(ws) {
+			return errInvalid
+		}
+		sp := space{Config: *cfg, Credentials: map[string]credential{}}
+		for _, a := range cfg.Aliases {
+			for _, r := range a.Routes {
+				if r.Key == "" {
+					continue
+				}
+				if previous, ok := sp.Credentials[r.Key]; ok && previous.Provider != r.Provider {
+					return errInvalid
+				}
+				sp.Credentials[r.Key] = credential{Provider: r.Provider}
+			}
+		}
+		if validateSettings(*cfg, &sp, ws) != nil {
+			return errInvalid
+		}
+	}
+	return nil
+}

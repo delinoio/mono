@@ -18,12 +18,17 @@ import (
 )
 
 type server struct {
+	control   *controlPlane
 	engine    *gateway.Managed
 	validator *logtojwt.Validator
 }
 
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.control != nil {
+		mux.Handle(gatewayv1connect.NewCloudServiceHandler(s, connect.WithReadMaxBytes(4<<20)))
+		mux.Handle(gatewayv1connect.NewHybridServiceHandler(s, connect.WithReadMaxBytes(4096)))
+	}
 	mux.Handle(gatewayv1connect.NewManagementServiceHandler(s, connect.WithReadMaxBytes(4<<20)))
 	for _, path := range []string{"/v1/", "/v1beta/", "/api/v1/"} {
 		mux.HandleFunc(path, s.engine.Infer)
@@ -31,7 +36,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		if s.engine.Ping(ctx) != nil {
+		if s.engine.Ping(ctx) != nil || (s.control != nil && s.control.pool.Ping(ctx) != nil) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
