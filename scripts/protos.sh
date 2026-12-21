@@ -302,7 +302,14 @@ restore_bindings() {
 # the path absolute and physical in every other case.
 make_scratch_dir() {
   local created
-  created="$(mktemp -d)" || return 1
+  # macOS mktemp prefers the Darwin user directory over TMPDIR when it
+  # builds its own template. Keep staging and recovery files under the
+  # caller's TMPDIR on every platform that supports explicit templates.
+  if [[ -n "${TMPDIR:-}" ]]; then
+    created="$(mktemp -d -- "${TMPDIR%/}/protos.XXXXXXXXXX")" || return 1
+  else
+    created="$(mktemp -d)" || return 1
+  fi
   # Register the directory for cleanup before resolving it, so a failure
   # below does not leave it behind.
   scratch_dir="$created"
