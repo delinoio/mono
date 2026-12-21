@@ -6,6 +6,7 @@ package dataplane
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -21,6 +22,98 @@ func installShutdownConn(t *testing.T, flush time.Duration, ch *fakeChannel) (*D
 	t.Cleanup(cancel)
 	d.relay.ctx, d.relay.cancel = ctx, cancel
 	return d, c
+}
+
+// queueRead is the outcome of one bounded read from an outbound queue.
+type queueRead int
+
+const (
+	// queueReadFrame means the queue yielded a value; it may be nil.
+	queueReadFrame queueRead = iota
+	// queueReadClosed means the queue was closed before it yielded a value.
+	queueReadClosed
+	// queueReadExpired means the shared deadline fired first.
+	queueReadExpired
+)
+
+// readQueued receives one value from out and gives up when expiry fires, so
+// a missing frame cannot block the test before it reaches its cleanup.
+func readQueued(out <-chan *ownsandv1.DataFrame, expiry <-chan time.Time) (*ownsandv1.DataFrame, queueRead) {
+	select {
+	case f, ok := <-out:
+		if !ok {
+			return nil, queueReadClosed
+		}
+		return f, queueReadFrame
+	case <-expiry:
+		return nil, queueReadExpired
+	}
+}
+
+// expectTerminalThenMarker reads the terminal frame and then the nil flush
+// marker from out under one shared deadline. Each failure names the stage
+// that failed. Only a nil value from an open queue counts as the marker.
+func expectTerminalThenMarker(out <-chan *ownsandv1.DataFrame, expiry <-chan time.Time, terminal *ownsandv1.DataFrame) error {
+	f, status := readQueued(out, expiry)
+	switch status {
+	case queueReadExpired:
+		return fmt.Errorf("terminal frame missing: the queue yielded nothing before the deadline")
+	case queueReadClosed:
+		return fmt.Errorf("outbound queue closed before the terminal frame")
+	}
+	if f != terminal {
+		return fmt.Errorf("writer got %v, want the queued terminal frame", f)
+	}
+	f, status = readQueued(out, expiry)
+	switch status {
+	case queueReadExpired:
+		return fmt.Errorf("flush marker missing: the queue yielded nothing before the deadline")
+	case queueReadClosed:
+		return fmt.Errorf("outbound queue closed where the flush marker was expected")
+	}
+	if f != nil {
+		return fmt.Errorf("writer got %v, want the nil flush marker", f)
+	}
+	return nil
+}
+
+// TestExpectTerminalThenMarkerReportsEachStage checks that the bounded reads
+// report a missing terminal frame, a missing marker, a closed queue and a
+// non-nil value where the marker belongs as distinct failures.
+func TestExpectTerminalThenMarkerReportsEachStage(t *testing.T) {
+	t.Parallel()
+	terminal := &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END}
+	other := &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END}
+	tests := []struct {
+		name string
+		feed func(out chan *ownsandv1.DataFrame)
+		want string
+	}{
+		{"healthy", func(out chan *ownsandv1.DataFrame) { out <- terminal; out <- nil }, ""},
+		{"missing_terminal", func(out chan *ownsandv1.DataFrame) {}, "terminal frame missing: the queue yielded nothing before the deadline"},
+		{"missing_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal }, "flush marker missing: the queue yielded nothing before the deadline"},
+		{"closed_before_terminal", func(out chan *ownsandv1.DataFrame) { close(out) }, "outbound queue closed before the terminal frame"},
+		{"closed_at_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal; close(out) }, "outbound queue closed where the flush marker was expected"},
+		{"frame_at_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal; out <- other }, fmt.Sprintf("writer got %v, want the nil flush marker", other)},
+		{"wrong_terminal", func(out chan *ownsandv1.DataFrame) { out <- other }, fmt.Sprintf("writer got %v, want the queued terminal frame", other)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			out := make(chan *ownsandv1.DataFrame, 4)
+			tt.feed(out)
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			err := expectTerminalThenMarker(out, timer.C, terminal)
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 // TestRelayCloseFinishesBoundedFlushOnOrderlyShutdown checks that Close after
@@ -55,11 +148,19 @@ func TestRelayCloseFinishesBoundedFlushOnOrderlyShutdown(t *testing.T) {
 		}
 		// Release the writer: it sends the queued frame, reaches the marker
 		// and closes the request side, and the control plane ends the call.
-		if f := <-c.out; f != terminal {
-			t.Fatalf("writer got %v, want the queued terminal frame", f)
-		}
-		if f := <-c.out; f != nil {
-			t.Fatalf("writer got %v, want the nil flush marker", f)
+		// One local deadline bounds both queue reads. A failure cancels the
+		// connection and joins Close within a bounded cleanup window before it
+		// reports, so a missing frame cannot hang the subtest.
+		readDeadline := time.NewTimer(5 * time.Second)
+		defer readDeadline.Stop()
+		if err := expectTerminalThenMarker(c.out, readDeadline.C, terminal); err != nil {
+			c.cancel()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Errorf("Close did not return within the cleanup window after the failure")
+			}
+			t.Fatal(err)
 		}
 		select {
 		case <-d.relay.ctx.Done():
