@@ -277,12 +277,23 @@ func outboxRows(t *testing.T, env *testenv.Env, orgID string) []usageOutboxRow {
 	return out
 }
 
+// parkBillingWorkers sets the billing timers of a test instance to one hour,
+// longer than any test timeout, so that the periodic usage writer and the
+// reporter never run during a test. Only an explicit flush then persists the
+// pending usage counts.
+func parkBillingWorkers(o *app.Options) {
+	o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
+}
+
 // TestDeleteOrganizationKeepsUsage checks that the usage of a deleted
 // organization stays: its persisted counter rows and its unreported outbox
 // rows survive the deletion, and the deletion call itself stays counted.
 func TestDeleteOrganizationKeepsUsage(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// Park the periodic writer: a flush between the deletion and the direct
+	// reads below would persist the deletion's own Class A unit early and
+	// make the three-call check see four.
+	env := testenv.New(t, parkBillingWorkers)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 
@@ -468,9 +479,7 @@ func TestFinalUsageFlushClosesRecorder(t *testing.T) {
 	t.Parallel()
 	// Park the periodic writer so that only FlushUsageFinal can persist the
 	// pending counts, and read them back without any further flush.
-	env := testenv.New(t, func(o *app.Options) {
-		o.BillingTiming = &billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
-	})
+	env := testenv.New(t, parkBillingWorkers)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	if _, err := org.OwnerClient.Organization.GetOrganization(ctx, connect.NewRequest(&ownsandv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
