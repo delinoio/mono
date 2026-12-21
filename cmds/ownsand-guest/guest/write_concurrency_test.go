@@ -4,6 +4,7 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -139,7 +140,7 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 				}
 			}
 			first := sendWriteAsync(h, blocked)
-			waitStarted(t, started)
+			waitStartedAs(t, started, stageLinkEntry)
 			for _, req := range []*ownsandv1.WriteFileRequest{existing, fresh} {
 				if _, err := h.write(req); err != nil {
 					t.Fatal(err)
@@ -305,6 +306,14 @@ func TestWriteContentionProbe(t *testing.T) {
 	}
 }
 
+// Stage names that the write admission tests pass to waitStartedAs and
+// waitClosedAs, so that a missing signal names the stage that did not happen.
+const (
+	stageLinkEntry       = "staging link entry"
+	expiryRemovalEntry   = "expiry removal entry"
+	firstSweepCompletion = "first sweep completion"
+)
+
 func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -337,7 +346,7 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 		h.srv.Sweep()
 		close(swept)
 	}()
-	waitStarted(t, started)
+	waitStartedAs(t, started, expiryRemovalEntry)
 	retry := sendWriteAsync(h, expiring)
 	// The retry must wait on the entry lock while the sweep holds it for the
 	// paused cleanup; a retry that reaches the entry after the sweep would pass
@@ -351,7 +360,7 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 		}
 	}
 	release()
-	waitClosed(t, swept)
+	waitClosedAs(t, swept, firstSweepCompletion)
 	if err := waitWrite(t, retry); err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("retry during expiry = %v", err)
 	}
@@ -389,5 +398,62 @@ func TestWriteExpiryRetryContentionProbe(t *testing.T) {
 	}
 	if waitContended(contended, 50*time.Millisecond) {
 		t.Fatal("a retry after the sweep reported contention on the entry lock")
+	}
+}
+
+// recordingReporter records the message of the first Fatal call and stops the
+// caller like testing.T.Fatal does.
+type recordingReporter struct {
+	message string
+	failed  bool
+}
+
+type recordedFatal struct{}
+
+func (r *recordingReporter) Helper() {}
+
+func (r *recordingReporter) Fatal(args ...any) {
+	r.failed = true
+	r.message = fmt.Sprint(args...)
+	panic(recordedFatal{})
+}
+
+// waitSignalOutcome runs waitSignal against a fake reporter and returns what
+// the reporter recorded.
+func waitSignalOutcome(ch <-chan struct{}, limit time.Duration, what string) (r recordingReporter) {
+	defer func() {
+		if p := recover(); p != nil {
+			if _, ok := p.(recordedFatal); !ok {
+				panic(p)
+			}
+		}
+	}()
+	waitSignal(&r, ch, limit, what)
+	return r
+}
+
+// TestWriteStageWaitNamesTheMissingSignal withholds each stage signal of the
+// write admission tests and checks that the fatal message names the stage,
+// while the shared helpers keep the snapshot message.
+func TestWriteStageWaitNamesTheMissingSignal(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ stage, want string }{
+		{stageLinkEntry, "timed out waiting for staging link entry"},
+		{expiryRemovalEntry, "timed out waiting for expiry removal entry"},
+		{firstSweepCompletion, "timed out waiting for first sweep completion"},
+		{"the snapshot", "timed out waiting for the snapshot"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			t.Parallel()
+			got := waitSignalOutcome(make(chan struct{}), time.Millisecond, tc.stage)
+			if !got.failed || got.message != tc.want {
+				t.Fatalf("withheld signal reported failed=%v message=%q, want %q", got.failed, got.message, tc.want)
+			}
+		})
+	}
+	closed := make(chan struct{})
+	close(closed)
+	if got := waitSignalOutcome(closed, time.Millisecond, stageLinkEntry); got.failed {
+		t.Fatalf("closed channel reported %q", got.message)
 	}
 }
