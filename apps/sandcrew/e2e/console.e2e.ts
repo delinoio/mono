@@ -2691,11 +2691,13 @@ describe("chat view", () => {
         `${filler}\n\nSticky reference[^sticky].\n\n${filler}\n\n[^sticky]: Sticky note text.`,
       );
       await send.tap();
+      // The mock echoes the full message, providing space below the footnote.
+      // Wait for the turn to finish so following new output cannot scroll
+      // the transcript back to the end during the jump.
       await expect(
-        browser.locator('.chat-user .markdown:has-text("Sticky reference")'),
+        browser.locator('.chat-agent .markdown:has-text("Sticky reference")'),
       ).toBeVisible();
-      await composer.fill(filler);
-      await send.tap();
+      await expect(screen.getByRole("button", "Stop")).toHaveCount(0);
 
       const message = '.chat-user .markdown:has-text("Sticky reference")';
       const reference = browser.locator(`${message} a[data-footnote-ref]`);
