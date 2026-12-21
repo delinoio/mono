@@ -52,14 +52,7 @@ import {
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   invalidateServices,
   isAgentIntegrationAbsent,
@@ -111,9 +104,8 @@ enum IntegrationTab {
   Agents = "agents",
 }
 
-function readIntegrationTab(): IntegrationTab {
-  if (typeof window === "undefined") return IntegrationTab.All;
-  const value = new URLSearchParams(window.location.search).get("tab");
+function readIntegrationTab(search: string): IntegrationTab {
+  const value = new URLSearchParams(search).get("tab");
   if (
     value === IntegrationTab.OwnSand ||
     value === IntegrationTab.GitHub ||
@@ -128,25 +120,22 @@ function readIntegrationTab(): IntegrationTab {
 export function IntegrationsPage() {
   const { t, plural } = useI18n();
   const { organizationId, role } = useOrg();
+  const { search, navigate } = useRouter();
   const transport = useTransport();
   const admin = can(role, Permission.ManageIntegrations);
-  const [tab, setTab] = useState<IntegrationTab>(readIntegrationTab);
-
-  useEffect(() => {
-    const onPop = () => setTab(readIntegrationTab());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  const tab = readIntegrationTab(search);
 
   const selectTab = (next: IntegrationTab) => {
-    setTab(next);
     const url = new URL(window.location.href);
     if (next === IntegrationTab.All) {
       url.searchParams.delete("tab");
     } else {
       url.searchParams.set("tab", next);
     }
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    navigate(url.pathname + url.search + url.hash, {
+      replace: true,
+      preserveScroll: true,
+    });
   };
 
   // Share the exact query keys of the three sections below so the summary

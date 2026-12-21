@@ -14102,3 +14102,66 @@ describe("dev sessions quick start", () => {
     );
   });
 });
+
+describe("integrations tab URL sync", () => {
+  test("resets the selected category when in-app navigation clears ?tab=", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/integrations`);
+    await screen.findByRole("heading", { name: "Integrations", level: 1 });
+    await screen.findByRole("heading", { name: "OwnSand link", level: 2 });
+
+    const tabs = screen.getByRole("radiogroup", {
+      name: "Integration category",
+    });
+    await click(within(tabs).getByRole("radio", { name: "GitHub" }));
+    expect(window.location.search).toBe("?tab=github");
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "GitHub", level: 2 }),
+    ).toBeTruthy();
+
+    // Clicking the Integrations sidebar link pushes the base URL without ?tab=.
+    const nav = screen.getByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Integrations" }));
+    expect(window.location.search).toBe("");
+    expect(
+      screen.getByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Agent integrations", level: 2 }),
+    ).toBeTruthy();
+
+    // Clicking the invalid-link banner's Go to integrations restores OwnSand.
+    await click(within(tabs).getByRole("radio", { name: "Coding agents" }));
+    expect(window.location.search).toBe("?tab=agents");
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+
+    const banner = await screen.findByRole("alert", { name: "OwnSand link" });
+    await click(
+      within(banner).getByRole("link", { name: "Go to integrations" }),
+    );
+    expect(window.location.search).toBe("");
+    expect(
+      screen.getByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeTruthy();
+
+    // Browser history popstate back to ?tab=github selects GitHub again.
+    await act(async () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/orgs/${MOCK_IDS.northwind}/integrations?tab=github`,
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(
+      screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "GitHub", level: 2 }),
+    ).toBeTruthy();
+  });
+});
