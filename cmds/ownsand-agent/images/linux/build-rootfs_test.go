@@ -430,6 +430,15 @@ func TestRelativeTmpdirCompileFailureKeepsThePreviousOutput(t *testing.T) {
 	b.requireNoScratch()
 }
 
+// requireBelow fails unless target is inside dir. The build script resolves
+// its scratch directory with `pwd -P`, so callers pass the physical form of dir.
+func requireBelow(t *testing.T, target, dir string) {
+	t.Helper()
+	if !strings.HasPrefix(target, dir+string(os.PathSeparator)) {
+		t.Fatalf("go build -o = %q, want a path below %q", target, dir)
+	}
+}
+
 func TestAbsoluteTmpdirStillCompilesTheHelper(t *testing.T) {
 	t.Parallel()
 	requireMkfs(t)
@@ -438,9 +447,31 @@ func TestAbsoluteTmpdirStillCompilesTheHelper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the build failed: %v\n%s", err, out)
 	}
-	if !strings.HasPrefix(target, filepath.Join(b.dir, "tmp")+string(os.PathSeparator)) {
-		t.Fatalf("go build -o = %q, want a path below the absolute TMPDIR", target)
+	// The script reports the physical scratch path, and the test directory can
+	// sit under a symlink (for example /var on macOS), so compare physical paths.
+	requireBelow(t, target, physicalPath(t, filepath.Join(b.dir, "tmp")))
+}
+
+// An absolute TMPDIR that reaches the scratch directory through a symlink must
+// still compile the helper under the physical directory, not under the link.
+func TestAbsoluteSymlinkedTmpdirCompilesTheHelperUnderThePhysicalDirectory(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	link := filepath.Join(t.TempDir(), "tmp-link")
+	if err := os.Symlink(filepath.Join(b.dir, "tmp"), link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
 	}
+	out, target, err := b.runRelative("TMPDIR=" + link)
+	if err != nil {
+		t.Fatalf("the build failed: %v\n%s", err, out)
+	}
+	physical := physicalPath(t, filepath.Join(b.dir, "tmp"))
+	requireBelow(t, target, physical)
+	if strings.HasPrefix(target, link+string(os.PathSeparator)) {
+		t.Fatalf("go build -o = %q, want the physical path, not the symlink %q", target, link)
+	}
+	b.requireNoScratchIn("tmp")
 }
 
 // A TMPDIR that begins with a hyphen is a relative path like any other. The
