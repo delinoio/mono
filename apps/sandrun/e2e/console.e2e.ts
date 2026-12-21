@@ -1290,9 +1290,10 @@ function measureOrganizationHeading() {
   const navigation = document.querySelector(
     '[aria-label="Organization"].sidenav',
   );
-  const heading = navigation?.querySelector(".sidenav-org");
+  const header = navigation?.querySelector(".sidenav-org-header");
+  const heading = header?.querySelector(".sidenav-org");
   const name = heading?.firstChild;
-  const role = heading?.querySelector(".muted");
+  const role = header?.querySelector(".dui-badge");
   if (!navigation || !name || !role) {
     throw new Error("Missing organization name or role in the navigation");
   }
@@ -1314,7 +1315,7 @@ function measureOrganizationHeading() {
 
   return {
     nameLines: lines(nameRects),
-    headingLines: lines([...nameRects, ...roleRects]),
+    roleLines: lines(roleRects),
     nameFits: fits(nameRects),
     roleFits: fits(roleRects),
     documentFits: root.scrollWidth === root.clientWidth,
@@ -1487,7 +1488,7 @@ describe("organization layout", () => {
     for (const width of [320, 390, 760]) {
       await browser.setViewport({ width, height: 844 });
       const layout = await browser.evaluate(() => {
-        const list = document.querySelector(".sidenav ul");
+        const list = document.querySelector(".sidenav .dui-sidebar-groups");
         if (!list) throw new Error("Missing organization section list");
         const root = document.documentElement;
         return {
@@ -1509,7 +1510,8 @@ describe("organization layout", () => {
         "auto",
       );
       const heading = await browser.evaluate(measureOrganizationHeading);
-      expect(heading.headingLines, `${width}px short heading`).toBe(1);
+      expect(heading.nameLines, `${width}px short name`).toBe(1);
+      expect(heading.roleLines, `${width}px role badge`).toBe(1);
       expect(
         heading.nameFits && heading.roleFits,
         `${width}px heading fits`,
@@ -1517,7 +1519,7 @@ describe("organization layout", () => {
     }
   });
 
-  test("keeps the 220 px vertical navigation column at desktop widths", async ({
+  test("keeps the 240 px vertical navigation column at desktop widths", async ({
     app,
     screen,
     browser,
@@ -1545,13 +1547,14 @@ describe("organization layout", () => {
         };
       });
 
-      expect(layout.columnWidth, `${width}px navigation column`).toBe(220);
+      expect(layout.columnWidth, `${width}px navigation column`).toBe(240);
       expect(
         layout.secondTop,
         `${width}px section list`,
       ).toBeGreaterThanOrEqual(layout.firstBottom);
       const heading = await browser.evaluate(measureOrganizationHeading);
-      expect(heading.headingLines, `${width}px short heading`).toBe(1);
+      expect(heading.nameLines, `${width}px short name`).toBe(1);
+      expect(heading.roleLines, `${width}px role badge`).toBe(1);
       expect(
         heading.nameFits && heading.roleFits,
         `${width}px heading fits`,
