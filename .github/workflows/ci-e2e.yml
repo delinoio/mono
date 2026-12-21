@@ -30,6 +30,8 @@ jobs:
           - sandrun-1
           - sandrun-2
           - sandrun-3
+          - sandrun-4
+          - delino-accounts
           - other
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -86,11 +88,18 @@ jobs:
           args=(--reporter 'list,junit')
           # The exclusions keep new suites in CI without a second app list.
           case "$SUITE" in
-            ownsand-[123]|sandrun-[123])
-              filters=("--filter=./apps/${SUITE%-*}")
+            ownsand-[123])
+              filters=(--filter=./apps/ownsand)
               args+=(--shard "${SUITE##*-}/3")
               ;;
-            other) filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun') ;;
+            sandrun-[1234])
+              filters=(--filter=./apps/sandrun)
+              args+=(--shard "${SUITE##*-}/4")
+              ;;
+            delino-accounts) filters=(--filter=./apps/delino-accounts) ;;
+            other)
+              filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun' '--filter=!./apps/delino-accounts')
+              ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;
           esac
           # Pull requests from forks receive no secrets. Agent steps need the
