@@ -280,7 +280,10 @@ func (w *devinWorld) assertNoRelease(t *testing.T, sessionID string) {
 
 func TestDevinClaimLossAfterDispatchWins(t *testing.T) {
 	t.Parallel()
-	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	// Dispatch holds one pool connection at the fixture gate while the loss
+	// handler waits on its SQL lock, so a second one must exist at
+	// pool_max_conns=1.
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, testenv.WithPoolCapacityAtLeast(t, 2))
 	warm := w.warmRunner(t)
 	ctx := t.Context()
 	// Pause dispatch after it locks the request but before it commits STARTING.
