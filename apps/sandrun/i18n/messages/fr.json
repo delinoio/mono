@@ -662,7 +662,8 @@
   "topBar.apps.accounts": "Facturation et compte",
   "integrations.summary.ownSandActive": "Pool d’appareils connecté pour la répartition",
   "integrations.summary.ownSandInvalid": "Clé API refusée — répartition en pause",
-  "devSessions.quickStart.profileHint": "Remplacez {placeholder} par un profil de session de développement depuis {link}, ou listez les profils avec {command}.",
+  "devSessions.quickStart.profileHint": "Remplacez {placeholder} par un profil de session de développement ({link}), ou listez les profils avec {command}.",
   "apiKeys.empty.activeLoadedTitle": "Aucune clé active dans les pages chargées",
-  "apiKeys.empty.activeLoadedDescription": "D’autres clés API sont disponibles. Utilisez Afficher plus ci-dessous pour charger d’autres pages, ou créez une nouvelle clé ci-dessus."
+  "apiKeys.empty.activeLoadedDescription": "D’autres clés API sont disponibles. Utilisez Afficher plus ci-dessous pour charger d’autres pages, ou créez une nouvelle clé ci-dessus.",
+  "devSessions.quickStart.profilesLink": "Voir les profils d’exécuteur"
 }

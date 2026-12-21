@@ -662,7 +662,8 @@
   "topBar.apps.accounts": "Billing & account",
   "integrations.summary.ownSandActive": "Device pool connected for dispatch",
   "integrations.summary.ownSandInvalid": "API key rejected — dispatch paused",
-  "devSessions.quickStart.profileHint": "Replace {placeholder} with a dev session profile from {link}, or list profiles with {command}.",
+  "devSessions.quickStart.profileHint": "Replace {placeholder} with a dev session profile ({link}), or list profiles with {command}.",
   "apiKeys.empty.activeLoadedTitle": "No active keys in the loaded pages",
-  "apiKeys.empty.activeLoadedDescription": "More API keys are available. Use Show more below to load additional pages, or create a new key above."
+  "apiKeys.empty.activeLoadedDescription": "More API keys are available. Use Show more below to load additional pages, or create a new key above.",
+  "devSessions.quickStart.profilesLink": "View runner profiles"
 }

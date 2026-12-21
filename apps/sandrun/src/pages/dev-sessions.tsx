@@ -176,7 +176,7 @@ export function DevSessionsPage() {
                 placeholder: <code>{"<profile-name>"}</code>,
                 link: (
                   <Link to={orgPath(RouteId.Profiles, organizationId)}>
-                    {t("nav.profiles")}
+                    {t("devSessions.quickStart.profilesLink")}
                   </Link>
                 ),
                 command: <code>sandrun session profiles</code>,

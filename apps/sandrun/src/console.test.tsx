@@ -14097,7 +14097,7 @@ describe("dev sessions quick start", () => {
       within(quickStart).getByText("sandrun session profiles"),
     ).toBeTruthy();
     const profilesLink = within(quickStart).getByRole("link", {
-      name: "Runner profiles",
+      name: "View runner profiles",
     });
     expect(profilesLink.getAttribute("href")).toBe(
       `/orgs/${MOCK_IDS.acme}/profiles`,

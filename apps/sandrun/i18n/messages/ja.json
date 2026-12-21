@@ -662,7 +662,8 @@
   "topBar.apps.accounts": "請求とアカウント",
   "integrations.summary.ownSandActive": "ディスパッチ用のデバイスプールが接続済み",
   "integrations.summary.ownSandInvalid": "API キーが拒否されました — ディスパッチ停止中",
-  "devSessions.quickStart.profileHint": "{placeholder} を {link} の開発セッションプロファイルに置き換えるか、{command} でプロファイル一覧を確認してください。",
+  "devSessions.quickStart.profileHint": "{placeholder} を開発セッションプロファイルに置き換えるか（{link}）、{command} でプロファイル一覧を確認してください。",
   "apiKeys.empty.activeLoadedTitle": "読み込んだページに有効なキーはありません",
-  "apiKeys.empty.activeLoadedDescription": "さらに API キーがあります。下の「さらに表示」で追加のページを読み込むか、上から新しいキーを作成してください。"
+  "apiKeys.empty.activeLoadedDescription": "さらに API キーがあります。下の「さらに表示」で追加のページを読み込むか、上から新しいキーを作成してください。",
+  "devSessions.quickStart.profilesLink": "ランナープロファイルを見る"
 }
