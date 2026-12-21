@@ -1,5 +1,15 @@
 # @apps/sandrun
 
+## 0.2.0
+
+### Minor Changes
+
+- 1a7b170: Redesign the SandRun console with the unified Delino Suite shell, grouped navigation, KPI summaries, resource meters, integration status cards, and runner profile cards.
+
+### Patch Changes
+
+- 1389c03: Start Logto sign-in automatically when someone opens the app without a session. Keep manual retry and stay signed out after explicit sign-out.
+
 ## 0.1.1
 
 ### Patch Changes

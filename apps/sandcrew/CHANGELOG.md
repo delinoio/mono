@@ -1,5 +1,15 @@
 # @apps/sandcrew
 
+## 0.1.0
+
+### Minor Changes
+
+- 7639947: Redesign the SandCrew console with the unified Delino Suite shell, grouped navigation, session KPI cards, structured new-session form, and tabbed user settings.
+
+### Patch Changes
+
+- 1389c03: Start Logto sign-in automatically when someone opens the app without a session. Keep manual retry and stay signed out after explicit sign-out.
+
 ## 0.0.2
 
 ### Patch Changes
