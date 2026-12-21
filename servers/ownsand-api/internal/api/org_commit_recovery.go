@@ -37,7 +37,8 @@ func (s *Service) organizationMutationCommitted(ctx context.Context, op, orgID, 
 	attrs := []any{slog.String("operation", op), slog.String("organization_id", orgID),
 		slog.String("audit_event_id", auditID), slog.Any("commit_error", commitErr)}
 	if !db.IsCommitOutcomeUnknown(commitErr) {
-		s.Logger.WarnContext(ctx, "organization_mutation_commit_recovery", append(attrs, slog.String("outcome", "rejected"))...)
+		// A confirmed rejection performs no audit read, so it logs zero attempts.
+		s.Logger.WarnContext(ctx, "organization_mutation_commit_recovery", append(attrs, slog.Int("attempts", 0), slog.String("outcome", "rejected"))...)
 		return false
 	}
 	var found bool

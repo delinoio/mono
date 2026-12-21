@@ -3,7 +3,9 @@
 package api_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,6 +55,31 @@ func orgMutationWait(t *testing.T, done <-chan error) error {
 	}
 }
 
+// orgMutationRecoveryAttempts decodes the structured log and returns the
+// attempts field of the recovery record with the given outcome. A record that
+// has the outcome but no attempts field fails the test.
+func orgMutationRecoveryAttempts(t *testing.T, logs, outcome string) int {
+	t.Helper()
+	scanner := bufio.NewScanner(strings.NewReader(logs))
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		var rec struct {
+			Msg      string `json:"msg"`
+			Outcome  string `json:"outcome"`
+			Attempts *int   `json:"attempts"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &rec); err != nil || rec.Msg != "organization_mutation_commit_recovery" || rec.Outcome != outcome {
+			continue
+		}
+		if rec.Attempts == nil {
+			t.Fatalf("the %s recovery record has no attempts field", outcome)
+		}
+		return *rec.Attempts
+	}
+	t.Fatalf("no %s recovery record was logged", outcome)
+	return 0
+}
+
 func TestOrganizationDeleteCommitRecovery(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"committed", "rolled back"} {
@@ -97,6 +124,9 @@ func TestOrganizationDeleteCommitRecovery(t *testing.T) {
 				if !exists || audits != 0 || followUp || !strings.Contains(logs, `"outcome":"rolled_back"`) {
 					t.Fatalf("rollback state: exists=%t audits=%d followUp=%t", exists, audits, followUp)
 				}
+				if got := orgMutationRecoveryAttempts(t, logs, "rolled_back"); got < 1 {
+					t.Fatalf("rolled_back attempts = %d, want at least 1", got)
+				}
 				return
 			}
 			if err != nil {
@@ -104,6 +134,9 @@ func TestOrganizationDeleteCommitRecovery(t *testing.T) {
 			}
 			if exists || audits != 1 || !followUp || !strings.Contains(logs, `"outcome":"committed"`) {
 				t.Fatalf("committed state: exists=%t audits=%d followUp=%t", exists, audits, followUp)
+			}
+			if got := orgMutationRecoveryAttempts(t, logs, "committed"); got < 1 {
+				t.Fatalf("committed attempts = %d, want at least 1", got)
 			}
 		})
 	}
