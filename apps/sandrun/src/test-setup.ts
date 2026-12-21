@@ -154,6 +154,12 @@ afterEach(() => {
 });
 
 configure({
+  // `findBy*` and `waitFor` give up after 1 s by default. The nightly
+  // workflow starves test workers of CPU (a first render that takes 0.3 s
+  // alone took 4 s), so a query on data that arrives after a few event-loop
+  // turns could time out although the page works. Stay below `testTimeout`
+  // in `rstest.config.ts` so that a real failure still reports the DOM.
+  asyncUtilTimeout: 10_000,
   // The UI SDK writes delayed announcements into a hidden live region after
   // Testing Library cleanup. Ignore it in this suite's text queries. Remove
   // this setting when the UI SDK clears or cancels announcements at teardown.
