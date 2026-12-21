@@ -24,6 +24,7 @@ import {
   KpiCard,
   RawJsonDetails,
   SearchInput,
+  pageTabs,
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
@@ -41,12 +42,13 @@ interface ProviderPreset {
 }
 
 export function ProvidersPage({
+  requestedTab,
+  setTab,
   session,
   permissions,
   data,
   open,
 }: PageContext) {
-  const [tab, setTab] = useState<"configured" | "presets">("configured");
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState<"all" | "real" | "local" | "mock">("all");
   const [presetQuery, setPresetQuery] = useState("");
@@ -73,6 +75,11 @@ export function ProvidersPage({
       setPresetBusy(false);
     }
   }
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "configured", label: `Configured (${rows.length})` },
+    { id: "presets", label: "Preset catalog" },
+  ]);
 
   useEffect(() => {
     if (tab === "presets" && presets === null && !presetBusy) {
@@ -145,10 +152,7 @@ export function ProvidersPage({
         label="Providers views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "configured", label: `Configured (${rows.length})` },
-          { id: "presets", label: "Preset catalog" },
-        ]}
+        tabs={tabs}
       />
 
       {tab === "configured" ? (
@@ -721,8 +725,14 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
    Models Page (Redesigned)
    ========================================================================== */
 
-export function ModelsPage({ session, permissions, data, open }: PageContext) {
-  const [tab, setTab] = useState<"catalog" | "retirements" | "sync">("catalog");
+export function ModelsPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+}: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
@@ -818,6 +828,17 @@ export function ModelsPage({ session, permissions, data, open }: PageContext) {
     setSyncBusy(false);
   }
 
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "catalog", label: `Catalog (${rows.length})` },
+    {
+      id: "retirements",
+      label: "Upcoming retirements",
+      badge: retiringSoon.length > 0 ? retiringSoon.length : undefined,
+      badgeTone: BadgeTone.Warning,
+    },
+    { id: "sync", label: "Sync status" },
+  ]);
+
   useEffect(() => {
     if (tab === "retirements" && retirements === null && !retireBusy) {
       void loadRetirements(days);
@@ -885,16 +906,7 @@ export function ModelsPage({ session, permissions, data, open }: PageContext) {
         label="Models views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "catalog", label: `Catalog (${rows.length})` },
-          {
-            id: "retirements",
-            label: "Upcoming retirements",
-            badge: retiringSoon.length > 0 ? retiringSoon.length : undefined,
-            badgeTone: BadgeTone.Warning,
-          },
-          { id: "sync", label: "Sync status" },
-        ]}
+        tabs={tabs}
       />
 
       {tab === "catalog" && (
@@ -1305,15 +1317,14 @@ export function ModelsPage({ session, permissions, data, open }: PageContext) {
    ========================================================================== */
 
 export function AliasesPage({
+  requestedTab,
+  setTab,
   session,
   permissions,
   data,
   initialOptions,
   open,
 }: PageContext) {
-  const [tab, setTab] = useState<"aliases" | "simulator">(
-    initialOptions?.tab === "simulator" ? "simulator" : "aliases",
-  );
   const [filter, setFilter] = useState("");
 
   // Inline simulator & estimator state
@@ -1342,6 +1353,18 @@ export function AliasesPage({
       .toLowerCase()
       .includes(query);
   });
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "aliases", label: `Aliases (${rows.length})` },
+    ...(canUse
+      ? [
+          {
+            id: "simulator" as const,
+            label: "Simulator & Cost estimator",
+          },
+        ]
+      : []),
+  ]);
 
   async function runSimulator(method: "simulate" | "estimate") {
     if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
@@ -1414,17 +1437,7 @@ export function AliasesPage({
         label="Aliases views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "aliases", label: `Aliases (${rows.length})` },
-          ...(canUse
-            ? [
-                {
-                  id: "simulator" as const,
-                  label: "Simulator & Cost estimator",
-                },
-              ]
-            : []),
-        ]}
+        tabs={tabs}
       />
 
       {tab === "aliases" ? (

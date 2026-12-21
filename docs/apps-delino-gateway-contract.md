@@ -18,6 +18,8 @@ Workspace operators using keyboard, screen reader, desktop or mobile.
 
 Use same-origin Connect requests. Show effective grants, decisions, usage and permitted next actions. Preserve request IDs on failures. Distinguish empty, loading, stale, denied and failed states. Apply Toss guidance and WCAG 2.2 AA.
 
+Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `#!/requests/playground`. Restore the view after sign-in, reload, and browser Back or Forward navigation. An empty or unknown page opens Overview. An unknown or unavailable tab opens the first visible tab. Keep form input, record identifiers and credentials out of routes.
+
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions.
 
 On Providers, **Use preset** opens an editable draft with the canonical ID as its name, the API base URL, the provider key requirement and allowed API paths from `catalog.search`. For manual entries, prefill only the name. Leave self-hosted status to the operator and register credentials separately. Selecting an entry must never save it.
