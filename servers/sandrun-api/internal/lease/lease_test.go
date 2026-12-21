@@ -995,6 +995,20 @@ func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
 			l.init()
 			expireAt := clock.Now().Add(time.Second)
 			applied := make(chan struct{})
+			// Any exit after the worker starts, including the startup timeout
+			// below, must release the logger gate and join the worker. A
+			// worker that reaches the logger late would otherwise block on the
+			// gate while it holds the lease transition lock.
+			const joinTimeout = 5 * time.Second
+			release := sync.OnceFunc(func() { close(h.release) })
+			t.Cleanup(func() {
+				release()
+				select {
+				case <-applied:
+				case <-time.After(joinTimeout):
+					t.Errorf("timed out waiting for the %q acquisition worker to exit", tc.name)
+				}
+			})
 			go func() {
 				defer close(applied)
 				l.applyRenewal(context.Background(), 0, true, "", expireAt)
@@ -1005,7 +1019,7 @@ func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
 				t.Fatal("the lease_acquired log did not start")
 			}
 			clock.Advance(tc.advance)
-			close(h.release)
+			release()
 			<-applied
 			if got := acquired.Load(); got != tc.wantAcquire {
 				t.Fatalf("OnAcquire ran %d times, want %d", got, tc.wantAcquire)
