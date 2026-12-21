@@ -140,9 +140,17 @@ export function testCommands(tests, packages, hasModelKey) {
   return commands;
 }
 
-export function repeat(commands, execute = execFileSync) {
+export function repeat(commands, execute = execFileSync, batch = "1/1") {
+  const match = /^(\d+)\/(\d+)$/.exec(batch);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!(index >= 1 && index <= count && count <= repetitions)) {
+    throw new Error(`Invalid test batch: ${batch}`);
+  }
+  const first = Math.floor(((index - 1) * repetitions) / count) + 1;
+  const last = Math.floor((index * repetitions) / count);
   for (const { cwd, args } of commands) {
-    for (let round = 1; round <= repetitions; round++) {
+    for (let round = first; round <= last; round++) {
       console.log(
         JSON.stringify({ event: "flaky_test", cwd, args, round, repetitions }),
       );
@@ -166,5 +174,7 @@ if (isWorkspaceCli(import.meta)) {
       readWorkspacePackages(process.cwd()),
       Boolean(AI_GATEWAY_API_KEY),
     ),
+    execFileSync,
+    process.env.FLAKY_BATCH,
   );
 }

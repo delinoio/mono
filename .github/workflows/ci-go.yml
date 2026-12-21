@@ -99,9 +99,8 @@ jobs:
       fail-fast: false
       matrix:
         # Keep the Accounts, OwnSand and SandRun suites on separate Postgres instances.
-        # The SandRun layer tests also compete with its API and GitHub tests
-        # for CPU and database I/O when they share a runner.
-        shard: [core, ownsand, sandrun, sandrun-layers, servers]
+        # Isolate the two longest packages from other tests that compete for CPU and database I/O.
+        shard: [core, ownsand, ownsand-api, sandrun, sandrun-layers, servers]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -167,15 +166,17 @@ jobs:
           # A run whose `go.sum` differs from main restores the newest main
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      # Only the OwnSand launcher and TypeScript SDK end-to-end tests need Node.js.
+      - if: matrix.shard == 'ownsand'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - if: matrix.shard == 'ownsand'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
           # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
           cache: pnpm
-      # Installed before the Go tests: the OwnSand end-to-end suite runs the
-      # TypeScript SDK test with rstest.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - if: matrix.shard == 'ownsand'
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the module and run Gateway replica tests with the race detector
         if: matrix.shard == 'core'
         env:
@@ -203,6 +204,7 @@ jobs:
           while IFS= read -r package; do
             [[ -n "$package" ]] || continue
             case "$package/" in
+              github.com/delinoio/mono/servers/ownsand-api/internal/api/*) shard=ownsand-api ;;
               github.com/delinoio/mono/servers/ownsand-api/*) shard=ownsand ;;
               github.com/delinoio/mono/servers/sandrun-api/internal/layers/*) shard=sandrun-layers ;;
               github.com/delinoio/mono/servers/sandrun-api/*) shard=sandrun ;;
@@ -239,7 +241,10 @@ jobs:
             if [[ "$SHARD" == core ]]; then
               echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/...'
             fi
-            echo "Shard: $SHARD. Commands: pnpm install --frozen-lockfile --ignore-scripts; go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
+            if [[ "$SHARD" == ownsand ]]; then
+              echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
+            fi
+            echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             echo "Result: $RESULT"
             echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -338,7 +343,7 @@ jobs:
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
   go-platforms:
-    name: Go on ${{ matrix.platform }} (${{ matrix.check }})
+    name: Go on ${{ matrix.platform }} (${{ matrix.shard }})
     # The device agent, the guest helper and the CLI have macOS and Windows
     # code (build tags and `_darwin`/`_windows` files), and the macOS
     # Virtualization.framework runtime builds only with cgo on a macOS host.
@@ -351,8 +356,9 @@ jobs:
       fail-fast: false
       matrix:
         platform: [macOS, Windows]
+        # Use the vet runner for agent tests while the second runner tests the rest.
         # On main, build all configurations together for the shared cache.
-        check: ${{ fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["vet","test"]') }}
+        shard: ${{ fromJSON(github.ref == 'refs/heads/main' && '["all"]' || '["agent","other"]') }}
         include:
           - platform: macOS
             runner: macos-latest
@@ -406,10 +412,10 @@ jobs:
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       - name: Vet Go module
-        if: matrix.check != 'test'
+        if: matrix.shard != 'other'
         run: go vet ./...
       - name: Vet the other build configurations of the host OS
-        if: matrix.check != 'test'
+        if: matrix.shard != 'other'
         shell: bash
         run: |
           set -euo pipefail
@@ -434,88 +440,33 @@ jobs:
           esac
           echo "Other architecture vetted: $other_arch" >> "$GITHUB_STEP_SUMMARY"
       - name: Test Go module
-        if: matrix.check != 'vet'
-        # No Postgres service: Docker service containers run only on Linux
-        # runners. The Postgres-backed accounts-api, gateway-api, ownsand-api and sandrun-api
-        # tests and the OwnSand end-to-end suite skip without
-        # ACCOUNTS_TEST_DATABASE_URL, GATEWAY_API_TEST_DATABASE_URL, OWNSAND_TEST_DATABASE_URL,
-        # SANDRUN_TEST_DATABASE_URL and OWNSAND_E2E; the go-test job runs them
-        # on Linux. The hypervisor
-        # integration tests skip without their image variables.
-        #
-        # Workaround: the packages in `known_failures` have tests that fail on
-        # this platform today because of the causes in the comments below.
-        # The blocking run leaves them out so that every other package blocks
-        # CI. A second, non-blocking run still tests them and reports each one
-        # that passes. Remove a package from the list in the change that fixes
-        # its failures on this platform; a list can be empty. Remove the
-        # workaround when both lists are empty. The run fails when a listed
-        # package no longer exists.
+        # Still run tests if vet fails. Linux runs the Postgres and
+        # OwnSand end-to-end suites with its service container.
+        if: ${{ !cancelled() && steps.go-cache.outcome == 'success' }}
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          module=github.com/delinoio/mono
-          case "$RUNNER_OS" in
-            macOS)
-              known_failures=(
-              )
-              ;;
-            Windows)
-              known_failures=(
-              )
-              ;;
-            *)
-              echo "::error::Unexpected runner OS $RUNNER_OS"
-              exit 1
-              ;;
-          esac
-          # macOS runners run bash 3.2, which has no `mapfile`. The command
-          # substitution keeps a `go list` failure fatal under `set -e`.
+          # Capture go list separately so an error cannot leave a partial suite.
           package_list="$(go list ./...)"
-          all_packages=()
+          packages=()
           while IFS= read -r package; do
-            all_packages+=("$package")
+            [[ -n "$package" ]] || continue
+            case "$package/" in
+              github.com/delinoio/mono/cmds/ownsand-agent/*) shard=agent ;;
+              *) shard=other ;;
+            esac
+            if [[ "$SHARD" == all || "$SHARD" == "$shard" ]]; then
+              packages+=("$package")
+            fi
           done <<< "$package_list"
-          # Under `set -u`, bash 3.2 on macOS runners reports the expansion of
-          # an empty array as an unbound variable. `${arr[@]+"${arr[@]}"}`
-          # expands to nothing for an empty array, so every expansion of an
-          # array that can be empty uses this form. `tested` is never empty:
-          # it has every package of the module that is not listed.
-          skipped=()
-          for package in ${known_failures[@]+"${known_failures[@]}"}; do
-            if [[ ! " ${all_packages[*]} " == *" $module/$package "* ]]; then
-              echo "::error::Known failing package $module/$package does not exist; remove it from the list"
-              exit 1
-            fi
-            skipped+=("$module/$package")
-          done
-          tested=()
-          for package in "${all_packages[@]}"; do
-            if [[ ! " ${skipped[*]+"${skipped[*]}"} " == *" $package "* ]]; then
-              tested+=("$package")
-            fi
-          done
-          {
-            echo "Packages left out of the blocking run: ${#skipped[@]}"
-            if ((${#skipped[@]} > 0)); then
-              printf -- '- %s\n' "${skipped[@]}"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          status=0
-          go test -count=1 "${tested[@]}" || status=$?
-          if ((${#skipped[@]} == 0)); then
-            echo "No known failing packages on $RUNNER_OS; the non-blocking run is skipped."
-            exit "$status"
+          if ((${#packages[@]} == 0)); then
+            echo "::error::No Go packages for $SHARD"
+            exit 1
           fi
-          echo "::group::Known failing packages (non-blocking)"
-          for package in "${skipped[@]}"; do
-            if go test -count=1 "$package"; then
-              echo "::notice::$package passes on $RUNNER_OS; remove it from the known failures"
-              echo "Known failing package passed: $package" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
-          echo "::endgroup::"
-          exit "$status"
+          echo "Testing ${#packages[@]} packages in $SHARD"
+          go test -count=1 "${packages[@]}"
       - name: Save Go module and build caches
         # Only main runs save the cache. Pull requests restore the main cache
         # and do not use the repository cache quota for their builds. An
@@ -530,7 +481,7 @@ jobs:
         shell: bash
         env:
           RESULT: ${{ job.status }}
-          CHECK: ${{ matrix.check }}
+          SHARD: ${{ matrix.shard }}
           PLATFORM: ${{ matrix.platform }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
@@ -538,12 +489,10 @@ jobs:
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Platform: $PLATFORM ($(go env GOOS)/$(go env GOARCH))"
-            if [[ "$CHECK" != test ]]; then
+            if [[ "$SHARD" != other ]]; then
               echo 'Commands: go vet ./... on the host and the other architecture, plus the macOS build without cgo'
             fi
-            if [[ "$CHECK" != vet ]]; then
-              echo 'Commands: go test -count=1 for every package except the known failing packages listed above, without Postgres, then a non-blocking go test of each known failing package'
-            fi
+            echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages without Postgres"
             echo "Result: $RESULT"
             echo 'Scope: compile, vet and unit tests on the hosted runner. Postgres-backed tests, the OwnSand end-to-end suite, Virtualization.framework and Hyper-V VM boots, code signing and device acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

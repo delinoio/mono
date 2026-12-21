@@ -9,10 +9,19 @@ if (( $# == 0 )); then
 fi
 
 rounds=10
+first=1
+last=$rounds
+case "${NIGHTLY_BATCH-all}" in
+  all) ;;
+  first) last=$((rounds / 2)) ;;
+  second) first=$((rounds / 2 + 1)) ;;
+  *) echo 'Expected NIGHTLY_BATCH to be all, first or second' >&2; exit 2 ;;
+esac
+
 failed=0
 printf "### \`%s\`\n\n" "$*" >> "$GITHUB_STEP_SUMMARY"
 printf "Revision \`%s\`\n\n| Round | Exit status |\n| --- | --- |\n" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-for ((round = 1; round <= rounds; round++)); do
+for ((round = first; round <= last; round++)); do
   echo "::group::Round $round of $rounds at $GITHUB_SHA"
   status=0
   "$@" || status=$?
@@ -23,5 +32,5 @@ for ((round = 1; round <= rounds; round++)); do
     failed=$((failed + 1))
   fi
 done
-echo "$failed of $rounds rounds failed"
+echo "$failed of $((last - first + 1)) rounds failed"
 exit "$((failed > 0))"
