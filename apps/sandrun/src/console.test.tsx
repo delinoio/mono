@@ -1520,7 +1520,7 @@ describe("member removal confirmation", () => {
   });
 });
 
-// The full roster renders 200 rows, and its first render can exceed the default timeout in CI.
+// The full roster renders 200 rows, which is slow when CI starves the worker.
 describe("organization member pagination", () => {
   const laterMemberId = "mock-user-nora";
   const waitForRoster = { timeout: 10_000 };
@@ -1980,7 +1980,7 @@ describe("organization member pagination", () => {
     ).toBeNull();
     expect(lists).toHaveLength(3);
   });
-}, 20_000);
+});
 
 // The Members page renders the full Acme roster of more than 200 rows, and the
 // UpdateMemberRole case exceeded the 5-second default in CI.
@@ -2237,7 +2237,7 @@ describe("direct action failures", () => {
     expect(screen.queryByText(sessionEnded)).toBeNull();
     expect(screen.queryByRole("button", signInButton)).toBeNull();
   });
-}, 20_000);
+});
 
 describe("overlapping role changes", () => {
   const membersPath = `/orgs/${MOCK_IDS.acme}/members`;
@@ -2354,7 +2354,7 @@ describe("overlapping role changes", () => {
     await chooseRole("Role of Ada Park", "Member");
     expect(calls).toHaveLength(2);
   });
-}, 20_000);
+});
 
 describe("failed requests", () => {
   test("recovers from missing organizations on load and refresh", async () => {
@@ -4170,7 +4170,7 @@ describe("integrations", () => {
       [MOCK_IDS.acme, MAX_PAGE_SIZE, "1"],
       [MOCK_IDS.northwind, MAX_PAGE_SIZE, ""],
     ]);
-  }, 20_000);
+  });
 
   test("renders an unrecognized vendor without Edit and keeps Delete", async () => {
     const mock = createMockTransport();
@@ -4288,7 +4288,6 @@ describe("integrations", () => {
         MOCK_IDS.claudeIntegration,
       );
     },
-    20_000,
   );
 
   async function editClaudeIntegration() {
@@ -6506,7 +6505,7 @@ describe("runner profiles", () => {
     expect(
       edit.getByRole("combobox", { name: "Agent integration" }),
     ).toHaveProperty("disabled", true);
-  }, 20_000);
+  });
 
   test("offers only Linux and macOS and explains why Windows is missing", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`);
