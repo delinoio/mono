@@ -159,21 +159,17 @@ func TestOwnSandUnlinkDuringClaudeAdmission(t *testing.T) {
 	resumeSync := tracer.hold(t)
 	const orderID = "order_unlink"
 	spawn := claudefake.Spawn{OrderID: orderID, SessionID: "session_unlink", WorkOrder: claudeWorkOrder}
-	type hookResult struct {
-		code    int
-		message string
-	}
 	var hooks sync.WaitGroup
 	t.Cleanup(hooks.Wait)
 	holder := holdTxOn(t, directAdmissionSession(t, w.env.DB).Begin, `SELECT pg_advisory_xact_lock(
 		hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
 		w.org.ID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE), orderID)
-	done := make(chan hookResult, 1)
-	hooks.Go(func() {
-		code, message := proc.Spawn(spawn)
-		done <- hookResult{code: code, message: message}
-	})
-	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("})
+	// The worker never fails the test. A work-order setup error reaches this
+	// goroutine through setupErrs, before the hook could take the lock, and
+	// through the result.
+	setupErrs := make(chan error, 1)
+	done := startClaudeHook(&hooks, setupErrs, func() (int, string, error) { return proc.SpawnErr(spawn) })
+	waitForLockWaiterOrError(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("}, setupErrs)
 	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +177,7 @@ func TestOwnSandUnlinkDuringClaudeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	holder.commit()
-	if got := directAdmissionResult(t, done, "the hook from the removed link", nil); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
+	if got := claudeHookOutcome(t, done, "the hook from the removed link", setupErrs); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
 		t.Fatalf("stale Claude hook = %+v, want retry due to the missing link", got)
 	}
 	w.assertNoRequestsOrClaims(t)
