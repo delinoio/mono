@@ -159,7 +159,9 @@ func TestDevinSessionLifecycle(t *testing.T) {
 	w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_BUSY)
 	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	w.devin.SetEmptyLookup("ses-1", true)
-	w.guest.exitProgram(sandboxID, 0)
+	if err := w.guest.exitProgram(sandboxID, 0); err != nil {
+		t.Fatalf("exit the program: %v", err)
+	}
 	r := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
 	if r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
 		t.Fatalf("end reason %v", r.GetEndReason())
@@ -366,7 +368,9 @@ func TestDevinClaimLossWhileRunning(t *testing.T) {
 
 func (w *devinWorld) finishDevinRequestAfterLoss(t *testing.T, id, sid string, runner *sandrunv1.Runner) {
 	t.Helper()
-	w.guest.exitProgram(runner.GetOwnsandSandboxId(), 0)
+	if err := w.guest.exitProgram(runner.GetOwnsandSandboxId(), 0); err != nil {
+		t.Fatalf("exit the program: %v", err)
+	}
 	ended := w.waitRequest(t, id, sandrunv1.RequestState_REQUEST_STATE_ENDED)
 	if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED || ended.GetRunnerId() != runner.GetRunnerId() {
 		t.Fatalf("program exit did not complete the assigned request: %v", ended)
