@@ -1159,6 +1159,18 @@ describe("createSandbox", () => {
       { baseImage: undefined, snapshotId },
       { case: "snapshotId", value: snapshotId },
     ],
+    [
+      { baseImage, snapshotId: undefined, templateId: undefined },
+      { case: "baseImage", value: baseImage },
+    ],
+    [
+      { baseImage: undefined, snapshotId, templateId: undefined },
+      { case: "snapshotId", value: snapshotId },
+    ],
+    [
+      { baseImage: undefined, snapshotId: undefined, templateId },
+      { case: "templateId", value: templateId },
+    ],
   ] as const)(
     "sends source %j as the matching oneof",
     async (source, oneof) => {

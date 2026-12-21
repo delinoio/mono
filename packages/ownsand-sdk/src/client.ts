@@ -26,11 +26,11 @@ import {
   OwnSandError,
   retryAfterMs,
 } from "./errors.ts";
+import type { SandboxSourceInput } from "./sandbox-source.ts";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import type {
   Arch,
-  BaseImage,
   DataPathTransport,
   HostOs,
   NetworkMode,
@@ -98,11 +98,7 @@ export interface OwnSandClientOptions {
   env?: Env;
 }
 
-/** Exactly one defined sandbox source. */
-export type SandboxSourceInput =
-  | { baseImage: BaseImage; snapshotId?: never; templateId?: never }
-  | { baseImage?: never; snapshotId: string; templateId?: never }
-  | { baseImage?: never; snapshotId?: never; templateId: string };
+export type { SandboxSourceInput } from "./sandbox-source.ts";
 
 export interface CreateSandboxInput {
   source: SandboxSourceInput;
