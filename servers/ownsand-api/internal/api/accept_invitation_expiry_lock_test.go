@@ -21,17 +21,22 @@ type invitationRecords struct {
 
 func readInvitationRecords(t *testing.T, env *testenv.Env, orgID, invID string) invitationRecords {
 	t.Helper()
-	ctx := context.Background()
+	// The readback starts a fresh budget: the earlier acceptance, lock
+	// observation and rollback deadlines do not cover pool checkout or the
+	// queries below, so a stalled one would otherwise block until the package
+	// timeout instead of reaching teardown.
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	var r invitationRecords
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = 'carol'", orgID).Scan(&r.memberships); err != nil {
-		t.Fatal(err)
+		t.Fatalf("read the membership count: %v", err)
 	}
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2 AND actor_id = 'carol'",
 		orgID, int16(ownsandv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED)).Scan(&r.audits); err != nil {
-		t.Fatal(err)
+		t.Fatalf("read the member-joined audit count: %v", err)
 	}
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT accept_time IS NOT NULL FROM invitations WHERE invitation_id = $1", invID).Scan(&r.accepted); err != nil {
-		t.Fatal(err)
+		t.Fatalf("read the invitation acceptance flag: %v", err)
 	}
 	return r
 }
