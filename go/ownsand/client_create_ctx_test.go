@@ -407,23 +407,32 @@ func TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC(t *testing.T) {
 		"key":   {"k\xffsecret": "v"},
 		"value": {"k": "v\xc3secret"},
 	} {
-		c, f := newFailingCreateClient(t, nil)
-		p := validParams()
-		p.Labels = labels
-		start := time.Now()
-		_, err := c.CreateSandbox(context.Background(), p)
-		if !validate.IsValidationError(err) {
-			t.Fatalf("%s: err = %v, want a validation error", name, err)
-		}
-		if strings.Contains(err.Error(), "secret") {
-			t.Errorf("%s: error contains the label: %v", name, err)
-		}
-		if keys := f.idempotencyKeys(); len(keys) != 0 {
-			t.Errorf("%s: %d RPCs sent, want none", name, len(keys))
-		}
-		if elapsed := time.Since(start); elapsed >= c.timing.recoveryWindow {
-			t.Errorf("%s: took %v, want no retry backoff", name, elapsed)
-		}
+		t.Run(name, func(t *testing.T) {
+			// The bubble's fake clock advances only when every goroutine is
+			// blocked, so elapsed fake time is non-zero only when the SDK
+			// waits on a timer such as a retry backoff. A scheduler pause of
+			// the test process cannot change it.
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newFailingCreateClient(t, nil)
+				p := validParams()
+				p.Labels = labels
+				start := time.Now()
+				_, err := c.CreateSandbox(context.Background(), p)
+				elapsed := time.Since(start)
+				if !validate.IsValidationError(err) {
+					t.Fatalf("err = %v, want a validation error", err)
+				}
+				if strings.Contains(err.Error(), "secret") {
+					t.Errorf("error contains the label: %v", err)
+				}
+				if keys := f.idempotencyKeys(); len(keys) != 0 {
+					t.Errorf("%d RPCs sent, want none", len(keys))
+				}
+				if elapsed != 0 {
+					t.Errorf("took %v of fake time, want no retry backoff", elapsed)
+				}
+			})
+		})
 	}
 }
 
