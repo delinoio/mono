@@ -748,11 +748,84 @@ func TestCloseWriterOfReportsAHiddenCloseWrite(t *testing.T) {
 	}
 }
 
+// observerFramePattern matches a stack frame of the connection observer: a
+// method of observedConn, observedListener or connObserver (including their
+// closures), ObserveListener and newConnObserver.
+var observerFramePattern = regexp.MustCompile(
+	`\bserver\.(?:\(\*)?(?:observedConn|observedListener|connObserver)\)?\.` +
+		`|\bserver\.(?:ObserveListener|newConnObserver)\b`)
+
+// observerGoroutines returns the stack of every goroutine that runs a frame of
+// the connection observer or that an observer frame started. Unrelated
+// goroutines of the process (other tests, the runtime, the handoff worker) are
+// ignored, so the result does not change while they start and end.
+func observerGoroutines() []string {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	var found []string
+	for _, stack := range strings.Split(string(buf), "\n\n") {
+		if observerFramePattern.MatchString(stack) {
+			found = append(found, stack)
+		}
+	}
+	return found
+}
+
+// requireNoObserverGoroutine fails the test when a goroutine runs observer code
+// at the given point of the connection lifetime.
+func requireNoObserverGoroutine(t *testing.T, point string) {
+	t.Helper()
+	if found := observerGoroutines(); len(found) > 0 {
+		t.Errorf("observer goroutines %s = %d, want none:\n%s", point, len(found), strings.Join(found, "\n\n"))
+	}
+}
+
+// TestObserverFramePattern is a negative control for the goroutine check: the
+// pattern must match the frame names of the observer, including closures and
+// the created-by line of a goroutine that an observer method started, and must
+// not match the frames of the tests or of unrelated code.
+func TestObserverFramePattern(t *testing.T) {
+	t.Parallel()
+
+	const pkg = "github.com/delinoio/mono/servers/accounts-api/internal/server."
+	for _, tc := range []struct {
+		frame string
+		want  bool
+	}{
+		{pkg + "(*observedConn).Read(0xc000)", true},
+		{pkg + "(*observedConn).Close.func1()", true},
+		{pkg + "observedListener.Accept.func1()", true},
+		{pkg + "(*connObserver).feed(0xc000)", true},
+		{pkg + "ObserveListener.func1()", true},
+		{pkg + "newConnObserver.func1()", true},
+		{"created by " + pkg + "observedListener.Accept in goroutine 7", true},
+		{pkg + "startAcceptHandoff.func1()", false},
+		{pkg + "TestObservedConnForwardsTrafficUnchanged(0xc000)", false},
+		{pkg + "TestObserveListenerLogs(0xc000)", false},
+		{"net/http.(*conn).serve(0xc000)", false},
+	} {
+		if got := observerFramePattern.MatchString(tc.frame); got != tc.want {
+			t.Errorf("observerFramePattern.MatchString(%q) = %v, want %v", tc.frame, got, tc.want)
+		}
+	}
+}
+
 // TestObservedConnForwardsTrafficUnchanged checks that the wrapper passes bytes
 // through unmodified in both directions and keeps CloseWrite, which net/http
-// uses to half-close, and that observing a connection starts no goroutine.
+// uses to half-close, and that observing a connection starts no goroutine. The
+// goroutine check looks for goroutines that run observer code (see
+// observerGoroutines) at each stage of the connection lifetime. A worker that
+// starts when the connection is observed and ends when it closes is therefore
+// found while the connection is open, and unrelated goroutines of the process
+// do not change the result.
 func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
-	before := runtime.NumGoroutine()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -761,6 +834,7 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	}
 	defer listener.Close()
 	observed := ObserveListener(listener, logger)
+	requireNoObserverGoroutine(t, "after wrapping the listener")
 
 	handoff := startAcceptHandoff(t, observed.Accept)
 	client, err := net.Dial("tcp", listener.Addr().String())
@@ -772,6 +846,10 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	// Close the accepted socket on every exit path, including a failed
 	// assertion above the explicit close below. Closing twice is harmless.
 	t.Cleanup(func() { _ = conn.Close() })
+	// Join the accept worker so that it cannot show up in the goroutine check,
+	// and check that accepting the connection started no goroutine of its own.
+	handoff.stop()
+	requireNoObserverGoroutine(t, "after Accept")
 	// Bound every read and write so a stalled peer fails the test instead of
 	// hanging it.
 	ioDeadline := time.Now().Add(5 * time.Second)
@@ -812,18 +890,12 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	if got := strings.Count(logs.String(), `"msg":"http_request"`); got != 1 {
 		t.Errorf("http_request records = %d, want exactly 1: %s", got, logs.String())
 	}
+	// The connection is still open: a worker that lives for the open
+	// connection and joins on Close must be visible here.
+	requireNoObserverGoroutine(t, "while the connection is open")
 	conn.Close()
 	client.Close()
-
-	// The observer is plain per-connection state: no goroutine outlives the
-	// connection. Allow the accept goroutine and the runtime a moment to settle.
-	deadline := time.Now().Add(2 * time.Second)
-	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if after := runtime.NumGoroutine(); after > before {
-		t.Errorf("goroutines = %d after closing the connection, want at most %d", after, before)
-	}
+	requireNoObserverGoroutine(t, "after closing the connection")
 }
 
 // TestObservedConnStalledReadFailsWithTimeout checks that a read on an observed
