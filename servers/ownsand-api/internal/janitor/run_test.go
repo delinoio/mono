@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -74,23 +75,62 @@ func TestTimedOutJobIsLoggedAndLaterJobsRun(t *testing.T) {
 	}
 }
 
+// TestEachJobGetsAFreshDeadline checks, on the simulated clock of synctest,
+// that every job starts with its full timeout budget and finishes without a
+// context error. Each job takes less than the timeout, but the whole pass
+// takes longer than one timeout, so jobs that shared one deadline would see it
+// expire part-way through the pass even though the worker context stays live.
 func TestEachJobGetsAFreshDeadline(t *testing.T) {
 	t.Parallel()
-	// Every job takes most of the timeout. If the jobs shared one deadline,
-	// the later ones would see it expire.
-	const timeout = 200 * time.Millisecond
-	r := &recordingExec{onCall: func(ctx context.Context, _ int) error {
-		select {
-		case <-time.After(timeout / 4):
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 200 * time.Millisecond
+		const work = timeout / 4
+		var (
+			mu      sync.Mutex
+			budgets []time.Duration
+			errs    []error
+		)
+		r := &recordingExec{onCall: func(ctx context.Context, _ int) error {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Error("job context has no deadline")
+				return nil
+			}
+			mu.Lock()
+			budgets = append(budgets, deadline.Sub(time.Now()))
+			mu.Unlock()
+			var err error
+			select {
+			case <-time.After(work):
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+			return err
+		}}
+		start := time.Now()
+		runOnce(t.Context(), r.exec, slog.New(slog.DiscardHandler), start, nil, timeout)
+
+		want := len(jobs(start))
+		if len(r.calls) != want {
+			t.Fatalf("executed %d jobs, want %d", len(r.calls), want)
 		}
-	}}
-	runOnce(t.Context(), r.exec, slog.New(slog.DiscardHandler), time.Now(), nil, timeout)
-	if want := len(jobs(time.Now())); len(r.calls) != want {
-		t.Fatalf("executed %d jobs, want %d", len(r.calls), want)
-	}
+		if elapsed := time.Since(start); elapsed <= timeout {
+			t.Errorf("the pass took %v, want more than one timeout (%v) so a shared deadline would expire", elapsed, timeout)
+		}
+		for i, budget := range budgets {
+			if budget != timeout {
+				t.Errorf("job %d started with a %v budget, want the full %v", i, budget, timeout)
+			}
+		}
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("job %d ended with %v, want nil", i, err)
+			}
+		}
+	})
 }
 
 func TestWorkerCancellationStopsLaterJobs(t *testing.T) {
