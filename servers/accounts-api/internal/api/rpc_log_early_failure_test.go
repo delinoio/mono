@@ -60,8 +60,8 @@ func wantOneRPCRecord(t *testing.T, env *testenv.Env, label, procedure, code str
 	}
 }
 
-// grpcWebFrame is a gRPC-Web message frame header that announces length bytes
-// of message without sending them.
+// grpcWebFrameHeader is a gRPC or gRPC-Web message frame header that announces
+// length bytes of message without sending them.
 func grpcWebFrameHeader(length uint32) []byte {
 	header := make([]byte, 5)
 	binary.BigEndian.PutUint32(header[1:], length)
@@ -108,6 +108,31 @@ func TestRPCRecordForEarlyFailures(t *testing.T) {
 	records = rpcRecords(t, env, grpcWebProcedure)
 	if len(records) != before+1 || records[len(records)-1].Code != "resource_exhausted" {
 		t.Errorf("grpc-web oversized message: rpc records %+v, want one more resource_exhausted record", records)
+	}
+
+	// A native gRPC response carries its status in a trailer, not in the
+	// body, and the logged code must still be the actual status.
+	grpcProcedure := "/delino.accounts.v1.CreditService/ListLedgerEntries"
+	before = len(rpcRecords(t, env, grpcProcedure))
+	frame = grpcWebFrameHeader(2 * requestLimit)
+	post(t, env, grpcProcedure, "application/grpc", "", frame, int64(len(frame)))
+	records = rpcRecords(t, env, grpcProcedure)
+	if len(records) != before+1 {
+		t.Fatalf("grpc oversized message: %d rpc records, want %d:\n%s", len(records), before+1, env.Logs.String())
+	}
+	if got := records[len(records)-1]; got.Code != "resource_exhausted" || got.UserID != "" || got.DurationMS == nil {
+		t.Errorf("grpc oversized message: rpc record %+v, want resource_exhausted, empty user_id and a duration_ms", got)
+	}
+	grpcInvalidProcedure := "/delino.accounts.v1.CreditService/GetSubscription"
+	before = len(rpcRecords(t, env, grpcInvalidProcedure))
+	frame = append(grpcWebFrameHeader(uint32(len(garbage))), garbage...)
+	post(t, env, grpcInvalidProcedure, "application/grpc", "", frame, int64(len(frame)))
+	records = rpcRecords(t, env, grpcInvalidProcedure)
+	if len(records) != before+1 {
+		t.Fatalf("grpc invalid message: %d rpc records, want %d:\n%s", len(records), before+1, env.Logs.String())
+	}
+	if got := records[len(records)-1]; got.Code != "invalid_argument" || got.UserID != "" || got.DurationMS == nil {
+		t.Errorf("grpc invalid message: rpc record %+v, want invalid_argument, empty user_id and a duration_ms", got)
 	}
 
 	// An unknown path under a service prefix is not a procedure.
