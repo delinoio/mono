@@ -64,6 +64,15 @@ export interface AllPages<Item> {
   retryContinuation: () => Promise<unknown>;
 }
 
+/** Optional React Query behavior overrides for `useAllPages`. */
+export interface AllPagesOptions {
+  enabled?: boolean;
+  staleTime?: number;
+  refetchOnMount?: boolean | ((query: Query) => boolean);
+  refetchOnReconnect?: boolean | ((query: Query) => boolean);
+  refetchOnWindowFocus?: boolean | ((query: Query) => boolean);
+}
+
 /**
  * `useInfiniteQuery` with the page parameter fixed to the `pageToken` request
  * field. The generic signature of connect-query constrains the parameter key
@@ -82,9 +91,11 @@ type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
       lastPageParam: unknown,
       allPageParams: unknown[],
     ) => string | undefined;
-    refetchOnMount: (query: Query) => boolean;
-    refetchOnReconnect: (query: Query) => boolean;
-    refetchOnWindowFocus: (query: Query) => boolean;
+    enabled?: boolean;
+    staleTime?: number;
+    refetchOnMount: boolean | ((query: Query) => boolean);
+    refetchOnReconnect: boolean | ((query: Query) => boolean);
+    refetchOnWindowFocus: boolean | ((query: Query) => boolean);
   },
 ) => UseInfiniteQueryResult<
   InfiniteData<MessageShape<O>, unknown>,
@@ -185,7 +196,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   scope: Omit<MessageInitShape<I>, "pageToken" | "pageSize">,
   read: (response: MessageShape<O>) => ListPage<Item>,
   itemKey: (item: Item) => string,
+  options?: AllPagesOptions,
 ): AllPages<Item> {
+  const enabled = options?.enabled ?? true;
   const canRefetchOnLifecycle = (cached: Query) =>
     canRefetchListOnLifecycle(cached, (cachedData) => {
       const chain = cachedData as InfiniteData<MessageShape<O>> | undefined;
@@ -205,9 +218,14 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
           ? undefined
           : token;
       },
-      refetchOnMount: canRefetchOnLifecycle,
-      refetchOnReconnect: canRefetchOnLifecycle,
-      refetchOnWindowFocus: canRefetchOnLifecycle,
+      enabled,
+      ...(options?.staleTime !== undefined
+        ? { staleTime: options.staleTime }
+        : {}),
+      refetchOnMount: options?.refetchOnMount ?? canRefetchOnLifecycle,
+      refetchOnReconnect: options?.refetchOnReconnect ?? canRefetchOnLifecycle,
+      refetchOnWindowFocus:
+        options?.refetchOnWindowFocus ?? canRefetchOnLifecycle,
     },
   );
   // The rows of a chain that failed with a repeated token while its
@@ -244,6 +262,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // input cannot start a retry loop.
   useEffect(() => {
     if (
+      enabled &&
       hasNextPage &&
       !repeatedToken &&
       fetchStatus === "idle" &&
@@ -253,6 +272,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
       void fetchNextPage({ cancelRefetch: false });
     }
   }, [
+    enabled,
     data,
     dataUpdatedAt,
     hasNextPage,
@@ -311,7 +331,11 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     // loaded page, but the effect above pauses until the retry, so nothing
     // is loading.
     isLoadingMore:
-      hasNextPage && !repeatedToken && !isFetchNextPageError && !isRefetchError,
+      enabled &&
+      hasNextPage &&
+      !repeatedToken &&
+      !isFetchNextPageError &&
+      !isRefetchError,
     continuationError: isFetchNextPageError
       ? query.error
       : repeatedToken && !isRefetchError

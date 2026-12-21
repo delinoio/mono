@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useQuery as useConnectQuery } from "@connectrpc/connect-query";
 import {
   type BillingAccountRole,
   BillingAccountService,
@@ -26,6 +25,7 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 import { useAuth } from "../auth.tsx";
 import { suiteAppUrls } from "../config.ts";
 import { useI18n } from "../i18n.ts";
+import { useAllPages } from "../paging.ts";
 import { can, Permission } from "../roles.ts";
 import {
   BillingSection,
@@ -217,9 +217,14 @@ function BillingAccountSwitcher({
   const { navigate } = useRouter();
   const { t } = useI18n();
   const [opened, setOpened] = useState(false);
-  const accounts = useConnectQuery(
+  const accounts = useAllPages(
     BillingAccountService.method.listBillingAccounts,
-    { pageSize: 200, pageToken: "" },
+    {},
+    (page) => ({
+      items: page.billingAccounts,
+      nextPageToken: page.nextPageToken,
+    }),
+    (account) => account.billingAccountId,
     {
       enabled: opened,
       staleTime: 30_000,
@@ -227,7 +232,7 @@ function BillingAccountSwitcher({
       refetchOnWindowFocus: false,
     },
   );
-  const items = accounts.data?.billingAccounts ?? [];
+  const items = accounts.items;
   const label =
     currentName ??
     items.find((item) => sameBillingAccountId(item.billingAccountId, currentId))
@@ -282,14 +287,21 @@ function BillingAccountSwitcher({
                 {t("billingAccounts.title")}
               </MenuItem>
             ) : (
-              items.map((account) => (
-                <MenuItem
-                  key={account.billingAccountId}
-                  value={account.billingAccountId}
-                >
-                  {account.name}
-                </MenuItem>
-              ))
+              <>
+                {items.map((account) => (
+                  <MenuItem
+                    key={account.billingAccountId}
+                    value={account.billingAccountId}
+                  >
+                    {account.name}
+                  </MenuItem>
+                ))}
+                {accounts.isLoadingMore ? (
+                  <MenuItem value="__loading_more" disabled>
+                    {t("common.loadingMore")}
+                  </MenuItem>
+                ) : null}
+              </>
             )}
           </MenuGroup>
         </MenuContent>
