@@ -1342,12 +1342,15 @@ function isAlive(pid) {
   return process.platform === "linux" ? isAliveProcfs(pid) : isAlivePs(pid);
 }
 
-function isAliveProcfs(pid) {
+function isAliveProcfs(pid, read = readFileSync) {
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    const stat = read(`/proc/${pid}/stat`, "utf8");
+    // Z is a zombie and X a dead process: both have already exited.
+    return !["Z", "X"].includes(stat[stat.lastIndexOf(")") + 2]);
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    // ENOENT: the pid is gone. ESRCH: open() succeeded, then the process was
+    // reaped before read() ran, so procfs reports the task as already gone.
+    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
     throw error;
   }
 }
@@ -1821,6 +1824,21 @@ test("ps liveness probe classifies live, absent and zombie states", () => {
   assert.equal(isAlivePs(1, probe(0, "X\n")), false);
 });
 
+test("procfs liveness probe treats a process reaped mid-read as gone", () => {
+  const failing = (code) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const stat = (state) => () => `1 (node) ${state} 0 0 0`;
+  assert.equal(isAliveProcfs(1, stat("S")), true);
+  assert.equal(isAliveProcfs(1, stat("Z")), false);
+  assert.equal(isAliveProcfs(1, stat("X")), false);
+  // ENOENT: the pid left procfs. ESRCH: it was reaped between open and read.
+  assert.equal(isAliveProcfs(1, failing("ENOENT")), false);
+  assert.equal(isAliveProcfs(1, failing("ESRCH")), false);
+  // Any other failure means the probe cannot answer and must not read as dead.
+  assert.throws(() => isAliveProcfs(1, failing("EACCES")), /EACCES/);
+});
+
 test("ps liveness probe throws when the probe cannot answer", () => {
   const probe =
     (status, stdout = "", extra = {}) =>
@@ -2180,15 +2198,7 @@ async function reapColdCacheFixture(wrapper, closed, pidFile) {
   }
 }
 
-function isRunning(pid) {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return !["Z", "X"].includes(stat[stat.lastIndexOf(")") + 2]);
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
-}
+const isRunning = (pid) => isAliveProcfs(pid);
 
 for (const [signal, status] of [
   ["SIGTERM", 143],
