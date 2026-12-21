@@ -372,14 +372,18 @@ func TestRelayForwardingDeadlineWakesIdleStream(t *testing.T) {
 		keepalive       = 40 * time.Second // The first tick is keepalive/4: 10 s.
 		firstTick       = keepalive / 4
 	)
-	started := time.Now()
 	c := startStalledExecWithTiming(t, api.RelayTiming{Rotation: 40 * time.Second, Keepalive: keepalive, Acceptance: keepalive,
 		RequestDeadline: requestDeadline, GrantAck: time.Second, Signaling: 2 * time.Second}, serveExec)
+	// The handler starts its ticker only after it decodes the body, so the
+	// instant before the gate opens is a lower bound on the first tick's
+	// start. The fixture setup above (database, sandbox, fake agent and Exec
+	// authorization) happens before this anchor and cannot consume the window.
+	released := time.Now()
 	c.releaseBodyAndWaitForEnqueue(t)
 	r := c.waitResult(t)
 	requireStalledExecError(t, r.err, connect.CodeDeadlineExceeded, "the request was not forwarded within the request deadline")
-	if ended := r.completedAt.Sub(started); ended >= firstTick {
-		t.Fatalf("the RPC ended %v after the fixture started, want before the first tick at %v", ended, firstTick)
+	if !endedBeforeFirstTick(r.completedAt, released, firstTick) {
+		t.Fatalf("the RPC ended %v after the body gate opened, want before the first tick at %v", r.completedAt.Sub(released), firstTick)
 	}
 	select {
 	case <-c.sent:
@@ -396,6 +400,40 @@ func TestRelayForwardingDeadlineWakesIdleStream(t *testing.T) {
 	}
 	c.releaseWriter()
 	c.waitStreamClose()
+}
+
+// endedBeforeFirstTick reports whether an RPC that completed at completedAt
+// ended before the first wake tick, bounded from below by the instant at which
+// the body gate opened (released) plus the tick interval.
+func endedBeforeFirstTick(completedAt, released time.Time, firstTick time.Duration) bool {
+	return completedAt.Before(released.Add(firstTick))
+}
+
+// TestRelayForwardingDeadlineTimingIgnoresSetup checks the first-tick verdict
+// with synthetic traces that differ only in the setup duration before the body
+// gate opens: a long setup must not change the result, and a completion at or
+// after the cutoff must still fail.
+func TestRelayForwardingDeadlineTimingIgnoresSetup(t *testing.T) {
+	t.Parallel()
+	const firstTick = 10 * time.Second
+	fixtureStart := time.Unix(1_000, 0)
+	for _, setup := range []time.Duration{0, 500 * time.Millisecond, 12 * time.Second} {
+		released := fixtureStart.Add(setup)
+		for _, tc := range []struct {
+			name  string
+			after time.Duration
+			want  bool
+		}{
+			{name: "at the forwarding deadline", after: time.Second, want: true},
+			{name: "just before the first tick", after: firstTick - time.Millisecond, want: true},
+			{name: "at the first tick", after: firstTick, want: false},
+			{name: "after the first tick", after: firstTick + time.Millisecond, want: false},
+		} {
+			if got := endedBeforeFirstTick(released.Add(tc.after), released, firstTick); got != tc.want {
+				t.Errorf("setup %v, completion %s: endedBeforeFirstTick = %v, want %v", setup, tc.name, got, tc.want)
+			}
+		}
+	}
 }
 
 // An upload deadline has the same status and stream close as a forwarding
