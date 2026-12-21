@@ -23,6 +23,7 @@ import {
   KpiCard,
   RawJsonDetails,
   SearchInput,
+  pageTabs,
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
@@ -31,10 +32,13 @@ import type { PageContext } from "./types";
    Access Page (Completely Redesigned — works without a workspace!)
    ========================================================================== */
 
-export function AccessPage({ session, directory, open }: PageContext) {
-  const [tab, setTab] = useState<
-    "members" | "scopes" | "services" | "sessions" | "hybrid"
-  >("members");
+export function AccessPage({
+  requestedTab,
+  setTab,
+  session,
+  directory,
+  open,
+}: PageContext) {
   const [memberFilter, setMemberFilter] = useState("");
   const [scopeFilter, setScopeFilter] = useState("all");
 
@@ -60,6 +64,16 @@ export function AccessPage({ session, directory, open }: PageContext) {
   for (const o of orgs) scopeNames.set(o.ID, o.Name || o.ID);
   for (const t of teams) scopeNames.set(t.ID, t.Name || t.ID);
   for (const w of workspaces) scopeNames.set(w.ID, w.Name || w.ID);
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "members", label: "Members & Roles" },
+    { id: "scopes", label: "Org & Workspaces" },
+    { id: "services", label: "Service accounts" },
+    { id: "sessions", label: "My sessions" },
+    ...(isOwner
+      ? [{ id: "hybrid" as const, label: "Hybrid", badge: "Owner" }]
+      : []),
+  ]);
 
   useEffect(() => {
     if (
@@ -146,15 +160,7 @@ export function AccessPage({ session, directory, open }: PageContext) {
         label="Access views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "members", label: "Members & Roles" },
-          { id: "scopes", label: "Org & Workspaces" },
-          { id: "services", label: "Service accounts" },
-          { id: "sessions", label: "My sessions" },
-          ...(isOwner
-            ? [{ id: "hybrid" as const, label: "Hybrid", badge: "Owner" }]
-            : []),
-        ]}
+        tabs={tabs}
       />
 
       {tab === "members" && (
@@ -800,12 +806,13 @@ export function AccessPage({ session, directory, open }: PageContext) {
    ========================================================================== */
 
 export function ConfigurationPage({
+  requestedTab,
+  setTab,
   session,
   permissions,
   data,
   open,
 }: PageContext) {
-  const [tab, setTab] = useState<"runtime" | "history" | "backups">("runtime");
   const [history, setHistory] = useState<Values[] | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState("");
@@ -828,6 +835,12 @@ export function ConfigurationPage({
     ShadowAlias: cfg.ShadowAlias || "",
     ShadowPercent: cfg.ShadowPercent ?? 0,
   });
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "runtime", label: "Runtime & YAML" },
+    { id: "history", label: "Revisions & Rollback" },
+    { id: "backups", label: "Import & Backups" },
+  ]);
 
   useEffect(() => {
     if (tab === "history" && history === null) {
@@ -883,11 +896,7 @@ export function ConfigurationPage({
         label="Configuration views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "runtime", label: "Runtime & YAML" },
-          { id: "history", label: "Revisions & Rollback" },
-          { id: "backups", label: "Import & Backups" },
-        ]}
+        tabs={tabs}
       />
 
       {tab === "runtime" && (

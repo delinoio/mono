@@ -48,6 +48,32 @@ const navGroups: { label?: string; items: Page[] }[] = [
   },
 ];
 
+function pageSlug(page: Page) {
+  return page.toLowerCase().replaceAll(" ", "-");
+}
+
+const pagesBySlug = new Map(
+  navGroups
+    .flatMap((group) => group.items)
+    .map((page) => [pageSlug(page), page]),
+);
+
+interface Route extends PageNavigateOptions {
+  page: Page;
+}
+
+function readRoute(): Route {
+  const [prefix, slug, tab, extra] = window.location.hash.split("/");
+  const page = prefix === "#!" && pagesBySlug.get(slug);
+  if (!page) return { page: "Overview" };
+  return { page, tab: extra === undefined ? tab : undefined };
+}
+
+function pushRoute(page: Page, tab?: string) {
+  const hash = "#!/" + pageSlug(page) + (tab ? "/" + tab : "");
+  if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+}
+
 function LoadingSkeleton({ overview }: { overview: boolean }) {
   if (overview) {
     return (
@@ -79,8 +105,8 @@ function LoadingSkeleton({ overview }: { overview: boolean }) {
 }
 
 export function Workspace({ session, onSignOut, onReset }: Props) {
-  const [page, setPage] = useState<Page>("Overview");
-  const [navOptions, setNavOptions] = useState<PageNavigateOptions>();
+  const [route, setRoute] = useState(readRoute);
+  const { page, tab } = route;
   const [revision, setRevision] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
@@ -95,13 +121,41 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     setRevision((n) => n + 1);
   }
 
-  function navigate(next: Page, options?: PageNavigateOptions) {
-    setPage(next);
-    setNavOptions(options);
+  function loadPage(next: Route) {
+    setRoute(next);
     setSnapshot(undefined);
     setDialog(undefined);
     refresh();
   }
+
+  function navigate(next: Page, options?: PageNavigateOptions) {
+    pushRoute(next, options?.tab);
+    loadPage({ page: next, ...options });
+  }
+
+  function setTab(next: string) {
+    pushRoute(page, next);
+    setRoute({ ...route, tab: next });
+  }
+
+  const restoreRoute = useEffectEvent(() => {
+    const next = readRoute();
+    if (next.page !== page) {
+      loadPage(next);
+    } else if (next.tab !== tab) {
+      setDialog(undefined);
+      setRoute({ ...route, tab: next.tab });
+    }
+  });
+
+  useEffect(() => {
+    window.addEventListener("popstate", restoreRoute);
+    window.addEventListener("hashchange", restoreRoute);
+    return () => {
+      window.removeEventListener("popstate", restoreRoute);
+      window.removeEventListener("hashchange", restoreRoute);
+    };
+  }, []);
 
   useEffect(() => {
     document.title = page + " · Delino Gateway";
@@ -203,7 +257,14 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
 
   return (
     <div id="shell">
-      <a className="skip" href="#title">
+      <a
+        className="skip"
+        href="#title"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("title")?.focus();
+        }}
+      >
         Skip to content
       </a>
       <aside>
@@ -262,7 +323,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               value={workspace}
               onChange={(event) => {
                 selection.current = event.target.value;
-                navigate(page);
+                loadPage({ page, tab });
               }}
             >
               {directory?.Workspaces?.map((w) => (
@@ -351,7 +412,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                 directory={directory}
                 permissions={permissions}
                 data={snapshot.data}
-                initialOptions={navOptions}
+                initialOptions={route}
+                requestedTab={tab}
+                setTab={setTab}
                 navigate={navigate}
                 open={setDialog}
                 refresh={refresh}

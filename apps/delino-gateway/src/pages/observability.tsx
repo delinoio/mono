@@ -28,6 +28,7 @@ import {
   KpiCard,
   RawJsonDetails,
   SearchInput,
+  pageTabs,
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
@@ -36,10 +37,14 @@ import type { PageContext } from "./types";
    Usage Page (Completely Redesigned)
    ========================================================================== */
 
-export function UsagePage({ session, permissions, data, open }: PageContext) {
-  const [tab, setTab] = useState<"breakdown" | "records" | "billing">(
-    "breakdown",
-  );
+export function UsagePage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+}: PageContext) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
@@ -57,6 +62,12 @@ export function UsagePage({ session, permissions, data, open }: PageContext) {
   const [stmtResult, setStmtResult] = useState<Values | null>(null);
   const [stmtBusy, setStmtBusy] = useState(false);
   const [stmtError, setStmtError] = useState("");
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "breakdown", label: "Breakdown" },
+    { id: "records", label: `Usage records (${records.length})` },
+    { id: "billing", label: "Billing reconciliation" },
+  ]);
 
   useEffect(() => {
     setRecords(asArray<Values>(data));
@@ -212,16 +223,7 @@ export function UsagePage({ session, permissions, data, open }: PageContext) {
         )}
       </div>
 
-      <SubTabs
-        label="Usage views"
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { id: "breakdown", label: "Breakdown" },
-          { id: "records", label: `Usage records (${records.length})` },
-          { id: "billing", label: "Billing reconciliation" },
-        ]}
-      />
+      <SubTabs label="Usage views" active={tab} onChange={setTab} tabs={tabs} />
 
       {tab !== "billing" && (
         <article className="filter-bar">
@@ -615,19 +617,14 @@ export function UsagePage({ session, permissions, data, open }: PageContext) {
    ========================================================================== */
 
 export function RequestsPage({
+  requestedTab,
+  setTab,
   session,
   permissions,
   data,
   initialOptions,
   open,
 }: PageContext) {
-  const [tab, setTab] = useState<"log" | "playground" | "shadow">(
-    initialOptions?.tab === "playground"
-      ? "playground"
-      : initialOptions?.tab === "shadow"
-        ? "shadow"
-        : "log",
-  );
   const [filter, setFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
@@ -677,6 +674,12 @@ export function RequestsPage({
       setTraceBusy(false);
     }
   }
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "log", label: "Request log" },
+    ...(canUse ? [{ id: "playground" as const, label: "Playground" }] : []),
+    { id: "shadow", label: "Shadow comparison" },
+  ]);
 
   useEffect(() => {
     if (initialOptions?.requestId) {
@@ -793,13 +796,7 @@ export function RequestsPage({
         label="Requests views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "log", label: "Request log" },
-          ...(canUse
-            ? [{ id: "playground" as const, label: "Playground" }]
-            : []),
-          { id: "shadow", label: "Shadow comparison" },
-        ]}
+        tabs={tabs}
       />
 
       {tab === "log" &&
@@ -1562,10 +1559,14 @@ export function AgentRunsPage({
    Health Page (Completely Redesigned — fixes broken "0/1/2" cards!)
    ========================================================================== */
 
-export function HealthPage({ session, permissions, data, open }: PageContext) {
-  const [tab, setTab] = useState<
-    "services" | "monitoring" | "budgets" | "audit"
-  >("services");
+export function HealthPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+}: PageContext) {
   const [monitorData, setMonitorData] = useState<Values | null>(null);
   const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
@@ -1576,6 +1577,19 @@ export function HealthPage({ session, permissions, data, open }: PageContext) {
   const services = asArray<Values>(data);
   const canManage = canOperate("monitor.configure", permissions);
   const canAudit = canOperate("audit.list", permissions);
+
+  const deliveries = asArray<Values>(monitorData?.Deliveries);
+  const heldDeliveries = deliveries.filter((d) => Boolean(d.Held));
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "services", label: "Service health" },
+    {
+      id: "monitoring",
+      label: "Alert rules & Webhooks",
+      badge: heldDeliveries.length > 0 ? heldDeliveries.length : undefined,
+    },
+    { id: "budgets", label: "Budget alerts" },
+    ...(canAudit ? [{ id: "audit" as const, label: "Audit log" }] : []),
+  ]);
 
   // Best-effort load monitoring summary for held webhook badge
   useEffect(() => {
@@ -1610,8 +1624,6 @@ export function HealthPage({ session, permissions, data, open }: PageContext) {
     }
   }, [tab]);
 
-  const deliveries = asArray<Values>(monitorData?.Deliveries);
-  const heldDeliveries = deliveries.filter((d) => Boolean(d.Held));
   const rules = asArray<Values>(asRecord(monitorData?.Config).Rules);
   const publications = asArray<Values>(asRecord(monitorData?.Config).Publish);
 
@@ -1671,17 +1683,7 @@ export function HealthPage({ session, permissions, data, open }: PageContext) {
         label="Health views"
         active={tab}
         onChange={setTab}
-        tabs={[
-          { id: "services", label: "Service health" },
-          {
-            id: "monitoring",
-            label: "Alert rules & Webhooks",
-            badge:
-              heldDeliveries.length > 0 ? heldDeliveries.length : undefined,
-          },
-          { id: "budgets", label: "Budget alerts" },
-          ...(canAudit ? [{ id: "audit" as const, label: "Audit log" }] : []),
-        ]}
+        tabs={tabs}
       />
 
       {subError && (

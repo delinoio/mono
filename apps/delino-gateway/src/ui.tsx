@@ -32,6 +32,14 @@ export interface TabItem<T extends string> {
   badgeTone?: BadgeTone;
 }
 
+export function pageTabs<T extends string>(
+  requested: string | undefined,
+  tabs: TabItem<T>[],
+) {
+  const active = tabs.find((item) => item.id === requested) ?? tabs[0];
+  return { tabs, active: active.id };
+}
+
 export function SubTabs<T extends string>({
   tabs,
   active,

@@ -16,6 +16,8 @@ export interface PageContext {
   directory: Directory;
   permissions: string[];
   data: unknown;
+  requestedTab?: string;
+  setTab: (tab: string) => void;
   initialOptions?: PageNavigateOptions;
   navigate: (next: Page, options?: PageNavigateOptions) => void;
   open: (view: DialogView) => void;

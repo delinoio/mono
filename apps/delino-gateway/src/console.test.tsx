@@ -23,6 +23,7 @@ const originalClipboard = Object.getOwnPropertyDescriptor(
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
   if (originalClipboard) {
     Object.defineProperty(navigator, "clipboard", originalClipboard);
@@ -114,8 +115,80 @@ test("local sign-in modes, password visibility toggle, and sign-out clear the ta
   expect(calls[2].workspace).toBe("w");
   fireEvent.click(button("Sign out"));
   await screen.findByLabelText("Email address");
-  expect(calls.at(-1)?.input).toEqual({ ID: "local" });
+  const revocations = calls.filter((call) => call.action === "session.revoke");
+  expect(revocations.map((call) => call.input)).toEqual([{ ID: "local" }]);
   expect(restoreSession(window)).toBeNull();
+});
+
+test("reload restores the page and visible tab without loading Overview", async () => {
+  const calls = mockGateway({
+    "catalog.search": [{ ID: "demo", Name: "Demo preset" }],
+  });
+  rememberSession(window, { ID: "local" });
+  const first = render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Providers"));
+  expect(location.hash).toBe("#!/providers");
+  fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
+  expect(location.hash).toBe("#!/providers/presets");
+  await screen.findByText("Demo preset");
+  first.unmount();
+
+  const before = calls.length;
+  render(<Console />);
+  await screen.findByRole("tab", { name: "Preset catalog", selected: true });
+  await screen.findByText("Demo preset");
+  expect(calls.slice(before).map((call) => call.action)).toEqual([
+    "identity.list",
+    "provider.list",
+    "catalog.search",
+  ]);
+  const skip = screen.getByRole("link", { name: "Skip to content" });
+  skip.focus();
+  fireEvent.click(skip);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Providers" }),
+  );
+  expect(location.hash).toBe("#!/providers/presets");
+});
+
+test("Back and Forward restore shortcuts, tabs and multiword pages", async () => {
+  mockGateway();
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open Playground" }),
+  );
+  expect(location.hash).toBe("#!/requests/playground");
+  fireEvent.click(await screen.findByRole("tab", { name: "Request log" }));
+  fireEvent.click(button("Provider keys"));
+  expect(location.hash).toBe("#!/provider-keys");
+  await screen.findByRole("heading", { name: "Provider keys" });
+
+  window.history.back();
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  window.history.back();
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  window.history.forward();
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  window.history.forward();
+  await screen.findByRole("heading", { name: "Provider keys" });
+  expect(button("Provider keys").getAttribute("aria-current")).toBe("page");
+});
+
+test("a deep link respects current grants and unknown routes fall back safely", async () => {
+  mockGateway({
+    "identity.list": { ...directory, Permissions: { w: ["view"] } },
+  });
+  window.history.replaceState(null, "", "#!/requests/playground");
+  render(<Console />);
+  enter("Email address", "owner@example.org");
+  enter("Password", "example password");
+  fireEvent.click(button("Sign in"));
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  expect(screen.queryByRole("tab", { name: "Playground" })).toBeNull();
+  window.location.hash = "#!/unknown";
+  await screen.findByText("$0.8125");
 });
 
 test("a restored session can inspect records and submit a provider form", async () => {
@@ -316,10 +389,10 @@ test("history restoration discards open forms and reloads the current directory"
   expect(restoreSession(window)).toEqual({ ID: "local" });
   const before = calls.length;
   fireEvent(window, Object.assign(new Event("pageshow"), { persisted: true }));
-  await screen.findByText("$0.8125");
+  await screen.findByRole("button", { name: "Preview YAML" });
   expect(calls.slice(before, before + 2).map((call) => call.action)).toEqual([
     "identity.list",
-    "usage.get",
+    "config.get",
   ]);
   expect(screen.queryByDisplayValue("private input")).toBeNull();
 });
