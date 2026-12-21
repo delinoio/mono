@@ -14,7 +14,7 @@ import (
 	"unicode"
 
 	"connectrpc.com/connect"
-	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 )

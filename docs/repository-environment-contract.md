@@ -6,7 +6,7 @@ The public repository contains no secret values, Infisical project identifiers o
 
 Servers under `servers/` read their runtime configuration from environment variables without a project or service prefix, for example `DATABASE_URL`, `LOGTO_ISSUER` and `CORS_ORIGINS`, not `OWNSAND_DATABASE_URL`. Each server runs as its own process with its own environment, so a prefix adds no isolation. This rule applies to the configuration that a deployed server reads. It does not apply to command-line tools, device-side programs, SDKs or web app builds, which share an environment with other programs, or to the variables that opt in to tests.
 
-The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. The Gateway uses the shared Infisical launcher only for local development.
+The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../oss/gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. The Gateway uses the shared Infisical launcher only for local development.
 
 ## Local state
 
@@ -22,7 +22,7 @@ node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...
 
 | Package                   | Directory              | `dev` command after `--`                               | Infisical folder        |
 | ------------------------- | ---------------------- | ------------------------------------------------------ | ----------------------- |
-| `@delino-gateway/gateway` | `gateway`              | `node dev.mjs`                                         | `/gateway`              |
+| `@delino-gateway/gateway` | `oss/gateway/dev`      | `node dev.mjs`                                         | `/gateway`              |
 | `@servers/gateway-api`    | `servers/gateway-api`  | `node dev.mjs`                                         | `/servers/gateway-api`  |
 | `@servers/accounts-api`   | `servers/accounts-api` | `node scripts/dev.mjs`                                 | `/servers/accounts-api` |
 | `@servers/ownsand-api`    | `servers/ownsand-api`  | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`  |
@@ -32,7 +32,7 @@ node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...
 | `@apps/sandrun`           | `apps/sandrun`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`         |
 | `@apps/sandcrew`          | `apps/sandcrew`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`        |
 
-The Infisical folder of a package is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
+The self-hosted Gateway keeps `/gateway` so existing development settings remain available when the source moves. For all other packages, the Infisical folder is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
 
 For the frontends behind portless (see [Frontend development URLs](#frontend-development-urls)), the launcher wraps portless in `dev`, not the `dev:app` script: portless reads the `dev:app` script text to add `--port` and `--host` to `rsbuild dev`, and a launcher command in front of `rsbuild` would stop that detection. The injected variables reach `dev:app` through the environment of portless, also with `PORTLESS=0`. Running `dev:app` alone does not inject them.
 

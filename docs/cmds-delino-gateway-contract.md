@@ -2,7 +2,7 @@
 
 ## Scope
 
-The operator command lives in `cmds/delino-gateway/`.
+The operator command lives in `oss/gateway/cmd/delino-gateway/`.
 
 ## Runtime and Language
 
@@ -18,7 +18,7 @@ Serve the installation, bootstrap its first owner locally once, then invoke the 
 
 The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr and returns the short-lived access token on stdout. Discard the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
 
-Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../gateway/CLOUD.md).
+Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss/gateway/CLOUD.md).
 
 ## Storage
 
@@ -34,7 +34,7 @@ Use structured stderr events and sanitized request identifiers. Reserve stdout f
 
 ## Build and Test
 
-Run `go test ./...` and exercise bootstrap and management against a clean installation. Follow the [source installation steps](../gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
+Run `go test ./...` and exercise bootstrap and management against a clean installation. Follow the [source installation steps](../oss/gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
 
 ## Dependencies and Integrations
 

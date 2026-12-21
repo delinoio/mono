@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
-	"github.com/delinoio/mono/cmds/internal/logto"
 	"github.com/delinoio/mono/go/sandrun"
+	"github.com/delinoio/mono/internal/logto"
 )
 
 // DefaultLogtoResource is the API resource indicator of the SandRun API.

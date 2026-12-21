@@ -64,17 +64,11 @@ export function coverageProblems({
   changesets,
   allowUntested = false,
 }) {
-  // The Gateway ships the core, embedded console and Go bindings from
-  // outside the release-only command package. Count their tests together.
-  const roots = packages.flatMap((pkg) =>
-    pkg.dir === "cmds/delino-gateway"
-      ? [
-          pkg,
-          ...["gateway", "apps/delino-gateway", "protos/delino/gateway"].map(
-            (dir) => ({ ...pkg, dir }),
-          ),
-        ]
-      : [pkg],
+  // The Gateway command releases the entire self-hosted project.
+  const roots = packages.map((pkg) =>
+    pkg.dir === "oss/gateway/cmd/delino-gateway"
+      ? { ...pkg, dir: "oss/gateway" }
+      : pkg,
   );
   const owner = (path) =>
     roots

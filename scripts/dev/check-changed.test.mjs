@@ -28,6 +28,17 @@ const none = {
   workflows: false,
 };
 
+test("Gateway binding changes select protobuf validation", () => {
+  const steps = selectSteps(
+    { ...none, go: true },
+    {
+      paths: ["oss/gateway/proto/v1/management_pb.ts"],
+      goPackages: ["./..."],
+    },
+  );
+  assert.ok(steps.some(({ step }) => step === Step.Protos));
+});
+
 test("repository rules always run, other steps follow the planner", () => {
   assert.deepEqual(
     selectSteps(none, { base: "b", paths: [], goPackages: [] }).map(
@@ -163,6 +174,17 @@ test("other Go inputs and deleted packages select the whole module", () => {
       (directory) => directory !== "cmds/gone",
     ),
     ["./..."],
+  );
+});
+
+test("Gateway schema edits also test the console and the embedded build", () => {
+  assert.deepEqual(
+    workspaceFilter(["oss/gateway/proto/v1/management.proto"], "b"),
+    [
+      "--filter=...[b]",
+      "--filter=@delino-gateway/gateway",
+      "--filter=@apps/delino-gateway",
+    ],
   );
 });
 

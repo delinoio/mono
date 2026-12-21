@@ -1123,11 +1123,13 @@ test("task single workspace packages declare tasks and select workspace checks",
   }
   // Embedded assets and schemas select the Go checks as well as workspace tests.
   for (const path of [
-    "cmds/delino-gateway/main.go",
-    "gateway/catalog/providers.csv",
-    "apps/delino-gateway/src/main.tsx",
-    "apps/delino-gateway/rsbuild.config.ts",
-    "protos/delino/gateway/v1/management.proto",
+    "oss/gateway/cmd/delino-gateway/main.go",
+    "oss/gateway/catalog/providers.csv",
+    "oss/gateway/proto/v1/hybrid_pb.ts",
+    "internal/logto/logto.go",
+    "oss/gateway/console/src/main.tsx",
+    "oss/gateway/console/rsbuild.config.ts",
+    "oss/gateway/proto/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",
     "cmds/sandcrew-bridge/internal/pins/pins.json",
     "cmds/sandcrew-bridge/internal/pins/npm/openai-codex/package-lock.json",

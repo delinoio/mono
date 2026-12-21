@@ -17,13 +17,13 @@ import { isAbsolute, join, posix, relative, sep } from "node:path";
 // plan.test.mjs cross-checks them.
 export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
 
-// Release-only single workspace packages: Go command packages under `cmds/`
+// Release-only single workspace packages: Go command packages
 // whose manifests declare no package tasks and exist so that Changesets
 // versions them and `deploy.yml` releases them (see the deployment workflow
-// contract), so only the manifest, not the Go source, is a workspace input.
+// contract). Gateway also has workspace checks for the full source tree.
 // plan.test.mjs checks that they declare no scripts.
 export const releaseOnlyPackageDirs = [
-  "cmds/delino-gateway",
+  "oss/gateway/cmd/delino-gateway",
   "cmds/ownsand",
   "cmds/ownsand-agent",
   "cmds/sandrun",
@@ -34,13 +34,15 @@ export const releaseOnlyPackageDirs = [
 // checks. The Go jobs compile and test the code. The planner tests reject
 // duplicate `build` or `lint` scripts. Every path inside them is a workspace input, like a package under a
 // workspace root.
-export const taskPackageDirs = ["cmds/sandcrew-bridge", "gateway"];
+export const taskPackageDirs = ["cmds/sandcrew-bridge", "oss/gateway/dev"];
 
 // Single workspace packages outside the workspace roots. plan.test.mjs checks
 // that `pnpm-workspace.yaml` lists exactly these directories.
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
+  "oss/gateway/console",
+  "oss/gateway/proto",
 ];
 
 // Directory names that pnpm excludes from workspace package discovery by

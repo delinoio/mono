@@ -128,16 +128,19 @@ test("documentation, test-only and non-deployed changes need nothing", () => {
 });
 
 test("the self-hosted release covers the whole Gateway", () => {
-  const gateway = { dir: "cmds/delino-gateway", name: "delino-gateway" };
+  const gateway = {
+    dir: "oss/gateway/cmd/delino-gateway",
+    name: "delino-gateway",
+  };
   for (const path of [
-    "cmds/delino-gateway/main.go",
-    "gateway/packaging/Dockerfile",
-    "apps/delino-gateway/src/main.tsx",
-    "protos/delino/gateway/v1/management.pb.go",
+    "oss/gateway/cmd/delino-gateway/main.go",
+    "oss/gateway/packaging/Dockerfile",
+    "oss/gateway/console/src/main.tsx",
+    "oss/gateway/proto/v1/management.pb.go",
   ]) {
     const options = {
       packages: [...packages, gateway],
-      paths: [path, "gateway/packaging/release_test.go"],
+      paths: [path, "oss/gateway/packaging/release_test.go"],
     };
     assert.deepEqual(kinds(coverageProblems({ ...options, changesets: {} })), [
       `${CoverageProblem.MissingChangeset} delino-gateway`,

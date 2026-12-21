@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the SandRun command-line interface, component `sandrun-cli`, of [`sandrun`](project-sandrun.md) at `cmds/sandrun/`. The binary name is `sandrun`. The entry point is `cmds/sandrun/main.go`; `cmds/sandrun/internal/cli` holds the commands and `cmds/sandrun/internal/mcpserver` the MCP server. The credential file (`cmds/internal/credstore`) and the Logto device flow (`cmds/internal/logto`) are shared with the [OwnSand CLI](cmds-ownsand-cli-foundation.md). It lets people inspect the queue, the runners and the device pool, manage organizations, runner profiles, integrations and personal API keys, and use dev sessions from a terminal. `sandrun mcp` serves the same dev session functions to coding agents as a local MCP server.
+This contract owns the SandRun command-line interface, component `sandrun-cli`, of [`sandrun`](project-sandrun.md) at `cmds/sandrun/`. The binary name is `sandrun`. The entry point is `cmds/sandrun/main.go`; `cmds/sandrun/internal/cli` holds the commands and `cmds/sandrun/internal/mcpserver` the MCP server. The credential file (`cmds/internal/credstore`) and the Logto device flow (`internal/logto`) are shared with the [OwnSand CLI](cmds-ownsand-cli-foundation.md). It lets people inspect the queue, the runners and the device pool, manage organizations, runner profiles, integrations and personal API keys, and use dev sessions from a terminal. `sandrun mcp` serves the same dev session functions to coding agents as a local MCP server.
 
 ## Runtime and Language
 

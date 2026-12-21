@@ -320,13 +320,41 @@ test("money fields are int64 micro-USD", (t) => {
   ]);
 });
 
-test("only the original Gateway Hybrid usage field keeps its v1 spelling", (t) => {
-  const path = "protos/delino/gateway/v1/hybrid.proto";
+test("OSS projects carry Apache terms, notices and release instructions", (t) => {
   const root = fixture(t, {
+    "docs/project-demo.md":
+      "Owns `apps/demo/`, `internal/util/`, `oss/demo/` and `servers/demo/`.",
+    "LICENSE-APACHE": "Apache terms",
+    "oss/demo/LICENSE": "Other terms",
+    "oss/demo/NOTICE": "",
+    "oss/demo/console/package.json": '{"license":"FSL-1.1-ALv2"}',
+    "oss/demo/demo.go":
+      '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/servers/demo"\n',
+    "servers/demo/demo.go":
+      '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss/demo"\n',
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.GoImportBoundary} oss/demo/demo.go`,
+    `${RuleKind.OssProject} oss/demo/LICENSE`,
+    `${RuleKind.OssProject} oss/demo/NOTICE`,
+    `${RuleKind.OssProject} oss/demo/README.md`,
+    `${RuleKind.OssProject} oss/demo/console/package.json`,
+    `${RuleKind.OssProject} oss/demo/packaging/README.md`,
+  ]);
+});
+
+test("only the original Gateway Hybrid usage field keeps its v1 spelling", (t) => {
+  const path = "oss/gateway/proto/v1/hybrid.proto";
+  const root = fixture(t, {
+    "LICENSE-APACHE": "Apache terms",
+    "oss/gateway/README.md": "# Gateway",
+    "oss/gateway/LICENSE": "Apache terms",
+    "oss/gateway/NOTICE": "Copyright",
+    "oss/gateway/packaging/README.md": "# Release",
     [path]:
       "// SPDX-License-Identifier: Apache-2.0\nmessage HybridUsage {\n  int64 micro_usd = 5;\n  int64 other_usd = 6;\n}\nmessage Other {\n  int64 micro_usd = 5;\n}\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/gateway/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `oss/gateway/proto/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.MoneyField} ${path}:4`,

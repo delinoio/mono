@@ -355,10 +355,8 @@ test("parseArguments accepts one folder and a command", () => {
   );
 });
 
-// Every package development script that uses the launcher reads the Infisical folder
-// equal to its package directory, so the folder tree mirrors the repository
-// layout. See docs/repository-environment-contract.md#local-development-injection.
-test("each launcher folder is the package directory", () => {
+// The Gateway keeps its existing installation settings across source moves.
+test("each launcher uses its documented Infisical folder", () => {
   const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
   const found = [];
   for (const { dir, manifest } of readWorkspacePackages(repositoryRoot)) {
@@ -368,7 +366,11 @@ test("each launcher folder is the package directory", () => {
       const script = manifest.scripts?.[task];
       if (!script?.startsWith(prefix)) continue;
       const { folder } = parseArguments(script.slice(prefix.length).split(" "));
-      assert.equal(folder, `/${dir}`, `${dir} ${task} script`);
+      assert.equal(
+        folder,
+        dir === "oss/gateway/dev" ? "/gateway" : `/${dir}`,
+        `${dir} ${task} script`,
+      );
       found.push(`${dir}#${task}`);
     }
   }
@@ -377,8 +379,8 @@ test("each launcher folder is the package directory", () => {
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
     "apps/sandrun#dev",
-    "gateway#dev",
-    "gateway#dev:gateway",
+    "oss/gateway/dev#dev",
+    "oss/gateway/dev#dev:gateway",
     "servers/accounts-api#dev",
     "servers/gateway-api#dev",
     "servers/ownsand-api#dev",

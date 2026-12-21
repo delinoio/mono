@@ -17,7 +17,16 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
+	"github.com/delinoio/mono/internal/logto"
 )
+
+func TestLoginPreservesSharedLogtoConfigError(t *testing.T) {
+	a := &app{env: Env{LookupEnv: func(string) (string, bool) { return "", false }}}
+	err := a.login(t.Context(), "login", nil)
+	if !errors.Is(err, logto.ErrMissingConfig) || !strings.Contains(err.Error(), EnvLogtoEndpoint) || !strings.Contains(err.Error(), EnvLogtoAppID) {
+		t.Fatalf("login error = %v, want the shared configuration error with both SandRun settings", err)
+	}
+}
 
 func TestLoginReportsSafeOAuthError(t *testing.T) {
 	f := newFixture(t)

@@ -3,7 +3,7 @@ import {
   buildAndServe,
   bypassPortless,
   runPortless,
-} from "../../gateway/dev.mjs";
+} from "../../oss/gateway/dev/dev.mjs";
 import { isWorkspaceCli } from "../../scripts/ci/workspace-node.mjs";
 
 async function main() {

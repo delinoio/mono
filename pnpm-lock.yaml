@@ -200,46 +200,6 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  apps/delino-gateway:
-    dependencies:
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
   apps/delino-site:
     dependencies:
       '@rspress/core':
@@ -535,8 +495,6 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  cmds/delino-gateway: {}
-
   cmds/ownsand: {}
 
   cmds/ownsand-agent: {}
@@ -545,11 +503,66 @@ importers:
 
   cmds/sandrun: {}
 
-  gateway:
+  oss/gateway/cmd/delino-gateway: {}
+
+  oss/gateway/console:
+    dependencies:
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  oss/gateway/dev:
     devDependencies:
       portless:
         specifier: 0.18.1
         version: 0.18.1
+
+  oss/gateway/proto:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+    devDependencies:
+      '@bufbuild/protoc-gen-es':
+        specifier: 2.16.0
+        version: 2.16.0(@bufbuild/protobuf@2.16.0)
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   packages/delino-auth:
     devDependencies:
@@ -700,19 +713,6 @@ importers:
         version: 6.0.3
 
   protos/delino/accounts:
-    dependencies:
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-    devDependencies:
-      '@bufbuild/protoc-gen-es':
-        specifier: 2.16.0
-        version: 2.16.0(@bufbuild/protobuf@2.16.0)
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  protos/delino/gateway:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.16.0

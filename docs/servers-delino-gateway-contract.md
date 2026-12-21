@@ -2,7 +2,7 @@
 
 ## Scope
 
-The gateway lives in `gateway/`.
+The gateway lives in `oss/gateway/`.
 
 ## Runtime and Language
 
@@ -30,7 +30,7 @@ For a Hybrid publisher, validate the structure of the complete settings map befo
 
 ## Storage
 
-Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
+Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../oss/gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
 
 Use UUID v7 internally. Commit budget, queue, revocation, request identity and settlement transitions under PostgreSQL transactions across replicas. Avoid remote I/O in transactions. Keep media at its originating provider. R2 migration does not apply because the proxy has no copy. Recheck workspace grants, account and expiry on each reference.
 
@@ -42,13 +42,13 @@ Workspace archives contain the ledger accounts for that workspace. Preserve live
 
 ## Security
 
-Both `bootstrap` and `serve` require `DATABASE_URL` and `MASTER_KEY`. Use the [installation settings](../gateway/OPERATIONS.md#installation-and-environment) without a project prefix. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
+Both `bootstrap` and `serve` require `DATABASE_URL` and `MASTER_KEY`. Use the [installation settings](../oss/gateway/OPERATIONS.md#installation-and-environment) without a project prefix. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
 
 The embedded console can request a local login cookie on a same-origin request. Scope each host-only cookie to the management procedure and the personal session's expiry. Set HttpOnly, SameSite Strict and Secure, with a Secure exception for loopback HTTP. Require same-origin fetch metadata and the matching session ID on each cookie-authenticated request. Recheck the account, expiry and grants. Reject mixed bearer and console credentials. Clear the cookie when the user revokes the current session.
 
 The uncached Gateway tasks `dev` and `dev:gateway` receive `STORE_*` for local store credentials referenced by name. Keep these variables out of other workspace tasks and global environment settings.
 
-The optional `OPENAI_BILLING` setting maps one OpenAI project to a workspace and provider account. Use the [daily billing settings](../gateway/OPERATIONS.md#daily-billing) and a separate local admin token. Replicas select and claim one complete UTC day in a single PostgreSQL transaction before calling the fixed Costs endpoint. Prefer periods with no attempts, then the oldest attempt among periods whose refresh interval has elapsed. Retain the last verified USD statement across failed refreshes. Recompute differences from retained local usage on read. Never include statements or admin credentials in Hybrid exchanges.
+The optional `OPENAI_BILLING` setting maps one OpenAI project to a workspace and provider account. Use the [daily billing settings](../oss/gateway/OPERATIONS.md#daily-billing) and a separate local admin token. Replicas select and claim one complete UTC day in a single PostgreSQL transaction before calling the fixed Costs endpoint. Prefer periods with no attempts, then the oldest attempt among periods whose refresh interval has elapsed. Retain the last verified USD statement across failed refreshes. Recompute differences from retained local usage on read. Never include statements or admin credentials in Hybrid exchanges.
 
 ## Logging
 
@@ -56,15 +56,15 @@ Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies,
 
 ## Build and Test
 
-Run `go test -race ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...` from the root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` to a disposable PostgreSQL database for the integration tests. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
+Run `go test -race ./oss/gateway/...` from the root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` to a disposable PostgreSQL database for the integration tests. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
 
-Use `pnpm dev` to start the Gateway with the workspace or `pnpm exec turbo run dev:gateway` to start it alone. Both tasks use the [shared development launcher](repository-environment-contract.md#local-development-injection). If the repository root contains `.infisical.yaml`, the launcher loads the [installation settings](../gateway/OPERATIONS.md#installation-and-environment) from `/gateway` in the Infisical `dev` environment. An export failure stops either task. Without the file, both tasks use the shell environment.
+Use `pnpm dev` to start the Gateway with the workspace or `pnpm exec turbo run dev:gateway` to start it alone. Both tasks use the [shared development launcher](repository-environment-contract.md#local-development-injection). If the repository root contains `.infisical.yaml`, the launcher loads the [installation settings](../oss/gateway/OPERATIONS.md#installation-and-environment) from `/gateway` in the Infisical `dev` environment. An export failure stops either task. Without the file, both tasks use the shell environment.
 
 If `DATABASE_URL` or `MASTER_KEY` is missing or blank after this step, the workspace task skips the Gateway and the standalone task fails. Both tasks report build and server failures to Turbo.
 
 Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.oss.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/delino-gateway build` first.
 
-Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../gateway/acceptance/README.md) and [packaging checks](../gateway/packaging/README.md) on a clean revision.
+Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./oss/gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../oss/gateway/acceptance/README.md) and [packaging checks](../oss/gateway/packaging/README.md) on a clean revision.
 
 ## Operator diagnostics
 

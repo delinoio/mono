@@ -234,7 +234,7 @@ function binaryFields(name, deploy, dir) {
   // The Gateway packager owns the archive layout and builds both images
   // from the same console. Never fall back to a CLI-only Go build.
   if (
-    dir === "cmds/delino-gateway" &&
+    dir === "oss/gateway/cmd/delino-gateway" &&
     (name !== "delino-gateway" ||
       deploy.binary !== name ||
       platforms.length !== 2 ||
@@ -243,8 +243,8 @@ function binaryFields(name, deploy, dir) {
       versionVariable ||
       deploy.updateManifest !== undefined ||
       licenseFiles.length !== 2 ||
-      !licenseFiles.includes("gateway/LICENSE") ||
-      !licenseFiles.includes("gateway/NOTICE"))
+      !licenseFiles.includes("oss/gateway/LICENSE") ||
+      !licenseFiles.includes("oss/gateway/NOTICE"))
   ) {
     throw new DeployPlanError(
       `${name}: the delino-gateway package must match the Gateway Linux archive and image build`,
@@ -404,9 +404,12 @@ function deployable(pkg) {
           : ` or use the matching @${rule.root}/ scope and directory name`),
     );
   }
-  if (!pkg.dir.startsWith(`${rule.root}/`)) {
+  const gatewayRelease =
+    rule.kind === DeployKind.Binary &&
+    pkg.dir === "oss/gateway/cmd/delino-gateway";
+  if (!gatewayRelease && !pkg.dir.startsWith(`${rule.root}/`)) {
     throw new DeployPlanError(
-      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/`,
+      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/${rule.kind === DeployKind.Binary ? " or in oss/gateway/cmd/delino-gateway" : ""}`,
     );
   }
   const needs = deploy.needs ?? [];
@@ -1056,7 +1059,7 @@ export function main({
         `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
-        `gateway_version=${result.binaries.find((d) => d.dir === "cmds/delino-gateway")?.version ?? ""}`,
+        `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
         `has_cgo_binaries=${result.binaries.some((d) => d.cgoPlatforms.length > 0)}`,

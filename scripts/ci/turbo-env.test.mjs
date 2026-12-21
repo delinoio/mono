@@ -386,7 +386,7 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
         "apps/delidev",
         "apps/delino-accounts",
         "apps/delino-docs",
-        "apps/delino-gateway",
+        "oss/gateway/console",
         "apps/delino-site",
         "apps/ownsand",
         "apps/sandrun",

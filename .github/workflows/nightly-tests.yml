@@ -59,7 +59,7 @@ jobs:
         id: gateway
         env:
           DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
-        run: bash scripts/ci/repeat-tests.sh go test -race -v -count=1 -shuffle=on ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
+        run: bash scripts/ci/repeat-tests.sh go test -race -v -count=1 -shuffle=on ./oss/gateway/...
       - name: Go with PostgreSQL and OwnSand end-to-end tests
         # Run after a test failure, but never after cancellation or failed setup.
         if: "!cancelled() && (steps.gateway.outcome == 'success' || steps.gateway.outcome == 'failure')"
