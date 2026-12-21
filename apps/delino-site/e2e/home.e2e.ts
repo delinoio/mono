@@ -27,6 +27,20 @@ describe("home", () => {
     await expect(screen.getByRole("image", "Delino logo")).toBeVisible();
   });
 
+  test("links the primary action to Delino Gateway", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+
+    await expect(
+      screen.getByRole("link", "Get Delino Gateway"),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/delinoio/mono/tree/main/oss/gateway",
+    );
+  });
+
   test("links the docs action to the documentation site", async ({
     app,
     screen,
@@ -531,9 +545,9 @@ describe("languages", () => {
 
     // The translated page keeps the English URL in its frontmatter; the theme
     // `Link` adds the language prefix. The action label is translated, so the
-    // test selects the brand action by its Rspress class name.
+    // test selects the docs action as the second hero action.
     await expect(
-      browser.locator(".rp-home-hero__action.rp-button--brand"),
+      browser.locator(".rp-home-hero__action").nth(1),
     ).toHaveAttribute("href", "https://docs.delino.io/ko/");
   });
 
@@ -896,7 +910,9 @@ describe("compact navigation focus", () => {
         expectVisibleOutlineColor(focused.color);
 
         await browser.keyboard.press("Tab");
-        await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
+        await expect(
+          screen.getByRole("link", "Get Delino Gateway"),
+        ).toBeFocused();
         const blurred = await browser.evaluate(readTriggerOutline, selector);
         expect(blurred.style).toBe("none");
       });
@@ -1029,7 +1045,7 @@ describe("compact navigation focus", () => {
     await browser.keyboard.press("Tab");
     await expect(header.getByRole("button", "Dark mode")).toBeFocused();
     await browser.keyboard.press("Tab");
-    await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
+    await expect(screen.getByRole("link", "Get Delino Gateway")).toBeFocused();
   });
 });
 
@@ -2565,7 +2581,7 @@ describe("brand colors", () => {
         return true;
       }, mode === "dark");
       const readHero = () => readHeroButtonContrast({ app, browser });
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Get Delino Gateway");
       await expect(action).toBeVisible();
       const rest = await readHero();
       expect(rest.buttonHovered).toBe(false);
@@ -2607,7 +2623,7 @@ describe("brand colors", () => {
     }) => {
       await openBrandHome({ app, browser });
       await setBrandMode(browser, mode === "dark");
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Get Delino Gateway");
       await expect(action).toBeVisible();
       const readHero = () => readHeroButtonContrast({ app, browser });
       const setGradient = (hovered: boolean, alpha: number, backing: string) =>
@@ -2667,7 +2683,7 @@ describe("brand colors", () => {
     }) => {
       await openBrandHome({ app, browser });
       await setBrandMode(browser, mode === "dark");
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Get Delino Gateway");
       await expect(action).toBeVisible();
       const readHero = () => readHeroButtonContrast({ app, browser });
       // Both gradients share opaque endpoints that pass 4.5:1 against the
