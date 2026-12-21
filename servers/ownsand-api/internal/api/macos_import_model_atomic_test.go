@@ -75,8 +75,8 @@ func TestMacOSImportResultPublishesCopyAndModelTogether(t *testing.T) {
 		sandbox *ownsandv1.Sandbox
 		err     error
 	}
-	second, cancelSecond := startCancelableFixtureLockWorker(t, "second create", func(context.Context) outcome {
-		sb, err := macSnapshotCreate(org, snapID, devB.ID)
+	second, cancelSecond := startCancelableFixtureLockWorker(t, "second create", func(ctx context.Context) outcome {
+		sb, err := macSnapshotCreateWithContext(ctx, org, snapID, devB.ID)
 		return outcome{sb, err}
 	})
 	waitForBlockedFixtureQuery(t, env, "SELECT 1 FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE", resultPID)
