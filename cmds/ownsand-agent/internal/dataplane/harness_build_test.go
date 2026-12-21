@@ -5,6 +5,7 @@
 package dataplane
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,6 +26,45 @@ func writeBuildShim(t *testing.T, script string) string {
 		t.Fatalf("write build shim: %v", err)
 	}
 	return path
+}
+
+const (
+	// shimExecAttempts bounds how often a test starts a shim that the kernel
+	// reports as busy.
+	shimExecAttempts = 50
+	// shimExecBackoff is the pause between those attempts.
+	shimExecBackoff = 10 * time.Millisecond
+)
+
+// retryShimBusy runs start until it stops failing with ETXTBSY ("text file
+// busy"), and returns the last error.
+//
+// Workaround: the parallel shim tests each write an executable script and run
+// it, while their siblings fork other processes. A forked child holds a copy
+// of every open file descriptor until it calls exec, so it can hold the write
+// descriptor of a shim that another test just wrote. Running that shim then
+// fails at once with ETXTBSY, before the shim starts. Because the shim never
+// ran, starting it again is safe. The scope is the shim starts in this file.
+// Remove it when the shims no longer need to be written and run by
+// concurrently forking tests, for example when the Go os/exec package retries
+// ETXTBSY itself.
+func retryShimBusy(start func() error) error {
+	var err error
+	for attempt := 0; attempt < shimExecAttempts; attempt++ {
+		if err = start(); !errors.Is(err, syscall.ETXTBSY) {
+			return err
+		}
+		time.Sleep(shimExecBackoff)
+	}
+	return err
+}
+
+// buildWithShim runs buildGuestHelper with a shim as the go command and starts
+// the shim again when the kernel reports it as busy.
+func buildWithShim(shim, output string, timeout, waitDelay time.Duration) error {
+	return retryShimBusy(func() error {
+		return buildGuestHelper(shim, output, timeout, waitDelay)
+	})
 }
 
 // holderCleanupTimeout bounds how long a fixture waits for a released output
@@ -127,7 +167,7 @@ func TestBuildGuestHelperTimesOutOnStalledBuild(t *testing.T) {
 	holder := newOutputHolder(t, dir)
 	shim := writeBuildShim(t, holder.shimScript())
 	start := time.Now()
-	err := buildGuestHelper(shim, filepath.Join(dir, "out"), timeout, waitDelay)
+	err := buildWithShim(shim, filepath.Join(dir, "out"), timeout, waitDelay)
 	elapsed := time.Since(start)
 
 	// The holder must have held the pipe through the timeout result. It
@@ -186,8 +226,12 @@ func TestOutputHolderCleanupRunsAfterSetupFailure(t *testing.T) {
 		t.Fatalf("registered %d cleanups, want 1 before launch", len(recorder.cleanups))
 	}
 
-	cmd := exec.Command(writeBuildShim(t, holder.shimScript()))
-	if err := cmd.Start(); err != nil {
+	shim := writeBuildShim(t, holder.shimScript())
+	var cmd *exec.Cmd
+	if err := retryShimBusy(func() error {
+		cmd = exec.Command(shim)
+		return cmd.Start()
+	}); err != nil {
 		t.Fatalf("start shim: %v", err)
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
@@ -233,7 +277,7 @@ func TestOutputHolderCleanupBeforeLaunch(t *testing.T) {
 func TestBuildGuestHelperReportsFailureWithoutTimeoutDiagnostic(t *testing.T) {
 	t.Parallel()
 	shim := writeBuildShim(t, "echo compile-error-output >&2\nexit 3\n")
-	err := buildGuestHelper(shim, filepath.Join(t.TempDir(), "out"), time.Minute, time.Second)
+	err := buildWithShim(shim, filepath.Join(t.TempDir(), "out"), time.Minute, time.Second)
 	if err == nil {
 		t.Fatal("failed build returned no error")
 	}
@@ -250,7 +294,7 @@ func TestBuildGuestHelperReportsFailureWithoutTimeoutDiagnostic(t *testing.T) {
 func TestBuildGuestHelperSucceeds(t *testing.T) {
 	t.Parallel()
 	shim := writeBuildShim(t, "exit 0\n")
-	if err := buildGuestHelper(shim, filepath.Join(t.TempDir(), "out"), time.Minute, time.Second); err != nil {
+	if err := buildWithShim(shim, filepath.Join(t.TempDir(), "out"), time.Minute, time.Second); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 }
