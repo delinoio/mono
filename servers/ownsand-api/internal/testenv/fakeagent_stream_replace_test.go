@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -331,6 +332,91 @@ func TestFakeAgentLateResultOfClosedStreamIsDropped(t *testing.T) {
 	}
 }
 
+// callbackReadyLimit bounds the wait for a command callback to start, like the
+// other waits of the harness.
+const callbackReadyLimit = 10 * time.Second
+
+// waitCallbackEntered waits until the command callback signalled that it
+// started by closing entered. It stops with an error when the first stream
+// closes, because a read loop that ends on a receive failure never dispatches
+// the callback, and when limit passes. The caller reports the error as a test
+// failure.
+func waitCallbackEntered(entered, firstClosed <-chan struct{}, limit time.Duration) error {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-entered:
+		return nil
+	case <-firstClosed:
+		// The callback can enter just before the close; the entry wins.
+		select {
+		case <-entered:
+			return nil
+		default:
+		}
+		return errors.New("the command callback was not entered before the first stream closed")
+	case <-timer.C:
+		return fmt.Errorf("the command callback was not entered within %v", limit)
+	}
+}
+
+// A callback that never enters is a local failure: the readiness wait ends
+// when the first stream closes or the limit passes, and the gate cleanup of the
+// test still joins a callback that enters late.
+func TestFakeAgentCallbackReadinessFailsWhenFirstStreamClosesOrTimesOut(t *testing.T) {
+	t.Parallel()
+
+	t.Run("first stream closed", func(t *testing.T) {
+		t.Parallel()
+
+		h := newReplaceHarness(t)
+		entered := make(chan struct{})
+		a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+		t.Cleanup(a.Close)
+		gate := newResultGate(t)
+		a.OnCommand = func(_ *FakeAgent, _ *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+			close(entered)
+			gate.wait()
+			return &ownsandv1.AgentCommandResult{}
+		}
+		h.open(a)
+		first := a.channel()
+
+		// No command is delivered, so the callback does not enter. The first
+		// stream closes, as when the read loop ends on a receive failure.
+		h.closeClient(a, first)
+
+		start := time.Now()
+		err := waitCallbackEntered(entered, first.closed, callbackReadyLimit)
+		if err == nil || !strings.Contains(err.Error(), "command callback") || !strings.Contains(err.Error(), "first stream closed") {
+			t.Fatalf("readiness error = %v, want a command callback diagnostic for the closed first stream", err)
+		}
+		if elapsed := time.Since(start); elapsed > callbackReadyLimit/2 {
+			t.Fatalf("the readiness wait took %v after the first stream closed, want a prompt failure", elapsed)
+		}
+	})
+
+	t.Run("limit reached", func(t *testing.T) {
+		t.Parallel()
+
+		err := waitCallbackEntered(make(chan struct{}), make(chan struct{}), 50*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "command callback") || !strings.Contains(err.Error(), "within") {
+			t.Fatalf("readiness error = %v, want a command callback timeout diagnostic", err)
+		}
+	})
+
+	t.Run("entry before the close wins", func(t *testing.T) {
+		t.Parallel()
+
+		entered, closed := make(chan struct{}), make(chan struct{})
+		close(entered)
+		close(closed)
+		if err := waitCallbackEntered(entered, closed, time.Second); err != nil {
+			t.Fatalf("readiness error = %v, want nil after the callback entered", err)
+		}
+	})
+}
+
 // The reply of a command that the read loop received is bound to the stream of
 // that read loop, so a callback that a reconnect outlives drops its reply while
 // the replacement stream keeps answering.
@@ -353,7 +439,11 @@ func TestFakeAgentReadLoopBindsReplyToReceivingStream(t *testing.T) {
 	first := a.channel()
 
 	h.deliver(1, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: commandAnswer("late")}})
-	<-held
+	// The gate cleanup of newResultGate releases a callback that enters after
+	// a readiness failure, so a fatal here leaves no worker blocked.
+	if err := waitCallbackEntered(held, first.closed, callbackReadyLimit); err != nil {
+		t.Fatal(err)
+	}
 
 	h.open(a)
 	h.closeClient(a, first)
