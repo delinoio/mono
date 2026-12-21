@@ -19,6 +19,11 @@ import (
 // that they never touch the network of the machine that runs them.
 var cleanupHost = netpolicy.CleanupHost
 
+// resetState is the local state reset of the reset command; tests replace it
+// to inject a failure that is hard to produce on demand, such as an
+// enrollment lock wait that expires.
+var resetState = resetLocalState
+
 // resetStopError marks a reset that kept the local data because it could not
 // verify or stop a Firecracker VM. The VM may still use its tap device and
 // the nftables rules, so the host network clean-up must not run.
@@ -42,7 +47,7 @@ func resetHost(cfg config.Config) error {
 	return cleanupHost(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 }
 
-func resetState(cfg config.Config) error {
+func resetLocalState(cfg config.Config) error {
 	if cfg.Runtime != config.RuntimeKindFirecracker {
 		return store.ResetDir(cfg.StateDir)
 	}
