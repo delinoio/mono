@@ -115,41 +115,79 @@ func (i groupOnlyInfo) Sys() any {
 	return &st
 }
 
+// foreignGroup returns a group ID that differs from stageGID and that the
+// process may not select for a file, or skips the test. The probe changes the
+// group of a scratch file in dir, so that the test never depends on an
+// assumption about privileges: a process with CAP_CHOWN, a user-namespace
+// mapping, or root can select any group, and the probe succeeds for it.
+func foreignGroup(t *testing.T, dir string, stageGID int) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups = append(groups, os.Getegid(), stageGID)
+	foreign := 1
+	for slices.Contains(groups, foreign) {
+		foreign++
+	}
+	scratch, err := os.Create(filepath.Join(dir, "scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scratch.Close()
+	switch err := scratch.Chown(-1, foreign); {
+	case err == nil:
+		t.Skipf("the process can set group %d, so the denial cannot be observed", foreign)
+	case !errors.Is(err, syscall.EPERM):
+		t.Skipf("cannot establish the denial precondition for group %d: %v", foreign, err)
+	}
+	return foreign
+}
+
 func TestPreserveDownloadGroupFailure(t *testing.T) {
 	t.Parallel()
 
-	if os.Geteuid() == 0 {
-		t.Skip("root can set any group")
-	}
 	dir := t.TempDir()
 	f, err := os.Create(filepath.Join(dir, "stage"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	// Read the group that the filesystem gave to the staging file, which a
+	// setgid directory can make a group other than the primary group.
 	info, err := f.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups, err := os.Getgroups()
-	if err != nil {
-		t.Fatal(err)
-	}
-	groups = append(groups, os.Getegid())
-	// Pick a group that the user is not a member of.
-	var foreign uint32
-	for gid := uint32(1); ; gid++ {
-		if !slices.Contains(groups, int(gid)) {
-			foreign = gid
-			break
+	stageGID := fileGID(t, info)
+
+	// The matching-group case needs no privilege.
+	t.Run("matching group", func(t *testing.T) {
+		if err := preserveDownloadGroup(f, info); err != nil {
+			t.Fatalf("preserveDownloadGroup to the current group: %v", err)
 		}
-	}
-	err = preserveDownloadGroup(f, groupOnlyInfo{FileInfo: info, gid: foreign})
-	if !errors.Is(err, syscall.EPERM) {
-		t.Fatalf("preserveDownloadGroup to group %d = %v, want EPERM", foreign, err)
-	}
-	// The same group is not an error and changes nothing.
-	if err := preserveDownloadGroup(f, info); err != nil {
-		t.Fatalf("preserveDownloadGroup to the current group: %v", err)
-	}
+		after, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fileGID(t, after); got != stageGID {
+			t.Errorf("group = %d, want %d", got, stageGID)
+		}
+	})
+
+	t.Run("denied change", func(t *testing.T) {
+		foreign := foreignGroup(t, dir, stageGID)
+		err := preserveDownloadGroup(f, groupOnlyInfo{FileInfo: info, gid: uint32(foreign)})
+		if !errors.Is(err, syscall.EPERM) {
+			t.Fatalf("preserveDownloadGroup to group %d = %v, want EPERM", foreign, err)
+		}
+		after, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fileGID(t, after); got != stageGID {
+			t.Errorf("group after the denied change = %d, want %d", got, stageGID)
+		}
+	})
 }
