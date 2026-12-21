@@ -7,8 +7,16 @@ export enum BadgeVariant {
   Neutral = "neutral",
   /** A highlighted label, such as "New". */
   Accent = "accent",
+  /** A soft blue label, such as an owner role or primary category. */
+  AccentSubtle = "accent-subtle",
+  /** A positive status label, such as "Active" or "Online". */
+  Success = "success",
+  /** A caution status label, such as "Needs limits" or "Waiting for input". */
+  Warning = "warning",
   /** A warning or failure, such as "Overdue". */
   Danger = "danger",
+  /** A soft danger status label, such as "Blocked" or "Suspended". */
+  DangerSubtle = "danger-subtle",
 }
 
 export type BadgeProps = React.ComponentProps<"span"> & {

@@ -127,7 +127,19 @@ Each export is a stable interface. Exported enums are the stable identifiers for
   - `Meter`: a named measurement bar within a known range, such as storage used. Props: `label` (required), `showValue`, and all UI SDK `Meter` props such as `value`, `min`, `max` and `format`. Before and after hydration, the accessible name comes from a nonblank caller `aria-labelledby` first, then a nonblank caller `aria-label`, then the visible label. The visible label stays on screen in all cases. It shares the `Progress` styles. Use `Progress` for the progress of a task.
 - `delino-ui/badge`
   - `Badge`: a short status or count label in a `span`, with all `span` props. It has no UI SDK part because it has no behavior. Its text must carry the meaning; color alone must not.
-  - `BadgeVariant`: `Neutral` (`neutral`), `Accent` (`accent`), `Danger` (`danger`). The default is `Neutral`.
+  - `BadgeVariant`: `Neutral` (`neutral`), `Accent` (`accent`), `AccentSubtle` (`accent-subtle`), `Success` (`success`), `Warning` (`warning`), `Danger` (`danger`), `DangerSubtle` (`danger-subtle`). The default is `Neutral`.
+- `delino-ui/app-shell`
+  - `AppShell`, `AppTopBar`, `DelinoLogoMark`, `DelinoBrand`, `AppSwitcher`, `AppSidebar` and `AppSidebarGroup`: unified Delino Suite application frame. `AppTopBar` publishes its rendered height as `--topbar-height` on the root element. `AppSwitcher` uses `delino-ui/menu` (UI SDK `Menu`) for keyboard navigation, Escape dismissal and focus return. `AppSidebar` renders a sticky vertical grouped sidebar above 760px and collapses into a horizontal scrollable strip at 760px and below without document overflow.
+- `delino-ui/page-header`
+  - `PageHeader`: static page header with optional breadcrumb, `h1` (`tabIndex={-1}` by default for programmatic focus targets), description, metadata badges and end-aligned actions.
+- `delino-ui/stat-card`
+  - `StatGrid`, `StatCard` and `StatTone` (`Default`, `Accent`, `Success`, `Warning`, `Danger`): static KPI summary cards with tabular numeral formatting.
+- `delino-ui/empty-state`
+  - `EmptyState`: static centered empty-state container with optional icon, title, description and action.
+- `delino-ui/banner`
+  - `Banner` and `BannerVariant` (`Info`, `Warning`, `Danger`): static status or alert banner container with optional title and actions.
+- `delino-ui/data-table`
+  - `DataTableRegion`: keyboard-focusable (`role="region"`, `tabIndex={0}`) horizontal scroll container for data tables.
 - `delino-ui/card`
   - `Card` (a `section`), `CardTitle` (level 3 heading), `CardDescription` and `CardActions` (button row): a static surface that groups related content, with all props of their elements. Consumers name the card with `aria-labelledby` pointing to its title, or with `aria-label`.
 - `delino-ui/skeleton`
