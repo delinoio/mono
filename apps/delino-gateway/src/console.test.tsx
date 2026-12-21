@@ -121,7 +121,9 @@ test("local sign-in modes, password visibility toggle, and sign-out clear the ta
 });
 
 test("reload restores the page and visible tab without loading Overview", async () => {
-  const calls = mockGateway();
+  const calls = mockGateway({
+    "catalog.search": [{ ID: "demo", Name: "Demo preset" }],
+  });
   rememberSession(window, { ID: "local" });
   const first = render(<Console />);
   await screen.findByText("$0.8125");
@@ -129,11 +131,13 @@ test("reload restores the page and visible tab without loading Overview", async 
   expect(location.hash).toBe("#!/providers");
   fireEvent.click(await screen.findByRole("tab", { name: "Preset catalog" }));
   expect(location.hash).toBe("#!/providers/presets");
+  await screen.findByText("Demo preset");
   first.unmount();
 
   const before = calls.length;
   render(<Console />);
   await screen.findByRole("tab", { name: "Preset catalog", selected: true });
+  await screen.findByText("Demo preset");
   expect(calls.slice(before).map((call) => call.action)).toEqual([
     "identity.list",
     "provider.list",
