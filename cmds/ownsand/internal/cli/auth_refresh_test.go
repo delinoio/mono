@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
-	"github.com/delinoio/mono/cmds/internal/logto"
 	ownsand "github.com/delinoio/mono/go/ownsand"
+	"github.com/delinoio/mono/internal/logto"
 )
 
 // gatedRefreshToken is the refresh token whose refresh response the issuer

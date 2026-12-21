@@ -5,13 +5,15 @@ packages:
   - servers/*
   # Release-only Go command packages. Their manifests declare no tasks and
   # exist so that Changesets versions them (docs/repository-workflow-contract.md).
-  - cmds/delino-gateway
+  - oss/gateway/cmd/delino-gateway
   - cmds/ownsand
   - cmds/ownsand-agent
   - cmds/sandrun
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
-  - gateway
+  - oss/gateway/dev
+  - oss/gateway/console
+  - oss/gateway/proto
 
 patchedDependencies:
   "@logto/browser@3.1.2": patches/@logto__browser@3.1.2.patch

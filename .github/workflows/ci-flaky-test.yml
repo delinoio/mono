@@ -97,7 +97,7 @@ jobs:
         run: pnpm exec turbo run build --filter=@apps/delino-gateway
       - name: Build workspace test dependencies
         if: contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'e2e')
-        run: pnpm exec turbo run build '--filter=./packages/*' '--filter=./protos/delino/*'
+        run: pnpm exec turbo run build '--filter=./packages/*' '--filter=./protos/delino/*' --filter=@delino/gateway-protos
       - name: Install Rust and Linux build packages
         if: contains(inputs.flakyRunners, 'rust')
         run: |

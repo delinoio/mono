@@ -43,10 +43,10 @@ test("Portless routes Gateway Cloud to the API development listener", (t) => {
   const cwd = join(root, "servers/gateway-api");
   const cli = join(cwd, "node_modules/portless/dist");
   mkdirSync(cli, { recursive: true });
-  mkdirSync(join(root, "gateway"));
+  mkdirSync(join(root, "oss/gateway/dev"), { recursive: true });
   mkdirSync(join(root, "scripts/ci"), { recursive: true });
   for (const file of [
-    "gateway/dev.mjs",
+    "oss/gateway/dev/dev.mjs",
     "scripts/ci/workspace-node.mjs",
     "servers/gateway-api/dev.mjs",
   ]) {

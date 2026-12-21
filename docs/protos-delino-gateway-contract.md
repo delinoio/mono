@@ -2,11 +2,13 @@
 
 ## Scope
 
-The API lives in `protos/delino/gateway/v1/`. `management.proto` defines management commands, grants and errors. `hybrid.proto` defines configuration exchange and event delivery.
+The API lives in `oss/gateway/proto/v1/`. `management.proto` defines management commands, grants and errors. `hybrid.proto` defines configuration exchange and event delivery.
 
 ## Runtime and Language
 
 Use proto3 and Connect RPC. Commit Go messages (`*.pb.go`), Connect handlers and clients (`gatewayv1connect/*.connect.go`) and TypeScript bindings (`*_pb.ts`) next to the schemas.
+
+The Go package is `github.com/delinoio/mono/oss/gateway/proto/v1`. Buf uses the logical schema path `delino/gateway/v1/` so existing protobuf imports and service names stay valid.
 
 The private workspace package `@delino/gateway-protos` exports `v1/management_pb` and `v1/hybrid_pb`. Browser bundlers and TypeScript use the generated source. Node.js loads the compiled modules from `dist/v1/`. The embedded console continues to use JSON directly.
 
@@ -18,7 +20,7 @@ Console, command line, third-party management clients and the Hybrid contract pe
 
 Use `delino.gateway.v1` for authenticated operations and error details. Preserve existing field numbers. Keep native inference protocols outside management RPCs. Require actor, permission and audit checks at the server boundary for all clients.
 
-The management service exposes `Execute` at `/delino.gateway.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../gateway/OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
+The management service exposes `Execute` at `/delino.gateway.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../oss/gateway/OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
 
 The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. Omit these fields for manual entries.
 
@@ -44,7 +46,7 @@ Use request IDs, common codes and retryability without raw payloads.
 
 Run `pnpm install`, `scripts/protos.sh generate` and `scripts/protos.sh check` from the repository root. The [shared generation script](protos-ownsand-api-contract.md#build-and-test) uses the Gateway package's Buf template and pinned `protoc-gen-es`. Run `scripts/protos.sh breaking origin/main` to check compatibility. Keep the existing Hybrid message names for client compatibility.
 
-Run `go test ./protos/delino/gateway/...` to check that each nonzero action has a matching command name and a defined grant. Run `pnpm exec turbo run build typecheck --filter=@delino/gateway-protos` before importing the bindings in Node.js.
+Run `go test ./oss/gateway/proto/...` to check that each nonzero action has a matching command name and a defined grant. Run `pnpm exec turbo run build typecheck --filter=@delino/gateway-protos` before importing the bindings in Node.js.
 
 ## Dependencies and Integrations
 

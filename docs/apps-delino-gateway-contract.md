@@ -2,7 +2,7 @@
 
 ## Scope
 
-The web console lives in `apps/delino-gateway/`.
+The web console lives in `oss/gateway/console/`.
 
 ## Runtime and Language
 
@@ -44,7 +44,7 @@ Display sanitized errors. Omit request payloads and key material from telemetry.
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./apps/delino-gateway` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./oss/gateway/console` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
 
 For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-delino-gateway-contract.md#build-and-test) and the default development address. Open `http://127.0.0.1:13801`. The Rsbuild development and preview servers proxy the management call to `http://127.0.0.1:13800`. To run just the frontend against that listener, use `pnpm --filter @apps/delino-gateway dev` or, after a build, `pnpm --filter @apps/delino-gateway preview`.
 

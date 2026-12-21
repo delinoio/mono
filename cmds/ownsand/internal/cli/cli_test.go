@@ -29,8 +29,8 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
-	"github.com/delinoio/mono/cmds/internal/logto"
 	ownsand "github.com/delinoio/mono/go/ownsand"
+	"github.com/delinoio/mono/internal/logto"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 

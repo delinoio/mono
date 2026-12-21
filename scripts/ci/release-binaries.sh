@@ -81,7 +81,7 @@ require_binaries() {
   if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
-      and (.dir | type == "string" and test("^cmds/[a-z0-9][a-z0-9-]*$"))
+      and (.dir | type == "string" and test("^(cmds/[a-z0-9][a-z0-9-]*|oss/gateway/cmd/delino-gateway)$"))
       and (.version | type == "string" and test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
       and (.binary | type == "string" and test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"))
       and (.platforms | type == "array" and length > 0 and all(.[]; type == "string" and test("^(linux|darwin|windows)-(amd64|arm64)$")))
@@ -259,14 +259,14 @@ build() {
   fi
   echo "## Binary builds ($mode)" >> "$summary"
   while IFS=$'\t' read -r -u 3 name version dir binary; do
-    if [[ "$dir" == cmds/delino-gateway ]]; then
+    if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
       if [[ "$mode" == cross ]]; then
         # Package the console and target-specific notices once. The image
         # publisher loads these exact smoke-tested images without building.
         target="$out/release/$name"
         mkdir -p "$target"
-        go run ./gateway/packaging build "v$version" "$out/gateway" < /dev/null
-        go run ./gateway/packaging images "$out/gateway" < /dev/null
+        go run ./oss/gateway/packaging build "v$version" "$out/gateway" < /dev/null
+        go run ./oss/gateway/packaging images "$out/gateway" < /dev/null
         cp "$out/gateway/$binary-v$version-linux-"{amd64,arm64}.tar.gz "$target/"
         docker save "$binary:v$version-amd64" "$binary:v$version-arm64" | gzip > "$out/gateway-images.tar.gz"
         sed 's/^/- /' "$out/gateway/SHA256SUMS" >> "$summary"
@@ -497,11 +497,11 @@ assemble() {
     inventory_dirs=("release/$name")
     notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
     # Each Gateway archive carries its own Go and console notices.
-    if [[ "$dir" == cmds/delino-gateway ]]; then
+    if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
       notices=()
     fi
     while IFS= read -r -u 4 platform; do
-      if [[ "$dir" == cmds/delino-gateway ]]; then
+      if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
         asset="$binary-v$version-$platform.tar.gz"
       else
         asset="$(asset_name "$binary" "$platform")"
@@ -594,7 +594,7 @@ assemble() {
     for file in "${executables[@]}"; do
       asset="${file##*/}"
       take "$artifacts/$file" "$output/$asset"
-      if [[ "$dir" != cmds/delino-gateway ]]; then
+      if [[ "$dir" != oss/gateway/cmd/delino-gateway ]]; then
         chmod -- 755 "$output/$asset"
       fi
     done

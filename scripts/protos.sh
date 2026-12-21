@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Generate and check the repository protobuf schemas under protos/ with a
+# Generate and check the repository protobuf schemas under protos/ and oss/gateway/proto/ with a
 # pinned buf CLI. The owning contract is docs/protos-ownsand-api-contract.md.
 #
 # Usage:
@@ -22,7 +22,7 @@ readonly BUF_MODULE="github.com/bufbuild/buf/cmd/buf"
 readonly BUF_VERSION="v1.72.0"
 
 # Resolve a relative TMPDIR against the invocation directory before any other
-# command runs. buf() starts Go from the protos directory, and Go creates its
+# command runs. buf() starts Go from the temporary Buf module, and Go creates its
 # work directory under TMPDIR, so a relative TMPDIR that is valid here would
 # name another (usually missing) directory there. A value that is not an
 # existing directory stays unchanged, so mktemp and Go report their own
@@ -37,8 +37,8 @@ fi
 root="$(git rev-parse --show-toplevel)"
 readonly root
 readonly protos_dir="$root/protos"
-# TypeScript targets: schema paths under protos/. Each schema path is also
-# the directory of a workspace package that owns its template `buf.gen.yaml`,
+# TypeScript targets: paths in the Buf module. Each path maps to a
+# workspace package that owns its template `buf.gen.yaml`,
 # its pinned protoc-gen-es and the generated `*_pb.ts` bindings next to the
 # schemas.
 # - delino/ownsand: @delino/ownsand-protos
@@ -90,7 +90,7 @@ rollback_publication() {
   # The expansion form keeps an empty array valid under `set -u` in Bash 3.2.
   for schemas in ${publication_targets[@]+"${publication_targets[@]}"}; do
     if ! restore_bindings "$publication_stage/$schemas" "$publication_backup"; then
-      echo "protos: cannot restore every committed binding of $schemas; run git status in protos/" >&2
+      echo "protos: cannot restore every committed binding of $schemas; run git status" >&2
       status=1
     fi
   done
@@ -102,7 +102,7 @@ rollback_publication() {
 # Git checkout cannot bring back local edits.
 retain_publication_backup() {
   keep_scratch=1
-  echo "protos: recovery files kept at: $publication_backup (copy the files below it into protos/ with the same relative paths)" >&2
+  echo "protos: recovery files kept at: $publication_backup (copy the files below it into the repository root with the same relative paths)" >&2
 }
 
 cleanup() {
@@ -168,16 +168,40 @@ acquire_generate_lock() {
   echo "$$" > "$dir/pid" || return 1
 }
 
-buf() {
-  (cd "$protos_dir" && go run "${BUF_MODULE}@${BUF_VERSION}" "$@")
+# Keep the public delino/gateway/v1 import paths when the schemas live
+# outside protos/. Only the temporary Buf module contains symbolic links.
+prepare_module() {
+  make_scratch_dir
+  local module="$scratch_dir/module" path
+  mkdir -p "$module/delino"
+  for path in "$protos_dir"/*; do
+    if [[ "${path##*/}" != delino ]]; then
+      ln -s "$path" "$module/"
+    fi
+  done
+  for path in "$protos_dir"/delino/*; do
+    ln -s "$path" "$module/delino/"
+  done
+  ln -s "$root/oss/gateway/proto" "$module/delino/gateway"
 }
 
-# Runs `buf generate` for the TypeScript target $1 (schema path under
-# protos/, which is also the package directory) into the directory $2. The
-# plugin comes from the package's node_modules, which `pnpm install` creates.
+buf() {
+  (cd "$scratch_dir/module" && go run "${BUF_MODULE}@${BUF_VERSION}" "$@")
+}
+
+# The template and plugin come from the package that owns the schemas.
+buf_package() {
+  if [[ "$1" == delino/gateway ]]; then
+    echo "oss/gateway/proto"
+  else
+    echo "protos/$1"
+  fi
+}
+
 buf_generate_ts() {
   local schemas="$1" out="$2"
-  local package="$protos_dir/$schemas"
+  local package
+  package="$root/$(buf_package "$schemas")"
   local plugin_bin="$package/node_modules/.bin"
   if [[ ! -x "$plugin_bin/protoc-gen-es" ]]; then
     echo "protos: $plugin_bin/protoc-gen-es is missing; run pnpm install at the repository root" >&2
@@ -189,25 +213,39 @@ buf_generate_ts() {
 # List generated paths relative to $1. When $2 names a TypeScript target,
 # restrict the listing to that package and skip its node_modules and dist.
 list_bindings() {
-  local dir="$1" schemas="$2"
+  local dir="$1" schemas="$2" base
   if [[ -z "$schemas" ]]; then
-    (cd "$dir" && find . -type f \( -name '*.pb.go' -o -name '*.connect.go' \) | LC_ALL=C sort)
-  elif [[ -d "$dir/$schemas" ]]; then
-    (cd "$dir" && find "./$schemas" \( -name node_modules -o -name dist \) -prune -o -type f -name '*_pb.ts' -print | LC_ALL=C sort)
+    for base in protos oss/gateway/proto; do
+      if [[ -d "$dir/$base" ]]; then
+        (cd "$dir/$base" && find . -type f \( -name '*.pb.go' -o -name '*.connect.go' \)) |
+          sed "s|^\\./|$base/|" | LC_ALL=C sort || return 1
+      fi
+    done
+  else
+    local package
+    package="$(buf_package "$schemas")"
+    if [[ -d "$dir/$package" ]]; then
+      (cd "$dir" && find "$package" \( -name node_modules -o -name dist \) -prune -o -type f -name '*_pb.ts' -print | LC_ALL=C sort)
+    fi
   fi
 }
 
-# Generate one target and save both checked lists for replacement or comparison.
+# Stage all bindings with repository-relative paths so that the same
+# transaction covers both the shared schemas and the Gateway package.
 stage_bindings() {
   local out="$1" target="$2" schemas="${3:-}"
-  mkdir -p "$out"
+  mkdir -p "$out/protos"
   if [[ -z "$schemas" ]]; then
-    buf generate --output "$out"
+    buf generate --output "$out/protos"
   else
-    buf_generate_ts "$schemas" "$out"
+    buf_generate_ts "$schemas" "$out/protos"
+  fi
+  if [[ -d "$out/protos/delino/gateway" ]]; then
+    mkdir -p "$out/oss/gateway"
+    mv "$out/protos/delino/gateway" "$out/oss/gateway/proto"
   fi
 
-  if ! list_bindings "$protos_dir" "$schemas" > "$out.existing"; then
+  if ! list_bindings "$root" "$schemas" > "$out.existing"; then
     echo "protos: cannot list existing $target" >&2
     exit 1
   fi
@@ -232,7 +270,7 @@ backup_bindings() {
   local out="$1" backup="$2" file
   while IFS= read -r file; do
     mkdir -p "$backup/$(dirname "$file")" || return 1
-    cp -p "$protos_dir/$file" "$backup/$file" || return 1
+    cp -p "$root/$file" "$backup/$file" || return 1
   done < "$out.existing"
 }
 
@@ -248,21 +286,21 @@ reject_non_file_targets() {
   local -a parts
   while IFS= read -r file; do
     relative=""
-    IFS=/ read -r -a parts <<< "${file#./}"
+    IFS=/ read -r -a parts <<< "$file"
     for component in "${parts[@]}"; do
-      path="$protos_dir/$relative$component"
+      path="$root/$relative$component"
       if [[ -L "$path" ]]; then
-        if [[ "$relative$component" == "${file#./}" ]]; then
-          echo "protos: refusing to write through the symlink at protos/$relative$component; remove it and rerun scripts/protos.sh generate" >&2
+        if [[ "$relative$component" == "$file" ]]; then
+          echo "protos: refusing to write through the symlink at $relative$component; remove it and rerun scripts/protos.sh generate" >&2
         else
-          echo "protos: refusing to write through the symlink at protos/$relative$component (the parent of protos/${file#./}); remove it and rerun scripts/protos.sh generate" >&2
+          echo "protos: refusing to write through the symlink at $relative$component (the parent of $file); remove it and rerun scripts/protos.sh generate" >&2
         fi
         return 1
       fi
       relative="$relative$component/"
     done
-    if [[ -e "$protos_dir/$file" && ! -f "$protos_dir/$file" ]]; then
-      echo "protos: refusing to replace non-file at protos/${file#./}; remove it and rerun scripts/protos.sh generate" >&2
+    if [[ -e "$root/$file" && ! -f "$root/$file" ]]; then
+      echo "protos: refusing to replace non-file at $file; remove it and rerun scripts/protos.sh generate" >&2
       return 1
     fi
   done < "$out.staged"
@@ -273,11 +311,11 @@ reject_non_file_targets() {
 replace_bindings() {
   local out="$1" file
   while IFS= read -r file; do
-    rm -f -- "$protos_dir/$file" || return 1
+    rm -f -- "$root/$file" || return 1
   done < "$out.existing"
   while IFS= read -r file; do
-    mkdir -p "$protos_dir/$(dirname "$file")" || return 1
-    cp "$out/$file" "$protos_dir/$file" || return 1
+    mkdir -p "$root/$(dirname "$file")" || return 1
+    cp "$out/$file" "$root/$file" || return 1
   done < "$out.staged"
 }
 
@@ -287,11 +325,11 @@ replace_bindings() {
 restore_bindings() {
   local out="$1" backup="$2" file status=0
   while IFS= read -r file; do
-    rm -f -- "$protos_dir/$file" || status=1
+    rm -f -- "$root/$file" || status=1
   done < "$out.staged"
   while IFS= read -r file; do
-    mkdir -p "$protos_dir/$(dirname "$file")" || status=1
-    cp -p "$backup/$file" "$protos_dir/$file" || status=1
+    mkdir -p "$root/$(dirname "$file")" || status=1
+    cp -p "$backup/$file" "$root/$file" || status=1
   done < "$out.existing"
   return "$status"
 }
@@ -318,8 +356,8 @@ make_scratch_dir() {
 
 generate() {
   acquire_generate_lock || exit 1
+  prepare_module
   buf format --write
-  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
 
@@ -327,7 +365,7 @@ generate() {
   stage_bindings "$tmp/go" "Go bindings"
   require_staged_bindings "$tmp/go" "Go bindings"
   for schemas in "${ts_targets[@]}"; do
-    target="TypeScript bindings in protos/$schemas"
+    target="TypeScript bindings in $(buf_package "$schemas")"
     stage_bindings "$tmp/$schemas" "$target" "$schemas"
     require_staged_bindings "$tmp/$schemas" "$target"
   done
@@ -378,8 +416,8 @@ check_bindings() {
   local file drift=0
   while IFS= read -r file; do
     # Git can write CRLF line endings when it checks out a text file.
-    if ! diff -q --strip-trailing-cr -- "$protos_dir/$file" "$out/$file" >/dev/null; then
-      echo "protos: committed binding differs from the generated output: protos/${file#./}" >&2
+    if ! diff -q --strip-trailing-cr -- "$root/$file" "$out/$file" >/dev/null; then
+      echo "protos: committed binding differs from the generated output: $file" >&2
       drift=1
     fi
   done < "$out.staged"
@@ -390,19 +428,19 @@ check_bindings() {
 }
 
 check() {
+  prepare_module
   buf lint
   if ! buf format --diff --exit-code; then
     echo "protos: schemas are not formatted; run scripts/protos.sh generate" >&2
     exit 1
   fi
-  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
   stage_bindings "$tmp/go" "Go bindings"
   require_staged_bindings "$tmp/go" "Go bindings"
   check_bindings "$tmp/go" "Go bindings"
   for schemas in "${ts_targets[@]}"; do
-    target="TypeScript bindings in protos/$schemas"
+    target="TypeScript bindings in $(buf_package "$schemas")"
     stage_bindings "$tmp/$schemas" "$target" "$schemas"
     require_staged_bindings "$tmp/$schemas" "$target"
     check_bindings "$tmp/$schemas" "$target"
@@ -426,9 +464,25 @@ breaking() {
   fi
   # Extract the base schemas with git archive instead of a buf Git input,
   # because a buf Git input cannot read a linked worktree's `.git` file.
-  make_scratch_dir
+  prepare_module
   local tmp="$scratch_dir"
-  git -C "$root" archive --format=tar "$base" -- protos | tar -x -C "$tmp"
+  local paths=(protos)
+  if git -C "$root" cat-file -e "$base:oss/gateway/proto" 2>/dev/null; then
+    paths+=(oss/gateway/proto)
+  fi
+  git -C "$root" archive --format=tar "$base" -- "${paths[@]}" | tar -x -C "$tmp"
+  if [[ -d "$tmp/oss/gateway/proto" ]]; then
+    mv "$tmp/oss/gateway/proto" "$tmp/protos/delino/gateway"
+  elif [[ -d "$tmp/protos/delino/gateway/v1" ]]; then
+    # The Gateway move changes only the Go import path. Normalize that exact
+    # option in pre-move comparisons so Buf still checks every other FILE rule.
+    # Remove this branch when CI no longer compares against the old layout.
+    local schema
+    for schema in "$tmp"/protos/delino/gateway/v1/*.proto; do
+      sed 's|^option go_package = "github\.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
+      mv "$tmp/updated.proto" "$schema"
+    done
+  fi
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"
 }

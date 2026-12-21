@@ -16,7 +16,7 @@ Logto users manage their own workspaces through Connect. Programs use a virtual 
 
 Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call `identity.list` first to provision or discover the caller's workspace. Users can create teams and workspaces, register providers and encrypted credentials, manage aliases, keys and policies, inspect models, requests, budgets, usage and audits, and run estimates, simulations and Playground. Local login, installation administration, bulk imports, scheduled secret delivery and webhooks are unavailable.
 
-Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity.
+Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../oss/gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity.
 
 ### Hybrid management
 

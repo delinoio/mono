@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/delinoio/mono/gateway"
-	"github.com/delinoio/mono/gateway/monitor"
+	"github.com/delinoio/mono/oss/gateway"
+	"github.com/delinoio/mono/oss/gateway/monitor"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/telemetry"

@@ -79,6 +79,9 @@ if [[ "$subcommand" == "breaking" ]]; then
   if [[ "$against" != "$scratch/"*/protos || ! -f "$against/buf.yaml" ]]; then
     comparison_fixture_error "--against must point to the extracted protos tree under TMPDIR"
   fi
+  if [[ ! -f "$against/delino/gateway/v1/gen_pb.ts" ]]; then
+    comparison_fixture_error "missing Gateway package in the comparison tree"
+  fi
   if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
   fi
@@ -172,7 +175,10 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
   for (const pkg of ["ownsand", "accounts", "gateway", "sandrun", "sandcrew"]) {
-    const pkgDir = join(repo, "protos", "delino", pkg);
+    const pkgDir =
+      pkg === "gateway"
+        ? join(repo, "oss/gateway/proto")
+        : join(repo, "protos", "delino", pkg);
     write(join(pkgDir, "buf.gen.yaml"), "version: v2\n");
     write(join(pkgDir, "v1", "gen_pb.ts"), `ts delino/${pkg}\n`);
     const plugin = join(pkgDir, "node_modules", ".bin", "protoc-gen-es");

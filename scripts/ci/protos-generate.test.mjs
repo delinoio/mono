@@ -65,7 +65,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ "$ts" -eq 1 ]]; then
-  package="$PWD/$schemas"
+  package="$(cd "$PWD/$schemas" && pwd -P)"
   if [[ "$template" != "$package/buf.gen.yaml" ]]; then
     echo "fake go: TypeScript template mismatch for $schemas: expected $package/buf.gen.yaml, got \${template:-<missing>}" >&2
     exit 2
@@ -105,13 +105,13 @@ set -euo pipefail
 export PATH="$FAKE_FIND_PATH"
 phase=""
 case "$PWD" in
-  "$FAKE_PROTOS_DIR") phase="existing" ;;
+  "$FAKE_PROTOS_DIR"|"\${FAKE_PROTOS_DIR%/*}") phase="existing" ;;
   "$TMPDIR"/*) phase="staged" ;;
 esac
 target=""
 case "$1" in
   .) target="go" ;;
-  ./delino/accounts) target="delino/accounts" ;;
+  protos/delino/accounts) target="delino/accounts" ;;
 esac
 if [[ -n "$phase" && -n "$target" && "\${@: -1}" != "-delete" ]] &&
   [[ "\${FAKE_FIND_FAIL:-}" == "$phase:$target" || "\${FAKE_FIND_FAIL:-}" == "both:$target" ]]; then
@@ -166,8 +166,12 @@ function write(file, content) {
   writeFileSync(file, content);
 }
 
-// TypeScript targets of the script: the schema directories under protos/,
-// which are also the binding package directories.
+function packageDirectory(pkg) {
+  return pkg === "gateway"
+    ? "oss/gateway/proto"
+    : join("protos", "delino", pkg);
+}
+
 const tsPackages = ["ownsand", "accounts", "gateway", "sandrun", "sandcrew"];
 
 function listingParent(t, symlinked) {
@@ -238,7 +242,7 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
     "old go connect\n",
   );
   for (const pkg of tsPackages) {
-    const dir = join(repo, "protos", "delino", pkg);
+    const dir = join(repo, packageDirectory(pkg));
     write(join(dir, "buf.gen.yaml"), "version: v2\n");
     write(join(dir, "package.json"), "{}\n");
     write(join(dir, "v1", "a_pb.ts"), `old ts a ${pkg}\n`);
@@ -300,7 +304,7 @@ function bindings(repo) {
   };
   add(join(repo, "protos"), (f) => /\.(pb|connect)\.go$/.test(f));
   for (const pkg of tsPackages) {
-    const dir = join(repo, "protos", "delino", pkg);
+    const dir = join(repo, packageDirectory(pkg));
     add(
       dir,
       (file) =>
@@ -380,7 +384,7 @@ function assertWriteFailureRollsBack(t, failAt) {
     "new go\n",
   );
   for (const pkg of tsPackages) {
-    const dir = join("protos", "delino", pkg, "v1");
+    const dir = join(packageDirectory(pkg), "v1");
     assert.equal(after.get(join(dir, "new_pb.ts")), `new ts delino/${pkg}\n`);
     assert.equal(after.has(join(dir, "stale_pb.ts")), false);
   }
@@ -437,7 +441,7 @@ function assertDirectoryTargetRefused(t, target) {
     "new go\n",
   );
   for (const pkg of tsPackages) {
-    const dir = join("protos", "delino", pkg, "v1");
+    const dir = join(packageDirectory(pkg), "v1");
     assert.equal(after.get(join(dir, "new_pb.ts")), `new ts delino/${pkg}\n`);
     assert.equal(after.has(join(dir, "stale_pb.ts")), false);
   }
@@ -598,18 +602,24 @@ test(
     // The scratch directory holds the backup and nothing outside the report.
     assert.equal(dirname(backup).startsWith(realpathSync(f.scratch)), true);
     assert.equal(
-      readFileSync(join(backup, "delino", "ownsand", "v1", "a.pb.go"), "utf8"),
+      readFileSync(
+        join(backup, "protos", "delino", "ownsand", "v1", "a.pb.go"),
+        "utf8",
+      ),
       "old go a\n",
     );
     assert.equal(
       readFileSync(
-        join(backup, "delino", "ownsand", "v1", "stale.pb.go"),
+        join(backup, "protos", "delino", "ownsand", "v1", "stale.pb.go"),
         "utf8",
       ),
       "old go stale\n",
     );
     assert.equal(
-      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      readFileSync(
+        join(backup, "protos", "delino", "sandcrew", "v1", "a_pb.ts"),
+        "utf8",
+      ),
       "old ts a sandcrew\n",
     );
     assert.equal(existsSync(lockPath(f)), false);
@@ -668,7 +678,10 @@ test(
     );
     const backup = reportedBackup(f, failed);
     assert.equal(
-      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      readFileSync(
+        join(backup, "protos", "delino", "sandcrew", "v1", "a_pb.ts"),
+        "utf8",
+      ),
       "local edit\n",
     );
     // The edited binding itself is the one that was lost.
@@ -730,7 +743,10 @@ test(
     );
     const backup = reportedBackup(f, stopped);
     assert.equal(
-      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      readFileSync(
+        join(backup, "protos", "delino", "sandcrew", "v1", "a_pb.ts"),
+        "utf8",
+      ),
       "local edit\n",
     );
     assert.equal(existsSync(edited), false);
@@ -884,7 +900,7 @@ test(
     const result = run(f, "generate");
     assert.equal(result.status, 0, result.stderr);
     const expected = tsPackages.flatMap((pkg) => {
-      const dir = join("protos", "delino", pkg);
+      const dir = packageDirectory(pkg);
       return [
         [join(dir, "buf.gen.yaml"), "version: v2\n"],
         [join(dir, "package.json"), "{}\n"],
@@ -918,8 +934,8 @@ test(
       join("protos", "delino", "ownsand", "v1", "stale.pb.go"),
       join("protos", "delino", "ownsand", "v1", "a.pb.go"),
       ...tsPackages.flatMap((pkg) => [
-        join("protos", "delino", pkg, "v1", "stale_pb.ts"),
-        join("protos", "delino", pkg, "v1", "a_pb.ts"),
+        join(packageDirectory(pkg), "v1", "stale_pb.ts"),
+        join(packageDirectory(pkg), "v1", "a_pb.ts"),
       ]),
     ]) {
       assert.equal(existsSync(join(f.repo, stale)), false, stale);

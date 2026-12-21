@@ -1757,12 +1757,12 @@ test("repository deployables use the documented targets", () => {
     [
       [
         "delino-gateway",
-        "cmds/delino-gateway",
+        "oss/gateway/cmd/delino-gateway",
         "delino-gateway",
         ["linux-amd64", "linux-arm64"],
         [],
         "",
-        ["gateway/LICENSE", "gateway/NOTICE"],
+        ["oss/gateway/LICENSE", "oss/gateway/NOTICE"],
         "",
       ],
       [
@@ -2952,7 +2952,7 @@ test("only a Gateway version bump selects image publication", (t) => {
 
 test("the Gateway release plan must match its packager", () => {
   const gateway = readWorkspacePackages(root).find(
-    (p) => p.dir === "cmds/delino-gateway",
+    (p) => p.dir === "oss/gateway/cmd/delino-gateway",
   );
   for (const changes of [
     { platforms: ["linux-amd64"] },

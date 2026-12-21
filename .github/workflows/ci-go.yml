@@ -183,7 +183,7 @@ jobs:
         run: |
           go mod verify
           go mod tidy -diff
-          go test -race -count=1 ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...
+          go test -race -count=1 ./oss/gateway/...
       - name: Test Go module
         shell: bash
         env:
@@ -237,7 +237,7 @@ jobs:
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             if [[ "$SHARD" == core ]]; then
-              echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./gateway/... ./cmds/delino-gateway ./apps/delino-gateway ./protos/delino/gateway/...'
+              echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/...'
             fi
             echo "Shard: $SHARD. Commands: pnpm install --frozen-lockfile --ignore-scripts; go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             echo "Result: $RESULT"
@@ -293,8 +293,7 @@ jobs:
           # entry of the same platform and Go version.
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       # scripts/protos.sh check also generates the TypeScript bindings with the
-      # protoc-gen-es versions that the binding packages in protos/delino/
-      # pin.
+      # protoc-gen-es versions that the binding packages pin.
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:

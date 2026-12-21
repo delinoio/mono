@@ -152,13 +152,22 @@ function isPackagePath(path) {
 // `go.mod`, `pnpm-lock.yaml` or `turbo.json`) selects no package in a Git
 // range filter, so it runs the tasks of every package, like the CI planner.
 export function workspaceFilter(paths, base, e2e = false) {
-  return paths.some(
+  const sharedInput = paths.some(
     (path) =>
       (isWorkspaceInput(path) || (e2e && isE2eInput(path))) &&
       !isPackagePath(path),
-  )
-    ? []
-    : [`--filter=...[${base}]`];
+  );
+  if (sharedInput) return [];
+  const filters = [`--filter=...[${base}]`];
+  // The Gateway test builds the embedded console and checks CLI imports.
+  // These inputs span packages without pnpm dependency edges.
+  if (paths.some((path) => path.startsWith("oss/gateway/"))) {
+    filters.push(
+      "--filter=@delino-gateway/gateway",
+      "--filter=@apps/delino-gateway",
+    );
+  }
+  return filters;
 }
 
 // The steps for a planner selection. `goPackages` are the changed Go
@@ -242,7 +251,10 @@ export function selectSteps(
     }
     if (
       paths.some(
-        (path) => path.startsWith("protos/") || path === "scripts/protos.sh",
+        (path) =>
+          path.startsWith("protos/") ||
+          path.startsWith("oss/gateway/proto/") ||
+          path === "scripts/protos.sh",
       )
     ) {
       steps.push({

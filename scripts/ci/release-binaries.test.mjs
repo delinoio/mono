@@ -3295,11 +3295,11 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
 const gateway = {
   ...cli,
   name: "delino-gateway",
-  dir: "cmds/delino-gateway",
+  dir: "oss/gateway/cmd/delino-gateway",
   binary: "delino-gateway",
   version: "1.2.3",
   platforms: ["linux-amd64", "linux-arm64"],
-  licenseFiles: ["gateway/LICENSE", "gateway/NOTICE"],
+  licenseFiles: ["oss/gateway/LICENSE", "oss/gateway/NOTICE"],
 };
 
 test(
@@ -3315,7 +3315,7 @@ test(
       stubs.go.replace(
         "  list)",
         `  run)
-    [[ "$2" == ./gateway/packaging ]]
+    [[ "$2" == ./oss/gateway/packaging ]]
     if [[ "$3" == build ]]; then
       mkdir "$5"
       for arch in amd64 arm64; do

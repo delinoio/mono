@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
-	"github.com/delinoio/mono/cmds/internal/logto"
 	ownsand "github.com/delinoio/mono/go/ownsand"
+	"github.com/delinoio/mono/internal/logto"
 )
 
 // DefaultLogtoResource is the API resource indicator of the OwnSand API.

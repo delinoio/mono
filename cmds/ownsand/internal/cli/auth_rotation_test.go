@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
-	"github.com/delinoio/mono/cmds/internal/logto"
+	"github.com/delinoio/mono/internal/logto"
 )
 
 // rotatingLogto is a mock Logto issuer that rotates refresh tokens like the

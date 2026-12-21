@@ -1,0 +1,18 @@
+{
+  "name": "@delino-gateway/gateway",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "node ../../../scripts/dev/with-infisical.mjs --path=/gateway -- node dev.mjs",
+    "dev:gateway": "node ../../../scripts/dev/with-infisical.mjs --path=/gateway -- node dev.mjs --required",
+    "dev:app": "node dev.mjs --serve",
+    "test": "node --test dev.test.mjs ../packaging/dependencies.test.mjs && go test -tags=gateway_console ../console"
+  },
+  "portless": {
+    "name": "gateway.oss",
+    "script": "dev:app"
+  },
+  "devDependencies": {
+    "portless": "0.18.1"
+  }
+}

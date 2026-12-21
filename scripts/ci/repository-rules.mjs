@@ -39,6 +39,7 @@ export const RuleKind = Object.freeze({
   IssueReference: "issue-reference",
   SkillInvocationPolicy: "skill-invocation-policy",
   SpdxHeader: "spdx-header",
+  OssProject: "oss-project",
   FslLicenseCopy: "fsl-license-copy",
   GoImportBoundary: "go-import-boundary",
   NonEnglishComment: "non-english-comment",
@@ -131,6 +132,7 @@ const ComponentRoots = Object.freeze([
   "crates/",
   "go/",
   "internal/",
+  "oss/",
   "packages/",
   "protos/delino/",
   "servers/",
@@ -671,6 +673,60 @@ export function checkSpdxHeaders(repo) {
   return problems;
 }
 
+export function checkOssProjects(repo) {
+  const problems = [];
+  const projects = new Set();
+  for (const path of repo.files) {
+    const project = /^oss\/([^/]+)\//.exec(path);
+    if (!project) continue;
+    projects.add(`oss/${project[1]}`);
+    if (
+      path.endsWith("/package.json") &&
+      JSON.parse(repo.read(path)).license !== SpdxLicense.Apache
+    ) {
+      problems.push(
+        problem(
+          RuleKind.OssProject,
+          path,
+          "declare Apache-2.0 in OSS package manifests",
+        ),
+      );
+    }
+  }
+  for (const project of projects) {
+    for (const file of [
+      "README.md",
+      "LICENSE",
+      "NOTICE",
+      "packaging/README.md",
+    ]) {
+      const path = `${project}/${file}`;
+      if (!repo.tracked.has(path) || !repo.read(path).trim()) {
+        problems.push(
+          problem(
+            RuleKind.OssProject,
+            path,
+            "include this file in the independently distributed project",
+          ),
+        );
+      } else if (
+        file === "LICENSE" &&
+        (!repo.tracked.has("LICENSE-APACHE") ||
+          repo.read(path) !== repo.read("LICENSE-APACHE"))
+      ) {
+        problems.push(
+          problem(
+            RuleKind.OssProject,
+            path,
+            "copy the repository Apache-2.0 terms from LICENSE-APACHE",
+          ),
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 export function checkFslLicenseCopies(repo) {
   if (!repo.tracked.has("servers/LICENSE")) return [];
   const source = repo.read("servers/LICENSE");
@@ -841,7 +897,7 @@ export function checkMoneyFields(repo) {
           // Keep the Gateway v1 name for existing Hybrid clients until v1
           // retires. The type, field number and precision stay fixed.
           const hybridUsage =
-            path === "protos/delino/gateway/v1/hybrid.proto" &&
+            path === "oss/gateway/proto/v1/hybrid.proto" &&
             line.trim() === "int64 micro_usd = 5;" &&
             lines
               .slice(0, index)
@@ -919,6 +975,7 @@ export const Rules = Object.freeze([
   checkIssueReferences,
   checkSkillInvocationPolicy,
   checkSpdxHeaders,
+  checkOssProjects,
   checkFslLicenseCopies,
   checkGoImportBoundaries,
   checkNonEnglishComments,
