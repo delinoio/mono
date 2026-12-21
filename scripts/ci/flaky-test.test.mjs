@@ -27,7 +27,7 @@ test("repeat launches 20 independent commands and propagates the first failure",
   assert.equal(attempts, 4);
 });
 
-test("each selected command runs in all 20 rounds across four batches", (t) => {
+test("each selected command runs in all 20 rounds across ten batches", (t) => {
   const commands = [
     { cwd: ".", args: ["node", "--test", "./a.test.js"] },
     { cwd: "apps/example", args: ["pnpm", "exec", "e2e", "run"] },
@@ -37,10 +37,10 @@ test("each selected command runs in all 20 rounds across four batches", (t) => {
     const { cwd, round } = JSON.parse(line);
     rounds.get(cwd).push(round);
   });
-  for (let batch = 1; batch <= 4; batch++) {
+  for (let batch = 1; batch <= 10; batch++) {
     const execute = t.mock.fn();
-    repeat(commands, execute, `${batch}/4`);
-    assert.equal(execute.mock.callCount(), 5 * commands.length);
+    repeat(commands, execute, `${batch}/10`);
+    assert.equal(execute.mock.callCount(), 2 * commands.length);
   }
   for (const actual of rounds.values()) {
     assert.deepEqual(

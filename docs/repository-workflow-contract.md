@@ -176,7 +176,7 @@ The `ci-result` job depends on `changes` and each reusable workflow call through
 
 ### Repeating changed tests
 
-Only pull requests select `flaky-test`. The planner sets `flakyTest` when the comparison adds or modifies a regular test file and lists its runners in `flakyRunners`. A rename selects the destination. Deleted files and symlinks do not select tests. The ordinary validation jobs still run independently. The Ubuntu job runs each selected group in a fresh process 20 times, logs each command and round, and stops on the first unsuccessful run, which fails `ci-result`. A failure can also be a consistent regression.
+Only pull requests select `flaky-test`. The planner sets `flakyTest` when the comparison adds or modifies a regular test file and lists its runners in `flakyRunners`. A rename selects the destination. Deleted files and symlinks do not select tests. The ordinary validation jobs still run independently. The Ubuntu job runs each selected group in a fresh process 20 times, logs each command and round, and stops on the first unsuccessful run, which fails `ci-result`. When the selection includes browser tests, ten parallel runners each run two of the 20 rounds, so the wall-clock time of a large browser change stays near the time of two rounds plus setup. A failure can also be a consistent regression.
 
 When the comparison includes browser tests, four Ubuntu runners each run five of the 20 rounds for every selected command. This also splits the work when only one large browser test file changes. The first failure cancels the remaining matrix jobs. Without browser tests, one runner runs all 20 rounds.
 
