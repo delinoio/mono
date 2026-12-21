@@ -30,7 +30,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/billing-settings");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
     await expect(capUsage).toHaveText("$25.00");
     await expect(
@@ -58,7 +58,7 @@ describe("automatic top-up settings", () => {
     // Control the wall clock while leaving the app's month timer in Chromium.
     await installCapUsageClock(browser, 1_000);
     await app.open("/billing-settings");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
     const amount = screen.getByRole("textbox", "Top-up amount (USD)");
     await expect(capUsage).toHaveText("$25.00");
@@ -92,7 +92,7 @@ describe("automatic top-up settings", () => {
       async ({ app, browser, screen }) => {
         await installCapUsageClock(browser, crossesRollover ? 5_000 : 15_000);
         await app.open("/billing-settings");
-        await screen.getByRole("tab", "Settings").click();
+        await screen.getByRole("link", "Settings").click();
         const capUsage = browser.locator(
           'dt:text-is("Monthly cap usage") + dd',
         );
@@ -112,7 +112,7 @@ describe("automatic top-up settings", () => {
           return null;
         });
         await account.click();
-        await screen.getByRole("tab", "Settings").click();
+        await screen.getByRole("link", "Settings").click();
 
         await expect(capUsage).toHaveText(crossesRollover ? "$0.00" : "$25.00");
         expect(
@@ -140,7 +140,7 @@ describe("low-balance alert settings", () => {
     }) => {
       await browser.setViewport({ width: 1280, height: 1000 });
       await app.open("/billing-settings");
-      await screen.getByRole("tab", "Settings").click();
+      await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Low-balance alert");
       const threshold = form.getByRole("textbox", "Alert threshold (USD)");
       const save = form.getByRole("button", "Save");
@@ -227,7 +227,7 @@ describe("low-balance alert settings", () => {
       Date.now = () => now;
     });
     await app.open("/billing-settings");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Low-balance alert");
     const threshold = form.getByRole("textbox", "Alert threshold (USD)");
     const save = form.getByRole("button", "Save");
@@ -261,7 +261,7 @@ describe("low-balance alert settings", () => {
     screen,
   }) => {
     await app.open("/billing-settings");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const threshold = screen.getByRole("textbox", "Alert threshold (USD)");
     await expect(threshold).toHaveValue("10.00");
     await browser.evaluate(() =>
@@ -300,7 +300,7 @@ describe("billing account deletion requirements", () => {
     screen,
   }) => {
     await app.open("/billing-settings?owner");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const section = screen.getByRole("region", "Delete billing account");
     await expect(
       section.getByText(
@@ -325,7 +325,7 @@ describe("billing settings language changes", () => {
     screen,
   }) => {
     await app.open("/billing-settings?owner");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const name = screen.getByRole("form", "Name", { exact: true });
     const topUp = screen.getByRole("form", "Automatic top-up");
     const alert = screen.getByRole("form", "Low-balance alert");
@@ -410,7 +410,7 @@ describe("billing settings language changes", () => {
     screen,
   }) => {
     await app.open("/billing-settings?owner");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     await screen.getByRole("textbox", "Alert threshold (USD)").fill("-1");
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "Español").click();
@@ -443,7 +443,7 @@ describe("billing settings language changes", () => {
     screen,
   }) => {
     await app.open("/billing-settings?owner");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const name = screen.getByRole("form", "Name", { exact: true });
     await name
       .getByRole("textbox", "Billing account name")
@@ -471,7 +471,7 @@ describe("billing settings language changes", () => {
     screen,
   }) => {
     await app.open("/billing-settings?owner");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const alert = screen.getByRole("form", "Low-balance alert");
     await alert.getByRole("textbox", "Alert threshold (USD)").fill("20");
     const before = await browser.evaluate(() =>

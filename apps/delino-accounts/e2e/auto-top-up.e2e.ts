@@ -17,7 +17,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const threshold = form.getByRole("textbox", "Threshold (USD)");
@@ -110,7 +110,7 @@ describe("automatic top-up settings", () => {
   }) => {
     await browser.setViewport({ width: 1280, height: 1000 });
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const threshold = form.getByRole("textbox", "Threshold (USD)");
@@ -178,7 +178,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const save = form.getByRole("button", "Save");
@@ -236,7 +236,7 @@ describe("automatic top-up settings", () => {
     test(scenario.title, async ({ app, browser, screen }) => {
       await browser.setViewport({ width: 1280, height: 1000 });
       await app.open("/auto-top-up.html");
-      await screen.getByRole("tab", "Settings").click();
+      await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Automatic top-up");
       const amount = form.getByRole("textbox", "Top-up amount (USD)");
       const save = form.getByRole("button", "Save");
@@ -288,7 +288,7 @@ describe("automatic top-up settings", () => {
   }) => {
     await browser.setViewport({ width: 1280, height: 1000 });
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const save = form.getByRole("button", "Save");
@@ -328,7 +328,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const toggle = form.getByRole("switch", "Automatic top-up");
@@ -361,7 +361,7 @@ describe("automatic top-up settings", () => {
   }) => {
     await browser.setViewport({ width: 1280, height: 1000 });
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const save = form.getByRole("button", "Save");
@@ -391,7 +391,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
 
@@ -411,7 +411,7 @@ describe("automatic top-up settings", () => {
     screen,
   }) => {
     await app.open("/auto-top-up.html");
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
     const amount = form.getByRole("textbox", "Top-up amount (USD)");
     const save = form.getByRole("button", "Save");

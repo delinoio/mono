@@ -21,6 +21,8 @@ export interface Auth {
   storageUnavailable?: true;
   /** The Logto user ID (`sub`) of the signed-in user. */
   userId: string | undefined;
+  /** Optional display identity (email or name) from the ID token claims. */
+  userLabel?: string;
   /**
    * Starts the sign-in redirect or returns the active attempt. It resolves
    * even when sign-in fails before the redirect, and reports the failure
@@ -294,6 +296,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
   const activeSignOut = useRef<Promise<void> | undefined>(undefined);
   const [signOutFailed, setSignOutFailed] = useState(false);
   const [userId, setUserId] = useState<string | undefined>();
+  const [userLabel, setUserLabel] = useState<string | undefined>();
   const [initialized, setInitialized] = useState(false);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The pages unmount while `isLoading` is true, so
@@ -307,15 +310,24 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated) {
       setUserId(undefined);
+      setUserLabel(undefined);
       return;
     }
-    void getIdTokenClaims().then((claims) => setUserId(claims?.sub));
+    void getIdTokenClaims().then((claims) => {
+      setUserId(claims?.sub);
+      const label =
+        claims?.email || claims?.name || claims?.username || undefined;
+      setUserLabel(
+        typeof label === "string" && label !== "" ? label : undefined,
+      );
+    });
   }, [isAuthenticated, getIdTokenClaims]);
   const value: Auth = useMemo(
     () => ({
       isLoading: sdkLoading && !initialized,
       isAuthenticated,
       userId,
+      userLabel,
       signIn: () => {
         if (activeSignIn.current) return activeSignIn.current;
         setSignInFailed(false);
@@ -370,6 +382,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       initialized,
       isAuthenticated,
       userId,
+      userLabel,
       signInPending,
       signInFailed,
       lang,

@@ -35,7 +35,7 @@ describe("billing usage table keyboard scrolling", () => {
       window.billingUsageFixture.seedKeyboardScroll();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const region = screen.getByRole("region", tableName, { exact: true });
     const previous = screen.getByRole("button", "Previous month");
@@ -111,7 +111,7 @@ describe("billing usage table keyboard scrolling", () => {
       window.billingUsageFixture.seedKeyboardScroll();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const region = screen.getByRole("region", tableName, { exact: true });
     const table = region.getByRole("table", tableName, { exact: true });

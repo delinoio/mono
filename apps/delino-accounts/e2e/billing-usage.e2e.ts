@@ -16,7 +16,7 @@ describe("billing usage month picker", () => {
     screen,
   }) => {
     await app.open("/billing-usage");
-    const usage = screen.getByRole("tab", "Usage");
+    const usage = screen.getByRole("link", "Usage");
     await expect(usage).toBeVisible();
     await browser.evaluate(() => {
       window.usageWallTime = Date.parse("2026-12-15T12:00:00Z");
@@ -106,7 +106,7 @@ describe("billing usage pagination", () => {
       window.billingUsageFixture.seedPagination();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const total = screen.getByLabel("Usage total");
     const rows = browser.locator("table tbody tr");
@@ -153,7 +153,7 @@ describe("billing usage pagination", () => {
       window.billingUsageFixture.seedPagination();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const total = screen.getByLabel("Usage total");
     const rows = browser.locator("table tbody tr");
@@ -229,7 +229,7 @@ describe("billing usage pagination", () => {
       window.billingUsageFixture.seedLegacyMeters();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const rows = browser.locator("table tbody tr");
     const legacy = rows.filter({ hasText: "usage-org-legacy" });
@@ -287,7 +287,7 @@ describe("billing usage pagination", () => {
       window.billingUsageFixture.seedPagination();
       return null;
     });
-    await screen.getByRole("tab", "Usage").click();
+    await screen.getByRole("link", "Usage").click();
 
     const total = screen.getByLabel("Usage total");
     const rows = browser.locator("table tbody tr");

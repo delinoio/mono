@@ -59,7 +59,10 @@ async function click(element: Element) {
 }
 
 async function openTab(name: string) {
-  await click(await screen.findByRole("tab", { name }));
+  const nav = await screen.findByRole("navigation", {
+    name: "Billing account sections",
+  });
+  await click(await within(nav).findByRole("link", { name }));
 }
 
 async function renderAccount(

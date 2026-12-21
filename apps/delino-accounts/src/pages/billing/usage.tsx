@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useInfiniteQuery } from "@connectrpc/connect-query";
+import { Badge } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useState } from "react";
 import { LIST_PAGE_SIZE } from "../../api.ts";
@@ -32,7 +33,11 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { formatUsageCost, formatUsd } from "../../money.ts";
-import { getNextUnusedPageParam, isReadOnBlocked } from "../../paging.ts";
+import {
+  getNextUnusedPageParam,
+  isReadOnBlocked,
+  useAllPages,
+} from "../../paging.ts";
 
 /** The usage tab: the monthly usage summary and the ledger. */
 export function UsageSection() {
@@ -53,6 +58,21 @@ function UsageSummary() {
   // The upper limit of the picker follows the clock; the selected month does not.
   const now = useCurrentUtcMonth();
   const [month, setMonth] = useState<UtcMonth>(now);
+  const linkedOrgs = useAllPages(
+    BillingUsageService.method.listLinkedOrganizations,
+    { billingAccountId },
+    (page) => ({
+      items: page.linkedOrganizations,
+      nextPageToken: page.nextPageToken,
+    }),
+    (org) => `${org.service}/${org.organizationId}`,
+  );
+  const orgNames = new Map<string, string>();
+  for (const org of linkedOrgs.items) {
+    if (org.organizationName !== "") {
+      orgNames.set(org.organizationId.toLowerCase(), org.organizationName);
+    }
+  }
   const summary = useInfiniteQuery(
     BillingUsageService.method.listUsageSummary,
     {
@@ -86,6 +106,15 @@ function UsageSummary() {
       <div className="section-header">
         <h2 id="usage-title">{t("usage.title")}</h2>
         <div className="month-picker">
+          {monthIndex(month) < monthIndex(now) ? (
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              onClick={() => setMonth(now)}
+            >
+              {t("usage.currentMonth")}
+            </Button>
+          ) : null}
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
@@ -155,21 +184,39 @@ function UsageSummary() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ row, key }) => (
-                    <tr key={key}>
-                      <td>{serviceName(row.service, i18n)}</td>
-                      <td>
-                        <code>{row.organizationId}</code>
-                      </td>
-                      <td>{t(labels.meter(row.meter))}</td>
-                      <td className="numeric">
-                        {formatQuantity(row.quantity, row.meter, i18n)}
-                      </td>
-                      <td className="numeric">
-                        {formatUsageCost(row.amountUsdMicros, lang)}
-                      </td>
-                    </tr>
-                  ))}
+                  {rows.map(({ row, key }) => {
+                    const resolvedName = orgNames.get(
+                      row.organizationId.toLowerCase(),
+                    );
+                    return (
+                      <tr key={key}>
+                        <td>
+                          <Badge>{serviceName(row.service, i18n)}</Badge>
+                        </td>
+                        <td>
+                          {resolvedName ? (
+                            <div className="org-cell">
+                              <span className="org-cell-name">
+                                {resolvedName}
+                              </span>
+                              <code className="muted">
+                                {row.organizationId}
+                              </code>
+                            </div>
+                          ) : (
+                            <code>{row.organizationId}</code>
+                          )}
+                        </td>
+                        <td>{t(labels.meter(row.meter))}</td>
+                        <td className="numeric">
+                          {formatQuantity(row.quantity, row.meter, i18n)}
+                        </td>
+                        <td className="numeric">
+                          {formatUsageCost(row.amountUsdMicros, lang)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -268,7 +315,15 @@ function Ledger() {
                     </span>
                   </div>
                   <div className="list-amount">
-                    <span className="amount">{ledgerAmount(entry, lang)}</span>
+                    <span
+                      className={
+                        entry.amountUsdMicros > 0n
+                          ? "amount amount-positive"
+                          : "amount"
+                      }
+                    >
+                      {ledgerAmount(entry, lang)}
+                    </span>
                     <span className="muted">
                       {t("ledger.balance", {
                         amount: formatUsd(entry.balanceAfterUsdMicros, lang),

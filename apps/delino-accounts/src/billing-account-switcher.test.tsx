@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import {
+  ACCOUNT_ID,
+  addBillingAccounts,
+  createFakeApi,
+} from "./testing/fake-api.ts";
+import { HEAVY_LIST_WAIT_MS } from "./testing/list-rows.ts";
+import { renderApp } from "./testing/render.tsx";
+
+const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+async function click(element: Element) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+}
+
+describe("billing account switcher", () => {
+  test("loads all pages on demand so accounts beyond the first 200 can be selected", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 200);
+    const [laterAccountId, laterAccount] = [...api.accounts.entries()].at(-1)!;
+    expect(laterAccountId).not.toBe(ACCOUNT_ID);
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    // On-demand: opening the account page alone does not list accounts.
+    expect(
+      api.calls.filter((call) => call.method === "ListBillingAccounts"),
+    ).toHaveLength(0);
+
+    await click(screen.getByRole("button", { name: "Switch billing account" }));
+
+    const laterItem = await screen.findByText(
+      laterAccount.name,
+      { selector: '[role="menuitem"]' },
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    expect(
+      api.calls
+        .filter((call) => call.method === "ListBillingAccounts")
+        .map((call) => call.request.pageToken),
+    ).toEqual(["", expect.stringMatching(/./)]);
+
+    await click(laterItem);
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${laterAccountId}`),
+    );
+    expect(
+      await screen.findByRole("heading", { name: laterAccount.name, level: 1 }),
+    ).toBeTruthy();
+  });
+
+  test("retries a failed account list read when reopened", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const secondAccount = [...api.accounts.values()].at(-1)!;
+    api.failNext.set(
+      "ListBillingAccounts",
+      new ConnectError("temporarily unavailable", Code.Unavailable),
+    );
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    await click(trigger);
+    await screen.findByText("Try again", { selector: '[role="menuitem"]' });
+
+    // Close the menu and reopen it after connectivity recovers.
+    await click(trigger);
+    await click(trigger);
+
+    expect(
+      await screen.findByText(secondAccount.name, {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      api.calls.filter((call) => call.method === "ListBillingAccounts"),
+    ).toHaveLength(2);
+  });
+
+  test("offers an inline retry item when the account list read fails", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const secondAccount = [...api.accounts.values()].at(-1)!;
+    api.failNext.set(
+      "ListBillingAccounts",
+      new ConnectError("temporarily unavailable", Code.Unavailable),
+    );
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    await click(screen.getByRole("button", { name: "Switch billing account" }));
+    const retry = await screen.findByText("Try again", {
+      selector: '[role="menuitem"]',
+    });
+    await click(retry);
+
+    expect(
+      await screen.findByText(secondAccount.name, {
+        selector: '[role="menuitem"]',
+      }),
+    ).toBeTruthy();
+    expect(
+      api.calls.filter((call) => call.method === "ListBillingAccounts"),
+    ).toHaveLength(2);
+  });
+
+  test("retries a failed continuation page when reopened", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 200);
+    const laterAccount = [...api.accounts.values()].at(-1)!;
+    api.failContinuation.set(
+      "ListBillingAccounts",
+      new ConnectError("page 2 unavailable", Code.Unavailable),
+    );
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    await click(trigger);
+    await screen.findByText(
+      "Try again",
+      { selector: '[role="menuitem"]' },
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+
+    // Close and reopen to resume the failed continuation page.
+    await click(trigger);
+    await click(trigger);
+
+    expect(
+      await screen.findByText(
+        laterAccount.name,
+        { selector: '[role="menuitem"]' },
+        { timeout: HEAVY_LIST_WAIT_MS },
+      ),
+    ).toBeTruthy();
+  });
+
+  test("offers sign-in when the switcher read fails with Unauthenticated", async () => {
+    const api = createFakeApi();
+    api.failNext.set(
+      "ListBillingAccounts",
+      new ConnectError("token expired", Code.Unauthenticated),
+    );
+
+    const { signIns } = renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    await click(screen.getByRole("button", { name: "Switch billing account" }));
+    const signInItem = await screen.findByText("Sign in with Delino", {
+      selector: '[role="menuitem"]',
+    });
+    expect(
+      screen.queryByText("Try again", { selector: '[role="menuitem"]' }),
+    ).toBeNull();
+    await click(signInItem);
+    expect(signIns).toHaveLength(1);
+  });
+});

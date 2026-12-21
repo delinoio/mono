@@ -64,7 +64,7 @@ describe("billing account creation", () => {
   test("keeps the route selected through Back when an abandoned create succeeds", async () => {
     const api = createFakeApi();
     const { queryClient } = renderApp("/", { api, strict: true });
-    await click(screen.getByRole("link", { name: "Manage billing" }));
+    await click(screen.getByRole("link", { name: "Billing accounts" }));
     await screen.findByRole("link", { name: /Acme Robotics/ });
     const input = await openDialog();
 
@@ -100,14 +100,14 @@ describe("billing account creation", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
 
       held.release();
-      await waitFor(() => expect(listQuery?.state.isInvalidated).toBe(true));
+      await screen.findByRole("link", { name: /Northwind/ });
       expect(window.location.pathname).toBe("/");
       expect(window.history.length).toBe(historyLength);
       expect(
         screen.getByRole("heading", { name: "Delino Accounts" }),
       ).toBeTruthy();
 
-      await click(screen.getByRole("link", { name: "Manage billing" }));
+      await click(screen.getByRole("link", { name: "Billing accounts" }));
       expect(
         await screen.findByRole("link", { name: /Northwind/ }),
       ).toBeTruthy();
@@ -146,7 +146,7 @@ describe("billing account creation", () => {
       // Creation launched the refresh, and its request entered the gate that
       // is still held, so the refresh is pending rather than skipped.
       await waitFor(() =>
-        expect(calls(api, "ListBillingAccounts")).toHaveLength(
+        expect(calls(api, "ListBillingAccounts").length).toBeGreaterThanOrEqual(
           listReadsBeforeCreate + 1,
         ),
       );

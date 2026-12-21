@@ -135,7 +135,7 @@ describe("billing account name", () => {
     }) => {
       const api = await interceptAccount(browser, app.baseUrl);
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", "Settings").click();
+      await screen.getByRole("link", "Settings").click();
       const field = screen.getByRole("textbox", "Billing account name");
       const save = screen
         .getByRole("region", "Name")
@@ -152,9 +152,7 @@ describe("billing account name", () => {
         api.renameElsewhere(fetchedName);
         refetch.release();
         await expect(save).toBeEnabled();
-        await expect(
-          screen.getByRole("heading", fetchedName, { level: 1 }),
-        ).toBeVisible();
+        await expect(screen.getByRole("link", fetchedName)).toBeVisible();
         await app.screenshot("concurrent-rename-read-complete");
         await expect(field).toHaveValue(fetchedName);
         await save.click();
@@ -174,7 +172,7 @@ describe("billing account name", () => {
   }) => {
     const api = await interceptAccount(browser, app.baseUrl);
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const field = screen.getByRole("textbox", "Billing account name");
     const save = screen.getByRole("region", "Name").getByRole("button", "Save");
     const refetch = api.holdNext("GetBillingAccount");
@@ -187,15 +185,11 @@ describe("billing account name", () => {
       api.renameElsewhere("Beta");
       refetch.release();
 
-      await expect(
-        screen.getByRole("heading", "Beta", { level: 1 }),
-      ).toBeVisible();
+      await expect(screen.getByRole("link", "Beta")).toBeVisible();
       await expect(field).toHaveValue("  Gamma  ");
       await app.screenshot("concurrent-rename-draft-preserved");
       await save.click();
-      await expect(
-        screen.getByRole("heading", "Gamma", { level: 1 }),
-      ).toBeVisible();
+      await expect(screen.getByRole("link", "Gamma")).toBeVisible();
       expect(api.submittedNames).toEqual(["Alpha", "Gamma"]);
       expect(api.wrongAccountRequests).toEqual([]);
     } finally {
@@ -214,7 +208,7 @@ describe("billing account name", () => {
     }) => {
       const api = await interceptAccount(browser, app.baseUrl);
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", "Settings").click();
+      await screen.getByRole("link", "Settings").click();
       const field = screen.getByRole("textbox", "Billing account name");
       const save = screen
         .getByRole("region", "Name")
@@ -230,15 +224,11 @@ describe("billing account name", () => {
         await app.screenshot("save-pending");
 
         pending.release();
-        await expect(
-          screen.getByRole("heading", "Alpha", { level: 1 }),
-        ).toBeVisible();
+        await expect(screen.getByRole("link", "Alpha")).toBeVisible();
         await expect(field).toHaveValue(draft);
         await app.screenshot("draft-preserved");
         await save.click();
-        await expect(
-          screen.getByRole("heading", nextName, { level: 1 }),
-        ).toBeVisible();
+        await expect(screen.getByRole("link", nextName)).toBeVisible();
         expect(api.submittedNames).toEqual(["Alpha", nextName]);
         expect(api.wrongAccountRequests).toEqual([]);
       } finally {
@@ -254,7 +244,7 @@ describe("billing account name", () => {
   }) => {
     const api = await interceptAccount(browser, app.baseUrl);
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const field = screen.getByRole("textbox", "Billing account name");
     const save = screen.getByRole("region", "Name").getByRole("button", "Save");
     const pending = api.holdNext("UpdateBillingAccount");
@@ -269,9 +259,7 @@ describe("billing account name", () => {
       await app.screenshot("draft-after-save-failure");
 
       await save.click();
-      await expect(
-        screen.getByRole("heading", "Beta", { level: 1 }),
-      ).toBeVisible();
+      await expect(screen.getByRole("link", "Beta")).toBeVisible();
       expect(api.submittedNames).toEqual(["Alpha", "Beta"]);
       expect(api.wrongAccountRequests).toEqual([]);
     } finally {
@@ -286,7 +274,7 @@ describe("billing account name", () => {
   }) => {
     const api = await interceptAccount(browser, app.baseUrl);
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("tab", "Settings").click();
+    await screen.getByRole("link", "Settings").click();
     const field = screen.getByRole("textbox", "Billing account name");
     const save = screen.getByRole("region", "Name").getByRole("button", "Save");
     const refetch = api.holdNext("GetBillingAccount");
@@ -296,9 +284,7 @@ describe("billing account name", () => {
       await refetch.started;
       await expect(field).toHaveValue("Alpha");
       await expect(save).toBeDisabled();
-      await expect(
-        screen.getByRole("heading", ORIGINAL_NAME, { level: 1 }),
-      ).toBeVisible();
+      await expect(screen.getByRole("link", ORIGINAL_NAME)).toBeVisible();
       await app.screenshot("refetch-pending");
 
       refetch.fail();
@@ -307,9 +293,7 @@ describe("billing account name", () => {
       await app.screenshot("name-after-refetch-failure");
       api.renameElsewhere("Beta");
       await screen.getByRole("button", "Try again").click();
-      await expect(
-        screen.getByRole("heading", "Beta", { level: 1 }),
-      ).toBeVisible();
+      await expect(screen.getByRole("link", "Beta")).toBeVisible();
       await app.screenshot("name-after-refetch-retry");
       await expect(field).toHaveValue("Beta");
       expect(api.wrongAccountRequests).toEqual([]);

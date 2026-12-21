@@ -61,7 +61,7 @@ async function openSettings(msBeforeRollover: number, api = createFakeApi()) {
   });
   await advance();
   await advance();
-  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
   await advance();
   await advance();
   return api;
@@ -76,13 +76,13 @@ for (const crossesRollover of [true, false]) {
       const api = await openSettings(crossesRollover ? 5_000 : 15_000);
       expect(capUsage()).toBe("$25.00");
       expect(requestAccounts(api)).toEqual([ACCOUNT_ID]);
-      fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+      fireEvent.click(screen.getByRole("link", { name: "Overview" }));
       await advance();
       expect(screen.queryByText("Monthly cap usage")).toBeNull();
 
       setCapUsage(api, 0n);
       await advance(6_000);
-      fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("link", { name: "Settings" }));
       await advance();
       await advance();
 
@@ -107,13 +107,13 @@ test("refreshes a response from a read that finished after UTC rollover", async 
   await act(async () => oldRead.release());
   await advance();
   expect(capUsage()).toBe("$25.00");
-  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  fireEvent.click(screen.getByRole("link", { name: "Overview" }));
   await advance();
   expect(screen.queryByText("Monthly cap usage")).toBeNull();
 
   setCapUsage(api, 0n);
   visibility.mockReturnValue("visible");
-  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
   await advance();
   await advance();
 

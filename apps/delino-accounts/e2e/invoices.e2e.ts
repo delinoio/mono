@@ -298,15 +298,16 @@ describe("invoice access", () => {
   }) => {
     const invoice = await installInvoiceFixture(browser, app.baseUrl);
     await app.open(ACCOUNT_PATH);
-    const invoices = screen.getByRole("tab", "Invoices");
-    const invoicePanel = screen.getByRole("tabpanel", "Invoices");
-    const overviewPanel = screen.getByRole("tabpanel", "Overview");
-    const selectedTab = browser.locator('[role="tab"][aria-selected="true"]');
+    const nav = screen.getByRole("navigation", "Billing account sections");
+    const invoices = nav.getByRole("link", "Invoices");
+    const invoicePanel = screen.getByRole("region", "Invoices");
+    const overviewPanel = screen.getByRole("region", "Balance");
+    const selectedNav = browser.locator('nav a[aria-current="page"]');
     await invoices.click();
 
     await invoice.refetchAs(BillingAccountRole.ADMIN);
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
-    await expect(selectedTab).toHaveText("Invoices");
+    await expect(selectedNav).toHaveText("Invoices");
     await expect(invoicePanel).toBeVisible();
     await app.screenshot("invoice-access-retained");
 
@@ -314,21 +315,21 @@ describe("invoice access", () => {
     await expect(screen.getByText("Your role: Viewer")).toBeVisible();
     await expect(invoices).toBeHidden();
     await expect(invoicePanel).toBeHidden();
-    await expect(selectedTab).toHaveText("Overview");
+    await expect(selectedNav).toHaveText("Overview");
     await expect(overviewPanel).toBeVisible();
     await app.screenshot("invoice-access-removed");
 
     await invoice.refetchAs(BillingAccountRole.ADMIN);
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
     await expect(invoices).toBeVisible();
-    await expect(invoices).toHaveAttribute("aria-selected", "false");
-    await expect(selectedTab).toHaveText("Overview");
+    await expect(invoices).not.toHaveAttribute("aria-current", "page");
+    await expect(selectedNav).toHaveText("Overview");
     await expect(overviewPanel).toBeVisible();
     await expect(browser).toHaveURL(app.baseUrl + ACCOUNT_PATH);
     await app.screenshot("invoice-access-restored");
 
     await invoices.click();
-    await expect(selectedTab).toHaveText("Invoices");
+    await expect(selectedNav).toHaveText("Invoices");
     await expect(invoicePanel).toBeVisible();
     await app.screenshot("invoices-reselected");
   });
@@ -352,7 +353,7 @@ describe("invoice navigation", () => {
     });
     invoice.release();
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("tab", "Invoices").click();
+    await screen.getByRole("link", "Invoices").click();
     const [billingTab] = browser.tabs();
     const buttons = transactionIds.map((id) =>
       screen.getByRole("button", invoiceButtonName(id), { exact: true }),
@@ -393,7 +394,7 @@ describe("invoice navigation", () => {
         });
         try {
           await app.open(ACCOUNT_PATH);
-          await screen.getByRole("tab", "Invoices").click();
+          await screen.getByRole("link", "Invoices").click();
           await screen
             .getByRole("button", invoiceButtonName(), { exact: true })
             .click();
@@ -404,7 +405,7 @@ describe("invoice navigation", () => {
           ).toBeVisible();
           if (reopen) {
             await screen.getByRole("link", new RegExp(ACCOUNT_NAME)).click();
-            await screen.getByRole("tab", "Invoices").click();
+            await screen.getByRole("link", "Invoices").click();
           }
 
           await (await invoice.respond()).body();
@@ -416,7 +417,7 @@ describe("invoice navigation", () => {
               }),
           );
           await expect(browser).toHaveURL(
-            app.baseUrl + (reopen ? ACCOUNT_PATH : "/billing"),
+            app.baseUrl + (reopen ? `${ACCOUNT_PATH}/invoices` : "/billing"),
           );
           await expect(
             screen.getByRole(
@@ -442,7 +443,7 @@ describe("invoice navigation", () => {
     });
     try {
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", "Invoices").click();
+      await screen.getByRole("link", "Invoices").click();
       await screen
         .getByRole("button", invoiceButtonName(), { exact: true })
         .click();
@@ -467,7 +468,7 @@ describe("invoice navigation", () => {
     const invoice = await installInvoiceFixture(browser, app.baseUrl);
     try {
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", "Invoices").click();
+      await screen.getByRole("link", "Invoices").click();
       const [billingTab] = browser.tabs();
       const popup = await browser.waitForPopup(() =>
         screen
@@ -502,7 +503,7 @@ describe("invoice navigation", () => {
     });
     try {
       await app.open(ACCOUNT_PATH);
-      await screen.getByRole("tab", "Invoices").click();
+      await screen.getByRole("link", "Invoices").click();
       const [billingTab] = browser.tabs();
       await browser.waitForPopup(() =>
         screen
@@ -514,9 +515,9 @@ describe("invoice navigation", () => {
 
       await screen.getByRole("combobox", "Language").click();
       await screen.getByRole("option", "한국어").click();
-      await expect(screen.getByRole("tab", "청구서")).toHaveAttribute(
-        "aria-selected",
-        "true",
+      await expect(screen.getByRole("link", "청구서")).toHaveAttribute(
+        "aria-current",
+        "page",
       );
 
       await invoice.respond();
@@ -552,7 +553,7 @@ describe("invoice navigation", () => {
     });
     invoice.release();
     await app.open(ACCOUNT_PATH);
-    await screen.getByRole("tab", "Invoices").click();
+    await screen.getByRole("link", "Invoices").click();
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "한국어").click();
     await screen.getByRole("button", /^청구서 열기:/).click();
@@ -600,7 +601,7 @@ describe("invoice navigation", () => {
       });
       try {
         await app.open(ACCOUNT_PATH);
-        await screen.getByRole("tab", "Invoices").click();
+        await screen.getByRole("link", "Invoices").click();
         const [billingTab] = browser.tabs();
         const { popupB } = await openBoth(
           browser,
@@ -639,7 +640,9 @@ describe("invoice navigation", () => {
         await expect(
           screen.getByText("Your session ended. Sign in again."),
         ).toBeHidden();
-        await expect(browser).toHaveURL(app.baseUrl + ACCOUNT_PATH);
+        await expect(browser).toHaveURL(
+          app.baseUrl + `${ACCOUNT_PATH}/invoices`,
+        );
         await app.screenshot("older-invoice-failure-after-newer-success");
       } finally {
         invoice.release();
@@ -657,7 +660,7 @@ describe("invoice navigation", () => {
       });
       try {
         await app.open(ACCOUNT_PATH);
-        await screen.getByRole("tab", "Invoices").click();
+        await screen.getByRole("link", "Invoices").click();
         const [billingTab] = browser.tabs();
         await openBoth(browser, billingTab!, screen, invoice);
         await billingTab!.activate();
@@ -685,7 +688,7 @@ describe("invoice navigation", () => {
       });
       try {
         await app.open(ACCOUNT_PATH);
-        await screen.getByRole("tab", "Invoices").click();
+        await screen.getByRole("link", "Invoices").click();
         const [billingTab] = browser.tabs();
         const { popupA } = await openBoth(
           browser,
@@ -725,8 +728,8 @@ describe("invoice navigation", () => {
     });
     try {
       await app.open(ACCOUNT_PATH);
-      const invoices = screen.getByRole("tab", "Invoices");
-      const invoicePanel = screen.getByRole("tabpanel", "Invoices");
+      const invoices = screen.getByRole("link", "Invoices");
+      const invoicePanel = screen.getByRole("region", "Invoices");
       const openInvoice = screen.getByRole("button", invoiceButtonName(), {
         exact: true,
       });
@@ -751,8 +754,8 @@ describe("invoice navigation", () => {
       // The success handler clears the notice after handling navigation.
       await expect(sessionEnded).toBeHidden();
       await expect(invoicePanel).toBeVisible();
-      await expect(invoices).toHaveAttribute("aria-selected", "true");
-      await expect(browser).toHaveURL(app.baseUrl + ACCOUNT_PATH);
+      await expect(invoices).toHaveAttribute("aria-current", "page");
+      await expect(browser).toHaveURL(app.baseUrl + `${ACCOUNT_PATH}/invoices`);
       expect(browser.tabs()).toHaveLength(1);
       expect(invoice.invoiceRequests).toBe(0);
       await app.screenshot("invoice-popup-closed");

@@ -209,7 +209,7 @@ async function openList(
   }
   const { signIns } = renderApp(ACCOUNT_PATH, { api, queryClient });
   try {
-    await click(await screen.findByRole("tab", { name: entry.tab }));
+    await click(await screen.findByRole("link", { name: entry.tab }));
     if (rolloverUsageMonth) {
       await waitFor(() => {
         const request = api.calls.find(
@@ -306,7 +306,7 @@ for (const entry of lists) {
         new ConnectError("the page service is down", Code.Unavailable),
       );
       renderApp(ACCOUNT_PATH, { api });
-      await click(await screen.findByRole("tab", { name: entry.tab }));
+      await click(await screen.findByRole("link", { name: entry.tab }));
       await screen.findByText(UNAVAILABLE);
       expect(moreButton(entry.more)).toBeNull();
       if (entry.list !== undefined) {

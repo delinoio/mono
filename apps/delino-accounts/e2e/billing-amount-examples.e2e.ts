@@ -71,7 +71,7 @@ describe("localized billing amount examples", () => {
       await expect(manualError).toBeHidden();
 
       await screen
-        .getByRole("tab", messages["billingAccount.tab.settings"])
+        .getByRole("link", messages["billingAccount.tab.settings"])
         .click();
       const automatic = screen.getByRole("form", messages["autoTopUp.title"]);
       const automaticAmount = automatic.getByRole(

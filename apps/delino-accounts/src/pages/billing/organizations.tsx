@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  BillingStatus,
+  BillingUsageService,
+  type LinkedOrganization,
+  ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
   Empty,
   ErrorNotice,
-  RefetchNotice,
   Loading,
   MorePages,
+  RefetchNotice,
 } from "../../components/ui.tsx";
+import { suiteAppUrls } from "../../config.ts";
 import { formatDate, labels, serviceName } from "../../format.ts";
 import { useI18n } from "../../i18n.ts";
 import { useAllPages } from "../../paging.ts";
-import {
-  BillingStatus,
-  BillingUsageService,
-  type LinkedOrganization,
-} from "@delino/accounts-protos/v1/usage_pb";
 
 function StatusBadge({ org }: { org: LinkedOrganization }) {
   const { t } = useI18n();
@@ -35,10 +37,10 @@ function StatusBadge({ org }: { org: LinkedOrganization }) {
     <Badge
       variant={
         status === BillingStatus.ALLOWED
-          ? BadgeVariant.Accent
+          ? BadgeVariant.Success
           : status === BillingStatus.UNSPECIFIED
             ? BadgeVariant.Neutral
-            : BadgeVariant.Danger
+            : BadgeVariant.DangerSubtle
       }
     >
       {text}
@@ -46,7 +48,7 @@ function StatusBadge({ org }: { org: LinkedOrganization }) {
   );
 }
 
-/** The organizations tab: linked organizations, read-only. */
+/** The organizations section: linked organizations with direct console links. */
 export function OrganizationsSection() {
   const { billingAccountId } = useBillingAccount();
   const orgs = useAllPages(
@@ -60,49 +62,76 @@ export function OrganizationsSection() {
   );
   const i18n = useI18n();
   const { lang, t } = i18n;
+  const urls = suiteAppUrls();
   return (
-    <section className="section" aria-labelledby="organizations-title">
-      <h2 id="organizations-title">{t("organizations.title")}</h2>
-      <p className="muted">{t("organizations.description")}</p>
-      <RefetchNotice error={orgs.refreshError} onRetry={orgs.refetch} />
-      {orgs.isPending ? (
-        <Loading label={t("organizations.loading")} />
-      ) : orgs.error ? (
-        <ErrorNotice error={orgs.error} onRetry={orgs.refetch} />
-      ) : orgs.items.length === 0 ? (
-        <Empty title={t("organizations.empty")} />
-      ) : (
-        <>
-          <ul
-            className="list"
-            role="list"
-            aria-label={t("organizations.title")}
-          >
-            {orgs.items.map((org) => (
-              <li
-                key={`${org.service}/${org.organizationId}`}
-                className="list-row"
-              >
-                <div className="list-main">
-                  <span className="list-title">
-                    {org.organizationName !== ""
-                      ? org.organizationName
-                      : org.organizationId}
-                  </span>
-                  <span className="muted">
-                    {t("organizations.details", {
-                      service: serviceName(org.service, i18n),
-                      date: formatDate(org.linkTime, lang),
-                    })}
-                  </span>
-                </div>
-                <StatusBadge org={org} />
-              </li>
-            ))}
-          </ul>
-          <MorePages pages={orgs} />
-        </>
-      )}
-    </section>
+    <div className="stack">
+      <section className="section" aria-label={t("organizations.title")}>
+        <div className="section-header">
+          <span className="muted" />
+          <a href={urls.ownsand} target="_blank" rel="noopener noreferrer">
+            {t("home.services.open", { service: "OwnSand" })} →
+          </a>
+        </div>
+        <RefetchNotice error={orgs.refreshError} onRetry={orgs.refetch} />
+        {orgs.isPending ? (
+          <Loading label={t("organizations.loading")} />
+        ) : orgs.error ? (
+          <ErrorNotice error={orgs.error} onRetry={orgs.refetch} />
+        ) : orgs.items.length === 0 ? (
+          <Empty title={t("organizations.empty")} />
+        ) : (
+          <>
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("organizations.title")}
+            >
+              {orgs.items.map((org) => (
+                <li
+                  key={`${org.service}/${org.organizationId}`}
+                  className="list-row"
+                >
+                  <div className="list-main">
+                    <div className="list-title-row">
+                      <span className="list-title">
+                        {org.organizationName !== ""
+                          ? org.organizationName
+                          : org.organizationId}
+                      </span>
+                      <Badge>{serviceName(org.service, i18n)}</Badge>
+                    </div>
+                    <span className="muted">
+                      {t("organizations.details", {
+                        service: serviceName(org.service, i18n),
+                        date: formatDate(org.linkTime, lang),
+                      })}
+                    </span>
+                  </div>
+                  <div className="list-actions">
+                    <StatusBadge org={org} />
+                    {org.service === ServiceId.OWNSAND ? (
+                      <a
+                        href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t("organizations.openInService", {
+                          service: "OwnSand",
+                        })}{" "}
+                        →
+                      </a>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <MorePages pages={orgs} />
+          </>
+        )}
+      </section>
+      <p className="pricing-callout muted">
+        {t("organizations.callout", { service: "OwnSand" })}
+      </p>
+    </div>
   );
 }

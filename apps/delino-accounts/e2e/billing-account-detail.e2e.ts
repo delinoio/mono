@@ -77,14 +77,15 @@ describe("billing account detail replies", () => {
     await app.screenshot("first-read-recovered");
   });
 
-  test("preserves the selected tab and open dialog after an incomplete refresh", async ({
+  test("preserves the selected section and open dialog after an incomplete refresh", async ({
     app,
     browser,
     screen,
   }) => {
     const reads = await interceptAccount(browser, app.baseUrl, 2);
     await app.open(ACCOUNT_PATH);
-    const members = screen.getByRole("tab", "Members");
+    const nav = screen.getByRole("navigation", "Billing account sections");
+    const members = nav.getByRole("link", "Members");
     await members.click();
     await screen.getByRole("button", "Invite by email").click();
     const dialog = screen.getByRole("dialog", "Invite by email");
@@ -105,7 +106,7 @@ describe("billing account detail replies", () => {
     });
 
     await expect(screen.getByText(READ_ERROR)).toBeVisible();
-    await expect(screen.getByText(ACCOUNT_NAME, { exact: true })).toBeVisible();
+    await expect(screen.getByRole("link", ACCOUNT_NAME)).toBeVisible();
     await expect(dialog).toBeVisible();
     await expect(email).toHaveValue("new@example.com");
     await app.screenshot("incomplete-refresh-open-dialog");
@@ -113,12 +114,12 @@ describe("billing account detail replies", () => {
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await waitForDialogExit(browser);
-    await expect(members).toHaveAttribute("aria-selected", "true");
+    await expect(members).toHaveAttribute("aria-current", "page");
     await screen.getByRole("button", "Try again").click();
     await expect.poll(reads).toBe(3);
     await expect(screen.getByText(READ_ERROR)).toHaveCount(0);
-    await expect(screen.getByRole("heading", ACCOUNT_NAME)).toBeVisible();
-    await expect(members).toHaveAttribute("aria-selected", "true");
+    await expect(screen.getByRole("link", ACCOUNT_NAME)).toBeVisible();
+    await expect(members).toHaveAttribute("aria-current", "page");
     await app.screenshot("refresh-recovered");
   });
 });
