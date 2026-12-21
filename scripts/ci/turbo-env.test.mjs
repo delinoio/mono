@@ -64,9 +64,12 @@ const expectedPassThroughEnv = {
     "LOGTO_ISSUER",
     "MASTER_KEY",
     "OTEL_*",
+    "PORTLESS",
+    "PORTLESS_*",
     "PROVIDER_ORIGINS",
     "PYROSCOPE_*",
     "SENTRY_*",
+    "TMPDIR",
   ],
   "@servers/accounts-api#dev": [
     "ADDR",

@@ -62,7 +62,7 @@ Use `pnpm dev` to start the Gateway with the workspace or `pnpm exec turbo run d
 
 If `DATABASE_URL` or `MASTER_KEY` is missing or blank after this step, the workspace task skips the Gateway and the standalone task fails. Both tasks report build and server failures to Turbo.
 
-Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.delino.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/delino-gateway build` first.
+Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.oss.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/delino-gateway build` first.
 
 Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../gateway/acceptance/README.md) and [packaging checks](../gateway/packaging/README.md) on a clean revision.
 

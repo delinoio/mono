@@ -766,7 +766,11 @@ importers:
 
   servers/accounts-api: {}
 
-  servers/gateway-api: {}
+  servers/gateway-api:
+    devDependencies:
+      portless:
+        specifier: 0.18.1
+        version: 0.18.1
 
   servers/ownsand-api: {}
 

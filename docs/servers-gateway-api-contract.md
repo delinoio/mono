@@ -44,7 +44,11 @@ Use shared telemetry for structured logs, runtime metrics and error reports. Ena
 
 ## Build and Test
 
-Run `pnpm --filter @servers/gateway-api dev` for the development listener on `127.0.0.1:18800`. The development task skips startup without the three required settings. The production command fails closed. Run `go test -race ./servers/gateway-api/...` with `GATEWAY_API_TEST_DATABASE_URL` pointing to a disposable PostgreSQL cluster with permission to create databases.
+Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `https://gateway.delino.localhost`. [Portless](repository-environment-contract.md#frontend-development-urls) forwards requests to `127.0.0.1:18800`. Set `PORTLESS=0` to use that listener directly over HTTP. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.
+
+The development task skips startup before registering the route if any of `DATABASE_URL`, `MASTER_KEY` or `LOGTO_ISSUER` is missing. The production command fails closed.
+
+Run `go test -race ./servers/gateway-api/...` with `GATEWAY_API_TEST_DATABASE_URL` pointing to a disposable PostgreSQL cluster with permission to create databases.
 
 ## Dependencies and Integrations
 

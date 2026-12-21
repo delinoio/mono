@@ -43,7 +43,7 @@ Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For
 
 For development with `pnpm dev` or `pnpm exec turbo run dev:gateway`, supply installation settings in the shell or in the Infisical `dev` folder `/gateway`. If the repository root contains `.infisical.yaml`, both commands load that folder before they check the settings. Infisical values override shell values. Keep `ADDR` and Portless settings in the shell.
 
-The development API and console share <https://gateway.delino.localhost> with the default Portless proxy. Set `PORTLESS=0` to listen on <http://127.0.0.1:13800> or your own `ADDR`. Set `DELINO_GATEWAY_URL` to the development URL when you use the CLI.
+The development API and console share <https://gateway.oss.localhost> with the default Portless proxy. Set `PORTLESS=0` to listen on <http://127.0.0.1:13800> or your own `ADDR`. Set `DELINO_GATEWAY_URL` to the development URL when you use the CLI.
 
 Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
 

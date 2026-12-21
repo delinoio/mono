@@ -54,7 +54,9 @@ Vendored source, imported skills and bundled fonts retain their original license
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. The scripts of these servers call `go`.
 
-To start Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.delino.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+
+For [Gateway Cloud](docs/servers-gateway-api-contract.md#build-and-test), set `DATABASE_URL`, `MASTER_KEY` and `LOGTO_ISSUER` in `/servers/gateway-api` or in your shell. Run `pnpm --filter @servers/gateway-api dev` and use <https://gateway.delino.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:18800>.
 
 ### Install and check
 
