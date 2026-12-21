@@ -1599,6 +1599,28 @@ describe("session list", () => {
     }
   });
 
+  test("marks KPI summary cards as loaded sessions only while more pages exist", async () => {
+    const transport = createMockTransport({ singleRowListPages: true });
+    renderConsole(`/orgs/${ACME}/sessions`, { transport });
+    await screen.findByRole("button", { name: "Show more" });
+    expect(screen.getAllByText("Loaded sessions only")).toHaveLength(4);
+
+    while (screen.queryByRole("button", { name: "Show more" }) !== null) {
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await waitFor(() =>
+        expect(
+          screen
+            .queryByRole("button", { name: "Show more" })
+            ?.hasAttribute("disabled"),
+        ).not.toBe(true),
+      );
+    }
+
+    await waitFor(() =>
+      expect(screen.queryByText("Loaded sessions only")).toBeNull(),
+    );
+  });
+
   describe("continuation tokens", () => {
     /**
      * Serves ListSessions from a token script: each page holds one row named

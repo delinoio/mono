@@ -370,5 +370,6 @@
   "sessions.live": "Live",
   "userSettings.tabs.label": "Einstellungskategorie",
   "userSettings.tabs.all": "Alle",
-  "userSettings.tabs.credentials": "Zugangsdaten"
+  "userSettings.tabs.credentials": "Zugangsdaten",
+  "sessions.kpi.loadedOnly": "Nur geladene Sitzungen"
 }

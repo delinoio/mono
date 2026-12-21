@@ -370,5 +370,6 @@
   "sessions.live": "实时",
   "userSettings.tabs.label": "设置类别",
   "userSettings.tabs.all": "全部",
-  "userSettings.tabs.credentials": "凭据"
+  "userSettings.tabs.credentials": "凭据",
+  "sessions.kpi.loadedOnly": "仅统计已加载会话"
 }

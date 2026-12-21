@@ -371,7 +371,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "ja": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -745,7 +746,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "zh-Hans": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1119,7 +1121,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "es": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1493,7 +1496,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "fr": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1867,7 +1871,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "de": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2241,7 +2246,8 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   },
   "pt-BR": {
     "messages/enum.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2615,6 +2621,7 @@
     "messages/sessions.live": "b64ac05f17e64d037db81a98f51e2688216e292ae9748f979f04dfbac49fd7fc",
     "messages/userSettings.tabs.label": "04e66f422996a500058d5b10f9ff1925ef05bd4e0cf6e4c9c7451567140292fd",
     "messages/userSettings.tabs.all": "a52ace420f2175d08b1577a1bea5445e36801229c074ef9ed6c55a73401fd9c2",
-    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183"
+    "messages/userSettings.tabs.credentials": "d48a617c7da5163c44f117b9b23d8c920e69b4aa83d7b6570d71a66f3a857183",
+    "messages/sessions.kpi.loadedOnly": "6158b9ba169345f7021f16b67db497d3811aa69ac8d621e8d7d2b723944ce4b0"
   }
 }

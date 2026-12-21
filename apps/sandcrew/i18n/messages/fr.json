@@ -370,5 +370,6 @@
   "sessions.live": "En direct",
   "userSettings.tabs.label": "Catégorie de paramètres",
   "userSettings.tabs.all": "Tout",
-  "userSettings.tabs.credentials": "Identifiants"
+  "userSettings.tabs.credentials": "Identifiants",
+  "sessions.kpi.loadedOnly": "Sessions chargées uniquement"
 }

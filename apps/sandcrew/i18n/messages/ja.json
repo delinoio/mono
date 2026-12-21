@@ -370,5 +370,6 @@
   "sessions.live": "ライブ",
   "userSettings.tabs.label": "設定カテゴリー",
   "userSettings.tabs.all": "すべて",
-  "userSettings.tabs.credentials": "認証情報"
+  "userSettings.tabs.credentials": "認証情報",
+  "sessions.kpi.loadedOnly": "読み込み済みのセッションのみ"
 }

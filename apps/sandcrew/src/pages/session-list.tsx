@@ -455,18 +455,22 @@ export function SessionListPage() {
           <StatCard
             label={t("sessions.kpi.active")}
             value={formatNumber(summary.active)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("sessions.kpi.needsInput")}
             value={formatNumber(summary.needsInput)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("sessions.kpi.paused")}
             value={formatNumber(summary.paused)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
           />
           <StatCard
             label={t("sessions.kpi.ended")}
             value={formatNumber(summary.ended)}
+            detail={list.hasNextPage ? t("sessions.kpi.loadedOnly") : undefined}
           />
         </StatGrid>
       ) : null}

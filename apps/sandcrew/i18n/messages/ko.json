@@ -370,5 +370,6 @@
   "sessions.live": "실시간",
   "userSettings.tabs.label": "설정 분류",
   "userSettings.tabs.all": "전체",
-  "userSettings.tabs.credentials": "자격 증명"
+  "userSettings.tabs.credentials": "자격 증명",
+  "sessions.kpi.loadedOnly": "불러온 세션 기준"
 }
