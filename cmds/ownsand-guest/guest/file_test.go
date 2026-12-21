@@ -1074,18 +1074,48 @@ func blockedReadManager(t *testing.T) (m *readManager, started <-chan struct{}, 
 	return m, started, release
 }
 
-func waitClosed(t *testing.T, ch <-chan struct{}) {
+// signalWaitLimit bounds every wait for a fixture signal.
+const signalWaitLimit = 10 * time.Second
+
+// fatalReporter is the part of testing.TB that waitSignal uses, so that a unit
+// test can observe the failure message without failing itself.
+type fatalReporter interface {
+	Helper()
+	Fatal(args ...any)
+}
+
+// waitSignal waits until ch is closed and fails with "timed out waiting for
+// <what>" after limit.
+func waitSignal(t fatalReporter, ch <-chan struct{}, limit time.Duration, what string) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for the snapshot")
+	case <-time.After(limit):
+		t.Fatal("timed out waiting for " + what)
 	}
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	waitSignal(t, ch, signalWaitLimit, "the snapshot")
 }
 
 func waitStarted(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 	waitClosed(t, ch)
+}
+
+// waitClosedAs is waitClosed with a failure message that names the awaited
+// stage, for callers where several stages would otherwise report the same
+// snapshot message.
+func waitClosedAs(t *testing.T, ch <-chan struct{}, stage string) {
+	t.Helper()
+	waitSignal(t, ch, signalWaitLimit, stage)
+}
+
+func waitStartedAs(t *testing.T, ch <-chan struct{}, stage string) {
+	t.Helper()
+	waitClosedAs(t, ch, stage)
 }
 
 func TestReadPreparationGateCleanup(t *testing.T) {
