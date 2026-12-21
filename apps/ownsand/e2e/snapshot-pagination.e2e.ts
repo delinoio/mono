@@ -78,7 +78,7 @@ describe("template deletion", () => {
 
   pagedSources(
     "keeps the other templates and source snapshot",
-    async ({ screen, sources }) => {
+    async ({ browser, screen, sources }) => {
       await sources.open("snapshots");
       const source = screen.getByRole(
         "button",
@@ -98,6 +98,7 @@ describe("template deletion", () => {
       await confirmation.getByRole("button", "Delete template").tap();
 
       await expect(confirmation).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(screen.getByRole("button", target)).toHaveCount(0);
       await expect(other).toBeVisible();
 
@@ -308,6 +309,7 @@ describe("open template form after a snapshot refresh", () => {
       await expect(name).toHaveValue(draft);
       await submit.tap();
       await expect(form).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("radio", /^Templates/).tap();
       await expect(screen.getByText(draft, { exact: true })).toBeVisible();
       expect(await sources.value("template-source-snapshot")).toBe(
@@ -684,6 +686,7 @@ describe("snapshot and template pagination", () => {
       await form.getByLabel("Template name").fill("From snapshot 201");
       await form.getByRole("button", "Create template").tap();
       await expect(form).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("radio", /^Templates/).tap();
       await expect(
         templates.filter({ hasText: "From snapshot 201" }),

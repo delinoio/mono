@@ -2923,6 +2923,7 @@ describe("template creation", () => {
     await name.fill("review-template");
     await submit.tap();
     await expect(form).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(rows.filter({ hasText: "review-template" })).toBeVisible();
     await expect(rows).toHaveCount(2);

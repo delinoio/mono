@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
   SECOND_COLLIDING_SNAPSHOT_ID,
@@ -313,7 +314,7 @@ describe("snapshot IDs with the same abbreviation", () => {
 
   snapshotPage(
     "exports and creates a template from the selected snapshots",
-    async ({ openSnapshots, screen, snapshotRequests }) => {
+    async ({ browser, openSnapshots, screen, snapshotRequests }) => {
       await openSnapshots(false, true);
       const firstId = FIRST_COLLIDING_SNAPSHOT_ID;
       const secondId = SECOND_COLLIDING_SNAPSHOT_ID;
@@ -338,6 +339,8 @@ describe("snapshot IDs with the same abbreviation", () => {
         .getByRole("textbox", "Template name")
         .fill("collision-template");
       await dialog.getByRole("button", "Create template").tap();
+      await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("radio", /^Templates \(/).tap();
       await expect(screen.getByText("collision-template")).toBeVisible();
       expect(await snapshotRequests()).toEqual([

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 // The suite runs against the in-browser fake control plane (see
 // e2e.config.ts). The ID of the seeded organization comes from
@@ -228,6 +229,8 @@ describe("long names", () => {
     await expect(screen.getByLabel("Template name")).toBeFocused();
     await browser.keyboard.type(name);
     await screen.getByRole("button", "Create template").tap();
+    await expect(screen.getByRole("dialog", "Make a template")).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("radio", /^Templates \(/).tap();
     await expect(screen.getByText(name)).toBeVisible();
 
