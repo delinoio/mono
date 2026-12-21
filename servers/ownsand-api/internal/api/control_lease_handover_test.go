@@ -15,8 +15,6 @@ import (
 
 func TestControlLeaseHandoverCancelsBlockedLookup(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
 	ticks := make(chan time.Time)
 	env, renewal := newHandoverEnv(t, ticks)
 	org := env.NewOrg("alice")
@@ -31,6 +29,12 @@ func TestControlLeaseHandoverCancelsBlockedLookup(t *testing.T) {
 	checkHandoverLeaseHolder(t, former)
 	agent := former.NewFakeAgent(dev)
 	agent.Connect()
+
+	// Start the scenario deadline only after fixture allocation, peer startup
+	// and agent connection, so a slow shared PostgreSQL slot does not consume
+	// the time that bounds the handover assertions.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 
 	// Hold a PostgreSQL lock that the delete lookup will wait for. The
 	// lock is independent of lease acquisition and device reconciliation.
