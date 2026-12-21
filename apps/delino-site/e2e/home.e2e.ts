@@ -1258,8 +1258,10 @@ describe("appearance switch", () => {
     for (const width of [1300, 600]) {
       // The popup is open here: from the keyboard step, then from the reopen.
       await browser.setViewport({ width, height: 900 });
-      // Let the browser apply the range change before returning to it.
-      await expect(browser.locator(".rp-nav-hamburger__md")).not.toBeVisible();
+      // CSS can hide the trigger before the media query listener closes the menu.
+      const mediumTrigger = browser.locator(".rp-nav-hamburger__md");
+      await expect(mediumTrigger).not.toBeVisible();
+      await expect(mediumTrigger).toHaveAttribute("aria-expanded", "false");
       await browser.setViewport({ width: 900, height: 900 });
       await expect(trigger).toBeVisible();
       await expect(trigger).toHaveAttribute("aria-expanded", "false");

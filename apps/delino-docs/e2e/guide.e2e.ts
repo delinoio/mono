@@ -1320,8 +1320,9 @@ describe("compact navigation focus", () => {
 
     for (const outside of [1300, 700]) {
       await browser.setViewport({ width: outside, height: 800 });
-      // Wait for the layout to leave the range so the media query reports it.
+      // CSS can hide the trigger before the media query listener closes the menu.
       await expect(trigger).not.toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await browser.setViewport({ width: 900, height: 800 });
       await expect(trigger).toBeVisible();
       await expect(trigger).toHaveAttribute("aria-expanded", "false");

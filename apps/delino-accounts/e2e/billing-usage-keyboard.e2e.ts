@@ -73,12 +73,15 @@ describe("billing usage table keyboard scrolling", () => {
     expect(initial.costInView).toBe(false);
     await app.screenshot("usage-keyboard-focus");
 
+    // Each poll sends one key. Keep the interval fixed so both directions
+    // get enough key presses before the assertion timeout.
+    const keyRepeat = { intervals: [100] };
     await expect
       .poll(async () => {
         if ((await readScroll()).costInView) return true;
         await browser.keyboard.press("ArrowRight");
         return false;
-      })
+      }, keyRepeat)
       .toBe(true);
     expect((await readScroll()).scrollLeft).toBeGreaterThan(0);
     await app.screenshot("usage-keyboard-cost");
@@ -88,7 +91,7 @@ describe("billing usage table keyboard scrolling", () => {
         if ((await readScroll()).scrollLeft === initial.scrollLeft) return true;
         await browser.keyboard.press("ArrowLeft");
         return false;
-      })
+      }, keyRepeat)
       .toBe(true);
     await expect(region).toBeFocused();
 
