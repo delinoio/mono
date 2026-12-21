@@ -225,6 +225,14 @@ func TestOutputHolderCleanupRunsAfterSetupFailure(t *testing.T) {
 	if len(recorder.cleanups) != 1 {
 		t.Fatalf("registered %d cleanups, want 1 before launch", len(recorder.cleanups))
 	}
+	// The recorder never runs its cleanups by itself, so a Fatal below would
+	// leave a started holder polling. Release it with the real test as well;
+	// release is safe to repeat.
+	t.Cleanup(func() {
+		if err := holder.release(holderCleanupTimeout); err != nil {
+			t.Errorf("release output holder: %v", err)
+		}
+	})
 
 	shim := writeBuildShim(t, holder.shimScript())
 	var cmd *exec.Cmd
