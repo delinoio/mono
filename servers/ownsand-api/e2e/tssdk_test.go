@@ -29,6 +29,28 @@ import (
 
 const typeScriptSDKPipeDrainDelay = 2 * time.Second
 
+const (
+	// typeScriptSDKCaseTimeout is the Rstest deadline of one case in
+	// packages/ownsand-sdk/src/e2e.test.ts (TEST_TIMEOUT_MS). It includes the
+	// 130-second body budget and the cleanup steps after the body.
+	typeScriptSDKCaseTimeout = 180 * time.Second
+	// typeScriptSDKCaseCount is the number of cases in that file. The pinned
+	// Rstest runner awaits each case before it starts the next, so the cases
+	// run one after the other in a single launcher run.
+	typeScriptSDKCaseCount = 2
+	// typeScriptSDKLauncherOverhead is the allowance for `pnpm exec` and Rstest
+	// startup and for result reporting around the cases.
+	typeScriptSDKLauncherOverhead = time.Minute
+)
+
+// typeScriptSDKLauncherBudget returns the launcher deadline: every case at
+// its full deadline, one after the other, plus the startup and reporting
+// allowance. With the values above it is seven minutes; a five-minute
+// deadline could stop the second case during its cleanup.
+func typeScriptSDKLauncherBudget(caseTimeout time.Duration, cases int, overhead time.Duration) time.Duration {
+	return time.Duration(cases)*caseTimeout + overhead
+}
+
 // TestTypeScriptSDKRelay runs packages/ownsand-sdk/src/e2e.test.ts against
 // the real control plane and agent over the relay. It needs the workspace
 // dependencies (`pnpm install`) and is skipped when pnpm is not on PATH.
@@ -41,7 +63,8 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 	}
 	s := newStack(t)
 	control := s.billingControl()
-	commandCtx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	commandCtx, cancel := context.WithTimeout(t.Context(),
+		typeScriptSDKLauncherBudget(typeScriptSDKCaseTimeout, typeScriptSDKCaseCount, typeScriptSDKLauncherOverhead))
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, pnpm, "exec", "rstest", "run", "src/e2e.test.ts")
 	cmd.Dir = filepath.Join(moduleRoot(t), "packages", "ownsand-sdk")
