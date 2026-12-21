@@ -161,9 +161,15 @@ export function ApiKeysPage() {
                 </SegmentedControl>
               </div>
               {visibleKeys.length === 0 ? (
-                <Empty title={t("apiKeys.empty.activeTitle")}>
-                  {t("apiKeys.empty.activeDescription")}
-                </Empty>
+                list.hasNextPage ? (
+                  <Empty title={t("apiKeys.empty.activeLoadedTitle")}>
+                    {t("apiKeys.empty.activeLoadedDescription")}
+                  </Empty>
+                ) : (
+                  <Empty title={t("apiKeys.empty.activeTitle")}>
+                    {t("apiKeys.empty.activeDescription")}
+                  </Empty>
+                )
               ) : (
                 <ul className="list" aria-label={t("apiKeys.title")}>
                   {visibleKeys.map((k) => {

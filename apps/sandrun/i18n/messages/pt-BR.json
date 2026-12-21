@@ -662,5 +662,7 @@
   "topBar.apps.accounts": "Faturamento e conta",
   "integrations.summary.ownSandActive": "Pool de dispositivos conectado para despacho",
   "integrations.summary.ownSandInvalid": "Chave de API rejeitada — despacho pausado",
-  "devSessions.quickStart.profileHint": "Substitua {placeholder} por um perfil de sessão de desenvolvimento em {link}, ou liste os perfis com {command}."
+  "devSessions.quickStart.profileHint": "Substitua {placeholder} por um perfil de sessão de desenvolvimento em {link}, ou liste os perfis com {command}.",
+  "apiKeys.empty.activeLoadedTitle": "Nenhuma chave ativa nas páginas carregadas",
+  "apiKeys.empty.activeLoadedDescription": "Há mais chaves de API disponíveis. Use Mostrar mais abaixo para carregar páginas adicionais ou crie uma nova chave acima."
 }

@@ -662,5 +662,7 @@
   "topBar.apps.accounts": "Abrechnung & Konto",
   "integrations.summary.ownSandActive": "Gerätepool für den Versand verbunden",
   "integrations.summary.ownSandInvalid": "API-Schlüssel abgelehnt — Versand pausiert",
-  "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Entwicklungssitzungsprofil aus {link}, oder listen Sie Profile mit {command} auf."
+  "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Entwicklungssitzungsprofil aus {link}, oder listen Sie Profile mit {command} auf.",
+  "apiKeys.empty.activeLoadedTitle": "Keine aktiven Schlüssel auf den geladenen Seiten",
+  "apiKeys.empty.activeLoadedDescription": "Weitere API-Schlüssel sind verfügbar. Verwenden Sie unten „Mehr anzeigen“, um weitere Seiten zu laden, oder erstellen Sie oben einen neuen Schlüssel."
 }

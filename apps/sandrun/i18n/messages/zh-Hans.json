@@ -662,5 +662,7 @@
   "topBar.apps.accounts": "账单与账户",
   "integrations.summary.ownSandActive": "调度设备池已连接",
   "integrations.summary.ownSandInvalid": "API 密钥被拒绝 — 调度已暂停",
-  "devSessions.quickStart.profileHint": "将 {placeholder} 替换为 {link} 中的开发会话配置文件，或使用 {command} 列出配置文件。"
+  "devSessions.quickStart.profileHint": "将 {placeholder} 替换为 {link} 中的开发会话配置文件，或使用 {command} 列出配置文件。",
+  "apiKeys.empty.activeLoadedTitle": "已加载页面中没有有效密钥",
+  "apiKeys.empty.activeLoadedDescription": "还有更多 API 密钥。请使用下方的“显示更多”加载其余页面，或在上方创建新密钥。"
 }

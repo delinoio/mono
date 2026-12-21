@@ -662,5 +662,7 @@
   "topBar.apps.accounts": "Facturación y cuenta",
   "integrations.summary.ownSandActive": "Grupo de dispositivos conectado para el despacho",
   "integrations.summary.ownSandInvalid": "Clave de API rechazada: despacho en pausa",
-  "devSessions.quickStart.profileHint": "Reemplace {placeholder} por un perfil de sesión de desarrollo de {link} o liste los perfiles con {command}."
+  "devSessions.quickStart.profileHint": "Reemplace {placeholder} por un perfil de sesión de desarrollo de {link} o liste los perfiles con {command}.",
+  "apiKeys.empty.activeLoadedTitle": "No hay claves activas en las páginas cargadas",
+  "apiKeys.empty.activeLoadedDescription": "Hay más claves de API disponibles. Use Mostrar más abajo para cargar páginas adicionales o cree una nueva clave arriba."
 }

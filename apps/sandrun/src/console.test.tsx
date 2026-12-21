@@ -38,6 +38,7 @@ import {
 import {
   ApiKeyService,
   type ListApiKeysRequest,
+  ListApiKeysResponseSchema,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   AgentIntegrationService,
@@ -50,6 +51,7 @@ import {
 import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   AgentVendor,
+  ApiKeyState,
   GitHubInstallationState,
   GuestOs,
   InvitationState,
@@ -14163,5 +14165,146 @@ describe("integrations tab URL sync", () => {
     expect(
       screen.getByRole("heading", { name: "GitHub", level: 2 }),
     ).toBeTruthy();
+  });
+});
+
+describe("api keys active filter pagination", () => {
+  test("indicates unloaded pages before declaring no active keys exist", async () => {
+    const mock = createMockTransport();
+    const { apiKeys } = await createClient(ApiKeyService, mock).listApiKeys({
+      organizationId: MOCK_IDS.acme,
+    });
+    const baseKey = apiKeys[0]!;
+    const revokedKey = {
+      ...baseKey,
+      apiKeyId: "0193a000-0000-7000-8000-000000000801",
+      name: "old-revoked-key",
+      state: ApiKeyState.REVOKED,
+    };
+    const activeLaterKey = {
+      ...baseKey,
+      apiKeyId: "0193a000-0000-7000-8000-000000000802",
+      name: "later-page-active-key",
+      state: ApiKeyState.ACTIVE,
+    };
+    const transport: Transport = {
+      ...mock,
+      unary: async (
+        method,
+        signal,
+        timeoutMs,
+        header,
+        input,
+        contextValues,
+      ) => {
+        if (method.name === "ListApiKeys") {
+          const req = input as { pageToken?: string };
+          if (req.pageToken === "page-2") {
+            return {
+              stream: false,
+              service: ApiKeyService,
+              method,
+              header: new Headers(),
+              trailer: new Headers(),
+              message: create(ListApiKeysResponseSchema, {
+                apiKeys: [activeLaterKey],
+                nextPageToken: "",
+              }),
+            } as never;
+          }
+          return {
+            stream: false,
+            service: ApiKeyService,
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            message: create(ListApiKeysResponseSchema, {
+              apiKeys: [revokedKey],
+              nextPageToken: "page-2",
+            }),
+          } as never;
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
+    await screen.findByText(/old-revoked-key · Revoked/);
+
+    const filterGroup = screen.getByRole("radiogroup", {
+      name: "API key state",
+    });
+    await click(within(filterGroup).getByRole("radio", { name: "Active" }));
+
+    expect(screen.getByText("No active keys in the loaded pages")).toBeTruthy();
+    expect(screen.queryByText("No active personal API keys")).toBeNull();
+
+    await click(screen.getByRole("button", { name: "Show more" }));
+    expect(
+      await screen.findByText(/later-page-active-key · Active/),
+    ).toBeTruthy();
+  });
+
+  test("declares no active keys once all pages are loaded", async () => {
+    const mock = createMockTransport();
+    const { apiKeys } = await createClient(ApiKeyService, mock).listApiKeys({
+      organizationId: MOCK_IDS.acme,
+    });
+    const revokedKey = {
+      ...apiKeys[0]!,
+      apiKeyId: "0193a000-0000-7000-8000-000000000803",
+      name: "only-revoked-key",
+      state: ApiKeyState.REVOKED,
+    };
+    const transport: Transport = {
+      ...mock,
+      unary: async (
+        method,
+        signal,
+        timeoutMs,
+        header,
+        input,
+        contextValues,
+      ) => {
+        if (method.name === "ListApiKeys") {
+          return {
+            stream: false,
+            service: ApiKeyService,
+            method,
+            header: new Headers(),
+            trailer: new Headers(),
+            message: create(ListApiKeysResponseSchema, {
+              apiKeys: [revokedKey],
+              nextPageToken: "",
+            }),
+          } as never;
+        }
+        return mock.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
+    await screen.findByText(/only-revoked-key · Revoked/);
+
+    const filterGroup = screen.getByRole("radiogroup", {
+      name: "API key state",
+    });
+    await click(within(filterGroup).getByRole("radio", { name: "Active" }));
+
+    expect(screen.getByText("No active personal API keys")).toBeTruthy();
   });
 });
