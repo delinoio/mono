@@ -663,3 +663,35 @@ test("redesigned Models multi-select comparison, Requests trace waterfall, and H
   await screen.findByText("openai / gpt-5");
   expect(screen.getByText("Healthy")).toBeTruthy();
 });
+
+test("unified suite shell renders top bar brand, actor chip, sign-in highlights, and overview readiness badge", async () => {
+  mockGateway({
+    "provider.list": [{ Name: "openai", BaseURL: "https://api.openai.com/v1" }],
+    "credential.list": [{ ID: "cred-1", Provider: "openai" }],
+    "alias.list": [{ Name: "coding-primary" }],
+    "key.list": [{ ID: "key-1", Name: "prod" }],
+  });
+
+  // Sign-in view shows minimal top bar with Delino / Gateway lockup and local highlights
+  const signInView = render(<Console />);
+  const signInBanner = screen.getByRole("banner");
+  expect(within(signInBanner).getByText("Delino")).toBeTruthy();
+  expect(within(signInBanner).getByText("Gateway")).toBeTruthy();
+  expect(within(signInBanner).getByText("Self-hosted")).toBeTruthy();
+  expect(within(signInBanner).getByText("Apache-2.0")).toBeTruthy();
+  expect(screen.getByText("Local credentials")).toBeTruthy();
+  expect(screen.getByText("Zero prompt storage")).toBeTruthy();
+  signInView.unmount();
+
+  // Signed-in workspace renders unified top bar with actor chip and overview readiness badge
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  const topbar = screen.getByRole("banner");
+  expect(within(topbar).getByText("Delino")).toBeTruthy();
+  expect(within(topbar).getByText("Gateway")).toBeTruthy();
+  expect(within(topbar).getByText("owner@example.org")).toBeTruthy();
+  expect(within(topbar).getByText("Owner")).toBeTruthy();
+  expect(within(topbar).getByLabelText("Workspace")).toBeTruthy();
+  await screen.findByText("5 / 6 ready");
+});

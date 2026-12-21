@@ -81,8 +81,7 @@ export function KpiCard({
   label,
   value,
   caption,
-  icon,
-  tone = BadgeTone.Accent,
+  tone = BadgeTone.Neutral,
 }: {
   label: string;
   value: string;
@@ -91,16 +90,12 @@ export function KpiCard({
   tone?: BadgeTone;
 }) {
   return (
-    <article className="kpi-card">
+    <article
+      className="kpi-card"
+      data-tone={tone !== BadgeTone.Neutral ? tone : undefined}
+    >
       <div className="kpi-head">
         <span className="kpi-label">{label}</span>
-        {icon && (
-          <span className={`kpi-icon kpi-icon-${tone}`} aria-hidden="true">
-            <svg className="icon" viewBox="0 0 24 24">
-              <path d={icon} />
-            </svg>
-          </span>
-        )}
       </div>
       <strong className="value">{value}</strong>
       {caption && <span className="kpi-caption">{caption}</span>}

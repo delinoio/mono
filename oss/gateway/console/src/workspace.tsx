@@ -256,7 +256,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const actorDisplay = actorRecord?.Email || actorRecord?.Name || actor;
 
   return (
-    <div id="shell">
+    <div id="shell" className="gw-app-shell">
       <a
         className="skip"
         href="#title"
@@ -267,59 +267,16 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       >
         Skip to content
       </a>
-      <aside>
-        <div className="sidebar-brand">
+      <header className="topbar">
+        <div className="topbar-left">
           <Brand />
-        </div>
-        <nav className="sidebar-nav" aria-label="Workspace">
-          {navGroups.map((group, groupIndex) => (
-            <div className="nav-group" key={group.label ?? groupIndex}>
-              {group.label && (
-                <span className="nav-group-label">{group.label}</span>
-              )}
-              {group.items.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-current={name === page ? "page" : false}
-                  onClick={() => navigate(name)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d={pages[name][2]} />
-                  </svg>
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        {actorDisplay && (
-          <div className="sidebar-footer">
-            <div className="actor-chip" title={actorDisplay}>
-              <span className="actor-dot" aria-hidden="true">
-                {actorDisplay.slice(0, 1).toUpperCase()}
-              </span>
-              <div className="actor-meta">
-                <span className="actor-id">{actorDisplay}</span>
-                {directory?.InstallationOwner && (
-                  <span className="actor-role">Owner</span>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-      </aside>
-      <section className="content">
-        <header className="topbar">
           <div className="workspace-picker">
             <label className="workspace-picker-label" htmlFor="workspace">
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 7h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7z" />
-              </svg>
               Workspace
             </label>
             <select
               id="workspace"
+              aria-label="Workspace"
               value={workspace}
               onChange={(event) => {
                 selection.current = event.target.value;
@@ -333,35 +290,72 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               ))}
             </select>
           </div>
-          <div className="topbar-controls">
-            {activity && (
-              <div id="activity" className={statusTone} role="status">
-                <span className="status-dot" aria-hidden="true" />
-                <span>{activity}</span>
+        </div>
+        <div className="topbar-controls">
+          {activity && (
+            <div id="activity" className={statusTone} role="status">
+              <span className="status-dot" aria-hidden="true" />
+              <span>{activity}</span>
+            </div>
+          )}
+          <button
+            id="refresh"
+            type="button"
+            className="secondary small"
+            onClick={refresh}
+          >
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+            </svg>
+            Refresh
+          </button>
+          {actorDisplay && (
+            <div className="actor-chip" title={actorDisplay}>
+              <span className="actor-dot" aria-hidden="true">
+                {actorDisplay.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="actor-id">{actorDisplay}</span>
+              {directory?.InstallationOwner && (
+                <span className="actor-role-badge">Owner</span>
+              )}
+            </div>
+          )}
+          <button
+            id="signout"
+            type="button"
+            className="secondary small"
+            onClick={onSignOut}
+          >
+            Sign out
+          </button>
+        </div>
+      </header>
+      <div className="app-body">
+        <aside className="app-sidebar">
+          <nav className="sidebar-nav" aria-label="Workspace">
+            {navGroups.map((group, groupIndex) => (
+              <div className="nav-group" key={group.label ?? groupIndex}>
+                {group.label && (
+                  <span className="nav-group-label">{group.label}</span>
+                )}
+                {group.items.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-current={name === page ? "page" : false}
+                    onClick={() => navigate(name)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d={pages[name][2]} />
+                    </svg>
+                    <span>{name}</span>
+                  </button>
+                ))}
               </div>
-            )}
-            <button
-              id="refresh"
-              type="button"
-              className="small"
-              onClick={refresh}
-            >
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-              </svg>
-              Refresh
-            </button>
-            <button
-              id="signout"
-              type="button"
-              className="secondary small"
-              onClick={onSignOut}
-            >
-              Sign out
-            </button>
-          </div>
-        </header>
-        <main id="main">
+            ))}
+          </nav>
+        </aside>
+        <main id="main" className="app-main">
           {problem && (
             <p className="notice" id="problem" role="alert">
               {problem}
@@ -432,7 +426,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             )}
           </div>
         </main>
-      </section>
+      </div>
       {dialog && snapshot && (
         <OperationDialog
           view={dialog}

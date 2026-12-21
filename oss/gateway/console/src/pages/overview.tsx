@@ -138,6 +138,12 @@ export function OverviewPage({
     .sort()
     .at(-1);
 
+  const stepStatuses = setupSteps.map((step) => ({
+    step,
+    info: stepStatus(step.page),
+  }));
+  const readyCount = stepStatuses.filter((item) => item.info.done).length;
+
   return (
     <>
       <div className="page-header">
@@ -197,48 +203,54 @@ export function OverviewPage({
 
       <div className="overview-grid">
         <article className="surface-card">
-          <h2>Connect an application</h2>
-          <p className="card-subtitle">
-            Configure providers, credentials, and aliases to route traffic
-            safely.
-          </p>
+          <div className="card-header-compact">
+            <div>
+              <h2>Connect an application</h2>
+              <p className="card-subtitle">
+                Configure providers, credentials, and aliases to route traffic
+                safely.
+              </p>
+            </div>
+            <Badge
+              tone={readyCount > 0 ? BadgeTone.Success : BadgeTone.Neutral}
+            >
+              {readyCount} / {setupSteps.length} ready
+            </Badge>
+          </div>
           <ol className="setup-grid">
-            {setupSteps.map((step, index) => {
-              const info = stepStatus(step.page);
-              return (
-                <li key={step.page}>
-                  <button
-                    type="button"
-                    className="setup-tile"
-                    onClick={() => navigate(step.page)}
-                  >
-                    <span className="setup-tile-main">
-                      <span
-                        className={
-                          info.done
-                            ? "setup-step-num setup-step-done"
-                            : "setup-step-num"
-                        }
-                        aria-hidden="true"
-                      >
-                        {info.done ? "✓" : index + 1}
-                      </span>
-                      <span className="setup-tile-copy">
-                        <span className="setup-tile-title">{step.page}</span>
-                        <span className="setup-tile-hint">{info.hint}</span>
-                      </span>
-                    </span>
-                    <svg
-                      className="icon setup-chevron"
-                      viewBox="0 0 24 24"
+            {stepStatuses.map(({ step, info }, index) => (
+              <li key={step.page}>
+                <button
+                  type="button"
+                  className="setup-tile"
+                  onClick={() => navigate(step.page)}
+                >
+                  <span className="setup-tile-main">
+                    <span
+                      className={
+                        info.done
+                          ? "setup-step-num setup-step-done"
+                          : "setup-step-num"
+                      }
                       aria-hidden="true"
                     >
-                      <path d="m9 6 6 6-6 6" />
-                    </svg>
-                  </button>
-                </li>
-              );
-            })}
+                      {info.done ? "✓" : index + 1}
+                    </span>
+                    <span className="setup-tile-copy">
+                      <span className="setup-tile-title">{step.page}</span>
+                      <span className="setup-tile-hint">{info.hint}</span>
+                    </span>
+                  </span>
+                  <svg
+                    className="icon setup-chevron"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </button>
+              </li>
+            ))}
           </ol>
         </article>
 
