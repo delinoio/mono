@@ -4,6 +4,8 @@ package layers_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -106,11 +108,33 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 	return g
 }
 
-func (g *guestRecorder) exitProgram(sandboxID string, code int64) {
+var (
+	// errProgramNotRegistered reports an exit for a sandbox whose program start
+	// the fake guest has not recorded.
+	errProgramNotRegistered = errors.New("no program is registered for the sandbox")
+	// errProgramExitQueued reports an exit for a sandbox whose program already
+	// has a queued exit code that no attach has received.
+	errProgramExitQueued = errors.New("a program exit is already queued for the sandbox")
+)
+
+// exitProgram queues the exit code of the program of a sandbox. It never
+// blocks: it returns an error when the fake guest has not recorded a program
+// start for the sandbox (errProgramNotRegistered), or when an earlier exit
+// code is still queued (errProgramExitQueued). A failed send leaves the queued
+// exit code intact.
+func (g *guestRecorder) exitProgram(sandboxID string, code int64) error {
 	g.mu.Lock()
 	ch := g.programs[sandboxID]
 	g.mu.Unlock()
-	ch <- code
+	if ch == nil {
+		return fmt.Errorf("exit program of sandbox %q: %w", sandboxID, errProgramNotRegistered)
+	}
+	select {
+	case ch <- code:
+		return nil
+	default:
+		return fmt.Errorf("exit program of sandbox %q: %w", sandboxID, errProgramExitQueued)
+	}
 }
 
 func (g *guestRecorder) startScript(sandboxID string) string {
