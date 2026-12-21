@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -306,6 +307,70 @@ func TestSessionStreamLimit(t *testing.T) {
 	requireStreamNeverDispatched(t, disp, 3)
 }
 
+// sendTouchesInRejectionStage is the number of outbound writes in the
+// rejection stage of TestSessionStreamLimitKeepsIdleRule: the rejection frame
+// and the reply to the probe frame of requireStreamRejectedOnce.
+const sendTouchesInRejectionStage = 2
+
+// waitSendTouches waits under one deadline for one notification per outbound
+// write of the rejection stage, in the order of the writes. When the deadline
+// expires, the error names the write whose activity update did not arrive.
+func waitSendTouches(touched <-chan struct{}, timeout time.Duration) error {
+	writes := [sendTouchesInRejectionStage]string{"rejection", "probe reply"}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, write := range writes {
+		select {
+		case <-touched:
+		case <-deadline.C:
+			return fmt.Errorf("the %s send never recorded its activity", write)
+		}
+	}
+	return nil
+}
+
+// Fixture control: the caller can read the probe reply while the activity
+// update of that send is still pending. The wait must stay pending after the
+// rejection notification and finish after the probe notification.
+func TestWaitSendTouchesWaitsForBothUpdates(t *testing.T) {
+	t.Parallel()
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
+	done := make(chan error, 1)
+	go func() { done <- waitSendTouches(touched, 10*time.Second) }()
+
+	touched <- struct{}{}
+	select {
+	case err := <-done:
+		t.Fatalf("the wait ended after the rejection notification alone: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	touched <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the wait failed after both notifications: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait stayed pending after the probe notification")
+	}
+}
+
+// The error names the probe reply update when only the rejection arrived, and
+// the rejection update when nothing arrived.
+func TestWaitSendTouchesNamesMissingUpdate(t *testing.T) {
+	t.Parallel()
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
+	err := waitSendTouches(touched, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "rejection send") {
+		t.Fatalf("error %v, want one naming the rejection send", err)
+	}
+	touched <- struct{}{}
+	err = waitSendTouches(touched, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "probe reply send") {
+		t.Fatalf("error %v, want one naming the probe reply send", err)
+	}
+}
+
 // A rejected stream holds no slot, so it does not keep the session out of the
 // idle rule.
 func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
@@ -314,10 +379,14 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
 	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
-	// The rejection frame reaches the peer before the send path records its
-	// activity, so wait for that update; otherwise it can land after the
-	// backdate below and make the session look recently active.
-	touched := make(chan struct{}, 1)
+	// A frame reaches the peer before the send path records its activity, so
+	// wait for that update; otherwise it can land after the backdate below and
+	// make the session look recently active. This stage has two outbound
+	// writes: the rejection and the reply to the probe that
+	// requireStreamRejectedOnce sends. The caller can read the probe reply
+	// before its activity update runs, so the hook channel has one slot for
+	// each write and the wait covers both.
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
 	s.mu.Lock()
 	s.sendTouchHook = func() {
 		select {
@@ -329,10 +398,8 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejectedOnce(t, c, 2, w.sandbox)
 	requireStreamNeverDispatched(t, disp, 2)
-	select {
-	case <-touched:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the rejection send never recorded its activity")
+	if err := waitSendTouches(touched, 10*time.Second); err != nil {
+		t.Fatal(err)
 	}
 
 	// The admitted request keeps the quiet session open.
