@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { type ReactNode, StrictMode } from "react";
 import { Console } from "./App.tsx";
-import { LogtoBridge } from "./auth.tsx";
+import { LogtoBridge, useAuth } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
@@ -440,9 +440,28 @@ test.each(["unreadable", "failed"])(
 const SHARED_SIGN_OUT_FAILED =
   "Shared sign-out did not start. Your Delino session may still be active.";
 
+/** Shows the signed-in user once the bridge has read the ID-token claims. */
+function SignedInUser() {
+  const { userId } = useAuth();
+  return userId === undefined ? null : (
+    <output aria-label="Signed-in user">{userId}</output>
+  );
+}
+
+/**
+ * Opens the console with a restored session and waits until its mount effects
+ * have run. The "Sign out" button is in the document one commit before React
+ * runs the entry check of `useSignInOnEntry`, which consumes the sign-out
+ * marker that a click sets. A click in that gap makes the check consume the
+ * marker of the mount that is about to be discarded, so the next mount starts
+ * sign-in. The bridge reads the user in an effect of the same commit as the
+ * entry check, and React runs every pending effect before it renders the
+ * resulting update, so the user is visible only after the entry check ran.
+ */
 async function openSignedIn() {
   authenticated = true;
-  open("/");
+  open("/", undefined, <SignedInUser />);
+  await screen.findByRole("status", { name: "Signed-in user" });
   return screen.findByRole("button", { name: "Sign out" });
 }
 
