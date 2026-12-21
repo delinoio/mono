@@ -2247,6 +2247,7 @@
   }
 
   .dui-app-main-standalone {
+    box-sizing: border-box;
     margin: 0 auto;
     padding: 24px;
   }

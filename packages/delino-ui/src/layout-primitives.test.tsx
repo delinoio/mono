@@ -15,6 +15,7 @@ import { DataTableRegion } from "./data-table.tsx";
 import { EmptyState } from "./empty-state.tsx";
 import { PageHeader } from "./page-header.tsx";
 import { StatCard, StatGrid, StatTone } from "./stat-card.tsx";
+import { block, effectiveDeclaration } from "./stylesheet-source.ts";
 
 afterEach(cleanup);
 
@@ -130,5 +131,20 @@ describe("AppShell and suite primitives", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch Delino app" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /OwnSand/ }));
     expect(selected).toEqual(["ownsand"]);
+  });
+
+  test("includes standalone AppShell main padding within its declared width", () => {
+    render(
+      <AppShell topBar={<AppTopBar left={<DelinoBrand />} />}>
+        <p>Standalone content</p>
+      </AppShell>,
+    );
+
+    const main = screen.getByRole("main");
+    expect(main.classList.contains("dui-app-main")).toBe(true);
+    expect(main.classList.contains("dui-app-main-standalone")).toBe(true);
+    expect(
+      effectiveDeclaration(block(".dui-app-main-standalone"), "box-sizing"),
+    ).toBe("border-box");
   });
 });
