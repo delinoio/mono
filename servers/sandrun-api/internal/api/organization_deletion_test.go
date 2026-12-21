@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -781,31 +782,29 @@ type inFlightFinalCommit struct {
 	t        *testing.T
 	env      *testenv.Env
 	observer *pgx.Conn
-	abandon  chan struct{}
+	fault    *dbtest.CommitFault
 	released bool
 }
 
 const inFlightCommitLockKey = 424242
+const finalCommitMarker = "organization-deletion-in-flight"
 
-func holdFinalCommit(t *testing.T, env *testenv.Env) *inFlightFinalCommit {
+func holdFinalCommit(t *testing.T, env *testenv.Env, fault *dbtest.CommitFault) *inFlightFinalCommit {
 	t.Helper()
 	ctx := t.Context()
 	// The test database is private to this test.
 	for _, stmt := range []string{
 		"CREATE TABLE final_commit_gate (rollback boolean NOT NULL)",
+		// Mark the DELETE before COMMIT so the fault targets only this transaction.
+		`CREATE FUNCTION mark_final_commit() RETURNS trigger LANGUAGE plpgsql SET client_min_messages TO notice AS $$
+		BEGIN
+			RAISE NOTICE '` + finalCommitMarker + `';
+			RETURN NULL;
+		END $$`,
+		`CREATE TRIGGER mark_final_commit AFTER DELETE ON organizations FOR EACH ROW EXECUTE FUNCTION mark_final_commit()`,
 		`CREATE FUNCTION final_commit_gate_wait() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
-			-- When the client closes a session in the middle of a query, pgx
-			-- sends a CancelRequest. A lost network connection delivers none,
-			-- so the gate ignores cancellation and keeps waiting.
-			LOOP
-				BEGIN
-					PERFORM pg_advisory_lock(424242);
-					EXIT;
-				EXCEPTION WHEN query_canceled THEN
-					NULL;
-				END;
-			END LOOP;
+			PERFORM pg_advisory_lock(424242);
 			PERFORM pg_advisory_unlock(424242);
 			IF EXISTS (SELECT 1 FROM final_commit_gate WHERE rollback) THEN
 				RAISE EXCEPTION 'injected final commit rollback';
@@ -827,7 +826,10 @@ func holdFinalCommit(t *testing.T, env *testenv.Env) *inFlightFinalCommit {
 	if _, err := observer.Exec(ctx, "SELECT pg_advisory_lock($1)", inFlightCommitLockKey); err != nil {
 		t.Fatalf("hold the final commit gate: %v", err)
 	}
-	return &inFlightFinalCommit{t: t, env: env, observer: observer}
+	// A lost connection cannot deliver pgx's cancellation to PostgreSQL.
+	// Drop it at the transport so it cannot roll back the held COMMIT.
+	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	return &inFlightFinalCommit{t: t, env: env, observer: observer, fault: fault}
 }
 
 // release lets the held COMMIT settle: it commits, or rolls back when
@@ -849,12 +851,14 @@ func (g *inFlightFinalCommit) release(rollback bool) {
 	}
 }
 
-// abandonCommit waits until PostgreSQL executes the final COMMIT and blocks in
-// the gate, and then makes the client give up on its reply.
-func (g *inFlightFinalCommit) abandonCommit() {
+// waitForCommit verifies that the client lost the connection while PostgreSQL
+// still holds the deletion in the deferred trigger.
+func (g *inFlightFinalCommit) waitForCommit() {
 	g.t.Helper()
 	g.waitForBackend(`wait_event_type = 'Lock' AND wait_event = 'advisory'`, "the final COMMIT did not reach the gate")
-	close(g.abandon)
+	if n := g.fault.Fired(); n != 1 {
+		g.t.Fatalf("dropped COMMIT connections = %d, want 1", n)
+	}
 }
 
 // waitForRecoveryRead waits until the outcome read of the recovery is blocked
@@ -885,15 +889,10 @@ func (g *inFlightFinalCommit) waitForBackend(condition, failure string) {
 
 func inFlightFinalCommitEnv(t *testing.T, hooks *finalCommitHooks) (*testenv.Env, testenv.Org, *inFlightFinalCommit) {
 	t.Helper()
-	// The client abandons the final COMMIT at once, while PostgreSQL still
-	// executes it and the gate keeps it in flight.
-	abandon := make(chan struct{})
-	fault := &testenv.SessionCommitFault{Nth: 2, AbandonWhen: abandon}
-	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	fault := dbtest.NewCommitFault(finalCommitMarker)
+	env := testenv.New(t, testenv.WithCommitFault(t, fault), hooks.extension(false))
 	org := env.NewOrg("alice")
-	gate := holdFinalCommit(t, env)
-	gate.abandon = abandon
-	return env, org, gate
+	return env, org, holdFinalCommit(t, env, fault)
 }
 
 // startFinalCommitDeletion starts the deletion in the background and returns
@@ -918,7 +917,7 @@ func TestOrganizationDeletionWaitsForInFlightFinalCommit(t *testing.T) {
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
-	gate.abandonCommit()
+	gate.waitForCommit()
 	gate.waitForRecoveryRead()
 	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
 		t.Fatalf("hooks ran while the final transaction was in flight: abort = %d, after-commit = %d", hooks.aborted.Load(), hooks.afterCommit.Load())
@@ -945,7 +944,7 @@ func TestOrganizationDeletionAbortsAfterInFlightFinalRollback(t *testing.T) {
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
-	gate.abandonCommit()
+	gate.waitForCommit()
 	gate.waitForRecoveryRead()
 	if hooks.aborted.Load() != 0 {
 		t.Fatalf("abort hooks ran while the final transaction was in flight: %d", hooks.aborted.Load())
@@ -971,7 +970,7 @@ func TestOrganizationDeletionKeepsHooksWhenInFlightFinalCommitOutlastsRecovery(t
 	hooks := &finalCommitHooks{}
 	env, org, gate := inFlightFinalCommitEnv(t, hooks)
 	deleted := startFinalCommitDeletion(t, env, org)
-	gate.abandonCommit()
+	gate.waitForCommit()
 	// This test does not wait for the blocked outcome read the way the other
 	// in-flight tests do. The read has only the 5 second recovery budget, which
 	// also covers the connection of its fresh session. On a loaded runner, the
