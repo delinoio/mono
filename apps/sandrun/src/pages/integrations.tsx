@@ -157,16 +157,41 @@ export function IntegrationsPage() {
   const agents = useAgentIntegrations(organizationId);
 
   const ownSandLink = usableQueryData(linkQuery)?.link;
+  const githubData = usableQueryData(githubQuery);
   const githubInstallations = useMemo(() => {
-    const data = usableQueryData(githubQuery);
     const unique = new Map<string, GitHubInstallation>();
-    for (const page of data?.pages ?? []) {
+    for (const page of githubData?.pages ?? []) {
       for (const installation of page.installations) {
         unique.set(installation.installationId, installation);
       }
     }
     return unique;
-  }, [githubQuery]);
+  }, [githubData]);
+  const hasMoreGitHub = Boolean(githubData?.pages.at(-1)?.nextPageToken);
+  const githubSummary = useMemo(() => {
+    let active = 0;
+    let suspended = 0;
+    let deleted = 0;
+    for (const installation of githubInstallations.values()) {
+      switch (installation.state) {
+        case GitHubInstallationState.ACTIVE:
+          active += 1;
+          break;
+        case GitHubInstallationState.SUSPENDED:
+          suspended += 1;
+          break;
+        case GitHubInstallationState.DELETED:
+          deleted += 1;
+          break;
+      }
+    }
+    return {
+      total: githubInstallations.size,
+      active,
+      suspended,
+      deleted,
+    };
+  }, [githubInstallations]);
   const agentCount = agents.integrations.length;
 
   const ownSandTone =
@@ -179,6 +204,37 @@ export function IntegrationsPage() {
     ownSandLink === undefined
       ? t("integrations.summary.notLinked")
       : t(labels.ownSandLinkState[ownSandLink.state]);
+
+  const githubStatusText =
+    githubSummary.active > 0
+      ? t("integrations.summary.connected")
+      : githubSummary.total === 0
+        ? t("integrations.summary.notConnected")
+        : !hasMoreGitHub && githubSummary.suspended === githubSummary.total
+          ? t(labels.gitHubInstallationState[GitHubInstallationState.SUSPENDED])
+          : !hasMoreGitHub && githubSummary.deleted === githubSummary.total
+            ? t(labels.gitHubInstallationState[GitHubInstallationState.DELETED])
+            : !hasMoreGitHub &&
+                githubSummary.suspended === 0 &&
+                githubSummary.deleted === 0
+              ? t(
+                  labels.gitHubInstallationState[
+                    GitHubInstallationState.UNSPECIFIED
+                  ],
+                )
+              : t("overview.live.disconnected");
+  const githubTone =
+    githubSummary.active > 0
+      ? BadgeVariant.Success
+      : githubSummary.total === 0
+        ? BadgeVariant.Neutral
+        : !hasMoreGitHub && githubSummary.deleted === githubSummary.total
+          ? BadgeVariant.DangerSubtle
+          : !hasMoreGitHub &&
+              githubSummary.suspended === 0 &&
+              githubSummary.deleted === 0
+            ? BadgeVariant.Neutral
+            : BadgeVariant.Warning;
 
   return (
     <>
@@ -231,24 +287,10 @@ export function IntegrationsPage() {
         >
           <span className="integration-summary-head">
             <span className="integration-summary-name">GitHub</span>
-            <StateBadge
-              text={
-                githubInstallations.size > 0
-                  ? t("integrations.summary.connected")
-                  : t("integrations.summary.notConnected")
-              }
-              tone={
-                githubInstallations.size > 0
-                  ? BadgeVariant.Success
-                  : BadgeVariant.Neutral
-              }
-            />
+            <StateBadge text={githubStatusText} tone={githubTone} />
           </span>
           <span className="muted integration-summary-meta">
-            {plural(
-              "integrations.summary.githubCount",
-              githubInstallations.size,
-            )}
+            {plural("integrations.summary.githubCount", githubSummary.total)}
           </span>
         </button>
         <button
