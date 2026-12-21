@@ -183,6 +183,7 @@ export function AppSwitcher({
               key={app.id}
               value={app.id}
               data-current={app.current ? "" : undefined}
+              aria-current={app.current ? "true" : undefined}
             >
               <span className="dui-app-switcher-item">
                 <span className="dui-app-switcher-name">

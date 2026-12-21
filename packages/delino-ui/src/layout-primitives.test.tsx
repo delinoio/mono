@@ -129,7 +129,16 @@ describe("AppShell and suite primitives", () => {
     expect(screen.getByText("Nothing here")).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Switch Delino app" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /OwnSand/ }));
+    const currentAppItem = screen.getByRole("menuitem", { name: /Accounts/ });
+    const otherAppItem = screen.getByRole("menuitem", { name: /OwnSand/ });
+    expect(currentAppItem.getAttribute("aria-current")).toBe("true");
+    expect(
+      currentAppItem
+        .querySelector(".dui-app-switcher-dot")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(otherAppItem.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(otherAppItem);
     expect(selected).toEqual(["ownsand"]);
   });
 
