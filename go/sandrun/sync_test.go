@@ -75,7 +75,14 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 		write(map[string]string{".gitignore": gitignore})
 	}
 	git(t, dir, "add", "-A")
-	git(t, dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "init", "--allow-empty")
+	// A Git wrapper can set the author and committer after we clear the
+	// environment. Write the initial fixture commit with its own identity
+	// so the test stays independent of the host even with such a wrapper.
+	tree := strings.TrimSpace(git(t, dir, "write-tree"))
+	const identity = "t <t@example.com> 1700000000 +0000"
+	commit := "tree " + tree + "\nauthor " + identity + "\ncommitter " + identity + "\n\ninit\n"
+	id := gitWithInput(t, dir, strings.NewReader(commit), "hash-object", "-t", "commit", "-w", "--stdin")
+	git(t, dir, "update-ref", "HEAD", strings.TrimSpace(id))
 	write(untracked)
 	return dir
 }
@@ -88,9 +95,8 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
 	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
 	names := strings.Fields(git(t, dir, "rev-parse", "--local-env-vars"))
-	// "git rev-parse --local-env-vars" omits the commit identity variables, which
-	// override the -c user.name and -c user.email of the fixture commit (or fail
-	// it, as with an invalid date).
+	// "git rev-parse --local-env-vars" omits the identity variables. They
+	// can override the identity of later commits or supply invalid dates.
 	names = append(names,
 		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
 		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
@@ -108,7 +114,13 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	return gitWithInput(t, dir, nil, args...)
+}
+
+func gitWithInput(t *testing.T, dir string, input io.Reader, args ...string) string {
+	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Stdin = input
 	// Callers parse object IDs and NUL-separated paths, so keep stdout apart from
 	// stderr: GIT_TRACE and similar variables write diagnostics to stderr.
 	var stdout, stderr bytes.Buffer
