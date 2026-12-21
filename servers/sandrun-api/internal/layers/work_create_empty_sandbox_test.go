@@ -31,10 +31,14 @@ var emptyCreateSuccesses = []struct {
 // runner of a profile instead of the runner of a session.
 func (w *workWorld) lostCreateRunner(t *testing.T, warm int32) (runnerID string, original *ownsandv1.Sandbox, profileID string, sessionID string) {
 	t.Helper()
-	profileID = w.createProfile(t, devProfileProto("linux-dev", warm, 0))
+	// The error is installed before the profile exists: CreateRunnerProfile
+	// notifies the running dispatcher before it replies, so a warm profile can
+	// create its sandbox at once, and a create that precedes the error would
+	// get the real sandbox ID back.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateResponseError = connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
 	})
+	profileID = w.createProfile(t, devProfileProto("linux-dev", warm, 0))
 	if warm == 0 {
 		sessionID = w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
 	}
