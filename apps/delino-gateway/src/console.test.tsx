@@ -115,7 +115,8 @@ test("local sign-in modes, password visibility toggle, and sign-out clear the ta
   expect(calls[2].workspace).toBe("w");
   fireEvent.click(button("Sign out"));
   await screen.findByLabelText("Email address");
-  expect(calls.at(-1)?.input).toEqual({ ID: "local" });
+  const revocations = calls.filter((call) => call.action === "session.revoke");
+  expect(revocations.map((call) => call.input)).toEqual([{ ID: "local" }]);
   expect(restoreSession(window)).toBeNull();
 });
 
