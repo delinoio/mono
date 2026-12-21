@@ -73,7 +73,7 @@ export function BillingAccountsPage() {
         </Empty>
       ) : (
         <>
-          {accounts.items.length > 1 ? (
+          {accounts.items.length > 1 || query !== "" ? (
             <div className="search-bar">
               <TextField
                 label={t("billingAccounts.search")}
