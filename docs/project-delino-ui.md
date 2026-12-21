@@ -26,17 +26,22 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 | ------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `accordion`         | `delino-ui/accordion`         | `Accordion`, `AccordionItem`, `AccordionHeader`, `AccordionTrigger`, `AccordionPanel`                                                |
 | `alert-dialog`      | `delino-ui/alert-dialog`      | `AlertDialog` and its trigger, backdrop, content, title, description and close parts                                                 |
+| `app-shell`         | `delino-ui/app-shell`         | `Menu` parts (for `AppSwitcher`); static layout frame for `AppShell`, `AppTopBar`, `DelinoBrand`, `AppSidebar` and `AppSidebarGroup` |
 | `avatar`            | `delino-ui/avatar`            | `Avatar`, `AvatarImage`, `AvatarFallback`                                                                                            |
 | `badge`             | `delino-ui/badge`             | None. Static text with no behavior.                                                                                                  |
+| `banner`            | `delino-ui/banner`            | None. Static alert/status banner container with no behavior.                                                                         |
 | `button`            | `delino-ui/button`            | `Button`                                                                                                                             |
 | `card`              | `delino-ui/card`              | None. Static container with no behavior.                                                                                             |
 | `checkbox`          | `delino-ui/checkbox`          | `Checkbox`, `CheckboxIndicator`, `CheckboxGroup`                                                                                     |
 | `collapsible`       | `delino-ui/collapsible`       | `Collapsible`, `CollapsibleTrigger`, `CollapsiblePanel`                                                                              |
+| `data-table`        | `delino-ui/data-table`        | None. Static keyboard-focusable table scroll region.                                                                                 |
 | `dialog`            | `delino-ui/dialog`            | `Dialog` and its trigger, backdrop, content, title, description and close parts                                                      |
 | `drawer`            | `delino-ui/drawer`            | `Drawer` and its trigger, backdrop, content, title, description and close parts                                                      |
+| `empty-state`       | `delino-ui/empty-state`       | None. Static empty-state layout container.                                                                                           |
 | `menu`              | `delino-ui/menu`              | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuGroup`, `MenuGroupLabel`, `MenuSeparator`                                     |
 | `meter`             | `delino-ui/meter`             | `Meter`, `MeterLabel`, `MeterValue`, `MeterTrack`, `MeterIndicator`                                                                  |
 | `number-input`      | `delino-ui/number-input`      | `Field` parts, `NumberInput`, `NumberInputGroup`, `NumberInputControl`, `NumberInputDecrement`, `NumberInputIncrement`               |
+| `page-header`       | `delino-ui/page-header`       | None. Static page heading layout container.                                                                                          |
 | `pagination`        | `delino-ui/pagination`        | `Pagination`, `PaginationList`, `PaginationItem`, `PaginationLink`, `PaginationPrevious`, `PaginationNext`, `PaginationEllipsis`     |
 | `password-input`    | `delino-ui/password-input`    | `Field` parts, `PasswordInput`, `PasswordInputControl`, `PasswordInputToggle`                                                        |
 | `popover`           | `delino-ui/popover`           | `Popover` and its trigger, content, title, description and close parts                                                               |
@@ -47,6 +52,7 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 | `separator`         | `delino-ui/separator`         | `Separator`                                                                                                                          |
 | `skeleton`          | `delino-ui/skeleton`          | None. Static placeholder with no behavior.                                                                                           |
 | `slider`            | `delino-ui/slider`            | `Field`, `FieldLabel`, `FieldDescription`, `Slider`, `SliderValue`, `SliderControl`, `SliderTrack`, `SliderIndicator`, `SliderThumb` |
+| `stat-card`         | `delino-ui/stat-card`         | None. Static KPI grid and card layout container.                                                                                     |
 | `switch`            | `delino-ui/switch`            | `Field`, `FieldLabel`, `FieldDescription`, `Switch`, `SwitchThumb`                                                                   |
 | `tabs`              | `delino-ui/tabs`              | `Tabs`, `TabsList`, `TabsTab`, `TabsPanel`                                                                                           |
 | `text-field`        | `delino-ui/text-field`        | `Field`, `FieldLabel`, `FieldDescription`, `FieldError`, `Input`                                                                     |
@@ -59,7 +65,7 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 - Consumers import components only from the exports above. They must not import files under `packages/delino-ui/src/` by path.
 - Apps that use the components must import `delino-ui/styles.css` before their own stylesheet.
 - The shared stylesheet follows the [foundation contract](packages-delino-ui-foundation.md#interfaces-and-contracts) for contrast, forced-colors state and focus indicators, and toast layout.
-- Behavior, focus handling and ARIA come from UI SDK. This package must not reimplement them; it only composes UI SDK parts and styles them. Components without behavior (`badge`, `card` and `skeleton`) render plain elements.
+- Behavior, focus handling and ARIA come from UI SDK. This package must not reimplement them; it only composes UI SDK parts and styles them. Components without behavior (`badge`, `banner`, `card`, `data-table`, `empty-state`, `page-header`, `skeleton`, `stat-card`, and the static frame parts of `app-shell`) render plain elements.
 - The package follows the [frontend design rules](repository-defaults.md#frontend-design-rules): dialogs, alert dialogs, drawers and popovers always close with the Escape key, and the single critical input of a form receives focus when the form is shown.
 - The package ships TypeScript source and has no build step, so it never writes a `dist` directory. Consumers compile the source with their own Rsbuild or Rspress build.
 - Deviation from repository defaults: the primary language is TypeScript, not Go, because the consumers are React web apps.
