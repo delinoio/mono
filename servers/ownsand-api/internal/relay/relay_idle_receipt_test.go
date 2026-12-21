@@ -60,6 +60,11 @@ func (c *sampleGateClock) open() { c.releaseOnce.Do(func() { close(c.release) })
 // finished the bookkeeping. The idle timer fires at the old deadline and
 // reads a clock that is past it. The frame still counts: the connection must
 // stay open.
+//
+// The test arms the gate and waits for the reader's sample before it starts
+// the idle watcher. The watcher's own startup clock read then cannot take the
+// one-shot gate, so the reader is the goroutine that is held at 60ms while it
+// owns receiptMu.
 func TestIdleCheckHonorsReceiptSampledBeforeDeadline(t *testing.T) {
 	t.Parallel()
 	clock := newSampleGateClock()
@@ -68,7 +73,6 @@ func TestIdleCheckHonorsReceiptSampledBeforeDeadline(t *testing.T) {
 		clock.open()
 		c.Close(ErrConnClosed)
 	}()
-	go c.watchIdle()
 
 	// The old deadline is IdleTimeout after the last receipt at 0.
 	clock.advance(60 * time.Millisecond)
@@ -80,21 +84,38 @@ func TestIdleCheckHonorsReceiptSampledBeforeDeadline(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reader did not sample the receipt clock")
 	}
-	// The frame was sampled at 60ms. The clock moves past the old deadline
-	// at 100ms before the reader finishes.
+	// The reader sampled 60ms and is held inside the receipt critical
+	// section. The clock moves past the old deadline at 100ms before the
+	// reader publishes the receipt. Only then does the watcher start: its
+	// startup timer is already due, so it enters the idle check at once.
 	clock.advance(90 * time.Millisecond)
+	go c.watchIdle()
 
-	// While the reader is paused after its sample, the idle timer fires at
-	// the old deadline. It must not close the connection.
+	// While the reader is held, the idle check must wait for receiptMu and
+	// must not close the connection.
 	select {
 	case <-c.Done():
 		t.Fatalf("the idle check closed the connection (%v) although a frame was sampled inside the idle interval", c.Err())
 	case <-time.After(idleReceiptSettle):
 	}
 	clock.open()
-	if err := <-dispatched; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-dispatched:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader did not finish after the gate opened")
 	}
+	// The reader published the receipt that it sampled, not the later
+	// clock reading. Read it under receiptMu as the idle check does.
+	c.receiptMu.Lock()
+	lastRecv := time.Duration(c.lastRecv.Load())
+	c.receiptMu.Unlock()
+	if lastRecv != 60*time.Millisecond {
+		t.Fatalf("lastRecv = %v, want the sampled 60ms", lastRecv)
+	}
+	// 150ms is inside the renewed deadline at 160ms.
 	select {
 	case <-c.Done():
 		t.Fatalf("the connection closed (%v) after the reader published a receipt inside the idle interval", c.Err())
