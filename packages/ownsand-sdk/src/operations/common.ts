@@ -178,10 +178,19 @@ export async function sandboxStateWithin(
   const deadline = new RecoveryDeadlineError(
     "the sandbox state lookup outlasted the recovery window",
   );
-  ctx.clock.sleep(remaining, stop.signal).then(
-    () => controller.abort(deadline),
-    () => {},
-  );
+  // A timer can wake early (an injected clock or a truncated delay), so each
+  // wake re-reads the window and aborts the lookup only when no time is left.
+  // Otherwise the same lookup stays live and the timer waits for the rest.
+  void (async () => {
+    let left = remaining;
+    while (left > 0) {
+      await ctx.clock.sleep(left, stop.signal);
+      left = window.remainingMs();
+      // A window that ended while the lookup was pending bounds nothing.
+      if (!Number.isFinite(left)) return;
+    }
+    controller.abort(deadline);
+  })().catch(() => {});
   let current;
   try {
     current = await readSandboxState(ctx, controller.signal);
