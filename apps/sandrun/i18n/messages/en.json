@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "Agent sessions",
   "topBar.apps.accounts": "Billing & account",
   "integrations.summary.ownSandActive": "Device pool connected for dispatch",
-  "integrations.summary.ownSandInvalid": "API key rejected — dispatch paused"
+  "integrations.summary.ownSandInvalid": "API key rejected — dispatch paused",
+  "devSessions.quickStart.profileHint": "Replace {placeholder} with a dev session profile from {link}, or list profiles with {command}."
 }

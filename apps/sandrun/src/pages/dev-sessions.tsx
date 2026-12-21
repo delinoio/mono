@@ -159,7 +159,7 @@ export function DevSessionsPage() {
               </span>
               <CopyValue
                 label={t("devSessions.quickStart.cliLabel")}
-                value="sandrun session create"
+                value="sandrun session create <profile-name>"
               />
             </div>
             <div className="quickstart-command">
@@ -171,6 +171,17 @@ export function DevSessionsPage() {
                 value="sandrun mcp"
               />
             </div>
+            <p className="muted quickstart-hint">
+              {rich("devSessions.quickStart.profileHint", {
+                placeholder: <code>{"<profile-name>"}</code>,
+                link: (
+                  <Link to={orgPath(RouteId.Profiles, organizationId)}>
+                    {t("nav.profiles")}
+                  </Link>
+                ),
+                command: <code>sandrun session profiles</code>,
+              })}
+            </p>
             <p className="muted quickstart-hint">
               {rich("devSessions.empty.apiKey", {
                 link: (
@@ -213,7 +224,9 @@ export function DevSessionsPage() {
               title={t("devSessions.empty.title")}
             >
               {rich("devSessions.empty.description", {
-                command: <code>sandrun session create</code>,
+                command: (
+                  <code>sandrun session create &lt;profile-name&gt;</code>
+                ),
               })}{" "}
               {rich("devSessions.empty.apiKey", {
                 link: (

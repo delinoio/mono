@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "Agent-Sitzungen",
   "topBar.apps.accounts": "Abrechnung & Konto",
   "integrations.summary.ownSandActive": "Gerätepool für den Versand verbunden",
-  "integrations.summary.ownSandInvalid": "API-Schlüssel abgelehnt — Versand pausiert"
+  "integrations.summary.ownSandInvalid": "API-Schlüssel abgelehnt — Versand pausiert",
+  "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Entwicklungssitzungsprofil aus {link}, oder listen Sie Profile mit {command} auf."
 }

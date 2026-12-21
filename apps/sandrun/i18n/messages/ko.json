@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "에이전트 세션",
   "topBar.apps.accounts": "결제 및 계정",
   "integrations.summary.ownSandActive": "디스패치용 디바이스 풀 연결됨",
-  "integrations.summary.ownSandInvalid": "API 키 거부됨 — 디스패치 중지"
+  "integrations.summary.ownSandInvalid": "API 키 거부됨 — 디스패치 중지",
+  "devSessions.quickStart.profileHint": "{placeholder}을 {link}의 개발 세션 프로필로 바꾸거나 {command}로 프로필 목록을 확인하세요."
 }

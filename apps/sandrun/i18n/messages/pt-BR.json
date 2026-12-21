@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "Sessões de agentes",
   "topBar.apps.accounts": "Faturamento e conta",
   "integrations.summary.ownSandActive": "Pool de dispositivos conectado para despacho",
-  "integrations.summary.ownSandInvalid": "Chave de API rejeitada — despacho pausado"
+  "integrations.summary.ownSandInvalid": "Chave de API rejeitada — despacho pausado",
+  "devSessions.quickStart.profileHint": "Substitua {placeholder} por um perfil de sessão de desenvolvimento em {link}, ou liste os perfis com {command}."
 }

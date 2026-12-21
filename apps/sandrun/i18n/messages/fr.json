@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "Sessions d’agents",
   "topBar.apps.accounts": "Facturation et compte",
   "integrations.summary.ownSandActive": "Pool d’appareils connecté pour la répartition",
-  "integrations.summary.ownSandInvalid": "Clé API refusée — répartition en pause"
+  "integrations.summary.ownSandInvalid": "Clé API refusée — répartition en pause",
+  "devSessions.quickStart.profileHint": "Remplacez {placeholder} par un profil de session de développement depuis {link}, ou listez les profils avec {command}."
 }

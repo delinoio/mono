@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "エージェントセッション",
   "topBar.apps.accounts": "請求とアカウント",
   "integrations.summary.ownSandActive": "ディスパッチ用のデバイスプールが接続済み",
-  "integrations.summary.ownSandInvalid": "API キーが拒否されました — ディスパッチ停止中"
+  "integrations.summary.ownSandInvalid": "API キーが拒否されました — ディスパッチ停止中",
+  "devSessions.quickStart.profileHint": "{placeholder} を {link} の開発セッションプロファイルに置き換えるか、{command} でプロファイル一覧を確認してください。"
 }

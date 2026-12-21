@@ -14080,3 +14080,25 @@ describe("localized copy corrections", () => {
     },
   );
 });
+
+describe("dev sessions quick start", () => {
+  test("includes the required profile placeholder and profile selection instructions", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    await screen.findByRole("heading", { name: "Dev sessions", level: 1 });
+    const quickStart = screen.getByRole("region", {
+      name: "CLI & MCP quick start",
+    });
+    expect(
+      within(quickStart).getByText("sandrun session create <profile-name>"),
+    ).toBeTruthy();
+    expect(
+      within(quickStart).getByText("sandrun session profiles"),
+    ).toBeTruthy();
+    const profilesLink = within(quickStart).getByRole("link", {
+      name: "Runner profiles",
+    });
+    expect(profilesLink.getAttribute("href")).toBe(
+      `/orgs/${MOCK_IDS.acme}/profiles`,
+    );
+  });
+});

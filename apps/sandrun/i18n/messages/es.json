@@ -661,5 +661,6 @@
   "topBar.apps.sandcrew": "Sesiones de agentes",
   "topBar.apps.accounts": "Facturación y cuenta",
   "integrations.summary.ownSandActive": "Grupo de dispositivos conectado para el despacho",
-  "integrations.summary.ownSandInvalid": "Clave de API rechazada: despacho en pausa"
+  "integrations.summary.ownSandInvalid": "Clave de API rechazada: despacho en pausa",
+  "devSessions.quickStart.profileHint": "Reemplace {placeholder} por un perfil de sesión de desarrollo de {link} o liste los perfiles con {command}."
 }
