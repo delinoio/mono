@@ -1447,7 +1447,7 @@ describe("billing", () => {
     }) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}/settings`);
+      await app.open(`/orgs/${ACME}/settings?tab=billing`);
       const dialog = await openBillingLinkDialog(screen);
       const link = dialog.getByRole("button", "Link");
       const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
