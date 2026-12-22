@@ -606,6 +606,61 @@ func TestReportDefersOnlyTheRowBelowTheMinimumBalance(t *testing.T) {
 	}
 }
 
+// TestReportEndsThePassWhenTheRejectedRowCannotBeDeferred covers a retry
+// update that fails while reads and acknowledgements still work. The rejected
+// row stays due, so the pass must end instead of selecting it again.
+func TestReportEndsThePassWhenTheRejectedRowCannotBeDeferred(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(48*time.Hour))
+	accounts, client := newFakeAccounts(t)
+	ctx := context.Background()
+	f.seedOutbox(t, org1, classA, t0, billing.MaxReportBatch)
+	meter := accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC
+	window := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Minute) }
+	accounts.setBelowMinimum(org1, meter, window(2), true)
+	// Only the retry update changes next_attempt_time, before it commits.
+	if _, err := f.db.Pool.Exec(ctx, `CREATE FUNCTION fail_retry_update() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'injected retry update failure'; END $$;
+		CREATE TRIGGER fail_retry_update BEFORE UPDATE ON usage_outbox FOR EACH ROW
+		WHEN (NEW.next_attempt_time IS DISTINCT FROM OLD.next_attempt_time)
+		EXECUTE FUNCTION fail_retry_update()`); err != nil {
+		t.Fatal(err)
+	}
+
+	m := f.metering(client)
+	err := m.Report(ctx)
+	if err == nil || !strings.Contains(err.Error(), "injected retry update failure") {
+		t.Fatalf("report = %v, want the retry update error", err)
+	}
+	if requests, _ := accounts.count(); requests != 1 {
+		t.Fatalf("requests = %d, want 1", requests)
+	}
+	for i, wantReported := range []bool{true, true, false, false} {
+		s, ok := f.outbox(t, org1, classA, window(i))
+		if !ok || s.reported != wantReported {
+			t.Fatalf("row %d after the failed retry update: %+v (found %t), want reported %t", i, s, ok, wantReported)
+		}
+		if !wantReported && (s.attempts != 0 || s.next.After(f.clock.Now())) {
+			t.Fatalf("row %d is not due for a later pass: %+v", i, s)
+		}
+	}
+
+	// Once the store accepts the update, a later pass defers only the rejected
+	// row and reports the suffix.
+	if _, err := f.db.Pool.Exec(ctx, "DROP TRIGGER fail_retry_update ON usage_outbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.outbox(t, org1, classA, window(2)); s.reported || s.attempts != 1 || !s.next.After(f.clock.Now()) {
+		t.Fatalf("rejected row is not deferred: %+v", s)
+	}
+	if depth, _, err := m.OutboxStats(ctx); err != nil || depth != 1 {
+		t.Fatalf("depth = %d %v, want only the rejected row", depth, err)
+	}
+}
+
 // TestReportRetriesTheWholeBatchForAnUnsupportedRejectionReason covers a
 // failed_precondition rejection whose reason is not BALANCE_BELOW_MINIMUM.
 // The contract names the committed rows only for that reason, so the reporter
