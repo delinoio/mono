@@ -56,6 +56,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
+import { QueryClientTracker } from "./query-client-teardown.ts";
 import {
   afterEach,
   beforeEach,
@@ -118,13 +119,18 @@ function auth(signedIn = true): Auth {
   };
 }
 
+/** The query clients of the running test; afterEach disposes of them. */
+const queryClients = new QueryClientTracker();
+
 function testQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  return queryClients.track(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    }),
+  );
 }
 
 /**
@@ -213,7 +219,9 @@ function renderConsole(
       <Console
         config={config}
         transport={transport}
-        queryClient={options.queryClient ?? testQueryClient()}
+        queryClient={queryClients.track(
+          options.queryClient ?? testQueryClient(),
+        )}
       />
     </AuthContextProvider>,
   );
@@ -252,6 +260,14 @@ function storedText(): string {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
+});
+
+afterEach(async () => {
+  cleanup();
+  // Dispose of the clients after the unmount, so that no observer starts a
+  // new fetch. This drops their caches and pending garbage-collection timers
+  // instead of keeping them for the rest of the file.
+  await queryClients.dispose();
 });
 
 /** A ListOrganizations response with the given rows and continuation token. */
@@ -437,12 +453,14 @@ describe("organization route with a cached membership list", () => {
         )) as never;
       },
     };
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, staleTime: 60_000 },
-        mutations: { retry: false },
-      },
-    });
+    const queryClient = queryClients.track(
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: 60_000 },
+          mutations: { retry: false },
+        },
+      }),
+    );
     queryClient.setQueryData(
       allPagesKey(OrganizationService.method.listOrganizations, {}, transport),
       [
