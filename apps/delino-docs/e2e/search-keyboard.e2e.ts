@@ -65,6 +65,30 @@ async function releaseSearchStart(browser: WebFixtures["browser"]) {
   });
 }
 
+// Position of the focused element among the visible, enabled, tabbable controls
+// of the search dialog, in document order. The index is -1 when the focus is on
+// none of them.
+async function dialogFocus(browser: WebFixtures["browser"]) {
+  return browser.evaluate(() => {
+    const controls = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "dialog a[href], dialog button, dialog input, dialog select, dialog textarea, dialog summary, dialog [tabindex]",
+      ),
+    ).filter(
+      (element) =>
+        element.tabIndex >= 0 &&
+        !element.matches(":disabled") &&
+        !element.closest("[inert]") &&
+        element.getClientRects().length > 0 &&
+        getComputedStyle(element).visibility === "visible",
+    );
+    return {
+      index: controls.indexOf(document.activeElement as HTMLElement),
+      count: controls.length,
+    };
+  });
+}
+
 describe("search keyboard", () => {
   for (const width of [375, 1440]) {
     const opener =
@@ -108,7 +132,9 @@ describe("search keyboard", () => {
           ).toBeVisible();
         }
         for (const key of ["Tab", "Shift+Tab"]) {
+          let wrappedBackward = false;
           for (let step = 0; step < 6; step++) {
+            const before = await dialogFocus(browser);
             await browser.keyboard.press(key);
             expect(
               await browser.evaluate(
@@ -118,6 +144,21 @@ describe("search keyboard", () => {
                     ?.matches(":modal") ?? false,
               ),
             ).toBe(true);
+            // Containment alone also passes when the key is ignored.
+            if (key === "Shift+Tab" && before.count > 1) {
+              expect(before.index).toBeGreaterThanOrEqual(0);
+              const after = await dialogFocus(browser);
+              expect(after.index).toBe(
+                (before.index - 1 + before.count) % before.count,
+              );
+              wrappedBackward ||= before.index === 0;
+            }
+          }
+          // A query adds controls, so the populated dialog must have an order
+          // to check, including the step from the first control to the last.
+          if (key === "Shift+Tab" && populated) {
+            expect((await dialogFocus(browser)).count).toBeGreaterThan(1);
+            expect(wrappedBackward).toBe(true);
           }
         }
       }
