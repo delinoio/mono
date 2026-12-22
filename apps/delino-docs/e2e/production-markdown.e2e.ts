@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,23 +73,99 @@ function assertLanguageAlternates(html: string, route: string, lang: string) {
   );
 }
 
-/** Asserts that every sitemap location is absolute and lists each page once. */
-async function checkSitemap(outDir: string, routes: string[]) {
-  const sitemap = await readFile(join(outDir, "sitemap.xml"), "utf8");
-  const locations = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)]
-    .map((match) => match[1])
-    .sort();
-  assert.ok(
-    locations.every((location) => location.startsWith(`${siteOrigin}/`)),
-    "sitemap.xml must use absolute locations",
+/**
+ * Returns the routes of every registered language for the English source
+ * routes: English keeps the route, every other language prefixes `<lang>/`.
+ * The 404 page is synthetic and has no source page, so it is never listed.
+ */
+export function expectedSitemapRoutes(
+  sourceRoutes: string[],
+  langs: string[],
+  sourceLang: string,
+): string[] {
+  return langs.flatMap((lang) =>
+    sourceRoutes.map((route) =>
+      lang === sourceLang ? route : `${lang}/${route}`,
+    ),
   );
-  for (const route of routes) {
-    assert.ok(
-      locations.includes(siteUrl(routeUrlPath(route))),
-      `sitemap.xml must list ${route}`,
-    );
+}
+
+/**
+ * Returns the route of an English source page path relative to `docs/en/`,
+ * for example `guide/introduction` for `guide/introduction.md` and `index` for
+ * `index.md`. Returns `undefined` for a file that is not a Markdown page.
+ */
+export function sourceRouteOfFile(file: string): string | undefined {
+  const posixFile = file.replaceAll("\\", "/");
+  return posixFile.endsWith(".md")
+    ? posixFile.slice(0, -".md".length)
+    : undefined;
+}
+
+/**
+ * Returns the problems of a sitemap against the expected routes: a location
+ * that is not absolute under the production origin, a duplicate location and
+ * every expected route that has no location. Each route appears once.
+ */
+export function sitemapProblems(
+  sitemap: string,
+  expectedRoutes: string[],
+): string[] {
+  const locations = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].map(
+    (match) => match[1],
+  );
+  const problems: string[] = [];
+  for (const location of locations) {
+    if (!location.startsWith(`${siteOrigin}/`)) {
+      problems.push(`sitemap.xml must use absolute locations: ${location}`);
+    }
   }
-  assert.equal(new Set(locations).size, locations.length);
+  const counts = new Map<string, number>();
+  for (const location of locations) {
+    counts.set(location, (counts.get(location) ?? 0) + 1);
+  }
+  for (const [location, count] of counts) {
+    if (count > 1) {
+      problems.push(`sitemap.xml must list ${location} once, found ${count}`);
+    }
+  }
+  for (const route of expectedRoutes) {
+    if (!counts.has(siteUrl(routeUrlPath(route)))) {
+      problems.push(`sitemap.xml must list ${route}`);
+    }
+  }
+  return problems;
+}
+
+/** Returns the routes of the English source pages under `docs/en/`. */
+async function readSourceRoutes() {
+  const root = join(appDirectory, "docs", registry.sourceLang);
+  const files = await readdir(root, { recursive: true });
+  const routes = files
+    .map((file) => sourceRouteOfFile(file))
+    .filter((route): route is string => route !== undefined)
+    .sort();
+  assert.ok(routes.length > 0, "docs/en must have source pages");
+  return routes;
+}
+
+/**
+ * Asserts that the sitemap lists every registered language and every English
+ * source page once, as an absolute location. The inventory comes from the
+ * checked-in sources, not from the generated sitemap or the sampled pages.
+ */
+async function checkSitemap(outDir: string) {
+  assert.deepEqual(
+    sitemapProblems(
+      await readFile(join(outDir, "sitemap.xml"), "utf8"),
+      expectedSitemapRoutes(
+        await readSourceRoutes(),
+        languages,
+        registry.sourceLang,
+      ),
+    ),
+    [],
+  );
 }
 
 const contentPages = [
@@ -176,24 +252,68 @@ export function bundleContentProblems(
   const section = extractBundleSection(llmsFull, url);
   if (section === undefined) {
     problems.push(`llms-full.txt must have a section for ${url}`);
-  } else if (!section.includes(paragraph)) {
+  } else if (
+    !normalizeLineEndings(section).includes(normalizeLineEndings(paragraph))
+  ) {
     problems.push(`the ${url} section must contain its introduction paragraph`);
   }
   return problems;
 }
 
-// Returns the first body paragraph of a checked-in introduction page.
-async function readIntroductionParagraph(sourceDir: string) {
-  const source = await readFile(
-    join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
-    "utf8",
-  );
-  const paragraph = source
+/** Returns the text with every CRLF line ending replaced by LF. */
+export function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+/**
+ * Returns the first body paragraph of an introduction page source, or
+ * `undefined` when it has none. A checkout with CRLF line endings yields the
+ * same paragraph as one with LF.
+ */
+export function extractIntroductionParagraph(
+  source: string,
+): string | undefined {
+  return normalizeLineEndings(source)
     .split(/\n{2,}/)
     .map((block) => block.trim())
     .find((block) => block && !block.startsWith("#"));
+}
+
+// Returns the first body paragraph of a checked-in introduction page.
+async function readIntroductionParagraph(sourceDir: string) {
+  const paragraph = extractIntroductionParagraph(
+    await readFile(
+      join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
+      "utf8",
+    ),
+  );
   assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
   return paragraph;
+}
+
+/**
+ * Returns the problems of a standalone introduction Markdown file: it must
+ * open with the discovery line and carry the checked-in paragraph of its own
+ * language after that line. A paragraph that appears before the line, or the
+ * paragraph of another language, does not count.
+ */
+export function standaloneIntroductionProblems(
+  name: string,
+  text: string,
+  hint: string,
+  paragraph: string,
+): string[] {
+  const line = `> ${hint}\n\n`;
+  const normalized = normalizeLineEndings(text);
+  if (!normalized.startsWith(line)) {
+    return [`${name} must open with ${JSON.stringify(hint)}`];
+  }
+  if (
+    !normalized.slice(line.length).includes(normalizeLineEndings(paragraph))
+  ) {
+    return [`${name} must contain its introduction paragraph after the hint`];
+  }
+  return [];
 }
 
 async function checkBundleContent(outDir: string) {
@@ -453,6 +573,26 @@ async function checkMarkdownDiscovery(outDir: string) {
       );
     }
   }
+  await checkStandaloneIntroductions(outDir);
+}
+
+/**
+ * Asserts that the standalone English and Korean introduction Markdown files
+ * carry the checked-in paragraph of their own language after the hint.
+ */
+async function checkStandaloneIntroductions(outDir: string) {
+  for (const { bundleDir, sourceDir } of introductionBundles) {
+    const name = `${bundleDir}guide/introduction.md`;
+    assert.deepEqual(
+      standaloneIntroductionProblems(
+        name,
+        await readFile(join(outDir, name), "utf8"),
+        renderHint(await readHintTemplate(sourceDir), sourceDir),
+        await readIntroductionParagraph(sourceDir),
+      ),
+      [],
+    );
+  }
 }
 
 /**
@@ -488,10 +628,7 @@ describe("production Markdown discovery", () => {
         "guide/introduction.md",
         "guide/getting-started.md",
       ]);
-      await checkSitemap(
-        outDir,
-        contentPages.map(({ route }) => route),
-      );
+      await checkSitemap(outDir);
       await checkLlmsTxtLocalization(outDir);
       await checkBundleContent(outDir);
       await checkHomeSiblingLinks(outDir);
@@ -684,5 +821,257 @@ describe("home sibling link problems", () => {
   test("rejects a bundle without the home section", () => {
     const bundle = section(guideUrl, heroLine(koLink));
     assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+});
+
+describe("sitemap problems", () => {
+  const sourceRoutes = ["index", "guide/getting-started", "guide/introduction"];
+  const expected = expectedSitemapRoutes(
+    sourceRoutes,
+    languages,
+    registry.sourceLang,
+  );
+  const sitemapOf = (locations: string[]) =>
+    `<urlset>${locations.map((location) => `<url><loc>${location}</loc></url>`).join("")}</urlset>`;
+  const complete = expected.map((route) => siteUrl(routeUrlPath(route)));
+
+  test("derives one route per language and source page", () => {
+    assert.equal(expected.length, languages.length * sourceRoutes.length);
+    assert.equal(expected.length, 24);
+    assert.ok(expected.includes("index"));
+    assert.ok(expected.includes("ko/index"));
+    assert.ok(expected.includes("guide/getting-started"));
+    assert.ok(expected.includes("pt-BR/guide/getting-started"));
+    assert.ok(!expected.some((route) => route.includes("404")));
+  });
+
+  test("maps source page files to routes", () => {
+    assert.equal(sourceRouteOfFile("index.md"), "index");
+    assert.equal(
+      sourceRouteOfFile("guide/introduction.md"),
+      "guide/introduction",
+    );
+    assert.equal(
+      sourceRouteOfFile("guide\\introduction.md"),
+      "guide/introduction",
+    );
+    assert.equal(sourceRouteOfFile("guide"), undefined);
+  });
+
+  test("accepts a sitemap with all 24 locations", () => {
+    assert.deepEqual(sitemapProblems(sitemapOf(complete), expected), []);
+  });
+
+  test("rejects a sitemap with only the three sampled locations", () => {
+    const sampled = contentPages.map(({ route }) =>
+      siteUrl(routeUrlPath(route)),
+    );
+    assert.equal(sampled.length, 3);
+    assert.equal(sitemapProblems(sitemapOf(sampled), expected).length, 21);
+  });
+
+  test("names the missing Korean home page", () => {
+    const missing = siteUrl("/ko/");
+    assert.deepEqual(
+      sitemapProblems(
+        sitemapOf(complete.filter((location) => location !== missing)),
+        expected,
+      ),
+      ["sitemap.xml must list ko/index"],
+    );
+  });
+
+  test("names the missing English getting started page", () => {
+    const missing = siteUrl("/guide/getting-started");
+    assert.deepEqual(
+      sitemapProblems(
+        sitemapOf(complete.filter((location) => location !== missing)),
+        expected,
+      ),
+      ["sitemap.xml must list guide/getting-started"],
+    );
+  });
+
+  test("rejects a duplicate location", () => {
+    assert.notDeepEqual(
+      sitemapProblems(sitemapOf([...complete, complete[0]]), expected),
+      [],
+    );
+  });
+
+  test("rejects a relative location", () => {
+    assert.notDeepEqual(
+      sitemapProblems(sitemapOf([...complete, "/guide/other"]), expected),
+      [],
+    );
+  });
+
+  test("rejects a wrong-origin location", () => {
+    assert.notDeepEqual(
+      sitemapProblems(
+        sitemapOf([...complete, "https://example.com/guide/other"]),
+        expected,
+      ),
+      [],
+    );
+  });
+
+  test("rejects a route whose only location has the wrong origin", () => {
+    const wrong = complete.map((location) =>
+      location === siteUrl("/ko/") ? "https://example.com/ko/" : location,
+    );
+    assert.notDeepEqual(sitemapProblems(sitemapOf(wrong), expected), []);
+  });
+});
+
+describe("standalone introduction problems", () => {
+  const enHint = renderHint(englishHintTemplate, "en");
+  const koHint = renderHint(koreanHintTemplate, "ko");
+  const enParagraph = "This page is a placeholder.";
+  const koParagraph = "이 페이지는 임시 페이지입니다.";
+  const file = (hint: string, body: string) => `> ${hint}\n\n${body}\n`;
+
+  test("accepts the hint followed by the matching paragraph", () => {
+    assert.deepEqual(
+      standaloneIntroductionProblems(
+        "guide/introduction.md",
+        file(enHint, `# Introduction\n\n${enParagraph}`),
+        enHint,
+        enParagraph,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      standaloneIntroductionProblems(
+        "ko/guide/introduction.md",
+        file(koHint, `# 소개\n\n${koParagraph}`),
+        koHint,
+        koParagraph,
+      ),
+      [],
+    );
+  });
+
+  test("rejects a file with only the discovery hint and names it", () => {
+    assert.deepEqual(
+      standaloneIntroductionProblems(
+        "ko/guide/introduction.md",
+        `> ${koHint}\n\n`,
+        koHint,
+        koParagraph,
+      ),
+      [
+        "ko/guide/introduction.md must contain its introduction paragraph after the hint",
+      ],
+    );
+  });
+
+  test("rejects the paragraph of the other language", () => {
+    assert.notDeepEqual(
+      standaloneIntroductionProblems(
+        "guide/introduction.md",
+        file(enHint, koParagraph),
+        enHint,
+        enParagraph,
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      standaloneIntroductionProblems(
+        "ko/guide/introduction.md",
+        file(koHint, enParagraph),
+        koHint,
+        koParagraph,
+      ),
+      [],
+    );
+  });
+
+  test("rejects a paragraph that appears only before the hint", () => {
+    assert.notDeepEqual(
+      standaloneIntroductionProblems(
+        "guide/introduction.md",
+        `${enParagraph}\n\n> ${enHint}\n\n`,
+        enHint,
+        enParagraph,
+      ),
+      [],
+    );
+  });
+});
+
+describe("introduction paragraph line endings", () => {
+  const sources = [
+    "# Introduction\n\nThis page is a placeholder. Describe what Delino is.\n",
+    "# 소개\n\n이 페이지는 임시 페이지입니다.\n",
+  ];
+
+  test("extracts the same paragraph from LF and CRLF sources", () => {
+    for (const source of sources) {
+      const lf = extractIntroductionParagraph(source);
+      assert.ok(lf);
+      assert.equal(
+        extractIntroductionParagraph(source.replace(/\n/g, "\r\n")),
+        lf,
+      );
+      assert.ok(!lf.includes("\r"));
+    }
+  });
+
+  test("keeps the paragraph of a CRLF source in its own block", () => {
+    assert.equal(
+      extractIntroductionParagraph(
+        "# Title\r\n\r\nFirst line\r\nsecond line\r\n",
+      ),
+      "First line\nsecond line",
+    );
+  });
+
+  test("returns undefined for a source without a body paragraph", () => {
+    assert.equal(extractIntroductionParagraph("# Title\r\n"), undefined);
+  });
+
+  test("matches a multiline CRLF paragraph against an LF section", () => {
+    const url = `${siteOrigin}/guide/introduction.md`;
+    const entry = `- [Introduction](${url})`;
+    const paragraph = extractIntroductionParagraph(
+      "# Introduction\r\n\r\nLine one\r\nline two\r\n",
+    );
+    assert.ok(paragraph);
+    const llmsFull = `---\nurl: ${url}\n---\n\n# Introduction\n\nLine one\nline two\n\n`;
+    assert.deepEqual(
+      bundleContentProblems(`${entry}: d\n`, llmsFull, {
+        url,
+        entry,
+        paragraph,
+      }),
+      [],
+    );
+  });
+
+  test("still rejects a paragraph in the wrong route or language section", () => {
+    const enUrl = `${siteOrigin}/guide/introduction.md`;
+    const koUrl = `${siteOrigin}/ko/guide/introduction.md`;
+    const entry = `- [Introduction](${enUrl})`;
+    const paragraph = "Line one\nline two";
+    const section = (url: string, body: string) =>
+      `---\nurl: ${url}\n---\n\n# T\n\n${body}\n\n`;
+    const input = { url: enUrl, entry, paragraph };
+    assert.notDeepEqual(
+      bundleContentProblems(
+        `${entry}: d\n`,
+        section(enUrl, "Other") + section(koUrl, paragraph),
+        input,
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      bundleContentProblems(
+        `${entry}: d\n`,
+        section(enUrl, "이 페이지는 임시 페이지입니다."),
+        input,
+      ),
+      [],
+    );
   });
 });
