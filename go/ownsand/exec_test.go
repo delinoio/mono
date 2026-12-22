@@ -2464,20 +2464,30 @@ func recoveryDeadlineClient(t *testing.T, cp *fakeCP, window time.Duration) *Cli
 	return c
 }
 
+// waitHeldEnded waits until every held relay stream that began has ended. It
+// returns an error when a stream is still open at deadline.
+func (cp *fakeCP) waitHeldEnded(deadline time.Time) error {
+	for {
+		cp.mu.Lock()
+		open := cp.held.outstanding()
+		cp.mu.Unlock()
+		if open == 0 {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("%d held streams still open", open)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // heldDurations returns how long each held relay stream that began stayed
 // open, in start order. It waits briefly for the fake to see the cancellation
 // of every held stream, because the server handler ends after the client call
 // returns. A stream that still has not ended is measured up to now.
 func (cp *fakeCP) heldDurations() []time.Duration {
-	for range 100 {
-		cp.mu.Lock()
-		done := cp.held.outstanding() == 0
-		cp.mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// The error is not needed here: an open stream shows in its duration.
+	_ = cp.waitHeldEnded(time.Now().Add(time.Second))
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	return cp.held.durations(time.Now())
@@ -2512,6 +2522,19 @@ func TestHeldRecorderOutstandingStreamIsReported(t *testing.T) {
 	want := []time.Duration{2 * time.Second, 4 * time.Second}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("durations = %v, want %v", got, want)
+	}
+}
+
+func TestHeldRecorderWaitFailsOnUnfinishedStream(t *testing.T) {
+	t.Parallel()
+	cp := &fakeCP{}
+	id := cp.held.begin(time.Now())
+	if err := cp.waitHeldEnded(time.Now().Add(30 * time.Millisecond)); err == nil {
+		t.Fatal("waiting on a stream that never ends succeeded")
+	}
+	cp.held.finish(id, time.Now())
+	if err := cp.waitHeldEnded(time.Now()); err != nil {
+		t.Fatalf("waiting on an ended stream: %v", err)
 	}
 }
 
@@ -2677,8 +2700,13 @@ func TestExecCallerCancellationEndsHeldContinuationEarlier(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Exec did not return after the caller's context ended")
 	}
+	// The handler ends after the client call returns. The bound stays below
+	// the recovery window, so the recovery deadline cannot end the handler.
+	if err := cp.waitHeldEnded(canceledAt.Add(3 * time.Second)); err != nil {
+		t.Fatalf("after the cancellation: %v", err)
+	}
 	if held := cp.heldDurations(); len(held) != 1 {
-		t.Fatalf("held streams %v, want exactly one that ended", held)
+		t.Fatalf("held streams %v, want exactly one", held)
 	}
 }
 
