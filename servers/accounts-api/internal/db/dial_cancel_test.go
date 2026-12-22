@@ -40,9 +40,9 @@ func TestCloseCancelsInFlightDial(t *testing.T) {
 			// connect_timeout is far above the test bounds, so only the Close
 			// cancel can end the dial in time.
 			url := "postgres://user@127.0.0.1:1/none?sslmode=disable&connect_timeout=300&pool_max_conns=2&" + tc.query
-			d, err := openWithDial(context.Background(), url, "", dial)
+			d, err := OpenWithDial(context.Background(), url, "", dial)
 			if err != nil {
-				t.Fatalf("openWithDial() error = %v", err)
+				t.Fatalf("OpenWithDial() error = %v", err)
 			}
 			select {
 			case <-entered:
