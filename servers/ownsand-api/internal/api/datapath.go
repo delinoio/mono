@@ -117,6 +117,8 @@ type DataPlane struct {
 	limiter *ratelimit.Limiter
 	// failures limits relay RPCs that fail the grant check.
 	failures *ratelimit.Limiter
+	// metrics records the data path metrics; nil records nothing.
+	metrics *dataPathMetrics
 
 	// signalingMu keeps recording receipt and delivering an answer atomic
 	// with respect to the timeout's check for a buffered answer.
@@ -723,6 +725,7 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	if !alive {
 		return fail(errUnavailable("the session ended before it opened"))
 	}
+	h.metrics.recordSignaling(ctx, dataPathRPCOpenSession, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER)
 	h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER.String()))
 	return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: result.answer.GetSdp(), ExpireTime: ts(sess.expireAt),
@@ -886,6 +889,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	now := h.S.now()
+	h.metrics.recordSignaling(ctx, dataPathRPCAuthorizeRelay, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 		slog.String("operation_kind", g.Kind.String()), slog.Bool("retry", existing), slog.Bool("replacement", m.ReplacesGrantId != nil),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY.String()))
