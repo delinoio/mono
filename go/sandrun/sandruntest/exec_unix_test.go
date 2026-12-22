@@ -463,7 +463,8 @@ func startDrainingExec(t *testing.T, ctx context.Context, s *Server, client sand
 	s.guest.mu.Lock()
 	p := s.guest.execs[execID]
 	s.guest.mu.Unlock()
-	// The signal ends the foreground shell. The one-second drain window starts here.
+	// The signal ends the foreground shell. The drain window starts here. The
+	// caller holds it open with execDrainDelay for as long as the test needs.
 	if err := syscall.Kill(leader, syscall.SIGUSR1); err != nil {
 		t.Fatal(err)
 	}
@@ -482,12 +483,26 @@ func TestDeleteDuringExecOutputDrain(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			s := New()
 			t.Cleanup(s.Close)
+			// Hold both drains pending until the delete or the cleanup stops them,
+			// so the fixture state does not depend on how long the setup takes.
+			s.guest.execDrainDelay = time.Minute
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			client, target := createExecTestSession(t, ctx, s, t.TempDir())
 			_, control := createExecTestSession(t, ctx, s, t.TempDir())
 			victim := startDrainingExec(t, ctx, s, client, target, streamTestExecID)
+			// Setting up the control takes longer than the ordinary one-second
+			// drain, which would end the target's drain if it were not held.
+			time.Sleep(execOutputDrainDelay + 200*time.Millisecond)
 			survivor := startDrainingExec(t, ctx, s, client, control, "018f0000-0000-7000-8000-00000000000b")
+			for _, d := range []drainingExec{victim, survivor} {
+				d.proc.mu.Lock()
+				final := d.proc.final
+				d.proc.mu.Unlock()
+				if final != nil || !execTestProcessRunning(d.child) {
+					t.Fatalf("exec is not draining before the %s delete: final = %v, descendant %d running = %t", scope, final, d.child, execTestProcessRunning(d.child))
+				}
+			}
 
 			var err error
 			if scope == "dev session" {
