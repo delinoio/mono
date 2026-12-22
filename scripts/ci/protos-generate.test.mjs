@@ -4,7 +4,7 @@
 // throwaway Git repository. The tests cover replacement, drift, and binding
 // preservation when a generator or a file listing fails.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
@@ -34,8 +35,22 @@ const protosScript = join(repositoryRoot, "scripts", "protos.sh");
 // The script is bash and CI runs it on Linux only.
 const skip = process.platform === "win32" && "scripts/protos.sh needs bash";
 
+// Shell function of the fake tools. It creates `<gate>.reached`, then waits for
+// `<gate>.release`. The limit ends an abandoned run after a failed test.
+const pauseFunction = `pause() {
+  : > "$1.reached"
+  for ((i = 0; i < 600; i++)); do
+    if [[ -e "$1.release" ]]; then
+      return 0
+    fi
+    sleep 0.05
+  done
+  exit 1
+}`;
+
 // Fake `go`. `go run <module>@<version> <buf args>` behaves like buf:
-// `lint` and `format` succeed, and `generate --output <dir>` writes bindings per
+// `lint` and `format` succeed (`format` pauses at the gate FAKE_GO_PAUSE_FORMAT),
+// and `generate --output <dir>` writes bindings per
 // language. TypeScript runs must use the template and plugin of the binding
 // package that --path names. The FAKE_GO_FAIL variable
 // selects a failing generator: `go`, `ts` (every TypeScript target) or
@@ -45,6 +60,10 @@ set -euo pipefail
 shift 2
 subcommand="$1"
 shift
+${pauseFunction}
+if [[ "$subcommand" == "format" && -n "\${FAKE_GO_PAUSE_FORMAT:-}" ]]; then
+  pause "$FAKE_GO_PAUSE_FORMAT"
+fi
 if [[ "$subcommand" == "format" || "$subcommand" == "lint" ]]; then
   exit 0
 fi
@@ -161,6 +180,23 @@ export PATH="$FAKE_FIND_PATH"
 exec cp "$@"
 `;
 
+// Fake `cat`. The first read of the lock's `pid` file by a run with the gate
+// FAKE_CAT_PAUSE_PID pauses after the read and before the shell receives the
+// value, which is between the owner check and the takeover of a stale lock.
+const fakeCat = `#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$FAKE_FIND_PATH"
+${pauseFunction}
+if [[ -n "\${FAKE_CAT_PAUSE_PID:-}" && "\${@: -1}" == */protos-generate.lock/pid &&
+  ! -e "$FAKE_CAT_PAUSE_PID.reached" ]]; then
+  content="$(cat "$@")"
+  pause "$FAKE_CAT_PAUSE_PID"
+  printf '%s\\n' "$content"
+  exit 0
+fi
+exec cat "$@"
+`;
+
 function write(file, content) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
@@ -208,6 +244,8 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   delete env.FAKE_GO_FAIL;
   delete env.FAKE_FIND_FAIL;
   delete env.FAKE_GO_EMPTY_TARGET;
+  delete env.FAKE_GO_PAUSE_FORMAT;
+  delete env.FAKE_CAT_PAUSE_PID;
   delete env.FAKE_CP_FAIL;
   delete env.FAKE_CP_FAIL_STICKY;
   delete env.FAKE_CP_FAIL_RESTORE;
@@ -260,6 +298,8 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   chmodSync(join(bin, "go"), 0o755);
   write(join(bin, "cp"), fakeCp);
   chmodSync(join(bin, "cp"), 0o755);
+  write(join(bin, "cat"), fakeCat);
+  chmodSync(join(bin, "cat"), 0o755);
   write(join(bin, "find"), fakeFind);
   chmodSync(join(bin, "find"), 0o755);
   // This inherited plugin must lose to each package-local plugin.
@@ -817,6 +857,186 @@ test(
     const result = run(f, "generate");
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(lock), false);
+  },
+);
+
+// A pause point in a fake tool, next to the fixture repository.
+function gate(f, name) {
+  const path = join(dirname(f.repo), name);
+  return {
+    path,
+    reached: `${path}.reached`,
+    release: () => writeFileSync(`${path}.release`, ""),
+  };
+}
+
+// Starts `generate` without waiting for it.
+function start(t, f, extraEnv) {
+  const child = spawn(join(f.repo, "scripts", "protos.sh"), ["generate"], {
+    cwd: f.repo,
+    env: { ...f.env, ...extraEnv },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stderr }));
+  });
+  return { pid: child.pid, kill: (signal) => child.kill(signal), exited };
+}
+
+// Waits until a run reaches `point` or exits. Returns the exit result, or
+// undefined when the run is paused at the point.
+async function reachedOrExited(run, point) {
+  let result;
+  run.exited.then((value) => (result = value));
+  const deadline = Date.now() + 20_000;
+  while (result === undefined && !existsSync(point.reached)) {
+    assert.ok(Date.now() < deadline, `no run reached ${point.reached}`);
+    await sleep(10);
+  }
+  return result;
+}
+
+async function pausedAt(run, point) {
+  const result = await reachedOrExited(run, point);
+  assert.equal(result, undefined, result?.stderr);
+}
+
+// A PID that no process has: it exceeds the Linux and macOS PID limits.
+function seedStaleLock(f) {
+  write(join(lockPath(f), "pid"), "999999999\n");
+}
+
+// Checks that `run` refuses because `owner` holds the lock, before it reaches
+// the formatter.
+async function assertRefused(run, format, owner) {
+  const result = await reachedOrExited(run, format);
+  assert.equal(existsSync(format.reached), false, "the formatter ran");
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(
+    result.stderr,
+    /another scripts\/protos\.sh generate is running/,
+  );
+  assert.ok(result.stderr.includes(`pid ${owner})`), result.stderr);
+}
+
+// Checks that the paused winner still holds the lock and publishes.
+async function assertWinnerPublishes(t, f, winner, format) {
+  const third = gate(f, "third-format");
+  await assertRefused(
+    start(t, f, { FAKE_GO_PAUSE_FORMAT: third.path }),
+    third,
+    winner.pid,
+  );
+  format.release();
+  const result = await winner.exited;
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    bindings(f.repo).get(
+      join("protos", "delino", "ownsand", "v1", "new.pb.go"),
+    ),
+    "new go\n",
+  );
+  assert.equal(existsSync(lockPath(f)), false);
+  assert.deepEqual(readdirSync(f.scratch), []);
+}
+
+test(
+  "only one of two runs that read the same dead owner takes the lock",
+  { skip },
+  async (t) => {
+    const f = fixture(t);
+    seedStaleLock(f);
+    const [first, second] = ["first", "second"].map((name) => {
+      const read = gate(f, `${name}-read`);
+      const format = gate(f, `${name}-format`);
+      const generator = start(t, f, {
+        FAKE_CAT_PAUSE_PID: read.path,
+        FAKE_GO_PAUSE_FORMAT: format.path,
+      });
+      return { read, format, process: generator };
+    });
+    await pausedAt(first.process, first.read);
+    await pausedAt(second.process, second.read);
+
+    first.read.release();
+    await pausedAt(first.process, first.format);
+    second.read.release();
+    await assertRefused(second.process, second.format, first.process.pid);
+
+    await assertWinnerPublishes(t, f, first.process, first.format);
+  },
+);
+
+test(
+  "a run that read a dead owner leaves the lock of a later run",
+  { skip },
+  async (t) => {
+    const f = fixture(t);
+    seedStaleLock(f);
+    const read = gate(f, "late-read");
+    const lateFormat = gate(f, "late-format");
+    const late = start(t, f, {
+      FAKE_CAT_PAUSE_PID: read.path,
+      FAKE_GO_PAUSE_FORMAT: lateFormat.path,
+    });
+    await pausedAt(late, read);
+    // One run takes the stale lock over and releases it, and the next run
+    // creates a new lock.
+    const recovered = run(f, "generate");
+    assert.equal(recovered.status, 0, recovered.stderr);
+    const format = gate(f, "next-format");
+    const next = start(t, f, { FAKE_GO_PAUSE_FORMAT: format.path });
+    await pausedAt(next, format);
+
+    read.release();
+    await assertRefused(late, lateFormat, next.pid);
+
+    await assertWinnerPublishes(t, f, next, format);
+  },
+);
+
+test(
+  "a generate run recovers from a run that died after its takeover",
+  { skip },
+  async (t) => {
+    const f = fixture(t);
+    seedStaleLock(f);
+    const format = gate(f, "killed-format");
+    const killed = start(t, f, { FAKE_GO_PAUSE_FORMAT: format.path });
+    await pausedAt(killed, format);
+    // SIGKILL runs no trap, so the lock keeps the takeover of a dead owner.
+    killed.kill("SIGKILL");
+    format.release();
+    await killed.exited;
+    assert.equal(existsSync(lockPath(f)), true);
+
+    const result = run(f, "generate");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+test(
+  "a generate run does not release a lock that records another owner",
+  { skip },
+  async (t) => {
+    const f = fixture(t);
+    const format = gate(f, "format");
+    const owner = start(t, f, { FAKE_GO_PAUSE_FORMAT: format.path });
+    await pausedAt(owner, format);
+    // Another run replaced the lock, for example after a manual removal.
+    const pid = join(lockPath(f), "pid");
+    writeFileSync(pid, `${process.pid}\n`);
+    format.release();
+
+    const result = await owner.exited;
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(pid, "utf8"), `${process.pid}\n`);
   },
 );
 
