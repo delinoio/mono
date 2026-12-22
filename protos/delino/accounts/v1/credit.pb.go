@@ -538,7 +538,8 @@ type AutoTopUpSettings struct {
 	MonthlyCapUsdMicros int64 `protobuf:"varint,4,opt,name=monthly_cap_usd_micros,json=monthlyCapUsdMicros,proto3" json:"monthly_cap_usd_micros,omitempty"`
 	// Output only; ignored in updates. Failed automatic top-ups in a row.
 	// After 2, accounts-api sets enabled to false and emails owners and
-	// admins. A successful top-up and enabling the setting reset it to 0.
+	// admins. A successful automatic top-up and enabling a previously disabled
+	// setting reset it to 0. A successful manual top-up leaves it unchanged.
 	ConsecutiveFailures int32 `protobuf:"varint,5,opt,name=consecutive_failures,json=consecutiveFailures,proto3" json:"consecutive_failures,omitempty"`
 	// Output only. Updates ignore this field. Monthly cap usage in the current
 	// UTC calendar month. The total includes completed, in-flight and

@@ -251,7 +251,8 @@ message AutoTopUpSettings {
   int64 monthly_cap_usd_micros = 4;
   // Output only; ignored in updates. Failed automatic top-ups in a row.
   // After 2, accounts-api sets enabled to false and emails owners and
-  // admins. A successful top-up and enabling the setting reset it to 0.
+  // admins. A successful automatic top-up and enabling a previously disabled
+  // setting reset it to 0. A successful manual top-up leaves it unchanged.
   int32 consecutive_failures = 5;
   // Output only. Updates ignore this field. Monthly cap usage in the current
   // UTC calendar month. The total includes completed, in-flight and

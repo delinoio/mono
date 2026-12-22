@@ -278,7 +278,8 @@ export type AutoTopUpSettings = Message<"delino.accounts.v1.AutoTopUpSettings"> 
   /**
    * Output only; ignored in updates. Failed automatic top-ups in a row.
    * After 2, accounts-api sets enabled to false and emails owners and
-   * admins. A successful top-up and enabling the setting reset it to 0.
+   * admins. A successful automatic top-up and enabling a previously disabled
+   * setting reset it to 0. A successful manual top-up leaves it unchanged.
    *
    * @generated from field: int32 consecutive_failures = 5;
    */
