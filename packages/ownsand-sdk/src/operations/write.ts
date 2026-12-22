@@ -154,6 +154,14 @@ async function* iterateSource(
           finished = true;
           return;
         }
+        // The stream type is not checked at run time. Any other chunk (a
+        // number, a string, an ArrayBuffer or another typed array) would
+        // upload as an empty file or as other bytes, so it is rejected.
+        if (!isUint8Array(value)) {
+          throw new TypeError(
+            "writeFile: every chunk of a readable stream source must be a Uint8Array",
+          );
+        }
         yield value;
       }
     } finally {
