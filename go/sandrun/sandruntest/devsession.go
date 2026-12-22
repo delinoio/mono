@@ -533,7 +533,8 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 		return err
 	}
 	if off > int64(len(data)) {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("the offset is outside the file"))
+		// The OwnSand guest's code and message, as sandrun-api relays them.
+		return connect.NewError(connect.CodeOutOfRange, errors.New("OwnSand: offset is beyond the end of the file"))
 	}
 	sent := 0
 	for off < int64(len(data)) {
