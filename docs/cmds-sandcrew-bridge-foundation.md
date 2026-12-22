@@ -158,7 +158,7 @@ The bridge keeps its files in `<workspace>/.sandcrew/`, where `<workspace>` is t
 - Upstream: the vendor agents and ACP adapters at their pinned versions, and the runtimes they need.
 - Downstream: [`sandcrew-api`](servers-sandcrew-api-foundation.md), through SandRun dev session RPCs.
 - Schema: [`protos/delino/sandcrew/v1/`](protos-sandcrew-api-contract.md). The bridge must not import code from `servers/`.
-- Third-party Go modules: `github.com/fsnotify/fsnotify` (BSD-3-Clause) for the inbox and credential file notifications (inotify on Linux, kqueue on macOS, `ReadDirectoryChangesW` on Windows; pure Go, so the binaries stay static with `CGO_ENABLED=0`), `golang.org/x/sys` (BSD-3-Clause) for fsnotify and the archive extraction, and `google.golang.org/protobuf` (BSD-3-Clause) for the schema.
+- Third-party Go modules: `github.com/fsnotify/fsnotify` (BSD-3-Clause) for the inbox and credential file notifications (inotify on Linux, kqueue on macOS, `ReadDirectoryChangesW` on Windows; pure Go, so the binaries stay static with `CGO_ENABLED=0`), `golang.org/x/sys` (BSD-3-Clause) for fsnotify and the archive extraction, `google.golang.org/protobuf` (BSD-3-Clause) for the schema, and `go.opentelemetry.io/contrib/bridges/otelslog`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk` and `go.opentelemetry.io/otel/sdk/log` (Apache-2.0, with BSD-3-Clause portions from the Go Authors) for the OpenTelemetry [log bridge and Logs SDK provider](#logging).
 - Other new dependencies need owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds them.
 
 ## Change Triggers
