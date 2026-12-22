@@ -243,6 +243,17 @@ type failingListener struct {
 	net.Listener
 	failed chan struct{}
 	once   sync.Once
+	// onClose, when set, runs when the server closes the listener.
+	onClose func()
+}
+
+// Close is what the server calls. Serve closes its listener after it decided
+// to return the accept error and before it returns.
+func (l *failingListener) Close() error {
+	if l.onClose != nil {
+		l.onClose()
+	}
+	return l.Listener.Close()
 }
 
 var errAccept = errors.New("accept failed")
@@ -300,6 +311,67 @@ func TestRunClosesConnectionsOnAcceptError(t *testing.T) {
 	waitForHeldWrite(t, rig.srv.writes, req.GetWriteId())
 }
 
+// TestRunDrainsOnAcceptErrorWithCanceledContext requires that a shutdown
+// signal that overlaps a terminal accept error keeps the grace for the open
+// requests, and that Run still returns the accept error.
+func TestRunDrainsOnAcceptErrorWithCanceledContext(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the forced case replaces the package-level variable
+	// shutdownGrace that other tests read.
+	for _, forced := range []bool{false, true} {
+		name := "within_grace"
+		if forced {
+			name = "after_forced_close"
+		}
+		t.Run(name, func(t *testing.T) {
+			if forced {
+				setShutdownGrace(t, 250*time.Millisecond)
+			}
+			var listener *failingListener
+			rig := startShutdownRigWith(t, func(l net.Listener) net.Listener {
+				listener = &failingListener{Listener: l, failed: make(chan struct{})}
+				return listener
+			})
+			// Cancel the Run context after Serve chose the accept error and
+			// before Run handles it.
+			listener.onClose = rig.stop
+			target := filepath.Join(t.TempDir(), "target")
+			gate := holdWriteRename(t, rig)
+			s, ctx := openWriteStream(t, rig)
+			req := sendHeldWrite(t, s, target, gate)
+			listener.fail()
+
+			waitForAcceptError := func() {
+				t.Helper()
+				select {
+				case err := <-rig.result:
+					if !errors.Is(err, errAccept) {
+						t.Fatalf("Run returned %v, want an error that wraps the accept error", err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("Run did not return")
+				}
+			}
+			if forced {
+				waitForAcceptError()
+				if resp, err := s.s.Receive(); err == nil || ctx.Err() != nil {
+					t.Fatalf("receive after forced close: %v, %v, context: %v", resp, err, ctx.Err())
+				}
+				gate.release()
+				waitForHeldWrite(t, rig.srv.writes, req.GetWriteId())
+				return
+			}
+			select {
+			case err := <-rig.result:
+				t.Fatalf("Run returned %v while the request was blocked during the grace", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+			gate.release()
+			requireFinalWriteResult(t, s, req)
+			waitForAcceptError()
+		})
+	}
+}
+
 // waitForHeldWrite waits until the handler of a write that the test held at
 // its rename returned. Run does not wait for such a handler after an accept
 // error, and the handler keeps saving its publication record in the state
@@ -334,6 +406,19 @@ func waitForRun(t *testing.T, rig *shutdownRig) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return")
+	}
+}
+
+// requireFinalWriteResult receives the result of the write req and then
+// closes the request side of the stream.
+func requireFinalWriteResult(t *testing.T, s *stream, req *ownsandv1.WriteFileRequest) {
+	t.Helper()
+	f := s.recv()
+	if resp := f.GetFileWriteResult(); resp.GetWriteId() != req.GetWriteId() || !resp.GetFinished() || resp.GetSizeBytes() != 1 {
+		t.Fatalf("final write response: %v", f)
+	}
+	if err := s.s.CloseRequest(); err != nil {
+		t.Fatal(err)
 	}
 }
 
