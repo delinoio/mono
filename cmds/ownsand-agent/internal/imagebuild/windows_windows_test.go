@@ -594,8 +594,17 @@ func (h cancelOnMessageHandler) WithGroup(string) slog.Handler { return h }
 // return before it creates the first-boot VM; a live build starts it.
 func TestStartFirstBootVM(t *testing.T) {
 	t.Parallel()
-	opts := hcsrt.BuildVMOptions{ID: "ownsand-image-build-windows-test", VCPUs: 2, MemoryMiB: 4096}
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	// The options carry their own logger, so a helper that replaces it with
+	// the build logger is detected.
+	opts := hcsrt.BuildVMOptions{
+		ID:        "ownsand-image-build-windows-test",
+		Disk:      `C:\synthetic\build\disk.vhdx`,
+		Dir:       `C:\synthetic\console`,
+		VCPUs:     2,
+		MemoryMiB: 4096,
+		Logger:    slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+	}
 	t.Run("canceled context skips the start", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -641,7 +650,7 @@ func TestStartFirstBootVM(t *testing.T) {
 		if err != nil || vm != want {
 			t.Fatalf("startFirstBootVM = %p, %v; want the started VM", vm, err)
 		}
-		if got.ID != opts.ID || got.VCPUs != opts.VCPUs || got.MemoryMiB != opts.MemoryMiB {
+		if got != opts {
 			t.Errorf("start options = %+v, want %+v", got, opts)
 		}
 	})
