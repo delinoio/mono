@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
   act,
   cleanup,
@@ -3415,6 +3415,82 @@ describe("Select", () => {
       expect(screen.getByRole("option", { name: "Dozen" }).textContent).toBe(
         "Dozen",
       );
+    });
+
+    test.each([
+      { name: "a string", children: "Monthly" },
+      { name: "an array", children: ["Month", "ly"] },
+      { name: "a nested element", children: <span>Monthly</span> },
+      { name: "a bigint", children: 12n, text: "12" },
+    ])(
+      "names an option with an empty explicit label from $name child",
+      async ({ children, text = "Monthly" }) => {
+        const field = (
+          <Select label="Plan" value="billing-monthly">
+            <SelectOption value="billing-monthly" label="">
+              {children}
+            </SelectOption>
+          </Select>
+        );
+        const container = document.createElement("div");
+        container.innerHTML = renderToString(field);
+        document.body.append(container);
+        const value = () =>
+          container.querySelector(".dui-select-value")?.textContent;
+        expect(value()).toBe(text);
+
+        render(field, { container, hydrate: true });
+        await act(async () => {});
+        expect(value()).toBe(text);
+
+        const trigger = screen.getByRole("combobox", { name: "Plan" });
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        const row = screen.getByRole("option", { name: text });
+        expect(row.textContent).toBe(text);
+        expect(row.getAttribute("aria-selected")).toBe("true");
+        expect(value()).toBe(text);
+
+        await act(async () => {
+          fireEvent.keyDown(document.activeElement as Element, {
+            key: "Escape",
+          });
+        });
+        expect(trigger.getAttribute("aria-expanded")).toBe("false");
+        expect(value()).toBe(text);
+      },
+    );
+
+    test("keeps itemToLabel over child text for an empty explicit label", () => {
+      render(
+        <Select
+          label="Plan"
+          defaultValue="monthly"
+          itemToLabel={(value) => `Resolved ${value}`}
+        >
+          <SelectOption value="monthly" label="">
+            {["Month", "ly"]}
+          </SelectOption>
+        </Select>,
+      );
+      expect(screen.getByRole("combobox", { name: "Plan" }).textContent).toBe(
+        "Resolved monthly",
+      );
+    });
+
+    test("does not replace textless children of an empty explicit label with the value", async () => {
+      render(
+        <Select label="Plan" defaultValue="monthly">
+          <SelectOption value="monthly" label="">
+            <span aria-hidden="true">*</span>
+          </SelectOption>
+        </Select>,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("combobox", { name: "Plan" }));
+      });
+      expect(screen.getByRole("option").textContent).not.toContain("monthly");
     });
 
     test("reads the text of nested elements and numbers", () => {

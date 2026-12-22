@@ -449,17 +449,22 @@ function getOptionText({
   label,
   value,
 }: Pick<SelectOptionProps, "children" | "label" | "value">) {
-  const childText = label == null ? nodeText(children) : undefined;
+  // An empty explicit label does not replace readable child text: the option
+  // then derives its label as if `label` were omitted. Without child text, the
+  // empty label stays, so it does not turn into the option value.
+  const override =
+    label === "" && nodeText(children).trim() !== "" ? undefined : label;
+  const childText = override == null ? nodeText(children) : undefined;
   const fallback =
     childText?.trim() === "" && typeof value === "string" ? value : undefined;
-  return { label: label ?? fallback ?? (childText || undefined), fallback };
+  return { label: override ?? fallback ?? (childText || undefined), fallback };
 }
 
 /**
  * The text that the trigger shows for a selected option. `undefined` means the
- * option has no text of its own (an explicit empty label), so the trigger keeps
- * the UI SDK label. A derived empty text is not `undefined`: an empty-string
- * value without text shows nothing.
+ * option has no text of its own (an explicit empty label without child text),
+ * so the trigger keeps the UI SDK label. A derived empty text is not
+ * `undefined`: an empty-string value without text shows nothing.
  */
 function optionTriggerText(
   option: Pick<SelectOptionProps, "children" | "label" | "value">,
