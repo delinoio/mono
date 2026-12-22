@@ -174,6 +174,15 @@ describe("stylesheet source helper", () => {
     expect(findRuleBlock(source, ".b")).toBe("top: 1px;");
   });
 
+  test("limits a direct-child lookup to the top level of the source", () => {
+    const gated = "@media (min-width: 768px) { .a { top: 1px; } }";
+    expect(findRuleBlock(gated, ".a")).toBe("top: 1px;");
+    expect(findRuleBlock(gated, ".a", { directChild: true })).toBeNull();
+    expect(
+      findRuleBlock(`${gated}\n.a { top: 2px; }`, ".a", { directChild: true }),
+    ).toBe("top: 2px;");
+  });
+
   test.each([
     ".x::after { top: 0; }",
     ".x:before { top: 0; }",

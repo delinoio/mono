@@ -149,7 +149,13 @@ function normalizeSelector(selector: string): string {
   return mapUnquoted(compact(selector), (part) => part.replace(/ ?, ?/g, ", "));
 }
 
-type OpenBlock = { prelude: string; bodyStart: number; hasChild: boolean };
+type OpenBlock = {
+  prelude: string;
+  bodyStart: number;
+  hasChild: boolean;
+  /** The number of blocks that enclose this block in the searched text. */
+  depth: number;
+};
 
 // Braces, semicolons and comment markers inside CSS strings are text, not
 // syntax. url() without quotes is not tracked; styles.css does not put those
@@ -176,6 +182,7 @@ function findBlock(
         ).trim(),
         bodyStart: index + 1,
         hasChild: false,
+        depth: open.length,
       });
       preludeStart = index + 1;
     } else if (char === "}") {
@@ -195,13 +202,21 @@ function findBlock(
  * Returns the declarations of the first style rule with the complete selector.
  * This includes style rules nested in at-rules. The declarations are collapsed
  * to one line. Returns `null` when no rule matches.
+ *
+ * With `directChild`, only a rule at the top level of `source` matches, so a
+ * rule that an at-rule inside `source` restricts does not count.
  */
-export function findRuleBlock(source: string, selector: string): string | null {
+export function findRuleBlock(
+  source: string,
+  selector: string,
+  { directChild = false }: { directChild?: boolean } = {},
+): string | null {
   const wanted = normalizeSelector(selector);
   const body = findBlock(
     source,
-    ({ prelude, hasChild }) =>
+    ({ prelude, hasChild, depth }) =>
       !hasChild &&
+      (!directChild || depth === 0) &&
       !prelude.startsWith("@") &&
       normalizeSelector(prelude) === wanted,
   );

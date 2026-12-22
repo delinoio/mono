@@ -3400,10 +3400,12 @@ describe("Forced colors", () => {
     );
     expect(track).toContain("box-sizing: border-box;");
     expect(track).toContain("border: 1px solid CanvasText;");
+    // A direct child, so no further media condition restricts the fill.
     expect(
       findRuleBlock(
         forced,
         ".dui-progress-indicator, .dui-slider-indicator, .dui-radio-indicator",
+        { directChild: true },
       ),
     ).toContain("background: Highlight;");
     // The default tracks draw the token border; forced colors swap it.
