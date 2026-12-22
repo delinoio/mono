@@ -4,12 +4,15 @@ package hcsrt_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -110,4 +113,86 @@ func TestCheckVMDirAbsent(t *testing.T) {
 			t.Fatalf("checkVMDirAbsentWith() = %v, want an error that wraps %v", err, fs.ErrPermission)
 		}
 	})
+}
+
+// recordingReporter records the cleanups and errors of a test.
+type recordingReporter struct {
+	cleanups []func()
+	errors   []string
+}
+
+func (r *recordingReporter) Helper()          {}
+func (r *recordingReporter) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+func (r *recordingReporter) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+func TestCloseRuntimeAtCleanup(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		earlier  []string
+		closeErr error
+		want     []string
+	}{
+		{name: "successful close"},
+		{name: "failed close", closeErr: errors.New("directory in use"), want: []string{"close the runtime: directory in use"}},
+		{
+			name:     "failed close after an earlier failure",
+			earlier:  []string{"exec failed"},
+			closeErr: errors.New("directory in use"),
+			want:     []string{"exec failed", "close the runtime: directory in use"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reporter := &recordingReporter{errors: slices.Clone(tc.earlier)}
+			closed := 0
+			closeRuntimeAtCleanup(reporter, closerFunc(func() error {
+				closed++
+				return tc.closeErr
+			}))
+			if closed != 0 || len(reporter.cleanups) != 1 {
+				t.Fatalf("%d closes and %d cleanups before the test ended, want 0 and 1", closed, len(reporter.cleanups))
+			}
+			reporter.cleanups[0]()
+			if closed != 1 || !slices.Equal(reporter.errors, tc.want) {
+				t.Fatalf("%d closes with errors %q, want 1 with %q", closed, reporter.errors, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckOutboundWindowsRejection(t *testing.T) {
+	t.Parallel()
+
+	const reason = "Windows sandboxes run only with network mode NONE in this version"
+	rejection := fmt.Errorf("%w: %s", vmruntime.ErrUnsupported, reason)
+	for _, tc := range []struct {
+		name string
+		vm   vmruntime.VM
+		err  error
+		ok   bool
+	}{
+		{name: "network-mode rejection", err: rejection, ok: true},
+		{name: "successful create"},
+		{name: "VM with the rejection", vm: struct{ vmruntime.VM }{}, err: rejection},
+		{name: "another unsupported failure", err: fmt.Errorf("%w: the Host Compute Service is not available", vmruntime.ErrUnsupported)},
+		{name: "disk size rejection", err: &vmruntime.DiskSizeError{RequiredGiB: 32, RequestedGiB: 1}},
+		{name: "ordinary startup failure", err: errors.New("hcsrt: start the compute system")},
+		{name: "same text without ErrUnsupported", err: errors.New(rejection.Error())},
+		{name: "manager error", err: &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "sandbox VM could not start"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := checkOutboundWindowsRejection(tc.vm, tc.err); (err == nil) != tc.ok {
+				t.Fatalf("checkOutboundWindowsRejection() = %v, want success %v", err, tc.ok)
+			}
+		})
+	}
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
+import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 
@@ -220,14 +221,34 @@ describe("GitHub setup visit", () => {
       // The cached list shows only Acme Robotics as eligible. The list that the
       // setup visit requests shows only Globex, the organization that started
       // setup. The shared cache stays fresh, so the visit must refresh it.
-      await browser.evaluate(async (acme) => {
+      await browser.evaluate(() => {
         window.history.pushState(null, "", "/");
         window.dispatchEvent(new PopStateEvent("popstate"));
+        return null;
+      });
+      // Seed only after the Organizations page subscribes. An earlier refetch
+      // can be canceled when the outgoing page drops its observer.
+      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+      await browser.evaluate(async (acme) => {
         window.githubSetupVisit.showOnlyOrganizations([acme]);
         await window.githubSetupVisit.refreshOrganizations();
         return null;
       }, MOCK_IDS.acme);
-      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+      // A canceled or failed seed keeps the original list, so check the shared
+      // cache entry before the visit starts.
+      await expect
+        .poll(() =>
+          browser.evaluate(() =>
+            window.githubSetupVisit.organizationsCacheState(),
+          ),
+        )
+        .toEqual({
+          status: "success",
+          fetchStatus: "idle",
+          organizations: [
+            { organizationId: MOCK_IDS.acme, callerRole: Role.OWNER },
+          ],
+        });
       const callsBeforeVisit = await list();
       await browser.evaluate(async (globex) => {
         window.githubSetupVisit.showOnlyOrganizations([globex]);

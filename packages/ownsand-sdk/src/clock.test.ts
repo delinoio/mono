@@ -6,15 +6,21 @@ afterEach(() => {
   rstest.useRealTimers();
 });
 
-/** Tracks whether a sleep promise has settled. */
+enum Outcome {
+  Pending = "pending",
+  Fulfilled = "fulfilled",
+  Rejected = "rejected",
+}
+
+/** Tracks whether a sleep promise is pending, fulfilled or rejected. */
 function track(promise: Promise<void>) {
-  const state = { done: false, error: undefined as unknown };
+  const state = { outcome: Outcome.Pending, error: undefined as unknown };
   promise.then(
     () => {
-      state.done = true;
+      state.outcome = Outcome.Fulfilled;
     },
     (error: unknown) => {
-      state.done = true;
+      state.outcome = Outcome.Rejected;
       state.error = error;
     },
   );
@@ -26,18 +32,18 @@ describe("systemClock.sleep", () => {
     rstest.useFakeTimers();
     const state = track(systemClock.sleep(1000));
     await rstest.advanceTimersByTimeAsync(999);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("waits the largest native timer delay in one timer", async () => {
     rstest.useFakeTimers();
     const state = track(systemClock.sleep(MAX_TIMER_DELAY_MS));
     await rstest.advanceTimersByTimeAsync(MAX_TIMER_DELAY_MS - 1);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("keeps a delay one above the native limit", async () => {
@@ -45,11 +51,11 @@ describe("systemClock.sleep", () => {
     const state = track(systemClock.sleep(MAX_TIMER_DELAY_MS + 1));
     // A wrapped delay would settle after about 1 ms.
     await rstest.advanceTimersByTimeAsync(10);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(MAX_TIMER_DELAY_MS - 10);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("keeps a delay of several chunks", async () => {
@@ -57,18 +63,18 @@ describe("systemClock.sleep", () => {
     const total = MAX_TIMER_DELAY_MS * 2 + 5;
     const state = track(systemClock.sleep(total));
     await rstest.advanceTimersByTimeAsync(total - 1);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("rounds a fractional delay up to the next whole millisecond", async () => {
     rstest.useFakeTimers();
     const state = track(systemClock.sleep(20.9));
     await rstest.advanceTimersByTimeAsync(20);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("keeps waiting when the timer fires before the monotonic deadline", async () => {
@@ -81,10 +87,10 @@ describe("systemClock.sleep", () => {
     await rstest.advanceTimersByTimeAsync(10);
     // The first timer fired, but the deadline is not reached: a new timer
     // waits for the rest.
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     expect(rstest.getTimerCount()).toBe(1);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
     expect(rstest.getTimerCount()).toBe(0);
   });
 
@@ -96,18 +102,18 @@ describe("systemClock.sleep", () => {
     const realNow = performance.now.bind(performance);
     rstest.spyOn(performance, "now").mockImplementation(() => realNow() - 2);
     await rstest.advanceTimersByTimeAsync(3);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(false);
+    expect(state.outcome).toBe(Outcome.Pending);
     await rstest.advanceTimersByTimeAsync(1);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("resolves a zero delay without waiting for a later deadline", async () => {
     rstest.useFakeTimers();
     const state = track(systemClock.sleep(0));
     await rstest.advanceTimersByTimeAsync(0);
-    expect(state.done).toBe(true);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
   });
 
   test("rejects and clears its timer when aborted during a later chunk", async () => {
@@ -118,10 +124,11 @@ describe("systemClock.sleep", () => {
     );
     await rstest.advanceTimersByTimeAsync(MAX_TIMER_DELAY_MS);
     expect(rstest.getTimerCount()).toBe(1);
-    abort.abort(new Error("stop"));
+    const reason = new Error("stop");
+    abort.abort(reason);
     await rstest.advanceTimersByTimeAsync(0);
-    expect(state.done).toBe(true);
-    expect((state.error as Error).message).toBe("stop");
+    expect(state.outcome).toBe(Outcome.Rejected);
+    expect(state.error).toBe(reason);
     expect(rstest.getTimerCount()).toBe(0);
   });
 

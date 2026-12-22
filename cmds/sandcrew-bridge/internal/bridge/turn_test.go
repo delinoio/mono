@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,20 +60,66 @@ func TestPromptResultRequiresStopReason(t *testing.T) {
 	}
 }
 
+// TestFailedPromptReplyIsReportedOnce checks that a malformed reply, which the
+// connection reports itself, and a JSON-RPC error reply each yield one protocol
+// error before the turn ends.
+func TestFailedPromptReplyIsReportedOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		prompt  string
+		message string
+	}{
+		{"reply without outcome", "acp: response to request "},
+		{"error reply", "session/prompt failed: JSON-RPC error -32603"},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt(tc.prompt))
+			working := h.waitState(idle+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			end := h.waitKind(working+1, "turn_ended")
+			nextIdle := h.waitState(end+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+			events := h.events()
+			want := []string{"bridge_error", "turn_ended", "session_state"}
+			if got := kinds(events[working+1 : nextIdle+1]); !slices.Equal(got, want) {
+				t.Fatalf("events after WORKING = %v, want %v", got, want)
+			}
+			diagnostic := events[working+1].GetBridgeError()
+			if diagnostic.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+				!strings.HasPrefix(diagnostic.GetMessage(), tc.message) {
+				t.Fatalf("unexpected bridge error: %v", diagnostic)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func TestPromptDuringTurnIsQueued(t *testing.T) {
 	h := newHarness(t)
 	h.run()
 	idle := h.waitIdle()
 	first := h.write(prompt("wait"))
 	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	// The agent holds the first response until release is closed.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.agent.promptOrderSnapshot()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent received no session/prompt")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	second := h.write(prompt("second"))
 	accepted := h.waitAccepted(idle, second)
-	// The queued prompt is not sent before the first turn ends.
+	// The queued prompt is not sent before the first turn ends. Check the
+	// requests of the agent, not the events: the bridge could send the
+	// request early and emit its event later.
 	time.Sleep(30 * time.Millisecond)
-	for _, e := range h.events()[accepted:] {
-		if e.GetUserMessageChunk().GetContent().GetText() == "second" {
-			t.Fatal("the queued prompt was sent during the turn")
-		}
+	if got, want := h.agent.promptOrderSnapshot(), []string{"received wait"}; !slices.Equal(got, want) {
+		t.Fatalf("prompt order while the first turn is held = %v, want %v", got, want)
 	}
 	close(h.agent.release)
 	firstEnd := h.waitKind(accepted, "turn_ended")
@@ -84,6 +131,10 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	})
 	secondEnd := h.waitKind(secondChunk, "turn_ended")
 	h.waitState(secondEnd, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	wantOrder := []string{"received wait", "completed wait", "received second"}
+	if got := h.agent.promptOrderSnapshot(); !slices.Equal(got, wantOrder) {
+		t.Fatalf("prompt order = %v, want %v", got, wantOrder)
+	}
 	// Between the turns the bridge stays WORKING: no IDLE before the
 	// second turn starts.
 	for _, e := range h.events()[firstEnd:secondChunk] {
@@ -143,9 +194,9 @@ func TestCancelTurn(t *testing.T) {
 	h.checkLog()
 }
 
-// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks the fake ACP agent:
-// a repeated session/cancel ends the active prompt once and does not leak into
-// the next prompt.
+// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks that the fake ACP
+// agent receives a repeated session/cancel for the active prompt and that the
+// repeat does not leak into the next prompt.
 func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
 	h := newHarness(t, askMode)
 	h.run()
@@ -157,33 +208,37 @@ func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
 		methods, _, _, _, _ := h.agent.snapshot()
 		return len(slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m != method }))
 	}
+	requireStillActive := func(from int, reason string) {
+		t.Helper()
+		time.Sleep(100 * time.Millisecond)
+		for _, e := range h.events()[from:] {
+			if e.GetTurnEnded() != nil {
+				t.Fatalf("%s: %v", reason, e)
+			}
+		}
+	}
 
-	h.write(prompt("block"))
+	// The first prompt ends only after the fake receives two cancels, so the
+	// bridge accepts and forwards the second one while the turn is active.
+	h.write(prompt(blockUntilTwoCancelsPrompt))
 	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	// Write both cancels before the turn can end, so one scan handles them. The
-	// bridge may forward the second one or reject it as NO_ACTIVE_TURN once
-	// the first one ended the turn; the fake must handle both outcomes.
-	first, second := cancelInput(), cancelInput()
-	h.waitAccepted(working, first)
-	h.waitFor(working, "outcome of "+second, func(e *sandcrewv1.BridgeEvent) bool {
-		return e.GetInputAccepted().GetInputId() == second || e.GetInputRejected().GetInputId() == second
-	})
+	h.waitAccepted(working, cancelInput())
 	h.agent.waitCancelled(t)
+	requireStillActive(working, "the first prompt ended after one cancel")
+	h.waitAccepted(working, cancelInput())
 	end := h.waitKind(working, "turn_ended")
 	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
 		t.Fatalf("stop reason %s", reason)
+	}
+	if got := countMethods("session/cancel"); got != 2 {
+		t.Fatalf("the first prompt received %d session/cancel notifications, want 2", got)
 	}
 	idle = h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
 
 	// The next prompt stays pending: the earlier cancels must not end it.
 	h.write(prompt("block"))
 	working = h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	time.Sleep(100 * time.Millisecond)
-	for _, e := range h.events()[working:] {
-		if e.GetTurnEnded() != nil {
-			t.Fatalf("the second prompt ended without its own cancel: %v", e)
-		}
-	}
+	requireStillActive(working, "the second prompt ended without its own cancel")
 	cancelsBefore := countMethods("session/cancel")
 	accepted := h.waitAccepted(working, cancelInput())
 	end = h.waitKind(accepted, "turn_ended")

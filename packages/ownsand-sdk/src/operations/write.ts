@@ -6,27 +6,38 @@ import { MAX_FILE_CHUNK_SIZE } from "../codec.ts";
 import type { DataPathSelector } from "../datapath.ts";
 import { newBindingSalt, requestDigest, writeFileBinding } from "../digest.ts";
 import { DataPathError } from "../errors.ts";
-import { RelayOperationKind } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  DataPathTransport,
+  RelayOperationKind,
+} from "@delino/ownsand-protos/v1/common_pb";
 import {
   type WriteFileRequest,
   WriteFileRequestSchema,
   type WriteFileResponse,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
-import { PeerUnavailableError, SessionEndedError } from "../p2p/session.ts";
+import {
+  type PeerSession,
+  PeerUnavailableError,
+  SessionEndedError,
+} from "../p2p/session.ts";
 import { type OperationContext, Timing } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
-import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
-import { abortable, recoverOrThrow } from "./common.ts";
+import {
+  linkedController,
+  relayCallWithDeadline,
+  writeAttemptWithDeadline,
+} from "../relay/stream.ts";
+import { abortable, RecoveryDeadlineError, recoverOrThrow } from "./common.ts";
 
 /** Contents that `writeFile` accepts. */
 export type WriteSource =
   | Uint8Array
   | ArrayBuffer
   | string
-  | Iterable<Uint8Array>
-  | AsyncIterable<Uint8Array>
-  | ReadableStream<Uint8Array>;
+  | Iterable<Uint8Array | ArrayBuffer>
+  | AsyncIterable<Uint8Array | ArrayBuffer>
+  | ReadableStream<Uint8Array | ArrayBuffer>;
 
 /** Default mode of a written file. */
 export const DEFAULT_FILE_MODE = 0o644;
@@ -112,7 +123,9 @@ function ignoreFailure(): void {}
  * reader interface (`getReader`, `cancel` and a boolean `locked`) and not for
  * a constructor.
  */
-function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
+function isReadableStream(
+  value: unknown,
+): value is ReadableStream<Uint8Array | ArrayBuffer> {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as {
     getReader?: unknown;
@@ -154,7 +167,19 @@ async function* iterateSource(
           finished = true;
           return;
         }
-        yield value;
+        // The stream type is not checked at run time. An ArrayBuffer has no
+        // `length`, so it is wrapped before chunking. Any other chunk (a
+        // number, a string or another typed array) would upload as an empty
+        // file or as other bytes, so it is rejected.
+        if (isUint8Array(value)) {
+          yield value;
+        } else if (isArrayBuffer(value)) {
+          yield new Uint8Array(value);
+        } else {
+          throw new TypeError(
+            "writeFile: every chunk of a readable stream source must be a Uint8Array or an ArrayBuffer",
+          );
+        }
       }
     } finally {
       if (!finished) {
@@ -171,12 +196,12 @@ async function* iterateSource(
       }
     }
   } else {
-    const asyncIterator = (source as Partial<AsyncIterable<Uint8Array>>)[
-      Symbol.asyncIterator
-    ];
+    const asyncIterator = (
+      source as Partial<AsyncIterable<Uint8Array | ArrayBuffer>>
+    )[Symbol.asyncIterator];
     const iterator =
       asyncIterator === undefined || asyncIterator === null
-        ? (source as Iterable<Uint8Array>)[Symbol.iterator]()
+        ? (source as Iterable<Uint8Array | ArrayBuffer>)[Symbol.iterator]()
         : Reflect.apply(asyncIterator, source, []);
     let finished = false;
     try {
@@ -336,8 +361,9 @@ async function sendChunk(
 ): Promise<{ response: WriteFileResponse; peerClose?: AbortSignal }> {
   const window = new RecoveryWindow(ctx.clock);
   // The failure that started or last extended the recovery window. A retry
-  // that finds the window used up after the back-off sleep, the transport
-  // selection or the grant acquisition ends with it instead of sending.
+  // that finds the window used up after the back-off sleep, during or after
+  // the transport selection, or after the grant acquisition ends with it
+  // instead of sending.
   let lastFailure: unknown;
   const throwIfWindowUsedUp = (): void => {
     if (window.active && window.remainingMs() <= 0) {
@@ -346,7 +372,13 @@ async function sendChunk(
   };
   for (;;) {
     signal?.throwIfAborted();
-    const session = await selector.select(signal);
+    const session = await selectWithinWindow(
+      ctx,
+      selector,
+      window,
+      signal,
+      lastFailure,
+    );
     let failure: unknown;
     if (session !== undefined) {
       const peerClose = selector.peerCloseSignal;
@@ -355,7 +387,15 @@ async function sendChunk(
       peerClose.throwIfAborted();
       throwIfWindowUsedUp();
       try {
-        const response = await session.writeFile(request, attemptSignal);
+        // The deadline covers the send and the wait for the result. The
+        // session drops a late result of an expired attempt, so the retry can
+        // only be completed by its own acknowledgement.
+        const response = await writeAttemptWithDeadline(
+          ctx,
+          attemptSignal,
+          Timing.writeAttemptDeadlineMs,
+          (deadlineSignal) => session.writeFile(request, deadlineSignal),
+        );
         return { response, peerClose };
       } catch (error) {
         failure = error;
@@ -414,6 +454,63 @@ async function sendChunk(
     lastFailure = retryable;
     grants.discardFor(retryable);
     await recoverOrThrow(ctx, window, retryable, signal);
+  }
+}
+
+/**
+ * Selects the transport of the next attempt. An active recovery window bounds
+ * a peer selection, which can wait for a replacement session setup. At expiry
+ * the write leaves the shared setup through the selector's waiter cancellation,
+ * so the setup stops only when no other operation waits for it. A selection
+ * that is due or settles at or after expiry ends with `lastFailure`, also
+ * when it settles before the deadline timer runs.
+ */
+async function selectWithinWindow(
+  ctx: OperationContext,
+  selector: DataPathSelector,
+  window: RecoveryWindow,
+  signal: AbortSignal | undefined,
+  lastFailure: unknown,
+): Promise<PeerSession | undefined> {
+  // A relay handle has no setup to wait for; the relay grant recovery bounds
+  // its retry.
+  if (!window.active || selector.transport === DataPathTransport.RELAY) {
+    return selector.select(signal);
+  }
+  const { controller, dispose } = linkedController(signal);
+  const deadline = new RecoveryDeadlineError(
+    "the peer selection outlasted the recovery window",
+  );
+  const throwIfExpired = (): void => {
+    if (controller.signal.reason !== deadline && window.remainingMs() > 0) {
+      return;
+    }
+    signal?.throwIfAborted();
+    // Handle closure ends only an operation that still uses peer-to-peer.
+    if (selector.transport === DataPathTransport.PEER_TO_PEER) {
+      selector.peerCloseSignal.throwIfAborted();
+    }
+    throw lastFailure;
+  };
+  const stop = new AbortController();
+  try {
+    throwIfExpired();
+    ctx.clock.sleep(window.remainingMs(), stop.signal).then(
+      () => controller.abort(deadline),
+      () => {},
+    );
+    let session;
+    try {
+      session = await selector.select(controller.signal);
+    } catch (error) {
+      throwIfExpired();
+      throw error;
+    }
+    throwIfExpired();
+    return session;
+  } finally {
+    stop.abort();
+    dispose();
   }
 }
 

@@ -88,6 +88,7 @@ const (
 	StatePathNotDirectory   StatePathReason = "not a directory"
 	StatePathNotRegularFile StatePathReason = "not a regular file"
 	StatePathMultipleLinks  StatePathReason = "multiple hard links"
+	StatePathVolumeRoot     StatePathReason = "volume root"
 )
 
 // StatePathError describes a rejected Windows state path.
@@ -102,6 +103,9 @@ func (e *StatePathError) Error() string {
 	if e.Reason == StatePathUntrustedOwner {
 		return fmt.Sprintf("%v: %q is owned by %s, but it must be owned by a trusted principal; take its ownership as an administrator or remove it", ErrUntrustedStateDir, e.Path, e.ownerDescription)
 	}
+	if e.Reason == StatePathVolumeRoot {
+		return fmt.Sprintf("%v: %q is a %s; configure a dedicated directory below it", ErrUntrustedStateDir, e.Path, e.Reason)
+	}
 	return fmt.Sprintf("%v: %q: %s", ErrUntrustedStateDir, e.Path, e.Reason)
 }
 
@@ -114,6 +118,9 @@ type Store struct {
 	dir        string
 	unresolved bool
 	mu         sync.Mutex
+	// agentWriteHook observes or fails the agent.json write of UpdateAgent. It
+	// is guarded by mu and only SetAgentWriteHookForTest assigns it.
+	agentWriteHook func(data []byte) error
 }
 
 // OpenForRead returns a store without creating the state layout. Each read
@@ -355,7 +362,16 @@ func (s *Store) UpdateAgent(fn func(*AgentState) error) (*AgentState, error) {
 	if err := fn(st); err != nil {
 		return nil, err
 	}
-	if err := s.writeJSON(s.Path(AgentFile), st); err != nil {
+	data, err := encodeJSON(st)
+	if err != nil {
+		return nil, err
+	}
+	if s.agentWriteHook != nil {
+		if err := s.agentWriteHook(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := WriteFileAtomic(s.Path(AgentFile), data, 0o600); err != nil {
 		return nil, err
 	}
 	return st, nil

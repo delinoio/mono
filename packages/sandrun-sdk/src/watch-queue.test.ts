@@ -804,6 +804,113 @@ describe("watchQueue", () => {
     await events.return();
   });
 
+  /** A caller whose stream number `n` fails its first read with `errors[n]`. */
+  function failingCaller(errors: unknown[], counts = { streams: 0 }) {
+    const caller: WatchQueueCaller = {
+      watchQueue() {
+        const error = errors[counts.streams++];
+        let reads = 0;
+        return {
+          [Symbol.asyncIterator](): AsyncIterator<WatchQueueResponse> {
+            return {
+              async next() {
+                if (reads++ === 0 && error !== undefined) {
+                  throw error;
+                }
+                return { done: false, value: firstRequest };
+              },
+              async return() {
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        };
+      },
+    };
+    return { caller, counts };
+  }
+
+  function throwingCause<T extends Error>(error: T): T {
+    Object.defineProperty(error, "cause", {
+      get() {
+        throw new Error("cause getter failed");
+      },
+    });
+    return error;
+  }
+
+  test.each([
+    [
+      "a throwing cause getter",
+      () => throwingCause(new ConnectError("restarting", Code.Unavailable)),
+    ],
+    [
+      "a nested throwing cause getter",
+      () =>
+        new ConnectError(
+          "restarting",
+          Code.Unavailable,
+          undefined,
+          undefined,
+          throwingCause(new Error("inner")),
+        ),
+    ],
+  ])(
+    "reconnects with the original error as the gap cause after %s",
+    async (_name, makeError) => {
+      const clock = new RecordingClock();
+      const error = makeError();
+      const { caller, counts } = failingCaller([error]);
+      const events = watchQueue(caller, { organizationId: ORG, clock });
+
+      const gap = (await events.next()).value;
+      expect(gap).toMatchObject({
+        kind: WatchQueueEventKind.Gap,
+        failures: 1,
+        delayMs: 1000,
+      });
+      expect(gap?.kind === WatchQueueEventKind.Gap && gap.cause).toBe(error);
+      expect(clock.sleeps).toEqual([1000]);
+      expect((await events.next()).value).toMatchObject({
+        kind: WatchQueueEventKind.Request,
+      });
+      expect(counts.streams).toBe(2);
+      await events.return();
+    },
+  );
+
+  test("stops on a terminal status whose cause getter throws", async () => {
+    const clock = new RecordingClock();
+    const error = throwingCause(
+      new ConnectError("no access", Code.PermissionDenied),
+    );
+    const { caller, counts } = failingCaller([error]);
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    await expect(events.next()).rejects.toBe(error);
+    expect(clock.sleeps).toEqual([]);
+    expect(counts.streams).toBe(1);
+  });
+
+  test("stops on a readable wrapped configuration error", async () => {
+    const clock = new RecordingClock();
+    const error = new ConnectError(
+      "no token",
+      Code.Unavailable,
+      undefined,
+      undefined,
+      new Error("interceptor failed", {
+        cause: new SandRunConfigError("no token"),
+      }),
+    );
+    const { caller, counts } = failingCaller([error]);
+    const events = watchQueue(caller, { organizationId: ORG, clock });
+
+    await expect(events.next()).rejects.toBe(error);
+    expect(clock.sleeps).toEqual([]);
+    expect(counts.streams).toBe(1);
+  });
+
   test("reads both responses in order when the signal stays active", async () => {
     const { caller } = recordingCaller(firstRequest, () => bufferedRequest);
     const events = watchQueue(caller, {

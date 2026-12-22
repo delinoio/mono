@@ -224,7 +224,7 @@ func (h DeviceHandler) RevokeEnrollmentToken(ctx context.Context, req *connect.R
 // deviceSelect selects a device with its allocation: the resources of its
 // CREATING, RUNNING, PAUSED and DELETING sandboxes by stored agent state.
 const deviceSelect = `SELECT d.device_id::text, d.organization_id::text, d.name, d.state, d.host_os, d.arch, d.agent_version,
-	d.update_state, d.capabilities, d.limit_vcpu_count, d.limit_memory_mib, d.limit_disk_gib, d.vcpu_overcommit_percent,
+	d.update_state, d.capabilities, d.limit_vcpu_count, d.limit_memory_mib, d.limit_disk_gib, d.vcpu_overcommit_percent, d.limits_revision,
 	d.create_time, d.last_seen_time, d.pending_idle_since,
 	COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0)
 	FROM devices d LEFT JOIN LATERAL (
@@ -251,9 +251,9 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 	var created time.Time
 	var lastSeen, pendingIdle *time.Time
 	var alloc ownsandv1.DeviceAllocation
-	var vcpuTotal int64
+	var vcpuTotal, limitsRevision int64
 	if err := row.Scan(&d.DeviceId, &d.OrganizationId, &d.Name, &state, &hostOS, &arch, &d.AgentVersion, &update, &caps,
-		&limits.VcpuCount, &limits.MemoryMib, &limits.DiskGib, &limits.VcpuOvercommitPercent,
+		&limits.VcpuCount, &limits.MemoryMib, &limits.DiskGib, &limits.VcpuOvercommitPercent, &limitsRevision,
 		&created, &lastSeen, &pendingIdle, &vcpuTotal, &alloc.MemoryMib, &alloc.DiskGib, &alloc.MacosGuestCount); err != nil {
 		return nil, err
 	}
@@ -271,6 +271,7 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 		d.Capabilities.DiskSetupCompleteSandboxIds = nil
 	}
 	d.Limits = &limits
+	d.LimitsRevision = &limitsRevision
 	// The exact value goes in the int64 field. The int32 field stays for v1
 	// clients and is capped, because a plain conversion would wrap a valid
 	// limit above 2147483647 to a negative number.
@@ -395,6 +396,8 @@ func (h DeviceHandler) ReplaceDeviceLimits(ctx context.Context, req *connect.Req
 // setDeviceLimits is the shared write path of UpdateDeviceLimits and
 // ReplaceDeviceLimits: authorization, device ID and limit validation, the
 // update, the configuration event and the audit record in one transaction.
+// The update also increments limits_revision, so the response and every later
+// read carry an ordering token that tells a client which limits are newer.
 // The resolve callback runs after the authorization and ID checks and before
 // any write, and validates the request values.
 func (h DeviceHandler) setDeviceLimits(ctx context.Context, rawOrgID, rawDeviceID string, preserveOvercommit bool, resolve func() (*ownsandv1.DeviceLimits, error)) (*ownsandv1.Device, error) {
@@ -433,7 +436,8 @@ func (h DeviceHandler) setDeviceLimits(ctx context.Context, rawOrgID, rawDeviceI
 				return errInvalid(err)
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE devices SET limit_vcpu_count = $3, limit_memory_mib = $4, limit_disk_gib = $5, vcpu_overcommit_percent = $6
+		tag, err := tx.Exec(ctx, `UPDATE devices SET limit_vcpu_count = $3, limit_memory_mib = $4, limit_disk_gib = $5, vcpu_overcommit_percent = $6,
+			limits_revision = limits_revision + 1
 			WHERE organization_id = $1 AND device_id = $2 AND state <> $7`,
 			orgID, deviceID, limits.GetVcpuCount(), limits.GetMemoryMib(), limits.GetDiskGib(), limits.GetVcpuOvercommitPercent(), removed)
 		if err != nil {

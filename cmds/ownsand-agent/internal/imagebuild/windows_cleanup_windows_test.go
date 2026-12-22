@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,41 @@ func (r *scriptRemovalRunner) run(ctx context.Context, command []string) (int64,
 		r.removed = true
 	}
 	return code, nil
+}
+
+// heldStep is one command of the cleanup that names the held answer file.
+type heldStep string
+
+const (
+	heldProbePresent heldStep = "probe: present"
+	heldProbeOther   heldStep = "probe: no presence"
+	heldDelete       heldStep = "delete"
+)
+
+// heldFileRunner wraps a guestExec for the held-file case. It records the
+// probes and the delete attempts of the held file, so that a cleanup timeout
+// that comes before the delete and its check does not pass the test. The
+// cleanup runs its commands one at a time, so the field needs no lock.
+type heldFileRunner struct {
+	inner  guestExec
+	probe  string // the cmd.exe argument of the probe of the held file
+	remove string // the cmd.exe argument of the delete of the held file
+	steps  []heldStep
+}
+
+func (r *heldFileRunner) run(ctx context.Context, command []string) (int64, error) {
+	code, err := r.inner(ctx, command)
+	switch command[2] {
+	case r.probe:
+		step := heldProbeOther
+		if err == nil && code == setupProbePresent {
+			step = heldProbePresent
+		}
+		r.steps = append(r.steps, step)
+	case r.remove:
+		r.steps = append(r.steps, heldDelete)
+	}
+	return code, err
 }
 
 type cleanupFixture struct {
@@ -151,9 +187,22 @@ func TestCleanupSetupFilesWindowsFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer h.Close()
-		err = f.cleanup(t.Context(), time.Second)
+		runner := &heldFileRunner{
+			inner:  localCmdRunner(f.dir),
+			probe:  setupProbeCommand(f.targets.Answers[1])[2],
+			remove: setupRemoveCommand(f.targets.Answers[1])[2],
+		}
+		// The held file never goes away, so this case always takes the whole
+		// timeout. It is long enough for a slow host to run the commands up to
+		// the probe that follows the first delete.
+		err = cleanupSetupFiles(t.Context(), discardLogger(), runner.run, f.targets, 10*time.Second, 50*time.Millisecond)
 		if !errors.Is(err, ErrSetupCleanup) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), f.targets.Answers[1]) {
 			t.Fatalf("error = %v, want a setup-cleanup timeout for the held file", err)
+		}
+		// The timeout counts only after a delete ran and left the file.
+		want := []heldStep{heldProbePresent, heldDelete, heldProbePresent}
+		if got := runner.steps; len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+			t.Fatalf("held-file steps = %q, want a start of %q", got, want)
 		}
 		if strings.Contains(err.Error(), "synthetic-secret-content") {
 			t.Error("the error includes answer-file contents")

@@ -5,10 +5,15 @@
 package dataplane
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
+	"github.com/delinoio/mono/go/ownsand/datapath"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 // teardownRecorder collects the errors that a relay teardown reports, so a
@@ -152,4 +157,160 @@ func TestRelayTeardownReportsUnjoinableAction(t *testing.T) {
 			waitJoined(t, "the gated action", done)
 		})
 	}
+}
+
+// returnAtOnceDispatcher is a dataplane Dispatcher that returns from Handle
+// without accepting or sending anything. finished closes when Handle returns.
+type returnAtOnceDispatcher struct{ finished chan struct{} }
+
+func (d *returnAtOnceDispatcher) Handle(context.Context, ops.Request, ops.Sink) ops.Outcome {
+	defer close(d.finished)
+	return ops.Outcome{}
+}
+
+func (d *returnAtOnceDispatcher) ExecEnded(string) bool { return false }
+
+// requestWorkerFixture starts a relay request worker whose dispatcher returns
+// at once. A worker that is held by hold then still runs after the dispatcher
+// returned and after the worker ended the stream, like a worker that has not
+// finished its tail. The returned channels close when the dispatcher returned
+// and when the worker finished.
+func requestWorkerFixture(t *testing.T, hold <-chan struct{}) (f *revokeFixture, st *rstream, dispatched, worker <-chan struct{}) {
+	t.Helper()
+	f = newRevokeFixture(t, 4)
+	g, streams := f.grant(time.Hour, time.Now(), 1)
+	st = streams[0]
+	st.send, _ = datapath.NewSendWindow(1 << 20)
+	st.recv, _ = datapath.NewReceiveWindow(f.r.limits.StreamReceiveWindow)
+	f.c.credit = f.r.limits.StreamReceiveWindow
+	d := &returnAtOnceDispatcher{finished: make(chan struct{})}
+	f.r.d.opts.Dispatcher = d
+	worker = watchRelayRequestWorker(f.r, hold)
+	req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}}
+	f.r.onFrame(f.c, datapath.MustNewFrame(st.id, g.sandboxID, req))
+	waitJoined(t, "the dispatcher", d.finished)
+	// The worker ends the stream after the dispatcher returned.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.r.mu.Lock()
+		ended := st.ended
+		f.r.mu.Unlock()
+		if ended {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker did not end the stream")
+		}
+	}
+	return f, st, d.finished, worker
+}
+
+// TestRunRelayTeardownJoinsHeldRequestWorker checks that a teardown joins the
+// request worker itself: the dispatcher has returned and the stream has ended,
+// yet the teardown returns only after the gate that holds the worker opened.
+func TestRunRelayTeardownJoinsHeldRequestWorker(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	f, st, dispatched, worker := requestWorkerFixture(t, hold)
+	// A failed assertion must not leave the worker behind.
+	t.Cleanup(func() {
+		release()
+		waitJoined(t, "the held request worker", worker)
+	})
+
+	// The two signals that the old fixture joined are ready while the worker runs.
+	select {
+	case <-dispatched:
+	default:
+		t.Fatal("the dispatcher did not return")
+	}
+	select {
+	case <-worker:
+		t.Fatal("the worker finished before its gate opened")
+	default:
+	}
+
+	rec := &teardownRecorder{TB: t}
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		runRelayTeardown(rec, f, nil, []*rstream{st}, 5*time.Second, dispatched, worker)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("the teardown returned while the request worker still ran")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	waitJoined(t, "the teardown", returned)
+	select {
+	case <-worker:
+	default:
+		t.Fatal("the teardown returned before the worker finished")
+	}
+	if errs := rec.errors(); len(errs) != 0 {
+		t.Fatalf("teardown reported %v", errs)
+	}
+}
+
+// TestRunRelayTeardownReportsHeldRequestWorker checks the failure cleanup:
+// a request worker that stays held yields a bounded teardown error and not a
+// hang, although the dispatcher returned and the stream ended. The test then
+// releases the worker and joins it.
+func TestRunRelayTeardownReportsHeldRequestWorker(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	f, st, dispatched, worker := requestWorkerFixture(t, hold)
+	t.Cleanup(func() {
+		release()
+		waitJoined(t, "the held request worker", worker)
+	})
+
+	rec := &teardownRecorder{TB: t}
+	begin := time.Now()
+	runRelayTeardown(rec, f, nil, []*rstream{st}, 100*time.Millisecond, dispatched, worker)
+	if elapsed := time.Since(begin); elapsed > 4*time.Second {
+		t.Fatalf("the teardown took %v, want it bounded by its deadline", elapsed)
+	}
+	if errs := rec.errors(); len(errs) != 1 {
+		t.Fatalf("teardown reported %v, want one error for the held worker", errs)
+	}
+	select {
+	case <-worker:
+		t.Fatal("the worker finished before its gate opened")
+	default:
+	}
+	release()
+	waitJoined(t, "the released request worker", worker)
+}
+
+// TestRunRelayTeardownWithoutWorkerJoinMissesHeldWorker documents why the
+// fixture needs the worker join: the dispatcher's return and the ended stream
+// alone let the teardown finish while the worker still runs.
+func TestRunRelayTeardownWithoutWorkerJoinMissesHeldWorker(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	f, st, dispatched, worker := requestWorkerFixture(t, hold)
+	t.Cleanup(func() {
+		release()
+		waitJoined(t, "the held request worker", worker)
+	})
+
+	rec := &teardownRecorder{TB: t}
+	runRelayTeardown(rec, f, nil, []*rstream{st}, 5*time.Second, dispatched)
+	if errs := rec.errors(); len(errs) != 0 {
+		t.Fatalf("teardown reported %v", errs)
+	}
+	select {
+	case <-worker:
+		t.Fatal("the worker finished before its gate opened")
+	default:
+	}
+	release()
+	waitJoined(t, "the released request worker", worker)
 }

@@ -3,19 +3,25 @@
 package sandrun
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sys/windows"
@@ -418,6 +424,69 @@ func TestWindowsGuestApplyLinkFailureNamesLinkAndTarget(t *testing.T) {
 	err := linkApplyFailure(out, link, target)
 	if err == nil || !strings.Contains(err.Error(), link) || !strings.Contains(err.Error(), target) {
 		t.Fatalf("link failure = %v, want an error that names %q and %q", err, link, target)
+	}
+}
+
+// TestWindowsGuestSyncKeepsFilesOutsideWorkspace seeds each guest metadata
+// store with a path that has no slash-separated ".." element but that Windows
+// resolves outside the workspace. An invalid manifest entry is ignored. An
+// invalid pending update list or created-file record stops the sync.
+func TestWindowsGuestSyncKeepsFilesOutsideWorkspace(t *testing.T) {
+	digest := sha256.Sum256([]byte("fixture"))
+	for _, escape := range []string{`..\outside.txt`, `missing/..\..\outside.txt`} {
+		for _, store := range []string{"manifest", "pending update list", "created-file record"} {
+			t.Run(store+" "+escape, func(t *testing.T) {
+				c, srv, org := newTestClient(t, "")
+				ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+				ws := ds.GetWorkspacePath()
+				outside := filepath.Join(filepath.Dir(ws), "outside.txt")
+				writeWindowsFixtureFile(t, outside)
+				writeWindowsFixtureFile(t, filepath.Join(ws, "managed.txt"))
+
+				files := map[string]manifestEntry{"managed.txt": {Mode: modeFile}}
+				if store == "manifest" {
+					files[escape] = manifestEntry{Mode: modeFile}
+				}
+				body, err := json.Marshal(manifest{Version: manifestVersion, PathsValidated: true, Files: files})
+				if err != nil {
+					t.Fatal(err)
+				}
+				seeds := map[string][]byte{manifestSuffix: body}
+				switch store {
+				case "pending update list":
+					seeds[pendingUpdatesSuffix] = []byte(escape + "\x00")
+				case "created-file record":
+					seeds[createdFilesSuffix] = []byte(escape + "\x00" + hex.EncodeToString(digest[:]) + "\x00")
+				}
+				for suffix, data := range seeds {
+					if err := os.WriteFile(guestSibling(ds, suffix), data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				res, err := c.Sync(t.Context(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: newRepo(t, nil, nil, "")})
+				if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "fixture" {
+					t.Errorf("file outside the workspace = %q, %v; sync = %+v, %v", got, readErr, res, err)
+				}
+				if store == "manifest" {
+					if err != nil || res.Deleted != 1 {
+						t.Fatalf("sync = %+v, %v, want one managed deletion", res, err)
+					}
+					requireRemoved(t, filepath.Join(ws, "managed.txt"))
+					if files := guestManifest(t, ds).Files; len(files) != 0 {
+						t.Errorf("manifest keeps entries: %+v", files)
+					}
+					return
+				}
+				if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("sync = %+v, %v, want failed_precondition", res, err)
+				}
+				readGuest(t, ds, "managed.txt")
+				if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("sync lock should be released, stat returned %v", err)
+				}
+			})
+		}
 	}
 }
 
@@ -830,6 +899,15 @@ func TestWindowsGuestInspect(t *testing.T) {
 		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
 		"other", "other", "other",
 	}
+	if got := runWindowsInspect(t, ws, entries); !slices.Equal(got, want) {
+		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// runWindowsInspect runs the production inspect command on entries of the
+// workspace ws and returns its result lines.
+func runWindowsInspect(t *testing.T, ws string, entries []string) []string {
+	t.Helper()
 	scratch := t.TempDir()
 	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
 	if err := os.WriteFile(list, pathList(entries, true), 0o644); err != nil {
@@ -852,8 +930,207 @@ func TestWindowsGuestInspect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
+	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+}
+
+// disableWindowsPrivileges disables the named privileges of the test process,
+// which its child processes inherit, until the test ends. A privilege that the
+// process does not hold stays as it is. The token belongs to the whole process,
+// so a test that calls this must not run in parallel.
+func disableWindowsPrivileges(t *testing.T, names ...string) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = token.Close() })
+	for _, name := range names {
+		wide, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disabled := windows.Tokenprivileges{PrivilegeCount: 1}
+		if err := windows.LookupPrivilegeValue(nil, wide, &disabled.Privileges[0].Luid); err != nil {
+			t.Fatalf("look up %s: %v", name, err)
+		}
+		var previous windows.Tokenprivileges
+		var size uint32
+		if err := windows.AdjustTokenPrivileges(token, false, &disabled, uint32(unsafe.Sizeof(previous)), &previous, &size); err != nil {
+			t.Fatalf("disable %s: %v", name, err)
+		}
+		// previous lists the privilege only if the call changed it.
+		if previous.PrivilegeCount == 0 {
+			continue
+		}
+		t.Cleanup(func() {
+			if err := windows.AdjustTokenPrivileges(token, false, &previous, 0, nil, nil); err != nil {
+				t.Errorf("restore %s: %v", name, err)
+			}
+		})
+	}
+}
+
+// denyWindowsAccess denies the current user the icacls rights on path until the
+// returned function or the test cleanup runs.
+func denyWindowsAccess(t *testing.T, path, rights string) (restore func()) {
+	t.Helper()
+	// Workaround: the CI runs these tests from Git Bash, which enables the
+	// backup and restore privileges of an elevated account. An enabled
+	// privilege bypasses the deny entry. Remove this when every host that runs
+	// these tests starts them with both privileges disabled.
+	disableWindowsPrivileges(t, "SeBackupPrivilege", "SeRestorePrivilege")
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := "*" + user.User.Sid.String()
+	icacls := func(args ...string) {
+		t.Helper()
+		// Not t.Context: it is already canceled when the cleanup runs.
+		ctx, cancel := context.WithTimeout(context.Background(), fixtureCommandTimeout)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "icacls.exe", append([]string{path}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("icacls %s %v: %v: %s", path, args, err, out)
+		}
+	}
+	restore = func() {
+		t.Helper()
+		// The test can have removed the entry after it restored the access.
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		icacls("/remove:d", sid)
+	}
+	t.Cleanup(restore)
+	icacls("/deny", sid+":("+rights+")")
+	return restore
+}
+
+// denyWindowsAttributes makes the attribute lookup of path fail. NTFS grants
+// that lookup through either the entry or the listing right of its parent, so
+// both are denied. It confirms that the denial takes effect.
+func denyWindowsAttributes(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	// Deny the entry first. icacls can open it again only after its parent is
+	// listable, so the restore and the cleanups run in the reverse order.
+	restoreEntry := denyWindowsAccess(t, path, "RA")
+	restoreParent := denyWindowsAccess(t, filepath.Dir(path), "RD")
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.GetFileAttributes(name); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("attribute lookup of %s = %v, want access denied", path, err)
+	}
+	return func() {
+		restoreParent()
+		restoreEntry()
+	}
+}
+
+func writeWindowsWorkspaceFile(t *testing.T, ws, rel, contents string) {
+	t.Helper()
+	path := filepath.Join(ws, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWindowsGuestInspectAccessDenied checks that a lookup that Windows denies
+// is not reported as absence, for the path itself and for one of its parents.
+func TestWindowsGuestInspectAccessDenied(t *testing.T) {
+	ws := t.TempDir()
+	writeWindowsWorkspaceFile(t, ws, "locked/file.txt", "file")
+	writeWindowsWorkspaceFile(t, ws, "locked/dir/child.txt", "child")
+	writeWindowsWorkspaceFile(t, ws, "unreadable.txt", "secret")
+	denyWindowsAttributes(t, filepath.Join(ws, "locked", "file.txt"))
+	denyWindowsAttributes(t, filepath.Join(ws, "locked", "dir"))
+	denyWindowsAccess(t, filepath.Join(ws, "unreadable.txt"), "RD")
+
+	entries := []string{
+		"hlocked/file.txt", "elocked/file.txt", "hlocked/dir/child.txt", "elocked/dir/child.txt",
+		"hlocked/dir", "hunreadable.txt", "eunreadable.txt",
+		// Windows still confirms absence in a directory that it cannot list.
+		"elocked/missing.txt", "hlocked/missing/child.txt", "emissing.txt",
+	}
+	want := []string{
+		"unverified", "unverified", "unverified", "unverified",
+		"unverified", "unverified", "file",
+		"absent", "absent", "absent",
+	}
+	if got := runWindowsInspect(t, ws, entries); !slices.Equal(got, want) {
 		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestWindowsGuestInspectLongPath checks paths that exceed MAX_PATH, which
+// Windows PowerShell 5.1 can report as not found although they exist. An
+// existing file must be hashed, because an unverified file that an earlier
+// failed sync created stops a sync that changes it.
+func TestWindowsGuestInspectLongPath(t *testing.T) {
+	ws := t.TempDir()
+	segment := strings.Repeat("d", 100)
+	parent := strings.Join([]string{segment, segment, segment}, "/")
+	long := parent + "/file.txt"
+	writeWindowsWorkspaceFile(t, ws, long, "long")
+
+	got := runWindowsInspect(t, ws, []string{
+		"h" + long, "e" + long, "h" + parent, "h" + parent + "/missing.txt", "emissing/" + long,
+	})
+	want := []string{"file " + digestOf("long"), "file", "other", "absent", "absent"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("long paths = %q, want %q", got, want)
+	}
+}
+
+// TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails denies the inspect
+// command access to a file that a failed sync created. The sync must keep the
+// file and its record until a later sync can inspect the path again.
+func TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails(t *testing.T) {
+	const rel, contents = "gen/new.txt", "created by the failed sync"
+	for _, tc := range []struct {
+		name string
+		// denied is the workspace entry whose lookup Windows denies.
+		denied string
+	}{
+		{name: "file", denied: rel},
+		{name: "parent", denied: "gen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+			f := &createdFixture{c: c, srv: srv, ds: ds, ws: ds.GetWorkspacePath()}
+			f.dir = newRepo(t, map[string]string{createdTracked: "alpha"}, nil, "")
+			f.params = SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: f.dir}
+			if _, err := c.Sync(t.Context(), f.params); err != nil {
+				t.Fatal(err)
+			}
+			f.before = guestManifest(t, ds)
+			writeWindowsWorkspaceFile(t, f.dir, rel, contents)
+			f.failManifestWrite()
+			f.requireFailedSync(t, c, connect.CodePermissionDenied)
+			f.requireGuestFile(t, rel, contents)
+			f.removeLocal(t, rel)
+
+			restore := denyWindowsAttributes(t, filepath.Join(f.ws, filepath.FromSlash(tc.denied)))
+			res, err := f.freshClient(t).Sync(t.Context(), f.params)
+			if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+				t.Fatalf("sync with denied lookup = %+v, %v", res, err)
+			}
+			f.requireRecordOwns(t, rel, contents)
+
+			restore()
+			f.requireGuestFile(t, rel, contents)
+			res, err = f.freshClient(t).Sync(t.Context(), f.params)
+			if err != nil || res.Deleted != 1 || res.Uploaded != 0 {
+				t.Fatalf("retry = %+v, %v, want one deletion", res, err)
+			}
+			f.requireGuestAbsent(t, rel)
+			f.requireNoRecoveryData(t)
+		})
 	}
 }
 
@@ -904,7 +1181,9 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 	hiddenDir := mkdir("hidden-dir")
 	setWindowsHidden(t, hiddenDir)
 
-	probe := func(t *testing.T, path string) (string, int) {
+	// probe returns the output, the exit code, and the path that the command
+	// uses for the archive of a directory.
+	probe := func(t *testing.T, path string) (string, int, string) {
 		t.Helper()
 		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
 		if err != nil {
@@ -919,12 +1198,12 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		var exit *exec.ExitError
 		switch {
 		case res.Err == nil:
-			return strings.TrimSpace(string(res.Stdout)), 0
+			return strings.TrimSpace(string(res.Stdout)), 0, archive
 		case errors.As(res.Err, &exit):
-			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode()
+			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode(), archive
 		default:
 			t.Fatal(res.Err)
-			return "", 0
+			return "", 0, ""
 		}
 	}
 
@@ -939,23 +1218,52 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		{name: "missing file", path: filepath.Join(root, "missing.txt"), code: exitNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code := probe(t, tc.path)
+			out, code, _ := probe(t, tc.path)
 			if code != tc.code || out != tc.want {
 				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
 			}
 		})
 	}
-	// The archive size depends on the tar.exe version, so a directory only
-	// has to report the `dir` kind with a numeric size.
+	// The archive size depends on the tar.exe version, so a directory reports
+	// the size of the archive that this run wrote, not a fixed number.
 	for _, tc := range []struct{ name, path string }{
 		{name: "visible directory", path: visibleDir},
 		{name: "hidden directory", path: hiddenDir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code := probe(t, tc.path)
-			kind, size, _ := strings.Cut(out, " ")
-			if n, err := strconv.ParseInt(size, 10, 64); code != 0 || kind != "dir" || err != nil || n <= 0 {
-				t.Fatalf("probe = %q exit %d, want a dir kind with a positive size", out, code)
+			out, code, archive := probe(t, tc.path)
+			info, err := os.Stat(archive)
+			if err != nil {
+				t.Fatalf("probe = %q exit %d, no archive: %v", out, code, err)
+			}
+			if want := "dir " + strconv.FormatInt(info.Size(), 10); code != 0 || out != want {
+				t.Fatalf("probe = %q exit %d, want %q exit 0", out, code, want)
+			}
+			file, err := os.Open(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			contents := map[string]string{}
+			for tr := tar.NewReader(file); ; {
+				header, err := tr.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if header.Typeflag != tar.TypeReg {
+					continue
+				}
+				body, err := io.ReadAll(tr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				contents[path.Clean(header.Name)] = string(body)
+			}
+			if got, ok := contents["inner.txt"]; !ok || got != "inner" {
+				t.Fatalf("archive files = %q, want inner.txt with content %q", contents, "inner")
 			}
 		})
 	}

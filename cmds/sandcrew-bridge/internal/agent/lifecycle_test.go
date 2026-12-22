@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"errors"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -23,7 +25,11 @@ type fakeBackend struct {
 	termEnds bool
 	termErr  error
 	exitOn   syscall.Signal // a signal that makes the leader exit, or 0
-	retained bool
+	// observed is how observe ends. For observationLost, the Exit sent on
+	// exitCh ends observe and reapLost returns it.
+	observed observation
+	lostExit Exit
+	lostGate chan struct{} // when set, reapLost blocks until it closes
 
 	mu         sync.Mutex
 	ops        []string
@@ -32,7 +38,7 @@ type fakeBackend struct {
 }
 
 func newFakeBackend(t *testing.T) *fakeBackend {
-	return &fakeBackend{t: t, exitCh: make(chan Exit, 1), retained: true}
+	return &fakeBackend{t: t, exitCh: make(chan Exit, 1), observed: observationRetained}
 }
 
 func (b *fakeBackend) record(op string) {
@@ -42,10 +48,16 @@ func (b *fakeBackend) record(op string) {
 	}
 }
 
-func (b *fakeBackend) observe() (Exit, bool) {
+func (b *fakeBackend) observe() (Exit, observation, error) {
 	exit := <-b.exitCh
-	return exit, b.retained
+	if b.observed == observationLost {
+		b.lostExit = exit
+		return Exit{}, b.observed, errObservationLost
+	}
+	return exit, b.observed, nil
 }
+
+var errObservationLost = errors.New("synthetic observation loss")
 
 func (b *fakeBackend) othersAlive() bool {
 	b.mu.Lock()
@@ -78,6 +90,18 @@ func (b *fakeBackend) release() {
 	defer b.mu.Unlock()
 	b.released++
 	b.ops = append(b.ops, "release")
+}
+
+// reapLost counts as the release: the identity is not safe to use from here.
+func (b *fakeBackend) reapLost() Exit {
+	b.mu.Lock()
+	b.released++
+	b.ops = append(b.ops, "reap-lost")
+	b.mu.Unlock()
+	if b.lostGate != nil {
+		<-b.lostGate
+	}
+	return b.lostExit
 }
 
 func (b *fakeBackend) setMembers(n int) {
@@ -272,7 +296,7 @@ func TestLifecycleSignalErrorFallsBackToSIGKILL(t *testing.T) {
 		// stop ends the leader with SIGKILL and does not wait for a grace.
 		b := newFakeBackend(t)
 		b.termErr = syscall.ENOTSUP
-		b.retained = false
+		b.observed = observationReaped
 		p := newExecProcess(b)
 		start := time.Now()
 		<-p.Kill()
@@ -286,5 +310,62 @@ func TestLifecycleSignalErrorFallsBackToSIGKILL(t *testing.T) {
 		if exit := p.Wait(); exit.Signal != "killed" {
 			t.Fatalf("Wait() = %+v, want SIGKILL", exit)
 		}
+	})
+}
+
+func TestLifecycleLostObservationSendsNoGroupOperation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newFakeBackend(t)
+		b.members = 1
+		b.observed = observationLost
+		p := newExecProcess(b)
+		want := Exit{Code: -1, Signal: "wait: no child processes"}
+		start := time.Now()
+		b.exitCh <- want
+		if exit := p.Wait(); exit != want {
+			t.Fatalf("Wait() = %+v, want %+v", exit, want)
+		}
+		<-p.Kill()
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("stop took %s, want no grace", elapsed)
+		}
+		if ops := b.opsCopy(); !slices.Equal(ops, []string{"reap-lost"}) {
+			t.Fatalf("ops = %v, want only the reap", ops)
+		}
+		if err := p.observationLoss(); !errors.Is(err, errObservationLost) {
+			t.Fatalf("observationLoss() = %v", err)
+		}
+		b.check(1)
+	})
+}
+
+func TestLifecycleLostObservationRevokesAnActiveStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		withGrace(t, 5*time.Second)
+		b := newFakeBackend(t)
+		b.members = 1 // ignores SIGTERM
+		b.observed = observationLost
+		b.lostGate = make(chan struct{})
+		p := newExecProcess(b)
+		stopped := p.Kill()
+		synctest.Wait()
+		b.exitCh <- Exit{Code: 2}
+		synctest.Wait()
+		// The stop is still active while the reap runs. Its escalation
+		// after the grace period must not reach the group.
+		time.Sleep(2 * killGrace)
+		synctest.Wait()
+		if ops := b.opsCopy(); !slices.Equal(ops, []string{"terminated", "reap-lost"}) {
+			t.Fatalf("ops = %v, want no group operation after the revocation", ops)
+		}
+		close(b.lostGate)
+		<-stopped
+		if exit := p.Wait(); exit != (Exit{Code: 2}) {
+			t.Fatalf("Wait() = %+v, want code 2", exit)
+		}
+		if ops := b.opsCopy(); !slices.Equal(ops, []string{"terminated", "reap-lost"}) {
+			t.Fatalf("ops = %v, want no later group operation", ops)
+		}
+		b.check(1)
 	})
 }

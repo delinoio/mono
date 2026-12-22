@@ -9,7 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { clone } from "@bufbuild/protobuf";
-import type { Transport } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { QueryClient } from "@tanstack/react-query";
 import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   DeviceSchema,
@@ -309,6 +310,98 @@ describe("create sandbox device options", () => {
         "studio-mac (Offline)",
         "build-box-1 (Offline)",
       ]);
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "keep the submitted text while the attempt is locked",
+    async () => {
+      const mock = createMockTransport();
+      // Changes to the live inventory after the user submits.
+      let changed = false;
+      const createRequests: CreateSandboxRequest[] = [];
+      let failCreate!: () => void;
+      const createHeld = new Promise<void>((resolve) => {
+        failCreate = resolve;
+      });
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "CreateSandbox") {
+            createRequests.push(rest[3] as CreateSandboxRequest);
+            await createHeld;
+            throw new ConnectError("lost response", Code.Unavailable);
+          }
+          const response = await mock.unary(method, ...rest);
+          if (method.name !== "ListDevices" || !changed) return response;
+          const { devices } = response.message as ListDevicesResponse;
+          const buildBox = devices.find(
+            (d) => d.deviceId === MOCK_IDS.buildBox,
+          )!;
+          const offline = clone(DeviceSchema, buildBox);
+          offline.state = DeviceState.OFFLINE;
+          const duplicate = clone(DeviceSchema, offline);
+          duplicate.deviceId = DUPLICATE_ID;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              devices: [
+                ...devices.map((d) => (d === buildBox ? offline : d)),
+                duplicate,
+              ],
+            },
+          } as typeof response;
+        },
+      };
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport,
+        queryClient,
+      });
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Create sandbox" }),
+        );
+      });
+      await settle(60);
+      const dialog = await screen.findByRole("dialog", {
+        name: "Create a sandbox",
+      });
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      await openOptions(picker);
+      await chooseOption("build-box-1 (Online)");
+      await create(dialog);
+      expect(createRequests).toHaveLength(1);
+
+      changed = true;
+      await act(() => queryClient.refetchQueries());
+      await settle(60);
+      expect(picker.textContent).toBe("build-box-1 (Online)");
+
+      await act(async () => {
+        failCreate();
+      });
+      const retry = await within(dialog).findByRole(
+        "button",
+        { name: "Retry original request" },
+        WAIT,
+      );
+      expect(picker.textContent).toBe("build-box-1 (Online)");
+
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      await settle(60);
+      expect(createRequests).toHaveLength(2);
+      expect(createRequests[1]).toEqual(createRequests[0]);
+      expect(createRequests[0]!.placement?.deviceId).toBe(MOCK_IDS.buildBox);
     },
     TEST_BUDGET_MS,
   );

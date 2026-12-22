@@ -6,19 +6,41 @@
 // replaces `http.request` before the preflight starts. Every port refuses the
 // connection unless `FAKE_PORTLESS_PROBE` (a JSON object that maps a port to
 // "portless", "unrelated", "silent" or "refused") says otherwise.
+//
+// The stub also replaces the Windows `netstat` lookup of the preflight. Its
+// table is empty unless `FAKE_PORTLESS_NETSTAT` (a JSON object that maps a
+// local address to the listening PID, or the string "failing") says otherwise.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const fakeProbe = `
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
-import { dirname, sep } from "node:path";
+import { basename, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+const execFile = childProcess.execFile;
+const fakeExecFile = (...args) => execFile(...args);
+fakeExecFile[promisify.custom] = async (file, args, options) => {
+  if (basename(file) !== "netstat.exe") {
+    return execFile[promisify.custom](file, args, options);
+  }
+  assert.deepEqual(args, ["-ano", "-p", "tcp"]);
+  const table = JSON.parse(process.env.FAKE_PORTLESS_NETSTAT ?? "{}");
+  if (table === "failing") throw new Error("netstat failed");
+  // The state column is translated, as on a localized Windows.
+  const rows = Object.entries(table).map(
+    ([address, pid]) => \`  TCP    \${address}    0.0.0.0:0    ABH\u00d6REN    \${pid}\`,
+  );
+  return { stdout: ["", ...rows, ""].join("\\r\\n"), stderr: "" };
+};
+childProcess.execFile = fakeExecFile;
 const fixtureRoot = dirname(fileURLToPath(import.meta.url));
 const lstat = fs.lstatSync;
 fs.lstatSync = (path, options) => {

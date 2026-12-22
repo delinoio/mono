@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -111,31 +112,47 @@ func requireWriteEntry(t *testing.T, m *writeManager, id string) *writeEntry {
 	return e
 }
 
-// failStagingClose makes every staging file close report EIO after the real
-// close. The callback can run on a server worker goroutine, where t.Fatalf
-// would end the worker without a result, so it records a real close failure
-// instead. The returned restore func reinstates the original close, is safe to
-// call more than once, and returns the recorded failure for the test goroutine
-// to assert.
-func failStagingClose(t *testing.T) func() error {
+// stagingCloseFailure is the manager-local close callback that failStagingClose
+// installs.
+type stagingCloseFailure struct {
+	m        *writeManager
+	original func(*os.File) error
+	mu       sync.Mutex
+	closeErr error
+}
+
+// failStagingClose makes every finish-stage staging file close of m report EIO
+// after the real close. The callback can run on a server worker goroutine,
+// where t.Fatalf would end the worker without a result, so it records a real
+// close failure instead. Install it before the finish starts: an admitted
+// finish keeps using the callback of its own manager even when its caller stops
+// waiting, so a caller that needs the original close back may call restore only
+// after the finish has returned. Otherwise leave the callback installed for the
+// lifetime of m.
+func failStagingClose(t *testing.T, m *writeManager) *stagingCloseFailure {
 	t.Helper()
-	var mu sync.Mutex
-	var closeErr error
-	closeFile := closeStagingFile
-	closeStagingFile = func(file *os.File) error {
-		if err := closeFile(file); err != nil {
-			mu.Lock()
-			closeErr = errors.Join(closeErr, err)
-			mu.Unlock()
+	f := &stagingCloseFailure{m: m, original: m.closeStaging}
+	m.closeStaging = func(file *os.File) error {
+		if err := f.original(file); err != nil {
+			f.mu.Lock()
+			f.closeErr = errors.Join(f.closeErr, err)
+			f.mu.Unlock()
 		}
 		return syscall.EIO
 	}
-	return func() error {
-		closeStagingFile = closeFile
-		mu.Lock()
-		defer mu.Unlock()
-		return closeErr
-	}
+	return f
+}
+
+// restore reinstates the original close on the manager. Call it only when no
+// finish of the manager can still run.
+func (f *stagingCloseFailure) restore() { f.m.closeStaging = f.original }
+
+// err returns the real close failure recorded by the callback, for the test
+// goroutine to assert.
+func (f *stagingCloseFailure) err() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closeErr
 }
 
 func wantOpError(t *testing.T, err error, code ownsandv1.ErrorCode, msg string) {
@@ -151,11 +168,13 @@ func (f *reopenFixture) stageAndFailClose(t *testing.T) {
 	if _, err := f.m.apply(f.chunk); err != nil {
 		t.Fatalf("first chunk: %v", err)
 	}
-	restoreClose := failStagingClose(t)
-	defer restoreClose()
+	closeFailure := failStagingClose(t, f.m)
 
+	// The apply call is synchronous, so no worker can use the callback after
+	// it returns and the original close can come back for the retry.
 	_, err := f.m.apply(f.finish)
-	if closeErr := restoreClose(); closeErr != nil {
+	closeFailure.restore()
+	if closeErr := closeFailure.err(); closeErr != nil {
 		t.Fatalf("close staging file before injecting EIO: %v", closeErr)
 	}
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "write: file system error")
@@ -170,9 +189,8 @@ func (f *reopenFixture) stageAndFailClose(t *testing.T) {
 	}
 }
 
-func TestWriteCloseClosesModeFile(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (closeStagingFile)
-	// that other tests read.
+func TestWriteCloseClosesModeFile(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the finish path keeps a duplicate staging handle on Unix")
 	}
@@ -183,14 +201,16 @@ func TestWriteCloseClosesModeFile(t *testing.T) { //nolint:paralleltest // See t
 		WriteId: chunk.GetWriteId(),
 		Finish:  &ownsandv1.WriteFileFinish{SizeBytes: int64(len(chunk.GetData()))},
 	}
-	restoreClose := failStagingClose(t)
-	defer restoreClose()
+	// The callback stays installed on the harness manager: if the bounded wait
+	// below ends before the worker, the worker still uses its own manager's
+	// callback.
+	closeFailure := failStagingClose(t, h.srv.writes)
 	// A bounded context makes a hung worker fail by deadline instead of blocking
 	// the test until the package timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := h.srv.applyWrite(ctx, finish)
-	if closeErr := restoreClose(); closeErr != nil {
+	if closeErr := closeFailure.err(); closeErr != nil {
 		t.Fatalf("close staging file before injecting EIO: %v", closeErr)
 	}
 	wantOpError(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "write: file system error")
@@ -217,9 +237,100 @@ func TestWriteCloseClosesModeFile(t *testing.T) { //nolint:paralleltest // See t
 	requireWriteArtifacts(t, h.srv, chunk, false)
 }
 
-func TestWriteFinishRetryReopensStagingFileAfterFailedClose(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (closeStagingFile)
-	// that other tests read.
+// finishRequest returns the finish of a write that writePartialTo staged.
+func finishRequest(chunk *ownsandv1.WriteFileRequest) *ownsandv1.WriteFileRequest {
+	return &ownsandv1.WriteFileRequest{
+		WriteId: chunk.GetWriteId(),
+		Finish:  &ownsandv1.WriteFileFinish{SizeBytes: int64(len(chunk.GetData()))},
+	}
+}
+
+// An admitted finish keeps the close callback of its own manager after the
+// caller stops waiting, and another manager is not affected by it.
+func TestWriteFinishUsesCloseCallbackOfItsOwnManager(t *testing.T) {
+	t.Parallel()
+	held := newHarness(t, nil)
+	other := newHarness(t, nil)
+	heldTarget := filepath.Join(t.TempDir(), "held")
+	otherTarget := filepath.Join(t.TempDir(), "other")
+	heldChunk := writePartialTo(t, held, heldTarget)
+	otherChunk := writePartialTo(t, other, otherTarget)
+
+	var heldCalls, otherCalls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	held.srv.writes.closeStaging = func(file *os.File) error {
+		heldCalls.Add(1)
+		close(entered)
+		<-release
+		return file.Close()
+	}
+	other.srv.writes.closeStaging = func(file *os.File) error {
+		otherCalls.Add(1)
+		return file.Close()
+	}
+
+	// The caller stops waiting while the admitted worker is held in its close.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	callerErr := make(chan error, 1)
+	go func() {
+		_, err := held.srv.applyWrite(ctx, finishRequest(heldChunk))
+		callerErr <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the held finish did not reach its close callback")
+	}
+	cancel()
+	select {
+	case err := <-callerErr:
+		if !errors.Is(err, context.Canceled) {
+			close(release)
+			t.Fatalf("caller after cancel: %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the caller kept waiting after its context ended")
+	}
+
+	// A separate manager finishes with its own callback while the first
+	// worker is still held.
+	if _, err := other.srv.applyWrite(context.Background(), finishRequest(otherChunk)); err != nil {
+		close(release)
+		t.Fatalf("finish on the other manager: %v", err)
+	}
+	if got, err := os.ReadFile(otherTarget); err != nil || string(got) != "partial" {
+		close(release)
+		t.Fatalf("other target: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(heldTarget); err != nil || string(got) != "old" {
+		close(release)
+		t.Fatalf("held target before release: %q %v", got, err)
+	}
+	if h, o := heldCalls.Load(), otherCalls.Load(); h != 1 || o != 1 {
+		close(release)
+		t.Fatalf("close calls: held manager %d, other manager %d, want 1 and 1", h, o)
+	}
+
+	// Release the held callback and wait for the admitted write to end before
+	// the state is inspected.
+	close(release)
+	if !waitWritesDrained(held, 10*time.Second) {
+		t.Fatal("the held write did not end after its callback was released")
+	}
+	if got, err := os.ReadFile(heldTarget); err != nil || string(got) != "partial" {
+		t.Fatalf("held target after release: %q %v", got, err)
+	}
+	if h, o := heldCalls.Load(), otherCalls.Load(); h != 1 || o != 1 {
+		t.Fatalf("close calls after release: held manager %d, other manager %d, want 1 and 1", h, o)
+	}
+}
+
+func TestWriteFinishRetryReopensStagingFileAfterFailedClose(t *testing.T) {
+	t.Parallel()
 	f := newReopenFixture(t, 0)
 	f.stageAndFailClose(t)
 
@@ -234,9 +345,8 @@ func TestWriteFinishRetryReopensStagingFileAfterFailedClose(t *testing.T) { //no
 	}
 }
 
-func TestWriteChunkReopensStagingFileAfterFailedClose(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test replaces package-level variables (closeStagingFile)
-	// that other tests read.
+func TestWriteChunkReopensStagingFileAfterFailedClose(t *testing.T) {
+	t.Parallel()
 	f := newReopenFixture(t, 0o444)
 	f.stageAndFailClose(t)
 
@@ -411,7 +521,8 @@ func TestWriteFinishRetiresUnverifiedPublication(t *testing.T) { //nolint:parall
 	}
 }
 
-func TestWriteFinishRetiresMissingStagingName(t *testing.T) { //nolint:paralleltest // Replaces closeStagingFile.
+func TestWriteFinishRetiresMissingStagingName(t *testing.T) {
+	t.Parallel()
 	f := newReopenFixture(t, 0o600)
 	if err := os.WriteFile(f.target, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
@@ -420,9 +531,8 @@ func TestWriteFinishRetiresMissingStagingName(t *testing.T) { //nolint:parallelt
 		t.Fatalf("first chunk: %v", err)
 	}
 	entry := f.entry(t)
-	closeFile := closeStagingFile
-	t.Cleanup(func() { closeStagingFile = closeFile })
-	closeStagingFile = func(file *os.File) error {
+	closeFile := f.m.closeStaging
+	f.m.closeStaging = func(file *os.File) error {
 		if err := closeFile(file); err != nil {
 			t.Fatal(err)
 		}

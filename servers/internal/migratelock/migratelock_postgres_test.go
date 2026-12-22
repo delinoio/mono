@@ -69,6 +69,22 @@ func newPoolDB(t *testing.T) (*sql.DB, *pgxpool.Pool, string) {
 	return sqlDB, pool, url
 }
 
+// dedicatedConn checks out the connection that a test locks on. The cleanup
+// releases it when the test ends early: pool.Close waits for every checked-out
+// connection, so a leaked one hangs the teardown. It runs before the cleanups of
+// newPoolDB because it is registered after them. Tests still close the
+// connection themselves where they assert on its release.
+func dedicatedConn(t *testing.T, sqlDB *sql.DB) *sql.Conn {
+	t.Helper()
+	conn, err := sqlDB.Conn(t.Context())
+	if err != nil {
+		t.Fatalf("take dedicated connection: %v", err)
+	}
+	// Close reports sql.ErrConnDone when the test already released it.
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
 func backendPID(t *testing.T, conn *sql.Conn) int {
 	t.Helper()
 	var pid int
@@ -107,10 +123,7 @@ func TestSessionUnlockFailureClosesPooledSession(t *testing.T) {
 	want := errors.New("simulated unlock failure")
 	locker := Wrap(pgLocker{unlockErr: want})
 
-	conn, err := sqlDB.Conn(t.Context())
-	if err != nil {
-		t.Fatalf("take dedicated connection: %v", err)
-	}
+	conn := dedicatedConn(t, sqlDB)
 	if err := locker.SessionLock(t.Context(), conn); err != nil {
 		t.Fatalf("SessionLock() = %v", err)
 	}
@@ -120,7 +133,7 @@ func TestSessionUnlockFailureClosesPooledSession(t *testing.T) {
 	}
 
 	// The synthetic unlock fails with a live, idle connection.
-	err = locker.SessionUnlock(t.Context(), conn)
+	err := locker.SessionUnlock(t.Context(), conn)
 	if !errors.Is(err, want) {
 		t.Fatalf("SessionUnlock() = %v, want the original unlock error", err)
 	}
@@ -149,10 +162,7 @@ func TestSessionUnlockSuccessKeepsSessionPooled(t *testing.T) {
 	sqlDB, pool, url := newPoolDB(t)
 	locker := Wrap(pgLocker{})
 
-	conn, err := sqlDB.Conn(t.Context())
-	if err != nil {
-		t.Fatalf("take dedicated connection: %v", err)
-	}
+	conn := dedicatedConn(t, sqlDB)
 	if err := locker.SessionLock(t.Context(), conn); err != nil {
 		t.Fatalf("SessionLock() = %v", err)
 	}
@@ -183,10 +193,7 @@ func TestSessionUnlockAfterParentCancelReleasesLockOnPooledSession(t *testing.T)
 	sqlDB, _, url := newPoolDB(t)
 	locker := Wrap(pgLocker{})
 
-	conn, err := sqlDB.Conn(t.Context())
-	if err != nil {
-		t.Fatalf("take dedicated connection: %v", err)
-	}
+	conn := dedicatedConn(t, sqlDB)
 	if err := locker.SessionLock(t.Context(), conn); err != nil {
 		t.Fatalf("SessionLock() = %v", err)
 	}
@@ -200,5 +207,39 @@ func TestSessionUnlockAfterParentCancelReleasesLockOnPooledSession(t *testing.T)
 	}
 	if !tryLockFromNewSession(t, url) {
 		t.Fatal("independent session could not take the lock after the detached unlock")
+	}
+}
+
+func TestDedicatedConnReleasedWhenTestEndsEarly(t *testing.T) {
+	t.Parallel()
+	// The parent owns the pool, so the check runs after the cleanups of the
+	// subtest and before the pool teardown.
+	sqlDB, pool, _ := newPoolDB(t)
+
+	var leaked *sql.Conn
+	t.Run("exit after acquisition", func(t *testing.T) {
+		leaked = dedicatedConn(t, sqlDB)
+		// SkipNow ends the test like Fatal does, without failing it.
+		t.SkipNow()
+	})
+	if leaked == nil {
+		t.Fatal("subtest did not acquire the dedicated connection")
+	}
+	if n := pool.Stat().AcquiredConns(); n != 0 {
+		// Release it, so that the pool cleanups do not hang.
+		_ = leaked.Close()
+		t.Fatalf("acquired connections after the early exit = %d, want 0", n)
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		_ = sqlDB.Close()
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pool did not close after the early exit")
 	}
 }

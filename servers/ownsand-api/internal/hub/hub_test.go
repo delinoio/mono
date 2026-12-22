@@ -862,3 +862,48 @@ func TestOnRegisterReportsEveryRegistrationUntilRemoved(t *testing.T) {
 		t.Fatalf("listener saw %d channels after its removal, want 3", len(seen))
 	}
 }
+
+func TestWaitersRefuseDeliveryAfterTheirLimit(t *testing.T) {
+	t.Parallel()
+	w := NewWaiters[string, int]()
+
+	expired := false
+	ch := w.Register("in-time")
+	w.LimitDelivery("in-time", func() bool { return expired })
+	if !w.Deliver("in-time", 1) {
+		t.Fatal("a delivery before the limit was refused")
+	}
+	// The limit applies to the delivery: a waiter that gives up later still
+	// finds the accepted value.
+	expired = true
+	w.Cancel("in-time")
+	select {
+	case v := <-ch:
+		if v != 1 {
+			t.Fatalf("value = %d, want 1", v)
+		}
+	default:
+		t.Fatal("the accepted value is not in the channel")
+	}
+
+	late := w.Register("late")
+	w.LimitDelivery("late", func() bool { return expired })
+	if w.Deliver("late", 2) {
+		t.Fatal("a delivery after the limit was accepted")
+	}
+	expired = false
+	if w.Deliver("late", 3) {
+		t.Fatal("a refused waiter accepted a later value")
+	}
+	select {
+	case v := <-late:
+		t.Fatalf("the refused waiter received %d", v)
+	default:
+	}
+
+	// A limit for a key without a waiter is ignored.
+	w.LimitDelivery("gone", func() bool { return false })
+	if w.Deliver("gone", 4) {
+		t.Fatal("a delivery without a waiter was accepted")
+	}
+}

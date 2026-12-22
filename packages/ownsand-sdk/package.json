@@ -22,7 +22,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "lint": "node scripts/lint.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.exact-optional.json",
     "test": "rstest run",
     "test:node": "node scripts/check-workspace-import.mjs"
   },

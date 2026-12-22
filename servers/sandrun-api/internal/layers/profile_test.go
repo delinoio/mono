@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,10 +202,16 @@ func TestRunnerProfileTemplateErrorsOwnSandCodes(t *testing.T) {
 func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 	t.Parallel()
 	const callerTimeoutMs = "2000"
+	// The client timeout must stay longer than the caller's two-second
+	// deadline, so that a regression that loses the deadline fails on the
+	// client timeout and the deadline cases still see the header's deadline.
+	const templateClientTimeout = 10 * time.Second
 	cases := []struct {
 		name string
 		// lookup scripts the OwnSand lookup. entered is closed when it starts.
-		lookup   func(entered chan<- struct{}) func(ctx context.Context) error
+		// release is closed at the fixture cleanup and ends a lookup that
+		// outlives the request context.
+		lookup   func(entered chan<- struct{}, release <-chan struct{}) func(ctx context.Context) error
 		wantCode connect.Code
 		wantMsg  string
 	}{
@@ -214,11 +221,15 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			// expires, and then reports it as a Connect deadline_exceeded
 			// error.
 			name: "caller deadline",
-			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+			lookup: func(entered chan<- struct{}, release <-chan struct{}) func(ctx context.Context) error {
 				return func(ctx context.Context) error {
 					close(entered)
-					<-ctx.Done()
-					return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+					select {
+					case <-ctx.Done():
+						return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+					case <-release:
+						return connect.NewError(connect.CodeAborted, errors.New("the fixture released the lookup before the deadline ended the request"))
+					}
 				}
 			},
 			wantCode: connect.CodeDeadlineExceeded,
@@ -228,7 +239,7 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			// OwnSand reports its own deadline while the request context is
 			// still live.
 			name: "provider deadline with live request",
-			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+			lookup: func(entered chan<- struct{}, _ <-chan struct{}) func(ctx context.Context) error {
 				return func(ctx context.Context) error {
 					close(entered)
 					if err := ctx.Err(); err != nil {
@@ -249,7 +260,10 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 				factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
 				env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
 				w := &world{env: env, org: env.NewOrg("alice")}
-				admin := env.User(w.org.Admin)
+				// The client timeout is the fixture's own bound. It is longer than
+				// the Connect-Timeout-Ms header, and the request context carries no
+				// deadline, so the header is the only deadline the handler sees.
+				admin := env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Admin, templateClientTimeout)
 				osOrg, key := api.NewID(), ownsandKey('a')
 				fake.AddOrg(osOrg, key)
 				if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
@@ -257,7 +271,8 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 				}
 				templateID := api.NewID()
 				entered := make(chan struct{})
-				factory.lookups[templateID] = tc.lookup(entered)
+				release := releaseOnCleanup(t)
+				factory.lookups[templateID] = tc.lookup(entered, release)
 
 				ctx := t.Context()
 				templateSource := &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
@@ -291,6 +306,74 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRunnerProfileTemplateLookupStallBounded injects the failure that the
+// deadline fixture guards against: a lookup that waits on a context that never
+// ends, as when the caller's deadline does not reach the handler. The client
+// timeout must end the call, and the shutdown must finish once the fixture
+// releases the lookup.
+func TestRunnerProfileTemplateLookupStallBounded(t *testing.T) {
+	t.Parallel()
+	const (
+		clientTimeout  = time.Second
+		shutdownBudget = 5 * time.Second
+	)
+	fake := ownsandfake.New()
+	factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
+	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
+	w := &world{env: env, org: env.NewOrg("alice")}
+	admin := env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Admin, clientTimeout)
+	osOrg, key := api.NewID(), ownsandKey('a')
+	fake.AddOrg(osOrg, key)
+	if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
+		t.Fatal(err)
+	}
+	templateID := api.NewID()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseLookup := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseLookup)
+	factory.lookups[templateID] = func(context.Context) error {
+		close(entered)
+		<-release // ignores the request context, like a lookup that never sees a deadline
+		return connect.NewError(connect.CodeAborted, errors.New("released"))
+	}
+
+	input := linuxDevProfile()
+	input.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
+	start := time.Now()
+	_, err := admin.Profile.CreateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: input}))
+	elapsed := time.Since(start)
+	select {
+	case <-entered:
+	default:
+		t.Fatalf("the template lookup never ran (error %v)", err)
+	}
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("create with a stalled lookup: got %v, want the client timeout", err)
+	}
+	if elapsed < clientTimeout || elapsed > shutdownBudget {
+		t.Fatalf("the client timeout fired after %v, want about %v", elapsed, clientTimeout)
+	}
+
+	releaseLookup()
+	start = time.Now()
+	env.Stop()
+	if elapsed := time.Since(start); elapsed > shutdownBudget {
+		t.Fatalf("shutdown took %v after the release, want at most %v", elapsed, shutdownBudget)
+	}
+}
+
+// releaseOnCleanup returns a channel that the test cleanup closes. Call it
+// after the test creates its environment: cleanups run in reverse order, so the
+// channel is closed before the environment closes the server, which waits for
+// its active handlers.
+func releaseOnCleanup(t *testing.T) <-chan struct{} {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	return release
 }
 
 func TestRunnerProfiles(t *testing.T) {
@@ -803,6 +886,136 @@ func TestRunnerProfileLinuxWorkspaceParentLimit(t *testing.T) {
 	assertStoredPath("/home/dev/work")
 }
 
+// macOSSyncWorkspacePath returns `/System/Volumes/Data/private/tmp` followed
+// by four 228-byte ASCII parents and the leaf. A 10-byte leaf makes a path of
+// 959 UTF-8 bytes, the macOS workspace limit.
+func macOSSyncWorkspacePath(leaf string) string {
+	path := "/System/Volumes/Data/private/tmp"
+	for _, c := range "abcd" {
+		path += "/" + strings.Repeat(string(c), 228)
+	}
+	return path + "/" + leaf
+}
+
+// TestRunnerProfileMacOSWorkspacePathLimit: the macOS guest looks a path up
+// in a buffer of 1,024 bytes that includes the NUL, and sync appends up to 64
+// bytes of sibling suffix to the workspace path, so create and update return
+// invalid_argument for workspace_path above 959 UTF-8 bytes and name the limit.
+// Linux keeps 1,024 bytes, and an admin can replace a saved over-limit macOS
+// path in one update.
+func TestRunnerProfileMacOSWorkspacePathLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	macDev := func(name, path string) *sandrunv1.RunnerProfile {
+		profile := linuxDevProfile()
+		profile.Name, profile.WorkspacePath = name, path
+		profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_MACOS
+		profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_MACOS}
+		return profile
+	}
+	create := func(profile *sandrunv1.RunnerProfile) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: w.org.ID, Profile: profile,
+		}))
+	}
+	wantLimitError := func(what string, err error) {
+		t.Helper()
+		wantCode(t, what, err, connect.CodeInvalidArgument)
+		if !strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "959 UTF-8 bytes") {
+			t.Fatalf("%s error does not name the workspace_path limit: %v", what, err)
+		}
+	}
+
+	leaf959 := strings.Repeat("l", 10)
+	for _, leaf := range []string{strings.Repeat("l", 11), strings.Repeat("l", 9) + "é"} {
+		path := macOSSyncWorkspacePath(leaf)
+		if len(path) != 960 {
+			t.Fatalf("fixture has %d bytes, want 960", len(path))
+		}
+		_, err := create(macDev("mac-dev", path))
+		wantLimitError("create with 960 bytes", err)
+	}
+	if len(macOSSyncWorkspacePath(leaf959)) != 959 {
+		t.Fatal("fixture is not 959 bytes")
+	}
+	// Creating a profile with the same name confirms the rejected creates did not save one.
+	created, err := create(macDev("mac-dev", macOSSyncWorkspacePath(leaf959)))
+	if err != nil {
+		t.Fatalf("create with 959 bytes: %v", err)
+	}
+	id := created.Msg.GetProfile().GetRunnerProfileId()
+
+	update := func(id, path string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+			Profile:    &sandrunv1.RunnerProfile{WorkspacePath: path},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"workspace_path"}},
+		}))
+	}
+	assertStoredPath := func(id, want string) {
+		t.Helper()
+		got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path := got.Msg.GetProfile().GetWorkspacePath(); path != want {
+			t.Fatalf("stored workspace path = %q, want %q", path, want)
+		}
+	}
+	assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+
+	for _, leaf := range []string{strings.Repeat("l", 11), strings.Repeat("l", 9) + "é"} {
+		_, err = update(id, macOSSyncWorkspacePath(leaf))
+		wantLimitError("update with 960 bytes", err)
+		assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+	}
+
+	// Simulate a profile saved with the 1,008 byte workspace that the
+	// 1,024 byte total limit accepted before the macOS limit existed.
+	seeded := "/" + strings.Repeat("a", 249) + "/" + strings.Repeat("b", 249) + "/" + strings.Repeat("c", 249) + "/" + strings.Repeat("d", 249) + "/project"
+	if len(seeded) != 1008 {
+		t.Fatalf("seeded fixture has %d bytes, want 1008", len(seeded))
+	}
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET workspace_path = $2 WHERE runner_profile_id = $1", id, seeded); err != nil {
+		t.Fatal(err)
+	}
+	// The saved profile stays visible.
+	assertStoredPath(id, seeded)
+	// One update replaces the over-limit path.
+	repaired, err := update(id, macOSSyncWorkspacePath(leaf959))
+	if err != nil || repaired.Msg.GetProfile().GetWorkspacePath() != macOSSyncWorkspacePath(leaf959) {
+		t.Fatalf("repair workspace path: %v (%v)", repaired, err)
+	}
+	assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+
+	// Linux keeps the 1,024 byte total limit: 1,024 bytes pass, 1,025 do not.
+	linux1024 := linuxDevProfile()
+	linux1024.Name, linux1024.WorkspacePath = "linux-1024", macOSSyncWorkspacePath(strings.Repeat("l", 75))
+	if len(linux1024.WorkspacePath) != 1024 {
+		t.Fatalf("Linux fixture has %d bytes, want 1024", len(linux1024.WorkspacePath))
+	}
+	linuxCreated, err := create(linux1024)
+	if err != nil {
+		t.Fatalf("Linux create with 1024 bytes: %v", err)
+	}
+	linuxID := linuxCreated.Msg.GetProfile().GetRunnerProfileId()
+	assertStoredPath(linuxID, linux1024.WorkspacePath)
+	_, err = update(linuxID, macOSSyncWorkspacePath(strings.Repeat("l", 76)))
+	wantCode(t, "Linux update with 1025 bytes", err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "invalid workspace_path") {
+		t.Fatalf("Linux update error does not name workspace_path: %v", err)
+	}
+	assertStoredPath(linuxID, linux1024.WorkspacePath)
+	linux1025 := linuxDevProfile()
+	linux1025.Name, linux1025.WorkspacePath = "linux-1025", macOSSyncWorkspacePath(strings.Repeat("l", 76))
+	_, err = create(linux1025)
+	wantCode(t, "Linux create with 1025 bytes", err, connect.CodeInvalidArgument)
+}
+
 // Two updates of different masked fields of one profile that overlap both
 // stay applied.
 func TestRunnerProfileConcurrentUpdates(t *testing.T) {
@@ -823,16 +1036,14 @@ func TestRunnerProfileConcurrentUpdates(t *testing.T) {
 	// The held update stands in for another admin's warm_count update that
 	// commits after this name update read the profile.
 	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET warm_count = 3 WHERE runner_profile_id = $1", id)
-	errc := make(chan error, 1)
-	go func() {
-		_, err := admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id,
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id,
 			Profile: &sandrunv1.RunnerProfile{Name: "renamed"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}}}))
-		errc <- err
-	}()
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"})
 	holder.commit()
-	if err := <-errc; err != nil {
+	if _, err := staged.await("name update after the lock release"); err != nil {
 		t.Fatalf("name update: %v", err)
 	}
 	got, err := admin.Profile.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id}))
@@ -982,11 +1193,14 @@ func TestRunnerProfileResourceUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Msg.GetProfile().GetRunnerProfileId()
-	update := func(resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+	updateWith := func(ctx context.Context, resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
 		return admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 			OrganizationId: w.org.ID, RunnerProfileId: id,
 			Profile: &sandrunv1.RunnerProfile{Resources: resources}, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
 		}))
+	}
+	update := func(resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return updateWith(ctx, resources, paths...)
 	}
 	assertStored := func(want *sandrunv1.Resources) {
 		t.Helper()
@@ -1001,24 +1215,18 @@ func TestRunnerProfileResourceUpdates(t *testing.T) {
 
 	// Commit the memory change after the vCPU update tries to lock the row.
 	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET memory_mib = 16384 WHERE runner_profile_id = $1", id)
-	type result struct {
-		resp *connect.Response[sandrunv1.UpdateRunnerProfileResponse]
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		resp, err := update(&sandrunv1.Resources{VcpuCount: 8}, "resources.vcpu_count")
-		done <- result{resp: resp, err: err}
-	}()
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return updateWith(ctx, &sandrunv1.Resources{VcpuCount: 8}, "resources.vcpu_count")
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"})
 	holder.commit()
-	concurrent := <-done
-	if concurrent.err != nil {
-		t.Fatal(concurrent.err)
+	concurrent, err := staged.await("vCPU update after the lock release")
+	if err != nil {
+		t.Fatal(err)
 	}
 	want := &sandrunv1.Resources{VcpuCount: 8, MemoryMib: 16384, DiskGib: 64}
-	if got := concurrent.resp.Msg.GetProfile().GetResources(); !proto.Equal(got, want) {
+	if got := concurrent.Msg.GetProfile().GetResources(); !proto.Equal(got, want) {
 		t.Fatalf("resources after retry = %v, want %v", got, want)
 	}
 	assertStored(want)
@@ -1157,25 +1365,19 @@ func TestCreateRunnerProfileIntegrationDeletedDuringInsert(t *testing.T) {
 	// The vendor lookup sees the integration until the deletion commits.
 	// The insert's foreign-key check waits for that transaction to finish.
 	holder := holdTxOutsidePool(t, w.env, "DELETE FROM agent_integrations WHERE agent_integration_id = $1", input.AgentIntegrationId)
-	result := make(chan error, 1)
-	go func() {
-		_, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
 			OrganizationId: w.org.ID, Profile: input,
 		}))
-		result <- err
-	}()
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id"})
 	holder.commit()
 
-	select {
-	case err := <-result:
-		var got *connect.Error
-		if !errors.As(err, &got) || got.Code() != connect.CodeNotFound || got.Message() != "agent integration not found" {
-			t.Fatalf("create after integration deletion: got %v, want not_found: agent integration not found", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("create did not finish after integration deletion")
+	_, err = staged.await("create after the integration deletion committed")
+	var got *connect.Error
+	if !errors.As(err, &got) || got.Code() != connect.CodeNotFound || got.Message() != "agent integration not found" {
+		t.Fatalf("create after integration deletion: got %v, want not_found: agent integration not found", err)
 	}
 	list, err := admin.Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
 	if err != nil || len(list.Msg.GetProfiles()) != 0 {

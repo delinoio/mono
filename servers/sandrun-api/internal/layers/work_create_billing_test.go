@@ -68,6 +68,32 @@ func (w *workWorld) waitBillingDeadlineStored(t *testing.T) {
 	})
 }
 
+// waitBillingFailuresStored waits until the blocked runner has stored the given
+// number of consecutive typed billing rejections. The driver stores the count
+// and the next deadline in one write after the fake counted the call, so the
+// count tells that the deadline of that rejection is stored.
+func (w *workWorld) waitBillingFailuresStored(t *testing.T, failures int) {
+	t.Helper()
+	eventuallyCtx(t, fmt.Sprintf("%d stored create billing rejections", failures), func(ctx context.Context) (bool, error) {
+		var stored int
+		err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE create_billing_failures >= $1", failures).Scan(&stored)
+		return stored == 1, err
+	})
+}
+
+// advancePastBillingDeadline moves the test clock to the stored retry deadline
+// of the blocked runner, or by billingBackoff when that is later. The caller
+// has waited for the deadline of the last rejection, so the clock cannot end
+// before it.
+func (w *workWorld) advancePastBillingDeadline(t *testing.T) {
+	t.Helper()
+	var retryAfter time.Time
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT create_billing_retry_after FROM runners WHERE create_billing_retry_after IS NOT NULL").Scan(&retryAfter); err != nil {
+		t.Fatal(err)
+	}
+	w.env.Clock.Advance(max(billingBackoff, retryAfter.Sub(w.env.Clock.Now())))
+}
+
 // holdsCreateCalls fails if CreateSandbox is called again for a while.
 func holdsCreateCalls(t *testing.T, w *workWorld, what string) int {
 	t.Helper()
@@ -241,6 +267,8 @@ func TestBlockedCreateAfterReplayLostIDWrite(t *testing.T) {
 	})
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "the first typed rejection", func() bool { return calls.Load() >= 1 })
+	// Keep the test clock fixed until the runner row holds its retry deadline.
+	w.waitBillingDeadlineStored(t)
 	var runnerID string
 	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT runner_id::text FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
 		t.Fatal(err)
@@ -253,10 +281,16 @@ func TestBlockedCreateAfterReplayLostIDWrite(t *testing.T) {
 	eventually(t, "the interrupted ID write", func() bool {
 		return strings.Contains(w.env.Logs.String(), "injected reject_sandbox_id_write")
 	})
+	// The runner sends the next rejected call while the trigger is installed
+	// and stores a longer backoff for it. Wait for that call and its stored
+	// deadline, so the clock below moves past the deadline that is current
+	// when the trigger is gone.
+	eventually(t, "the rejected call after the replay", func() bool { return calls.Load() >= 3 })
+	w.waitBillingFailuresStored(t, 2)
 	// Resume with billing still blocked. Every further CreateSandbox is
 	// rejected, so only the lookup by the stored key can find the sandbox.
 	restore()
-	w.env.Clock.Advance(billingBackoff)
+	w.advancePastBillingDeadline(t)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	if w.fake.Calls("GetSandboxByCreateRequest") == 0 {
 		t.Fatal("the runner recovered its sandbox without the lookup by create key")
@@ -281,6 +315,8 @@ func TestBlockedCreateReplayWaitsForUncertaintyWrite(t *testing.T) {
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = billingBlocked(t) })
 	s := w.createSession(t, w.env.User(w.org.Member), profileID)
 	eventually(t, "the first typed rejection", func() bool { return w.fake.Calls("CreateSandbox") >= 1 })
+	// Keep the test clock fixed until the runner row holds its retry deadline.
+	w.waitBillingDeadlineStored(t)
 	restore := rejectRunnerColumnWrite(t, w, "reject_uncertain_write", "create_uncertain", "NEW.create_uncertain")
 	w.clearBilling(t)
 	eventually(t, "the rejected uncertainty write", func() bool {

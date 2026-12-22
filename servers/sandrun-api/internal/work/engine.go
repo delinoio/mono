@@ -127,6 +127,9 @@ type Engine struct {
 	queryWorkIDs func(context.Context, string, ...any) (pgx.Rows, error)
 
 	observeReconcileDriverDecision func(runnerID string, registered bool)
+	// newWaitTimer creates the timer of a driver wait. Nil selects
+	// defaultWaitTimer. Fixtures set it with SetWaitTimerFactory.
+	newWaitTimer WaitTimerFactory
 
 	kicks chan string
 

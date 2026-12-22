@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,18 +98,45 @@ func TestLogCapture(t *testing.T) {
 
 const binaryAgentTimeout = 20 * time.Second
 
+// binaryBuildTargets are the packages that the process-runtime fixtures build.
+var binaryBuildTargets = []string{"ownsand-agent", "ownsand-guest"}
+
 func buildProcessRuntimeBinaries(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("builds binaries")
 	}
 	bin := t.TempDir()
-	for _, pkg := range []string{"ownsand-agent", "ownsand-guest"} {
-		if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, pkg), "github.com/delinoio/mono/cmds/"+pkg).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", pkg, err, out)
-		}
+	out, err := buildBinaryTargets(t.Context(), binaryBuildTargets, func() (time.Duration, error) {
+		return binarySetupBudget(t, binaryBuildTimeout)
+	}, binarySetupWaitDelay, nil, func(pkg string) (string, []string) {
+		return "go", []string{"build", "-o", filepath.Join(bin, pkg), "github.com/delinoio/mono/cmds/" + pkg}
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	return bin
+}
+
+// buildBinaryTargets builds each target with runBinarySetupCommand under stage
+// "build <target>", so a stalled compiler or an output pipe that stays open
+// returns an error instead of waiting for the package timeout. budget runs
+// before each build and returns that build's deadline. It returns the combined
+// output of the failed build with the error. env nil inherits the environment
+// of the test process.
+func buildBinaryTargets(ctx context.Context, targets []string, budget func() (time.Duration, error), waitDelay time.Duration, env []string, command func(target string) (string, []string)) ([]byte, error) {
+	for _, target := range targets {
+		stage := "build " + target
+		timeout, err := budget()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", stage, err)
+		}
+		name, args := command(target)
+		if out, err := runBinarySetupCommand(ctx, stage, timeout, waitDelay, env, nil, name, args...); err != nil {
+			return out, err
+		}
+	}
+	return nil, nil
 }
 
 func processRuntimeEnv(stateDir, guestBinary string) []string {
@@ -128,12 +156,34 @@ func processRuntimeEnv(stateDir, guestBinary string) []string {
 
 func enrollProcessRuntimeAgent(t *testing.T, bin string, cp *testcp.Server, env []string) {
 	t.Helper()
-	enroll := exec.Command(filepath.Join(bin, "ownsand-agent"), "enroll", "--api-url", cp.URL)
-	enroll.Env = env
-	enroll.Stdin = strings.NewReader(testcp.Token)
-	if out, err := enroll.CombinedOutput(); err != nil {
-		t.Fatalf("enroll: %v\n%s", err, out)
+	deadline, ok := t.Deadline()
+	timeout := binaryEnrollBudget(deadline, ok)
+	if err := runBinaryEnrollment(t.Context(), timeout, binarySetupWaitDelay, env, cp.URL, filepath.Join(bin, "ownsand-agent")); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// binaryEnrollBudget bounds enrollment by binaryEnrollTimeout and by what the
+// test deadline leaves after the output drain and the test cleanups. A go test
+// deadline panics without the stage name, so enrollment must stop before it.
+func binaryEnrollBudget(deadline time.Time, hasDeadline bool) time.Duration {
+	if !hasDeadline {
+		return binaryEnrollTimeout
+	}
+	remaining := time.Until(deadline) - binaryEnrollCleanupAllowance - binarySetupWaitDelay
+	return max(0, min(binaryEnrollTimeout, remaining))
+}
+
+// runBinaryEnrollment is the enrollment step of the binary fixtures. command is
+// the agent binary; the tests of the step substitute a controlled subprocess.
+// The error names the stage and carries the captured output.
+func runBinaryEnrollment(ctx context.Context, timeout, waitDelay time.Duration, env []string, apiURL string, command ...string) error {
+	args := append(append([]string{}, command[1:]...), "enroll", "--api-url", apiURL)
+	out, err := runBinarySetupCommand(ctx, "enroll", timeout, waitDelay, env, strings.NewReader(testcp.Token), command[0], args...)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
 }
 
 type processRuntimeAgent struct {
@@ -228,28 +278,65 @@ func processRuntimeSocketDir(t *testing.T, sandboxDir string) string {
 	return dir
 }
 
-// processRuntimeSocketDirCleanup removes the socket directory that the process
-// runtime creates outside the state tree (osb- prefix). Only a graceful delete,
-// stop or restart removes it, so a failing test or a killed agent leaves it in
-// the temporary directory.
+// processRuntimeSocketDirCleanup removes the socket directories that the
+// process runtime creates outside the state tree (osb- prefix). Only a graceful
+// delete, stop or restart removes them, so a failing test or a killed agent
+// leaves them in the temporary directory.
+//
+// The runtime records each allocation in <stateDir>/vms/<id>/socket-dir before
+// it starts the guest, so the cleanup finds the allocations itself. A readiness
+// wait can expire after that record exists and before track saves the path;
+// scanning the records covers that gap. track stays as the explicit path.
 type processRuntimeSocketDirCleanup struct{ dir string }
 
 // registerProcessRuntimeSocketDirCleanup must run before the test starts the
 // agent or registers any guest-kill cleanup. t.Cleanup runs last in, first out,
 // so the removal then runs after those cleanups have stopped the processes.
-func registerProcessRuntimeSocketDirCleanup(t *testing.T) *processRuntimeSocketDirCleanup {
+// stateDir must come from t.TempDir (or be removed by an earlier-registered
+// cleanup) so that its allocation records are still readable at that point.
+func registerProcessRuntimeSocketDirCleanup(t *testing.T, stateDir string) *processRuntimeSocketDirCleanup {
 	t.Helper()
 	c := &processRuntimeSocketDirCleanup{}
 	t.Cleanup(func() {
-		if c.dir == "" {
-			return
+		dirs := recordedProcessRuntimeSocketDirs(t, stateDir)
+		if c.dir != "" {
+			dirs = append(dirs, c.dir)
 		}
-		// A graceful path already removed the directory; RemoveAll accepts that.
-		if err := os.RemoveAll(c.dir); err != nil {
-			t.Errorf("remove socket directory %s: %v", c.dir, err)
+		for _, dir := range dirs {
+			// A graceful path already removed the directory; RemoveAll accepts that.
+			if err := os.RemoveAll(dir); err != nil {
+				t.Errorf("remove socket directory %s: %v", dir, err)
+			}
 		}
 	})
 	return c
+}
+
+// recordedProcessRuntimeSocketDirs returns the socket directories recorded
+// under stateDir. It skips a record that does not name an absolute osb-
+// directory, so a malformed record never makes the cleanup remove another path.
+func recordedProcessRuntimeSocketDirs(t *testing.T, stateDir string) []string {
+	t.Helper()
+	records, err := filepath.Glob(filepath.Join(stateDir, "vms", "*", "socket-dir"))
+	if err != nil {
+		t.Errorf("list socket directory records under %s: %v", stateDir, err)
+		return nil
+	}
+	var dirs []string
+	for _, record := range records {
+		data, err := os.ReadFile(record)
+		if err != nil {
+			t.Logf("read socket directory record %s: %v", record, err)
+			continue
+		}
+		dir := string(data)
+		if !filepath.IsAbs(dir) || !strings.HasPrefix(filepath.Base(dir), "osb-") {
+			t.Logf("skip socket directory record %s: unexpected path %q", record, dir)
+			continue
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs
 }
 
 // track records the directory read from the sandbox's socket-dir record, as
@@ -278,7 +365,7 @@ func TestBinaryWithProcessRuntime(t *testing.T) {
 	stateDir := t.TempDir()
 	env := processRuntimeEnv(stateDir, filepath.Join(bin, "ownsand-guest"))
 	enrollProcessRuntimeAgent(t, bin, cp, env)
-	socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t)
+	socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t, stateDir)
 	agent := startProcessRuntimeAgent(t, bin, env)
 	agent.waitForReport(t, cp, 0)
 	logs := agent.logs
@@ -365,13 +452,13 @@ func TestProcessRuntimeSocketDirCleanup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			sandboxDir := filepath.Join(root, "sandbox")
+			sandboxDir := filepath.Join(root, "vms", "sandbox")
 			socketDir := filepath.Join(root, "osb-fixture")
 			var existedDuringKill bool
 			t.Run("fixture", func(t *testing.T) {
 				// Same order as the binary fixtures: register first, then the
 				// kill cleanup of the agent and guest, then record the directory.
-				cleanup := registerProcessRuntimeSocketDirCleanup(t)
+				cleanup := registerProcessRuntimeSocketDirCleanup(t, root)
 				t.Cleanup(func() {
 					_, err := os.Stat(socketDir)
 					existedDuringKill = err == nil
@@ -402,5 +489,48 @@ func TestProcessRuntimeSocketDirCleanup(t *testing.T) {
 			}
 			requireProcessRuntimePathsRemoved(t, socketDir)
 		})
+	}
+}
+
+// TestProcessRuntimeSocketDirCleanupUntracked covers a fixture that ends after
+// the runtime records the allocation and before the fixture calls track, such
+// as a readiness wait that expires. The cleanup must still remove the directory,
+// and only after the kill cleanups have run.
+func TestProcessRuntimeSocketDirCleanupUntracked(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	socketDir := filepath.Join(root, "osb-untracked")
+	// A malformed record must never make the cleanup remove an unrelated path.
+	unrelated := filepath.Join(root, "unrelated")
+	var existedDuringKill bool
+	t.Run("fixture", func(t *testing.T) {
+		registerProcessRuntimeSocketDirCleanup(t, stateDir)
+		t.Cleanup(func() {
+			_, err := os.Stat(socketDir)
+			existedDuringKill = err == nil
+		})
+		for _, dir := range []string{socketDir, unrelated} {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for id, record := range map[string]string{"tracked-never": socketDir, "malformed": unrelated} {
+			sandboxDir := filepath.Join(stateDir, "vms", id)
+			if err := os.MkdirAll(sandboxDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(sandboxDir, "socket-dir"), []byte(record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The fixture ends here without calling track.
+	})
+	if !existedDuringKill {
+		t.Error("the socket directory was removed before the kill cleanups ran")
+	}
+	requireProcessRuntimePathsRemoved(t, socketDir)
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Errorf("unrelated directory: want kept, got %v", err)
 	}
 }

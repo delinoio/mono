@@ -405,6 +405,7 @@ func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 		helperPidFileEnv:  "",
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
+		helperWaitFileEnv: "",
 	}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
 	evs := h.runExec(req)
@@ -439,6 +440,7 @@ printf '%s\n' "$$" > "$LEADER_FILE"`, "sh"}, helperCommand()...)...)
 		helperPidFileEnv:  "",
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
+		helperWaitFileEnv: "",
 	}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
 	armed := controlExecTimeout(h)

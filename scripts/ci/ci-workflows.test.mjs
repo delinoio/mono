@@ -187,10 +187,13 @@ const ciWorkflow = readFileSync(
   join(root, ".github/workflows/CI.yml"),
   "utf8",
 ).replaceAll("\r\n", "\n");
-for (const [name, lineEnding] of [
+// Fixtures that edit CI.yml run with both endings, so their results do not
+// depend on the line endings of the checkout.
+const lineEndings = [
   ["LF", "\n"],
   ["CRLF", "\r\n"],
-]) {
+];
+for (const [name, lineEnding] of lineEndings) {
   const workflow = ciWorkflow.replaceAll("\n", lineEnding);
 
   test(`comparison events are the CI.yml triggers (${name})`, () => {
@@ -555,54 +558,57 @@ function assertWorkflowAggregates(
   }
 }
 
-test("CI aggregate assertions reject missing calls and missing child results", () => {
-  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  assert.throws(
-    () => assertWorkflowAggregates(main.replace("        go,\n", "")),
-    { code: "ERR_ASSERTION" },
-  );
-  assert.throws(
-    () =>
-      assertWorkflowAggregates(main, (id) =>
-        reusableWorkflow(id).replace(
-          "jobs.go-test.outputs.result",
-          "jobs.go-vet.outputs.result",
-        ),
-      ),
-    { code: "ERR_ASSERTION" },
-  );
-});
+for (const [name, lineEnding] of lineEndings) {
+  const main = ciWorkflow.replaceAll("\n", lineEnding);
 
-test("CI aggregate assertions require every child to report its result and set a timeout", () => {
-  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  for (const quote of ["", '"', "'"]) {
-    for (const header of ["", " # extra", "  "]) {
-      const child = `  ${quote}extra-job${quote}:${header}\n    if: inputs.go\n    outputs:\n      result: \${{ job.status }}\n`;
-      const read = (timeout) => (id) =>
-        id !== "go"
-          ? reusableWorkflow(id)
-          : reusableWorkflow(id).replace(
-              "permissions:\n",
-              "      extra-job:\n        value: ${{ jobs.extra-job.outputs.result || 'skipped' }}\npermissions:\n",
-            ) +
-            child +
-            (timeout ? "    timeout-minutes: 5\n" : "");
-      assert.throws(() => assertWorkflowAggregates(main, read(true)), {
-        code: "ERR_ASSERTION",
-      });
-      const wired = main.replace('"go": {', '"go": {"extra-job": "go", ');
-      const outputs = {
-        ...expectedJobOutputs,
-        go: { ...expectedJobOutputs.go, "extra-job": "go" },
-      };
-      assertWorkflowAggregates(wired, read(true), outputs);
-      assert.throws(
-        () => assertWorkflowAggregates(wired, read(false), outputs),
-        { code: "ERR_ASSERTION" },
-      );
+  test(`CI aggregate assertions reject missing calls and missing child results (${name})`, () => {
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(main.replace(`        go,${lineEnding}`, "")),
+      { code: "ERR_ASSERTION" },
+    );
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(main, (id) =>
+          reusableWorkflow(id).replace(
+            "jobs.go-test.outputs.result",
+            "jobs.go-vet.outputs.result",
+          ),
+        ),
+      { code: "ERR_ASSERTION" },
+    );
+  });
+
+  test(`CI aggregate assertions require every child to report its result and set a timeout (${name})`, () => {
+    for (const quote of ["", '"', "'"]) {
+      for (const header of ["", " # extra", "  "]) {
+        const child = `  ${quote}extra-job${quote}:${header}\n    if: inputs.go\n    outputs:\n      result: \${{ job.status }}\n`;
+        const read = (timeout) => (id) =>
+          id !== "go"
+            ? reusableWorkflow(id)
+            : reusableWorkflow(id).replace(
+                "permissions:\n",
+                "      extra-job:\n        value: ${{ jobs.extra-job.outputs.result || 'skipped' }}\npermissions:\n",
+              ) +
+              child +
+              (timeout ? "    timeout-minutes: 5\n" : "");
+        assert.throws(() => assertWorkflowAggregates(main, read(true)), {
+          code: "ERR_ASSERTION",
+        });
+        const wired = main.replace('"go": {', '"go": {"extra-job": "go", ');
+        const outputs = {
+          ...expectedJobOutputs,
+          go: { ...expectedJobOutputs.go, "extra-job": "go" },
+        };
+        assertWorkflowAggregates(wired, read(true), outputs);
+        assert.throws(
+          () => assertWorkflowAggregates(wired, read(false), outputs),
+          { code: "ERR_ASSERTION" },
+        );
+      }
     }
-  }
-});
+  });
+}
 
 function ciResultScript(jobs) {
   const step =
@@ -1073,4 +1079,154 @@ test("CI workflow lints and audits the workflows", () => {
   const workflowsJob = validationJobs().get("workflows");
   assert.match(workflowsJob, /actionlint@v\d+\.\d+\.\d+/);
   assert.match(workflowsJob, /zizmorcore\/zizmor-action@[0-9a-f]{40}/);
+});
+
+// Reads the body of the `Record validation result` step of a job: its `if`
+// condition, its `env` entries and its `run` script. The workflows are plain
+// block YAML, so a line-based reader is enough and adds no dependency.
+function summaryStep(job) {
+  const header = "      - name: Record validation result\n";
+  const start = job.indexOf(header);
+  assert.notEqual(start, -1, "Expected a Record validation result step");
+  const rest = job.slice(start + header.length);
+  const end = rest.search(/^ {6}- /mu);
+  const body = (end === -1 ? rest : rest.slice(0, end)).split("\n");
+  const condition = body.find((line) => /^ {8}if: /u.test(line));
+  const envAt = body.indexOf("        env:");
+  assert.notEqual(envAt, -1, "Expected the summary step to set env");
+  const env = new Map();
+  for (const line of body.slice(envAt + 1)) {
+    if (!/^ {10}\S/u.test(line)) break;
+    const entry = /^ {10}([A-Z_]+): (.*)$/u.exec(line);
+    if (entry) env.set(entry[1], entry[2]);
+  }
+  const runAt = body.indexOf("        run: |");
+  assert.notEqual(runAt, -1, "Expected the summary step to run a script");
+  const script = [];
+  for (const line of body.slice(runAt + 1)) {
+    if (line !== "" && !line.startsWith(" ".repeat(10))) break;
+    script.push(line.slice(10));
+  }
+  return { condition, env, script: script.join("\n") };
+}
+
+// Runs the summary script with the given variables and returns the lines that
+// it appended to the step summary file.
+function renderSummary(script, variables) {
+  const dir = mkdtempSync(join(tmpdir(), "workflow-summary-"));
+  try {
+    const file = join(dir, "summary.md");
+    const result = spawnSync("bash", ["-c", script], {
+      env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: file, ...variables },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(file, "utf8").trimEnd().split("\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const outcomeCases = [
+  {
+    name: "a failed first check skips the second",
+    first: "failure",
+    second: "skipped",
+    result: "failure",
+  },
+  {
+    name: "a failed second check follows a passed first check",
+    first: "success",
+    second: "failure",
+    result: "failure",
+  },
+  {
+    name: "both checks pass",
+    first: "success",
+    second: "success",
+    result: "success",
+  },
+  {
+    name: "a setup failure skips both checks",
+    first: "skipped",
+    second: "skipped",
+    result: "failure",
+  },
+];
+
+test("the Rust platform summary reports the outcome of clippy and of the tests", async (t) => {
+  const job = validationJobs().get("rust-platforms");
+  const step = summaryStep(job);
+  assert.equal(step.condition, "        if: always()");
+  assert.match(job, /^ {8}id: clippy$/mu);
+  assert.match(job, /^ {8}id: rust-test$/mu);
+  assert.equal(step.env.get("RESULT"), "${{ job.status }}");
+  assert.equal(step.env.get("CLIPPY_OUTCOME"), "${{ steps.clippy.outcome }}");
+  assert.equal(step.env.get("TEST_OUTCOME"), "${{ steps.rust-test.outcome }}");
+  // The ID of each check must name the step that runs its command.
+  assert.match(
+    job,
+    /id: clippy\n +run: cargo clippy --workspace --all-targets --locked -- -D warnings\n/u,
+  );
+  assert.match(job, /id: rust-test\n +run: cargo test --workspace --locked\n/u);
+  for (const platform of ["macOS", "Windows"]) {
+    for (const { name, first, second, result } of outcomeCases) {
+      await t.test(`${platform}: ${name}`, () => {
+        const lines = renderSummary(step.script, {
+          RESULT: result,
+          PLATFORM: platform,
+          COMPARISON_BASE: "base-rev",
+          COMPARISON_HEAD: "head-rev",
+          CLIPPY_OUTCOME: first,
+          TEST_OUTCOME: second,
+        });
+        assert.deepEqual(lines, [
+          "Comparison: base-rev..head-rev",
+          `Platform: ${platform} desktop target`,
+          `Commands in the root Cargo workspace: cargo clippy --workspace --all-targets --locked -- -D warnings (${first}); cargo test --workspace --locked (${second})`,
+          `Result: ${result}`,
+          "Scope: host desktop target only. Tauri bundles, code signing, notarization, Android, iOS, app launch and release acceptance: not performed.",
+        ]);
+      });
+    }
+  }
+});
+
+test("the workflow validation summary reports the outcome of actionlint and of zizmor", async (t) => {
+  const job = validationJobs().get("workflows");
+  const step = summaryStep(job);
+  assert.equal(step.condition, "        if: always()");
+  assert.equal(step.env.get("RESULT"), "${{ job.status }}");
+  assert.equal(
+    step.env.get("ACTIONLINT_OUTCOME"),
+    "${{ steps.actionlint.outcome }}",
+  );
+  assert.equal(step.env.get("ZIZMOR_OUTCOME"), "${{ steps.zizmor.outcome }}");
+  // The ID of each check must name the step that runs it, and neither step
+  // gets a condition, so GitHub skips zizmor after an actionlint failure.
+  assert.match(
+    job,
+    /- name: Lint workflows with actionlint\n +id: actionlint\n(?: +#.*\n)* +run: go run github\.com\/rhysd\/actionlint\//u,
+  );
+  assert.match(
+    job,
+    /- name: Audit workflows with zizmor\n +id: zizmor\n +uses: zizmorcore\/zizmor-action@/u,
+  );
+  assert.doesNotMatch(job, /^ {8}if: (?!always\(\)$)/mu);
+  for (const { name, first, second, result } of outcomeCases) {
+    await t.test(name, () => {
+      const lines = renderSummary(step.script, {
+        RESULT: result,
+        COMPARISON_BASE: "base-rev",
+        COMPARISON_HEAD: "head-rev",
+        ACTIONLINT_OUTCOME: first,
+        ZIZMOR_OUTCOME: second,
+      });
+      assert.deepEqual(lines, [
+        "Comparison: base-rev..head-rev",
+        `Commands: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 with the runner shellcheck (${first}); zizmor 1.32.0 through zizmorcore/zizmor-action v0.8.1 with online audits (${second})`,
+        `Result: ${result}`,
+      ]);
+    });
+  }
 });

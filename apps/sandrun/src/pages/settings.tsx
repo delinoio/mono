@@ -14,8 +14,8 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { type FormEvent, useRef, useState } from "react";
+import { invalidateServices, refreshAuditEventsAfterWrite } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -30,7 +30,7 @@ import {
   devSessionLimitError,
   localizeDevSessionLimitError,
 } from "../forms.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { currentRoster, memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
 import { isNewerSettings } from "../organization-settings-revision.ts";
@@ -55,10 +55,9 @@ export function SettingsPage() {
 function DevSessionLimit() {
   const i18n = useI18n();
   const { t } = i18n;
-  const translateOnCompletion = useRef(t);
-  useLayoutEffect(() => {
-    translateOnCompletion.current = t;
-  }, [t]);
+  // The save can finish after the user left this page and changed the
+  // language, so the provider holds the translator, not this component.
+  const translateOnCompletion = useLatestTranslate();
   const { organizationId, organization } = useOrg();
   const queryClient = useQueryClient();
   const transport = useTransport();
@@ -152,7 +151,7 @@ function DevSessionLimit() {
       // Each edit creates a new draft, even if it returns to the submitted value.
       setDraft((current) => (current === draft ? undefined : current));
       toast.success(
-        translateOnCompletion.current(
+        translateOnCompletion(
           value === null
             ? "settings.devSessionLimit.removed"
             : "settings.devSessionLimit.saved",
@@ -206,10 +205,21 @@ function OwnerActions() {
   const { organizationId, name } = useOrg();
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const roster = useMembers(organizationId);
   const transfer = useMutation(OrganizationService.method.transferOwnership, {
-    onSuccess: () =>
-      invalidateServices(queryClient, OrganizationService, MemberService),
+    // The former owner stays an admin and can open Audit at once, so refresh
+    // the audit events of the organization that the request named.
+    onSuccess: async (_response, request) => {
+      await Promise.all([
+        invalidateServices(queryClient, OrganizationService, MemberService),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          transport,
+          request.organizationId!,
+        ),
+      ]);
+    },
   });
   const remove = useMutation(OrganizationService.method.deleteOrganization);
   const [target, setTarget] = useState<string | null>(null);

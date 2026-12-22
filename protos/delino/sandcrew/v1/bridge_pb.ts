@@ -1637,7 +1637,8 @@ export enum PermissionOutcome {
   SELECTED = 1,
 
   /**
-   * The turn was cancelled before an answer.
+   * The permission request closed without a selected option. This can
+   * happen when the turn ends normally.
    *
    * @generated from enum value: PERMISSION_OUTCOME_CANCELLED = 2;
    */
@@ -1775,7 +1776,9 @@ export enum AgentActivity {
   WORKING = 3,
 
   /**
-   * A turn waits for the answer to an ASK-mode permission request.
+   * A permission request awaits a human answer. This happens in ASK mode,
+   * and in AUTO_APPROVE mode when the request offers no allow option. The
+   * fallback keeps AUTO_APPROVE active.
    *
    * @generated from enum value: AGENT_ACTIVITY_WAITING_FOR_PERMISSION = 4;
    */
@@ -1881,7 +1884,12 @@ export enum InputRejectionReason {
   UNSPECIFIED = 0,
 
   /**
-   * The file is too large or does not parse as a BridgeInput.
+   * The input file is larger than 1 MiB, its protobuf JSON does not
+   * decode as a BridgeInput, its decoded input_id differs from the filename
+   * stem, or a field of a recognized input case fails validation (for
+   * example empty prompt text, an empty required ID, a missing mode target
+   * or an invalid permission mode). A decoded input with a matching ID and
+   * no recognized top-level case is UNSUPPORTED instead.
    *
    * @generated from enum value: INPUT_REJECTION_REASON_MALFORMED = 1;
    */
@@ -1909,7 +1917,8 @@ export enum InputRejectionReason {
   NO_ACTIVE_TURN = 4,
 
   /**
-   * The input case is unknown or the agent does not support it.
+   * The decoded input has a matching ID but no recognized top-level input
+   * case, or the agent does not support the input.
    *
    * @generated from enum value: INPUT_REJECTION_REASON_UNSUPPORTED = 5;
    */

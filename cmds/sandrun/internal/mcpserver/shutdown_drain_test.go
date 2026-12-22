@@ -253,6 +253,10 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	}, sandrunv1connect.DevSessionServiceGetDevSessionProcedure)
 
 	started, stuck := make(chan struct{}), make(chan struct{})
+	// Registered after the fixture so that it runs before Server.Close: an
+	// early fatal assertion must not leave the worker blocked.
+	release := sync.OnceFunc(func() { close(stuck) })
+	t.Cleanup(release)
 	var workerCanceled atomic.Bool
 	if _, err := f.server.startTransfer("sync", func(ctx context.Context, _ *transfer) {
 		close(started)
@@ -286,7 +290,7 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	if _, err := f.server.startTransfer("sync", func(context.Context, *transfer) {}); err == nil {
 		t.Error("startTransfer after shutdown succeeded")
 	}
-	close(stuck)
+	release()
 	if !f.server.settle(5 * time.Second) {
 		t.Error("the transfer worker did not end after release")
 	}

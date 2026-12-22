@@ -554,9 +554,16 @@ var errWorkOrderUsed = errors.New("the work order of the request was handed to a
 //     until here keeps the stored work order, and the engine returns the
 //     request to the queue.
 //  3. The stored work order is deleted. At the deadline, the request expires.
-//     Before the deadline, the runner program starts. A launch failure ends
-//     the request with FAILED and RUNNER_START_FAILED.
+//     Before the deadline, the runner program starts under the exec ID that
+//     the engine reserved before Start. A launch failure ends the request
+//     with FAILED and RUNNER_START_FAILED. A start whose outcome is uncertain
+//     (OwnSand admitted the exec without a guest start time, or the data path
+//     failed) ends nothing: the engine follows the same exec and never sends
+//     the program, or the consumed work order, again.
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, c *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Claude Code program exec ID must be reserved before start")
+	}
 	svc := v.hub.Service()
 	req := g.Request
 	end := func(state sandrunv1.RequestState, reason sandrunv1.RequestEndReason, err error) (work.StartResult, error) {
@@ -606,6 +613,12 @@ func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integr
 		return expire()
 	}
 	res, err := agent.StartProgram(ctx, g, Program(dir, g, now))
+	if err != nil && (ctx.Err() != nil || work.StartUncertain(err)) {
+		// The exec may still start, so the request stays STARTING. The engine
+		// keeps the reserved exec ID pending and follows that exec, which is
+		// the only holder of the consumed work order.
+		return work.StartResult{}, err
+	}
 	if err != nil {
 		return end(sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED, err)
 	}

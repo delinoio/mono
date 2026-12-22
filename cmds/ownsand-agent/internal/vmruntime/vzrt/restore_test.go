@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestFailedRestoreAfterTerminalNotification(t *testing.T) {
@@ -116,37 +118,119 @@ func TestWaitGuestResultDelegatesToSeamWithoutHook(t *testing.T) {
 	}
 }
 
-func TestCanceledRestoreKeepsVMWhenStopIsUnconfirmed(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	stopFailure := errors.New("stop request failed")
-	err := finishFailedRestore(ctx, errors.New("restore failed"), func() error { return stopFailure }, func() {
-		t.Fatal("discard ran with an unconfirmed stop")
-	})
-	for _, want := range []error{context.Canceled, stopFailure, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Errorf("failed restore result = %v, want %v", err, want)
-		}
-	}
+// unconfirmedStopVM is a fake VM lifecycle for the unconfirmed-stop tests. It
+// tracks one VM and counts stop calls, so a test can check that the failed
+// restore keeps the handle and that a later cleanup removes it.
+type unconfirmedStopVM struct {
+	mu       sync.Mutex
+	tracked  map[string]*unconfirmedStopVM
+	id       string
+	stopErr  error
+	stops    int
+	released bool
 }
 
-func TestLiveRestoreKeepsRestoreAndStopErrorsWhenStopFails(t *testing.T) {
+func newUnconfirmedStopVM(stopErr error) *unconfirmedStopVM {
+	v := &unconfirmedStopVM{id: "sandbox", stopErr: stopErr}
+	v.tracked = map[string]*unconfirmedStopVM{v.id: v}
+	return v
+}
+
+func (v *unconfirmedStopVM) stop() error {
+	v.stops++
+	return v.stopErr
+}
+
+// cleanup mirrors the later cleanup path (Delete, Close and the next agent
+// start): it releases the VM only after the stop is confirmed.
+func (v *unconfirmedStopVM) cleanup() error {
+	return releaseAfterStop(&v.mu, v.tracked, v.id, v, v.stop, func() error {
+		v.released = true
+		return nil
+	})
+}
+
+func TestUnconfirmedStopKeepsVMAndSkipsDiscard(t *testing.T) {
 	t.Parallel()
 
 	restoreFailure := errors.New("restore failed")
 	stopFailure := errors.New("stop request failed")
-	discarded := false
-	err := finishFailedRestore(context.Background(), restoreFailure, func() error { return stopFailure }, func() { discarded = true })
-	for _, want := range []error{restoreFailure, stopFailure} {
+	for _, tc := range []struct {
+		name         string
+		cancelBefore bool
+		cancelOnStop bool
+		wantCtxErr   error
+	}{
+		{name: "active create"},
+		{name: "canceled before stop", cancelBefore: true, wantCtxErr: context.Canceled},
+		{name: "canceled during stop", cancelOnStop: true, wantCtxErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelBefore {
+				cancel()
+			}
+			vm := newUnconfirmedStopVM(stopFailure)
+			err := finishFailedRestore(ctx, restoreFailure, func() error {
+				if tc.cancelOnStop {
+					cancel()
+				}
+				return vm.stop()
+			}, func() {
+				t.Error("discard ran with an unconfirmed stop")
+			})
+			if err == nil {
+				t.Fatal("failed restore result = nil, want an error so the caller does not fall back to the disk")
+			}
+			for _, want := range []error{restoreFailure, stopFailure, ErrVMMayRun} {
+				if !errors.Is(err, want) {
+					t.Errorf("failed restore result = %v, want %v", err, want)
+				}
+			}
+			for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+				if got, want := errors.Is(err, ctxErr), ctxErr == tc.wantCtxErr; got != want {
+					t.Errorf("errors.Is(%v, %v) = %t, want %t", err, ctxErr, got, want)
+				}
+			}
+			if vm.stops != 1 {
+				t.Errorf("stop calls = %d, want exactly one stop window", vm.stops)
+			}
+			if vm.tracked[vm.id] != vm || vm.released {
+				t.Fatalf("tracked = %t, released = %t, want the VM tracked and its files kept", vm.tracked[vm.id] == vm, vm.released)
+			}
+
+			// A later cleanup retries the stop: an unconfirmed retry keeps the
+			// VM, and a confirmed one removes it.
+			if err := vm.cleanup(); !errors.Is(err, stopFailure) || vm.tracked[vm.id] != vm || vm.released {
+				t.Fatalf("cleanup with an unconfirmed stop = %v (tracked = %t, released = %t), want the stop failure and the VM kept", err, vm.tracked[vm.id] == vm, vm.released)
+			}
+			vm.stopErr = nil
+			if err := vm.cleanup(); err != nil {
+				t.Fatalf("cleanup after a confirmed stop = %v, want nil", err)
+			}
+			if _, ok := vm.tracked[vm.id]; ok || !vm.released {
+				t.Errorf("tracked = %t, released = %t, want the VM untracked and released", ok, vm.released)
+			}
+		})
+	}
+}
+
+func TestUnconfirmedStopMatchesDeadlineExceeded(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	stopFailure := errors.New("stop request failed")
+	err := finishFailedRestore(ctx, nil, func() error { return stopFailure }, func() {
+		t.Error("discard ran with an unconfirmed stop")
+	})
+	for _, want := range []error{context.DeadlineExceeded, stopFailure, ErrVMMayRun} {
 		if !errors.Is(err, want) {
 			t.Errorf("failed restore result = %v, want %v", err, want)
 		}
-	}
-	if errors.Is(err, ErrVMMayRun) || errors.Is(err, context.Canceled) {
-		t.Errorf("failed restore result = %v, want no cancellation or ErrVMMayRun with a live context", err)
-	}
-	if !discarded {
-		t.Error("discard did not run after a stop failure with a live context")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -190,6 +191,49 @@ func TestWaitSessionDeadlineDuringClientSetup(t *testing.T) {
 					t.Errorf("retry = %+v, %v, with %d lookups, want the live session and one lookup", got, err, calls)
 				}
 			})
+		})
+	}
+}
+
+// TestClientSetupKeepsContextError covers a factory that returns a context
+// error while the call's context does not report it yet, as a credential store
+// lock wait does when it ends at the deadline before the context timer runs.
+func TestClientSetupKeepsContextError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		code connect.Code
+	}{
+		{name: "deadline", err: context.DeadlineExceeded, code: connect.CodeDeadlineExceeded},
+		{name: "wrapped deadline", err: fmt.Errorf("load credentials: %w", context.DeadlineExceeded), code: connect.CodeDeadlineExceeded},
+		{name: "cancellation", err: context.Canceled, code: connect.CodeCanceled},
+		{name: "other error", err: errors.New("no credential"), code: connect.CodeUnauthenticated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var lookups atomic.Int32
+			c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+				lookups.Add(1)
+				return waitSessionResponse("test", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			})
+			// The client with the error proves that setup stops at the error.
+			s := New(Config{Client: func(context.Context) (*sandrun.Client, error) { return c, tc.err }})
+			defer s.Close()
+
+			for _, waitSeconds := range []*int{nil, new(0)} {
+				_, _, err := s.waitSession(t.Context(), nil, waitSessionArgs{SessionID: "test", WaitSeconds: waitSeconds})
+				if err == nil || !strings.HasPrefix(err.Error(), tc.code.String()+":") {
+					t.Errorf("wait_session error = %v, want %s", err, tc.code)
+				}
+			}
+			_, _, err := s.listSessions(t.Context(), nil, listSessionsArgs{})
+			if err == nil || !strings.HasPrefix(err.Error(), tc.code.String()+":") {
+				t.Errorf("list_sessions error = %v, want %s", err, tc.code)
+			}
+			if got := lookups.Load(); got != 0 {
+				t.Errorf("client setup error sent %d lookups", got)
+			}
 		})
 	}
 }

@@ -232,9 +232,13 @@ func TestCreateRestoresPublishedRecordWhenExitedVMEndFails(t *testing.T) {
 	}
 
 	restore()
+	// The clock does not advance, so no TTL can end the sandbox.
 	e.tickAndWait()
-	if got := persistedState(t, e.st, id); got == creating || got == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("saved state after retry = %v, want the sandbox ended", got)
+	if got := persistedState(t, e.st, id); got != ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
+		t.Fatalf("saved state after retry = %v, want FAILED", got)
+	}
+	if e.rt.hasFiles(id) {
+		t.Fatal("VM files remain after the retried end")
 	}
 }
 

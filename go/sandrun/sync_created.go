@@ -113,7 +113,7 @@ func (r createdRecord) encode() []byte {
 	return b.Bytes()
 }
 
-func parseCreatedRecord(body []byte) (createdRecord, error) {
+func parseCreatedRecord(body []byte, osys sandrunv1.GuestOs) (createdRecord, error) {
 	record := createdRecord{}
 	if len(body) == 0 {
 		return record, nil
@@ -126,14 +126,14 @@ func parseCreatedRecord(body []byte) (createdRecord, error) {
 		return nil, errInvalidCreatedRecord
 	}
 	for i := 0; i < len(fields); i += 2 {
-		// validRelPath only checks the path shape and tolerates invalid
+		// validGuestRelPath only checks the path shape and tolerates invalid
 		// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
 		// writes only valid UTF-8 paths, so such a record is corrupt.
 		if !utf8.Valid(fields[i]) {
 			return nil, errInvalidCreatedRecord
 		}
 		rel, digest := string(fields[i]), string(fields[i+1])
-		if !validRelPath(rel) || !validSHA256Hex(digest) {
+		if !validGuestRelPath(rel, osys) || !validSHA256Hex(digest) {
 			return nil, errInvalidCreatedRecord
 		}
 		record.add(rel, digest)
@@ -171,7 +171,7 @@ func (c *Client) readCreatedRecord(ctx context.Context, s *sandrunv1.DevSession,
 		}
 		return nil, fmt.Errorf("read sync created-file record: %w", err)
 	}
-	record, err := parseCreatedRecord(b.Bytes())
+	record, err := parseCreatedRecord(b.Bytes(), s.GetGuestOs())
 	if err != nil {
 		return nil, localError(connect.CodeFailedPrecondition, err)
 	}
@@ -263,7 +263,8 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 type createdPlan struct {
 	// record is the evidence to hold in the guest before apply changes it.
 	record createdRecord
-	// unresolved is the evidence of the paths that the guest could not hash.
+	// unresolved is the evidence of the paths that the guest could not inspect
+	// or hash.
 	// The guest file may still be a file of a failed sync, so the evidence
 	// outlives a sync that publishes a manifest without these paths.
 	unresolved createdRecord
@@ -372,8 +373,8 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
 		switch {
 		case got.state == inspectUnverified:
-			// The guest cannot hash the file, so the sync cannot tell whether
-			// it still holds a file of the failed sync. Keep the evidence and
+			// The guest cannot inspect or hash the file, so the sync cannot
+			// tell whether it still holds a file of the failed sync. Keep the evidence and
 			// the file.
 			//
 			// Apply overwrites the guest file with the incoming regular file.
@@ -394,7 +395,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 					continue
 				}
 				if !retained.owns(rel, in.entry.SHA256) {
-					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can hash files", rel, in.rel))
+					return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot inspect or hash it, and the file %q would overwrite it with unrecorded content; retry after the guest can read and hash the file", rel, in.rel))
 				}
 			}
 			out.record[rel] = retained[rel]

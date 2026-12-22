@@ -961,7 +961,12 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 			}}
 		}
 	}
-	s.Hub.Commands.Deliver(res.GetCommandId(), res)
+	deliver := func() bool { return s.Hub.Commands.Deliver(res.GetCommandId(), res) }
+	if gate := s.commandDeliveryGate.Load(); gate != nil {
+		(*gate)(deliver)
+		return
+	}
+	deliver()
 }
 
 // errWithdrawOfferNotCleared is the cause that closes a channel whose

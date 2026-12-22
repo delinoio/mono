@@ -26,6 +26,7 @@ import {
 import { changedTests } from "./flaky-test.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
+  declaredReleaseDirectories,
   declaredReleaseInputs,
   namedWorkspaceAlias,
   readWorkspacePackages,
@@ -61,14 +62,23 @@ isolateGitEnvironment(process.env);
 // intentionally honors GIT_DIR. Drops inherited GITHUB_* variables: a
 // push-to-main runner sets GITHUB_EVENT_NAME and GITHUB_REF, which would force
 // go, fixtures and e2e. Drops inherited CI_BASE so a fixture can leave it unset.
-function plannerEnvironment(extra = {}) {
+// Windows environment names are case-insensitive, but a copy of `process.env`
+// keeps their original spelling (`Github_ref`), so both filters ignore case
+// there and stay case-sensitive elsewhere. `inherited` and `platform` let a
+// test exercise either rule on any host.
+function plannerEnvironment(
+  extra = {},
+  { inherited = process.env, platform = process.platform } = {},
+) {
   return {
     ...isolateGitEnvironment(
       Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([key]) => key !== "CI_BASE" && !key.startsWith("GITHUB_"),
-        ),
+        Object.entries(inherited).filter(([key]) => {
+          const name = platform === "win32" ? key.toUpperCase() : key;
+          return name !== "CI_BASE" && !name.startsWith("GITHUB_");
+        }),
       ),
+      platform,
     ),
     ...extra,
   };
@@ -695,6 +705,86 @@ test("entitlements symlink paths select changesets even after a link breaks", as
       }
     });
   }
+});
+
+test("a directory that an entitlements link needs selects changesets when it disappears", async (t) => {
+  const dir = "cmds/ownsand-agent";
+  const declared = `${dir}/entitlements.plist`;
+  const directory = `${dir}/tmp-dir`;
+  // `tmp-dir/../real.plist` resolves only while `tmp-dir` exists. A clean
+  // checkout omits it after its last tracked file is deleted.
+  const linkFixture = (t, files) => {
+    const f = fixture(t);
+    writeReleasePackage(f);
+    f.write(
+      `${dir}/real.plist`,
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>\n',
+    );
+    for (const file of files) f.write(`${directory}/${file}`);
+    rmSync(join(f.cwd, declared));
+    try {
+      symlinkSync("tmp-dir/../real.plist", join(f.cwd, declared));
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      t.skip("cannot create a symlink on this system");
+      return undefined;
+    }
+    f.git("config", "core.symlinks", "true");
+    return f;
+  };
+  const deployCheck = (cwd) =>
+    spawnSync(
+      process.execPath,
+      [
+        join(dirname(fileURLToPath(import.meta.url)), "deploy-plan.mjs"),
+        "--check",
+        cwd,
+      ],
+      { encoding: "utf8" },
+    );
+
+  await t.test("deleting the last tracked file of the directory", (t) => {
+    const f = linkFixture(t, ["presence.txt"]);
+    if (!f) return;
+    const base = f.commit();
+    assert.equal(deployCheck(f.cwd).status, 0, deployCheck(f.cwd).stderr);
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const head = f.commit();
+    assert.equal(existsSync(join(f.cwd, directory)), false);
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set([directory]));
+    const result = plan(f.cwd, base, head);
+    assert.equal(result.changesets, true);
+    const check = deployCheck(f.cwd);
+    assert.notEqual(check.status, 0);
+    assert.match(
+      check.stderr,
+      /ownsand-agent: cmds\/ownsand-agent\/entitlements\.plist does not exist/,
+    );
+  });
+
+  await t.test("a second tracked file keeps the link resolving", (t) => {
+    const f = linkFixture(t, ["presence.txt", "other.txt"]);
+    if (!f) return;
+    const base = f.commit();
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set());
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.changesets, false);
+    assert.equal(deployCheck(f.cwd).status, 0);
+  });
+
+  await t.test("a sibling with a similar name does not match", (t) => {
+    const f = linkFixture(t, ["presence.txt"]);
+    if (!f) return;
+    f.commit();
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const base = f.commit();
+    assert.equal(existsSync(join(f.cwd, directory)), false);
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set([directory]));
+    f.write(`${dir}/tmp-dir-other/x.txt`);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.changesets, false);
+  });
 });
 
 test("entitlements symlink discovery stops at cycles and repository escapes", (t) => {
@@ -2209,6 +2299,37 @@ for (const [path, operations, selected] of [
   }
 }
 
+// `TestClassifyPublishedTable` of ownsand-api reads the RPC table of the
+// OwnSand protos contract, so a change to that document alone selects the Go
+// checks. Another document stays unselected.
+for (const [path, selected] of [
+  ["docs/protos-ownsand-api-contract.md", true],
+  ["docs/protos-delino-accounts-api-contract.md", false],
+]) {
+  for (const operation of ["edit", "delete", "rename"]) {
+    test(`Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else if (operation === "rename") {
+        f.git("mv", path, `${path}.moved`);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.go, selected);
+      assert.equal(result.changesets, false);
+      assert.equal(result.e2e, false);
+      assert.equal(result.fixtures, false);
+      assert.equal(result.rust, false);
+      assert.equal(result.workflows, false);
+      assert.equal(result.workspace, false);
+    });
+  }
+}
+
 const guestLicenseSources = [
   "cmds/ownsand-guest/LICENSE",
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
@@ -2453,6 +2574,80 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(
     readFileSync(output, "utf8"),
     "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+  );
+});
+
+test("planner fixture environment matches runner variable names by platform", () => {
+  const inherited = {
+    Github_event_name: "push",
+    github_ref: MAIN_REF,
+    Ci_Base: "inherited",
+  };
+  const explicit = { GITHUB_EVENT_NAME: "pull_request", CI_BASE: "explicit" };
+  for (const [platform, kept] of [
+    ["win32", []],
+    ["linux", Object.keys(inherited)],
+  ]) {
+    const env = plannerEnvironment(explicit, { inherited, platform });
+    assert.deepEqual(
+      Object.keys(inherited).filter((name) => name in env),
+      kept,
+      platform,
+    );
+    for (const [name, value] of Object.entries(explicit)) {
+      assert.equal(env[name], value, `${platform}: ${name}`);
+    }
+  }
+});
+
+test("planner CLI fixtures ignore inherited mixed-case runner variables", (t) => {
+  const f = fixture(t);
+  f.write("docs/guide.md");
+  const head = f.commit();
+  // A Windows child reads these as the uppercase names, so a leaked event would
+  // force whole-suite checks and a leaked base would supply the comparison.
+  // Other platforms treat them as unrelated variables.
+  const inherited = {
+    ...process.env,
+    Github_event_name: "push",
+    Github_ref: MAIN_REF,
+    Ci_Base: f.base,
+  };
+  const run = (extra) => {
+    const output = join(f.cwd, "cli-output");
+    rmSync(output, { force: true });
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts/ci/plan.mjs")],
+      {
+        cwd: f.cwd,
+        encoding: "utf8",
+        env: plannerEnvironment(
+          {
+            CI_HEAD: head,
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: join(f.cwd, "cli-summary"),
+            ...extra,
+          },
+          { inherited },
+        ),
+      },
+    );
+    return { result, output };
+  };
+
+  const documentation = run({ CI_BASE: f.base });
+  assert.equal(documentation.result.status, 0, documentation.result.stderr);
+  assert.equal(
+    readFileSync(documentation.output, "utf8"),
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+  );
+
+  const missingBase = run({});
+  assert.equal(missingBase.result.status, 2, missingBase.result.stderr);
+  assert.match(
+    lastStderrRecord(missingBase.result).message,
+    /nonzero 40-character comparison SHA/u,
   );
 });
 

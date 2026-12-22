@@ -7,6 +7,7 @@ import {
   WebviewRuntime,
 } from "./app-info.ts";
 import { useI18n } from "./i18n.ts";
+import { createLatestSelection } from "./latest-selection.ts";
 
 enum LoadState {
   Loading = "loading",
@@ -67,24 +68,41 @@ export function App() {
 
 function LanguageSelect() {
   const { lang, locales, pendingLanguage, setLanguage, t } = useI18n();
+  const [select] = useState(createLatestSelection);
+  const [failed, setFailed] = useState(false);
   return (
-    <label className="language">
-      <span>{t("app.language")}</span>
-      <select
-        value={pendingLanguage ?? lang}
-        onChange={(event) => {
-          setLanguage(event.target.value).catch((error: unknown) => {
-            console.error("language selection failed", error);
-          });
-        }}
-      >
-        {locales.map((locale) => (
-          <option key={locale.lang} value={locale.lang} lang={locale.lang}>
-            {locale.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <>
+      <label className="language">
+        <span>{t("app.language")}</span>
+        <select
+          value={pendingLanguage ?? lang}
+          onChange={(event) => {
+            const selected = event.target.value;
+            setFailed(false);
+            select(setLanguage(selected), (error) => {
+              // The active language stays; the catalog of the selected one
+              // did not load.
+              console.error("language_selection_failed", {
+                lang: selected,
+                error,
+              });
+              setFailed(true);
+            });
+          }}
+        >
+          {locales.map((locale) => (
+            <option key={locale.lang} value={locale.lang} lang={locale.lang}>
+              {locale.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {failed && (
+        <p className="language-error" role="alert">
+          {t("app.languageFailed")}
+        </p>
+      )}
+    </>
   );
 }
 

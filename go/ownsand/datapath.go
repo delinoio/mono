@@ -122,7 +122,7 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 	start := time.Now()
 	sess, err := openP2PSession(sctx, c, d.s.org, d.s.id)
 	if c.p2p.setupDone != nil {
-		c.p2p.setupDone()
+		c.p2p.setupDone(sess, err)
 	}
 	// Check the handle and the caller before publishing a successful setup.
 	d.mu.Lock()

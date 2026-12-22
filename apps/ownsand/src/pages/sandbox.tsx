@@ -41,7 +41,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatDuration, formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { enumText } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
@@ -90,6 +90,8 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // Feedback after an awaited action uses the language active at that time.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const ids = { organizationId, sandboxId };
@@ -210,20 +212,29 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
           (result) => result.sandbox,
           () => undefined,
         );
-      if (current?.state === SandboxState.DELETING) return;
-      if (current && sandboxEnded(current)) {
+      // An offline device reports a pending delete as `UNREACHABLE`, with
+      // `DELETING` as the last known state.
+      const pending =
+        current?.state === SandboxState.DELETING ||
+        (current?.state === SandboxState.UNREACHABLE &&
+          current.lastKnownState === SandboxState.DELETING);
+      const ended = current !== undefined && sandboxEnded(current);
+      if (pending || ended) {
         // The delete took effect, so refresh what the normal success path
         // refreshes. The 10 s query staleness would otherwise keep a list that
         // the user returns to within it, showing the sandbox as running. The
         // detail of this sandbox was just read above, so it stays cached
         // instead of being read a second time.
-        void invalidateServices(queryClient, DeviceService, SnapshotService);
+        void invalidateServices(queryClient, SnapshotService);
         void queryClient.invalidateQueries({
           queryKey: createConnectQueryKey({
             schema: SandboxService.method.listSandboxes,
             cardinality: undefined,
           }),
         });
+        // A pending delete has not freed the device allocation yet; the effect
+        // above refreshes the device queries once the polled state settles.
+        if (ended) void invalidateServices(queryClient, DeviceService);
         return;
       }
       throw error;
@@ -286,9 +297,9 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     () => pause.mutateAsync(ids),
                     ({ sandbox }) => {
                       if (sandbox?.state === SandboxState.PAUSED) {
-                        toast.success(t("sandbox.paused"));
+                        toast.success(latestT("sandbox.paused"));
                       } else {
-                        toast.info(t("sandbox.pauseRequested"));
+                        toast.info(latestT("sandbox.pauseRequested"));
                       }
                     },
                   )
@@ -305,9 +316,9 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                     () => resume.mutateAsync(ids),
                     ({ sandbox }) => {
                       if (sandbox?.state === SandboxState.RUNNING) {
-                        toast.success(t("sandbox.running"));
+                        toast.success(latestT("sandbox.running"));
                       } else {
-                        toast.info(t("sandbox.resumeRequested"));
+                        toast.info(latestT("sandbox.resumeRequested"));
                       }
                     },
                   )
@@ -328,7 +339,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                 onClick={() =>
                   act(
                     () => snapshot.mutateAsync(ids),
-                    () => toast.success(t("sandbox.snapshotStarted")),
+                    () => toast.success(latestT("sandbox.snapshotStarted")),
                   )
                 }
               >

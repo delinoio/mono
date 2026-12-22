@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,59 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/fcrt"
 )
+
+// fixtureBootID is the boot ID of the fixture process tree. It differs from
+// the boot ID that writeStaleLaunchRecord records, so the record is stale.
+const fixtureBootID = "fixture-boot"
+
+// stubStopForReset points the launch record check of reset at a fixture
+// process tree below procRoot instead of the /proc of the host, so that the
+// result does not depend on whether the host exposes a readable boot ID. It
+// returns procRoot.
+func stubStopForReset(t *testing.T, procRoot string) string {
+	t.Helper()
+	prev := stopForReset
+	stopForReset = func(vmsDir string, logger *slog.Logger) error {
+		return fcrt.StopForResetWithProcRoot(vmsDir, procRoot, logger)
+	}
+	t.Cleanup(func() { stopForReset = prev })
+	return procRoot
+}
+
+// fixtureProcRoot writes a process tree that has only a boot ID, replaces the
+// launch record check of reset with it and returns its root.
+func fixtureProcRoot(t *testing.T, bootID string) string {
+	t.Helper()
+	root := t.TempDir()
+	if bootID != "" {
+		file := filepath.Join(root, "sys", "kernel", "random", "boot_id")
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(bootID+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return stubStopForReset(t, root)
+}
+
+// observeLocalWipe returns a host clean-up observation that records, at the
+// moment of the clean-up call, whether the local data of the reset is already
+// gone: the marker, the VM directory (which holds the launch record) and its
+// launch record. The clean-up must run after the local reset.
+func observeLocalWipe(t *testing.T, dir, record string) func() {
+	t.Helper()
+	return func() {
+		t.Helper()
+		for _, path := range []string{filepath.Join(dir, "marker"), filepath.Join(dir, store.VMsDir), record} {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("host cleanup ran before the local reset removed %s: %v", path, err)
+			}
+		}
+	}
+}
 
 func TestResetPreservesStateWhenLaunchRecordCannotBeVerified(t *testing.T) {
 	dir := enrolledStateDir(t)
@@ -81,8 +134,9 @@ func writeStaleLaunchRecord(t *testing.T, dir, id string) string {
 func TestResetRunsHostCleanupAfterVerifiedStop(t *testing.T) {
 	dir := enrolledStateDir(t)
 	t.Setenv(config.EnvRuntime, "firecracker")
-	calls := stubCleanupHost(t, nil)
-	writeStaleLaunchRecord(t, dir, "sb1")
+	fixtureProcRoot(t, fixtureBootID)
+	record := writeStaleLaunchRecord(t, dir, "sb1")
+	calls := stubCleanupHostObserving(t, nil, observeLocalWipe(t, dir, record))
 
 	var out, errb bytes.Buffer
 	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitOK {
@@ -102,8 +156,9 @@ func TestResetRunsHostCleanupAfterVerifiedStop(t *testing.T) {
 func TestResetHostFailureAfterVerifiedStopStillDeletesLocalData(t *testing.T) {
 	dir := enrolledStateDir(t)
 	t.Setenv(config.EnvRuntime, "firecracker")
-	calls := stubCleanupHost(t, errors.New("nft: operation not permitted"))
-	writeStaleLaunchRecord(t, dir, "sb1")
+	fixtureProcRoot(t, fixtureBootID)
+	record := writeStaleLaunchRecord(t, dir, "sb1")
+	calls := stubCleanupHostObserving(t, errors.New("nft: operation not permitted"), observeLocalWipe(t, dir, record))
 
 	var out, errb bytes.Buffer
 	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
@@ -116,4 +171,31 @@ func TestResetHostFailureAfterVerifiedStopStillDeletesLocalData(t *testing.T) {
 		t.Fatalf("VM directory after reset: %v", err)
 	}
 	assertEntriesGone(t, dir, "marker")
+}
+
+// The stale record check reads the boot ID below the process root that the
+// test supplies and never the host procfs. A root without a boot ID makes the
+// check fail, so reset keeps the local data and skips the host cleanup; the
+// verified-stop cases above therefore classify the record with the fixture
+// boot ID only.
+func TestResetReadsBootIDFromTheSuppliedProcessRoot(t *testing.T) {
+	dir := enrolledStateDir(t)
+	t.Setenv(config.EnvRuntime, "firecracker")
+	calls := stubCleanupHost(t, nil)
+	fixtureProcRoot(t, "")
+	record := writeStaleLaunchRecord(t, dir, "sb1")
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
+		t.Fatalf("reset exit %d, stderr %q", code, errb.String())
+	}
+	if *calls != 0 || !strings.Contains(errb.String(), "sandbox sb1") {
+		t.Fatalf("host cleanup calls %d, stderr %q", *calls, errb.String())
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("launch record after the failed boot ID read: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "marker")); err != nil {
+		t.Fatalf("local state after the failed boot ID read: %v", err)
+	}
 }

@@ -13,7 +13,7 @@
 # Usage: build-image.sh <amd64|arm64> <output-dir> [rootfs-size-mib]
 set -euo pipefail
 
-if [ "$#" -lt 2 ]; then
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
   echo "usage: $0 <amd64|arm64> <output-dir> [rootfs-size-mib]" >&2
   exit 2
 fi
@@ -120,6 +120,7 @@ run_build_container "linux/$arch" \
   -e "GOARCH=$arch" \
   -e "SIZE_MIB=$size_mib" \
   -e "OWNSAND_STAGE_OWNER=$(id -u):$(id -g)" \
+  -e OWNSAND_ROOTFS_QUIET=yes \
   "$image" bash -euo pipefail -c '
     apt-get update -qq >/dev/null
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends busybox-static e2fsprogs file >/dev/null
@@ -128,8 +129,9 @@ run_build_container "linux/$arch" \
     GUEST_BINARY=/stage/ownsand-guest GUEST_LICENSE=/stage/LICENSE BUSYBOX=/bin/busybox \
       /work/cmds/ownsand-agent/images/linux/build-rootfs.sh /out/rootfs.ext4 "$SIZE_MIB"
   '
-# The kernel is only staged here, so its success line would be wrong if a later
-# step fails. The summary below reports the published files.
+# The root file system and the kernel are only staged here, so their success
+# lines would be wrong if a later step fails. The summary below reports the
+# published files.
 OWNSAND_KERNEL_QUIET=yes run_build_worker wrapper "$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
 for name in "${outputs[@]}"; do
   if [ ! -f "$stage/out/$name" ] || [ -L "$stage/out/$name" ]; then

@@ -9,7 +9,7 @@
     "dev": "rsbuild dev",
     "preview": "rsbuild preview",
     "tauri": "node tauri.mjs",
-    "test": "delino-i18n check && node --test tauri.test.mjs",
+    "test": "delino-i18n check && node --test tauri.test.mjs src/latest-selection.test.mjs",
     "typecheck": "tsc --noEmit",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"
