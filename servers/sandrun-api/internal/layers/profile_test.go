@@ -823,16 +823,14 @@ func TestRunnerProfileConcurrentUpdates(t *testing.T) {
 	// The held update stands in for another admin's warm_count update that
 	// commits after this name update read the profile.
 	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET warm_count = 3 WHERE runner_profile_id = $1", id)
-	errc := make(chan error, 1)
-	go func() {
-		_, err := admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id,
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id,
 			Profile: &sandrunv1.RunnerProfile{Name: "renamed"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}}}))
-		errc <- err
-	}()
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"})
 	holder.commit()
-	if err := <-errc; err != nil {
+	if _, err := staged.await("name update after the lock release"); err != nil {
 		t.Fatalf("name update: %v", err)
 	}
 	got, err := admin.Profile.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: id}))
@@ -982,11 +980,14 @@ func TestRunnerProfileResourceUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Msg.GetProfile().GetRunnerProfileId()
-	update := func(resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+	updateWith := func(ctx context.Context, resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
 		return admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 			OrganizationId: w.org.ID, RunnerProfileId: id,
 			Profile: &sandrunv1.RunnerProfile{Resources: resources}, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
 		}))
+	}
+	update := func(resources *sandrunv1.Resources, paths ...string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return updateWith(ctx, resources, paths...)
 	}
 	assertStored := func(want *sandrunv1.Resources) {
 		t.Helper()
@@ -1001,24 +1002,18 @@ func TestRunnerProfileResourceUpdates(t *testing.T) {
 
 	// Commit the memory change after the vCPU update tries to lock the row.
 	holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET memory_mib = 16384 WHERE runner_profile_id = $1", id)
-	type result struct {
-		resp *connect.Response[sandrunv1.UpdateRunnerProfileResponse]
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		resp, err := update(&sandrunv1.Resources{VcpuCount: 8}, "resources.vcpu_count")
-		done <- result{resp: resp, err: err}
-	}()
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return updateWith(ctx, &sandrunv1.Resources{VcpuCount: 8}, "resources.vcpu_count")
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"})
 	holder.commit()
-	concurrent := <-done
-	if concurrent.err != nil {
-		t.Fatal(concurrent.err)
+	concurrent, err := staged.await("vCPU update after the lock release")
+	if err != nil {
+		t.Fatal(err)
 	}
 	want := &sandrunv1.Resources{VcpuCount: 8, MemoryMib: 16384, DiskGib: 64}
-	if got := concurrent.resp.Msg.GetProfile().GetResources(); !proto.Equal(got, want) {
+	if got := concurrent.Msg.GetProfile().GetResources(); !proto.Equal(got, want) {
 		t.Fatalf("resources after retry = %v, want %v", got, want)
 	}
 	assertStored(want)
@@ -1157,25 +1152,19 @@ func TestCreateRunnerProfileIntegrationDeletedDuringInsert(t *testing.T) {
 	// The vendor lookup sees the integration until the deletion commits.
 	// The insert's foreign-key check waits for that transaction to finish.
 	holder := holdTxOutsidePool(t, w.env, "DELETE FROM agent_integrations WHERE agent_integration_id = $1", input.AgentIntegrationId)
-	result := make(chan error, 1)
-	go func() {
-		_, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
 			OrganizationId: w.org.ID, Profile: input,
 		}))
-		result <- err
-	}()
+	})
 	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
 		query: "INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id"})
 	holder.commit()
 
-	select {
-	case err := <-result:
-		var got *connect.Error
-		if !errors.As(err, &got) || got.Code() != connect.CodeNotFound || got.Message() != "agent integration not found" {
-			t.Fatalf("create after integration deletion: got %v, want not_found: agent integration not found", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("create did not finish after integration deletion")
+	_, err = staged.await("create after the integration deletion committed")
+	var got *connect.Error
+	if !errors.As(err, &got) || got.Code() != connect.CodeNotFound || got.Message() != "agent integration not found" {
+		t.Fatalf("create after integration deletion: got %v, want not_found: agent integration not found", err)
 	}
 	list, err := admin.Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
 	if err != nil || len(list.Msg.GetProfiles()) != 0 {
