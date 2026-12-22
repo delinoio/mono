@@ -136,6 +136,10 @@ type DataPlane struct {
 	// status: after the first billing check and after the wait for the
 	// stream's turn and for outbound queue room. It is nil in production.
 	beforeRelayAdmission atomic.Pointer[func(ctx context.Context)]
+	// duringRelayGateRelease is a test hook that releaseGate calls with the
+	// gate after it claimed the gate and before it closes the stream. It is
+	// nil in production.
+	duringRelayGateRelease atomic.Pointer[func(g *relayGate)]
 	// afterOpenSession is a test hook that OpenSession calls with the session
 	// ID as its last step, after every cleanup of an abandoned session. It is
 	// nil in production.
