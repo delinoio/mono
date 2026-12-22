@@ -14,8 +14,39 @@ import (
 	"time"
 )
 
+// expiringContext is a context whose deadline passes only when the test closes
+// expire. The timer of context.WithTimeout starts before the host tool process,
+// so a slow process start could use the whole budget before the child is ready.
+type expiringContext struct {
+	// Context supplies values only. Done and Err are this context's own: if
+	// Done returned the embedded channel, a derived context would copy the
+	// embedded context's error instead of context.DeadlineExceeded.
+	context.Context
+	expire chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.expire }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.expire:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestWindowsHostToolInterruption(t *testing.T) {
 	t.Parallel()
+	const (
+		// readinessTimeout bounds only the start of the synthetic child.
+		readinessTimeout = time.Minute
+		// returnTimeout bounds the return of the adapter after the child is
+		// ready. It covers the DiskPart shutdown wait of the disk tool, and it
+		// is shorter than the child's sleep, so a child that the interruption
+		// does not end fails the test.
+		returnTimeout = 45 * time.Second
+	)
 	for _, adapter := range []string{"PowerShell", "disk tool"} {
 		for _, tc := range []struct {
 			name    string
@@ -38,54 +69,75 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 					script += "Start-Sleep -Seconds 60"
 				}
 
-				timeout := 30 * time.Second
-				if tc.wantErr == context.DeadlineExceeded {
-					timeout = 10 * time.Second
-				}
-				deadlineCtx, stop := context.WithTimeout(t.Context(), timeout)
-				defer stop()
-				ctx, cancel := context.WithCancelCause(deadlineCtx)
-				defer cancel(nil)
+				base := expiringContext{Context: t.Context(), expire: make(chan struct{})}
+				ctx, cancel := context.WithCancelCause(base)
 				interrupt := errors.New("test interrupt after readiness")
-				if tc.wantErr == context.Canceled {
-					go func() {
-						ticker := time.NewTicker(10 * time.Millisecond)
-						defer ticker.Stop()
-						for {
-							select {
-							case <-ctx.Done():
-								return
-							case <-ticker.C:
-								if _, err := os.Stat(ready); err == nil {
-									cancel(interrupt)
-									return
-								}
-							}
-						}
-					}()
-				}
 
-				var err error
-				if adapter == "PowerShell" {
-					_, err = powershell(ctx, script)
-				} else {
+				run := func() error {
+					if adapter == "PowerShell" {
+						_, err := powershell(ctx, script)
+						return err
+					}
 					disk := &attachedDisk{number: 42}
 					// The named mutex is machine-wide, but t.TempDir() base names are
 					// per-process sequence numbers that repeat across test processes.
 					// The process ID separates concurrent test processes and tc.name
 					// separates the parallel subtests of one process.
 					mutex := `Local\Delino.OwnSand.Test.HostTool.` + strconv.Itoa(os.Getpid()) + "." + tc.name
-					err = disk.partitionWith(ctx, scratch, mutex, func() (uint32, error) {
+					return disk.partitionWith(ctx, scratch, mutex, func() (uint32, error) {
 						return 0, nil
 					}, func(ctx context.Context, _ string, _ ...string) (string, bool, error) {
 						return runToolStarted(ctx, `WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", script)
 					})
+				}
+				var err error
+				returned := make(chan struct{})
+				go func() {
+					defer close(returned)
+					err = run()
+				}()
+				// A failed wait must not leave the child running in scratch.
+				t.Cleanup(func() {
+					cancel(nil)
+					<-returned
+				})
+
+				startup := time.NewTimer(readinessTimeout)
+				defer startup.Stop()
+				poll := time.NewTicker(10 * time.Millisecond)
+				defer poll.Stop()
+				for waiting := true; waiting; {
+					select {
+					case <-returned:
+						waiting = false
+					case <-poll.C:
+						_, statErr := os.Stat(ready)
+						waiting = statErr != nil
+					case <-startup.C:
+						t.Fatalf("startup: host tool did not signal readiness within %v", readinessTimeout)
+					}
+				}
+				// A child that exits can return before a poll sees its marker.
+				if _, statErr := os.Stat(ready); statErr != nil {
+					<-returned
+					t.Fatalf("startup: host tool returned without signaling readiness: %v (tool error: %v)", statErr, err)
+				}
+
+				switch tc.wantErr {
+				case context.Canceled:
+					cancel(interrupt)
+				case context.DeadlineExceeded:
+					close(base.expire)
+				}
+				select {
+				case <-returned:
+				case <-time.After(returnTimeout):
+					t.Fatalf("interruption: host tool did not return within %v after readiness (want %v)", returnTimeout, tc.wantErr)
+				}
+				if adapter == "disk tool" {
 					if _, statErr := os.Stat(filepath.Join(scratch, "diskpart.txt")); !errors.Is(statErr, os.ErrNotExist) {
 						t.Errorf("check partition script cleanup: %v", statErr)
 					}
-				}
-				if _, statErr := os.Stat(ready); statErr != nil {
-					t.Fatalf("host tool did not signal readiness: %v (tool error: %v)", statErr, err)
 				}
 				exitErr, ok := errors.AsType[*exec.ExitError](err)
 				if !ok || !strings.Contains(err.Error(), diagnostic) {
