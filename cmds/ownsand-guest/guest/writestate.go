@@ -191,7 +191,7 @@ func (e *writeEntry) settlePublishName() {
 	switch {
 	case err == nil:
 		e.recordOnly = true
-	case errors.Is(err, fs.ErrNotExist):
+	case isAbsentError(err):
 		e.recordOnly = false
 	default:
 		e.recordOnly = false
