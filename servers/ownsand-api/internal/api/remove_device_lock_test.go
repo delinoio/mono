@@ -157,12 +157,17 @@ func TestRemoveDeviceTombstoneStartsAfterCleanupLockWait(t *testing.T) {
 // that DeleteOrganization stops after it took the organization lock, starts
 // RemoveDevice for the same device, and lets the deletion commit. RemoveDevice
 // must return not_found and must neither write a device removal audit event
-// nor overwrite the tombstone timestamps the deletion wrote.
+// nor overwrite the tombstone timestamps the deletion wrote. The clock does
+// not move between the two operations, so a rewrite of the same instant would
+// leave the final timestamps unchanged. A fixture-only trigger therefore
+// records every committed update of the device's removal columns, and the test
+// requires exactly one: the deletion's.
 func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	installRemovalUpdateLog(t, env)
 
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
 	deleted := startFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
@@ -199,6 +204,54 @@ func TestRemoveDeviceAfterOrganizationDeletion(t *testing.T) {
 	if want := deletionClock.Add(365 * 24 * time.Hour); !r.tombstoneExpireTime.Equal(want) {
 		t.Fatalf("tombstone_expire_time = %v, want the deletion's %v", r.tombstoneExpireTime, want)
 	}
+	// The timestamps above cannot tell a rewrite of the same instant from no
+	// rewrite. The log can: the deletion is the only committed writer.
+	if n := removalUpdateCount(t, env, dev.ID); n != 1 {
+		t.Fatalf("committed updates of remove_time or tombstone_expire_time = %d, want exactly the deletion's one", n)
+	}
+	// Negative control: the log counts a committed same-value assignment, so
+	// the check above would fail for a timestamp-only rewrite by RemoveDevice.
+	if _, err := env.DB.Pool.Exec(context.Background(), "UPDATE devices SET remove_time = remove_time WHERE device_id = $1", dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := removalUpdateCount(t, env, dev.ID); n != 2 {
+		t.Fatalf("committed updates after a same-value assignment = %d, want 2", n)
+	}
+}
+
+// installRemovalUpdateLog installs a fixture-only trigger on the test
+// database. It writes the device ID to a fixture-local table in the
+// transaction of every update of devices that assigns remove_time or
+// tombstone_expire_time, also when the new value equals the old one. A rolled
+// back update leaves no row. The log is per test: every test runs on its own
+// database.
+func installRemovalUpdateLog(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	for _, stmt := range []string{
+		"CREATE TABLE removal_update_log (device_id uuid NOT NULL)",
+		`CREATE FUNCTION log_removal_update() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				INSERT INTO removal_update_log (device_id) VALUES (NEW.device_id);
+				RETURN NULL;
+			END $$`,
+		`CREATE TRIGGER log_removal_update AFTER UPDATE OF remove_time, tombstone_expire_time ON devices
+			FOR EACH ROW EXECUTE FUNCTION log_removal_update()`,
+	} {
+		if _, err := env.DB.Pool.Exec(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// removalUpdateCount returns the number of committed updates that
+// installRemovalUpdateLog recorded for the device.
+func removalUpdateCount(t *testing.T, env *testenv.Env, deviceID string) int {
+	t.Helper()
+	var n int
+	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM removal_update_log WHERE device_id = $1", deviceID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // snapshotOnDevice creates a running sandbox on the device and a READY
