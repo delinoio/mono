@@ -26,6 +26,14 @@ const testDatabaseEnvVar = "ACCOUNTS_TEST_DATABASE_URL"
 // database, so tests never contend for the key.
 const testLockID int64 = 0x6d6c6b74 // "mlkt"
 
+// releaseBudget bounds the observation of a lock release that the server
+// performs on its own after a client closes a session, and releasePollInterval
+// spaces the probes within it.
+const (
+	releaseBudget       = 10 * time.Second
+	releasePollInterval = 20 * time.Millisecond
+)
+
 // pgLocker is a synthetic Goose session locker. SessionLock takes a real
 // session advisory lock. SessionUnlock releases it unless unlockErr is set;
 // then it returns that error and leaves the lock held on a live connection,
@@ -117,6 +125,60 @@ func tryLockFromNewSession(t *testing.T, url string) bool {
 	return got
 }
 
+// waitForLockRelease probes until the lock is free or the budget ends, and
+// reports whether it saw the lock free. Closing a PostgreSQL session does not
+// wait for the backend to exit, so the first probe after a close can still find
+// the lock held.
+func waitForLockRelease(budget time.Duration, probe func() bool) bool {
+	deadline := time.Now().Add(budget)
+	for {
+		if probe() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(releasePollInterval)
+	}
+}
+
+func TestWaitForLockRelease(t *testing.T) {
+	t.Parallel()
+	_, _, url := newPoolDB(t)
+	holder, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal("connect holder session failed")
+	}
+	t.Cleanup(func() { _ = holder.Close(context.Background()) })
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1)", testLockID); err != nil {
+		t.Fatalf("take advisory lock: %v", err)
+	}
+
+	if waitForLockRelease(5*releasePollInterval, func() bool { return tryLockFromNewSession(t, url) }) {
+		t.Fatal("observed a release while the lock stayed held past the budget")
+	}
+
+	// Release only after a probe found the lock held, which is the order of a
+	// probe that runs before the backend of a closed session exits.
+	probes := 0
+	released := waitForLockRelease(releaseBudget, func() bool {
+		probes++
+		got := tryLockFromNewSession(t, url)
+		if probes == 1 {
+			if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock($1)", testLockID); err != nil {
+				t.Fatalf("release advisory lock: %v", err)
+			}
+		}
+		return got
+	})
+	if !released {
+		t.Fatal("did not observe the delayed release")
+	}
+	if probes < 2 {
+		t.Fatalf("probes = %d, want the release to be observed after a held probe", probes)
+	}
+}
+
 func TestSessionUnlockFailureClosesPooledSession(t *testing.T) {
 	t.Parallel()
 	sqlDB, pool, url := newPoolDB(t)
@@ -142,8 +204,9 @@ func TestSessionUnlockFailureClosesPooledSession(t *testing.T) {
 		t.Fatalf("return connection to the database/sql pool: %v", err)
 	}
 
-	// The lock is free now: the server ended the session.
-	if !tryLockFromNewSession(t, url) {
+	// The server frees the lock when it ends the discarded session, which can
+	// happen shortly after the client closed it.
+	if !waitForLockRelease(releaseBudget, func() bool { return tryLockFromNewSession(t, url) }) {
 		t.Fatal("independent session could not take the lock after the failed unlock")
 	}
 	// The pgx pool must not hand the held session out again.
