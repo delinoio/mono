@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   type FormatValues,
+  hasOwnKey,
   isRegistered,
   type Locale,
   type LocaleRegistry,
@@ -174,7 +175,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
             part
           ) : (
             <Fragment key={index}>
-              {Object.hasOwn(values, part) ? values[part] : `{${part}}`}
+              {hasOwnKey(values, part) ? values[part] : `{${part}}`}
             </Fragment>
           ),
         ),
