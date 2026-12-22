@@ -98,6 +98,11 @@ func TestNewRejectsInvalidResourceAssignments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			clearResourceEnv(t)
 			t.Setenv(envResourceAttributes, tc.attributes)
+			// The Windows environment is UTF-16. A byte that is not valid
+			// UTF-8 becomes U+FFFD there, so a process cannot receive it.
+			if os.Getenv(envResourceAttributes) != tc.attributes {
+				t.Skip("the process environment cannot hold this value")
+			}
 			tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
 			if tel != nil {
 				_ = tel.Shutdown(t.Context())
