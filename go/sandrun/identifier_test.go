@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -17,6 +18,11 @@ import (
 )
 
 const invalidUTF8ID = "id-\xff-secret"
+
+// rejectionTimeout bounds a call that must be rejected before any request, so
+// that a missing rejection fails soon instead of retrying until the test
+// binary's timeout.
+const rejectionTimeout = 2 * time.Second
 
 // unavailableTransport counts attempts and answers each with a 503, which the
 // SDK treats as a transient failure.
@@ -58,9 +64,11 @@ func TestWatchQueueRejectsInvalidUTF8OrganizationID(t *testing.T) {
 	t.Parallel()
 	attempts, gaps := 0, 0
 	client := newIdentifierClient(t, unavailableTransport(&attempts))
-	err := client.WatchQueue(t.Context(), invalidUTF8ID, func(sandrun.QueueEvent) error {
+	ctx, cancel := context.WithTimeout(t.Context(), rejectionTimeout)
+	defer cancel()
+	err := client.WatchQueue(ctx, invalidUTF8ID, func(sandrun.QueueEvent) error {
 		gaps++
-		return nil
+		return errors.New("unexpected queue event")
 	})
 	requireInvalidArgument(t, err, "organization ID")
 	if attempts != 0 || gaps != 0 {
@@ -97,7 +105,9 @@ func TestWaitDevSessionRejectsInvalidUTF8Identifiers(t *testing.T) {
 			t.Parallel()
 			attempts := 0
 			client := newIdentifierClient(t, unavailableTransport(&attempts))
-			session, err := client.WaitDevSession(t.Context(), tc.params)
+			ctx, cancel := context.WithTimeout(t.Context(), rejectionTimeout)
+			defer cancel()
+			session, err := client.WaitDevSession(ctx, tc.params)
 			requireInvalidArgument(t, err, tc.field)
 			if session != nil || attempts != 0 {
 				t.Errorf("session = %v, attempts = %d, want nil and 0", session, attempts)

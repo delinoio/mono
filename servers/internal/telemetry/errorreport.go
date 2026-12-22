@@ -28,6 +28,11 @@ const reportAttributesContext = "log_attributes"
 // The response body stays out of the failure record.
 var errReportRejected = errors.New("error report rejected")
 
+// maxReportRequests is the number of requests that the default redirect policy
+// of net/http makes for one delivery: it refuses to follow the answer to the
+// tenth one (defaultCheckRedirect).
+const maxReportRequests = 10
+
 // errDeliveryAborted is the cancel cause of the delivery context when a
 // shutdown gives up before the queued reports are sent.
 var errDeliveryAborted = errors.New("error report delivery aborted")
@@ -126,6 +131,8 @@ func (r *errorReporter) shutdown(ctx context.Context) error {
 
 // reportTransport ends the report requests with the delivery context and
 // records failed deliveries of error reports at error level on standard output.
+// A delivery fails when a request gets no response, or when its final response
+// does not have a 2xx status, which is the status that the SDK accepts.
 type reportTransport struct {
 	base          http.RoundTripper
 	delivery      context.Context
@@ -152,14 +159,56 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	resp, err := rt.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		release()
-		logFailure(rt.failureLogger, "telemetry_export_failed", err)
+		// Every error of the base transport means that no response arrived.
+		// The HTTP client wraps it in a url.Error only after this return, so
+		// classifyFailure cannot see that it is a transport failure.
+		class := classifyFailure(err)
+		if class == failureUnclassified {
+			class = failureTransport
+		}
+		logFailureClass(rt.failureLogger, "telemetry_export_failed", class)
 		return nil, err
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
+	if (resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices) && !followsRedirect(req, resp) {
 		logFailure(rt.failureLogger, "telemetry_export_failed", errReportRejected)
 	}
 	resp.Body = &reportBody{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+// followsRedirect reports whether the HTTP client of the SDK sends another
+// request after it gets resp for req, so that resp is not the final response of
+// the delivery.
+//
+// Workaround: a RoundTripper does not learn what the client does with a
+// response, and the SDK (sentry-go v0.50.0) reports a rejected delivery only to
+// its debug log. This repeats the rules of net/http (redirectBehavior and
+// Client.do) for the client that the SDK creates, which has no CheckRedirect.
+// Remove it when the SDK tells the application about the outcome of a delivery.
+func followsRedirect(req *http.Request, resp *http.Response) bool {
+	// The client sets Response on each request that follows a redirect.
+	first, requests := req, 1
+	for first.Response != nil && first.Response.Request != nil {
+		first, requests = first.Response.Request, requests+1
+	}
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther:
+	case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		// These statuses send the body again, which needs GetBody.
+		if first.GetBody == nil && first.Body != nil && first.Body != http.NoBody {
+			return false
+		}
+	default:
+		return false
+	}
+	location := resp.Header.Get("Location")
+	if location == "" {
+		return false
+	}
+	if _, err := req.URL.Parse(location); err != nil {
+		return false
+	}
+	return requests < maxReportRequests
 }
 
 // reportBody releases the context of a report request when the response body
