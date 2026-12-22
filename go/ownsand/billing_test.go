@@ -132,6 +132,53 @@ func TestBillingReasonOf(t *testing.T) {
 	}
 }
 
+// detailsErr returns a Connect error with one ErrorDetail for each reason, in
+// order.
+func detailsErr(t *testing.T, code connect.Code, reasons ...ownsandv1.BillingReason) error {
+	t.Helper()
+	err := connect.NewError(code, errors.New(billingMessage))
+	for _, reason := range reasons {
+		d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{BillingReason: reason})
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		err.AddDetail(d)
+	}
+	return err
+}
+
+func TestBillingReasonOfReadsEveryDetail(t *testing.T) {
+	t.Parallel()
+	const none = ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED
+	const blocked = ownsandv1.BillingReason_BILLING_REASON_BLOCKED
+	const suspended = ownsandv1.BillingReason_BILLING_REASON_SUSPENDED
+	// A value that a newer server can add.
+	const future = ownsandv1.BillingReason(99)
+	for name, tc := range map[string]struct {
+		code    connect.Code
+		reasons []ownsandv1.BillingReason
+		want    ownsandv1.BillingReason
+	}{
+		"reason after unspecified":  {connect.CodeResourceExhausted, []ownsandv1.BillingReason{none, blocked}, blocked},
+		"reason before unspecified": {connect.CodeResourceExhausted, []ownsandv1.BillingReason{blocked, none}, blocked},
+		"first specified reason":    {connect.CodeResourceExhausted, []ownsandv1.BillingReason{none, suspended, blocked}, suspended},
+		"future reason":             {connect.CodeResourceExhausted, []ownsandv1.BillingReason{none, future}, future},
+		"unspecified only":          {connect.CodeResourceExhausted, []ownsandv1.BillingReason{none, none}, none},
+		"other code":                {connect.CodePermissionDenied, []ownsandv1.BillingReason{none, blocked}, none},
+	} {
+		err := detailsErr(t, tc.code, tc.reasons...)
+		wrapped := &DataPathError{Operation: "exec", OperationID: "x", Err: err}
+		for form, e := range map[string]error{"direct": err, "wrapped": wrapped} {
+			if got := BillingReasonOf(e); got != tc.want {
+				t.Errorf("%s (%s): BillingReasonOf = %v, want %v", name, form, got, tc.want)
+			}
+			if got := IsBillingError(e); got != (tc.want != none) {
+				t.Errorf("%s (%s): IsBillingError = %v", name, form, got)
+			}
+		}
+	}
+}
+
 func TestCreateSandboxBillingErrorIsNotRetried(t *testing.T) {
 	t.Parallel()
 	for _, reason := range billingReasons {
