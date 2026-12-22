@@ -3037,7 +3037,7 @@ func TestInProgressBindingChecksForFreshRequests(t *testing.T) {
 	// A job that names a runner that is not a SandRun runner stays queued.
 	w.send(t, "workflow_job", job("queued", 501, 3, sandRunLinux, ""))
 	w.send(t, "workflow_job", job("in_progress", 501, 3, sandRunLinux, "other-runner"))
-	if req := w.requestOfJob(t, 3); req == nil || req.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+	if req := w.requestOfJob(t, 3); req == nil || req.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || req.GetRunnerId() != "" {
 		t.Fatalf("request %v", req)
 	}
 }
