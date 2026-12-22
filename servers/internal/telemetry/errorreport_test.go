@@ -401,6 +401,32 @@ func TestErrorReportsFollowLogLevel(t *testing.T) {
 	}
 }
 
+// syncBuffer is the standard output of a fixture whose delivery can still
+// write after Shutdown returns, as it does when Shutdown times out.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// shutdownSnapshot shuts tel down and returns the standard output of that
+// moment. A fixture must not use the output when Shutdown returns an error.
+func shutdownSnapshot(ctx context.Context, tel *Telemetry, out *syncBuffer) (string, error) {
+	err := tel.Shutdown(ctx)
+	return out.String(), err
+}
+
 // TestErrorReportFailuresStayOnStdout checks that a rejected error report is
 // recorded on standard output without the response or the DSN, and that the
 // failure record does not cause another report.
@@ -412,18 +438,21 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 	srv := httptest.NewServer(collector)
 	defer srv.Close()
 
-	var out bytes.Buffer
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	out := &syncBuffer{}
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: out, LookupEnv: dsnEnv(fixtureDSN(srv))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tel.Logger.Error("request_failed")
 	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
 	defer cancel()
-	_ = tel.Shutdown(ctx)
+	stdout, err := shutdownSnapshot(ctx, tel, out)
+	if err != nil {
+		t.Fatalf("shutdown error = %v", err)
+	}
 
 	var failures int
-	for line := range strings.Lines(out.String()) {
+	for line := range strings.Lines(stdout) {
 		if strings.Contains(line, "glitchtip_diagnostic_marker") || strings.Contains(line, "publickey") || strings.Contains(line, srv.URL) {
 			t.Errorf("stdout contains a GlitchTip diagnostic or the DSN: %s", line)
 		}
@@ -445,6 +474,32 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 	defer collector.mu.Unlock()
 	if len(collector.events) != 1 {
 		t.Errorf("events = %d, want only the application record", len(collector.events))
+	}
+}
+
+// TestErrorReportFixtureReportsShutdownTimeout checks that a delivery that is
+// still running at the shutdown deadline reaches the fixture as an error.
+func TestErrorReportFixtureReportsShutdownTimeout(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	collector, srv := newHoldingCollector(t, false)
+
+	out := &syncBuffer{}
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tel.Logger.Error("request_failed")
+	waitForSignal(t, collector.first, "the report request")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	stdout, err := shutdownSnapshot(ctx, tel, out)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown error = %v, want the deadline error", err)
+	}
+	if !strings.Contains(stdout, `"msg":"telemetry_shutdown_failed"`) {
+		t.Errorf("stdout = %q, want a shutdown failure record", stdout)
 	}
 }
 
