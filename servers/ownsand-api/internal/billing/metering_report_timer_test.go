@@ -27,8 +27,11 @@ const guardTimeout = 30 * time.Second
 // fakeReportTimer is a reporter idle timer that fires only when the test says
 // so and reports every Reset to the test. It uses no clock.
 type fakeReportTimer struct {
-	fire   chan time.Time
-	resets chan time.Duration
+	// initial is the delay that the reporter asked for when it created the
+	// timer. It is set once, before runWithFakeReportTimer returns.
+	initial time.Duration
+	fire    chan time.Time
+	resets  chan time.Duration
 	// done is the Done channel of the run context. A Reset that the test does
 	// not consume returns when the run is canceled, so cleanup, which joins
 	// the run, cannot stay blocked.
@@ -83,7 +86,8 @@ func runWithFakeReportTimer(t *testing.T, m *billing.Metering) (*fakeReportTimer
 	t.Helper()
 	timer := &fakeReportTimer{fire: make(chan time.Time, 1), resets: make(chan time.Duration, 8)}
 	created := make(chan struct{})
-	billing.SetReportTimerForTest(m, func(time.Duration) billing.TestReportTimer {
+	billing.SetReportTimerForTest(m, func(d time.Duration) billing.TestReportTimer {
+		timer.initial = d
 		close(created)
 		return timer
 	})
@@ -137,8 +141,8 @@ func TestRunStopsWithUnconsumedResets(t *testing.T) {
 // lease handover. The test replaces the idle timer of the reporter with a
 // fake that it fires explicitly, so the order of the steps does not depend on
 // elapsed time. The Tick and Report intervals are long and differ, so the
-// real tickers of the other workers never fire and the Reset duration shows
-// which interval the reporter chose.
+// real tickers of the other workers never fire and the initial and Reset
+// durations show which interval the reporter chose.
 func TestRunReportsDueRowsAfterLeaseHandover(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, t0.Add(time.Minute))
@@ -163,6 +167,9 @@ func TestRunReportsDueRowsAfterLeaseHandover(t *testing.T) {
 		o.Held = held.Load
 	})
 	timer, _ := runWithFakeReportTimer(t, m)
+	if timer.initial != timing.Tick {
+		t.Fatalf("initial timer delay = %s, want the Tick %s", timer.initial, timing.Tick)
+	}
 
 	// Without the lease a pass reports nothing and checks the lease again
 	// after one Tick. The reporter arms the timer after the lease check, so
