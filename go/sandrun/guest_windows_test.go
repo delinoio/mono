@@ -6,6 +6,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -421,6 +423,69 @@ func TestWindowsGuestApplyLinkFailureNamesLinkAndTarget(t *testing.T) {
 	err := linkApplyFailure(out, link, target)
 	if err == nil || !strings.Contains(err.Error(), link) || !strings.Contains(err.Error(), target) {
 		t.Fatalf("link failure = %v, want an error that names %q and %q", err, link, target)
+	}
+}
+
+// TestWindowsGuestSyncKeepsFilesOutsideWorkspace seeds each guest metadata
+// store with a path that has no slash-separated ".." element but that Windows
+// resolves outside the workspace. An invalid manifest entry is ignored. An
+// invalid pending update list or created-file record stops the sync.
+func TestWindowsGuestSyncKeepsFilesOutsideWorkspace(t *testing.T) {
+	digest := sha256.Sum256([]byte("fixture"))
+	for _, escape := range []string{`..\outside.txt`, `missing/..\..\outside.txt`} {
+		for _, store := range []string{"manifest", "pending update list", "created-file record"} {
+			t.Run(store+" "+escape, func(t *testing.T) {
+				c, srv, org := newTestClient(t, "")
+				ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+				ws := ds.GetWorkspacePath()
+				outside := filepath.Join(filepath.Dir(ws), "outside.txt")
+				writeWindowsFixtureFile(t, outside)
+				writeWindowsFixtureFile(t, filepath.Join(ws, "managed.txt"))
+
+				files := map[string]manifestEntry{"managed.txt": {Mode: modeFile}}
+				if store == "manifest" {
+					files[escape] = manifestEntry{Mode: modeFile}
+				}
+				body, err := json.Marshal(manifest{Version: manifestVersion, PathsValidated: true, Files: files})
+				if err != nil {
+					t.Fatal(err)
+				}
+				seeds := map[string][]byte{manifestSuffix: body}
+				switch store {
+				case "pending update list":
+					seeds[pendingUpdatesSuffix] = []byte(escape + "\x00")
+				case "created-file record":
+					seeds[createdFilesSuffix] = []byte(escape + "\x00" + hex.EncodeToString(digest[:]) + "\x00")
+				}
+				for suffix, data := range seeds {
+					if err := os.WriteFile(guestSibling(ds, suffix), data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				res, err := c.Sync(t.Context(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: newRepo(t, nil, nil, "")})
+				if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "fixture" {
+					t.Errorf("file outside the workspace = %q, %v; sync = %+v, %v", got, readErr, res, err)
+				}
+				if store == "manifest" {
+					if err != nil || res.Deleted != 1 {
+						t.Fatalf("sync = %+v, %v, want one managed deletion", res, err)
+					}
+					requireRemoved(t, filepath.Join(ws, "managed.txt"))
+					if files := guestManifest(t, ds).Files; len(files) != 0 {
+						t.Errorf("manifest keeps entries: %+v", files)
+					}
+					return
+				}
+				if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+					t.Fatalf("sync = %+v, %v, want failed_precondition", res, err)
+				}
+				readGuest(t, ds, "managed.txt")
+				if _, err := os.Stat(ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("sync lock should be released, stat returned %v", err)
+				}
+			})
+		}
 	}
 }
 
