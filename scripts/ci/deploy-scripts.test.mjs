@@ -4432,6 +4432,55 @@ test("targets build sites without uploading them", { skip }, (t) => {
   ]);
 });
 
+test(
+  "targets accept a site output of regular files and directories",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "build-static-sites", {
+      env: { SITES: nonalphabeticalSites },
+      pnpmBody:
+        "mkdir -p apps/site/dist/assets apps/docs/dist/guide; echo x > apps/site/dist/assets/app.js; echo x > apps/docs/dist/guide/index.html",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.calls, [
+      "pnpm exec turbo run build --filter=@apps/site",
+      "pnpm exec turbo run build --filter=@apps/docs",
+    ]);
+  },
+);
+
+test(
+  "targets reject a site output with a symlink or special file before the next build",
+  { skip },
+  (t) => {
+    const entries = [
+      ["a nested symlink", "ln -s /etc/hostname apps/site/dist/assets/link"],
+      ["a FIFO", "mkfifo apps/site/dist/assets/pipe"],
+    ];
+    for (const [label, create] of entries) {
+      const entry = label === "a FIFO" ? "pipe" : "link";
+      const result = runTargets(t, "build-static-sites", {
+        env: { SITES: nonalphabeticalSites },
+        pnpmBody: `mkdir -p apps/site/dist/assets; echo x > apps/site/dist/assets/app.js; ${create}`,
+      });
+      assert.equal(result.status, 1, label);
+      assert.match(
+        result.stdout + result.stderr,
+        new RegExp(
+          `::error::The build output of @apps/site contains entries that are not regular files or directories: .*apps/site/dist/assets/${entry}`,
+        ),
+        label,
+      );
+      // The later site does not build.
+      assert.deepEqual(
+        result.calls,
+        ["pnpm exec turbo run build --filter=@apps/site"],
+        label,
+      );
+    }
+  },
+);
+
 // Sites whose `deploy.buildEnv` maps build variables to repository variables.
 const sitesWithBuildEnv = JSON.stringify([
   {
