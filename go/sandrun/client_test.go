@@ -620,25 +620,29 @@ func TestWatchQueueContextAtGapDispatch(t *testing.T) {
 	handlerErr := errors.New("stop at gap")
 	for _, tc := range []struct {
 		name      string
-		reconnect func(context.Context, context.CancelFunc)
+		reconnect func(t *testing.T, fixtureCtx, logCtx context.Context, cancel context.CancelFunc)
 		wantErr   error
 		wantKinds []QueueEventKind
 	}{
 		{
 			name:      "canceled_in_logger",
-			reconnect: func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			reconnect: func(_ *testing.T, _, _ context.Context, cancel context.CancelFunc) { cancel() },
 			wantErr:   context.Canceled,
 			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
 		},
 		{
-			name:      "deadline_in_logger",
-			reconnect: func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			name: "deadline_in_logger",
+			reconnect: func(t *testing.T, fixtureCtx, logCtx context.Context, _ context.CancelFunc) {
+				if err := awaitReconnectLogDeadline(fixtureCtx, logCtx); err != nil {
+					t.Error(err)
+				}
+			},
 			wantErr:   context.DeadlineExceeded,
 			wantKinds: []QueueEventKind{QueueEventSnapshotComplete},
 		},
 		{
 			name:      "canceled_in_callback",
-			reconnect: func(context.Context, context.CancelFunc) {},
+			reconnect: func(*testing.T, context.Context, context.Context, context.CancelFunc) {},
 			wantErr:   handlerErr,
 			wantKinds: []QueueEventKind{QueueEventSnapshotComplete, QueueEventGap},
 		},
@@ -659,7 +663,7 @@ func TestWatchQueueContextAtGapDispatch(t *testing.T) {
 					if err := logCtx.Err(); err != nil {
 						t.Errorf("context at reconnect log entry = %v, want active", err)
 					}
-					tc.reconnect(logCtx, cancel)
+					tc.reconnect(t, ctx, logCtx, cancel)
 				},
 			})
 			client, err := New(Options{BaseURL: srv.URL, APIKey: srv.AccessToken, Logger: logger})
@@ -693,6 +697,33 @@ func TestWatchQueueContextAtGapDispatch(t *testing.T) {
 				t.Errorf("watch RPCs = %d, reconnect logs = %d, want one each", calls, reconnectLogs)
 			}
 		})
+	}
+}
+
+// awaitReconnectLogDeadline waits for logCtx to reach its deadline. The wait
+// also ends with fixtureCtx, so a logCtx without cancellation cannot stall the
+// test until the package timeout.
+func awaitReconnectLogDeadline(fixtureCtx, logCtx context.Context) error {
+	select {
+	case <-logCtx.Done():
+	case <-fixtureCtx.Done():
+	}
+	if err := logCtx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("reconnect log context error = %v, want %v by the fixture deadline", err, context.DeadlineExceeded)
+	}
+	return nil
+}
+
+func TestAwaitReconnectLogDeadline(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := awaitReconnectLogDeadline(ctx, context.WithoutCancel(ctx)); err == nil {
+		t.Error("noncancelable log context: error = nil, want a diagnostic")
+	}
+	if err := awaitReconnectLogDeadline(ctx, ctx); err != nil {
+		t.Errorf("caller deadline: error = %v, want nil", err)
 	}
 }
 
