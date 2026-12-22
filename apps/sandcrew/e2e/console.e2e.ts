@@ -2674,6 +2674,57 @@ describe("chat view", () => {
     }
   });
 
+  test("keeps the side navigation below the header as the header height changes", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 700 });
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions`);
+    await expect(
+      screen.getByRole("navigation", "Organization", { exact: true }),
+    ).toBeVisible();
+    // Scrolls a tall page and measures the stuck navigation. `wrap` forces the
+    // account controls onto their own header row, as long labels do.
+    const measure = (wrapped: boolean) =>
+      browser.evaluate(async (wrap: boolean) => {
+        const header = document.querySelector<HTMLElement>(".topbar");
+        const nav = document.querySelector<HTMLElement>(".sidenav");
+        const links = document.querySelector<HTMLElement>(".dui-topbar-right");
+        const content = nav?.nextElementSibling as HTMLElement | null;
+        if (!header || !nav || !links || !content) {
+          throw new Error("Layout not found");
+        }
+        links.style.minWidth = wrap ? "100%" : "";
+        content.style.minHeight = "3000px";
+        // The header height is published after a resize observation.
+        const frame = () =>
+          new Promise((resolve) => requestAnimationFrame(resolve));
+        await frame();
+        await frame();
+        window.scrollTo(0, 600);
+        await frame();
+        const bar = header.getBoundingClientRect();
+        return {
+          height: bar.height,
+          gap: nav.getBoundingClientRect().top - bar.bottom,
+          position: getComputedStyle(nav).position,
+        };
+      }, wrapped);
+
+    const oneRow = await measure(false);
+    const wrapped = await measure(true);
+    const unwrapped = await measure(false);
+    expect(wrapped.height).toBeGreaterThan(oneRow.height);
+    for (const layout of [oneRow, wrapped, unwrapped]) {
+      expect(layout.position).toBe("sticky");
+      expect(layout.gap).toBeGreaterThanOrEqual(0);
+    }
+
+    await browser.setViewport({ width: 760, height: 700 });
+    expect((await measure(false)).position).toBe("static");
+  });
+
   for (const width of [1280, 320]) {
     test(`keeps Markdown footnote jump targets below the sticky header at ${width} px`, async ({
       app,
