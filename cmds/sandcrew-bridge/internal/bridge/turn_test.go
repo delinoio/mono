@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,44 @@ func TestPromptResultRequiresStopReason(t *testing.T) {
 			}
 			if got := events[end].GetTurnEnded().GetStopReason(); got != tc.reason {
 				t.Fatalf("stop reason = %s, want %s", got, tc.reason)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+// TestFailedPromptReplyIsReportedOnce checks that a malformed reply, which the
+// connection reports itself, and a JSON-RPC error reply each yield one protocol
+// error before the turn ends.
+func TestFailedPromptReplyIsReportedOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		prompt  string
+		message string
+	}{
+		{"reply without outcome", "acp: response to request "},
+		{"error reply", "session/prompt failed: JSON-RPC error -32603"},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt(tc.prompt))
+			working := h.waitState(idle+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+			end := h.waitKind(working+1, "turn_ended")
+			nextIdle := h.waitState(end+1, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+			events := h.events()
+			want := []string{"bridge_error", "turn_ended", "session_state"}
+			if got := kinds(events[working+1 : nextIdle+1]); !slices.Equal(got, want) {
+				t.Fatalf("events after WORKING = %v, want %v", got, want)
+			}
+			diagnostic := events[working+1].GetBridgeError()
+			if diagnostic.GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR ||
+				!strings.HasPrefix(diagnostic.GetMessage(), tc.message) {
+				t.Fatalf("unexpected bridge error: %v", diagnostic)
 			}
 			h.checkLog()
 		})
