@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { describe, test } from "@e2e-dev/web";
+import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { resolvePagesRequest } from "./pages-fallback";
 import { rspressBin } from "./rspress-bin";
@@ -132,6 +132,33 @@ async function checkMarkdown(outDir: string, lang: Language) {
   }
 }
 
+/**
+ * Waits until React has hydrated the feature cards of the current page.
+ *
+ * Rspress renders a card as an `<article>` whose `onClick` handler navigates
+ * to the card link. The server rendered article is visible, and `goto` with
+ * `networkidle` returns, before hydration has attached that handler: React
+ * hydrates after the last request settles, and on a loaded runner it can
+ * finish later than the idle window. A click in between does nothing, and the
+ * page stays on its URL. Hydration leaves a `__reactProps$` property on every
+ * hydrated element, so wait for that property on each card before clicking.
+ */
+async function waitForHydratedCards(browser: WebFixtures["browser"]) {
+  await expect
+    .poll(() =>
+      browser.evaluate(() => {
+        const cards = [...document.querySelectorAll(".rp-home-feature__card")];
+        return (
+          cards.length > 0 &&
+          cards.every((card) =>
+            Object.keys(card).some((key) => key.startsWith("__reactProps$")),
+          )
+        );
+      }),
+    )
+    .toBe(true);
+}
+
 describe("home feature card links", () => {
   test("keep the selected language in Markdown and in the click destination", async ({
     browser,
@@ -194,6 +221,7 @@ describe("home feature card links", () => {
         for (const [index, card] of cards.entries()) {
           const path = lang === "en" ? "/" : `/${lang}/`;
           await browser.goto(path, { waitUntil: "networkidle" });
+          await waitForHydratedCards(browser);
           // Rspress renders the cards in frontmatter order.
           const item = browser.locator(".rp-home-feature__card").nth(index);
           await expect(item).toBeVisible();
