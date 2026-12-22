@@ -2,13 +2,13 @@
 
 ## Scope
 
-This contract owns browser end-to-end (e2e) tests for web apps under `apps/`. It applies to `delino-accounts`, `delino-site`, `delino-docs`, `ownsand-console`, `sandrun-console` and `sandcrew-console`. Unit tests, API server tests and native platform tests are out of scope.
+This contract owns browser end-to-end (e2e) tests for web apps under `apps/` and the MCP server that coding agents use to write and debug them. It applies to `delino-accounts`, `delino-site`, `delino-docs`, `ownsand-console`, `sandrun-console` and `sandcrew-console`. Unit tests, API server tests and native platform tests are out of scope.
 
 ## Framework
 
 - Use the [`e2e`](https://www.npmjs.com/package/e2e) npm package (SDK, runner and CLI) with the `@e2e-dev/web` engine. The engine drives Chromium through a pinned `playwright-core`; do not add `playwright` or `@playwright/test`.
 - Use the `ai` package (Vercel AI SDK) for the model behind `agent.*` steps.
-- Pin `e2e`, `@e2e-dev/web` and `ai` to exact versions in each app's `devDependencies`. Keep every app on the same versions. `e2e` is pre-1.0, so review its changelog for config and API changes before an upgrade.
+- Pin `e2e`, `@e2e-dev/web` and `ai` to exact versions in each app's `devDependencies`. Keep every app on the same versions. The root `package.json` also pins `e2e`, at the same version, for the [MCP server](#mcp-server). `e2e` is pre-1.0, so review its changelog for config and API changes before an upgrade.
 - The runtime is Node.js from root `.nvmrc`. `e2e` requires Node.js 24.8 or newer.
 
 ## Layout
@@ -46,6 +46,18 @@ Each app that has e2e tests owns these paths:
 - End every `agent.act` with a locator or engine assertion, so the replay cache can record it.
 - Pass `vision: "only"` to an agent judgment (`agent.assert`, `agent.waitFor` or `agent.extract`) about how the page looks, such as prominence, color or layout. The default judge sees only the semantic tree, which has no styles, and returns an inconclusive result for such a judgment.
 - Do not put secrets in test code. Declare them under `credentials` or `secrets` in the config.
+
+## MCP server
+
+Coding agents use [`e2e mcp`](https://e2e.com/docs/reference/mcp) to open a live session on an app, try locators and run one test while they write or debug tests.
+
+- `.mcp.json` (Claude Code) and `.codex/config.toml` (Codex) register the server as `e2e`. Both run `pnpm exec e2e mcp` in the directory where the client starts, so start the client at the repository root after `pnpm install`. Claude Code asks for approval before it first starts a project server, and Codex reads the file only in a trusted project.
+- The root has no e2e config. Pass an app's config to `open_session`, for example `{config: "apps/ownsand/e2e.config.ts"}`. Without it the call fails with `CONFIG_NOT_FOUND`.
+- The app directory is the project root of a session, so `test` and screenshot `path` values are relative to it, for example `{config: "apps/delino-accounts/e2e.config.ts", test: "e2e/home.e2e.ts:35"}`.
+- A screenshot with a `path` is written into the app directory, and a hidden directory is refused. Omit `path` to only receive the image, or delete the file afterwards. Recordings go to `apps/<app>/.e2e/videos/`.
+- A session starts the app with the config's `app.command`, not with the `dev` script, so it has the same fixtures and fake APIs as the tests. It does not verify a real backend.
+- The server needs no model key. A test that a session runs needs one for an agent step that the replay cache cannot serve. The server reads the environment of the MCP client, not of the agent's shell.
+- The `run_code` tool runs unconfined JavaScript in the server process, cannot be turned off and is reached through the `call` tool. Do not add `call` to a committed auto-approval list.
 
 ## Model
 
@@ -88,7 +100,7 @@ The root `test:e2e` Turbo task is uncached because results depend on a browser, 
 
 ## Change Triggers
 
-- Update this contract, the affected app contracts and the [workflow contract](repository-workflow-contract.md) when the framework, the layout, the model provider, the cache policy or the CI job changes.
+- Update this contract, the affected app contracts and the [workflow contract](repository-workflow-contract.md) when the framework, the layout, the MCP server registration, the model provider, the cache policy or the CI job changes.
 - Add an app to this contract when it gains an e2e suite.
 
 ## References
