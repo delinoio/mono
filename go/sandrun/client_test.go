@@ -752,7 +752,9 @@ func TestWaitDevSessionDeadline(t *testing.T) {
 						session, err, polls, tt.wantSession, context.DeadlineExceeded)
 				}
 				// The wait must end at the caller's deadline, not before it
-				// and not after the poll interval.
+				// and not after the poll interval. It can return before the
+				// context timer publishes its error, so let that timer run.
+				synctest.Wait()
 				if elapsed := time.Since(start); ctx.Err() == nil || elapsed != time.Second {
 					t.Errorf("wait returned after %v with context error %v, want after %v with an ended context", elapsed, ctx.Err(), time.Second)
 				}
