@@ -9366,6 +9366,48 @@ test(
 );
 
 test(
+  "vps deploy reports an unverified UDP route when only stopped containers precede a discarded replacement",
+  { skip: skipVps },
+  (t) => {
+    for (const [label, env] of [
+      ["final readiness", { STUB_UNHEALTHY_AFTER_ADAPT: "1" }],
+      ["rejected switch", { STUB_RELOAD: "1" }],
+    ]) {
+      // The live route lookup is unavailable. A blank running list leaves only
+      // the stopped predecessor.
+      const result = runVps(t, udpArgs, {
+        env: {
+          ...env,
+          STUB_ADMIN: "unavailable",
+          STUB_OLD_IDS: "old1",
+          STUB_RUNNING_IDS: " ",
+        },
+      });
+      assert.equal(result.status, 1, label + result.stderr);
+      const finalError = result.stderr.trimEnd().split("\n").at(-1);
+      assert.match(
+        finalError,
+        /UDP recovery incomplete\. Could not establish the routed container.+no container of the service is confirmed to serve\./,
+        label,
+      );
+      assert.doesNotMatch(finalError, /keeps serving/, label);
+      const replacement = result.calls
+        .find((call) => call.startsWith("docker create "))
+        .split(" ")[3];
+      assert.ok(
+        result.calls.includes(`docker rm ${replacement}`) ||
+          result.calls.includes(`docker rm --force ${replacement}`),
+        label + result.calls.join("\n"),
+      );
+      assert.ok(
+        !result.calls.some((call) => call.startsWith("docker start old1")),
+        label,
+      );
+    }
+  },
+);
+
+test(
   "vps deploy keeps every container when the route is unresolved after a lost load",
   { skip: skipVps },
   (t) => {
