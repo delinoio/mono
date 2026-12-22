@@ -634,6 +634,15 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		if c.stream.Replaced() {
 			err = c.responseError(ctx, err)
 		}
+		if rotated && err == nil {
+			// The caller can still leave before the meter counts the call,
+			// so the meter interceptor takes the final result and writes the
+			// relay_rpc record with it.
+			if rotation := relayRotationFrom(ctx); rotation != nil {
+				rotation.logCall = func(err error) { p.logCall(ctx, c, err) }
+				return
+			}
+		}
 		p.logCall(ctx, c, err)
 	}()
 	// Keepalives also cover the request upload and the wait for credit. The
