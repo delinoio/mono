@@ -199,7 +199,8 @@ type server struct {
 	// probe or unlock on a connection that is still usable. The session can
 	// still hold such a slot, so the process neither takes it for a test nor
 	// counts it as free until reconcileLocked verifies that the session does
-	// not hold it.
+	// not hold it. A session with no held slot does not keep suspect slots:
+	// closeIdleSuspectLocked closes it.
 	suspect map[int32]bool
 }
 
@@ -303,11 +304,11 @@ func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, o
 			// The probe may or may not have taken the lock. A usable
 			// connection keeps the locks of other tests; the slot of the
 			// probe stays unavailable until the session is verified.
-			s.failedLocked(slot)
+			ended := s.failedLocked(slot)
 			if ctx.Err() != nil {
 				return 0, 0, false, false, ctx.Err()
 			}
-			return 0, 0, false, s.conn == nil, errors.New("take a slot advisory lock failed")
+			return 0, 0, false, ended, errors.New("take a slot advisory lock failed")
 		}
 		if locked {
 			s.held[slot] = true
@@ -320,15 +321,30 @@ func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, o
 // failedLocked handles a failed statement for slot. A dead connection is
 // closed, which frees every lock of its session. On a connection that still
 // answers, only slot becomes suspect, and the session reconciles it at once.
+// ended reports that the connection was closed because it no longer answered.
 // The caller holds s.mu.
-func (s *server) failedLocked(slot int32) {
+func (s *server) failedLocked(slot int32) (ended bool) {
 	if !s.usableLocked() {
 		s.closeLocked()
-		return
+		return true
 	}
 	delete(s.held, slot)
 	s.suspect[slot] = true
 	s.reconcileLocked(slot)
+	ended = s.conn == nil
+	s.closeIdleSuspectLocked()
+	return ended
+}
+
+// closeIdleSuspectLocked closes a connection that holds no slot for a test
+// but still has a suspect slot, which frees every lock of its session. No
+// later call of this process is certain to reconcile that slot, and other test
+// processes cannot, so an open session could keep it until this process ends.
+// While a test holds a slot, the connection stays open. The caller holds s.mu.
+func (s *server) closeIdleSuspectLocked() {
+	if s.conn != nil && len(s.held) == 0 && len(s.suspect) > 0 {
+		s.closeLocked()
+	}
 }
 
 // usableLocked reports whether the slot connection is open and answers. The
@@ -412,6 +428,9 @@ func (s *server) unlock(slot int32, generation int) {
 		s.suspect[slot] = true
 		s.reconcileLocked(slot)
 	}
+	// This release can be the last one while this slot or an earlier one is
+	// still suspect.
+	s.closeIdleSuspectLocked()
 }
 
 // closeLocked closes the slot connection. The caller holds s.mu.
