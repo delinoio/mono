@@ -305,7 +305,6 @@ func TestErrorReportValuesMatchStdout(t *testing.T) {
 		slog.String("text", "<a&b>"),
 		slog.Duration("elapsed", 250*time.Millisecond),
 		slog.Time("at", at),
-		slog.Time("far", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)),
 		slog.Any("list", []int{2, 3}),
 		slog.Any("table", map[string]int{"eu": 1}),
 		slog.Any("point", reportPoint{Name: "<p>", Score: 1.5}),
@@ -356,6 +355,21 @@ func TestErrorReportValuesMatchStdout(t *testing.T) {
 		if !reflect.DeepEqual(got[key], want) {
 			t.Errorf("attribute %q = %#v, want %#v", key, got[key], want)
 		}
+	}
+}
+
+// TestReportValueRejectsTimeOutOfRange checks a time whose year has no RFC
+// 3339 form.
+//
+// Workaround: this value does not go through standard output, because the
+// log/slog JSON handler of Go 1.26 writes the error string and then also the
+// time, and the line is not valid JSON. Go 1.27 returns after the error. When
+// the go.mod toolchain is Go 1.27 or later, move this value into
+// TestErrorReportValuesMatchStdout and remove this test.
+func TestReportValueRejectsTimeOutOfRange(t *testing.T) {
+	got := reportValue(slog.TimeValue(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)))
+	if want := "!ERROR:time.Time year outside of range [0,9999]"; got != want {
+		t.Errorf("value = %#v, want %q", got, want)
 	}
 }
 
