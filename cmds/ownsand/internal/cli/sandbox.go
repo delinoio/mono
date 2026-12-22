@@ -73,7 +73,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	device := fs.String("device", "", "device ID")
 	hostOS := fs.String("os", "", "host OS filter: linux, macos or windows")
 	arch := fs.String("arch", "", "architecture filter: amd64 or arm64")
-	network := fs.String("network", "", "network mode: outbound (default) or none")
+	network := fs.String("network", "", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
 	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
 	labels := &multiFlag{name: "label"}
 	fs.Var(labels, "label", "label key=value (repeatable; never put secrets in labels)")
