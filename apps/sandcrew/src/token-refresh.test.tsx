@@ -57,6 +57,8 @@ enum TokenEndpoint {
   ServerError = "server-error",
   /** The provider rejects the refresh token with an OAuth error. */
   InvalidGrant = "invalid-grant",
+  /** The provider answers 500 with an `{error}` body, which has no `code`. */
+  OAuthServerError = "oauth-server-error",
 }
 
 const realFetch = globalThis.fetch;
@@ -106,6 +108,11 @@ beforeEach(() => {
           throw new TypeError("Failed to fetch");
         case TokenEndpoint.ServerError:
           return new Response("upstream unavailable", { status: 503 });
+        case TokenEndpoint.OAuthServerError:
+          return Response.json(
+            { error: "server_error", error_description: "try again later" },
+            { status: 500 },
+          );
         case TokenEndpoint.InvalidGrant:
           return Response.json(
             { code: "oidc.invalid_grant", message: "grant request is invalid" },
@@ -208,6 +215,10 @@ describe("access token refresh failures", () => {
   test.each([
     { name: "a network outage", outage: TokenEndpoint.NetworkOutage },
     { name: "a provider server error", outage: TokenEndpoint.ServerError },
+    {
+      name: "an OAuth-style provider server error",
+      outage: TokenEndpoint.OAuthServerError,
+    },
   ])(
     "retries $name as a transient failure and recovers without a sign-in",
     async ({ outage }) => {
@@ -235,14 +246,20 @@ describe("access token refresh failures", () => {
     TEST_TIMEOUT,
   );
 
-  test(
-    "keeps the loaded page and offers a retry when a later refresh fails",
-    async () => {
+  test.each([
+    { name: "a network outage", outage: TokenEndpoint.NetworkOutage },
+    {
+      name: "an OAuth-style provider server error",
+      outage: TokenEndpoint.OAuthServerError,
+    },
+  ])(
+    "keeps the loaded page and offers a retry after $name in a later refresh",
+    async ({ outage }) => {
       restoreLogtoSession();
       renderConsole();
       await screen.findByText(ORGANIZATION_NAME, {}, RETRY_WAIT);
 
-      tokenEndpoint = TokenEndpoint.NetworkOutage;
+      tokenEndpoint = outage;
       void queryClient.refetchQueries();
 
       const notice = await screen.findByText(
