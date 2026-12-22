@@ -77,25 +77,31 @@ func scrape(t *testing.T, tel *Telemetry) string {
 	return string(body)
 }
 
-func TestNewRejectsInvalidResourceValueEscapes(t *testing.T) {
+func TestNewRejectsInvalidResourceAssignments(t *testing.T) {
+	const (
+		escapeError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
+		keyError    = "OTEL_RESOURCE_ATTRIBUTES contains an empty attribute key"
+	)
+	// The exact error texts also show that no part of the setting is reported.
 	for _, tc := range []struct {
-		name  string
-		value string
+		name, attributes, wantError string
 	}{
-		{name: "invalid", value: "qa%ZZ"},
-		{name: "incomplete", value: "qa%"},
+		{name: "invalid escape", attributes: "deployment.environment=qa%ZZ", wantError: escapeError},
+		{name: "incomplete escape", attributes: "deployment.environment=qa%", wantError: escapeError},
+		{name: "empty key", attributes: "=blue", wantError: keyError},
+		{name: "empty key after valid pair", attributes: "deployment.environment=qa,=blue", wantError: keyError},
+		{name: "whitespace key after valid pair", attributes: "deployment.environment=qa,   =blue", wantError: keyError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearResourceEnv(t)
-			t.Setenv(envResourceAttributes, "deployment.environment="+tc.value)
+			t.Setenv(envResourceAttributes, tc.attributes)
 			tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
 			if tel != nil {
 				_ = tel.Shutdown(t.Context())
-				t.Error("New returned telemetry for an invalid resource value")
+				t.Error("New returned telemetry for an invalid resource setting")
 			}
-			const wantError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
-			if err == nil || err.Error() != wantError {
-				t.Errorf("New error = %v, want %q", err, wantError)
+			if err == nil || err.Error() != tc.wantError {
+				t.Errorf("New error = %v, want %q", err, tc.wantError)
 			}
 		})
 	}

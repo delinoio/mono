@@ -124,15 +124,20 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	}
 
 	// The SDK retains values with invalid escapes and reports the decode error
-	// through its global error handler. Validate values before resource detection
-	// so startup can fail without logging any part of the setting. The SDK
-	// still decodes valid values and reports entries that have no assignment.
-	// Remove this check when the SDK returns decode errors without the input.
+	// through its global error handler. It also silently drops an attribute with
+	// an empty key. Validate
+	// assignments before resource detection so startup can fail without logging
+	// any part of the setting. The SDK still decodes valid values and reports
+	// entries that have no assignment. Remove this check when the SDK returns
+	// these errors without the input.
 	attrs := strings.TrimSpace(os.Getenv(envResourceAttributes))
 	for entry := range strings.SplitSeq(attrs, ",") {
-		_, value, found := strings.Cut(entry, "=")
+		key, value, found := strings.Cut(entry, "=")
 		if !found {
 			continue
+		}
+		if strings.TrimSpace(key) == "" {
+			return nil, errors.New(envResourceAttributes + " contains an empty attribute key")
 		}
 		if _, err := url.PathUnescape(strings.TrimSpace(value)); err != nil {
 			return nil, errors.New(envResourceAttributes + " contains invalid percent encoding")
