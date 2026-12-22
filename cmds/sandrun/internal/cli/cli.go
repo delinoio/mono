@@ -623,13 +623,12 @@ func (a *app) saveSettings(s settings) error {
 	})
 }
 
-// updateSettings runs one read-modify-write of config.json under the store
-// lock, so that concurrent commands of the same configuration directory,
-// such as 'sandrun org use' and a leave or delete cleanup, cannot overwrite
-// each other. update receives the current settings (empty when the file is
-// missing or not valid JSON, which a write replaces) and reports whether to
-// save the changed settings.
-func (a *app) updateSettings(update func(*settings) bool) error {
+// saveSelection stores org as the saved organization of 'sandrun org use'. It
+// writes under the store lock, so that it cannot interleave with a leave or
+// delete cleanup of the same configuration directory. A settings file that
+// cannot be read or is not valid JSON is replaced, so that 'org use' can
+// repair it.
+func (a *app) saveSelection(org string) error {
 	st, err := a.store()
 	if err != nil {
 		return err
@@ -639,25 +638,33 @@ func (a *app) updateSettings(update func(*settings) bool) error {
 		if err != nil {
 			s = settings{}
 		}
-		if !update(&s) {
-			return nil
-		}
+		s.OrganizationID = org
 		return a.saveSettings(s)
 	})
 }
 
 // clearSavedOrganization removes the saved organization of 'sandrun org use'
 // when it is org, compared as UUID text without regard to letter case, as
-// 'sandrun org list' does. A different saved organization stays. It runs
-// after a confirmed leave or deletion of org and reports a failure, which the
-// caller treats as a warning because the operation itself succeeded.
+// 'sandrun org list' does. A different saved organization stays, and a missing
+// settings file stays missing. It runs after a confirmed leave or deletion of
+// org and reports a failure, which the caller treats as a warning because the
+// operation itself succeeded. A settings file that cannot be read or parsed
+// is a failure too: it can still hold org, so it stays as it is.
 func (a *app) clearSavedOrganization(org string) error {
-	return a.updateSettings(func(s *settings) bool {
+	st, err := a.store()
+	if err != nil {
+		return err
+	}
+	return st.WithLock(func() error {
+		s, err := a.loadSettings()
+		if err != nil {
+			return err
+		}
 		if s.OrganizationID == "" || !strings.EqualFold(s.OrganizationID, org) {
-			return false
+			return nil
 		}
 		s.OrganizationID = ""
-		return true
+		return a.saveSettings(s)
 	})
 }
 

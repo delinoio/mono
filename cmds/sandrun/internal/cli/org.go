@@ -82,12 +82,7 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 			return err
 		}
 	}
-	// Save under the settings lock so that it cannot interleave with the
-	// cleanup of a concurrent leave or delete.
-	if err := a.updateSettings(func(s *settings) bool {
-		s.OrganizationID = rest[0]
-		return true
-	}); err != nil {
+	if err := a.saveSelection(rest[0]); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.env.Stderr, "Commands now use the organization %s.\n", rest[0])

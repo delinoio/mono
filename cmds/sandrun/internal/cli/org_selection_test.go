@@ -288,3 +288,90 @@ func TestOrgDeleteCleanupFailureWarns(t *testing.T) {
 		t.Fatalf("saved organization = %q, want %q kept after the failed cleanup", got, f.org)
 	}
 }
+
+// A cleanup that cannot read or parse the settings file warns, succeeds and
+// leaves the file as it is, because the file can still hold the removed ID. A
+// later 'org use' replaces a malformed file.
+func TestCleanupSettingsReadFailureWarns(t *testing.T) {
+	const malformed = `{"organization_id":`
+	// Each case breaks config.json and returns a check that it was left alone.
+	failures := map[string]func(t *testing.T, path string) func(){
+		"malformed JSON": func(t *testing.T, path string) func() {
+			if err := os.WriteFile(path, []byte(malformed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if b, err := os.ReadFile(path); err != nil || string(b) != malformed {
+					t.Fatalf("config.json = %q, %v; want it unchanged", b, err)
+				}
+			}
+		},
+		// A directory in place of the file fails the read for every user,
+		// including root, on every platform.
+		"read failure": func(t *testing.T, path string) func() {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if info, err := os.Stat(path); err != nil || !info.IsDir() {
+					t.Fatalf("config.json stat = %v, %v; want the directory unchanged", info, err)
+				}
+			}
+		},
+	}
+	for name, breakSettings := range failures {
+		for command, args := range map[string]func(org string) []string{
+			"org delete":   func(org string) []string { return []string{"org", "delete", org} },
+			"member leave": func(org string) []string { return []string{"--org", org, "member", "leave"} },
+		} {
+			t.Run(command+"/"+name, func(t *testing.T) {
+				f := newFixture(t)
+				if command == "member leave" {
+					becomeMember(t, f, f.org)
+				}
+				intact := breakSettings(t, filepath.Join(f.cfg, configFile))
+				r := f.run("", args(f.org)...)
+				if r.code != ExitOK {
+					t.Fatalf("%s = %d, want 0: %s", command, r.code, r.stderr)
+				}
+				if !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+					t.Fatalf("stderr = %q, want the cleanup warning", r.stderr)
+				}
+				intact()
+			})
+		}
+	}
+	t.Run("org use replaces a malformed file", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.WriteFile(filepath.Join(f.cfg, configFile), []byte(malformed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.ok("", "org", "use", f.org)
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+}
+
+// A missing settings file or a selection of another organization needs no
+// cleanup warning.
+func TestCleanupWithoutMatchingSelectionDoesNotWarn(t *testing.T) {
+	for name, saved := range map[string]string{
+		"missing file":       "",
+		"other organization": "00000000-0000-0000-0000-000000000000",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			if saved != "" {
+				seedSavedOrganization(t, f, saved)
+			}
+			r := f.ok("", "org", "delete", f.org)
+			if strings.Contains(r.stderr, "Warning") {
+				t.Fatalf("stderr = %q, want no warning", r.stderr)
+			}
+			if got := savedOrganization(t, f); got != saved {
+				t.Fatalf("saved organization = %q, want %q", got, saved)
+			}
+		})
+	}
+}
