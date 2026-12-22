@@ -62,6 +62,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "./tabs.tsx";
 import { TextField } from "./text-field.tsx";
 import { Textarea } from "./textarea.tsx";
 import { createToaster, ToastRegion } from "./toast.tsx";
+import { effectiveValue } from "./declaration-source.ts";
 import {
   block,
   css,
@@ -3772,12 +3773,15 @@ function darkRule(selector: string): string[] {
   );
 }
 
-// Reports whether a rule body declares the complete `opacity: 1` declaration.
-// The property name must start the body or follow `;`, `{` or whitespace, so a
-// custom property such as `--x-opacity` does not match. The value must end at
-// `;` or the end of the body, so `10%` and `1e-1` do not match.
+// Reports whether the winning top-level `opacity` declaration of a rule body is
+// exactly `1`. `effectiveValue` picks the winner by importance and then by
+// source order, so a full-opacity declaration that a later or `!important`
+// declaration overrides does not count. It ignores custom properties such as
+// `--x-opacity` and declaration-like text in quoted strings, and the exact
+// value comparison rejects `10%` and `1e-1`. The body comes from
+// `findRuleBlock`, which has already removed CSS comments.
 function declaresFullOpacity(rule: string): boolean {
-  return /(^|[;\s{])opacity:\s*1\s*(;|$)/.test(rule);
+  return effectiveValue(rule, "opacity") === "1";
 }
 
 // Reads one opaque `#rrggbb` custom property from the given rule bodies. Within
@@ -4800,6 +4804,31 @@ describe("Field placeholder", () => {
     expect(declaresFullOpacity("color: red; --x-opacity: 1")).toBe(false);
     // A missing declaration fails.
     expect(declaresFullOpacity("color: red;")).toBe(false);
+  });
+
+  // Each case runs the rule lookup and the assertion together, as the
+  // stylesheet test does.
+  const winningOpacity = (declarations: string): boolean =>
+    declaresFullOpacity(
+      findRuleBlock(`.x::placeholder { ${declarations} }`, ".x::placeholder") ??
+        "",
+    );
+
+  test("checks the declaration that wins in the cascade", () => {
+    // A lower value that wins by source order or by importance fails.
+    expect(winningOpacity("opacity: 1; opacity: 0.25;")).toBe(false);
+    expect(winningOpacity("opacity: 0.25 !important; opacity: 1;")).toBe(false);
+    // A full-opacity value that wins by source order or importance passes.
+    expect(winningOpacity("opacity: 0.25; opacity: 1;")).toBe(true);
+    expect(winningOpacity("opacity: 1 ! IMPORTANT; opacity: 0.25;")).toBe(true);
+    expect(winningOpacity("opacity: 1 !important; opacity: 0.25;")).toBe(true);
+  });
+
+  test("does not count comments or quoted values as opacity declarations", () => {
+    expect(winningOpacity("/* opacity: 1; */ color: red;")).toBe(false);
+    expect(winningOpacity('--x: "opacity: 1;"; color: red;')).toBe(false);
+    expect(winningOpacity("--x: 'a; opacity: 1;'; opacity: 0.5;")).toBe(false);
+    expect(winningOpacity("/* opacity: 0.25; */ opacity: 1;")).toBe(true);
   });
 
   test("leaves the Select placeholder on its own rule", () => {
