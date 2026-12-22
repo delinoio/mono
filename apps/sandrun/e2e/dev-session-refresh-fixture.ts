@@ -135,12 +135,21 @@ export function devSessionRefreshFixture(
   let mutated = false;
   // Set by `settleReads`; `fail-read` reads succeed again from then on.
   let recovered = false;
+  // Set by `holdStaleReads`; later reads answer with the state they saw.
+  let holdStale = false;
   const fixture = createRouterTransport((router) => {
     router.rpc(
       DevSessionService.method.listDevSessions,
       async (req, { signal }) => {
         if (req.organizationId === MOCK_IDS.acme) {
           reads.push(req.includeEnded);
+          if (holdStale && !mutated) {
+            const response = await sessions.listDevSessions(req, { signal });
+            // Ignore the abort signal, so that the old response still
+            // arrives after the console canceled the read.
+            await pending.hold("stale-read", undefined);
+            return response;
+          }
           if (mutated && mode === "fail-read" && !recovered) {
             throw new ConnectError(
               "Fixture rejected the Dev Sessions read.",
@@ -153,6 +162,20 @@ export function devSessionRefreshFixture(
         return sessions.listDevSessions(req, { signal });
       },
     );
+    router.rpc(DevSessionService.method.deleteDevSession, (req, context) => {
+      if (mode === "fail-delete" && req.devSessionId === devSessionId) {
+        throw new ConnectError(
+          "Fixture rejected deletion.",
+          Code.FailedPrecondition,
+        );
+      }
+      return sessions
+        .deleteDevSession(req, { signal: context.signal })
+        .then((response) => {
+          mutated = true;
+          return response;
+        });
+    });
     router.service(WorkService, {
       cancelRequest(req) {
         if (mode === "fail-cancel" && req.requestId === MOCK_IDS.queuedDev) {
@@ -182,6 +205,7 @@ export function devSessionRefreshFixture(
   });
   const methods = new Set([
     DevSessionService.method.listDevSessions.name,
+    DevSessionService.method.deleteDevSession.name,
     WorkService.method.cancelRequest.name,
     WorkService.method.deleteRunner.name,
   ]);
@@ -196,6 +220,17 @@ export function devSessionRefreshFixture(
     control: {
       /** Dev Sessions reads that wait for the test to settle them. */
       pendingReads: pending.active,
+      /** Holds later reads, which answer with the state from before. */
+      holdStaleReads() {
+        holdStale = true;
+      },
+      /** Completes the held reads with their old responses. */
+      releaseStaleReads() {
+        holdStale = false;
+        for (const { id, key } of pending.active()) {
+          if (key === "stale-read") pending.release(id);
+        }
+      },
       /**
        * Lets the Dev Sessions reads succeed: it completes every held read and
        * stops failing the reads of `fail-read` mode.

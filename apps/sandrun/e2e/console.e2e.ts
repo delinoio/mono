@@ -3486,6 +3486,65 @@ describe("Dev session actions while the refresh from work is pending or failing"
   }
 });
 
+describe("Dev session deletion while the refresh is pending or failing", () => {
+  const label = DEV_SESSION_REFRESH_CASES[1].session;
+
+  for (const mode of [...DEV_SESSION_READ_MODES, "fail-delete"] as const) {
+    test(`shows the Delete result on Dev sessions (${mode})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(
+        ([key, mode]: [string, DevSessionRefreshMode]) => {
+          sessionStorage.setItem(key, mode);
+          return null;
+        },
+        [DEV_SESSION_REFRESH_FIXTURE, mode],
+      );
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await screen.getByRole("link", "Acme Robotics Owner").tap();
+      await screen.getByRole("link", "Dev sessions").tap();
+      const showEnded = screen.getByRole("checkbox", "Show ended dev sessions");
+      const table = screen.getByRole("table", "Dev sessions");
+      const row = table.getByRole("row").filter({ hasText: label });
+      await expect(row.getByRole("button", "Delete")).toBeVisible();
+      await showEnded.tap();
+      await expect(table).toContainText("compiler check");
+      await showEnded.tap();
+
+      await row.getByRole("button", "Delete").tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        "Delete this dev session?",
+      );
+      await dialog.getByRole("button", "Delete dev session").tap();
+
+      if (mode === "fail-delete") {
+        await expect(
+          dialog.getByText("Fixture rejected deletion."),
+        ).toBeVisible();
+        await app.screenshot("dev-session-delete-rejected");
+        await dialog.getByRole("button", "Cancel", { exact: true }).tap();
+        await expect(row.getByRole("cell", "Running")).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+        return;
+      }
+
+      await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
+      await expect(row).toHaveCount(0);
+      await app.screenshot(`dev-session-delete-${mode}-default`);
+      await showEnded.tap();
+      await expect(row.getByRole("cell", "Ended")).toBeVisible();
+      await expect(row.getByRole("cell", "Session deleted")).toBeVisible();
+      await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+      await app.screenshot(`dev-session-delete-${mode}-ended`);
+    });
+  }
+});
+
 describe("member names in Audit and Dev Sessions", () => {
   test("keeps fallback labels on a roster error and uses names from the recovered roster", async ({
     app,
