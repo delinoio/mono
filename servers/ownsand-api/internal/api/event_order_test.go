@@ -111,6 +111,19 @@ func TestRolledBackEventDoesNotStallTheEventLoop(t *testing.T) {
 		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
 		t.Fatal(err)
 	}
+	// As above, the configuration alone does not identify its event. Wait until
+	// the lease holder has processed the committed limits event before checking
+	// the channel.
+	lookupCtx, cancelLookup := context.WithTimeout(ctx, 10*time.Second)
+	limitsEventID, err := events.LatestID(lookupCtx, env.DB.Pool)
+	cancelLookup()
+	if err != nil {
+		t.Fatalf("read limits event delivery ID: %v", err)
+	}
+	testenv.Eventually(t, "limits event processing", func() bool {
+		cursor, ok := env.App.Control.ProcessedCursor()
+		return ok && cursor >= limitsEventID
+	})
 	agent.WaitFor("new configuration", func(e *ownsandv1.AgentEnvelope) bool { return e.GetConfiguration().GetLimits().GetVcpuCount() == 6 })
 	select {
 	case <-agent.Closed():
