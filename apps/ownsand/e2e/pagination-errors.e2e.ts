@@ -126,6 +126,48 @@ describe("sandbox pagination errors", () => {
   }
 
   paginationTest(
+    "restarts the sandbox list after a rejected continuation token",
+    async ({ app, browser, pagedList, screen }) => {
+      await pagedList.open("ListSandboxes", path);
+      const list = screen.getByRole("region", "Sandbox list");
+      const more = screen.getByRole("button", "Show more");
+      const retry = screen.getByRole("button", "Try again");
+      await expect(list.getByRole("link")).toHaveCount(1);
+      await more.tap();
+      await pagedList.release(Code.InvalidArgument);
+
+      await expect(retry).toBeVisible();
+      // Show more would send the rejected token again.
+      await expect(more).toHaveCount(0);
+      await expect(list.getByRole("link")).toHaveCount(1);
+      await app.screenshot("sandbox-continuation-rejected");
+
+      const rejectedRequests = await pagedList.tokens();
+      expect(rejectedRequests.at(-1)).toBe("e2e-next-page");
+      await pagedList.allowRetry();
+      // The fresh first page hands out another token.
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-paged-next-token", "e2e-new-page");
+        return true;
+      });
+      await retry.tap();
+      await expect(retry).toHaveCount(0);
+      await expect(more).toBeVisible();
+      await expect(list.getByRole("link")).toHaveCount(1);
+      await app.screenshot("sandbox-continuation-restarted");
+
+      await more.tap();
+      await expect(list.getByRole("link")).toHaveCount(3);
+      expect(await pagedList.tokens()).toEqual([
+        ...rejectedRequests,
+        "",
+        "e2e-new-page",
+      ]);
+      await app.screenshot("sandbox-continuation-restart-recovered");
+    },
+  );
+
+  paginationTest(
     "pauses sandbox polling until the failed continuation succeeds",
     async ({ app, browser, pagedList, screen }) => {
       await pagedList.open("ListSandboxes", path, { creatingSandbox: true });
@@ -166,15 +208,24 @@ describe("sandbox pagination errors", () => {
       await expect(error).toHaveCount(0);
       await expect(more).toHaveCount(0);
       await app.screenshot("sandbox-continuation-recovered");
+      const recoveredRequests = [
+        ...failedRequests,
+        "e2e-next-page",
+        "e2e-next-page",
+        "",
+        "e2e-next-page",
+      ];
+      // The sandbox stays Creating, so polling continues after the first
+      // resumed refresh and the log keeps growing. Wait for a second refresh,
+      // then compare only the requests through the first one.
       await expect
-        .poll(() => pagedList.tokens(), { timeout: 5_000 })
-        .toEqual([
-          ...failedRequests,
-          "e2e-next-page",
-          "e2e-next-page",
-          "",
-          "e2e-next-page",
-        ]);
+        .poll(async () => (await pagedList.tokens()).length, {
+          timeout: 10_000,
+        })
+        .toBeGreaterThanOrEqual(recoveredRequests.length + 2);
+      expect(
+        (await pagedList.tokens()).slice(0, recoveredRequests.length),
+      ).toEqual(recoveredRequests);
       await expect(list.getByRole("link")).toHaveCount(3);
     },
   );

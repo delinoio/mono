@@ -46,9 +46,17 @@ func TestWarmNoDeviceCooldownAndRecovery(t *testing.T) {
 	failed := func() int {
 		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_FAILED)
 	}
+	// failedIs polls under the observation context, so a blocked connection
+	// checkout or SQL read ends with the poll deadline.
+	failedIs := func(ctx context.Context, want int) (bool, error) {
+		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_FAILED)
+		return n == want, err
+	}
 	cooldown := testenv.FastWorkTiming().PassInterval
 	for want := 1; want <= 3; want++ {
-		eventually(t, "one failed runner for the next warm reservation", func() bool { return failed() == want })
+		eventuallyCtx(t, "one failed runner for the next warm reservation", func(ctx context.Context) (bool, error) {
+			return failedIs(ctx, want)
+		})
 		if want == 1 {
 			var storedKey string
 			if err := w.env.DB.Pool.QueryRow(t.Context(),
@@ -66,8 +74,11 @@ func TestWarmNoDeviceCooldownAndRecovery(t *testing.T) {
 		assertWarmNoDeviceRetry(t, w, profileID, want, &retryAt)
 		w.env.Clock.Advance(cooldown - time.Millisecond)
 		w.l.Engine.Kick(w.org.ID)
-		stays(t, "no create during the cooldown", func() bool {
-			return calls.Load() == int32(want+1) && failed() == want
+		staysCtx(t, "no create during the cooldown", func(ctx context.Context) (bool, error) {
+			if calls.Load() != int32(want+1) {
+				return false, nil
+			}
+			return failedIs(ctx, want)
 		})
 		if want == 3 {
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
@@ -76,8 +87,9 @@ func TestWarmNoDeviceCooldownAndRecovery(t *testing.T) {
 		w.l.Engine.Kick(w.org.ID)
 		cooldown *= 2
 	}
-	eventually(t, "the profile warms when a device becomes eligible", func() bool {
-		return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+	eventuallyCtx(t, "the profile warms when a device becomes eligible", func(ctx context.Context) (bool, error) {
+		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+		return n == 1, err
 	})
 	assertWarmNoDeviceRetry(t, w, profileID, 0, nil)
 	if calls.Load() != 5 || failed() != 3 || strings.Contains(w.env.Logs.String(), "warm_runner_fill_stopped") {
@@ -152,8 +164,9 @@ func TestWarmNoDeviceRejectionFromOldRevision(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the original create call did not return after the release")
 			}
-			eventually(t, "the new revision warms without advancing the clock", func() bool {
-				return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+			eventuallyCtx(t, "the new revision warms without advancing the clock", func(ctx context.Context) (bool, error) {
+				n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+				return n == 1, err
 			})
 			if got := profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_FAILED); got != 1 {
 				t.Fatalf("old revision failed runners = %d, want 1", got)
@@ -290,25 +303,26 @@ func TestWarmCreateRejectionStreakResets(t *testing.T) {
 					continue
 				}
 				rejections++
-				eventually(t, "the rejection is recorded", func() bool {
-					var failures int
-					if err := w.env.DB.Pool.QueryRow(t.Context(),
-						"SELECT warm_failures FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&failures); err != nil {
-						t.Fatal(err)
-					}
-					return failures >= rejections
+				eventuallyCtx(t, "the rejection is recorded", func(ctx context.Context) (bool, error) {
+					failures, err := profileWarmFailuresCtx(ctx, w, profileID)
+					return failures >= rejections, err
 				})
 				// Move past the cooldown (the cap is ten minutes).
 				w.env.Clock.Advance(11 * time.Minute)
 				w.l.Engine.Kick(w.org.ID)
 			}
 			if tc.wantWarm {
-				eventually(t, "warm fill continues to a warm runner", func() bool {
-					return profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 1
+				eventuallyCtx(t, "warm fill continues to a warm runner", func(ctx context.Context) (bool, error) {
+					n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+					return n == 1, err
 				})
 			} else {
-				stays(t, "warm fill stops after three rejections", func() bool {
-					return calls.Load() == 3 && profileRunnerCount(t, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM) == 0
+				staysCtx(t, "warm fill stops after three rejections", func(ctx context.Context) (bool, error) {
+					if calls.Load() != 3 {
+						return false, nil
+					}
+					n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+					return n == 0, err
 				})
 			}
 			var rejected int
@@ -320,6 +334,43 @@ func TestWarmCreateRejectionStreakResets(t *testing.T) {
 				t.Fatalf("warm_create_rejections = %d, want %d", rejected, tc.wantRejected)
 			}
 		})
+	}
+}
+
+// TestWarmNoDevicePollBoundsBlockedRead checks that a SQL read that waits on a
+// fixture-owned lock ends with the poll deadline and names the condition. The
+// legacy polls passed context.Background() to the query, so a blocked read
+// outlived the deadline.
+func TestWarmNoDevicePollBoundsBlockedRead(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	profileID := w.createProfile(t, devProfileProto("warm", 0, 0))
+	tx, err := w.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	const budget = 500 * time.Millisecond
+	start := time.Now()
+	err = waitObserved(budget, "a blocked runner count", func(ctx context.Context) (bool, error) {
+		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+		return n == 0, err
+	})
+	if elapsed := time.Since(start); err == nil || elapsed > budget+2*time.Second ||
+		!strings.Contains(err.Error(), "a blocked runner count") || !strings.Contains(err.Error(), "counting") {
+		t.Fatalf("blocked read returned %v after %s, want a condition-specific failure within the %s budget", err, elapsed, budget)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitObserved(budget, "an unblocked runner count", func(ctx context.Context) (bool, error) {
+		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
+		return n == 0, err
+	}); err != nil {
+		t.Fatalf("timely read after the lock ended: %v", err)
 	}
 }
 

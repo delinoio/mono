@@ -136,8 +136,11 @@ type fakeISOHost struct {
 	queryErr, mountErr, volumeErr, dismountErr error
 	mountAttachesOnError                       bool
 	queryErrAfterMount                         error
-	volumeOut                                  string
-	onVolume                                   func() // runs inside the volume step
+	// lateAttachAt is the read of the attach state after the mount step, from
+	// 1, at which a mount that failed completes; 0 never completes it.
+	lateAttachAt, queriesAfterMount int
+	volumeOut                       string
+	onVolume                        func() // runs inside the volume step
 }
 
 func (f *fakeISOHost) run(ctx context.Context, script string, _ ...string) ([]byte, error) {
@@ -164,6 +167,12 @@ func (f *fakeISOHost) run(ctx context.Context, script string, _ ...string) ([]by
 		mounted := false
 		for _, s := range f.steps[:len(f.steps)-1] {
 			mounted = mounted || s == "mount"
+		}
+		if mounted {
+			f.queriesAfterMount++
+			if f.queriesAfterMount == f.lateAttachAt {
+				f.attached = true
+			}
 		}
 		if mounted && f.queryErrAfterMount != nil {
 			return nil, f.queryErrAfterMount
@@ -349,10 +358,14 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := &fakeISOHost{}
+	var mountCtxErr error
 	run := func(c context.Context, script string, env ...string) ([]byte, error) {
 		out, err := f.run(c, script, env...)
 		if script == isoMountScript {
 			cancel() // the build is canceled after the mount has started
+			// Read the error after the cancellation: a mount context that
+			// is derived from the build context is canceled only now.
+			mountCtxErr = c.Err()
 		}
 		return out, err
 	}
@@ -363,8 +376,8 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 	if m != nil {
 		t.Fatal("a canceled build received an attachment")
 	}
-	if got := f.ctxErrs["mount"][0]; got != nil {
-		t.Errorf("the mount ran on a canceled context: %v", got)
+	if mountCtxErr != nil {
+		t.Errorf("the build cancellation reached the running mount: %v", mountCtxErr)
 	}
 	// The discovery sees the cancellation, and the build detaches the ISO
 	// once on a fresh context.
@@ -431,6 +444,90 @@ func TestMountISOAmbiguousMountFailureIsReconciled(t *testing.T) {
 			t.Errorf("the cleanup ran on a canceled context: %v", got)
 		}
 	})
+}
+
+// mountExit is the failure of a mount command that ended with an exit code.
+type mountExit int
+
+func (e mountExit) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+
+func (e mountExit) ExitCode() int { return int(e) }
+
+// mountSettlingISO mounts path with a watch of the attach state after a mount
+// that ended without a result.
+func mountSettlingISO(t *testing.T, path string, run isoRunner, watch time.Duration) error {
+	t.Helper()
+	settle := isoSettle{timeout: watch, interval: time.Millisecond, logger: lockTestLogger()}
+	m, err := mountISOWith(context.Background(), path, run, lockTestISO, settle)
+	if m != nil {
+		t.Cleanup(func() { m.finish(lockTestLogger()) })
+		t.Fatal("a failed mount returned an attachment")
+	}
+	assertISOPathUnlocked(t, path)
+	return err
+}
+
+func TestMountISOLateAttachAfterAnUnreportedMountFailureIsDetached(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mountErr error
+		queryErr error
+	}{
+		{"timed out", context.DeadlineExceeded, nil},
+		{"killed", mountExit(1), nil},
+		{"unreadable state", context.DeadlineExceeded, errors.New("query failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeISOHost{mountErr: tc.mountErr, lateAttachAt: 3, queryErrAfterMount: tc.queryErr}
+			// A watch with an unreadable state ends by its duration; a
+			// readable one ends when the late attach shows.
+			watch := time.Minute
+			if tc.queryErr != nil {
+				watch = 50 * time.Millisecond
+			}
+			err := mountSettlingISO(t, `C:\iso\late.iso`, f.run, watch)
+			if !errors.Is(err, tc.mountErr) {
+				t.Fatalf("err = %v, want %v", err, tc.mountErr)
+			}
+			if f.queriesAfterMount < 3 || f.count("dismount") != 1 || f.attached {
+				t.Errorf("queries after mount = %d, dismounts = %d, attached = %v", f.queriesAfterMount, f.count("dismount"), f.attached)
+			}
+		})
+	}
+}
+
+func TestMountISOLateAttachCleanupFailureIsJoinedWithTheMountError(t *testing.T) {
+	cleanup := errors.New("detach failed")
+	f := &fakeISOHost{mountErr: context.DeadlineExceeded, lateAttachAt: 2, dismountErr: cleanup}
+	err := mountSettlingISO(t, `C:\iso\late-cleanup.iso`, f.run, time.Minute)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cleanup) {
+		t.Fatalf("err = %v, want both the mount and the cleanup error", err)
+	}
+}
+
+func TestMountISOReportsAnISOThatStaysDetachedThroughTheWatch(t *testing.T) {
+	f := &fakeISOHost{mountErr: context.DeadlineExceeded}
+	path := `C:\iso\never-attached.iso`
+	err := mountSettlingISO(t, path, f.run, 20*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "Dismount-DiskImage") {
+		t.Fatalf("err = %v, want the mount error and the detach instruction", err)
+	}
+	if f.queriesAfterMount < 2 || f.count("dismount") != 0 {
+		t.Errorf("queries after mount = %d, dismounts = %d", f.queriesAfterMount, f.count("dismount"))
+	}
+}
+
+// Mount-DiskImage reported the error itself, so a later attach is not from
+// this build.
+func TestMountISOReportedMountFailureIsReadOnce(t *testing.T) {
+	f := &fakeISOHost{mountErr: mountExit(isoMountFailedExitCode), lateAttachAt: 2}
+	err := mountSettlingISO(t, `C:\iso\reported.iso`, f.run, time.Hour)
+	if !errors.Is(err, f.mountErr) || strings.Contains(err.Error(), "Dismount-DiskImage") {
+		t.Fatalf("err = %v, want only the mount error", err)
+	}
+	if f.queriesAfterMount != 1 || f.count("dismount") != 0 {
+		t.Errorf("queries after mount = %d, dismounts = %d", f.queriesAfterMount, f.count("dismount"))
+	}
 }
 
 func TestMountISOQueryFailureAttachesNothing(t *testing.T) {
@@ -528,7 +625,8 @@ func TestMountISOFailedDismountKeepsTheLockUntilItSucceeds(t *testing.T) {
 }
 
 func mountTestISO(ctx context.Context, path string, run isoRunner) (*mountedISO, error) {
-	return mountISOWith(ctx, path, run, lockTestISO)
+	// A zero watch reads the attach state once after a failed mount.
+	return mountISOWith(ctx, path, run, lockTestISO, isoSettle{logger: lockTestLogger()})
 }
 
 // isoFixtureMountTimeout bounds a fixture mount that expects a free path, so

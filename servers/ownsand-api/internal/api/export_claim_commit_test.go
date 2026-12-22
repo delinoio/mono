@@ -52,6 +52,68 @@ type transactionCommitFault struct {
 	outcome      chan string
 	gate         chan struct{}
 	release      func()
+
+	// recovery injects a fault into the read-only recovery transaction of an
+	// organization mutation (see armRecovery). It stays off until armed, so
+	// the fixture setup and the intercepted transaction never meet it.
+	recovery      recoveryFault
+	recoveryLimit int32 // eligible statements that fail; negative means every one
+	recoveryArmed atomic.Bool
+	// recoveryHits counts the statements of the armed fault kind, whether they
+	// failed or not. recoveryAuditReads counts the Bind messages of the audit
+	// lookup, which shows that a completed lookup was not repeated.
+	recoveryHits       atomic.Int32
+	recoveryAuditReads atomic.Int32
+}
+
+// recoveryFault names the fault that the proxy injects into the recovery
+// transaction of organizationMutationCommitted.
+type recoveryFault int
+
+const (
+	recoveryFaultNone recoveryFault = iota
+	// recoveryFaultLockDrop closes the connection when the recovery binds the
+	// key-share lock of the organization row.
+	recoveryFaultLockDrop
+	// recoveryFaultAuditDrop closes the connection when the recovery binds the
+	// audit lookup.
+	recoveryFaultAuditDrop
+	// recoveryFaultScanError lets PostgreSQL return the audit row and then
+	// replaces the end of the statement with a server error, so Scan assigns
+	// its destination and still returns an error.
+	recoveryFaultScanError
+	// recoveryFaultFinalizeError rolls the read-only transaction back and
+	// returns a server error for its COMMIT, after the audit row was read.
+	recoveryFaultFinalizeError
+)
+
+const (
+	recoveryLockQuery  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
+	recoveryAuditQuery = "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2)"
+)
+
+// armRecovery turns on the recovery fault: limit statements of its kind fail
+// (a negative limit fails every one). Call it after the proxy intercepted the
+// original COMMIT and before release.
+func (f *transactionCommitFault) armRecovery(fault recoveryFault, limit int32) {
+	f.recovery, f.recoveryLimit = fault, limit
+	f.recoveryArmed.Store(true)
+}
+
+// recoveryFires counts an eligible statement and reports whether it fails.
+func (f *transactionCommitFault) recoveryFires(kind recoveryFault) bool {
+	if !f.recoveryArmed.Load() || f.recovery != kind {
+		return false
+	}
+	n := f.recoveryHits.Add(1)
+	return f.recoveryLimit < 0 || n <= f.recoveryLimit
+}
+
+func injectedServerError() []byte {
+	pkt, _ := (&pgproto3.ErrorResponse{
+		Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "40001", Message: "could not serialize access (injected by the fixture)",
+	}).Encode(nil)
+	return pkt
 }
 
 // commitFaultMinPoolConns is the smallest application pool of a commit fault
@@ -147,7 +209,7 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 		return
 	}
 	deliverReply := f.deliverReply
-	var intercepting atomic.Bool
+	var intercepting, scanFault, finalizeFault atomic.Bool
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -179,6 +241,21 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 					Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "40001", Message: "could not serialize access (injected by the fixture)",
 				}).Encode(nil)
 			}
+			if !intercepted {
+				switch {
+				case scanFault.Load() && pkt[0] == 'C':
+					// The audit row went to the client; the statement then fails.
+					scanFault.Store(false)
+					pkt = injectedServerError()
+				case finalizeFault.Load():
+					switch pkt[0] {
+					case 'C':
+						pkt = injectedServerError()
+					case 'Z':
+						finalizeFault.Store(false)
+					}
+				}
+			}
 			if !intercepted || deliverReply {
 				if _, err := client.Write(pkt); err != nil {
 					return
@@ -195,6 +272,7 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 		return
 	}
 	claim := false
+	auditRead := false // this connection bound the recovery's audit lookup
 	statements := make(map[string]string)
 	for {
 		pkt, err := postgresPacket(client, false)
@@ -210,6 +288,21 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 			// pgx can execute a cached statement without another Parse.
 			_, rest, _ := strings.Cut(string(pkt[5:]), "\x00")
 			name, _, _ := strings.Cut(rest, "\x00")
+			switch query := statements[name]; {
+			case strings.HasPrefix(query, recoveryLockQuery):
+				if f.recoveryFires(recoveryFaultLockDrop) {
+					return
+				}
+			case strings.HasPrefix(query, recoveryAuditQuery):
+				f.recoveryAuditReads.Add(1)
+				auditRead = true
+				if f.recoveryFires(recoveryFaultAuditDrop) {
+					return
+				}
+				if f.recoveryFires(recoveryFaultScanError) {
+					scanFault.Store(true)
+				}
+			}
 			if f.matches(statements[name]) {
 				claim = true
 				if f.autocommit && f.triggered.CompareAndSwap(false, true) {
@@ -241,8 +334,14 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 				claim = false
 				continue
 			}
+			if query == "commit" && auditRead && f.recoveryFires(recoveryFaultFinalizeError) {
+				// The recovery's lookup finished; its COMMIT reports an error.
+				pkt, _ = (&pgproto3.Query{String: "rollback"}).Encode(nil)
+				finalizeFault.Store(true)
+			}
 			if query == "commit" || query == "rollback" {
 				claim = false
+				auditRead = false
 			}
 		}
 		if _, err := server.Write(pkt); err != nil {

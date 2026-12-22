@@ -8,6 +8,7 @@ import {
   type ExecStreamEvent,
 } from "./operations/exec.ts";
 import { Timing } from "./relay/context.ts";
+import { StreamIdleError } from "./relay/stream.ts";
 import { Hang } from "./testing/fake-api.ts";
 import {
   attachMsg,
@@ -256,6 +257,122 @@ describe("an exec starts when exec() returns", () => {
     await iterator.return(undefined);
     await h.clock.advance(Timing.streamIdleMs + 1_000);
     expect(seen.signal?.aborted).toBe(true);
+  });
+
+  describe("the first read at the idle cutoff", () => {
+    /**
+     * A harness whose monotonic reading runs ahead of the virtual timers by
+     * `skew.ms`. Timers fire only when the virtual clock advances, so a skewed
+     * reading models a first read at the cutoff while the watcher's overdue
+     * timer callback is still pending.
+     */
+    function skewedSetup() {
+      const skew = { ms: 0 };
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + skew.ms,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      const seen: { signal?: AbortSignal } = {};
+      h.api.stream(RelayService, "Exec", async function* (req, call) {
+        seen.signal = call.signal;
+        yield execMsg(ev.accepted());
+        yield execMsg(ev.started(req.execId));
+        yield new Hang();
+      });
+      h.api.stream(RelayService, "AttachExec", async function* () {
+        yield attachMsg(ev.accepted());
+        yield attachMsg(ev.exited(0));
+      });
+      return { h, seen, skew };
+    }
+
+    test("wait() at the cutoff keeps the attempt expired and attaches without a new idle interval", async () => {
+      const { h, seen, skew } = skewedSetup();
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      await h.clock.settle();
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+      expect(seen.signal?.aborted).toBe(false);
+      const startedAt = h.clock.now();
+
+      skew.ms = Timing.streamIdleMs;
+      const waiting = handle.wait();
+      // The first read ends the attempt before any timer callback runs.
+      expect(seen.signal?.aborted).toBe(true);
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      const result = await h.clock.run(waiting);
+      expect(result).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+      });
+      // No second idle interval ran on the original stream.
+      expect(h.clock.now() - startedAt).toBeLessThan(Timing.streamIdleMs);
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+      const attaches = h.api.callsOf("AttachExec");
+      expect(attaches).toHaveLength(1);
+      expect(attaches[0]!.request).toMatchObject({
+        execId: handle.execId,
+        stdoutOffset: 0n,
+        stderrOffset: 0n,
+      });
+    });
+
+    test("the first iterator read at the cutoff keeps the attempt expired and attaches", async () => {
+      const { h, seen, skew } = skewedSetup();
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      await h.clock.settle();
+      const startedAt = h.clock.now();
+
+      skew.ms = Timing.streamIdleMs;
+      const iterator = handle[Symbol.asyncIterator]();
+      const first = iterator.next();
+      expect(seen.signal?.aborted).toBe(true);
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      expect((await h.clock.run(first)).value?.type).toBe(
+        ExecEventType.Started,
+      );
+      // The exit is the result, not an event: the next read ends the loop.
+      expect((await h.clock.run(iterator.next())).done).toBe(true);
+      expect(await handle.wait()).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+      });
+      expect(h.clock.now() - startedAt).toBeLessThan(Timing.streamIdleMs);
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+      const attaches = h.api.callsOf("AttachExec");
+      expect(attaches).toHaveLength(1);
+      expect(attaches[0]!.request).toMatchObject({ execId: handle.execId });
+    });
+
+    test("a first read one millisecond before the cutoff still pauses the idle clock", async () => {
+      const { h, seen, skew } = skewedSetup();
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      await h.clock.settle();
+
+      skew.ms = Timing.streamIdleMs - 1;
+      const iterator = handle[Symbol.asyncIterator]();
+      const first = await h.clock.run(iterator.next());
+      expect(first.value?.type).toBe(ExecEventType.Started);
+      expect(seen.signal?.aborted).toBe(false);
+      await h.clock.advance(10 * Timing.streamIdleMs);
+      expect(seen.signal?.aborted).toBe(false);
+      expect(h.api.callsOf("AttachExec")).toHaveLength(0);
+      await iterator.return(undefined);
+    });
+
+    test("a first read after the watcher ended the attempt still attaches once", async () => {
+      const { h, seen } = skewedSetup();
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      await h.clock.advance(Timing.streamIdleMs + 1_000);
+      expect(seen.signal?.aborted).toBe(true);
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      const result = await h.clock.run(handle.wait());
+      expect(result).toMatchObject({ kind: ExecResultKind.Exited });
+      expect(h.api.callsOf("Exec")).toHaveLength(1);
+      expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    });
   });
 
   test("attachExec still sends nothing before the handle is read", async () => {

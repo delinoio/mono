@@ -8,6 +8,7 @@ import ko from "../i18n/messages/ko.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
 import { formatUsd } from "../src/money.ts";
 import type {} from "./billing-credit-grants.fixture.tsx";
+import { GRANT_CREATE_TIME, GRANT_EXPIRE_TIME } from "./credit-grant-times.ts";
 
 const catalogs = { en, fr, ja, ko, "zh-Hans": zhHans };
 
@@ -45,8 +46,16 @@ describe("credit grant amounts", () => {
         catalogs[lang]["credit.dates"].split("{bought}")[0]!,
       );
       if (lang === "en") {
+        // The app shows dates in the browser zone, so format them there.
+        const [bought, expires] = await browser.evaluate(
+          (times) =>
+            times.map((time) =>
+              new Date(time).toLocaleDateString("en", { dateStyle: "medium" }),
+            ),
+          [GRANT_CREATE_TIME, GRANT_EXPIRE_TIME],
+        );
         await expect(list).toContainText(
-          "Credit added Nov 1, 2026 · Expires Nov 1, 2027",
+          `Credit added ${bought} · Expires ${expires}`,
         );
       }
 

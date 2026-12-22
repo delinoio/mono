@@ -692,11 +692,18 @@ func mixedUUID(id string) string {
 func TestSandboxHandleStoresCanonicalLowercaseID(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
+	// A fixed ID with hex letters at even and odd positions, so that the mixed
+	// spelling never equals a uniform one, as it can with a random ID.
+	cp.sandboxID = "0190a5b2-7c1d-7abc-8def-abcdefabcdef"
+	mixed := mixedUUID(cp.sandboxID)
+	if mixed == cp.sandboxID || mixed == upperUUID(cp.sandboxID) {
+		t.Fatalf("fixture %q is not mixed case", mixed)
+	}
 	c := cp.client(t, TransportRelay)
 	for name, spelling := range map[string]string{
 		"lowercase": cp.sandboxID,
 		"uppercase": upperUUID(cp.sandboxID),
-		"mixed":     mixedUUID(cp.sandboxID),
+		"mixed":     mixed,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, err := c.Sandbox("", spelling)

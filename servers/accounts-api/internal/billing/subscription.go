@@ -495,8 +495,10 @@ func (s *Service) pendingCheckoutPayable(ctx context.Context, accountID, transac
 // with already_exists. While PENDING, it reuses a checkout Paddle confirms is
 // payable and replaces one Paddle confirms is canceled or missing. If there
 // is no checkout, it creates a Paddle transaction for the subscription price.
-// created reports whether a new checkout was created. The checkout created
-// log waits in observations until the caller's transaction commits.
+// created reports whether a new checkout was created. A new checkout also
+// recomputes the link statuses of the account in tx; a reused one changes
+// nothing. The checkout created log waits in observations until the
+// caller's transaction commits.
 func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (txnID string, sub Subscription, created bool, err error) {
 	now := s.timestamp()
 	sub, err = LoadSubscription(ctx, tx, accountID, true)
@@ -532,6 +534,11 @@ func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations
 	}
 	sub = Subscription{Status: SubscriptionPending, CheckoutTransactionID: txn.ID}
 	if err := saveSubscription(ctx, tx, accountID, sub, "", now); err != nil {
+		return "", Subscription{}, false, err
+	}
+	// SyncStatuses reads the clock again, so a deadline that passed during
+	// the Paddle call applies to this recomputation.
+	if err := s.SyncStatuses(ctx, tx, observations, accountID); err != nil {
 		return "", Subscription{}, false, err
 	}
 	observations.pending = append(observations.pending, func() {

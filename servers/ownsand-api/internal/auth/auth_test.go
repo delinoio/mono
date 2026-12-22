@@ -289,6 +289,70 @@ func TestLogtoValidatorJWKSFile(t *testing.T) {
 	}
 }
 
+// lookupWaitTimeout bounds every wait on the delayed key lookup fixture. It is
+// a failure deadline, not a pacing delay: a passing run never waits for it.
+const lookupWaitTimeout = 10 * time.Second
+
+// observedContext signals when Validate reaches the select on the shared key
+// fetch, which is the only place that asks the caller context for Done.
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func observe(ctx context.Context) observedContext {
+	return observedContext{Context: ctx, waiting: make(chan struct{})}
+}
+
+func (c observedContext) Done() <-chan struct{} {
+	close(c.waiting)
+	return c.Context.Done()
+}
+
+// expiringContext ends with context.DeadlineExceeded only when the test closes
+// done, so its deadline cannot pass before the caller is waiting.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// awaitStage waits for signal. It fails the test if the call that must produce
+// the signal returns first, or if the signal does not arrive in time.
+func awaitStage(t *testing.T, stage string, signal <-chan struct{}, result <-chan error) {
+	t.Helper()
+	select {
+	case <-signal:
+	case err := <-result:
+		t.Fatalf("%s: call returned early: %v", stage, err)
+	case <-time.After(lookupWaitTimeout):
+		t.Fatalf("%s: timed out", stage)
+	}
+}
+
+// awaitResult returns the result of a call, or fails the test if the call does
+// not return in time.
+func awaitResult(t *testing.T, caller string, result <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(lookupWaitTimeout):
+		t.Fatalf("%s: timed out waiting for the result", caller)
+		return nil
+	}
+}
+
 // delayedJWKS serves the key set after release closes and reports each
 // request on arrived.
 func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struct{}, release func()) {
@@ -306,7 +370,16 @@ func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struc
 		_, _ = w.Write(f.jwks(t))
 	}))
 	rel := func() { once.Do(func() { close(gate) }) }
-	t.Cleanup(func() { rel(); srv.Close() })
+	t.Cleanup(func() {
+		rel()
+		closed := make(chan struct{})
+		go func() { srv.Close(); close(closed) }()
+		select {
+		case <-closed:
+		case <-time.After(lookupWaitTimeout):
+			t.Error("key server: timed out closing")
+		}
+	})
 	return srv.URL, seen, rel
 }
 
@@ -322,37 +395,46 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	url, arrived, release := delayedJWKS(t, f)
 	v := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://ownsand.api.delino.io", JWKSURL: url, Now: func() time.Time { return now }})
 
+	validate := func(ctx context.Context) <-chan error {
+		result := make(chan error, 1)
+		go func() {
+			sub, err := v.Validate(ctx, token)
+			if err == nil && sub != "user-1" {
+				err = errors.New("unexpected subject " + sub)
+			}
+			result <- err
+		}()
+		return result
+	}
+
+	live := validate(context.Background())
+	awaitStage(t, "shared key fetch start", arrived, live)
+
 	canceled, cancel := context.WithCancel(context.Background())
-	expired, cancelExpired := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancelExpired()
-	live := make(chan error, 1)
-	go func() {
-		sub, err := v.Validate(context.Background(), token)
-		if err == nil && sub != "user-1" {
-			err = errors.New("unexpected subject " + sub)
-		}
-		live <- err
-	}()
-	<-arrived // The shared fetch is now in flight.
-	canceledResult := make(chan error, 1)
-	go func() { _, err := v.Validate(canceled, token); canceledResult <- err }()
-	expiredResult := make(chan error, 1)
-	go func() { _, err := v.Validate(expired, token); expiredResult <- err }()
-	time.Sleep(50 * time.Millisecond)
+	defer cancel()
+	canceledWaiter := observe(canceled)
+	canceledResult := validate(canceledWaiter)
+	expired := expiringContext{Context: context.Background(), done: make(chan struct{})}
+	expiredWaiter := observe(expired)
+	expiredResult := validate(expiredWaiter)
+	awaitStage(t, "canceled caller wait", canceledWaiter.waiting, canceledResult)
+	awaitStage(t, "expired caller wait", expiredWaiter.waiting, expiredResult)
+
 	cancel()
-	if err := <-canceledResult; !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
+	if err := awaitResult(t, "canceled caller", canceledResult); !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("canceled caller: error = %v, want context.Canceled", err)
 	}
-	if err := <-expiredResult; !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
+	close(expired.done)
+	if err := awaitResult(t, "expired caller", expiredResult); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expired caller: error = %v, want context.DeadlineExceeded", err)
 	}
 	// A caller that is already canceled never starts a fetch of its own.
-	if _, err := v.Validate(canceled, token); !errors.Is(err, context.Canceled) {
+	if err := awaitResult(t, "already canceled caller", validate(canceled)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("already canceled caller: error = %v", err)
 	}
 	// The third waiter still gets its answer from the shared fetch.
 	release()
-	if err := <-live; err != nil {
+	if err := awaitResult(t, "live waiter", live); err != nil {
 		t.Fatalf("live waiter: %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -236,6 +237,68 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		})
 		if !db.CommitRejected(err) || calls != 0 || settled != 0 {
 			t.Fatalf("error = %v, callbacks = %d, settled = %d, want a rejected commit and none", err, calls, settled)
+		}
+	})
+
+	t.Run("armed rejected commit", func(t *testing.T) {
+		// A marked COMMIT that PostgreSQL rejects must reach pgx as the original
+		// error even while CommitFaultLoseReply is armed: the fixture drops only
+		// a reply that confirms the commit.
+		if _, err := pool.Exec(ctx, "CREATE TABLE settle_unique_armed (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)"); err != nil {
+			t.Fatal(err)
+		}
+		// Pin one connection so that the follow-up checks use the connection that
+		// received the rejection.
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		firedBefore := fault.Fired()
+		fault.Arm(dbtest.CommitFaultLoseReply)
+		calls := 0
+		settled := 0
+		err = db.InTxWithContexts(ctx, ctx, conn.Conn().Begin, func(tx pgx.Tx) error {
+			if err := markTransaction(ctx, tx); err != nil {
+				return err
+			}
+			// PostgreSQL checks the deferred constraint at COMMIT and rejects it.
+			if _, err := tx.Exec(ctx, "INSERT INTO settle_unique_armed (id) VALUES (6), (6)"); err != nil {
+				return err
+			}
+			db.AfterCommit(tx, func() { calls++ })
+			db.OnCommitSettled(tx, func(db.CommitOutcome) { settled++ })
+			return nil
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			t.Fatalf("error = %v, want the PostgreSQL unique violation (SQLSTATE 23505)", err)
+		}
+		if !db.CommitRejected(err) || calls != 0 || settled != 0 {
+			t.Fatalf("CommitRejected = %v, callbacks = %d, settled = %d, want a rejected commit and none", db.CommitRejected(err), calls, settled)
+		}
+		if got := fault.Fired() - firedBefore; got != 0 {
+			t.Fatalf("the fixture counted %d disrupted COMMITs for a rejected COMMIT, want 0", got)
+		}
+		// The fixture passed the reply through, so the connection is still usable.
+		var n int
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM settle_unique_armed").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("rows after the rejection = %d, error = %v, want 0 rows on the same connection", n, err)
+		}
+		// The rejected COMMIT consumed the arm: a marked transaction commits
+		// normally without another Arm.
+		err = db.InTxWithContexts(ctx, ctx, conn.Conn().Begin, func(tx pgx.Tx) error {
+			if err := markTransaction(ctx, tx); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "INSERT INTO settle_unique_armed (id) VALUES (7)")
+			return err
+		})
+		if err != nil || fault.Fired()-firedBefore != 0 {
+			t.Fatalf("marked transaction after the rejection = %v (disrupted %d), want success and 0", err, fault.Fired()-firedBefore)
+		}
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM settle_unique_armed").Scan(&n); err != nil || n != 1 {
+			t.Fatalf("rows after the follow-up commit = %d, error = %v, want 1", n, err)
 		}
 	})
 

@@ -6,12 +6,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
   type FormatValues,
+  hasOwnKey,
   isRegistered,
   type Locale,
   type LocaleRegistry,
@@ -21,6 +23,12 @@ import {
   splitPlaceholders,
   Translator,
 } from "./runtime.ts";
+
+/** A language to persist, with the generation that orders it. */
+export interface LanguageSelection {
+  readonly lang: string;
+  readonly generation: number;
+}
 
 export interface I18nOptions<M extends Messages> {
   /** The app's `i18n/locales.json`. */
@@ -41,10 +49,17 @@ export interface I18nOptions<M extends Messages> {
    * The shared store must skip a write whose generation is older than the
    * generation it already holds, because writes of different tabs can reach
    * it in any order.
+   *
+   * `latestSelection` reads the shared `localStorage` again and returns what
+   * to persist at the time of its call. A generation alone does not order
+   * every write: two tabs can read the same stored generation and create
+   * equal ones. A store that all tabs share calls it inside the atomic step
+   * that writes, and persists its result instead of `lang` and `generation`.
    */
   readonly persistEffectiveLanguage?: (
     lang: string,
     generation: number,
+    latestSelection: () => LanguageSelection,
   ) => Promise<void>;
 }
 
@@ -77,32 +92,68 @@ export interface I18n<K extends string> {
   rich(key: K, values: Readonly<Record<string, ReactNode>>): ReactNode;
 }
 
-function readStoredLanguage(storageKey: string): string | null {
-  try {
-    return globalThis.localStorage?.getItem(storageKey) ?? null;
-  } catch {
-    // Storage can be unavailable, for example in a private window.
-    return null;
-  }
+/** An explicit language selection and its generation, read together. */
+interface StoredSelection {
+  /** The stored language tag, or `null` when none is stored. */
+  readonly lang: string | null;
+  /** The stored generation, or `0` when it is missing or invalid. */
+  readonly generation: number;
 }
 
 /**
- * The `localStorage` key of the generation of the explicit selection. The
- * language keeps its own key and its plain string value, so an app version
- * that does not know the generation still reads it.
+ * The `localStorage` key of the authoritative selection record, a JSON
+ * object `{"lang": ..., "generation": ...}`. One `setItem` call writes the
+ * language and its generation together, so a failed write cannot leave the
+ * language of one selection with the generation of another.
  */
-function generationKeyOf(storageKey: string): string {
+function recordKeyOf(storageKey: string): string {
+  return `${storageKey}.selection`;
+}
+
+/**
+ * The `localStorage` key of the generation that app versions before the
+ * selection record kept next to the plain language. It is read only when no
+ * valid selection record exists.
+ */
+function legacyGenerationKeyOf(storageKey: string): string {
   return `${storageKey}.generation`;
 }
 
-/** Returns the stored generation, or 0 for a missing or invalid value. */
-function readStoredGeneration(storageKey: string): number {
+function isGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/**
+ * Reads the stored selection in one pass. A valid selection record is
+ * authoritative. Without one, the plain language under `storageKey` and the
+ * numeric generation of an earlier app version still load; a missing or
+ * invalid generation counts as `0`.
+ */
+function readStoredSelection(storageKey: string): StoredSelection {
   try {
-    const raw = globalThis.localStorage?.getItem(generationKeyOf(storageKey));
-    const value = raw === null || raw === undefined ? 0 : Number(raw);
-    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    const storage = globalThis.localStorage;
+    if (!storage) return { lang: null, generation: 0 };
+    const raw = storage.getItem(recordKeyOf(storageKey));
+    if (raw !== null) {
+      try {
+        const record: unknown = JSON.parse(raw);
+        if (typeof record === "object" && record !== null) {
+          const { lang, generation } = record as Record<string, unknown>;
+          if (typeof lang === "string" && isGeneration(generation))
+            return { lang, generation };
+        }
+      } catch {
+        // An unreadable record counts as absent, and the legacy values apply.
+      }
+    }
+    const lang = storage.getItem(storageKey);
+    if (lang === null) return { lang: null, generation: 0 };
+    const legacy = storage.getItem(legacyGenerationKeyOf(storageKey));
+    const generation = legacy === null ? 0 : Number(legacy);
+    return { lang, generation: isGeneration(generation) ? generation : 0 };
   } catch {
-    return 0;
+    // Storage can be unavailable, for example in a private window.
+    return { lang: null, generation: 0 };
   }
 }
 
@@ -112,29 +163,38 @@ function readStoredGeneration(storageKey: string): number {
  * them strictly increasing when the clock does not advance or moves back.
  */
 function nextGeneration(storageKey: string): number {
-  return Math.max(Date.now(), readStoredGeneration(storageKey) + 1);
+  return Math.max(Date.now(), readStoredSelection(storageKey).generation + 1);
 }
 
 /** Returns true when the selection is kept in `localStorage`. */
-function storeLanguage(
+function storeSelection(
   storageKey: string,
   lang: string,
   generation: number,
 ): boolean {
+  let storage: Storage | undefined;
   try {
-    const storage = globalThis.localStorage;
+    // Reading the `localStorage` property itself can throw a `SecurityError`
+    // when the browser blocks persistent storage.
+    storage = globalThis.localStorage;
     if (!storage) return false;
-    // The generation goes first. A reader that sees it before the language
-    // pairs the previous language with the new generation, and the pair
-    // heals when the language arrives; the reverse order would let the new
-    // language carry an outdated generation that a shared store can skip.
-    storage.setItem(generationKeyOf(storageKey), String(generation));
-    storage.setItem(storageKey, lang);
-    return true;
+    // One write keeps the pair whole. When it fails, the previous record
+    // stays as it was, and the selection still applies to this page.
+    storage.setItem(
+      recordKeyOf(storageKey),
+      JSON.stringify({ lang, generation }),
+    );
   } catch {
-    // The selection still applies to this page; it is not kept.
     return false;
   }
+  try {
+    // A compatibility mirror for app versions that read only the plain
+    // language. The record stays authoritative if this write fails.
+    storage.setItem(storageKey, lang);
+  } catch {
+    // Not needed to keep the selection.
+  }
+  return true;
 }
 
 function applyDocumentLanguage(lang: string) {
@@ -174,7 +234,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
             part
           ) : (
             <Fragment key={index}>
-              {Object.hasOwn(values, part) ? values[part] : `{${part}}`}
+              {hasOwnKey(values, part) ? values[part] : `{${part}}`}
             </Fragment>
           ),
         ),
@@ -188,6 +248,21 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       throw new Error("Language selection requires I18nProvider.");
     }),
   );
+
+  /** Returns the registered explicit selection of the shared storage. */
+  function storedSelection(): LanguageSelection | null {
+    const { lang, generation } = readStoredSelection(storageKey);
+    return lang !== null && isRegistered(registry, lang)
+      ? { lang, generation }
+      : null;
+  }
+
+  /** Calls the persistence callback with what `select` returns now. */
+  function persistSelection(select: () => LanguageSelection): Promise<void> {
+    const { lang, generation } = select();
+    // Callers check that the app passed the callback.
+    return persistEffectiveLanguage!(lang, generation, select);
+  }
 
   async function catalog(lang: string): Promise<Messages> {
     return lang === registry.sourceLang ? source : load(lang);
@@ -203,11 +278,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       ? []
       : navigator.languages,
   ): Promise<InitialLanguage> {
-    const stored = readStoredLanguage(storageKey);
-    // Observed with the language, before the catalog loads. A write that
-    // this start makes late must not claim a newer generation.
+    // The language and its generation come from one read, so they always
+    // belong to the same selection. Observed before the catalog loads: a
+    // write that this start makes late must not claim a newer generation.
+    const observed = readStoredSelection(storageKey);
+    const stored = observed.lang;
     const explicit = stored !== null && isRegistered(registry, stored);
-    const observedGeneration = explicit ? readStoredGeneration(storageKey) : 0;
+    const observedGeneration = explicit ? observed.generation : 0;
     const lang = explicit ? stored : matchLanguage(registry, requested);
     let current: InitialLanguage;
     try {
@@ -220,22 +297,17 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       // The catalog can load slowly. Another tab may store a newer explicit
       // selection meanwhile, and this start must not overwrite it in the
       // shared persistence, for example the push worker preference.
-      // The shared persistence still compares generations when it applies
-      // the write, because another tab can store a selection after this
-      // check and before the write reaches the shared persistence.
-      const latestStored = readStoredLanguage(storageKey);
-      if (
-        latestStored !== stored &&
-        latestStored &&
-        isRegistered(registry, latestStored)
-      ) {
-        await persistEffectiveLanguage(
-          latestStored,
-          readStoredGeneration(storageKey),
-        );
-      } else {
-        await persistEffectiveLanguage(current.lang, observedGeneration);
-      }
+      // Another tab can also store a selection after this check and before
+      // the write reaches the shared persistence, so the persistence gets
+      // the same check to repeat when it writes.
+      await persistSelection(() => {
+        const latestStored = storedSelection();
+        return latestStored &&
+          (latestStored.lang !== stored ||
+            latestStored.generation !== observed.generation)
+          ? latestStored
+          : { lang: current.lang, generation: observedGeneration };
+      });
     }
     applyDocumentLanguage(current.lang);
     return current;
@@ -255,81 +327,131 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     // fails to load never changes it, so a failed later attempt does not
     // cancel the queued write of the language that stayed applied.
     const applied = useRef(0);
-    const mounted = useRef(false);
-    useEffect(() => {
-      // Set in the setup, not only initially, so React Strict Mode's
-      // setup/cleanup/setup sequence leaves the provider mounted.
-      mounted.current = true;
+    // The lifetime of this provider instance. React removes a provider's
+    // DOM and runs its layout cleanup in the commit that removes it, but runs
+    // its passive cleanup only later, and a catalog can resolve in between.
+    // The layout effect therefore tells whether the provider is attached, and
+    // the passive effect tells that it is gone. A Suspense boundary that hides
+    // a shown subtree runs the layout cleanup but not the passive one, so a
+    // detached provider is not gone yet: a selection that meets it waits
+    // until the next layout setup (the subtree is revealed) or the passive
+    // cleanup (the provider is removed), and then continues or is dropped.
+    const lifetime = useRef({
+      attached: false,
+      gone: false,
+      waiters: [] as Array<() => void>,
+    });
+    useLayoutEffect(() => {
+      const state = lifetime.current;
+      // Set in every setup, so a revealed subtree and React Strict Mode's
+      // setup/cleanup/setup sequence leave the provider attached.
+      state.attached = true;
+      state.waiters.splice(0).forEach((wake) => wake());
       return () => {
-        // An unmounted provider must not write the shared storage or the
+        state.attached = false;
+      };
+    }, []);
+    useEffect(() => {
+      const state = lifetime.current;
+      state.gone = false;
+      return () => {
+        // A removed provider must not write the shared storage or the
         // document language, and must not touch its replacement's state.
         // Invalidating the counter also drops every pending load.
-        mounted.current = false;
+        state.gone = true;
         latest.current += 1;
+        state.waiters.splice(0).forEach((wake) => wake());
       };
+    }, []);
+    /**
+     * Returns false when the provider is gone. It waits while the provider is
+     * detached, because a hidden provider can still return and a removed one
+     * only shows that after its passive cleanup.
+     */
+    const isLive = useCallback((): boolean | Promise<boolean> => {
+      const state = lifetime.current;
+      if (state.gone) return false;
+      if (state.attached) return true;
+      return new Promise<boolean>((resolve) => {
+        state.waiters.push(() => resolve(isLive()));
+      });
     }, []);
     // Persistence writes run one at a time in selection order, so a slow
     // earlier write cannot finish after a later one and leave the worker
     // with an outdated language.
     const persistQueue = useRef<Promise<void>>(Promise.resolve());
 
-    const setLanguage = useCallback(async (lang: string) => {
-      if (!isRegistered(registry, lang))
-        throw new Error(`Unregistered language: ${lang}`);
-      const request = ++latest.current;
-      setPendingLanguage(lang);
-      try {
-        let messages: Messages;
+    const setLanguage = useCallback(
+      async (lang: string) => {
+        if (!isRegistered(registry, lang))
+          throw new Error(`Unregistered language: ${lang}`);
+        const request = ++latest.current;
+        setPendingLanguage(lang);
         try {
-          messages = await catalog(lang);
-        } catch (error) {
-          // The caller of an unmounted provider did not fail; the unmount
-          // superseded its selection. A mounted failure still rejects.
-          if (!mounted.current) return;
-          throw error;
+          let messages: Messages;
+          try {
+            messages = await catalog(lang);
+          } catch (error) {
+            // The caller of an unmounted provider did not fail; the unmount
+            // superseded its selection. A mounted failure still rejects.
+            if (!(await isLive())) return;
+            throw error;
+          }
+          // A later selection wins over a slower earlier load.
+          // The same check also drops the load of an unmounted provider. The
+          // promise then resolves without throwing, because the caller did not
+          // fail; its selection was superseded by the unmount. The lifetime is
+          // checked first, because the wait for a detached provider can end in
+          // its removal, which invalidates the request.
+          if (!(await isLive()) || request !== latest.current) return;
+          const generation = nextGeneration(storageKey);
+          const kept = storeSelection(storageKey, lang, generation);
+          applyDocumentLanguage(lang);
+          setCurrent({ lang, messages });
+          const appliedToken = ++applied.current;
+          if (persistEffectiveLanguage) {
+            // An earlier failure belongs to its own caller and does not block
+            // this write.
+            const write = persistQueue.current
+              .catch(() => {})
+              .then(async () => {
+                // The queue can wait on a slow earlier write; an unmount or a
+                // newer applied selection in the meantime cancels this write.
+                // A newer selection that is still loading or failed to load
+                // does not. A removal can still wait for React's passive
+                // cleanup, so a detached provider is awaited first.
+                // The wait yields to other microtasks, so a removal can land
+                // after `isLive` answered and before this code resumes. The
+                // lifetime is checked again before the callback starts.
+                if (
+                  !(await isLive()) ||
+                  lifetime.current.gone ||
+                  appliedToken !== applied.current
+                )
+                  return;
+                // A slow earlier write can delay this one while another tab
+                // stores a newer explicit selection. Writing the captured
+                // language then would overwrite it in the shared persistence,
+                // for example the push worker preference, so the write re-reads
+                // the shared storage like `loadInitialLanguage`, and lets the
+                // shared persistence read it again when it writes. Without a
+                // kept selection or a registered stored language, it writes the
+                // language and generation of this call.
+                return persistSelection(
+                  () =>
+                    (kept ? storedSelection() : null) ?? { lang, generation },
+                );
+              });
+            persistQueue.current = write;
+            await write;
+          }
+        } finally {
+          if (request === latest.current && !lifetime.current.gone)
+            setPendingLanguage(null);
         }
-        // A later selection wins over a slower earlier load.
-        // The same check also drops the load of an unmounted provider. The
-        // promise then resolves without throwing, because the caller did not
-        // fail; its selection was superseded by the unmount.
-        if (request !== latest.current || !mounted.current) return;
-        const generation = nextGeneration(storageKey);
-        const kept = storeLanguage(storageKey, lang, generation);
-        applyDocumentLanguage(lang);
-        setCurrent({ lang, messages });
-        const appliedToken = ++applied.current;
-        if (persistEffectiveLanguage) {
-          const persist = persistEffectiveLanguage;
-          // An earlier failure belongs to its own caller and does not block
-          // this write.
-          const write = persistQueue.current
-            .catch(() => {})
-            .then(() => {
-              // The queue can wait on a slow earlier write; an unmount or a
-              // newer applied selection in the meantime cancels this write.
-              // A newer selection that is still loading or failed to load
-              // does not.
-              if (appliedToken !== applied.current || !mounted.current) return;
-              // A slow earlier write can delay this one while another tab
-              // stores a newer explicit selection. Writing the captured
-              // language then would overwrite it in the shared persistence,
-              // for example the push worker preference, so the write re-reads
-              // the shared storage like `loadInitialLanguage`. Without a kept
-              // selection or a registered stored language, it writes the
-              // language and generation of this call.
-              const stored = kept ? readStoredLanguage(storageKey) : null;
-              return stored && isRegistered(registry, stored)
-                ? persist(stored, readStoredGeneration(storageKey))
-                : persist(lang, generation);
-            });
-          persistQueue.current = write;
-          await write;
-        }
-      } finally {
-        if (request === latest.current && mounted.current)
-          setPendingLanguage(null);
-      }
-    }, []);
+      },
+      [isLive],
+    );
 
     const value = useMemo(
       () => bind(current, pendingLanguage, setLanguage),

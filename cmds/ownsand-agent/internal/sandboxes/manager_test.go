@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -438,8 +439,8 @@ type env struct {
 	ex  *execs
 	// logger is the manager logger; nil selects the default logger.
 	logger *slog.Logger
-	// closeBound bounds the manager Close in the test cleanup; zero selects
-	// waitStateTimeout.
+	// closeBound bounds the manager Close in restart and in the test cleanup;
+	// zero selects waitStateTimeout.
 	closeBound time.Duration
 
 	freeDiskCalls atomic.Int64
@@ -474,8 +475,11 @@ func newEnvWithLogger(t *testing.T, logger *slog.Logger) *env {
 }
 
 func (e *env) restart() {
-	if e.m != nil {
-		e.m.Close()
+	e.t.Helper()
+	// Stop before a replacement shares the store and the runtime with a
+	// manager that still has background work.
+	if err := e.closeForRestart(); err != nil {
+		e.t.Fatal(err)
 	}
 	m, err := New(context.Background(), Options{
 		Store:   e.st,
@@ -498,14 +502,26 @@ func (e *env) restart() {
 	// The wait is bounded: an end that blocks on a command lock that a
 	// regression never released must fail the test and not hang the package.
 	e.t.Cleanup(func() {
-		bound := e.closeBound
-		if bound == 0 {
-			bound = waitStateTimeout
-		}
-		if err := closeWithin(m, bound); err != nil {
+		if err := closeWithin(m, e.closeTimeout()); err != nil {
 			e.t.Error(err)
 		}
 	})
+}
+
+// closeForRestart closes the current manager, if there is one, within the
+// bound of the fixture.
+func (e *env) closeForRestart() error {
+	if e.m == nil {
+		return nil
+	}
+	return closeWithin(e.m, e.closeTimeout())
+}
+
+func (e *env) closeTimeout() time.Duration {
+	if e.closeBound == 0 {
+		return waitStateTimeout
+	}
+	return e.closeBound
 }
 
 // closeWithin closes the manager and reports an error when Close does not
@@ -524,6 +540,43 @@ func closeWithin(m *Manager, bound time.Duration) error {
 		return nil
 	case <-timer.C:
 		return fmt.Errorf("manager Close did not return within %v: a background end is blocked, probably on a command lock that was never released", bound)
+	}
+}
+
+// TestRestartBoundsBlockedClose checks that the step before a restart reports a
+// background worker that does not stop, and that a restart completes after the
+// worker finishes.
+func TestRestartBoundsBlockedClose(t *testing.T) {
+	const bound = 200 * time.Millisecond
+	e := newEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	// The gate holds the exit watcher after Close started to wait for it.
+	admitted, gate := make(chan struct{}), make(chan struct{})
+	e.m.afterExitWatcherAdmitted = func() {
+		close(admitted)
+		<-gate
+	}
+	release := sync.OnceFunc(func() { close(gate) })
+	// Runs before the manager Close of newEnv.
+	t.Cleanup(release)
+	e.stopVM(id)
+	select {
+	case <-admitted:
+	case <-time.After(waitStateTimeout):
+		t.Fatalf("the exit watcher was not admitted within %v", waitStateTimeout)
+	}
+
+	old := e.m
+	e.closeBound = bound
+	if err := e.closeForRestart(); err == nil || !strings.Contains(err.Error(), "did not return within 200ms") {
+		t.Fatalf("closeForRestart = %v, want a blocked-Close error", err)
+	}
+
+	release()
+	e.closeBound = 0
+	e.restart()
+	if e.m == old {
+		t.Fatal("restart kept the old manager")
 	}
 }
 

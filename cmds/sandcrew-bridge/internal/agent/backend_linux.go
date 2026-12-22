@@ -7,6 +7,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -36,7 +37,7 @@ const (
 	cldDumped = 3
 )
 
-func (b linuxBackend) observe() (Exit, bool) {
+func (b linuxBackend) observe() (Exit, observation, error) {
 	var info unix.Siginfo
 	for {
 		err := unix.Waitid(unix.P_PID, b.pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
@@ -46,12 +47,11 @@ func (b linuxBackend) observe() (Exit, bool) {
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
-		// The leader cannot be observed (ECHILD). Reap it with the
-		// command so that its resources are released; nothing is left
-		// to retain.
-		return reapExit(b.cmd), false
+		// The leader cannot be observed (ECHILD: something else reaped
+		// it).
+		return Exit{}, observationLost, fmt.Errorf("waitid: %w", err)
 	}
-	return exitOfSiginfo(&info), true
+	return exitOfSiginfo(&info), observationRetained, nil
 }
 
 // exitOfSiginfo reads the exit state of a SIGCHLD-style siginfo. x/sys leaves
@@ -110,13 +110,14 @@ func (osProc) stat(name string) ([]byte, error) {
 
 // maxGroupScans bounds the passes of one othersAlive call. A pass is repeated
 // only when the process table changed under it (see scanGroup), which is rare
-// on a quiet host. A pass after the first reads only the processes that are
-// new since the earlier passes, so it is short. On a host where processes keep
-// ending during every pass, the bound keeps the probe finite. After the last pass the group counts as
-// alive, which leaves it to the SIGTERM and SIGKILL sequence; the next poll of
-// the cleanup probes again, and the SIGKILL at the end of the grace period
-// ends the group at the latest. Remove the bound only if the Linux backend
-// gets an atomic membership query (for example a pidfd or cgroup based one).
+// on a quiet host. A pass reads the state of the group members only; for every
+// other process it reads just the group, so it is short. On a host where
+// processes keep ending during every pass, the bound keeps the probe finite.
+// After the last pass the group counts as alive, which leaves it to the SIGTERM
+// and SIGKILL sequence; the next poll of the cleanup probes again, and the
+// SIGKILL at the end of the grace period ends the group at the latest. Remove
+// the bound only if the Linux backend gets an atomic membership query (for
+// example a pidfd or cgroup based one).
 const maxGroupScans = 16
 
 // othersAlive scans /proc for a process of the group other than the leader. A
@@ -128,17 +129,17 @@ const maxGroupScans = 16
 // listing, and the listing does not hold its child, hides a live descendant.
 // A pass that finds no live member but saw an unsettled process vanish (the
 // read of its group fails with ESRCH), or a zombie member that no earlier pass
-// saw, is therefore repeated (at most
-// maxGroupScans passes, then true). A process is settled once a pass saw it
-// outside the group or as a zombie member: neither can fork a member, so a
-// later pass skips it and its later exit or reap changes nothing. (A process
-// outside the group that joins it with setpgid and then forks is not
-// handled; the agent tools do not do that.) A group that holds only zombies
-// ends after its second pass.
+// saw, is therefore repeated (at most maxGroupScans passes, then true). A
+// process that a pass saw outside the group or as a zombie member cannot fork
+// a member, so its later exit or reap changes nothing. Its process ID can name
+// a new member in a later pass, though, so every pass reads the group of every
+// listed process again. (A process outside the group that joins it with
+// setpgid and then forks is not handled; the agent tools do not do that.) A
+// group that holds only zombies ends after its second pass.
 func (b linuxBackend) othersAlive() bool {
-	settled := map[int]bool{}
+	history := scanHistory{ended: map[int]bool{}, zombies: map[processIdentity]bool{}}
 	for range maxGroupScans {
-		alive, changed := b.scanGroup(settled)
+		alive, changed := b.scanGroup(history)
 		if alive {
 			return true
 		}
@@ -149,27 +150,44 @@ func (b linuxBackend) othersAlive() bool {
 	return true
 }
 
+// processIdentity names one process across passes. A process ID alone does
+// not: the kernel reuses it after a reap. The start time tells the two apart.
+type processIdentity struct {
+	pid   int
+	start uint64 // clock ticks after boot, from the stat record
+}
+
+// scanHistory is what the passes of one othersAlive call remember.
+type scanHistory struct {
+	// ended holds the process IDs that a pass saw outside the group or as a
+	// zombie member. A later read of such an ID that finds no process does
+	// not count as a change. That read cannot tell the earlier process from a
+	// new one that got the ID and ended again, which needs the kernel to
+	// cycle through all process IDs between two passes.
+	ended map[int]bool
+	// zombies holds the zombie members that a pass saw.
+	zombies map[processIdentity]bool
+}
+
 // scanGroup makes one pass over /proc. alive reports a live member of the
 // group other than the leader, or a state that cannot be judged. changed
 // reports that the pass cannot prove the group empty: a listed process ended
 // before the read of its group, a member ended before the read of its state,
-// or a zombie member appeared that no earlier pass saw. It skips the settled
-// processes of the earlier passes, which keeps a rescan short, and adds the
-// processes that this pass settled to settled.
-func (b linuxBackend) scanGroup(settled map[int]bool) (alive, changed bool) {
+// or a zombie member appeared that no earlier pass saw. It adds what it saw to
+// history.
+func (b linuxBackend) scanGroup(history scanHistory) (alive, changed bool) {
 	names, err := b.proc.list()
 	if err != nil {
 		return true, false
 	}
-	var newlySettled []int
 	for _, name := range names {
 		pid, err := strconv.Atoi(name)
-		if err != nil || pid == b.pid || settled[pid] {
+		if err != nil || pid == b.pid {
 			continue
 		}
 		pgrp, err := b.proc.pgid(pid)
 		if err != nil {
-			if errors.Is(err, syscall.ESRCH) {
+			if errors.Is(err, syscall.ESRCH) && !history.ended[pid] {
 				// The process ended between the listing and the read.
 				// It may have been a member that forked a child after
 				// the listing.
@@ -178,7 +196,7 @@ func (b linuxBackend) scanGroup(settled map[int]bool) (alive, changed bool) {
 			continue
 		}
 		if pgrp != b.pid {
-			newlySettled = append(newlySettled, pid)
+			history.ended[pid] = true
 			continue
 		}
 		data, err := b.proc.stat(name)
@@ -191,7 +209,7 @@ func (b linuxBackend) scanGroup(settled map[int]bool) (alive, changed bool) {
 			// A member whose state cannot be read: keep the group.
 			return true, false
 		}
-		state, _, ok := parseProcStat(data)
+		state, _, start, ok := parseProcStat(data)
 		if !ok {
 			// An unknown format: keep the group.
 			return true, false
@@ -199,32 +217,38 @@ func (b linuxBackend) scanGroup(settled map[int]bool) (alive, changed bool) {
 		if state != 'Z' && state != 'X' {
 			return true, false
 		}
-		changed = true
-		newlySettled = append(newlySettled, pid)
-	}
-	for _, pid := range newlySettled {
-		settled[pid] = true
+		if zombie := (processIdentity{pid: pid, start: start}); !history.zombies[zombie] {
+			history.zombies[zombie] = true
+			changed = true
+		}
+		history.ended[pid] = true
 	}
 	return false, changed
 }
 
-// parseProcStat returns the state and the process group of a /proc/<pid>/stat
-// record: "pid (comm) state ppid pgrp ...". The command name can hold spaces
-// and parentheses, so the fields start after the last ")".
-func parseProcStat(data []byte) (state byte, pgrp int, ok bool) {
+// parseProcStat returns the state, the process group and the start time of a
+// /proc/<pid>/stat record: "pid (comm) state ppid pgrp ... starttime ...".
+// The command name can hold spaces and parentheses, so the fields start after
+// the last ")". The start time is field 22 of the record.
+func parseProcStat(data []byte) (state byte, pgrp int, start uint64, ok bool) {
 	end := bytes.LastIndexByte(data, ')')
 	if end < 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
+	// fields[0] is field 3 of the record.
 	fields := bytes.Fields(data[end+1:])
-	if len(fields) < 3 || len(fields[0]) != 1 {
-		return 0, 0, false
+	if len(fields) < 20 || len(fields[0]) != 1 {
+		return 0, 0, 0, false
 	}
 	pgrp, err := strconv.Atoi(string(fields[2]))
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return fields[0][0], pgrp, true
+	start, err = strconv.ParseUint(string(fields[19]), 10, 64)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return fields[0][0], pgrp, start, true
 }
 
 func (b linuxBackend) release() { _ = b.cmd.Wait() }

@@ -11,9 +11,25 @@ import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
 const organizationId = MOCK_IDS.acme;
 const unknownId = "0193a000-0000-7000-8000-00000000ffff";
 
-/** Alternates the case of every letter, so the spelling is neither case. */
-const mixedCase = (id: string): string =>
-  Array.from(id, (c, i) => (i % 2 === 0 ? c.toUpperCase() : c)).join("");
+/**
+ * Uppercases every other letter, so an ID with at least two letters is neither
+ * case. Letters are counted instead of positions because digits and hyphens
+ * have no case.
+ */
+const mixedCase = (id: string): string => {
+  let letters = 0;
+  return id.replace(/[a-f]/gi, (c) =>
+    letters++ % 2 === 0 ? c.toUpperCase() : c.toLowerCase(),
+  );
+};
+
+/** Guards the fixture: a uniform-case ID would not exercise case folding. */
+const expectMixedCase = (id: string): void => {
+  expect(id).toMatch(/[A-F]/);
+  expect(id).toMatch(/[a-f]/);
+  expect(id).not.toBe(id.toUpperCase());
+  expect(id).not.toBe(id.toLowerCase());
+};
 
 /** Device IDs that production rejects with InvalidArgument. */
 const invalidDeviceIds = [
@@ -100,19 +116,18 @@ describe("mock sandbox and snapshot device filters", () => {
         await snapshotClient.listSnapshots({ organizationId, deviceId })
       ).snapshots.map((s) => s.snapshotId);
 
+    const mixedBuildBox = mixedCase(MOCK_IDS.buildBox);
+    expectMixedCase(mixedBuildBox);
+
     const allSandboxes = await sandboxIds();
     const lowerSandboxes = await sandboxIds(MOCK_IDS.buildBox);
     expect(lowerSandboxes.length).toBeGreaterThan(0);
     expect(lowerSandboxes.length).toBeLessThan(allSandboxes.length);
-    expect(await sandboxIds(mixedCase(MOCK_IDS.buildBox))).toEqual(
-      lowerSandboxes,
-    );
+    expect(await sandboxIds(mixedBuildBox)).toEqual(lowerSandboxes);
 
     const lowerSnapshots = await snapshotIds(MOCK_IDS.buildBox);
     expect(lowerSnapshots.length).toBeGreaterThan(0);
-    expect(await snapshotIds(mixedCase(MOCK_IDS.buildBox))).toEqual(
-      lowerSnapshots,
-    );
+    expect(await snapshotIds(mixedBuildBox)).toEqual(lowerSnapshots);
     expect((await snapshotIds()).length).toBeGreaterThanOrEqual(
       lowerSnapshots.length,
     );
@@ -178,8 +193,10 @@ describe("mock explicit placement device ID", () => {
 
   test("a mixed-case placement runs on the device and an unknown one is not found", async () => {
     const sandboxes = createClient(SandboxService, createMockTransport());
+    const mixedBuildBox = mixedCase(MOCK_IDS.buildBox);
+    expectMixedCase(mixedBuildBox);
     const { sandbox } = await sandboxes.createSandbox(
-      request(uuidV7(), mixedCase(MOCK_IDS.buildBox)),
+      request(uuidV7(), mixedBuildBox),
     );
     expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
     await expect(

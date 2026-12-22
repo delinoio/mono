@@ -104,6 +104,31 @@ async function release(
   );
 }
 
+/**
+ * Waits until the client has read the held first page and has had a chance to
+ * apply and render it. An assertion on a row that was already visible before
+ * the release would otherwise pass before a stale result could replace it.
+ */
+async function waitUntilOldPageSettles(browser: Browser) {
+  await expect
+    .poll(() =>
+      browser.evaluate(() => window.sandrunCredentialFixture!.oldPageConsumed),
+    )
+    .toBe(true);
+  // A query cache update reaches React in a later task, and the render is
+  // painted in a later frame, so let both happen before asserting.
+  await browser.evaluate(
+    () =>
+      new Promise<null>((resolve) => {
+        setTimeout(() => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(null)),
+          );
+        }, 0);
+      }),
+  );
+}
+
 describe("credential creation with a pending list", () => {
   test("starts a new API key first page before the old response arrives", async ({
     app,
@@ -132,13 +157,8 @@ describe("credential creation with a pending list", () => {
     await expect(revoke).toBeVisible();
 
     await release(browser, "list");
-    await expect
-      .poll(() =>
-        browser.evaluate(
-          () => window.sandrunCredentialFixture!.oldPageDelivered,
-        ),
-      )
-      .toBe(true);
+    await waitUntilOldPageSettles(browser);
+    await expect(row.getByText(`${shownKey.slice(0, 12)}…`)).toBeVisible();
     await expect(revoke).toBeVisible();
     expect(await pageTokens(browser)).toEqual(["", ""]);
     await app.screenshot("api-key-after-late-first-page");

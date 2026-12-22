@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -487,6 +488,68 @@ func TestConfigSnapshotsFollowACPArrivalOrder(t *testing.T) {
 	}
 }
 
+// exchangeConfigOption sends one session/set_config_option request to the fake
+// and returns the reply line. When no reply arrives within bound, it ends the
+// fake, which closes both pipes and unblocks the exchange, and returns after
+// the exchange goroutine ends.
+func exchangeConfigOption(f *fakeAgent, lines *bufio.Scanner, id int, params map[string]any, bound time.Duration) ([]byte, error) {
+	request, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": id, "method": "session/set_config_option", "params": params,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var line []byte
+	done := make(chan error, 1)
+	go func() {
+		if _, err := f.Stdin().Write(append(request, '\n')); err != nil {
+			done <- fmt.Errorf("write request %d: %w", id, err)
+			return
+		}
+		if !lines.Scan() {
+			done <- fmt.Errorf("no reply to request %d: %v", id, lines.Err())
+			return
+		}
+		line = slices.Clone(lines.Bytes())
+		done <- nil
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return line, err
+	case <-timer.C:
+		f.exit(-1, "terminated")
+		<-done
+		return nil, fmt.Errorf("no reply to request %d within %s", id, bound)
+	}
+}
+
+// TestFakeAgentFastOptionBoundsMissingReply covers the exchange bound: a live
+// fake that withholds a reply fails that request and exits.
+func TestFakeAgentFastOptionBoundsMissingReply(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeAgent(t)
+	f.holdMethod = "session/set_config_option"
+	f.methodHeld = make(chan struct{})
+	lines := bufio.NewScanner(f.Stdout())
+	_, err := exchangeConfigOption(f, lines, 7, map[string]any{"configId": "fast", "value": true, "type": "boolean"}, time.Second)
+	if want := "no reply to request 7 within 1s"; err == nil || err.Error() != want {
+		t.Fatalf("exchange error = %v, want %q", err, want)
+	}
+	select {
+	case <-f.methodHeld:
+	default:
+		t.Fatal("the fake did not receive the request")
+	}
+	select {
+	case <-f.exited:
+	default:
+		t.Fatal("the fake is still running")
+	}
+}
+
 // TestFakeAgentFastOptionStoresOnlyValidValues covers the fixture itself: a
 // rejected fast setter must leave the speed that the next snapshot shows.
 func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
@@ -496,17 +559,9 @@ func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
 	lines := bufio.NewScanner(f.Stdout())
 	call := func(id int, params map[string]any) (errMessage string, fast any) {
 		t.Helper()
-		request, err := json.Marshal(map[string]any{
-			"jsonrpc": "2.0", "id": id, "method": "session/set_config_option", "params": params,
-		})
+		line, err := exchangeConfigOption(f, lines, id, params, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
-		}
-		if _, err := f.Stdin().Write(append(request, '\n')); err != nil {
-			t.Fatal(err)
-		}
-		if !lines.Scan() {
-			t.Fatalf("no reply to request %d: %v", id, lines.Err())
 		}
 		var reply struct {
 			Error  *struct{ Message string } `json:"error"`
@@ -514,7 +569,7 @@ func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
 				ConfigOptions []map[string]any `json:"configOptions"`
 			} `json:"result"`
 		}
-		if err := json.Unmarshal(lines.Bytes(), &reply); err != nil {
+		if err := json.Unmarshal(line, &reply); err != nil {
 			t.Fatal(err)
 		}
 		if reply.Error != nil {

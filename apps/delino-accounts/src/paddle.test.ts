@@ -443,6 +443,41 @@ describe("createPaddleCheckout", () => {
       send("checkout.closed", "txn_a");
       expect([closedA, closedB]).toEqual([1, 0]);
     });
+
+    test("never launches a queued checkout that is aborted while an earlier launch waits to open", async () => {
+      installPaddleGlobal();
+      // Hold the `checkout.loaded` event of A, so that its launch stays
+      // pending and B has to wait in the queue behind it.
+      (window as unknown as Record<string, any>).PaddleBillingV1.Checkout.open =
+        (input: { transactionId: string }) => {
+          paddle.opened.push(input);
+        };
+      const checkout = newCheckout();
+      let closedA = 0;
+      let closedB = 0;
+      const openingA = checkout.open("txn_a", () => closedA++);
+      for (let i = 0; i < 50 && paddle.opened.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      // A entered the SDK and still waits for its `checkout.loaded` event.
+      expect(paddle.opened).toEqual([{ transactionId: "txn_a" }]);
+      const controller = new AbortController();
+      const openingB = checkout.open(
+        "txn_b",
+        () => closedB++,
+        controller.signal,
+      );
+      // Let B pass the first abort check and reach the queue behind A.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      send("checkout.loaded", "txn_a");
+      await Promise.all([openingA, openingB]);
+      expect(paddle.opened).toEqual([{ transactionId: "txn_a" }]);
+      send("checkout.closed", "txn_b");
+      expect([closedA, closedB]).toEqual([0, 0]);
+      send("checkout.closed", "txn_a");
+      expect([closedA, closedB]).toEqual([1, 0]);
+    });
   });
 
   describe("when the caller aborts", () => {

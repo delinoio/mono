@@ -43,15 +43,21 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					probe := newWaitProbeContext(st.ctx)
 					probe.pause()
 					st.ctx = probe
-					var returned <-chan struct{}
+					var returned, acceptWorker <-chan struct{}
 					var sendResult chan error
 					if notice == "acceptance" {
 						d := newAcceptNoticeDispatcher(probe)
 						f.r.d.opts.Dispatcher = d
-						registerRelayTeardown(t, f, []*waitProbeContext{probe}, []*rstream{st}, d.finished)
+						// The dispatcher's return and the ended stream can both
+						// precede the end of the request worker's tail, so the
+						// teardown also joins the worker itself. Register the
+						// join before the request starts the worker.
+						workerDone := watchRelayRequestWorker(f.r, nil)
+						registerRelayTeardown(t, f, []*waitProbeContext{probe}, []*rstream{st}, d.finished, workerDone)
 						req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}}
 						f.r.onFrame(f.c, datapath.MustNewFrame(st.id, g.sandboxID, req))
 						returned = d.accepted
+						acceptWorker = workerDone
 					} else {
 						done := make(chan struct{})
 						sendResult = make(chan error, 1)
@@ -110,6 +116,14 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 						case <-f.r.d.opts.Dispatcher.(*acceptNoticeDispatcher).finished:
 						case <-time.After(5 * time.Second):
 							t.Fatal("dispatcher did not return after stream end")
+						}
+						// The dispatcher's return precedes the worker's
+						// tail (credit release and stream end), so assert
+						// the queue only after the worker returned.
+						select {
+						case <-acceptWorker:
+						case <-time.After(5 * time.Second):
+							t.Fatal("relay worker did not return after stream end")
 						}
 					}
 					if sendResult != nil {

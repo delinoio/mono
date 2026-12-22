@@ -111,11 +111,15 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
+	hv, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	closeRuntimeAtCleanup(t, hv)
+	rt, err := newFixtureInventory(hv, vmsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	windowsCheck := false
@@ -151,7 +155,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 
 	// OUTBOUND Windows sandboxes and resources below the image minimums are
 	// rejected before any VM starts.
-	if _, err := create("", ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND); err == nil || !strings.Contains(err.Error(), "could not start") {
+	outbound := &ownsandv1.Resources{VcpuCount: vcpus, MemoryMib: mem, DiskGib: diskGiB}
+	if err := checkOutboundWindowsCreate(context.Background(), rt, vmsDir, outbound); err != nil {
 		t.Fatalf("OUTBOUND Windows create: %v", err)
 	}
 	id, _ := uuidv7.NewString()

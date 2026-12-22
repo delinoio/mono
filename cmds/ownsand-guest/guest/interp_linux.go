@@ -16,7 +16,10 @@ import (
 // both for a missing program and for an existing script or ELF file whose
 // interpreter or dynamic loader is missing; the error carries the program
 // path in both cases. dir is the working directory of the command: the child
-// resolves a relative program path after it enters dir.
+// resolves a relative program path after it enters dir. The probe path keeps
+// the spelling of both parts, because a lexical cleanup such as filepath.Join
+// removes "link/.." and can name a different file than the kernel does when
+// link is a symlink.
 func isMissingInterpreter(err error, dir string) bool {
 	var pathErr *fs.PathError
 	if !errors.As(err, &pathErr) || pathErr.Op != "fork/exec" || pathErr.Path == "" {
@@ -24,7 +27,7 @@ func isMissingInterpreter(err error, dir string) bool {
 	}
 	program := pathErr.Path
 	if dir != "" && !filepath.IsAbs(program) {
-		program = filepath.Join(dir, program)
+		program = dir + "/" + program
 	}
 	st, statErr := os.Stat(program)
 	return statErr == nil && !st.IsDir()

@@ -2,14 +2,17 @@
 import "delino-ui/styles.css";
 import "../src/index.css";
 import { create } from "@bufbuild/protobuf";
-import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  createInfiniteQueryOptions,
+} from "@connectrpc/connect-query";
 import {
   SandboxService,
   ListSandboxesResponseSchema,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
-  SnapshotService,
   ListSnapshotsResponseSchema,
+  ListTemplatesResponseSchema,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { createRoot } from "react-dom/client";
 import { Console } from "../src/App.tsx";
@@ -22,6 +25,11 @@ import {
   MOCK_IDS,
   MOCK_USER,
 } from "../src/mock/mock-api.ts";
+import {
+  LIST_SURFACES,
+  snapshotListOptions,
+  templateListOptions,
+} from "../src/snapshot-lists.ts";
 
 declare global {
   interface Window {
@@ -29,6 +37,9 @@ declare global {
       requests: number;
       completed: number;
       invalidated: Set<string>;
+      seededLists: string[];
+      invalidatedLists: Set<string>;
+      sandboxListCount(): number;
       latePushes: string[];
       release?: () => void;
       backAtDefaultPriority(): void;
@@ -41,6 +52,15 @@ const fixture: Window["deviceRemovalFixture"] = {
   requests: 0,
   completed: 0,
   invalidated: new Set(),
+  seededLists: [],
+  invalidatedLists: new Set(),
+  sandboxListCount: () =>
+    queryClient.getQueryCache().findAll({
+      queryKey: createConnectQueryKey({
+        schema: SandboxService.method.listSandboxes,
+        cardinality: "infinite",
+      }),
+    }).length,
   latePushes: [],
   backAtDefaultPriority() {
     deferNextPop = true;
@@ -75,29 +95,54 @@ const transport: typeof mock = {
 };
 const organizationId = MOCK_IDS.acme;
 const queryClient = createQueryClient();
-// Seed the list caches so invalidation is observable before they are visited.
-queryClient.setQueryData(
-  createConnectQueryKey({
-    schema: SandboxService.method.listSandboxes,
-    input: { organizationId },
-    transport,
-    cardinality: "finite",
-  }),
+// Seed the paginated entries that the pages read, so invalidation of those
+// exact entries is observable before the lists are visited.
+const seededHashes = new Map<string, string>();
+function seedList<T>(name: string, queryKey: readonly unknown[], page: T) {
+  queryClient.setQueryData(queryKey, { pages: [page], pageParams: [""] });
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  if (!query) throw new Error(`Missing seeded entry: ${name}`);
+  seededHashes.set(query.queryHash, name);
+  fixture.seededLists.push(name);
+}
+// Match the unfiltered first load of the Sandboxes page. The e2e test fails if
+// that page creates a different entry.
+seedList(
+  "sandboxes",
+  createInfiniteQueryOptions(
+    SandboxService.method.listSandboxes,
+    {
+      organizationId,
+      pageSize: 50,
+      pageToken: "",
+      includeEnded: false,
+    },
+    {
+      transport,
+      pageParamKey: "pageToken",
+      getNextPageParam: (last) => last.nextPageToken || undefined,
+    },
+  ).queryKey,
   create(ListSandboxesResponseSchema),
 );
-queryClient.setQueryData(
-  createConnectQueryKey({
-    schema: SnapshotService.method.listSnapshots,
-    input: { organizationId },
-    transport,
-    cardinality: "finite",
-  }),
-  create(ListSnapshotsResponseSchema),
-);
+for (const surface of LIST_SURFACES) {
+  seedList(
+    `snapshots:${surface}`,
+    snapshotListOptions(transport, organizationId, surface).queryKey,
+    create(ListSnapshotsResponseSchema),
+  );
+  seedList(
+    `templates:${surface}`,
+    templateListOptions(transport, organizationId, surface).queryKey,
+    create(ListTemplatesResponseSchema),
+  );
+}
 queryClient.getQueryCache().subscribe((event) => {
   if (event.type === "updated" && event.action.type === "invalidate") {
     const key = event.query.queryKey[1] as { serviceName?: string } | undefined;
     if (key?.serviceName) fixture.invalidated.add(key.serviceName);
+    const seeded = seededHashes.get(event.query.queryHash);
+    if (seeded) fixture.invalidatedLists.add(seeded);
   }
 });
 queryClient.getMutationCache().subscribe((event) => {

@@ -70,10 +70,27 @@ func lookPathIn(name string, env []string) (string, error) {
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
-// terminate and kill signal the process group that procgroup.Set created,
-// so a timeout stops the command together with its children.
-func terminate(p *os.Process) {
-	_ = procgroup.Signal(p, syscall.SIGTERM)
+// commandTree is a started command. Its tree is the process group that
+// procgroup.Set creates, so it needs no setup of its own.
+type commandTree struct{ process *os.Process }
+
+func startCommandTree(cmd *exec.Cmd, _ bool) (*commandTree, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &commandTree{process: cmd.Process}, nil
+}
+
+func (t *commandTree) containment() error { return nil }
+
+func (t *commandTree) release() {}
+
+// terminate and kill signal the process group, so a timeout stops the command
+// together with its children. The pending SIGKILL follows up, so terminate
+// reports nothing.
+func (t *commandTree) terminate() cleanupReport {
+	_ = procgroup.Signal(t.process, syscall.SIGTERM)
+	return cleanupReport{}
 }
 
 func kill(p *os.Process) {

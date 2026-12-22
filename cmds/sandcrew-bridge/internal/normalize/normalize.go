@@ -323,7 +323,7 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 		return nil, fmt.Errorf("normalize: tool call content: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallContent, 0, len(items))
-	for _, item := range items {
+	for i, item := range items {
 		// Decode only the discriminator first so an unknown type that
 		// reuses a known field name with another JSON type stays intact.
 		var head struct {
@@ -331,6 +331,11 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 		}
 		if err := json.Unmarshal(item, &head); err != nil {
 			return nil, fmt.Errorf("normalize: tool call content: %w", err)
+		}
+		// A missing, null or empty tag and a null item all leave the zero
+		// value. They are malformed, not a variant of a later ACP version.
+		if head.Type == "" {
+			return nil, fmt.Errorf("normalize: tool call content item %d requires a type string", i)
 		}
 		switch head.Type {
 		case "content":
@@ -346,18 +351,26 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 			}
 			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Block{Block: block}})
 		case "diff":
+			// ACP requires path and newText strings; pointers separate a
+			// missing or null field from an empty string, which stays valid.
 			var content struct {
-				Path    string  `json:"path"`
+				Path    *string `json:"path"`
 				OldText *string `json:"oldText"`
-				NewText string  `json:"newText"`
+				NewText *string `json:"newText"`
 			}
 			if err := json.Unmarshal(item, &content); err != nil {
-				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+				return nil, fmt.Errorf("normalize: tool call content: diff: %w", err)
+			}
+			if content.Path == nil {
+				return nil, errors.New("normalize: tool call content: diff requires a path string")
+			}
+			if content.NewText == nil {
+				return nil, errors.New("normalize: tool call content: diff requires a newText string")
 			}
 			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Diff{Diff: &sandcrewv1.Diff{
-				Path:    content.Path,
+				Path:    *content.Path,
 				OldText: content.OldText,
-				NewText: content.NewText,
+				NewText: *content.NewText,
 			}}})
 		case "terminal":
 			// ACP requires a terminalId string; a pointer separates a missing

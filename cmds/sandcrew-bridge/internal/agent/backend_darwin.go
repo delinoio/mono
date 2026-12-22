@@ -6,6 +6,7 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"syscall"
 	"time"
@@ -30,21 +31,20 @@ const processStateZombie = 5
 // table. The cost of a read is one sysctl for one process.
 const observePollInterval = 20 * time.Millisecond
 
-func (b darwinBackend) observe() (Exit, bool) {
+func (b darwinBackend) observe() (Exit, observation, error) {
 	for {
 		kp, err := unix.SysctlKinfoProc("kern.proc.pid", b.pid)
 		switch {
 		case err == nil && kp.Proc.P_stat == processStateZombie:
 			// P_xstat holds the wait(2) status of the zombie.
-			return exitOfWaitStatus(syscall.WaitStatus(kp.Proc.P_xstat)), true
+			return exitOfWaitStatus(syscall.WaitStatus(kp.Proc.P_xstat)), observationRetained, nil
 		case err == nil:
 		case errors.Is(err, syscall.EINTR):
 			continue
 		default:
-			// The process table has no entry: nothing is left to
-			// retain. Reap the command so that it releases its
-			// resources.
-			return reapExit(b.cmd), false
+			// The process table has no entry for the leader or cannot
+			// be read.
+			return Exit{}, observationLost, fmt.Errorf("sysctl kern.proc.pid: %w", err)
 		}
 		time.Sleep(observePollInterval)
 	}

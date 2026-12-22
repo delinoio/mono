@@ -40,6 +40,25 @@ export function deferNextCall(
 }
 
 /**
+ * Records every deferral that a test creates, so that an after-each hook can
+ * settle the calls that a failed assertion left held.
+ */
+export function createDeferralRegistry() {
+  const held: FormSubmitDeferral[] = [];
+  return {
+    deferNextCall(api: FakeApi, method: string): FormSubmitDeferral {
+      const deferral = deferNextCall(api, method);
+      held.push(deferral);
+      return deferral;
+    },
+    /** Releases all deferrals; a deferral that is already settled ignores it. */
+    releaseAll(): void {
+      for (const deferral of held.splice(0)) deferral.release();
+    },
+  };
+}
+
+/**
  * Called by a fake API handler for `method`: waits while a deferral holds
  * this call and returns at once when none does.
  */
@@ -49,4 +68,50 @@ export async function awaitDeferredCall(
 ): Promise<void> {
   const next = deferrals.get(api)?.get(method)?.shift();
   if (next !== undefined) await next;
+}
+
+const replyDeferrals = new WeakMap<
+  FakeApi,
+  Map<string, ((reply: unknown) => Promise<void>)[]>
+>();
+
+/**
+ * Holds only the delivery of the next reply of `method`: the handler builds
+ * the reply at once, so it keeps the server data of that moment however the
+ * fake state changes before `release`. `captured` resolves with that reply.
+ * Only handlers that call `deliverReply` honor it.
+ */
+export function deferNextReply<T>(api: FakeApi, method: string) {
+  let release!: () => void;
+  let capture!: (reply: T) => void;
+  const delivery = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const captured = new Promise<T>((resolve) => {
+    capture = resolve;
+  });
+  const queues =
+    replyDeferrals.get(api) ??
+    new Map<string, ((reply: unknown) => Promise<void>)[]>();
+  replyDeferrals.set(api, queues);
+  const queue = queues.get(method) ?? [];
+  queue.push((reply) => {
+    capture(reply as T);
+    return delivery;
+  });
+  queues.set(method, queue);
+  return { release, captured };
+}
+
+/**
+ * Called by a fake API handler with the reply it built for `method`: returns
+ * it at once unless a deferral holds its delivery.
+ */
+export async function deliverReply<T>(
+  api: FakeApi,
+  method: string,
+  reply: T,
+): Promise<T> {
+  await replyDeferrals.get(api)?.get(method)?.shift()?.(reply);
+  return reply;
 }

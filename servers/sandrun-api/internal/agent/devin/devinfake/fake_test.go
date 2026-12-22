@@ -678,6 +678,79 @@ func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
 	}
 }
 
+// TestEndStreamsDeliversEventsOfReleasedGate releases the gate and ends the
+// streams before the handler waits at the gate, so both are ready when it
+// does. The handler must still deliver the replay and then the queued events.
+func TestEndStreamsDeliversEventsOfReleasedGate(t *testing.T) {
+	t.Parallel()
+
+	// A handler that lets select choose between the gate and the stream end
+	// passes one attempt in two, so repeat to make such a failure certain.
+	for range 32 {
+		fake := New(t, "token", "outpost")
+		fake.AddSession("ses-replay-1", true)
+		fake.AddSession("ses-replay-2", true)
+		ready := make(chan struct{})
+		fake.GateNextWatch(ready)
+		fake.beforeGateWait = func() {
+			fake.AddSession("ses-queued-1", true)
+			fake.AddSession("ses-queued-2", true)
+			close(ready)
+			fake.EndStreams()
+		}
+
+		// The cursor of a list taken before the replayed events.
+		resp, cancel := openGatedWatch(t, fake, "page-0@0")
+		var got []string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var event struct {
+				Object struct {
+					Metadata struct {
+						SessionID string `json:"session_id"`
+					} `json:"metadata"`
+				} `json:"object"`
+			}
+			if err := json.Unmarshal([]byte(payload), &event); err != nil {
+				t.Fatalf("decode watch event: %v", err)
+			}
+			got = append(got, event.Object.Metadata.SessionID)
+		}
+		// A nil error means that the body ended with EOF.
+		if err := scanner.Err(); err != nil {
+			t.Fatalf("read watch events: %v", err)
+		}
+		want := []string{"ses-replay-1", "ses-replay-2", "ses-queued-1", "ses-queued-2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("watch delivered %v, want %v", got, want)
+		}
+		cancel()
+		resp.Body.Close()
+	}
+}
+
+// TestCloseUnblocksGatedWatch checks that close ends a watch whose gate is
+// never released, without delivering the events held at that gate.
+func TestCloseUnblocksGatedWatch(t *testing.T) {
+	t.Parallel()
+
+	fake, _, resp := newGatedWatch(t)
+	fake.AddSession("ses-1", true)
+	fake.close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read watch body: %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("watch delivered %q through a gate that stayed closed", body)
+	}
+}
+
 // newGatedWatch gates the next watch of a fresh fake and opens it through
 // openGatedWatch, whose request deadline makes a missing first event fail the
 // test instead of blocking until the package timeout. It returns the fake, the

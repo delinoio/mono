@@ -164,23 +164,33 @@ type guestWatch interface {
 func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	procgroup.Set(cmd)
+	// The helper leads a session of its own, and so also a process group of
+	// its own (procgroup.Signal relies on that). Exec workers move to other
+	// process groups but stay in the session, which identifies them after
+	// the helper exited and their parent links are gone; see killSession.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	configureGuestHelper(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	exited := false
 	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cleanup.budget)
+		defer cancel()
 		var workerErr error
 		if !exited {
-			workerErr = cleanup.killWorkers(cmd.Process.Pid)
+			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
 		}
+		// Runs on every path, because the helper can also die while the
+		// supervisor handles the control pipe. The helper is not reaped yet,
+		// so its PID, which names its session, cannot be reused.
+		sessionErr := cleanup.killSession(ctx, cmd.Process.Pid)
 		_ = cmd.Wait()
-		if workerErr != nil {
-			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "error", workerErr)
+		if err := errors.Join(workerErr, sessionErr); err != nil {
+			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
 		}
 	}()
 
@@ -238,7 +248,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 // workers. Production uses defaultGuestCleanup; tests inject slow or failing
 // steps to check that the helper is killed whatever happens to the workers.
 type guestCleanup struct {
-	// budget bounds the stop confirmations and the process listing together.
+	// budget bounds the stop confirmations and the process listings together.
 	// The agent's reaper (supervisorReapGrace) gives the supervisor longer
 	// than this budget before it kills the supervisor.
 	budget time.Duration
@@ -254,12 +264,10 @@ func defaultGuestCleanup() guestCleanup {
 
 // killWorkers runs while the supervisor still owns the unreaped helper.
 // Stop the helper before listing its descendants so it cannot start an exec
-// between the listing and its death. Every step runs under one deadline of
-// c.budget, so the cleanup ends within that budget (plus the signals, which
-// do not block) and the caller always reaches the helper-group SIGKILL.
-func (c guestCleanup) killWorkers(pid int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.budget)
-	defer cancel()
+// between the listing and its death. The caller bounds ctx with c.budget,
+// so the cleanup ends within that budget (plus the signals, which do not
+// block) and the caller always reaches the helper-group SIGKILL.
+func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 	if runtime.GOOS == "linux" {
 		// A group-wide SIGSTOP can deadlock a helper that is inside a
 		// vfork-style clone (see vm.signalHelper). Stop the helper alone
@@ -283,4 +291,69 @@ func (c guestCleanup) killWorkers(pid int) error {
 		return fmt.Errorf("list guest exec process groups: %w", err)
 	}
 	return signalExecGroups(groups, sigKill)
+}
+
+// killSession kills every process that is still in the session of the helper:
+// the helper's group and the exec worker groups, whether or not the helper is
+// alive to be their ancestor. Call it only while the helper is not reaped.
+//
+// Membership of the session proves ownership. A process enters a session only
+// by being born into it or by starting a new one, so neither the agent nor the
+// supervisor can be a member, and a process group of a member holds only
+// members. A worker that started a new session (setsid) is not found.
+//
+// A worker can move to a new process group between a listing and the signal,
+// so the listing repeats until it shows no group that was not signaled.
+func (c guestCleanup) killSession(ctx context.Context, helperPID int) error {
+	// The helper's group needs no listing. The error is not evidence: macOS
+	// reports EPERM for a group that holds only the exited helper. A member
+	// that survives this signal is signaled again from the listing below.
+	_ = signalGroupID(helperPID, sigKill)
+	signaled := map[int]bool{}
+	var errs []error
+	var inspectErr error
+	// Each further pass needs a group that was not signaled, so the loop ends.
+	for found := true; found; {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, inspectErr, fmt.Errorf("kill guest session: %w", err))...)
+		}
+		procs, err := c.list(ctx)
+		if err != nil {
+			return errors.Join(append(errs, inspectErr, fmt.Errorf("list guest session processes: %w", err))...)
+		}
+		found = false
+		for _, p := range procs {
+			if p.pid <= 1 || p.pid == helperPID {
+				continue
+			}
+			// Read the session and the group now, not from the listing, so
+			// that a PID that was reused since the listing is not signaled.
+			// Neither call needs the process details that a hidden /proc
+			// entry withholds.
+			sid, err := unix.Getsid(p.pid)
+			if err == nil && sid != helperPID {
+				continue
+			}
+			var pgid int
+			if err == nil {
+				pgid, err = unix.Getpgid(p.pid)
+			}
+			if err != nil {
+				if !errors.Is(err, syscall.ESRCH) && inspectErr == nil {
+					inspectErr = fmt.Errorf("inspect session of PID %d: %w", p.pid, err)
+				}
+				continue
+			}
+			// kill(-0) and kill(-1) would reach unrelated processes.
+			if pgid <= 1 || signaled[pgid] {
+				continue
+			}
+			signaled[pgid] = true
+			found = true
+			if err := signalGroupID(pgid, sigKill); err != nil {
+				errs = append(errs, fmt.Errorf("kill guest session process group %d: %w", pgid, err))
+			}
+		}
+	}
+	return errors.Join(append(errs, inspectErr)...)
 }
