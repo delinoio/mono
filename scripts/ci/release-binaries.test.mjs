@@ -924,11 +924,15 @@ for (const [label, spaced] of [
           "m",
         ),
       );
-      assert.match(
-        result.log,
-        new RegExp(
-          `^xcrun notarytool submit ${escapeRegExp(join(work, "ownsand-agent-darwin-arm64.zip"))} --key ${escapeRegExp(join(work, "notary-key.p8"))} --key-id KEYID --issuer issuer --wait --timeout 45m --output-format json$`,
-          "m",
+      // Each planned executable has its own archive, submitted exactly once.
+      // The stubbed notarization check passes even without a submission.
+      assert.deepEqual(
+        result.log
+          .split("\n")
+          .filter((line) => line.startsWith("xcrun notarytool submit ")),
+        ["ownsand-agent-darwin-arm64.zip", "ownsand-darwin-amd64.zip"].map(
+          (archive) =>
+            `xcrun notarytool submit ${join(work, archive)} --key ${join(work, "notary-key.p8")} --key-id KEYID --issuer issuer --wait --timeout 45m --output-format json`,
         ),
       );
       assert.match(
