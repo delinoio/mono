@@ -16,6 +16,7 @@ import {
   SHARED_PREFIX_KEY_ID,
 } from "./api-key-revoke-fixture.ts";
 import { Code } from "@connectrpc/connect";
+import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { isUuidV7 } from "sandrun-sdk";
 import {
@@ -2714,6 +2715,12 @@ describe("audit", () => {
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(3);
     expect(await auditRows(browser)).toEqual(seededRows.slice(0, 2));
+    expect(
+      await browser.evaluate(() => window.sandrunAuditPaginationHead ?? null),
+    ).toEqual({
+      action: AuditAction.REQUEST_CANCELED,
+      targetId: MOCK_IDS.queuedJob,
+    });
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(4);
     // The full last page returns a token, so one more request reads the empty

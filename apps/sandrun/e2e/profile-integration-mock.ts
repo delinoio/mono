@@ -7,7 +7,10 @@ import {
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
-import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  type AuditAction,
+  AuditService,
+} from "@delino/sandrun-protos/v1/audit_pb";
 import {
   GitHubInstallationState,
   RequestEndReason,
@@ -145,6 +148,7 @@ declare global {
     sandrunProfileDeletionFixture?: ReturnType<
       typeof profileDeletionFixture
     >["fixture"];
+    sandrunAuditPaginationHead?: { action: AuditAction; targetId: string };
     sandrunDevSessionReads?: boolean[];
     sandrunDevSessionRefresh?: ReturnType<
       typeof devSessionRefreshFixture
@@ -348,6 +352,18 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
               organizationId: request.organizationId,
               requestId: MOCK_IDS.queuedJob,
             });
+            // The continuation pages do not change when the new event is
+            // missing, so record the head of a fresh first page for the test.
+            const {
+              events: [head],
+            } = await audit.listAuditEvents(
+              { ...request, pageToken: "", pageSize: 1 },
+              { signal },
+            );
+            window.sandrunAuditPaginationHead = head && {
+              action: head.action,
+              targetId: head.targetId,
+            };
           }
           return audit.listAuditEvents({ ...request, pageSize: 1 }, { signal });
         },
