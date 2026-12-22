@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
 	"github.com/grafana/pyroscope-go"
@@ -125,7 +126,8 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 
 	// The SDK retains values with invalid escapes and reports the decode error
 	// through its global error handler. It also silently drops an attribute with
-	// an empty key. Validate
+	// an empty key, and it keeps a value that decodes to invalid UTF-8, which
+	// makes the Prometheus exporter drop the whole target_info series. Validate
 	// assignments before resource detection so startup can fail without logging
 	// any part of the setting. The SDK still decodes valid values and reports
 	// entries that have no assignment. Remove this check when the SDK returns
@@ -139,8 +141,12 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		if strings.TrimSpace(key) == "" {
 			return nil, errors.New(envResourceAttributes + " contains an empty attribute key")
 		}
-		if _, err := url.PathUnescape(strings.TrimSpace(value)); err != nil {
+		decoded, err := url.PathUnescape(strings.TrimSpace(value))
+		if err != nil {
 			return nil, errors.New(envResourceAttributes + " contains invalid percent encoding")
+		}
+		if !utf8.ValidString(decoded) {
+			return nil, errors.New(envResourceAttributes + " contains a value that is not valid UTF-8")
 		}
 	}
 

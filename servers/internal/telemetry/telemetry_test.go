@@ -81,6 +81,7 @@ func TestNewRejectsInvalidResourceAssignments(t *testing.T) {
 	const (
 		escapeError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
 		keyError    = "OTEL_RESOURCE_ATTRIBUTES contains an empty attribute key"
+		utf8Error   = "OTEL_RESOURCE_ATTRIBUTES contains a value that is not valid UTF-8"
 	)
 	// The exact error texts also show that no part of the setting is reported.
 	for _, tc := range []struct {
@@ -91,6 +92,8 @@ func TestNewRejectsInvalidResourceAssignments(t *testing.T) {
 		{name: "empty key", attributes: "=blue", wantError: keyError},
 		{name: "empty key after valid pair", attributes: "deployment.environment=qa,=blue", wantError: keyError},
 		{name: "whitespace key after valid pair", attributes: "deployment.environment=qa,   =blue", wantError: keyError},
+		{name: "invalid UTF-8", attributes: "deployment.environment=qa%FF", wantError: utf8Error},
+		{name: "unescaped invalid UTF-8", attributes: "deployment.environment=qa\xff", wantError: utf8Error},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearResourceEnv(t)
@@ -137,6 +140,11 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 			attributes:      encoded,
 			serviceOverride: "override-name",
 			wantLabels:      map[string]string{"service_name": "override-name", "deployment_environment": "qa,blue=1%+canary"},
+		},
+		{
+			name:       "percent-encoded Unicode value",
+			attributes: "deployment.environment=%ED%92%88%EC%A7%88%20%F0%9F%A7%AA",
+			wantLabels: map[string]string{"service_name": "test-api", "deployment_environment": "\ud488\uc9c8 \U0001f9ea"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
