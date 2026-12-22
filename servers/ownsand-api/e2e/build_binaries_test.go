@@ -206,49 +206,110 @@ func (d *firedDeadline) Err() error {
 	}
 }
 
+// readinessHold owns the readiness connection that a stalled build helper
+// dials. The fixture accepts the connection in a goroutine. Cleanup joins that
+// goroutine and closes the accepted connection, whether Accept returned before
+// or during teardown, so the helper never waits for EOF after the test ends.
+type readinessHold struct {
+	listener net.Listener
+	// ready is closed after the goroutine stores the accepted connection.
+	ready chan struct{}
+	// stopped is closed when the accept goroutine returns.
+	stopped chan struct{}
+	// conn is set before ready and stopped are closed, and read only after
+	// either channel is closed.
+	conn net.Conn
+}
+
+func newReadinessHold(t *testing.T) *readinessHold {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &readinessHold{listener: listener, ready: make(chan struct{}), stopped: make(chan struct{})}
+	go func() {
+		defer close(h.stopped)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		h.conn = conn
+		close(h.ready)
+	}()
+	t.Cleanup(func() {
+		// Closing the listener ends a pending Accept, so the join cannot block.
+		// The join makes a connection accepted during teardown visible here.
+		listener.Close()
+		<-h.stopped
+		if h.conn != nil {
+			h.conn.Close()
+		}
+	})
+	return h
+}
+
+func (h *readinessHold) addr() string { return h.listener.Addr().String() }
+
+// awaitReady waits until the helper dials the readiness connection. It fails
+// the test when the build ends first, so a deadline that expires before the
+// helper reports readiness cannot satisfy a timeout assertion.
+func (h *readinessHold) awaitReady(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case <-h.ready:
+	case err := <-done:
+		t.Fatalf("the command ended before it reported readiness: %v", err)
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("the command did not report readiness within %s", stalledBuildSlack)
+	}
+}
+
+func TestReadinessHoldClosesConnectionAcceptedDuringTeardown(t *testing.T) {
+	t.Parallel()
+	var client net.Conn
+	t.Run("fixture", func(t *testing.T) {
+		hold := newReadinessHold(t)
+		conn, err := net.DialTimeout("tcp4", hold.addr(), 10*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The subtest ends without waiting for the accept goroutine, so the
+		// connection becomes available to the fixture before or during cleanup.
+		client = conn
+	})
+	defer client.Close()
+	if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var probe [1]byte
+	_, err := client.Read(probe[:])
+	var netErr net.Error
+	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("read = %v, want the connection to be closed by the fixture cleanup", err)
+	}
+}
+
 func TestRunBuildCommandKillsStalledCommand(t *testing.T) {
 	t.Parallel()
 	// The timeout fires only after the helper reports that its output is in the
 	// pipes. A wall-clock budget counted from the start of the command raced the
 	// start of the test binary, which can take longer than the budget on a loaded
 	// Windows runner, so the error could miss the output.
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	ready := make(chan net.Conn, 1)
-	go func() {
-		if conn, err := listener.Accept(); err == nil {
-			ready <- conn
-		}
-	}()
-	t.Cleanup(func() {
-		select {
-		case conn := <-ready:
-			conn.Close()
-		default:
-		}
-	})
+	hold := newReadinessHold(t)
 	bin, args := helperArgs()
-	env := stalledBuildEnv(helperBlock, envHelperOutputHoldAddr+"="+listener.Addr().String())
+	env := stalledBuildEnv(helperBlock, envHelperOutputHoldAddr+"="+hold.addr())
 	ctx := newFiredDeadline()
 	done := make(chan error, 1)
 	go func() {
 		done <- runBuildCommandContext(ctx, stalledBuildBudget, t.TempDir(), env, bin, args...)
 	}()
-	var conn net.Conn
-	select {
-	case conn = <-ready:
-	case err := <-done:
-		t.Fatalf("the command ended before it wrote its output: %v", err)
-	case <-time.After(stalledBuildSlack):
-		t.Fatalf("the command did not report its output within %s", stalledBuildSlack)
-	}
-	defer conn.Close()
+	// The accepted connection stays open until the cleanup of the fixture, which
+	// runs after the build returns.
+	hold.awaitReady(t, done)
 	start := time.Now()
 	close(ctx.fired)
-	err = waitBuildResult(t, done)
+	err := waitBuildResult(t, done)
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after") {
 		t.Fatalf("err = %v, want a timeout error that wraps context.DeadlineExceeded", err)
 	}
@@ -261,39 +322,31 @@ func TestRunBuildCommandKillsStalledCommand(t *testing.T) {
 func TestRunBuildCommandBoundsDescendantThatHoldsOutput(t *testing.T) {
 	t.Parallel()
 	// The helper starts a descendant that keeps the inherited output pipes open
-	// until the test closes its connection, like a compiler that outlives go.
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	conns := make(chan net.Conn, 1)
-	go func() {
-		if conn, err := listener.Accept(); err == nil {
-			conns <- conn
-		}
-	}()
-	t.Cleanup(func() {
-		select {
-		case conn := <-conns:
-			conn.Close()
-		default:
-		}
-	})
+	// until the fixture closes its connection, like a compiler that outlives go.
+	// The timeout fires only after the descendant reports readiness through the
+	// connection, so a deadline that kills the direct helper before it starts
+	// the descendant fails the test instead of passing without an output drain.
+	hold := newReadinessHold(t)
 	bin, args := helperArgs()
-	env := stalledBuildEnv(helperSpawn, envHelperOutputHoldAddr+"="+listener.Addr().String())
+	env := stalledBuildEnv(helperSpawn, envHelperOutputHoldAddr+"="+hold.addr())
+	ctx := newFiredDeadline()
 	done := make(chan error, 1)
 	go func() {
 		// An empty directory runs the command in the working directory of the
-		// test binary. The descendant outlives this test until the cleanup above
-		// closes its connection and exits asynchronously; a directory under
-		// t.TempDir would still be the working directory of that process when
-		// the test removes it, and Windows cannot remove such a directory.
-		done <- runBuildCommand(stalledBuildBudget, "", env, bin, args...)
+		// test binary. The descendant outlives the build until the cleanup of the
+		// fixture closes its connection and exits asynchronously; a directory
+		// under t.TempDir would still be the working directory of that process
+		// when the test removes it, and Windows cannot remove such a directory.
+		done <- runBuildCommandContext(ctx, stalledBuildBudget, "", env, bin, args...)
 	}()
-	err = waitBuildResult(t, done)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want it to wrap context.DeadlineExceeded", err)
+	hold.awaitReady(t, done)
+	close(ctx.fired)
+	err := waitBuildResult(t, done)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after") {
+		t.Fatalf("err = %v, want a timeout error that wraps context.DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "out-final") {
+		t.Errorf("err = %v, want it to keep the output of the descendant", err)
 	}
 }
 
