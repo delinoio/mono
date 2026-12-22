@@ -345,8 +345,12 @@ const (
 
 func logFailure(logger *slog.Logger, event string, err error) {
 	if err != nil {
-		logger.Error(event, slog.String("error_class", string(classifyFailure(err))))
+		logFailureClass(logger, event, classifyFailure(err))
 	}
+}
+
+func logFailureClass(logger *slog.Logger, event string, class failureClass) {
+	logger.Error(event, slog.String("error_class", string(class)))
 }
 
 func classifyFailure(err error) failureClass {

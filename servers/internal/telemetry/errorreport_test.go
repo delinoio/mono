@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -19,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -65,11 +68,13 @@ func (s *glitchTipServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// clearSentryEnv isolates the Sentry SDK, which reads SENTRY_ENVIRONMENT and
-// SENTRY_RELEASE from the process environment. A set release also keeps the
-// SDK from running git describe to find one.
+// clearSentryEnv isolates the Sentry SDK, which reads SENTRY_ENVIRONMENT,
+// SENTRY_RELEASE and SENTRYGODEBUG from the process environment. A set release
+// also keeps the SDK from running git describe to find one. The debug options
+// httpdump and httptrace of SENTRYGODEBUG replace the repository transport.
 func clearSentryEnv(t *testing.T) {
 	t.Helper()
+	t.Setenv("SENTRYGODEBUG", "")
 	t.Setenv("SENTRY_ENVIRONMENT", "")
 	t.Setenv("SENTRY_RELEASE", "test-release")
 }
@@ -399,6 +404,32 @@ func TestErrorReportsFollowLogLevel(t *testing.T) {
 	}
 }
 
+// syncBuffer is the standard output of a fixture whose delivery can still
+// write after Shutdown returns, as it does when Shutdown times out.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// shutdownSnapshot shuts tel down and returns the standard output of that
+// moment. A fixture must not use the output when Shutdown returns an error.
+func shutdownSnapshot(ctx context.Context, tel *Telemetry, out *syncBuffer) (string, error) {
+	err := tel.Shutdown(ctx)
+	return out.String(), err
+}
+
 // TestErrorReportFailuresStayOnStdout checks that a rejected error report is
 // recorded on standard output without the response or the DSN, and that the
 // failure record does not cause another report.
@@ -410,18 +441,21 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 	srv := httptest.NewServer(collector)
 	defer srv.Close()
 
-	var out bytes.Buffer
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	out := &syncBuffer{}
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: out, LookupEnv: dsnEnv(fixtureDSN(srv))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tel.Logger.Error("request_failed")
 	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
 	defer cancel()
-	_ = tel.Shutdown(ctx)
+	stdout, err := shutdownSnapshot(ctx, tel, out)
+	if err != nil {
+		t.Fatalf("shutdown error = %v", err)
+	}
 
 	var failures int
-	for line := range strings.Lines(out.String()) {
+	for line := range strings.Lines(stdout) {
 		if strings.Contains(line, "glitchtip_diagnostic_marker") || strings.Contains(line, "publickey") || strings.Contains(line, srv.URL) {
 			t.Errorf("stdout contains a GlitchTip diagnostic or the DSN: %s", line)
 		}
@@ -443,6 +477,195 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 	defer collector.mu.Unlock()
 	if len(collector.events) != 1 {
 		t.Errorf("events = %d, want only the application record", len(collector.events))
+	}
+}
+
+// TestErrorReportFixtureReportsShutdownTimeout checks that a delivery that is
+// still running at the shutdown deadline reaches the fixture as an error.
+func TestErrorReportFixtureReportsShutdownTimeout(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	collector, srv := newHoldingCollector(t, false)
+
+	out := &syncBuffer{}
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tel.Logger.Error("request_failed")
+	waitForSignal(t, collector.first, "the report request")
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	stdout, err := shutdownSnapshot(ctx, tel, out)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown error = %v, want the deadline error", err)
+	}
+	if !strings.Contains(stdout, `"msg":"telemetry_shutdown_failed"`) {
+		t.Errorf("stdout = %q, want a shutdown failure record", stdout)
+	}
+}
+
+// exportFailureClasses returns the error_class of each
+// telemetry_export_failed record in stdout.
+func exportFailureClasses(t *testing.T, stdout string) []string {
+	t.Helper()
+	var classes []string
+	for line := range strings.Lines(stdout) {
+		var record map[string]string
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record["msg"] != "telemetry_export_failed" {
+			continue
+		}
+		if record["level"] != "ERROR" || len(record) != 4 {
+			t.Errorf("failure record = %v", record)
+		}
+		classes = append(classes, record["error_class"])
+	}
+	return classes
+}
+
+// TestErrorReportRedirects checks that only the final response of a delivery
+// decides whether it failed.
+func TestErrorReportRedirects(t *testing.T) {
+	clearSentryEnv(t)
+	for _, tc := range []struct {
+		name string
+		// status and location answer the first redirects requests.
+		status    int
+		location  string
+		redirects int
+		// final answers the requests after them.
+		final    int
+		requests int
+		want     []string
+	}{
+		{name: "success", final: http.StatusOK, requests: 1},
+		{name: "not modified", final: http.StatusNotModified, requests: 1, want: []string{"unclassified"}},
+		{name: "302 without location", status: http.StatusFound, redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "308 without location", status: http.StatusPermanentRedirect, redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "unparsable location", status: http.StatusFound, location: "http://[secret_marker", redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "followed 301", status: http.StatusMovedPermanently, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "followed 302", status: http.StatusFound, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "followed 307", status: http.StatusTemporaryRedirect, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "rejected after redirect", status: http.StatusFound, location: "/next", redirects: 1, final: http.StatusInternalServerError, requests: 2, want: []string{"unclassified"}},
+		{name: "last followed redirect", status: http.StatusTemporaryRedirect, location: "/next", redirects: maxReportRequests - 1, final: http.StatusOK, requests: maxReportRequests},
+		{name: "redirect limit", status: http.StatusTemporaryRedirect, location: "/next", redirects: maxReportRequests, final: http.StatusOK, requests: maxReportRequests, want: []string{"unclassified"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if int(requests.Add(1)) > tc.redirects {
+					w.WriteHeader(tc.final)
+					return
+				}
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+
+			out := &syncBuffer{}
+			reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.NewJSONHandler(out, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reporter.client.CaptureMessage("redirected_delivery", nil, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+			defer cancel()
+			if err := reporter.shutdown(ctx); err != nil {
+				t.Fatalf("shutdown error = %v", err)
+			}
+			if got := int(requests.Load()); got != tc.requests {
+				t.Errorf("requests = %d, want %d", got, tc.requests)
+			}
+			stdout := out.String()
+			if got := exportFailureClasses(t, stdout); !slices.Equal(got, tc.want) {
+				t.Errorf("failure classes = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(stdout, "secret_marker") || strings.Contains(stdout, srv.URL) {
+				t.Errorf("stdout contains endpoint details: %s", stdout)
+			}
+		})
+	}
+}
+
+// TestReportClientRejectsRedirectWithoutBody checks a 307 answer to a request
+// whose body the client cannot send again, so it does not follow the redirect.
+func TestReportClientRejectsRedirectWithoutBody(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Location", "/next")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	out := &syncBuffer{}
+	client := &http.Client{Transport: &reportTransport{base: http.DefaultTransport, delivery: t.Context(), failureLogger: slog.New(slog.NewJSONHandler(out, nil))}}
+	// NewRequest sets no GetBody for this reader type.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, io.NopCloser(strings.NewReader("report")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := requests.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+	if got := exportFailureClasses(t, out.String()); !slices.Equal(got, []string{"unclassified"}) {
+		t.Errorf("failure classes = %q", got)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestReportClientClassifiesMissingResponses checks the class of a delivery
+// that gets an error from the base transport instead of a response.
+func TestReportClientClassifiesMissingResponses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"connection", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("secret_marker: connection refused")}, "transport"},
+		{"other", errors.New("secret_marker"), "transport"},
+		{"deadline", fmt.Errorf("secret_marker: %w", context.DeadlineExceeded), "deadline_exceeded"},
+		{"canceled", fmt.Errorf("secret_marker: %w", context.Canceled), "canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := &syncBuffer{}
+			rt := &reportTransport{
+				base:          roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err }),
+				delivery:      t.Context(),
+				failureLogger: slog.New(slog.NewJSONHandler(out, nil)),
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://endpoint.invalid/api/42/envelope/", nil)
+			resp, err := rt.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if !errors.Is(err, tc.err) {
+				t.Errorf("error = %v, want the error of the base transport", err)
+			}
+			stdout := out.String()
+			if got := exportFailureClasses(t, stdout); !slices.Equal(got, []string{tc.want}) {
+				t.Errorf("failure classes = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(stdout, "secret_marker") || strings.Contains(stdout, "endpoint.invalid") {
+				t.Errorf("stdout contains error or endpoint details: %s", stdout)
+			}
+		})
 	}
 }
 
