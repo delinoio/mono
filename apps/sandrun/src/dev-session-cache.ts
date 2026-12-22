@@ -54,6 +54,27 @@ export function canceledDevSession(request?: {
 }
 
 /**
+ * The terminal result of the dev session that a successful `DeleteDevSession`
+ * returned, or `undefined` when the response holds no ended session.
+ */
+export function deletedDevSession(session?: {
+  devSessionId: string;
+  state: RequestState;
+  endReason: RequestEndReason;
+  endedAt?: Timestamp;
+}): EndedDevSession | undefined {
+  if (session === undefined || !TERMINAL_REQUEST_STATES.has(session.state)) {
+    return undefined;
+  }
+  return {
+    devSessionId: session.devSessionId,
+    state: session.state,
+    endReason: session.endReason,
+    endedAt: session.endedAt,
+  };
+}
+
+/**
  * The terminal result of the dev session that a successful `DeleteRunner`
  * ended, or `undefined` when the response ends no dev session. Deleting the
  * runner of an active dev session ends the session with `ENDED` and

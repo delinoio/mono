@@ -45,6 +45,10 @@ import {
   TERMINAL_REQUEST_STATES,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
+import {
+  deletedDevSession,
+  endCachedDevSession,
+} from "../dev-session-cache.ts";
 import { useMembers } from "../members.ts";
 import { canDeleteDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
@@ -96,7 +100,15 @@ export function DevSessionsPage() {
   );
   const list = useInfiniteQuery(listOptions);
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
-    onSuccess: async () => {
+    onSuccess: async (response, variables) => {
+      // Apply the confirmed terminal result to the cached lists before they
+      // refetch, so a pending or failed read cannot offer Delete again.
+      await endCachedDevSession(
+        queryClient,
+        transport,
+        variables.organizationId!,
+        deletedDevSession(response.devSession),
+      );
       await Promise.all([
         invalidateServices(queryClient, DevSessionService, WorkService),
         invalidateOrganizationAudit(queryClient, organizationId, transport),
