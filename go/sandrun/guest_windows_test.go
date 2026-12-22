@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sys/windows"
@@ -864,10 +865,52 @@ func runWindowsInspect(t *testing.T, ws string, entries []string) []string {
 	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 }
 
+// disableWindowsPrivileges disables the named privileges of the test process,
+// which its child processes inherit, until the test ends. A privilege that the
+// process does not hold stays as it is. The token belongs to the whole process,
+// so a test that calls this must not run in parallel.
+func disableWindowsPrivileges(t *testing.T, names ...string) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = token.Close() })
+	for _, name := range names {
+		wide, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disabled := windows.Tokenprivileges{PrivilegeCount: 1}
+		if err := windows.LookupPrivilegeValue(nil, wide, &disabled.Privileges[0].Luid); err != nil {
+			t.Fatalf("look up %s: %v", name, err)
+		}
+		var previous windows.Tokenprivileges
+		var size uint32
+		if err := windows.AdjustTokenPrivileges(token, false, &disabled, uint32(unsafe.Sizeof(previous)), &previous, &size); err != nil {
+			t.Fatalf("disable %s: %v", name, err)
+		}
+		// previous lists the privilege only if the call changed it.
+		if previous.PrivilegeCount == 0 {
+			continue
+		}
+		t.Cleanup(func() {
+			if err := windows.AdjustTokenPrivileges(token, false, &previous, 0, nil, nil); err != nil {
+				t.Errorf("restore %s: %v", name, err)
+			}
+		})
+	}
+}
+
 // denyWindowsAccess denies the current user the icacls rights on path until the
 // returned function or the test cleanup runs.
 func denyWindowsAccess(t *testing.T, path, rights string) (restore func()) {
 	t.Helper()
+	// Workaround: the CI runs these tests from Git Bash, which enables the
+	// backup and restore privileges of an elevated account. An enabled
+	// privilege bypasses the deny entry. Remove this when every host that runs
+	// these tests starts them with both privileges disabled.
+	disableWindowsPrivileges(t, "SeBackupPrivilege", "SeRestorePrivilege")
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
