@@ -489,8 +489,10 @@ interface OrgState {
     billingAccountId: string | undefined;
     /** Start of the non-payment in ms, if the organization is in one. */
     blockedSinceMs: number | undefined;
-    /** Usage this month, one entry per meter in BillingMeter order. */
+    /** Usage of the month below, one entry per meter in BillingMeter order. */
     usage: BillingMeterUsage[];
+    /** Start of the UTC month, in ms, that `usage` belongs to. */
+    usageMonthStartMs: number;
   };
 }
 
@@ -502,6 +504,12 @@ function zeroUsage(): BillingMeterUsage[] {
       amountUsdMicros: 0n,
     }),
   );
+}
+
+/** Start of the current UTC month in ms. */
+function utcMonthStartMs(): number {
+  const today = new Date(now());
+  return Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1);
 }
 
 function seededUsage(): BillingMeterUsage[] {
@@ -518,6 +526,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.acmeBillingAccount,
         blockedSinceMs: undefined,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedUnlinked:
@@ -525,6 +534,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: undefined,
         blockedSinceMs: now() - DAY_MS,
         usage: zeroUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedLinked:
@@ -532,6 +542,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.Suspended:
@@ -539,6 +550,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - 4 * DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       pauseSandboxesForSuspension(org);
       return;
@@ -608,6 +620,7 @@ function emptyOrg(
       billingAccountId: undefined,
       blockedSinceMs,
       usage: zeroUsage(),
+      usageMonthStartMs: utcMonthStartMs(),
     },
   };
 }
@@ -2695,15 +2708,17 @@ function createMockTransportFor(
             Code.FailedPrecondition,
           );
         }
-        const today = new Date(now());
+        const monthStartMs = utcMonthStartMs();
         return {
           billingAccountId: account.billingAccountId,
           billingAccountName: account.name,
           balanceUsdMicros: account.balanceUsdMicros,
-          monthStart: timestampFromMs(
-            Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1),
-          ),
-          meterUsages: org.billing.usage,
+          monthStart: timestampFromMs(monthStartMs),
+          // Seeded usage belongs to its own month; a later month has none.
+          meterUsages:
+            org.billing.usageMonthStartMs === monthStartMs
+              ? org.billing.usage
+              : zeroUsage(),
         };
       },
       listLinkableBillingAccounts(req) {
