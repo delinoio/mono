@@ -323,7 +323,7 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 		return nil, fmt.Errorf("normalize: tool call content: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallContent, 0, len(items))
-	for _, item := range items {
+	for i, item := range items {
 		// Decode only the discriminator first so an unknown type that
 		// reuses a known field name with another JSON type stays intact.
 		var head struct {
@@ -331,6 +331,11 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 		}
 		if err := json.Unmarshal(item, &head); err != nil {
 			return nil, fmt.Errorf("normalize: tool call content: %w", err)
+		}
+		// A missing, null or empty tag and a null item all leave the zero
+		// value. They are malformed, not a variant of a later ACP version.
+		if head.Type == "" {
+			return nil, fmt.Errorf("normalize: tool call content item %d requires a type string", i)
 		}
 		switch head.Type {
 		case "content":

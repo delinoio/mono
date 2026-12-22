@@ -20,12 +20,22 @@ const EXEC = "delino.ownsand.v1.RelayService/Exec";
 const ATTACH = "delino.ownsand.v1.RelayService/AttachExec";
 const EXEC_ID = "0192f4b6-7c3a-7def-8abc-0123456789ac";
 
+/** The unary record of the grant that a sandbox operation asks for first. */
+const AUTHORIZED = {
+  event: LogEvent.Rpc,
+  rpc: "delino.ownsand.v1.DataPathService/AuthorizeRelay",
+  durationMs: 0,
+  code: "ok",
+};
+
 /** A client whose logger collects the `rpc` records of the relay streams. */
 function loggedSetup() {
   const records: LogRecord[] = [];
   const h = setup({ logger: (r) => records.push(r) });
-  const rpcs = (rpc: string): LogRecord[] =>
-    records.filter((r) => r.event === LogEvent.Rpc && r.rpc === rpc);
+  // Every `rpc` record, not only the ones of the expected RPC: an extra
+  // record with another or no name must fail the fixture.
+  const rpcs = (): LogRecord[] =>
+    records.filter((r) => r.event === LogEvent.Rpc);
   return { h, rpcs };
 }
 
@@ -41,7 +51,8 @@ describe("relay stream rpc records", () => {
       });
       await h.clock.run(h.client.sandbox(SANDBOX).readFileBytes("/f"));
       await h.clock.settle();
-      expect(rpcs(READ)).toEqual([
+      expect(rpcs()).toEqual([
+        AUTHORIZED,
         { event: LogEvent.Rpc, rpc: READ, durationMs: 250, code: "ok" },
       ]);
     });
@@ -70,7 +81,8 @@ describe("relay stream rpc records", () => {
             .wait(),
         );
         await h.clock.settle();
-        expect(rpcs(EXEC)).toEqual([
+        expect(rpcs()).toEqual([
+          AUTHORIZED,
           { event: LogEvent.Rpc, rpc: EXEC, durationMs: 120, code: "ok" },
         ]);
       }
@@ -86,7 +98,8 @@ describe("relay stream rpc records", () => {
       });
       await h.clock.run(h.client.sandbox(SANDBOX).attachExec(EXEC_ID).wait());
       await h.clock.settle();
-      expect(rpcs(ATTACH)).toEqual([
+      expect(rpcs()).toEqual([
+        AUTHORIZED,
         { event: LogEvent.Rpc, rpc: ATTACH, durationMs: 80, code: "ok" },
       ]);
     });
@@ -115,10 +128,10 @@ describe("relay stream rpc records", () => {
       controller.abort(reason);
       expect(await h.clock.run(pending)).toBe(reason);
       await h.clock.settle();
-      expect(rpcs(READ)).toEqual([
-        expect.objectContaining({ code: "Canceled" }),
+      expect(rpcs()).toEqual([
+        AUTHORIZED,
+        { event: LogEvent.Rpc, rpc: READ, durationMs: 0, code: "Canceled" },
       ]);
-      expect(rpcs(READ)).toHaveLength(1);
     });
 
     test("a consumer that stops before the terminal event logs Canceled", async () => {
@@ -137,8 +150,9 @@ describe("relay stream rpc records", () => {
         })(),
       );
       await h.clock.settle();
-      expect(rpcs(READ)).toEqual([
-        expect.objectContaining({ code: "Canceled" }),
+      expect(rpcs()).toEqual([
+        AUTHORIZED,
+        { event: LogEvent.Rpc, rpc: READ, durationMs: 0, code: "Canceled" },
       ]);
     });
 
@@ -158,8 +172,14 @@ describe("relay stream rpc records", () => {
         ),
       ).rejects.toBeInstanceOf(Error);
       await h.clock.settle();
-      expect(rpcs(EXEC)).toEqual([
-        expect.objectContaining({ code: "PermissionDenied" }),
+      expect(rpcs()).toEqual([
+        AUTHORIZED,
+        {
+          event: LogEvent.Rpc,
+          rpc: EXEC,
+          durationMs: 0,
+          code: "PermissionDenied",
+        },
       ]);
     });
   });
@@ -287,7 +307,7 @@ describe("direct relay stream rpc records", () => {
         }
       })(),
     );
-    expect(rpcs(READ)).toEqual([
+    expect(rpcs()).toEqual([
       { event: LogEvent.Rpc, rpc: READ, durationMs: 250, code: "ok" },
     ]);
   });
@@ -331,7 +351,7 @@ describe("direct relay stream rpc records", () => {
             }
           })(),
         );
-        expect(rpcs(rpc)).toEqual([
+        expect(rpcs()).toEqual([
           { event: LogEvent.Rpc, rpc, durationMs: 120, code: "ok" },
         ]);
       });
@@ -356,7 +376,7 @@ describe("direct relay stream rpc records", () => {
         }
       })(),
     );
-    expect(rpcs(READ)).toEqual([
+    expect(rpcs()).toEqual([
       { event: LogEvent.Rpc, rpc: READ, durationMs: 0, code: "Canceled" },
     ]);
   });
@@ -391,7 +411,7 @@ describe("direct relay stream rpc records", () => {
       ).rejects.toMatchObject({
         code: Code.Canceled,
       });
-      expect(rpcs(EXEC)).toEqual([
+      expect(rpcs()).toEqual([
         { event: LogEvent.Rpc, rpc: EXEC, durationMs: 0, code: "Canceled" },
       ]);
     });
@@ -413,12 +433,12 @@ describe("direct relay stream rpc records", () => {
       expect(first.value?.event?.event.case).toBe(
         terminal ? "exited" : "accepted",
       );
-      expect(rpcs(EXEC)).toEqual([]);
+      expect(rpcs()).toEqual([]);
       await expect(h.clock.run(iterator.next())).rejects.toMatchObject({
         code: Code.PermissionDenied,
         rawMessage: "denied",
       });
-      expect(rpcs(EXEC)).toEqual([
+      expect(rpcs()).toEqual([
         {
           event: LogEvent.Rpc,
           rpc: EXEC,

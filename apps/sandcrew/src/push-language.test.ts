@@ -181,7 +181,7 @@ describe("push language preference", () => {
     using _getItem = rs
       .spyOn(localStorage, "getItem")
       .mockImplementation((key) =>
-        key === "delino.language.generation" && idb.held.length < 2
+        key === "delino.language.selection" && idb.held.length < 2
           ? null
           : getItem(key),
       );
@@ -195,7 +195,9 @@ describe("push language preference", () => {
       // The page applies the language while its worker write is held.
       expect(tabs[index]!.lang).toBe(lang);
     }
-    expect(localStorage.getItem("delino.language.generation")).toBe("1000");
+    expect(
+      JSON.parse(localStorage.getItem("delino.language.selection") ?? "null"),
+    ).toMatchObject({ generation: 1000 });
 
     // The write of the second tab commits first.
     await act(async () => {
