@@ -23,7 +23,7 @@
 # diagnostics on standard error do not change.
 set -euo pipefail
 
-if [ "$#" -lt 1 ]; then
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   echo "usage: $0 <output.ext4> [size-mib]" >&2
   exit 2
 fi
