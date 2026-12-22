@@ -84,17 +84,19 @@ func Open(ctx context.Context, url string) (*DB, error) {
 //
 // The errors never contain a URL, which can hold a password.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
-	return openWithDial(ctx, url, directURL, nil)
+	return OpenWithDial(ctx, url, directURL, nil)
 }
 
-// openWithDial is OpenWithDirect with an optional replacement for the dial
+// OpenWithDial is OpenWithDirect with an optional replacement for the dial
 // function of the pool. A nil dial keeps the one that the URL configures, or
-// the default net.Dialer. Tests use it to stall a dial without a socket.
-func openWithDial(ctx context.Context, url, directURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*DB, error) {
+// the default net.Dialer. The replacement runs inside the dial tracking, so
+// Close cancels it too. It exists only for tests, here and in
+// cmd/accounts-api, that stall a dial without a socket.
+func OpenWithDial(ctx context.Context, url, directURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*DB, error) {
 	return openWithHooks(ctx, url, directURL, dial, nil)
 }
 
-// openWithHooks is openWithDial with an optional replacement for the host
+// openWithHooks is OpenWithDial with an optional replacement for the host
 // lookup function of the pool as well. A nil lookup keeps the one that the
 // URL configures, or the default resolver. Tests use it to stall a hostname
 // lookup without a resolver.

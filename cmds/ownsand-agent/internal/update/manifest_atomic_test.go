@@ -3,8 +3,10 @@
 package update
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -121,4 +123,79 @@ func TestRejectedManifestKeepsSavedRevocation(t *testing.T) {
 		t.Fatalf("rejected manifest changed the store: %+v %+v", a.ReleaseManifest, a.RunningRevocation)
 	}
 	requireRevokedCreate(t, u)
+}
+
+// recordAgentWrites makes the store reject every agent.json write after the
+// first and keeps the content of each attempt, including a rejected one. A
+// write in two steps therefore fails the update instead of passing.
+func recordAgentWrites(t *testing.T, st *store.Store) *[]store.AgentState {
+	t.Helper()
+	var attempts []store.AgentState
+	t.Cleanup(st.SetAgentWriteHookForTest(func(data []byte) error {
+		var a store.AgentState
+		if err := json.Unmarshal(data, &a); err != nil {
+			t.Errorf("decode the agent.json write: %v", err)
+		}
+		attempts = append(attempts, a)
+		if len(attempts) > 1 {
+			return errors.New("agent.json written more than once")
+		}
+		return nil
+	}))
+	return &attempts
+}
+
+// The checkpoint and the running-version decision are one agent.json write:
+// exactly one attempt saves the sequence, the digest, the revoked version and
+// the recovery target, and the store rejects any other attempt.
+func TestCheckpointAndRevocationAreOneAgentWrite(t *testing.T) {
+	r := newRelease(t, nil)
+	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
+	attempts := recordAgentWrites(t, u.opts.Store)
+	if err := update(u, "1.1.0", true); err != nil {
+		t.Fatal(err)
+	}
+	if len(*attempts) != 1 {
+		t.Fatalf("agent.json write attempts: %d, want 1", len(*attempts))
+	}
+	for name, a := range map[string]store.AgentState{"observed write": (*attempts)[0], "saved file": *loadAgent(t, u.opts.Store)} {
+		if a.ReleaseManifest == nil || a.ReleaseManifest.Sequence != 1 || a.ReleaseManifest.SHA256 == "" {
+			t.Fatalf("%s checkpoint: %+v", name, a.ReleaseManifest)
+		}
+		if a.RunningRevocation == nil || a.RunningRevocation.Version != "0.9.0" || a.RunningRevocation.TargetVersion != "1.1.0" {
+			t.Fatalf("%s revocation: %+v", name, a.RunningRevocation)
+		}
+	}
+	requireRevokedCreate(t, u)
+}
+
+// A rejected combined write saves neither part and still closes the create
+// gate for the running process.
+func TestCombinedWriteFailureSavesNothingAndClosesGate(t *testing.T) {
+	r := newRelease(t, nil)
+	u, _, _ := newUpdater(t, r, "0.9.0", &atomic.Bool{})
+	sentinel := errors.New("injected agent.json write failure")
+	attempts := 0
+	t.Cleanup(u.opts.Store.SetAgentWriteHookForTest(func([]byte) error {
+		attempts++
+		if attempts == 1 {
+			return sentinel
+		}
+		return nil
+	}))
+	err := update(u, "1.1.0", true)
+	if !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "running-version revocation") {
+		t.Fatalf("update error: %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("agent.json write attempts: %d, want 1", attempts)
+	}
+	requireRevokedCreate(t, u)
+	a, err := u.opts.Store.LoadAgent()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if a != nil && (a.ReleaseManifest != nil || a.RunningRevocation != nil) {
+		t.Fatalf("partial write: %+v %+v", a.ReleaseManifest, a.RunningRevocation)
+	}
 }

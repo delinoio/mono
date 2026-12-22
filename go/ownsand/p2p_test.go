@@ -376,6 +376,19 @@ func TestSendContextDoneWhileWaitingForSendTurnWritesNothing(t *testing.T) {
 	}
 }
 
+// doneObservedCtx calls observe when a caller asks for Done. The peer send
+// does that only when it starts to wait, so a test learns that the send
+// reached the wait for a held send turn.
+type doneObservedCtx struct {
+	context.Context
+	observe func()
+}
+
+func (c doneObservedCtx) Done() <-chan struct{} {
+	c.observe()
+	return c.Context.Done()
+}
+
 func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -398,10 +411,26 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			s.c.timing.writeAttemptDeadline = 200 * time.Millisecond
+			// The attempt deadline is a manual expiry: the test ends the
+			// attempt after it observed the send at its gate, so neither a
+			// slow start nor message preparation consumes the deadline.
+			expiries := make(chan context.CancelCauseFunc, 1)
+			waitingForTurn := make(chan struct{})
+			signalWaitingForTurn := sync.OnceFunc(func() { close(waitingForTurn) })
+			s.c.timing.attemptContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+				actx, cancelCause := context.WithCancelCause(parent)
+				expiries <- cancelCause
+				cancelAttempt := func() { cancelCause(context.Canceled) }
+				if tc.fragment == 0 {
+					return doneObservedCtx{Context: actx, observe: signalWaitingForTurn}, cancelAttempt
+				}
+				return actx, cancelAttempt
+			}
 			var waiting <-chan struct{}
+			phase := "the send waiting on a full buffer"
 			if tc.fragment == 0 {
 				sess.sendTurn <- struct{}{}
+				waiting, phase = waitingForTurn, "the send waiting for the send turn"
 			} else {
 				waiting = holdSendAt(sess, tc.fragment)
 			}
@@ -422,10 +451,10 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 				_, err := fw.op.p2pAttempt(ctx, sess, req)
 				done <- err
 			}()
-			var workerDone <-chan error = done
-			if waiting != nil {
-				workerDone = requireReady(t, setupCtx, "the send waiting on a full buffer", closed(waiting), done)
-			}
+			workerDone := requireReady(t, setupCtx, phase, closed(waiting), done)
+			// The attempt context exists: the worker passed it to the send.
+			expireAttempt := <-expiries
+			expireAttempt(errAttemptDeadline)
 			err = requireWorker(t, setupCtx, "with the send still blocked", workerDone)
 			if tc.fragment == 0 {
 				sess.releaseSendTurn()
@@ -451,12 +480,13 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 				if sess.isDone() {
 					t.Fatal("the deadline ended the session before any fragment was sent")
 				}
-				if waiting != nil {
+				if tc.fragment > 0 {
 					holdSendAt(sess, 1<<62)
 				}
 			}
 
-			s.c.timing.writeAttemptDeadline = testTiming().writeAttemptDeadline
+			// The follow-up write uses the production attempt context again.
+			s.c.timing.attemptContext = nil
 			want := []byte("after the deadline")
 			if err := s.WriteFileBytes(setupCtx, "/after", want, WriteOptions{}); err != nil {
 				t.Fatalf("write after the deadline: %v", err)
@@ -489,19 +519,8 @@ func TestWriteAttemptDeadlineIncludesPeerReplyWait(t *testing.T) {
 	}
 	// The attempt deadline is a manual expiry: the test ends the attempt
 	// after it observed both phases, so no timer races with the observation.
-	var (
-		mu       sync.Mutex
-		attempts []context.Context
-		expire   context.CancelCauseFunc
-	)
-	s.c.timing.attemptContext = func(parent context.Context) (context.Context, context.CancelFunc) {
-		actx, cancelCause := context.WithCancelCause(parent)
-		mu.Lock()
-		defer mu.Unlock()
-		attempts = append(attempts, actx)
-		expire = cancelCause
-		return actx, func() { cancelCause(context.Canceled) }
-	}
+	recorder := &attemptRecorder{}
+	s.c.timing.attemptContext = recorder.attemptContext
 	sess.sendTurn <- struct{}{}
 	release := sync.OnceFunc(sess.releaseSendTurn)
 	defer release()
@@ -526,11 +545,9 @@ func TestWriteAttemptDeadlineIncludesPeerReplyWait(t *testing.T) {
 		t.Fatalf("the agent did not receive the write: %v", ctx.Err())
 	}
 	// Both phases are observed: the send was admitted and the reply is held.
-	mu.Lock()
-	n, attempt, expireAttempt := len(attempts), attempts[0], expire
-	mu.Unlock()
-	if n != 1 {
-		t.Fatalf("%d attempt contexts for the send and the reply wait, want one shared by both", n)
+	attempt, expireAttempt, err := recorder.single()
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := attempt.Err(); err != nil {
 		t.Fatalf("the attempt context ended before the reply wait: %v", err)
@@ -543,6 +560,75 @@ func TestWriteAttemptDeadlineIncludesPeerReplyWait(t *testing.T) {
 	expireAttempt(errAttemptDeadline)
 	if err := requireWorker(t, ctx, "with the reply still held", workerDone); !errors.Is(err, errAttemptDeadline) {
 		t.Fatalf("attempt: got %v, want errAttemptDeadline", err)
+	}
+}
+
+// attemptRecorder is an attemptContext seam that records each context it
+// creates and ends it only when the test expires it or the attempt cancels it.
+type attemptRecorder struct {
+	mu       sync.Mutex
+	attempts []context.Context
+	expire   context.CancelCauseFunc
+}
+
+func (r *attemptRecorder) attemptContext(parent context.Context) (context.Context, context.CancelFunc) {
+	actx, cancel := context.WithCancelCause(parent)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attempts = append(r.attempts, actx)
+	r.expire = cancel
+	return actx, func() { cancel(context.Canceled) }
+}
+
+// single returns the recorded context and its expiry function. It returns an
+// error that reports the count unless exactly one context was created, so a
+// bypassed or repeated factory call fails the test instead of panicking.
+func (r *attemptRecorder) single() (context.Context, context.CancelCauseFunc, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n := len(r.attempts); n != 1 {
+		return nil, nil, fmt.Errorf("%d attempt contexts for the send and the reply wait, want one shared by both", n)
+	}
+	return r.attempts[0], r.expire, nil
+}
+
+// TestWriteAttemptRecorderReportsContextCount checks that the recorder reports
+// an omitted or repeated factory call, and returns the context of a single one.
+func TestWriteAttemptRecorderReportsContextCount(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		calls int
+		want  string
+	}{
+		{name: "factory omitted", calls: 0, want: "0 attempt contexts"},
+		{name: "one call", calls: 1},
+		{name: "repeated call", calls: 2, want: "2 attempt contexts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			recorder := &attemptRecorder{}
+			var created context.Context
+			for range tc.calls {
+				actx, cancel := recorder.attemptContext(t.Context())
+				defer cancel()
+				created = actx
+			}
+			attempt, expire, err := recorder.single()
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || attempt != nil || expire != nil {
+					t.Fatalf("got %v, %v, want an error with %q and no context", attempt, err, tc.want)
+				}
+				return
+			}
+			if err != nil || attempt != created || expire == nil {
+				t.Fatalf("got %v, %v, want the created context", attempt, err)
+			}
+			expire(errAttemptDeadline)
+			if cause := context.Cause(attempt); !errors.Is(cause, errAttemptDeadline) {
+				t.Fatalf("cause = %v, want errAttemptDeadline", cause)
+			}
+		})
 	}
 }
 

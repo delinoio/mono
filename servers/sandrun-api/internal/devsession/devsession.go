@@ -651,12 +651,14 @@ func resolvePath(guest sandrunv1.GuestOs, workspace, path string) (string, error
 		return workspace, nil
 	}
 	if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
-		driveRooted := len(path) >= 3 && isLetter(path[0]) && path[1] == ':' && isWindowsPathSeparator(path[2])
+		driveRooted := isWindowsDriveRooted(path)
 		unc := len(path) >= 2 && isWindowsPathSeparator(path[0]) && isWindowsPathSeparator(path[1])
 		// A root local device path (`\??\C:\...`) is fully qualified and
-		// has to reach OwnSand unchanged; the case-sensitive prefix mirrors
-		// the OwnSand path validation.
-		rootLocalDevice := strings.HasPrefix(path, `\??\`)
+		// has to reach OwnSand unchanged. The case-sensitive prefix mirrors
+		// the OwnSand path validation. Without a rooted drive after the
+		// prefix, the path stays relative, like in the SandRun Go SDK.
+		rest, device := strings.CutPrefix(path, `\??\`)
+		rootLocalDevice := device && isWindowsDriveRooted(rest)
 		if driveRooted || unc || rootLocalDevice {
 			return path, nil
 		}
@@ -666,6 +668,12 @@ func resolvePath(guest sandrunv1.GuestOs, workspace, path string) (string, error
 		return path, nil
 	}
 	return strings.TrimRight(workspace, "/") + "/" + path, nil
+}
+
+// isWindowsDriveRooted reports whether path starts with a drive letter, a
+// colon and a path separator.
+func isWindowsDriveRooted(path string) bool {
+	return len(path) >= 3 && isLetter(path[0]) && path[1] == ':' && isWindowsPathSeparator(path[2])
 }
 
 func isWindowsPathSeparator(c byte) bool { return c == '\\' || c == '/' }

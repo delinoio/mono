@@ -42,8 +42,8 @@ export function SessionStateBadge({ session }: { session: Session }) {
 }
 
 /**
- * The scheduled deletion time of a paused session, when the
- * paused-session retention is limited.
+ * The scheduled deletion time of a paused session, when it has one. A time
+ * that was scheduled before the retention changed to unlimited remains.
  */
 export function scheduledDeletionText(
   session: Session,

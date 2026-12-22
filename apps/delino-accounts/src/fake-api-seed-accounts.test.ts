@@ -16,6 +16,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { walkPages } from "./testing/walk-pages.ts";
 
 const SEEDED_NAME = "Account 0001";
 
@@ -166,14 +167,15 @@ describe("fake ListBillingAccounts ordering", () => {
 
     const names: string[] = [];
     const tokens: string[] = [];
-    let pageToken = "";
-    do {
-      const page = await client.listBillingAccounts({ pageSize: 1, pageToken });
-      expect(page.billingAccounts).toHaveLength(1);
-      names.push(page.billingAccounts[0].name);
-      tokens.push(page.nextPageToken);
-      pageToken = page.nextPageToken;
-    } while (pageToken !== "");
+    await walkPages(
+      3,
+      (pageToken) => client.listBillingAccounts({ pageSize: 1, pageToken }),
+      (page) => {
+        expect(page.billingAccounts).toHaveLength(1);
+        names.push(page.billingAccounts[0].name);
+        tokens.push(page.nextPageToken);
+      },
+    );
 
     expect(names).toEqual(["B", "C", "A"]);
     expect(tokens.slice(0, -1).every((token) => token !== "")).toBe(true);

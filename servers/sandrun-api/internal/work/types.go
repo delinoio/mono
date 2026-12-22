@@ -10,6 +10,29 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 )
 
+// WaitTimer is the timer of one driver wait. The driver creates one timer per
+// wait and stops it when the wait ends, whatever ended it.
+type WaitTimer interface {
+	// C delivers the expiry of the wait.
+	C() <-chan time.Time
+	// Stop releases the timer. It is safe to call after expiry.
+	Stop()
+}
+
+// WaitTimerFactory creates a WaitTimer that expires after d. Integration
+// fixtures use it to observe the requested duration and to deliver the expiry
+// at a chosen moment.
+type WaitTimerFactory func(d time.Duration) WaitTimer
+
+// systemWaitTimer is the production WaitTimer, a time.Timer.
+type systemWaitTimer struct{ t *time.Timer }
+
+func (s systemWaitTimer) C() <-chan time.Time { return s.t.C }
+func (s systemWaitTimer) Stop()               { s.t.Stop() }
+
+// defaultWaitTimer is the factory that production uses.
+func defaultWaitTimer(d time.Duration) WaitTimer { return systemWaitTimer{t: time.NewTimer(d)} }
+
 // Source is who sent the demand of a request. Together with the source key
 // it is unique per organization.
 type Source int16

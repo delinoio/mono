@@ -36,7 +36,8 @@ const SelectorNames = [
 ];
 
 function skillText() {
-  return readFileSync(skillPath, "utf8");
+  // A Windows checkout can convert the file to CRLF line endings.
+  return readFileSync(skillPath, "utf8").replace(/\r\n/g, "\n");
 }
 
 function shBlocks() {
@@ -223,6 +224,56 @@ test(
     });
   },
 );
+
+test("shell requirements and the Windows path come before the first command", () => {
+  const text = skillText();
+  const requirements = text.slice(
+    text.indexOf("## 1. Check the prerequisites"),
+    text.indexOf("```"),
+  );
+  for (const required of [
+    "POSIX shell",
+    "`env -u`",
+    "`sed`",
+    "`head`",
+    "`tr`",
+    "`node`",
+    "`openssl`",
+    "PowerShell and Command Prompt cannot run these commands",
+    "Git Bash",
+    // Without this, Git Bash rewrites the folder of every `--path` argument.
+    "`export MSYS2_ARG_CONV_EXCL='--path='`",
+  ]) {
+    assert.ok(requirements.includes(required), `missing: ${required}`);
+  }
+});
+
+test("the letter-case check prints only the names of selector variants", () => {
+  const block = shBlocks().find((text) => text.includes("name.toUpperCase()"));
+  assert.ok(block, "the skill documents a letter-case check");
+  const script = block.slice(block.indexOf("'") + 1, block.lastIndexOf("'"));
+  const run = (variables) => {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !SelectorNames.includes(name.toUpperCase()),
+      ),
+    );
+    return spawnSync(process.execPath, ["-e", script], {
+      encoding: "utf8",
+      env: { ...env, ...variables },
+    });
+  };
+
+  const variant = run({ Infisical_Token: SecretValue });
+  assert.equal(variant.status, 0, variant.stderr);
+  assert.equal(variant.stdout, "Infisical_Token\n");
+  assert.equal(variant.stderr, "");
+
+  // The exact spellings need no action, because `env -u` removes them.
+  const exact = run({ INFISICAL_TOKEN: SecretValue, TOKEN: SecretValue });
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(exact.stdout, "");
+});
 
 test("every documented CLI command clears the project and token selectors", () => {
   const prefix = SelectorNames.map((name) => `-u ${name}`).join(" ");

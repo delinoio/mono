@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -48,6 +49,10 @@ func TestAwaitNativeCallReturnsPromptlyOnCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		release := make(chan struct{})
+		// Release the held call also when an assertion fails, so that the
+		// failure is not hidden behind a blocked goroutine.
+		releaseCall := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(releaseCall)
 		started := make(chan struct{})
 		finished := make(chan struct{})
 		errc := make(chan error, 1)
@@ -60,7 +65,12 @@ func TestAwaitNativeCallReturnsPromptlyOnCancel(t *testing.T) {
 			})
 			errc <- err
 		}()
-		<-started
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("awaitNativeCall did not start the native call")
+		}
 		cancel()
 		// Every goroutine of the bubble is blocked: the caller has returned
 		// without the native call finishing. Fake time does not advance, so
@@ -83,7 +93,7 @@ func TestAwaitNativeCallReturnsPromptlyOnCancel(t *testing.T) {
 		// quiescent again the callback has returned and its worker goroutine
 		// has published the result and exited; a worker still blocked makes
 		// synctest.Test fail when this function returns.
-		close(release)
+		releaseCall()
 		synctest.Wait()
 		select {
 		case <-finished:
@@ -95,16 +105,35 @@ func TestAwaitNativeCallReturnsPromptlyOnCancel(t *testing.T) {
 
 func TestAwaitNativeCallReturnsCauseOnDeadline(t *testing.T) {
 	t.Parallel()
+	// bound only limits how long a broken awaitNativeCall can hang the test.
+	const bound = 10 * time.Second
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	release := make(chan struct{})
-	defer close(release)
-	_, err := awaitNativeCall(ctx, func() (int, error) {
-		<-release
-		return 0, nil
-	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v; want context.DeadlineExceeded", err)
+	releaseCall := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseCall)
+	started := make(chan struct{})
+	errc := make(chan error, 1)
+	go func() {
+		_, err := awaitNativeCall(ctx, func() (int, error) {
+			close(started)
+			<-release
+			return 0, nil
+		})
+		errc <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(bound):
+		t.Fatal("awaitNativeCall did not start the native call")
+	}
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v; want context.DeadlineExceeded", err)
+		}
+	case <-time.After(bound):
+		t.Fatal("awaitNativeCall did not return after the deadline while the native call was held")
 	}
 }
 

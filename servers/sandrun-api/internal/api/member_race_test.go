@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -40,34 +41,38 @@ func testConcurrentAdminMembershipChanges(t *testing.T, removes [2]bool) {
 	defer cancel()
 
 	holder := holdTx(t, env, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID)
-	run := func(i int) <-chan error {
-		done := make(chan error, 1)
-		go func() {
-			client := env.User(admins[i]).Member
-			target := admins[1-i]
-			if removes[i] {
-				_, err := client.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{
+	run := func(i int) *stagedCall[struct{}] {
+		target := admins[1-i]
+		if removes[i] {
+			return startStagedCall(ctx, fmt.Sprintf("RemoveMember by %s", admins[i]), func(ctx context.Context) (struct{}, error) {
+				_, err := env.User(admins[i]).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{
 					OrganizationId: org.ID, UserId: target,
 				}))
-				done <- err
-				return
-			}
-			_, err := client.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
+				return struct{}{}, err
+			})
+		}
+		return startStagedCall(ctx, fmt.Sprintf("UpdateMemberRole by %s", admins[i]), func(ctx context.Context) (struct{}, error) {
+			_, err := env.User(admins[i]).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
 				OrganizationId: org.ID, UserId: target, Role: sandrunv1.Role_ROLE_MEMBER,
 			}))
-			done <- err
-		}()
-		return done
+			return struct{}{}, err
+		})
 	}
-	// Both requests must pass their initial authorization before either can write.
+	// Both requests must pass their initial authorization before either can write. Each wait
+	// also watches the started requests, so a request that returns early is reported with its
+	// own result and not as a missing lock observation.
 	const orgLock = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	first := run(0)
-	firstPID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: orgLock})
+	firstPID := waitForLockWaiterOrResult(t, ctx, env, holder, lockWait{blockerPID: holder.pid, queryPrefix: orgLock},
+		"first membership request staging", first)
 	second := run(1)
-	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: orgLock, excludeWaiterPID: firstPID})
+	waitForLockWaiterOrResult(t, ctx, env, holder, lockWait{blockerPID: holder.pid, queryPrefix: orgLock, excludeWaiterPID: firstPID},
+		"second membership request staging", first, second)
 	holder.commit()
 
-	results := [2]error{<-first, <-second}
+	_, firstErr := first.wait()
+	_, secondErr := second.wait()
+	results := [2]error{firstErr, secondErr}
 	if (results[0] == nil) == (results[1] == nil) {
 		t.Fatalf("want one successful change, got %v and %v", results[0], results[1])
 	}

@@ -87,6 +87,8 @@ func TestCanonical(t *testing.T) {
 		{"https://[1:2:3:4:5:6:0:0]", "https://[1:2:3:4:5:6::]", true},
 		{"https://[0:0:3:4:5:6:7:8]", "https://[::3:4:5:6:7:8]", true},
 		{"https://[2001:db8::1]:80", "https://[2001:db8::1]:80", true},
+		{"https://[2001:db8::1:8443]", "https://[2001:db8::1:8443]", true},
+		{"https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443", true},
 		{"http://[::1]:0080", "http://[::1]", true},
 		{"https://[::192.0.2.1]", "https://[::c000:201]", true},
 		{"https://[64:ff9b::192.0.2.33]", "https://[64:ff9b::c000:221]", true},
@@ -112,8 +114,29 @@ func TestCanonical(t *testing.T) {
 			t.Errorf("Canonical(host %q) = %q, %v; want rejection", host, got, ok)
 		}
 	}
+	// A browser requires brackets around an IPv6 address. url.URL.Port takes the
+	// last decimal group as a port, so the rest still looks like an address.
+	for _, host := range []string{"2001:db8::1:8443", "2001:db8::1", "::1", "2001:db8::a", "host:name:443"} {
+		if got, ok := Canonical(&url.URL{Scheme: "https", Host: host}); got != "" || ok {
+			t.Errorf("Canonical(host %q) = %q, %v; want rejection", host, got, ok)
+		}
+	}
 	if got, ok := Canonical(nil); got != "" || ok {
 		t.Errorf("Canonical(nil) = %q, %v", got, ok)
+	}
+}
+
+// TestCanonicalUnbracketedIPv6FromParse checks that Canonical rejects a parsed
+// bracketless IPv6 address also when url.Parse is lenient about colons.
+func TestCanonicalUnbracketedIPv6FromParse(t *testing.T) {
+	t.Setenv("GODEBUG", "urlstrictcolons=0")
+	const in = "https://2001:db8::1:8443"
+	u, err := url.Parse(in)
+	if err != nil {
+		t.Fatalf("url.Parse(%q) = %v", in, err)
+	}
+	if got, ok := Canonical(u); got != "" || ok {
+		t.Errorf("Canonical(%q) = %q, %v; want rejection", in, got, ok)
 	}
 }
 

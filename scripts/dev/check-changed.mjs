@@ -16,12 +16,15 @@
 // Differences from CI, by design: Go vet, lint and tests run only for the
 // changed Go packages when every changed Go input is a `.go` file of a package
 // that still exists, and the e2e suites run only with `--e2e`. CI still runs
-// the whole Go module and the selected e2e suites.
+// the whole Go module and the selected e2e suites. A changed Go package that
+// has no file in the build of this host (for example a Windows-only package on
+// Linux) is skipped; CI covers it on the hosts that build it.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { splitBatches } from "../ci/format-changed.mjs";
 import {
   isE2eInput,
   isGoInput,
@@ -107,17 +110,118 @@ export function changedPaths(root, base, head, env = process.env) {
 }
 
 // The Go source files of a snapshot commit: tracked files that still exist
-// and untracked files, without gitlinks and symbolic links.
+// and untracked files, without gitlinks and symbolic links. Each has its path
+// and the object ID of its content.
 export function snapshotGoFiles(root, head, env = process.env) {
   return git(root, ["ls-tree", "-r", "-z", head], env)
     .split("\0")
     .filter(Boolean)
-    .map((entry) => ({
-      mode: entry.slice(0, entry.indexOf(" ")),
-      path: entry.slice(entry.indexOf("\t") + 1),
-    }))
+    .map((entry) => {
+      // `<mode> <type> <object ID>\t<path>`
+      const tab = entry.indexOf("\t");
+      const [mode, , oid] = entry.slice(0, tab).split(" ");
+      return { mode, oid, path: entry.slice(tab + 1) };
+    })
     .filter(({ mode, path }) => mode.startsWith("100") && path.endsWith(".go"))
-    .map(({ path }) => path);
+    .map(({ oid, path }) => ({ oid, path }));
+}
+
+const MaxOutputBytes = 1024 * 1024 * 1024;
+
+// The contents of the blobs `oids`, in the same order.
+function readBlobs(root, oids, env) {
+  const output = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: root,
+    env,
+    input: oids.map((oid) => `${oid}\n`).join(""),
+    maxBuffer: MaxOutputBytes,
+  });
+  let offset = 0;
+  return oids.map((oid) => {
+    const headerEnd = output.indexOf("\n", offset);
+    const [, type, size] = output
+      .toString("utf8", offset, headerEnd)
+      .split(" ");
+    if (type !== "blob") throw new Error(`cannot read the blob ${oid}`);
+    const start = headerEnd + 1;
+    const end = start + Number(size);
+    offset = end + 1;
+    return output.subarray(start, end);
+  });
+}
+
+// Runs `gofmt -l` on the Go files of the snapshot commit `head`, prints the
+// unformatted paths and returns whether every file is formatted.
+//
+// It checks a copy of the committed content, not the working tree: Git for
+// Windows with `core.autocrlf=true` checks files out with CRLF line endings,
+// which gofmt reports as unformatted, while the commit (and CI) has LF. It
+// starts gofmt directly, so it needs no POSIX shell, in batches that fit the
+// Windows command line limit.
+export function checkGoFormat(
+  root,
+  head,
+  { env = process.env, stdout = process.stdout } = {},
+) {
+  const files = snapshotGoFiles(root, head, env);
+  if (files.length === 0) return true;
+  const contents = readBlobs(
+    root,
+    files.map(({ oid }) => oid),
+    env,
+  );
+  const directory = mkdtempSync(join(tmpdir(), "check-changed-gofmt-"));
+  try {
+    for (const [index, { path }] of files.entries()) {
+      const target = join(directory, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, contents[index]);
+    }
+    let formatted = true;
+    // `--` keeps a path that starts with `-` from being read as a flag.
+    const fixedArgs = ["-l", "--"];
+    const batches = splitBatches(
+      "gofmt",
+      fixedArgs,
+      files.map(({ path }) => path),
+      { maxPaths: 1000 },
+    );
+    for (const batch of batches) {
+      const result = spawnSync("gofmt", [...fixedArgs, ...batch], {
+        cwd: directory,
+        env,
+        encoding: "utf8",
+        maxBuffer: MaxOutputBytes,
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      if (result.error) throw result.error;
+      stdout.write(result.stdout);
+      if (result.status !== 0 || result.stdout !== "") formatted = false;
+    }
+    return formatted;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+// The `spawnSync` arguments that start a step command.
+//
+// Workaround: Windows installations have pnpm as a `pnpm.cmd` shim, and only
+// cmd.exe can start it; without a shell, `spawnSync` fails with ENOENT. Scope:
+// pnpm steps on Windows. The command line is not quoted, so an argument that
+// cmd.exe could interpret is rejected. Remove this when Node.js can start a
+// `.cmd` shim without a shell, or when every supported installation has
+// `pnpm.exe`.
+export function spawnArguments(command, platform = process.platform) {
+  const [executable, ...args] = command;
+  if (platform !== "win32" || executable !== "pnpm") {
+    return [executable, args, {}];
+  }
+  const unsafe = command.find((part) => !/^[\w@./:=[\]-]+$/.test(part));
+  if (unsafe !== undefined) {
+    throw new Error(`cannot pass ${JSON.stringify(unsafe)} to cmd.exe`);
+  }
+  return [command.join(" "), [], { shell: true }];
 }
 
 // The Go package patterns to vet, lint and test. A changed `.go` file selects
@@ -137,6 +241,56 @@ export function changedGoPackages(paths, hasGoFiles) {
   return [...directories]
     .sort()
     .map((directory) => (directory === "." ? "." : `./${directory}`));
+}
+
+// The output lines of `go list -e`, or `null` when the go command fails.
+function goList(root, template, patterns, env) {
+  const result = spawnSync("go", ["list", "-e", "-f", template, ...patterns], {
+    cwd: root,
+    encoding: "utf8",
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : null;
+}
+
+// Prints a package whose Go files are all excluded from the build of this host
+// (GOOS, GOARCH, cgo and build tags). A file that cannot be parsed is in
+// InvalidGoFiles, so a broken package stays selected and fails in the Go steps.
+const excludedPackage =
+  "{{if and .IgnoredGoFiles (not .GoFiles) (not .CgoFiles) (not .TestGoFiles) (not .XTestGoFiles) (not .InvalidGoFiles)}}{{.ImportPath}}\t{{.Dir}}{{end}}";
+
+const packageImports = ["Imports", "TestImports", "XTestImports"]
+  .map((field) => `{{range .${field}}}{{println .}}{{end}}`)
+  .join("");
+
+// Splits the changed package patterns into the ones that this host can load
+// and the skipped ones. An explicit argument for a package without a file in
+// the build of this host (a Windows-only package on Linux) fails `go vet`,
+// golangci-lint and `go test`. A package of this host that imports such a
+// package no longer builds, for example after the change removed the last file
+// for this host, and only the whole module reports that. When the go command
+// fails, every pattern stays selected, so the Go steps report the failure.
+export function hostGoPackages(root, patterns, env = process.env) {
+  const all = { packages: patterns, skipped: [] };
+  if (patterns.length === 0 || patterns.includes("./...")) return all;
+  const excluded = goList(root, excludedPackage, patterns, env);
+  if (!excluded?.length) return all;
+  const imports = goList(root, packageImports, ["./..."], env);
+  if (!imports) return all;
+  const imported = new Set(imports);
+  const skipped = [];
+  for (const line of excluded) {
+    const [importPath, directory] = line.split("\t");
+    if (imported.has(importPath)) return { packages: ["./..."], skipped: [] };
+    const path = relative(root, directory).split(sep).join("/");
+    skipped.push(path ? `./${path}` : ".");
+  }
+  return {
+    packages: patterns.filter((pattern) => !skipped.includes(pattern)),
+    skipped,
+  };
 }
 
 // A path inside one workspace package directory.
@@ -171,19 +325,10 @@ export function workspaceFilter(paths, base, e2e = false) {
 }
 
 // The steps for a planner selection. `goPackages` are the changed Go
-// packages; `goFiles` are the Go files of the snapshot; `paths` are the
-// changed paths. A step with `input` receives it on standard input.
+// packages; `paths` are the changed paths.
 export function selectSteps(
   selection,
-  {
-    base,
-    head,
-    paths,
-    goPackages,
-    goFiles = [],
-    e2e = false,
-    allowUntested = false,
-  },
+  { base, head, paths, goPackages, e2e = false, allowUntested = false },
 ) {
   const steps = [
     {
@@ -227,17 +372,10 @@ export function selectSteps(
     });
   }
   if (selection.go) {
-    // The file list comes from the snapshot, not from the index: an
-    // unstaged deletion must not reach gofmt, and an untracked file must.
-    steps.push({
-      step: Step.GoFormat,
-      command: [
-        "sh",
-        "-c",
-        'out=$(xargs -0 --no-run-if-empty gofmt -l) && test -z "$out" || { echo "$out"; exit 1; }',
-      ],
-      input: goFiles.join("\0"),
-    });
+    // `main` runs this step with `checkGoFormat`, which takes the file list
+    // from the snapshot, not from the index: an unstaged deletion must not
+    // reach gofmt, and an untracked file must.
+    steps.push({ step: Step.GoFormat, command: ["gofmt", "-l"] });
     if (goPackages.length > 0) {
       steps.push({ step: Step.GoVet, command: ["go", "vet", ...goPackages] });
       steps.push({
@@ -321,6 +459,26 @@ export function selectSteps(
   return steps;
 }
 
+// Runs one step and returns whether it passed.
+function runStep(step, command, { root, head, stdout }) {
+  try {
+    if (step === Step.GoFormat) return checkGoFormat(root, head, { stdout });
+    const [file, args, options] = spawnArguments(command);
+    const result = spawnSync(file, args, {
+      ...options,
+      cwd: root,
+      stdio: "inherit",
+    });
+    if (result.error) throw result.error;
+    return result.status === 0;
+  } catch (error) {
+    stdout.write(
+      `check_changed_step_error step=${step} error=${JSON.stringify(error.message)}\n`,
+    );
+    return false;
+  }
+}
+
 export function main(argv, { stdout = process.stdout } = {}) {
   const { values } = parseArgs({
     args: argv,
@@ -342,35 +500,35 @@ export function main(argv, { stdout = process.stdout } = {}) {
     git(root, ["ls-tree", "--name-only", head, `${directory}/`])
       .split("\n")
       .some((name) => name.endsWith(".go"));
+  const goPackages = hostGoPackages(root, changedGoPackages(paths, hasGoFiles));
   const steps = selectSteps(selection, {
     base,
     head,
     paths,
-    goPackages: changedGoPackages(paths, hasGoFiles),
-    goFiles: snapshotGoFiles(root, head),
+    goPackages: goPackages.packages,
     e2e: values.e2e ?? false,
     allowUntested: values["allow-untested"] ?? false,
   });
   stdout.write(
     `${JSON.stringify({ event: "check_changed_plan", base, head, changed: paths.length, selection, steps: steps.map((s) => s.step) })}\n`,
   );
+  if (goPackages.skipped.length > 0) {
+    stdout.write(
+      `check_changed_note reason=no-go-files-for-host skipped=${goPackages.skipped.join(",")}; CI checks them on the hosts that build them\n`,
+    );
+  }
   if (selection.e2e && !values.e2e) {
     stdout.write(
       "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",
     );
   }
   const failed = [];
-  for (const { step, command, input } of steps) {
+  for (const { step, command } of steps) {
     stdout.write(
       `check_changed_step step=${step} command=${JSON.stringify(command.join(" "))}\n`,
     );
     if (values["dry-run"]) continue;
-    const result = spawnSync(command[0], command.slice(1), {
-      cwd: root,
-      input,
-      stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
-    });
-    if (result.status !== 0) failed.push(step);
+    if (!runStep(step, command, { root, head, stdout })) failed.push(step);
   }
   if (failed.length > 0) {
     stdout.write(`check_changed_failed steps=${failed.join(",")}\n`);

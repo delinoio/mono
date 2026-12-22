@@ -16,7 +16,7 @@ import (
 )
 
 func TestTTLExpiry(t *testing.T) {
-	e := newEnv(t)
+	e, ends := newTickEndEnv(t)
 	idle := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	maxed := e.create(10*time.Minute, 20*time.Minute).GetSandboxId()
 	busy := e.create(10*time.Minute, time.Hour).GetSandboxId()
@@ -29,7 +29,11 @@ func TestTTLExpiry(t *testing.T) {
 	e.ex.running[maxed] = true
 	e.ex.mu.Unlock()
 	e.clk.Advance(11 * time.Minute)
-	e.m.Tick(context.Background(), false)
+	// Count the claims during the Tick call. A state read afterwards cannot
+	// tell which tick scheduled a teardown, because the worker runs later.
+	if scheduled := ends.tick(e, idle, false); scheduled != 1 {
+		t.Fatalf("first Tick scheduled %d ends, want 1 (the idle sandbox)", scheduled)
+	}
 	waitState(t, e.m, idle, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	if r := endReason(e.m, idle); r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
 		t.Fatalf("idle reason %v", r)
@@ -68,10 +72,14 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	id := cmd.GetSandboxId()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	done := make(chan error, 1)
+	type createResult struct {
+		entry *ownsandv1.SandboxStateEntry
+		err   error
+	}
+	done := make(chan createResult, 1)
 	go func() {
-		_, err := e.m.Create(ctx, cmd)
-		done <- err
+		entry, err := e.m.Create(ctx, cmd)
+		done <- createResult{entry: entry, err: err}
 	}()
 	select {
 	case <-e.rt.createStarted:
@@ -81,8 +89,13 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	e.clk.Advance(2 * time.Hour)
 	e.m.Tick(ctx, false)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	if err := <-done; err != nil {
-		t.Fatalf("create returned an error while Tick owned expiry: %v", err)
+	result := <-done
+	if result.err != nil {
+		t.Fatalf("create returned an error while Tick owned expiry: %v", result.err)
+	}
+	// Tick owns the end, so Create returns the saved CREATING entry.
+	if result.entry.GetSandboxId() != id || result.entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("create returned entry %v, want sandbox %s in CREATING", result.entry, id)
 	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)

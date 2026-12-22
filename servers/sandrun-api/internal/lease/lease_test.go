@@ -1455,7 +1455,16 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 	b := &Lease{DB: database, InstanceID: "b", Logger: logger}
 	draining := make(chan struct{})
 	releaseWrite := sync.OnceFunc(func() { close(draining) })
-	written := make(chan error, 1)
+	// The simulated server write runs in one goroutine that only the second
+	// renewal call launches. It stores its result in writeErr and then closes
+	// writeDone once, so the renewal call, the test body and the cleanup all
+	// wait on the same signal. The write uses the test's database pool, so
+	// cleanup must join it before the fixture closes the pool.
+	var (
+		writeLaunched atomic.Bool
+		writeErr      error
+		writeDone     = make(chan struct{})
+	)
 	var calls atomic.Int32
 	var renewalCancelled atomic.Bool
 	a.renew = func(ctx context.Context) (bool, error) {
@@ -1469,15 +1478,21 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 		// The second call is in flight when the drain starts. The server
 		// holds the write until the test releases it, whether or not the
 		// client still waits.
+		writeLaunched.Store(true)
 		go func() {
+			defer close(writeDone)
 			<-draining
-			_, err := a.TryAcquire(context.Background())
-			written <- err
+			// The write has its own deadline, so that a stuck database call
+			// still returns and releases the waiters on writeDone. It does
+			// not derive from the renewal context: the server write outlives
+			// the client cancellation.
+			writeCtx, cancelWrite := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelWrite()
+			_, writeErr = a.TryAcquire(writeCtx)
 		}()
 		select {
-		case err := <-written:
-			written <- err
-			return err == nil, err
+		case <-writeDone:
+			return writeErr == nil, writeErr
 		case <-ctx.Done():
 			renewalCancelled.Store(true)
 			return false, ctx.Err()
@@ -1486,7 +1501,18 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { releaseWrite(); cancel(); <-done })
+	// Registered before any assertion that can end the test after Run starts.
+	// After Run is joined no renewal call can start, so whether the second
+	// call launched the writer is final and the join below cannot wait for a
+	// writer that never starts. The writer is bounded by its own deadline.
+	t.Cleanup(func() {
+		releaseWrite()
+		cancel()
+		<-done
+		if writeLaunched.Load() {
+			<-writeDone
+		}
+	})
 	waitForHeld(t, ctx, a, done)
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	// Start the shutdown while the server write is still gated, so that the
@@ -1505,8 +1531,9 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 	releaseWrite()
 	awaitLeaseEvent(t, done, "lease release after the renewal finished")
 	// Wait for the server write, so that a write after the deletion is seen.
-	if err := <-written; err != nil {
-		t.Fatalf("server write of the renewal: %v", err)
+	awaitLeaseEvent(t, writeDone, "the server write of the renewal")
+	if writeErr != nil {
+		t.Fatalf("server write of the renewal: %v", writeErr)
 	}
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("%d renewal calls, want 2", n)

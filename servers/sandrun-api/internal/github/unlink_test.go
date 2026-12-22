@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,14 +16,18 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestUnlinkWaitsForJITRegistration(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusNoContent, http.StatusUnprocessableEntity, http.StatusServiceUnavailable, http.StatusNotFound} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{})
+			// The gated JIT request keeps one application connection while the test
+			// needs another.
+			w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 			inst := w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 			// While the JIT request and the unlink are staged they can hold
@@ -149,7 +154,9 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	t.Parallel()
 	// Dispatch runs only on demand so a background pass cannot race the
 	// unlink under test. The reconciler still runs, as in unlinkWorld.
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// The paused unlink and the second JIT start keep application connections
+	// while the test continues to use the pool.
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 	ctx, cancel := context.WithCancel(t.Context())
 	reconcilerDone := make(chan struct{})
 	go func() {
@@ -538,19 +545,20 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	}
 }
 
-func unlinkWorld(t *testing.T, queuedJobs bool) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
+func unlinkWorld(t *testing.T, queuedJobs bool, options ...testenv.Option) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
 	t.Helper()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, options...)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = w.l.Engine.RunReconciler(ctx)
 	}()
-	t.Cleanup(func() {
+	w.stopReconciler = sync.OnceFunc(func() {
 		cancel()
 		<-done
 	})
+	t.Cleanup(w.stopReconciler)
 	inst := w.link(t, 501, "acme")
 	if queuedJobs {
 		w.createProfile(t, ghProfile("linux", 0))
@@ -737,6 +745,11 @@ func TestUnlinkSettlesPendingDeletingRegistration(t *testing.T) {
 	}
 	if _, ok := w.gh.RunnerByName(registered.Name); !ok {
 		t.Fatal("unlink lost the GitHub registration of the DELETING runner")
+	}
+	if !slices.ContainsFunc(w.os.Sandboxes(w.osOrg), func(sb *ownsandv1.Sandbox) bool {
+		return sb.GetSandboxId() == second.GetOwnsandSandboxId() && !ownsand.IsTerminal(sb.GetState())
+	}) {
+		t.Fatal("unlink did not keep the sandbox of the DELETING runner")
 	}
 	var removed bool
 	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT registration_removed FROM github_runners WHERE runner_id = $1", second.GetRunnerId()).Scan(&removed); err != nil || removed {

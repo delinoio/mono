@@ -23,6 +23,10 @@ import {
   shouldInstallMobileIcons,
   syncMobileIcons,
 } from "./mobile-icons.mjs";
+import {
+  assertNoNoticeConflict,
+  WINDOWS_NOTICE_TARGETS,
+} from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
 import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
 
@@ -85,9 +89,9 @@ function requestsCustomPngSizes(options) {
 // The pinned CLI's mobile init leaves the Tauri template artwork in the
 // generated projects, and its `icon` command writes an iOS marketing icon with
 // an alpha channel that Apple rejects. Apply the tracked DeliDev icons after a
-// successful init of a newly created host, of a host whose earlier init did not
-// finish installing them (a pending marker, set before the CLI creates the host
-// and cleared after the verified install), or of any host with
+// successful init of a newly created host, of a host whose earlier install did
+// not finish (a pending marker, set before the CLI creates the host or a
+// refresh runs and cleared after the verified install), or of any host with
 // DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
 // `icon` that writes it (not `icon --png`, which only writes custom sizes).
 // Remove this when the pinned CLI does both itself.
@@ -371,18 +375,20 @@ function batchQuote(value) {
   return `"${value.replaceAll("%", "%%")}"`;
 }
 
-// Adding a nested object to a CLI patch can replace an earlier null.
-// Clear the corresponding base fields explicitly in that case.
+// Adding a nested object to a CLI patch can replace an earlier clear: a null,
+// or an empty list such as `bundle.resources: []`. Clear the corresponding base
+// fields explicitly in that case.
 function preserveClears(base, override, additions) {
   if (typeof additions !== "object" || additions === null) return additions;
-  const patch =
-    override === null
-      ? Object.fromEntries(Object.keys(base ?? {}).map((key) => [key, null]))
-      : Object.create(null);
+  const cleared =
+    override === null || (Array.isArray(override) && override.length === 0);
+  const patch = cleared
+    ? Object.fromEntries(Object.keys(base ?? {}).map((key) => [key, null]))
+    : Object.create(null);
   for (const [key, value] of Object.entries(additions)) {
     patch[key] = preserveClears(
       base?.[key],
-      override === null ? null : override?.[key],
+      cleared ? null : override?.[key],
       value,
     );
   }
@@ -390,8 +396,9 @@ function preserveClears(base, override, additions) {
 }
 
 // Resolves { status, terminated }. `terminated` is false when a cancellation
-// could not verify that the CLI's process group ended, so the caller must keep
-// the files that a surviving process may still use.
+// could not verify that the CLI's process group (on Windows, its process tree)
+// ended, so the caller must keep the files that a surviving process may still
+// use.
 async function runPatchedCli(cli, args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
@@ -445,15 +452,21 @@ async function runNoticeBuild(
   // Tauri reads its file mappings before Cargo downloads CEF. Stage the files
   // in a private directory after the download and before Tauri bundles the app.
   const windows = platformName === "windows";
-  if (windows && Array.isArray(config?.bundle?.resources)) {
+  const resources = config?.bundle?.resources;
+  if (windows && Array.isArray(resources)) {
     // The notices are mapped through the map form of bundle.resources, which
     // cannot be combined with the list form.
-    if (config.bundle.resources.length > 0) {
+    if (resources.length > 0) {
       throw new Error(
         'Cannot add the CEF notices to the list form of bundle.resources; use the map form {"source": "target"}',
       );
     }
   }
+  const callerResources =
+    windows && !Array.isArray(resources) ? (resources ?? {}) : {};
+  // Fail before the build for the sources that already exist. The notice helper
+  // checks again for the files that the build or the caller's hook creates.
+  assertNoNoticeConflict(callerResources, tauriSourceDir);
   // The Windows bundler resolves absolute resource paths against the drive of
   // its working directory (src-tauri), so stage below src-tauri/target, which
   // Git ignores, instead of the user's temporary directory that can be on
@@ -461,8 +474,8 @@ async function runNoticeBuild(
   const stagingRoot = windows ? join(tauriSourceDir, "target") : tmpdir();
   if (windows) mkdirSync(stagingRoot, { recursive: true });
   const noticeDir = mkdtempSync(join(stagingRoot, "delidev-cef-"));
-  // Keep the staging directory when a canceled CLI group could not be verified
-  // as ended, because a surviving hook may still read it.
+  // Keep the staging directory when a canceled CLI group or tree could not be
+  // verified as ended, because a surviving hook may still read it.
   let retainNoticeDir = false;
   try {
     const build = config?.build ?? {};
@@ -497,6 +510,7 @@ async function runNoticeBuild(
         .filter(Boolean)
         .join(delimiter);
       if (custom) extraEnv.DELIDEV_CEF_CALLER_HOOK = custom;
+      extraEnv.DELIDEV_CEF_CALLER_RESOURCES = JSON.stringify(callerResources);
       script = launcher;
     } else {
       const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
@@ -522,10 +536,12 @@ async function runNoticeBuild(
       // directory. Map the staged files by their file names; a map target
       // that names a file is the destination of that file.
       additions.bundle = {
-        resources: {
-          [join(noticeDir, "LICENSE.txt")]: "licenses/cef/LICENSE.txt",
-          [join(noticeDir, "CREDITS.html")]: "licenses/cef/CREDITS.html",
-        },
+        resources: Object.fromEntries(
+          Object.entries(WINDOWS_NOTICE_TARGETS).map(([file, target]) => [
+            join(noticeDir, file),
+            target,
+          ]),
+        ),
       };
     } else if (platformName === "macos") {
       // The macOS files map is relative to Contents and is only read during
@@ -595,8 +611,12 @@ async function runNoticeBuild(
     process.exitCode = outcome.status;
     if (!outcome.terminated) {
       retainNoticeDir = true;
+      const unverified =
+        process.platform === "win32"
+          ? "process tree ended, because taskkill did not succeed"
+          : "process group ended after SIGKILL";
       console.error(
-        `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI ${unverified}. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
       );
     }
   } finally {
@@ -638,9 +658,14 @@ try {
       await runPatchedCli(cli, args, { stdio: "inherit" })
     ).status;
   } else {
-    if (isMobileInit() && !isHelpRequest() && !mobileHostExisted) {
-      // Record the pending install before the stock CLI creates the host, so a
-      // failed init or icon install leaves a retryable state.
+    if (
+      isMobileInit() &&
+      !isHelpRequest() &&
+      shouldInstallMobileIcons(mobileHostExisted)
+    ) {
+      // Record the pending install before the stock CLI creates the host or a
+      // refresh changes an existing one, so a failed init or icon install
+      // leaves a retryable state.
       markIconInstallPending(command, tauriSourceDir);
     }
     await run(args, "pnpm tauri");

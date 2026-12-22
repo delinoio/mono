@@ -121,8 +121,9 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			continue
 		}
 		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && sb.vm != nil && !sb.vmExitPending && sb.snapshotPausedVM == nil &&
-			execs != nil && !now.Before(sb.rec.IdleDeadline) && execs.HasRunningExec(sb.rec.SandboxID) {
-			// A running exec keeps the sandbox active until the VM exits.
+			execs != nil && !now.Before(sb.rec.IdleDeadline) && !vmExited(sb.vm) && execs.HasRunningExec(sb.rec.SandboxID) {
+			// A running exec keeps the sandbox active until the VM exits. The
+			// exec bookkeeping can outlast the VM, so check the exit first.
 			sb.rec.IdleDeadline = now.Add(sb.rec.IdleTTL)
 			sb.idleDirty = true
 		}

@@ -85,12 +85,13 @@ func (d *devSessionService) ListDevSessionProfiles(_ context.Context, req *conne
 	s := d.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+	org, err := s.devSessionOrgLocked(req.Msg.GetOrganizationId())
+	if err != nil {
 		return nil, err
 	}
 	var mine []*sandrunv1.DevSessionProfile
 	for _, p := range s.profiles {
-		if p.GetOrganizationId() == req.Msg.GetOrganizationId() && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		if p.GetOrganizationId() == org.GetOrganizationId() && p.GetWorkloadKind() == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 			mine = append(mine, &sandrunv1.DevSessionProfile{
 				RunnerProfileId: p.GetRunnerProfileId(), Name: p.GetName(), GuestOs: p.GetGuestOs(),
 				Resources: p.GetResources(), WorkspacePath: p.GetWorkspacePath(),
@@ -113,7 +114,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	s := d.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	org, err := s.requireOrg(req.Msg.GetOrganizationId())
+	org, err := s.devSessionOrgLocked(req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +142,16 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	}
 	if prof == nil {
 		return nil, notFound("runner profile")
+	}
+	// Workaround: sandrun-api cannot start Windows runners, so it rejects a
+	// saved WINDOWS profile before the per-user limit. This repeats that rule
+	// and its text (profile.Profiles.IneligibleError) because this Apache-2.0
+	// package cannot import the FSL-1.1-ALv2 server package. Remove the check
+	// when sandrun-api accepts WINDOWS runner profiles.
+	if prof.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && !s.AllowWindowsGuests {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("runner profile "+prof.GetName()+
+			" cannot start runners: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND."+
+			" Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile."))
 	}
 	if org.GetSettings().MaxDevSessionsPerUser != nil {
 		active := 0
@@ -171,6 +182,32 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
 }
 
+// normalizeOrganizationID validates a client-supplied organization_id and
+// returns its canonical lowercase form, as sandrun-api does before it checks
+// the caller's scope. It does not change the request, so ReadRequests and
+// ExecRequests keep the spelling that the client sent.
+func normalizeOrganizationID(value string) (string, error) {
+	if value == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid organization_id: is required"))
+	}
+	id, err := uuidv7.Parse(value)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid organization_id: must be a UUID v7"))
+	}
+	return id.String(), nil
+}
+
+// devSessionOrgLocked returns the organization that a DevSessionService
+// request names. Every handler of that service calls it before it looks
+// anything else up and uses the returned ID. The caller holds s.mu.
+func (s *Server) devSessionOrgLocked(value string) (*sandrunv1.Organization, error) {
+	id, err := normalizeOrganizationID(value)
+	if err != nil {
+		return nil, err
+	}
+	return s.requireOrg(id)
+}
+
 // normalizeDevSessionID validates a client-supplied dev_session_id and returns
 // its canonical lowercase form, as sandrun-api does. Every handler that takes a
 // dev session ID from a request normalizes it before it looks the session up
@@ -198,6 +235,25 @@ func (s *Server) findSessionLocked(org, id string) *devSessionRecord {
 	return nil
 }
 
+// requestSessionLocked returns the dev session that a request names. Like
+// sandrun-api, it checks the organization before the dev session ID. The
+// caller holds s.mu.
+func (s *Server) requestSessionLocked(rawOrg, rawID string) (*devSessionRecord, error) {
+	org, err := s.devSessionOrgLocked(rawOrg)
+	if err != nil {
+		return nil, err
+	}
+	id, err := normalizeDevSessionID(rawID)
+	if err != nil {
+		return nil, err
+	}
+	record := s.findSessionLocked(org.GetOrganizationId(), id)
+	if record == nil {
+		return nil, notFound("dev session")
+	}
+	return record, nil
+}
+
 // cancelQueuedSessionLocked ends a dev session that the caller verified is queued.
 func cancelQueuedSessionLocked(ds *sandrunv1.DevSession) {
 	endQueuedSessionLocked(ds, sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER)
@@ -211,14 +267,14 @@ func endQueuedSessionLocked(ds *sandrunv1.DevSession, reason sandrunv1.RequestEn
 }
 
 // runningSession returns a copy of a RUNNING dev session.
-func (s *Server) runningSession(org, rawID string) (*sandrunv1.DevSession, error) {
-	id, err := normalizeDevSessionID(rawID)
+func (s *Server) runningSession(rawOrg, rawID string) (*sandrunv1.DevSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, err := s.requestSessionLocked(rawOrg, rawID)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	x, err := s.runningSessionLocked(org, id)
+	x, err := s.runningSessionLocked(record.session.GetOrganizationId(), record.session.GetDevSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -240,15 +296,11 @@ func (s *Server) runningSessionLocked(org, id string) (*sandrunv1.DevSession, er
 
 func (d *devSessionService) GetDevSession(_ context.Context, req *connect.Request[sandrunv1.GetDevSessionRequest]) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
 	s := d.s
-	id, err := normalizeDevSessionID(req.Msg.GetDevSessionId())
-	if err != nil {
-		return nil, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	record := s.findSessionLocked(req.Msg.GetOrganizationId(), id)
-	if record == nil {
-		return nil, notFound("dev session")
+	record, err := s.requestSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
+	if err != nil {
+		return nil, err
 	}
 	x := record.session
 	s.sessionGets[x.GetDevSessionId()]++
@@ -266,7 +318,8 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 	m := req.Msg
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.requireOrg(m.GetOrganizationId()); err != nil {
+	org, err := s.devSessionOrgLocked(m.GetOrganizationId())
+	if err != nil {
 		return nil, err
 	}
 	ownerID := ""
@@ -304,7 +357,7 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 	var mine []*sandrunv1.DevSession
 	for _, record := range s.sessions {
 		x := record.session
-		if x.GetOrganizationId() != m.GetOrganizationId() || (profileID != "" && x.GetRunnerProfileId() != profileID) {
+		if x.GetOrganizationId() != org.GetOrganizationId() || (profileID != "" && x.GetRunnerProfileId() != profileID) {
 			continue
 		}
 		if m.GetOwnedByCaller() && x.GetOwnerUserId() != s.UserID {
@@ -336,15 +389,11 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 
 func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Request[sandrunv1.DeleteDevSessionRequest]) (*connect.Response[sandrunv1.DeleteDevSessionResponse], error) {
 	s := d.s
-	sessionID, err := normalizeDevSessionID(req.Msg.GetDevSessionId())
-	if err != nil {
-		return nil, err
-	}
 	s.mu.Lock()
-	record := s.findSessionLocked(req.Msg.GetOrganizationId(), sessionID)
-	if record == nil {
+	record, err := s.requestSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
+	if err != nil {
 		s.mu.Unlock()
-		return nil, notFound("dev session")
+		return nil, err
 	}
 	x := record.session
 	switch {
@@ -523,7 +572,8 @@ func (d *devSessionService) ReadDevSessionFile(ctx context.Context, req *connect
 		return err
 	}
 	if off > int64(len(data)) {
-		return connect.NewError(connect.CodeInvalidArgument, errors.New("the offset is outside the file"))
+		// The OwnSand guest's code and message, as sandrun-api relays them.
+		return connect.NewError(connect.CodeOutOfRange, errors.New("OwnSand: offset is beyond the end of the file"))
 	}
 	sent := 0
 	for off < int64(len(data)) {
@@ -851,7 +901,18 @@ type guest struct {
 	// Linux and macOS. It is nil outside tests, which use it to simulate a
 	// host without a usable anchor program.
 	resolveExecAnchor func() (string, error)
+
+	// execDrainDelay is a test seam for how long a command drains its output
+	// after the direct process exits. When it is zero, the fake drains for
+	// execOutputDrainDelay, the documented one second. Tests set it before they
+	// start commands, to hold a drain pending until a deletion or Close stops
+	// the process group. It is zero outside tests.
+	execDrainDelay time.Duration
 }
+
+// execOutputDrainDelay is how long the fake drains the output of a command
+// after its direct process exits, even if a descendant keeps a pipe open.
+const execOutputDrainDelay = time.Second
 
 func newGuest(s *Server) *guest {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -999,7 +1060,10 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	cmd.Dir = dir
 	cmd.Stdout = writerFunc(func(b []byte) (int, error) { p.append(0, b); return len(b), nil })
 	cmd.Stderr = writerFunc(func(b []byte) (int, error) { p.append(1, b); return len(b), nil })
-	cmd.WaitDelay = time.Second
+	cmd.WaitDelay = execOutputDrainDelay
+	if g.execDrainDelay > 0 {
+		cmd.WaitDelay = g.execDrainDelay
+	}
 	// Close and session deletion either see the started group or cancels its context before Start.
 	g.mu.Lock()
 	err = group.start(ctx, cmd)

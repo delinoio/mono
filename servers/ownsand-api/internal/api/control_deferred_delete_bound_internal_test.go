@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -55,38 +56,97 @@ func requireQueuedDelete(t *testing.T, conn *hub.Conn, sandboxID string) {
 	}
 }
 
+// deleteLookups is a fake delete target lookup. The lookup of sb-stalled
+// blocks until its context ends or until release is called, so that a fixture
+// can free it when the deadline under test is missing.
+type deleteLookups struct {
+	release  func()
+	released chan struct{}
+
+	mu        sync.Mutex
+	recovered bool
+	counts    map[string]int
+}
+
+func newDeleteLookups() *deleteLookups {
+	released := make(chan struct{})
+	return &deleteLookups{
+		release:  sync.OnceFunc(func() { close(released) }),
+		released: released,
+		counts:   map[string]int{},
+	}
+}
+
+func (l *deleteLookups) load(ctx context.Context, _, sandboxID string) (*sandboxRow, error) {
+	l.mu.Lock()
+	l.counts[sandboxID]++
+	recovered := l.recovered
+	l.mu.Unlock()
+	if sandboxID == "sb-stalled" && !recovered {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-l.released:
+			return nil, errors.New("the fixture released the stalled lookup")
+		}
+	}
+	// A pending delete of a live sandbox, so deliverDelete queues the
+	// command for the agent of the device.
+	return &sandboxRow{ID: sandboxID, AgentState: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeletePending: true}, nil
+}
+
+func (l *deleteLookups) recover() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.recovered = true
+}
+
+func (l *deleteLookups) count(sandboxID string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.counts[sandboxID]
+}
+
+// runUnderWatchdog runs drain under a bound that does not depend on the lookup
+// deadline under test. When the bound expires, it releases the stalled lookup,
+// waits for drain to return and reports the expiry.
+func runUnderWatchdog(bound time.Duration, release, drain func()) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		drain()
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(bound):
+	}
+	release()
+	select {
+	case <-done:
+		return fmt.Errorf("drain was still blocked after %s", bound)
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("drain was still blocked after %s and did not return after the lookup was released", bound)
+	}
+}
+
 func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	t.Parallel()
 	h := newCursorHarness(t, 0)
 	stalled, healthy, gen := deferredDeleteFixture(t, h)
 
-	var mu sync.Mutex
-	recovered := false
-	lookups := map[string]int{}
-	h.c.loadDeleteTarget = func(ctx context.Context, _, sandboxID string) (*sandboxRow, error) {
-		mu.Lock()
-		lookups[sandboxID]++
-		ok := recovered
-		mu.Unlock()
-		if sandboxID == "sb-stalled" && !ok {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		// A pending delete of a live sandbox, so deliverDelete queues the
-		// command for the agent of the device.
-		return &sandboxRow{ID: sandboxID, AgentState: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeletePending: true}, nil
-	}
+	lookups := newDeleteLookups()
+	h.c.loadDeleteTarget = lookups.load
 
-	start := time.Now()
-	h.c.drainDeferredDeletes(context.Background(), nil, gen)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("drain took %s, want it bounded by the lookup timeout", elapsed)
+	err := runUnderWatchdog(5*time.Second, lookups.release, func() {
+		h.c.drainDeferredDeletes(context.Background(), nil, gen)
+	})
+	if err != nil {
+		t.Fatalf("%v, want it bounded by the lookup timeout", err)
 	}
-	mu.Lock()
-	if lookups["sb-healthy"] != 1 || lookups["sb-stalled"] != 1 {
-		t.Fatalf("lookups = %v, want one per sandbox (the other delete advanced)", lookups)
+	if healthyCount, stalledCount := lookups.count("sb-healthy"), lookups.count("sb-stalled"); healthyCount != 1 || stalledCount != 1 {
+		t.Fatalf("lookups = healthy %d, stalled %d, want one per sandbox (the other delete advanced)", healthyCount, stalledCount)
 	}
-	mu.Unlock()
 	h.c.mu.Lock()
 	pending := h.c.deferredDeletes[stalled]
 	_, healthyPending := h.c.deferredDeletes[h.c.S.Hub.Get("dev-healthy")]
@@ -104,9 +164,7 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 		t.Fatalf("stalled pending outbound = %d, want 0 while its lookup stalls", got)
 	}
 
-	mu.Lock()
-	recovered = true
-	mu.Unlock()
+	lookups.recover()
 	h.c.drainDeferredDeletes(context.Background(), nil, gen)
 	h.c.mu.Lock()
 	left := len(h.c.deferredDeletes)
@@ -118,13 +176,39 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	if got := healthy.PendingOutbound(); got != 0 {
 		t.Fatalf("healthy pending outbound = %d, want 0 (its delete was sent once)", got)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if lookups["sb-stalled"] != 2 {
-		t.Fatalf("stalled lookups = %d, want 2 (retried after recovery)", lookups["sb-stalled"])
+	if got := lookups.count("sb-stalled"); got != 2 {
+		t.Fatalf("stalled lookups = %d, want 2 (retried after recovery)", got)
 	}
-	if lookups["sb-healthy"] != 1 {
-		t.Fatalf("healthy lookups = %d, want 1 (not delivered again)", lookups["sb-healthy"])
+	if got := lookups.count("sb-healthy"); got != 1 {
+		t.Fatalf("healthy lookups = %d, want 1 (not delivered again)", got)
+	}
+}
+
+// TestDrainDeferredDeletesWatchdogReleasesUnboundedLookup is the fixture
+// control of the watchdog: the fake lookup receives a context without the
+// lookup deadline, as it would if the drain stopped passing one.
+func TestDrainDeferredDeletesWatchdogReleasesUnboundedLookup(t *testing.T) {
+	t.Parallel()
+	h := newCursorHarness(t, 0)
+	_, _, gen := deferredDeleteFixture(t, h)
+	lookups := newDeleteLookups()
+	h.c.loadDeleteTarget = func(_ context.Context, org, sandboxID string) (*sandboxRow, error) {
+		return lookups.load(context.Background(), org, sandboxID)
+	}
+
+	err := runUnderWatchdog(100*time.Millisecond, lookups.release, func() {
+		h.c.drainDeferredDeletes(context.Background(), nil, gen)
+	})
+	if err == nil {
+		t.Fatal("watchdog reported no failure for a lookup without a deadline")
+	}
+	select {
+	case <-lookups.released:
+	default:
+		t.Fatal("watchdog did not release the stalled lookup")
+	}
+	if got := lookups.count("sb-stalled"); got != 1 {
+		t.Fatalf("stalled lookups = %d, want 1", got)
 	}
 }
 

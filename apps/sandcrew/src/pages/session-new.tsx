@@ -14,6 +14,7 @@ import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import { type FormEvent, useState } from "react";
 import { invalidateServices } from "../api.ts";
+import { useCreationRequestIds } from "../creation-request.ts";
 import {
   useRunnerProfiles,
   useSessionSecrets,
@@ -73,6 +74,7 @@ export function SessionNewPage() {
   const create = useMutation(SessionService.method.createSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
   });
+  const requestIds = useCreationRequestIds();
 
   const selectable = (profiles.data ?? []).filter(
     (p) => p.allowed && p.selectable,
@@ -142,22 +144,28 @@ export function SessionNewPage() {
     // The user can leave the form while the session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
+    const request = {
+      organizationId,
+      vendor,
+      runnerProfileId: selectedProfile.runnerProfileId,
+      firstMessage: text,
+      label: trimmedLabel,
+      // Sorted, so that the order of the choices does not make a retry of the
+      // same selection a different request.
+      sessionSecretIds: [...selectedSecretIds].sort(),
+      modeId: selectedModeId,
+      configOptions: Array.from(
+        selectedOptionValues,
+        ([configOptionId, valueId]) => ({
+          configOptionId,
+          valueId,
+        }),
+      ),
+    };
     try {
       const res = await create.mutateAsync({
-        organizationId,
-        vendor,
-        runnerProfileId: selectedProfile.runnerProfileId,
-        firstMessage: text,
-        label: trimmedLabel,
-        sessionSecretIds: selectedSecretIds,
-        modeId: selectedModeId,
-        configOptions: Array.from(
-          selectedOptionValues,
-          ([configOptionId, valueId]) => ({
-            configOptionId,
-            valueId,
-          }),
-        ),
+        ...request,
+        clientRequestId: requestIds.idFor(request),
       });
       if (!stillHere()) return;
       const sessionId = res.session?.sessionId;

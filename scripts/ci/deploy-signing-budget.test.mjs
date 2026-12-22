@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { workflowJob } from "./workflow-job.mjs";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -36,11 +37,9 @@ function jobBlock() {
     "\r\n",
     "\n",
   );
-  const match = workflow.match(
-    new RegExp(`^ {2}${JOB}:\\n((?:(?: {4}.*)?\\n)*)`, "m"),
-  );
-  assert.ok(match, `deploy.yml has no ${JOB} job`);
-  return match[1];
+  const job = workflowJob(workflow, JOB);
+  assert.ok(job, `deploy.yml has no ${JOB} job`);
+  return job;
 }
 
 test("the notarization wait per asset defaults to 45 minutes", () => {

@@ -3,7 +3,12 @@ import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "@rstest/core";
-import { connectCodeOf, redactError } from "./errors.ts";
+import {
+  connectCodeOf,
+  isRetryableStreamError,
+  redactError,
+  SandRunConfigError,
+} from "./errors.ts";
 
 const token = "secret-aggregate-token";
 
@@ -310,4 +315,82 @@ test("still redacts readable nested causes and cycles next to an unreadable one"
   expect(JSON.stringify([copy.message, copy.errors.map(String)])).not.toContain(
     token,
   );
+});
+
+/** Defines a `cause` property whose getter throws and counts its reads. */
+function withThrowingCause<T extends Error>(
+  error: T,
+): { error: T; reads: () => number } {
+  let reads = 0;
+  Object.defineProperty(error, "cause", {
+    get() {
+      reads++;
+      throw new Error("cause getter failed");
+    },
+  });
+  return { error, reads: () => reads };
+}
+
+test.each([
+  Code.Unavailable,
+  Code.ResourceExhausted,
+  Code.Aborted,
+  Code.DeadlineExceeded,
+])("keeps the retry status %s when the cause getter throws", (code) => {
+  const { error, reads } = withThrowingCause(new ConnectError("busy", code));
+  expect(isRetryableStreamError(error)).toBe(true);
+  // The classifier reads the cause once per check and never rethrows.
+  expect(reads()).toBeGreaterThan(0);
+});
+
+test.each([Code.PermissionDenied, Code.NotFound, Code.Internal])(
+  "keeps the terminal status %s when the cause getter throws",
+  (code) => {
+    const { error } = withThrowingCause(new ConnectError("no", code));
+    expect(isRetryableStreamError(error)).toBe(false);
+  },
+);
+
+test("keeps a retry status when a nested cause getter throws", () => {
+  const { error: inner } = withThrowingCause(new Error("inner"));
+  const error = new ConnectError(
+    "busy",
+    Code.Unavailable,
+    undefined,
+    undefined,
+    inner,
+  );
+  expect(isRetryableStreamError(error)).toBe(true);
+});
+
+test("keeps a wrapped configuration error terminal", () => {
+  const config = new SandRunConfigError("no token");
+  const wrapper = new Error("interceptor failed", { cause: config });
+  const error = new ConnectError(
+    "no token",
+    Code.Unavailable,
+    undefined,
+    undefined,
+    wrapper,
+  );
+  expect(isRetryableStreamError(error)).toBe(false);
+  const direct = new ConnectError(
+    "no token",
+    Code.Unavailable,
+    undefined,
+    undefined,
+    config,
+  );
+  expect(isRetryableStreamError(direct)).toBe(false);
+});
+
+test("keeps a transport cause retryable", () => {
+  const error = new ConnectError(
+    "fetch failed",
+    Code.Unknown,
+    undefined,
+    undefined,
+    new TypeError("fetch failed"),
+  );
+  expect(isRetryableStreamError(error)).toBe(true);
 });

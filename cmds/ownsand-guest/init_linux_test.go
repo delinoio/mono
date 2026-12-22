@@ -212,6 +212,16 @@ func TestSuperviseHelperReapsOrphansWhileStartFails(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reap subprocess: %v", err)
 		}
+		// The child exits successfully when it skips, so forward the skip
+		// instead of reporting a pass for scenarios that never ran. The
+		// command error check above stays first, so a failed child fails the
+		// parent even when its output contains the skip marker.
+		const skipMarker = "--- SKIP: TestSuperviseHelperReapsOrphansWhileStartFails"
+		if strings.Contains(string(out), skipMarker) {
+			// The child logs its skip reason before the marker, so include
+			// the whole captured output.
+			t.Skipf("orphan reaping scenarios did not run in the child:\n%s", strings.TrimSpace(string(out)))
+		}
 		return
 	}
 

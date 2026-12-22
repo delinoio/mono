@@ -108,6 +108,45 @@ func TestMemberAcceptInterruptedWhileReadingStandardInput(t *testing.T) {
 	}
 }
 
+func TestMemberAcceptDeadlineWhileReadingStandardInput(t *testing.T) {
+	r := newRunner(t)
+	stdin := blockedStdin(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(ctx, Env{
+			Args:   []string{"--no-color", "member", "accept"},
+			Stdin:  stdin,
+			Stdout: &out,
+			Stderr: &errb,
+			LookupEnv: func(k string) (string, bool) {
+				v, ok := r.env[k]
+				return v, ok
+			},
+		})
+	}()
+	var code int
+	select {
+	case code = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not end after its deadline")
+	}
+	select {
+	case <-stdin.started:
+	default:
+		t.Fatal("the command ended without a read of standard input")
+	}
+	want := result{code: ExitError, stderr: "error: read the invitation secret: context deadline exceeded\n"}
+	if got := (result{code: code, stdout: out.String(), stderr: errb.String()}); got != want {
+		t.Fatalf("member accept after the deadline = %+v, want %+v", got, want)
+	}
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Errorf("API received calls after the deadline: %v", calls)
+	}
+}
+
 func TestMemberAcceptRPCCancellation(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -278,7 +278,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 		// The pending rows are applied under the lock of the account of the
 		// grant, which is acct for every grant that a webhook resolves.
 		if grantAccountID == acct.ID {
-			if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+			if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
 				return "", nil, err
 			}
 		}
@@ -330,7 +330,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	}
 	// Approved refunds and chargebacks of this purchase that arrived before
 	// its payment now reduce the new grant, as if they had arrived after it.
-	if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
 		return "", nil, err
 	}
 	return grantID, &grantTelemetry{

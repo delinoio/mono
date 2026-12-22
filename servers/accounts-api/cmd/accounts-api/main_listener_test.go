@@ -73,18 +73,18 @@ func TestProbeTCPRefusalErrors(t *testing.T) {
 	}
 }
 
+// The control keeps its listener open through the dial. The refusal path is
+// covered by TestProbeTCPRefusalErrors with an injected dial function, because
+// the address of a closed listener can be allocated again before it is dialed.
 func TestProbeTCPRefusalLoopback(t *testing.T) {
 	listener := newTestListener(t)
 	addr := listener.Addr().String()
 	dialer := net.Dialer{Timeout: listenerProbeTimeout}
 
-	if refused, err := probeTCPRefusal(addr, dialer.Dial); refused || err != nil {
+	refused, err := probeTCPRefusal(addr, dialer.Dial)
+	// Keep the listener referenced until after the dial so it stays open.
+	runtime.KeepAlive(listener)
+	if refused || err != nil {
 		t.Fatalf("open listener at %s: refused = %t, error = %v", addr, refused, err)
-	}
-	if err := listener.Close(); err != nil {
-		t.Fatalf("close listener at %s: %v", addr, err)
-	}
-	if refused, err := probeTCPRefusal(addr, dialer.Dial); !refused || err != nil {
-		t.Fatalf("closed listener at %s: refused = %t, error = %v", addr, refused, err)
 	}
 }

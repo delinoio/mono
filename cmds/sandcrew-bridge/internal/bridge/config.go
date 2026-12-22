@@ -172,11 +172,13 @@ func startProcessAgent(ctx context.Context, launch Launch) (agent.Agent, error) 
 	}), nil
 }
 
-// envValue returns the last value of name in environ, like os/exec.
-func envValue(environ []string, name string) string {
+// envValue returns the last value of name in environ, like os/exec. As
+// os/exec does, it ignores the case of the name in a Windows guest.
+func envValue(environ []string, name string, guestOS sandcrewv1.GuestOs) string {
+	ignoreCase := guestOS == sandcrewv1.GuestOs_GUEST_OS_WINDOWS
 	value := ""
 	for _, entry := range environ {
-		if key, v, ok := strings.Cut(entry, "="); ok && key == name {
+		if key, v, ok := strings.Cut(entry, "="); ok && (key == name || ignoreCase && strings.EqualFold(key, name)) {
 			value = v
 		}
 	}

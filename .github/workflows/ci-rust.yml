@@ -193,8 +193,10 @@ jobs:
           cache-directories: ~/.cache/cef
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint Rust workspace with clippy
+        id: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test Rust workspace
+        id: rust-test
         run: cargo test --workspace --locked
       - name: Record validation result
         if: always()
@@ -204,11 +206,16 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          # The outcome of each check: success, failure or skipped. GitHub
+          # skips the tests when clippy fails, and skips both after a setup
+          # failure.
+          CLIPPY_OUTCOME: ${{ steps.clippy.outcome }}
+          TEST_OUTCOME: ${{ steps.rust-test.outcome }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Platform: $PLATFORM desktop target"
-            echo 'Commands in the root Cargo workspace: cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked'
+            echo "Commands in the root Cargo workspace: cargo clippy --workspace --all-targets --locked -- -D warnings ($CLIPPY_OUTCOME); cargo test --workspace --locked ($TEST_OUTCOME)"
             echo "Result: $RESULT"
             echo 'Scope: host desktop target only. Tauri bundles, code signing, notarization, Android, iOS, app launch and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

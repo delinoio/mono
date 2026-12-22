@@ -42,7 +42,9 @@ import test from "node:test";
 import { main as deployPlan } from "./deploy-plan.mjs";
 import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
+import { pythonSkipReason } from "./fixture-python.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guard = join(root, "scripts/ci/check-pending-changesets.sh");
@@ -1522,14 +1524,20 @@ test(
 
 test("release pushes the version commit and tags atomically", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
-  const sha = addChangeset(work, "one", { a: "patch" });
-  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+  const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+  const result = runRelease(work, sha, [
+    { name: "a", version: "0.0.1" },
+    { name: "b", version: "0.0.1" },
+  ]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
-  assert.equal(
-    remoteGit(remote, "rev-parse", "a@0.0.1^{commit}"),
-    remoteGit(remote, "rev-parse", "main"),
-  );
+  assert.equal(remoteGit(remote, "tag"), "a@0.0.1\nb@0.0.1");
+  for (const tag of ["a@0.0.1", "b@0.0.1"]) {
+    assert.equal(remoteGit(remote, "rev-parse", `${tag}^{commit}^`), sha);
+    assert.equal(
+      remoteGit(remote, "rev-parse", `${tag}^{commit}`),
+      remoteGit(remote, "rev-parse", "main"),
+    );
+  }
   assert.match(
     remoteGit(remote, "show", "main:pkgs/a/package.json"),
     /"version": "0.0.1"/,
@@ -1539,7 +1547,62 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
     "",
   );
   assert.match(result.summary, /`a@0.0.1`/);
+  assert.match(result.summary, /`b@0.0.1`/);
 });
+
+// The `jq` stub fails only the tag extraction; every other call reaches the
+// real `jq`.
+for (const [name, extraction, error] of [
+  ["fails before the first tag", "exit 17", /Could not extract/],
+  ["fails after one of two tags", "echo a@0.0.1; exit 17", /Could not extract/],
+  [
+    "succeeds with one of two tags",
+    "echo a@0.0.1; exit 0",
+    /Extracted 1 release tags from RELEASES, expected 2/,
+  ],
+]) {
+  test(
+    `release stops before versioning when the tag extraction ${name}`,
+    { skip },
+    (t) => {
+      const { dir, remote, work } = releaseFixture(t);
+      const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+      const before = remoteRefs(remote);
+      const realJq = execFileSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).trim();
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "jq"),
+        `#!/bin/sh
+case "$*" in
+  *'@\\(.version)'*) ${extraction} ;;
+esac
+exec '${realJq}' "$@"
+`,
+        { mode: 0o755 },
+      );
+
+      const result = runRelease(
+        work,
+        sha,
+        [
+          { name: "a", version: "0.0.1" },
+          { name: "b", version: "0.0.1" },
+        ],
+        { PATH: `${bin}${delimiter}${baseEnv.PATH}` },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, error);
+      // `changeset version` did not run and nothing was pushed.
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "status", "--porcelain"), "");
+      assert.equal(git(work, "tag"), "");
+      assert.equal(remoteRefs(remote), before);
+    },
+  );
+}
 
 test(
   "release leaves all refs unchanged when the remote rejects a tag",
@@ -2574,11 +2637,7 @@ test("recovery rejects incomplete workflow run history", { skip }, (t) => {
 });
 
 function deployJob(workflow, job) {
-  return (
-    workflow.match(
-      new RegExp(`^ {2}${job}:\\n(?:(?: {4}.*)?\\n)+`, "m"),
-    )?.[0] ?? ""
-  );
+  return workflowJob(workflow, job) ?? "";
 }
 
 const recordingStepName = "Record the planned changeset files";
@@ -2916,6 +2975,51 @@ test(
   },
 );
 
+const preflightRun = "run: scripts/ci/check-pending-changesets.sh";
+
+// Asserts that the deploy job text runs the stale-plan preflight and the
+// artifact selector for `target`, and that the preflight comes first. Both
+// indices are checked for presence first, because an absent step makes
+// `indexOf` return -1 and an order comparison with -1 does not prove presence.
+function assertPreflightPrecedesSelection(deploy, target) {
+  const preflight = deploy.indexOf(preflightRun);
+  const select = deploy.indexOf(
+    `run: scripts/ci/select-deploy-artifacts.sh ${target}`,
+  );
+  assert.ok(
+    preflight >= 0,
+    `deploy-${target} has no stale-plan preflight step (${preflightRun})`,
+  );
+  assert.ok(
+    select >= 0,
+    `deploy-${target} has no artifact selection step for ${target}`,
+  );
+  assert.ok(
+    preflight < select,
+    `deploy-${target} must run the preflight before artifact selection`,
+  );
+}
+
+test("deploy.yml artifact ordering check requires both the preflight and the selector", () => {
+  const preflight = `      - ${preflightRun}\n`;
+  const selector = `      - run: scripts/ci/select-deploy-artifacts.sh servers\n`;
+  assert.doesNotThrow(() =>
+    assertPreflightPrecedesSelection(preflight + selector, "servers"),
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(selector, "servers"),
+    /deploy-servers has no stale-plan preflight step/,
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(preflight, "servers"),
+    /deploy-servers has no artifact selection step for servers/,
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(selector + preflight, "servers"),
+    /must run the preflight before artifact selection/,
+  );
+});
+
 test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const builds = deployJob(workflow, "build-servers");
@@ -2950,13 +3054,11 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     const select = deploy.indexOf(
       `run: scripts/ci/select-deploy-artifacts.sh ${target}`,
     );
+    assertPreflightPrecedesSelection(deploy, target);
     const consume = deploy.indexOf(
       "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
     );
     const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
-    assert.ok(
-      select > deploy.indexOf("run: scripts/ci/check-pending-changesets.sh"),
-    );
     assert.ok(consume > select && mutate > consume);
     assert.match(
       deploy,
@@ -4388,6 +4490,55 @@ test("targets build sites without uploading them", { skip }, (t) => {
   ]);
 });
 
+test(
+  "targets accept a site output of regular files and directories",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "build-static-sites", {
+      env: { SITES: nonalphabeticalSites },
+      pnpmBody:
+        "mkdir -p apps/site/dist/assets apps/docs/dist/guide; echo x > apps/site/dist/assets/app.js; echo x > apps/docs/dist/guide/index.html",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.calls, [
+      "pnpm exec turbo run build --filter=@apps/site",
+      "pnpm exec turbo run build --filter=@apps/docs",
+    ]);
+  },
+);
+
+test(
+  "targets reject a site output with a symlink or special file before the next build",
+  { skip },
+  (t) => {
+    const entries = [
+      ["a nested symlink", "ln -s /etc/hostname apps/site/dist/assets/link"],
+      ["a FIFO", "mkfifo apps/site/dist/assets/pipe"],
+    ];
+    for (const [label, create] of entries) {
+      const entry = label === "a FIFO" ? "pipe" : "link";
+      const result = runTargets(t, "build-static-sites", {
+        env: { SITES: nonalphabeticalSites },
+        pnpmBody: `mkdir -p apps/site/dist/assets; echo x > apps/site/dist/assets/app.js; ${create}`,
+      });
+      assert.equal(result.status, 1, label);
+      assert.match(
+        result.stdout + result.stderr,
+        new RegExp(
+          `::error::The build output of @apps/site contains entries that are not regular files or directories: .*apps/site/dist/assets/${entry}`,
+        ),
+        label,
+      );
+      // The later site does not build.
+      assert.deepEqual(
+        result.calls,
+        ["pnpm exec turbo run build --filter=@apps/site"],
+        label,
+      );
+    }
+  },
+);
+
 // Sites whose `deploy.buildEnv` maps build variables to repository variables.
 const sitesWithBuildEnv = JSON.stringify([
   {
@@ -4848,11 +4999,42 @@ const hasPgrep = spawnSync("sh", ["-c", "command -v pgrep"]).status === 0;
 const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 const isProxyLoad = (call) => call.startsWith("docker exec -i ");
+
+// Asserts that every `docker stop`, `docker rm` and `docker kill` call in a
+// fake Docker trace targets only the replacement container that the trace
+// started with `docker run ... --name <replacement>`, and that none of them
+// mentions a predecessor. Options such as `--time 60` or `--force` may precede
+// the container name, so the check looks at every argument, not the prefix.
+function assertOnlyReplacementCleanup(calls, predecessors) {
+  const label = calls.join("\n");
+  const runs = calls.filter((call) => call.startsWith("docker run "));
+  assert.equal(runs.length, 1, label);
+  const replacement = runs[0].match(/--name (api-\S+)/)?.[1];
+  assert.ok(replacement, label);
+  const removals = calls.filter((call) =>
+    /^docker (stop|rm|kill)\b/.test(call),
+  );
+  assert.ok(removals.length > 0, label);
+  for (const call of removals) {
+    const words = call.split(/\s+/);
+    for (const predecessor of predecessors) {
+      assert.ok(!words.includes(predecessor), `${call}\n${label}`);
+    }
+    assert.ok(words.includes(replacement), `${call}\n${label}`);
+    assert.ok(
+      words.every((word) => word === replacement || !word.startsWith("api-")),
+      `${call}\n${label}`,
+    );
+  }
+}
+
 const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
+// The script's route checks call `str.removesuffix`, so these fixtures need
+// Python 3.9 or newer, not only a `python3` on PATH.
 const skipVps =
   skip ||
   (!realFlock && "flock is not installed") ||
-  (!hasPython && "python3 is not installed") ||
+  pythonSkipReason() ||
   deadlineSkipReason();
 // configure-docker-logs.sh edits the Docker daemon configuration with python3
 // and exits 1 with "needs python3" without it, so its fixtures need python3.
@@ -6064,6 +6246,21 @@ function assertSandrunPendingRejected(result, diagnostic, probe) {
     ),
     result.calls.join("\n"),
   );
+  // The exact replacement that was created is stopped and removed after the
+  // rejecting probe, so no unused container stays behind.
+  const creates = result.calls.filter((call) =>
+    call.startsWith("docker create "),
+  );
+  assert.equal(creates.length, 1, result.calls.join("\n"));
+  const replacement = creates[0].match(/--name (sandrun-api-\S+)/)?.[1];
+  assert.ok(replacement, creates[0]);
+  const probed = result.calls.findIndex((call) =>
+    call.endsWith(`ownsand-rollback ${probe}`),
+  );
+  const stopped = result.calls.indexOf(`docker stop --time 80 ${replacement}`);
+  const removed = result.calls.indexOf(`docker rm ${replacement}`);
+  assert.ok(stopped > probed, result.calls.join("\n"));
+  assert.ok(removed > stopped, result.calls.join("\n"));
   assert.ok(
     !result.calls.some(
       (call) =>
@@ -7981,18 +8178,37 @@ test(
     assert.equal(result.read("state/api.current"), `${olderImage}\n`);
     assert.equal(result.read("state/api.previous"), `${oldestImage}\n`);
     // The replacement is discarded and the predecessor is neither stopped nor removed.
-    assert.ok(!calls.some((call) => call.startsWith("docker stop old1")));
-    assert.ok(!calls.some((call) => call === "docker rm old1"));
-    assert.ok(
-      calls.some(
-        (call) =>
-          call.startsWith("docker rm --force") ||
-          call.startsWith("docker stop api-"),
-      ),
-      calls.join("\n"),
-    );
+    assertOnlyReplacementCleanup(calls, ["old1"]);
   },
 );
+
+test("final health check cleanup assertion rejects a predecessor stop or removal", () => {
+  const run = "docker run --detach --name api-123 image";
+  const cleanup = "docker rm --force api-123";
+  assertOnlyReplacementCleanup([run, cleanup], ["old1"]);
+  assertOnlyReplacementCleanup(
+    [run, "docker stop --time 60 api-123", cleanup],
+    ["old1"],
+  );
+  for (const extra of [
+    "docker stop old1",
+    "docker stop --time 60 old1",
+    "docker rm old1",
+    "docker rm --force old1",
+    "docker kill old1",
+    "docker rm --force api-123 old1",
+  ]) {
+    assert.throws(
+      () => assertOnlyReplacementCleanup([run, cleanup, extra], ["old1"]),
+      assert.AssertionError,
+      extra,
+    );
+  }
+  assert.throws(
+    () => assertOnlyReplacementCleanup([run], ["old1"]),
+    assert.AssertionError,
+  );
+});
 
 test(
   "vps deploy fails before it starts a container when the container list cannot be read",
@@ -9403,7 +9619,8 @@ test(
       {
         name: "backup",
         message: /could not back up the route file/,
-        stubs: { cp: "exit 1" },
+        // The copy fails after it wrote a part of the backup.
+        stubs: { cp: `printf partial > "\${@: -1}"\nexit 1` },
       },
       {
         name: "write",
@@ -9431,6 +9648,14 @@ test(
       assert.match(result.stderr, /route of api was not switched/, name);
       // The proxy still has the original route and nothing reloaded it.
       assert.equal(result.read("caddy/sites/api.caddy"), previous, name);
+      // The attempt leaves no backup, not even a partial one.
+      assert.equal(
+        result.read(
+          `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
+        ),
+        undefined,
+        name,
+      );
       assert.ok(
         !result.calls.some((call) => call.startsWith("docker exec")),
         name,
@@ -10774,6 +10999,9 @@ const caddyImage = `caddy:2.11.9@sha256:${"c".repeat(64)}`;
 //   STUB_RACING_CONTAINER claims the name just before the run command.
 //   STUB_WGET_FAILS  the number of readiness probes that fail before one
 //                 succeeds, or `always`.
+//   wgetMessages  one diagnostic for each failed probe, in order. An empty
+//                 string, and each probe after the last one, prints a blank
+//                 line. Without it, each failure prints STUB_WGET_MESSAGE.
 //   STUB_STATE_DELAY stalls the state read.
 //   STUB_WGET_DELAY delays the admin probe.
 //   STUB_WGET_IGNORES_TERM makes the probe and its sleep ignore SIGTERM.
@@ -10790,6 +11018,7 @@ function setupCaddy(
     state,
     gone,
     wgetFails,
+    wgetMessages,
     allowLateProbe,
     shortCheckLimit,
     endpoint,
@@ -10917,8 +11146,12 @@ case "$1" in
       count="$(cat "$STUB_DIR/wget.count" 2> /dev/null || echo 0)"
       echo $((count + 1)) > "$STUB_DIR/wget.count"
       if [[ "\${STUB_WGET_FAILS:-0}" == always ]] || (( count < \${STUB_WGET_FAILS:-0} )); then
-        message="\${STUB_WGET_MESSAGE:-}"
-        if [[ -z "$message" ]]; then message="wget: can't connect to remote host"; fi
+        if [[ -f "$STUB_DIR/wget.messages" ]]; then
+          message="$(sed -n "$((count + 1))p" "$STUB_DIR/wget.messages")"
+        else
+          message="\${STUB_WGET_MESSAGE:-}"
+          if [[ -z "$message" ]]; then message="wget: can't connect to remote host"; fi
+        fi
         printf '%b\\n' "$message" >&2
         exit 1
       fi
@@ -10938,6 +11171,8 @@ esac`,
   if (state !== undefined) env.STUB_STATE = state;
   if (gone) env.STUB_STATE_GONE = "1";
   if (wgetFails !== undefined) env.STUB_WGET_FAILS = String(wgetFails);
+  if (wgetMessages !== undefined)
+    writeFileSync(join(dir, "wget.messages"), `${wgetMessages.join("\n")}\n`);
   env.START_CADDY_READY_TIMEOUT = "2";
   env.START_CADDY_READY_INTERVAL = "0.1";
   if (shortCheckLimit) {
@@ -11942,7 +12177,7 @@ test(
 
 test(
   "start-caddy preserves the container on inspect failure and reloads it on rerun",
-  { skip },
+  caddyReloadFixture,
   (t) => {
     const run = setupCaddy(t, {
       inspect: `${caddyImage} true`,
@@ -12715,6 +12950,8 @@ test(
 // Run a selection of this file's fixtures as a child `node --test` whose PATH
 // has the tools the fixtures need but no python3. The python3-dependent
 // fixtures must skip with a dependency diagnostic and the others must run.
+// Then add a python3 that behaves like 3.8: the VPS deployment fixtures must
+// skip with the required version.
 test(
   "fixtures that need python3 skip without it and the others still run",
   { skip: skipProvision },
@@ -12770,25 +13007,29 @@ test(
     // instead of printing TAP.
     const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
     const env = { ...inherited, PATH: bin };
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-reporter=tap",
-        ...[...needPython, ...independent].flatMap((name) => [
-          "--test-name-pattern",
-          `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-        ]),
-        fileURLToPath(import.meta.url),
-      ],
-      { encoding: "utf8", env },
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const outcomes = new Map();
-    for (const line of result.stdout.split("\n")) {
-      const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
-      if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
-    }
+    const runFixtures = (names) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--test",
+          "--test-reporter=tap",
+          ...names.flatMap((name) => [
+            "--test-name-pattern",
+            `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          ]),
+          fileURLToPath(import.meta.url),
+        ],
+        { encoding: "utf8", env },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const outcomes = new Map();
+      for (const line of result.stdout.split("\n")) {
+        const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
+        if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
+      }
+      return outcomes;
+    };
+    const outcomes = runFixtures([...needPython, ...independent]);
     for (const name of needPython) {
       const outcome = outcomes.get(name);
       assert.ok(outcome, `${name} was not reported`);
@@ -12801,6 +13042,16 @@ test(
       assert.equal(outcome.status, "ok", name);
       assert.equal(outcome.skip, undefined, name);
     }
+
+    // Python 3.8 prints its version, then fails on `"".removesuffix`.
+    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho 3.8\nexit 1\n", {
+      mode: 0o755,
+    });
+    const vpsFixture = "vps deploy accepts only a 2xx health status";
+    const oldPython = runFixtures([vpsFixture]).get(vpsFixture);
+    assert.ok(oldPython, `${vpsFixture} was not reported`);
+    assert.equal(oldPython.status, "ok");
+    assert.match(oldPython.skip ?? "", /Python 3\.9 or newer.*found 3\.8/);
   },
 );
 
@@ -12875,13 +13126,17 @@ test(
   (t) => {
     const result = runCaddy(t, {
       wgetFails: "always",
-      env: {
-        STUB_WGET_MESSAGE:
-          "OCI runtime exec failed: \\033[31mcannot exec in a stopped container\\033[0m\\r\\nsecond line " +
+      wgetMessages: [
+        "wget: first probe error",
+        "OCI runtime exec failed: \\033[31mcannot exec in a stopped container\\033[0m\\r\\nsecond line " +
           "x".repeat(600),
-      },
+        "",
+      ],
     });
     assert.equal(result.status, 1, result.stderr);
+    // The third and later probes print a blank diagnostic.
+    const probes = Number(readFileSync(join(result.dir, "wget.count"), "utf8"));
+    assert.ok(probes >= 3, `${probes} failed probes`);
     const line = result.stderr
       .split("\n")
       .find((entry) => entry.startsWith("Last probe error: "));
@@ -12890,6 +13145,7 @@ test(
       line,
       /OCI runtime exec failed: .*cannot exec in a stopped container/,
     );
+    assert.doesNotMatch(line, /first probe error/);
     // eslint-disable-next-line no-control-regex
     assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/);
     assert.ok(
@@ -13093,7 +13349,7 @@ test(
 
 test(
   "start-caddy keeps the maximum and leading-zero readiness timeouts",
-  { skip },
+  caddyReadiness,
   (t) => {
     for (const timeout of ["90000000000000000", "0090000000000000000", "007"]) {
       const result = runCaddy(t, {

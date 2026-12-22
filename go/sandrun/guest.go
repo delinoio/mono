@@ -141,7 +141,8 @@ fi`,
 	// entry is a mode character (h: hash a regular file, e: check existence)
 	// followed by a workspace-relative path. The line is "absent" when the path
 	// does not exist, "file" or "file <sha256>" for a regular file, "unverified"
-	// when the hash cannot be computed, and "other" for a symbolic link, a
+	// when the hash cannot be computed or, on Windows, when the path or one of
+	// its parents cannot be inspected, and "other" for a symbolic link, a
 	// directory, any other entry, or a path below a symbolic link.
 	opInspect: `set -e
 cd "$SANDRUN_SYNC_INSPECT_WORKSPACE"
@@ -412,6 +413,36 @@ $ws = $env:SANDRUN_SYNC_INSPECT_WORKSPACE
 $reparse = [System.IO.FileAttributes]::ReparsePoint
 $directory = [System.IO.FileAttributes]::Directory
 $lines = New-Object System.Collections.Generic.List[string]
+# Windows PowerShell 5.1 cannot open a path of MAX_PATH (260) or more
+# characters and can report an existing one as not found. The \\?\ form of a
+# drive path has no such limit. Remove this when the guest minimum is a
+# PowerShell that supports long paths.
+function Get-LongPath($path) {
+  return '\\?\' + $path.Replace([char]47, [char]92)
+}
+# Returns the attributes of the entry itself, without following a reparse
+# point. Returns 'absent' only when Windows confirms that the entry does not
+# exist, and 'unverified' for any other failure, such as a denied access, so
+# that the sync keeps its recovery evidence. Get-Item with
+# -ErrorAction SilentlyContinue cannot tell these cases apart.
+function Get-EntryAttributes($path) {
+  try {
+    return [System.IO.File]::GetAttributes($path)
+  } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+    if ($path.Length -lt 260) { return 'absent' }
+    # Ask again for a long path, because this result does not confirm absence.
+    if ($path -notmatch '^[A-Za-z]:\\') { return 'unverified' }
+    try {
+      return [System.IO.File]::GetAttributes((Get-LongPath $path))
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+      return 'absent'
+    } catch {
+      return 'unverified'
+    }
+  } catch {
+    return 'unverified'
+  }
+}
 foreach ($t in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_INSPECT_LIST, [System.Text.Encoding]::UTF8)) {
   if ($t -eq '') { continue }
   $mode = $t.Substring(0, 1)
@@ -421,20 +452,31 @@ foreach ($t in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_INSPECT_LIST, [S
   $cur = $ws
   for ($i = 0; $i -lt $parts.Length - 1; $i++) {
     $cur = Join-Path $cur $parts[$i]
-    $item = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
-    if ($null -eq $item) { $state = 'absent'; break }
-    if (($item.Attributes -band $reparse) -or -not ($item.Attributes -band $directory)) { $state = 'other'; break }
+    $attributes = Get-EntryAttributes $cur
+    if ($attributes -is [string]) { $state = $attributes; break }
+    if (($attributes -band $reparse) -or -not ($attributes -band $directory)) { $state = 'other'; break }
   }
   if ($state -eq '') {
     $full = Join-Path $ws $p
-    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
-    if ($null -eq $item) {
-      $state = 'absent'
-    } elseif (($item.Attributes -band $reparse) -or ($item.Attributes -band $directory)) {
+    $attributes = Get-EntryAttributes $full
+    if ($attributes -is [string]) {
+      $state = $attributes
+    } elseif (($attributes -band $reparse) -or ($attributes -band $directory)) {
       $state = 'other'
     } elseif ($mode -eq 'h') {
       try {
-        $state = 'file ' + (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($full.Length -lt 260) {
+          $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+        } else {
+          # Get-FileHash cannot open a long path.
+          $stream = [System.IO.File]::OpenRead((Get-LongPath $full))
+          try {
+            $hash = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '')
+          } finally {
+            $stream.Dispose()
+          }
+        }
+        $state = 'file ' + $hash.ToLowerInvariant()
       } catch {
         $state = 'unverified'
       }

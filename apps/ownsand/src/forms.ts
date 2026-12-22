@@ -113,6 +113,19 @@ export function isDisplayNameTooLong(name: string): boolean {
   return utf8.encode(name).byteLength > MAX_DISPLAY_NAME_BYTES;
 }
 
+/** Why a display name field is rejected before the request. */
+export enum DisplayNameError {
+  Required = "required",
+  TooLong = "tooLong",
+}
+
+/** Checks an already trimmed required display name. */
+export function displayNameError(name: string): DisplayNameError | undefined {
+  if (name === "") return DisplayNameError.Required;
+  if (isDisplayNameTooLong(name)) return DisplayNameError.TooLong;
+  return undefined;
+}
+
 /** U+0000, which `go/ownsand/validate` rejects in a label key or value. */
 const NUL = "\u0000";
 

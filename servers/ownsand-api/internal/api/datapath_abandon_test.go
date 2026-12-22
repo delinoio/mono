@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -426,6 +427,55 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 	}
 }
 
+// An agent channel that closes after OpenSession accepted the answer's
+// timing, but before the final decision, fails the call with unavailable. The
+// channel closes before the hub unregisters it, so only the final decision can
+// notice the closure; the session is forgotten and no success is logged.
+func TestOpenSessionChannelClosedBeforeFinalDecision(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	conn := env.App.Service.Hub.Get(agent.Device.ID)
+	if conn == nil {
+		t.Fatal("the agent has no live channel")
+	}
+	var hooked atomic.Int32
+	env.App.Plane.SetAfterSignalingDecision(func(answered, timely bool) {
+		if !answered || !timely {
+			return
+		}
+		// Close the channel without unregistering it: the earlier checks
+		// have passed, and the close listeners have not run yet.
+		hooked.Add(1)
+		conn.Close(hub.ErrChannelClosed)
+	})
+	t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
+	handlers := watchOpenSessionCompletions(env)
+
+	resp, err := org.OwnerClient.DataPath.OpenSession(context.Background(), openSessionRequest(org.ID, sandboxID))
+	if resp != nil || testenv.Code(err) != connect.CodeUnavailable {
+		t.Fatalf("OpenSession returned a response: %t, error: %v, want unavailable", resp != nil, err)
+	}
+	if !strings.Contains(err.Error(), "the agent channel closed") {
+		t.Fatalf("OpenSession error = %v, want the closed channel message", err)
+	}
+	if n := hooked.Load(); n != 1 {
+		t.Fatalf("the decision hook closed the channel %d times, want 1", n)
+	}
+	offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
+	handlers.wait(t, offer.GetSessionId())
+	if n := env.App.Plane.OpenSessionCount(); n != 0 {
+		t.Fatalf("tracked sessions = %d, want 0", n)
+	}
+	if strings.Contains(env.Logs.String(), "data_path_session_opened") {
+		t.Fatal("OpenSession logged a successful open for a closed channel")
+	}
+	// The agent ends its sessions with the channel, so no revocation is owed.
+	if n := env.App.Plane.PendingRevocations(); n != 0 {
+		t.Fatalf("pending revocations = %d, want 0", n)
+	}
+}
+
 // An OpenSession whose agent does not answer within the signaling wait
 // revokes the session as well.
 func TestOpenSessionSignalingTimeoutRevokesSession(t *testing.T) {
@@ -557,6 +607,42 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 	waitState(t, org.OwnerClient, org.ID, otherID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }
 
+// answerReceiptTimely reports whether the server received an answer before the
+// signaling deadline. The server judges an answer by its receipt time with a
+// strict Before, so a receipt equal to the deadline is late. A missing receipt
+// is an error: the test cannot judge timeliness without the server's reading.
+func answerReceiptTimely(receivedAt time.Time, recorded bool, deadline time.Time) (bool, error) {
+	if !recorded {
+		return false, errors.New("the server did not record receipt of the original answer")
+	}
+	return receivedAt.Before(deadline), nil
+}
+
+func TestAnswerReceiptTimely(t *testing.T) {
+	t.Parallel()
+	deadline := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		receivedAt time.Time
+		recorded   bool
+		want       bool
+		wantErr    bool
+	}{
+		{name: "before", receivedAt: deadline.Add(-time.Nanosecond), recorded: true, want: true},
+		{name: "equal_is_late", receivedAt: deadline, recorded: true},
+		{name: "after", receivedAt: deadline.Add(time.Nanosecond), recorded: true},
+		{name: "missing", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := answerReceiptTimely(tc.receivedAt, tc.recorded, deadline)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("answerReceiptTimely = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestOpenSessionAnswerDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -589,6 +675,21 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 				}
 			})
 
+			// receipts holds the server's own receipt time of the original
+			// answer, so timeliness is judged by the clock reading the server
+			// used and not by when this goroutine observes the heartbeat
+			// acknowledgment. Only the first receipt of a session counts: a
+			// replacement agent answers the same session later.
+			var receiptsMu sync.Mutex
+			receipts := map[string]time.Time{}
+			env.App.Plane.SetAfterSignalingReceipt(func(sessionID string, receivedAt time.Time) {
+				receiptsMu.Lock()
+				defer receiptsMu.Unlock()
+				if _, ok := receipts[sessionID]; !ok {
+					receipts[sessionID] = receivedAt
+				}
+			})
+
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			type result struct {
@@ -618,8 +719,18 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 			const sequence = 42
 			agent.Heartbeat(sequence)
 			waitHeartbeatAck(agent, sequence)
-			if !tc.late && !time.Now().Before(deadline) {
-				t.Fatal("could not confirm delivery of the timely answer before the deadline")
+			if !tc.late {
+				// Read the receipt before any replacement agent starts.
+				receiptsMu.Lock()
+				receivedAt, recorded := receipts[sessionID]
+				receiptsMu.Unlock()
+				timely, err := answerReceiptTimely(receivedAt, recorded, deadline)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !timely {
+					t.Fatalf("the timely answer was received at %v, not before its deadline %v", receivedAt, deadline)
+				}
 			}
 			if tc.replace {
 				replacement := env.NewFakeAgent(agent.Device)

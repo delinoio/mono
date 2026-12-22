@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { runInNewContext } from "node:vm";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
@@ -27,8 +28,10 @@ import {
   Sleep,
   Trickle,
 } from "./testing/fake-api.ts";
+import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
+  attemptDisconnectMessage,
   expectTransportInterruption,
   expectWindowExhausted,
 } from "./testing/recovery-assert.ts";
@@ -370,17 +373,20 @@ describe("file read", () => {
       if (call.index === 0) {
         yield file.chunk(0, "a");
       }
-      yield new Disconnect();
+      yield new Disconnect(attemptDisconnectMessage(`ReadFile ${call.index}`));
     });
     const error = await h.clock
       .run(h.client.sandbox(SANDBOX).readFileBytes("/data"))
       .catch((e) => e);
     // The operation ends with the last transport interruption, not with a
     // helper error such as the virtual clock's deadlock.
-    expectTransportInterruption(error);
+    const calls = h.api.callsOf("ReadFile");
+    expectTransportInterruption(
+      error,
+      attemptDisconnectMessage(`ReadFile ${calls.length - 1}`),
+    );
     // Every call ends in a failure and every failure but the last one waits
     // one back-off delay; the last one finds no time left in the window.
-    const calls = h.api.callsOf("ReadFile");
     expectWindowExhausted(h.clock.now(), calls.length - 1);
     const offsets = calls.slice(1).map((c) => (c.request as any).offset);
     expect(new Set(offsets)).toEqual(new Set([1n]));
@@ -1332,7 +1338,7 @@ describe("file write", () => {
       );
       const remote = await upload(pieces);
       const buffer = foreign<unknown>("Uint8Array.from([8, 9]).buffer");
-      const remoteBuffer = await upload([buffer] as any);
+      const remoteBuffer = await upload([buffer as ArrayBuffer]);
       expect([...remote.bytes]).toEqual([1, 2, 4, 5]);
       expect([...remoteBuffer.bytes]).toEqual([8, 9]);
     });
@@ -1343,8 +1349,39 @@ describe("file write", () => {
         view,
         Buffer.from([5, 6]),
         Uint8Array.from([7]).buffer,
-      ] as any);
+      ]);
       expect([...remote.bytes]).toEqual([1, 2, 3, 5, 6, 7]);
+    });
+
+    test("a typed async generator of mixed pieces uploads every byte", async () => {
+      async function* pieces(): AsyncGenerator<Uint8Array | ArrayBuffer> {
+        yield Uint8Array.of(1, 2);
+        yield Uint8Array.of(3, 4).buffer;
+      }
+      const remote = await upload(pieces());
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+    });
+
+    test("a Node.js stream of array buffers uploads every byte and copies each chunk", async () => {
+      const reused = new ArrayBuffer(2);
+      let pulls = 0;
+      const source = new NodeReadableStream<ArrayBuffer>(
+        {
+          pull(controller) {
+            pulls += 1;
+            if (pulls > 2) return controller.close();
+            // The source reuses its buffer between chunks.
+            new Uint8Array(reused).set(pulls === 1 ? [1, 2] : [3, 4]);
+            controller.enqueue(reused);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const remote = await upload(source);
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+      expect(source.locked).toBe(false);
     });
 
     test("a plain number array is not uploaded as zero bytes", async () => {
@@ -1412,6 +1449,106 @@ describe("file write", () => {
       );
       expect([...stream.bytes]).toEqual([1, 2, 3]);
       expect(stream.sizes).toEqual([3]);
+    });
+  });
+
+  describe("non-byte chunks of a readable stream source", () => {
+    function acknowledging(h: ReturnType<typeof setup>) {
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: req.writeId,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+    }
+
+    // The source stays open, so a rejected write must cancel it.
+    function openStream(chunks: unknown[]) {
+      const state = { cancelled: 0 };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk as Uint8Array);
+        },
+        cancel() {
+          state.cancelled += 1;
+        },
+      });
+      return { stream, state };
+    }
+
+    test.each([
+      ["a number", 7],
+      ["a string", "abc"],
+      ["a Uint16Array", new Uint16Array([1, 2, 3])],
+      ["null", null],
+    ])("rejects %s without sending a request", async (_name, chunk) => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([Uint8Array.of(1, 2, 3), chunk]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toThrow(
+        new TypeError(
+          "writeFile: every chunk of a readable stream source must be a Uint8Array or an ArrayBuffer",
+        ),
+      );
+      expect(h.api.calls).toHaveLength(0);
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test("sends no finish request after an acknowledged chunk", async () => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([
+        new Uint8Array(MAX_FILE_CHUNK_SIZE),
+        Uint8Array.of(1),
+        7,
+      ]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toBeInstanceOf(TypeError);
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.data).toHaveLength(MAX_FILE_CHUNK_SIZE);
+      expect(writes[0]?.finish).toBeUndefined();
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test.each([
+      ["an empty stream", [], []],
+      [
+        "empty and foreign-realm chunks",
+        [
+          new Uint8Array(0),
+          runInNewContext("Uint8Array.from([1, 2])") as Uint8Array,
+          runInNewContext("new Uint8Array(0)") as Uint8Array,
+          Uint8Array.of(3),
+        ],
+        [1, 2, 3],
+      ],
+    ])("uploads every byte of %s", async (_name, chunks, bytes) => {
+      const h = setup();
+      acknowledging(h);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+      const result = await h.clock.run(
+        h.client.sandbox(SANDBOX).writeFile("/f", stream),
+      );
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes.flatMap((write) => [...write.data])).toEqual(bytes);
+      expect(result.sizeBytes).toBe(BigInt(bytes.length));
+      expect(writes.at(-1)?.finish?.sizeBytes).toBe(BigInt(bytes.length));
     });
   });
 
@@ -1643,10 +1780,13 @@ describe("file write", () => {
         () => "resolved",
         (error) => error,
       );
-      await pullEntered.promise;
-      expect(stream.locked).toBe(true);
-      controller.abort(REASON);
-      expect(await outcome).toBe(REASON);
+      try {
+        await awaitFirstPull(h.clock, pullEntered.promise, outcome);
+        expect(stream.locked).toBe(true);
+      } finally {
+        controller.abort(REASON);
+      }
+      expect(await h.clock.run(outcome, 0)).toBe(REASON);
       expect(stream.locked).toBe(false);
       expect(cancelled).toBe(REASON);
       expect(h.api.callsOf("WriteFile")).toHaveLength(0);
@@ -1852,8 +1992,18 @@ describe("file write", () => {
     expect(writes[writes.length - 1].finish.mode).toBe(want);
   });
 
-  test.each(["\\file.txt", "\\x", "\\", "\\?x"])(
-    "rejects root-relative Windows path %j without echoing it",
+  test.each([
+    "\\file.txt",
+    "\\x",
+    "\\",
+    "\\?x",
+    "\\??\\",
+    "\\??\\file.txt",
+    "\\??\\C:",
+    "\\??\\UNC\\server\\file.txt",
+    "\\??\\unc/server/file.txt",
+  ])(
+    "rejects a Windows path without a root, %j, without echoing it",
     async (path) => {
       const h = setup();
       const err = await h.client
@@ -1881,9 +2031,13 @@ describe("file write", () => {
     "\\\\server\\share",
     "\\/server/share",
     "\\??\\C:\\x",
+    "\\??\\C:\\",
+    "\\??\\C:/x",
+    "\\??\\UNC\\server\\share\\x",
+    "\\??\\unc/server/share/",
+    "\\??\\UNCx\\x",
     "\\\\?\\C:\\x",
     "\\\\",
-    "\\??\\",
     "//x",
   ])("accepts absolute guest path %j", (path) => {
     expect(() => validateGuestPath("path", path)).not.toThrow();

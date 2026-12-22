@@ -3,12 +3,19 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/getsentry/sentry-go"
 )
@@ -21,40 +28,87 @@ const reportAttributesContext = "log_attributes"
 // The response body stays out of the failure record.
 var errReportRejected = errors.New("error report rejected")
 
-// newReportClient creates the Sentry SDK client that sends error reports to
+// errDeliveryAborted is the cancel cause of the delivery context when a
+// shutdown gives up before the queued reports are sent.
+var errDeliveryAborted = errors.New("error report delivery aborted")
+
+// errorReporter is the state that the report handler, all its clones and the
+// report transport share.
+type errorReporter struct {
+	client *sentry.Client
+	// mu orders the captures against the start of the shutdown. A capture
+	// holds it for reading, so that each report is either in the queue before
+	// the flush starts or dropped.
+	mu      sync.RWMutex
+	stopped bool
+	// delivery is the lifetime of the report requests. When it is done, the
+	// transport cancels the request in flight and sends no other one.
+	delivery    context.Context
+	endDelivery context.CancelCauseFunc
+	closeOnce   sync.Once
+	closed      chan struct{}
+}
+
+// newErrorReporter creates the Sentry SDK client that sends error reports to
 // the GlitchTip project of dsn. The SDK reads SENTRY_ENVIRONMENT and
 // SENTRY_RELEASE itself. Delivery failures go to failureLogger, which writes
 // to standard output only, so a failed report cannot cause another report.
-func newReportClient(dsn string, failureLogger *slog.Logger) (*sentry.Client, error) {
+func newErrorReporter(dsn string, failureLogger *slog.Logger) (*errorReporter, error) {
+	delivery, endDelivery := context.WithCancelCause(context.Background())
 	client, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn:           dsn,
-		HTTPTransport: &reportTransport{base: http.DefaultTransport, failureLogger: failureLogger},
+		HTTPTransport: &reportTransport{base: http.DefaultTransport, delivery: delivery, failureLogger: failureLogger},
 	})
 	if err != nil {
+		endDelivery(nil)
 		// The SDK error can contain the DSN. Keep it out of the startup error.
 		return nil, errors.New(EnvSentryDSN + " is not a valid DSN")
 	}
-	return client, nil
+	return &errorReporter{client: client, delivery: delivery, endDelivery: endDelivery, closed: make(chan struct{})}, nil
 }
 
-// closeReportClient sends the queued error reports and stops the client. It
-// returns when ctx is done at the latest.
+// capture queues event for delivery, unless the shutdown has started.
+func (r *errorReporter) capture(event *sentry.Event) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.stopped {
+		r.client.CaptureEvent(event, nil, nil)
+	}
+}
+
+// shutdown stops the captures, sends the queued error reports and stops the
+// client. It returns when ctx is done at the latest, and no report request
+// starts after it returns. When ctx is done before the reports are sent, it
+// cancels the request in flight and drops the queued reports, also for another
+// shutdown call that still waits.
 //
 // It stops the client even when the flush fails, so that the SDK releases its
 // scheduler and transport workers. Client.Close can take longer than ctx: it
 // flushes the queue again and waits for the scheduler, each for up to five
-// seconds (sentry-go v0.50.0). It therefore runs in a goroutine that keeps going
-// after ctx is done, for at most the SDK's own bound.
-func closeReportClient(ctx context.Context, client *sentry.Client) error {
-	flushed := client.FlushWithContext(ctx)
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		client.Close()
-	}()
+// seconds (sentry-go v0.50.0). It therefore runs once, in a goroutine that
+// keeps going after ctx is done, for at most the SDK's own bound.
+func (r *errorReporter) shutdown(ctx context.Context) error {
+	r.mu.Lock()
+	r.stopped = true
+	r.mu.Unlock()
+	defer r.endDelivery(nil)
+	flushed := r.client.FlushWithContext(ctx)
+	// A flush also fails when an earlier call already closed the client. That
+	// does not abort the delivery, so check ctx. End the delivery before
+	// Close, so that Close does not wait for a request that gets no answer.
+	if !flushed && ctx.Err() != nil {
+		r.endDelivery(errDeliveryAborted)
+	}
+	r.closeOnce.Do(func() {
+		go func() {
+			defer close(r.closed)
+			r.client.Close()
+		}()
+	})
+	aborted := func() bool { return errors.Is(context.Cause(r.delivery), errDeliveryAborted) }
 	select {
-	case <-closed:
-		if flushed {
+	case <-r.closed:
+		if flushed && !aborted() {
 			return nil
 		}
 	case <-ctx.Done():
@@ -62,26 +116,62 @@ func closeReportClient(ctx context.Context, client *sentry.Client) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Another call aborted the delivery of the reports that this call waited
+	// for.
+	if aborted() {
+		return context.Canceled
+	}
 	return context.DeadlineExceeded
 }
 
-// reportTransport records failed deliveries of error reports at error level
-// on standard output.
+// reportTransport ends the report requests with the delivery context and
+// records failed deliveries of error reports at error level on standard output.
 type reportTransport struct {
 	base          http.RoundTripper
+	delivery      context.Context
 	failureLogger *slog.Logger
 }
 
 func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := rt.base.RoundTrip(req)
+	if err := rt.delivery.Err(); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		logFailure(rt.failureLogger, "telemetry_export_failed", err)
+		return nil, err
+	}
+	// The request keeps the deadline that the SDK gave it and also ends with
+	// the delivery context. This lasts until the response body is closed,
+	// because the SDK reads the body after RoundTrip returns.
+	ctx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(rt.delivery, cancel)
+	release := func() {
+		stop()
+		cancel()
+	}
+	resp, err := rt.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
+		release()
 		logFailure(rt.failureLogger, "telemetry_export_failed", err)
 		return nil, err
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		logFailure(rt.failureLogger, "telemetry_export_failed", errReportRejected)
 	}
+	resp.Body = &reportBody{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+// reportBody releases the context of a report request when the response body
+// is closed.
+type reportBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *reportBody) Close() error {
+	defer b.release()
+	return b.ReadCloser.Close()
 }
 
 // errorReportHandler sends each log record at error level or above as one
@@ -90,19 +180,21 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // message are grouped into one issue (see reportFingerprint). The record attributes go to the
 // log_attributes event context. The first attribute that holds an error also
 // becomes the event exception; attributes bound with WithAttrs come before the
-// attributes of the record, as in the JSON output.
+// attributes of the record, as in the JSON output. The context is one flat map:
+// the key of an attribute is its path (see pathEscaper), and the value has the
+// JSON form of the standard output record (see reportValue).
 type errorReportHandler struct {
-	client *sentry.Client
-	logger string
-	level  slog.Leveler
-	attrs  map[string]any
+	reporter *errorReporter
+	logger   string
+	level    slog.Leveler
+	attrs    map[string]any
 	// err is the first error of the attributes bound with WithAttrs.
 	err    error
 	prefix string
 }
 
-func newErrorReportHandler(client *sentry.Client, logger string, level slog.Leveler) *errorReportHandler {
-	return &errorReportHandler{client: client, logger: logger, level: level, attrs: map[string]any{}}
+func newErrorReportHandler(reporter *errorReporter, logger string, level slog.Leveler) *errorReportHandler {
+	return &errorReportHandler{reporter: reporter, logger: logger, level: level, attrs: map[string]any{}}
 }
 
 func (h *errorReportHandler) Enabled(_ context.Context, l slog.Level) bool {
@@ -137,9 +229,9 @@ func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
 		event.Contexts[reportAttributesContext] = attrs
 	}
 	if exception != nil {
-		event.SetException(exception, h.client.Options().MaxErrorDepth)
+		event.SetException(exception, h.reporter.client.Options().MaxErrorDepth)
 	}
-	h.client.CaptureEvent(event, nil, nil)
+	h.reporter.capture(event)
 	return nil
 }
 
@@ -158,7 +250,7 @@ func (h *errorReportHandler) WithGroup(name string) slog.Handler {
 		return h
 	}
 	next := h.clone()
-	next.prefix = h.prefix + name + "."
+	next.prefix = h.prefix + pathEscaper.Replace(name) + "."
 	return next
 }
 
@@ -167,12 +259,15 @@ func (h *errorReportHandler) clone() *errorReportHandler {
 	for k, v := range h.attrs {
 		attrs[k] = v
 	}
-	return &errorReportHandler{client: h.client, logger: h.logger, level: h.level, attrs: attrs, err: h.err, prefix: h.prefix}
+	return &errorReportHandler{reporter: h.reporter, logger: h.logger, level: h.level, attrs: attrs, err: h.err, prefix: h.prefix}
 }
 
 // networkAddress matches an IPv4 or bracketed IPv6 address with a port, such
-// as the remote address in the net/http server error log.
-var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.%]+\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
+// as the remote address in the net/http server error log. The IPv6 form
+// accepts an optional zone after a percent sign (for example "eth0" in
+// "[fe80::1%eth0]:51234"), which net.TCPAddr.String writes for a scoped
+// address. The zone runs up to the closing bracket.
+var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.]+(%[^\]]+)?\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
 
 // reportFingerprint returns the grouping key of a record message. The
 // structured records of the servers use a fixed event name as the message.
@@ -187,6 +282,12 @@ func reportFingerprint(message string) string {
 	return networkAddress.ReplaceAllString(first, "<addr>")
 }
 
+// pathEscaper writes one attribute or group name as a part of a path. A dot
+// separates the parts, so a dot inside a name gets a backslash before it, and so
+// does a backslash. Different lists of names therefore give different paths, and
+// a name without these two characters stays as it is.
+var pathEscaper = strings.NewReplacer(`\`, `\\`, `.`, `\.`)
+
 // collectAttr adds a to attrs under its dotted group path and returns the
 // first error that a or its group members hold.
 func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
@@ -197,7 +298,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 	if a.Value.Kind() == slog.KindGroup {
 		groupPrefix := prefix
 		if a.Key != "" {
-			groupPrefix = prefix + a.Key + "."
+			groupPrefix = prefix + pathEscaper.Replace(a.Key) + "."
 		}
 		var first error
 		for _, member := range a.Value.Group() {
@@ -207,7 +308,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 		}
 		return first
 	}
-	attrs[prefix+a.Key] = reportValue(a.Value)
+	attrs[prefix+pathEscaper.Replace(a.Key)] = reportValue(a.Value)
 	if a.Value.Kind() == slog.KindAny {
 		if err, ok := a.Value.Any().(error); ok {
 			return err
@@ -216,9 +317,22 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 	return nil
 }
 
-// reportValue keeps the JSON scalar kinds and formats the other kinds as text,
-// like the JSON handler of standard output.
-func reportValue(v slog.Value) any {
+// reportValue returns v in the form that the JSON handler of standard output
+// writes (appendJSONValue in log/slog), so that one record reads the same in
+// both places. An error value is always its text, also when it can encode
+// itself as JSON. v must be resolved and must not be a group.
+func reportValue(v slog.Value) (value any) {
+	// The JSON handler turns a panic of an encoding method into a string, so
+	// the report must not let it reach the caller of the logger.
+	defer func() {
+		if r := recover(); r != nil {
+			if p := reflect.ValueOf(v.Any()); p.Kind() == reflect.Pointer && p.IsNil() {
+				value = "<nil>"
+				return
+			}
+			value = fmt.Sprintf("!PANIC: %v", r)
+		}
+	}()
 	switch v.Kind() {
 	case slog.KindString:
 		return v.String()
@@ -227,10 +341,43 @@ func reportValue(v slog.Value) any {
 	case slog.KindUint64:
 		return v.Uint64()
 	case slog.KindFloat64:
-		return v.Float64()
+		return reportJSON(v.Float64())
 	case slog.KindBool:
 		return v.Bool()
+	case slog.KindDuration:
+		return int64(v.Duration())
+	case slog.KindTime:
+		t := v.Time()
+		if y := t.Year(); y < 0 || y >= 10000 {
+			return reportEncodingError(errors.New("time.Time year outside of range [0,9999]"))
+		}
+		return t.Format(time.RFC3339Nano)
+	case slog.KindAny:
+		if _, ok := v.Any().(error); ok {
+			return v.String()
+		}
+		return reportJSON(v.Any())
 	default:
 		return v.String()
 	}
+}
+
+// reportJSON encodes x as the JSON handler of standard output does, without
+// HTML escaping. A value without a JSON form, such as NaN, becomes the same
+// string that standard output gets. The Sentry SDK drops the complete context
+// when it cannot encode one value in it, so each value is encoded here alone.
+func reportJSON(x any) any {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(x); err != nil {
+		return reportEncodingError(err)
+	}
+	return json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+}
+
+// reportEncodingError is the value that the JSON handler writes in place of an
+// attribute that it cannot encode.
+func reportEncodingError(err error) string {
+	return fmt.Sprintf("!ERROR:%v", err)
 }

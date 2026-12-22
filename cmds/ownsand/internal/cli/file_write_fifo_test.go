@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !windows
+//go:build linux || darwin
 
 package cli
 
@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"testing"
@@ -114,15 +115,21 @@ func TestFileWriteFIFOWithoutWriterEndsOnCancel(t *testing.T) {
 	fifo := makeFIFO(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	label := fmt.Sprintf("write-open-%d", fifoWaitCounter.Add(1))
 	done := make(chan result, 1)
-	go func() {
+	go pprof.Do(ctx, pprof.Labels(fifoWaitLabel, label), func(ctx context.Context) {
 		done <- r.runCtx(ctx, "file", "write", r.f.sb, "/tmp/x", "--from", fifo)
+	})
+	// Without a writer the command stays blocked in open(2). Release it if
+	// the readiness check fails, so that no goroutine outlives the test.
+	ready := false
+	defer func() {
+		if !ready {
+			releaseAbandonedFIFOOpen(t, fifo)
+		}
 	}()
-	select {
-	case res := <-done:
-		t.Fatalf("the command ended before a writer opened the FIFO: %+v", res)
-	case <-time.After(300 * time.Millisecond):
-	}
+	waitForFIFOWait(t, done, label, fifoOpenWaitFrames)
+	ready = true
 	cancel()
 	select {
 	case res := <-done:
@@ -172,10 +179,14 @@ func TestFileWriteFIFOWithStalledWriterEndsOnCancel(t *testing.T) {
 			fifo := makeFIFO(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			label := fmt.Sprintf("write-stalled-%d", fifoWaitCounter.Add(1))
 			done := make(chan result, 1)
-			go func() {
+			go pprof.Do(ctx, pprof.Labels(fifoWaitLabel, label), func(ctx context.Context) {
 				done <- r.runCtx(ctx, "--no-color", "file", "write", r.f.sb, "/tmp/x", "--from", fifo)
-			}()
+			})
+			// The nonblocking open succeeds only after the command has
+			// opened the read end. The deferred Close and cancel release
+			// the command if the readiness check below fails.
 			writer := openTestFIFOWriter(t, fifo)
 			defer writer.Close()
 			if tc.data != "" {
@@ -183,11 +194,9 @@ func TestFileWriteFIFOWithStalledWriterEndsOnCancel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			select {
-			case res := <-done:
-				t.Fatalf("the command ended while the writer was still open: %+v", res)
-			case <-time.After(100 * time.Millisecond):
-			}
+			// The command left the open wait. Cancel only once it waits to
+			// read from the stalled writer.
+			waitForFIFOWait(t, done, label, fifoReadWaitFrames)
 			cancel()
 			select {
 			case res := <-done:

@@ -96,7 +96,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 - `WatchSessionRequest`: `organization_id`, `session_id` and `after_sequence`. `WatchSessionResponse` is a `oneof event` of `keepalive` (`Keepalive`), `transcript_event` (`TranscriptEvent`), `session` (the changed `Session`) and `caught_up` (`CaughtUp`: all stored events after the requested sequence were sent). The case is named `transcript_event` because a field cannot have the name of its `oneof`.
 - `WatchSessionsRequest`: `organization_id`. `WatchSessionsResponse` is a `oneof event` of `keepalive`, `session` (a created or changed `Session`, with the owner-only fields only for the owner) and `session_deleted` (`SessionDeleted` with the `session_id`).
 - `GetAgentOptionsRequest`: `organization_id` and `vendor`. The response holds `available_modes` and `config_options`, both empty when no session of the vendor advertised them.
-- `TranscriptEvent`: `sequence`, `time` and the `oneof event` of `BridgeEvent` without the `credential_update` case (see below), with the same field numbers. It reserves the number and the name of `credential_update`. The server never returns a `credential_update` event.
+- `TranscriptEvent`: `sequence`, `time` and the `oneof event` of `BridgeEvent` without the `credential_update` case (see below). The field numbers of `sequence` and of the supported cases match those of `BridgeEvent`. The timestamp field numbers do not match: `BridgeEvent.time` is field 3 and `TranscriptEvent.time` is field 2 (`BridgeEvent` field 2 is `log_end_offset`). A plain binary round trip therefore does not convert the envelope: a serialized `BridgeEvent` that is decoded as a `TranscriptEvent` has no `time`, and a conversion must copy the timestamp explicitly. It reserves the number and the name of `credential_update`. The server never returns a `credential_update` event.
 
 ### Notification messages
 
@@ -112,9 +112,11 @@ The bridge writes `BridgeEvent` messages as JSON lines. It appends logged events
 
 The bridge writes `credential_update` and the `bridge_error` with kind `EVENT_LOG_WRITE_FAILED` only to stdout. Both reuse the last logged `sequence` and `log_end_offset`. When the bridge reopens an existing log, it uses the recovered current offset, which can include a repaired partial line. Both values start at 0 on a new log before the first successful append. The collector handles both events before its sequence check, so they never occupy a transcript position; see the [`sandcrew-api` collector](servers-sandcrew-api-foundation.md#collector).
 
+`hello` is the first event that a bridge process logs, so it is also the first event on stdout when its append succeeds. If that initial append fails, the bridge does not write `hello` to stdout. The reader can receive the stdout-only `EVENT_LOG_WRITE_FAILED` diagnostic instead, with the `sequence` and `log_end_offset` of the paragraph above (both 0 on a new log).
+
 | Case                  | Message              | Content                                                                                                                                                                                                                                                                                                              |
 | --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`               | `BridgeHello`        | `bridge_version`, `protocol_version` (`major`, `minor`), `vendor`, `agent_version` and `adapter_version` (the pinned versions), `guest_os`, `wrapped_headless`. Always the first event of a bridge process.                                                                                                          |
+| `hello`               | `BridgeHello`        | `bridge_version`, `protocol_version` (`major`, `minor`), `vendor`, `agent_version` and `adapter_version` (the pinned versions), `guest_os`, `wrapped_headless`. The first logged event of a bridge process; if its initial append fails, see [the stdout-only diagnostic](#bridge-schema).                           |
 | `agent_ready`         | `AgentReady`         | `agent_capabilities` (`load_session`, `resume_session`), `agent_session_id` (the ACP session ID), `agent_name` and `agent_reported_version` (from the ACP `agentInfo`, when the agent sends it). Written once after ACP `session/new`, because the agent advertises its capabilities only after it starts.           |
 | `input_accepted`      | `InputAccepted`      | `input_id` of the inbox message that the bridge read and applied or queued.                                                                                                                                                                                                                                          |
 | `input_rejected`      | `InputRejected`      | `input_id` and `InputRejectionReason`.                                                                                                                                                                                                                                                                               |
@@ -155,7 +157,7 @@ The input messages are `PromptInput`, `PermissionAnswerInput`, `CancelTurnInput`
 
 ### Protocol versions
 
-- `BridgeHello.protocol_version` has a `major` and a `minor` number. The first release is `1.0`.
+- `BridgeHello.protocol_version` has a `major` and a `minor` number. The first release is `1.0`. Version `1.1` adds `AgentExited.exit_code_unsigned`, and the bridge announces `1.1`.
 - A new `minor` adds optional fields, new `oneof` cases or new enum values. A reader that does not know a case or value ignores the event content and keeps its sequence. A new `major` changes the meaning of existing fields, removes a case or changes the transport rules.
 - The control plane records the set of supported majors in its code. A bridge whose major is not supported ends its session with `BRIDGE_UNSUPPORTED`.
 
@@ -202,7 +204,7 @@ The schemas define no logs. Components log event kinds, sequence numbers and IDs
 ## Build and Test
 
 - After a schema change, run `pnpm install` and `scripts/protos.sh generate` from the repository root, and commit the schemas with the generated Go and TypeScript bindings. `scripts/protos.sh check` (buf lint with the `STANDARD` rules, buf format and binding drift) and `scripts/protos.sh breaking <base>` (the breaking-change comparison against a base revision that you supply, for example `scripts/protos.sh breaking origin/main`) cover `delino.sandcrew.v1` together with the other packages under `protos/`.
-- Schema tests in `protos/delino/sandcrew/v1/schema_test.go`: every enum has its `UNSPECIFIED` zero value, every `BridgeEvent` and `BridgeInput` case round-trips through protobuf JSON, and (with the Connect API) `TranscriptEvent` has no `credential_update` case.
+- Schema tests in `protos/delino/sandcrew/v1/schema_test.go`: every enum has its `UNSPECIFIED` zero value, every `BridgeEvent` and `BridgeInput` case round-trips through protobuf JSON, (with the Connect API) `TranscriptEvent` has no `credential_update` case, and a binary `BridgeEvent` decoded as a `TranscriptEvent` keeps the event case and its payload but not the timestamp.
 - `pnpm exec turbo run build lint typecheck --filter=@delino/sandcrew-protos` for the TypeScript binding package.
 
 ## Dependencies and Integrations

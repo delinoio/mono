@@ -64,13 +64,34 @@ export class TokenRefreshError extends Error {
 }
 
 /**
+ * Reads the HTTP status of the response that the SDK keeps in the `cause` of
+ * a `LogtoRequestError`. Read it defensively: the value must be an object
+ * with a numeric `status`.
+ */
+function responseStatus(cause: unknown): number | undefined {
+  if (typeof cause !== "object" || cause === null) return undefined;
+  const { status } = cause as { status?: unknown };
+  return typeof status === "number" ? status : undefined;
+}
+
+/** Throttling (429) and server errors (5xx) can succeed on a later request. */
+function isTransientHttpStatus(status: number | undefined): boolean {
+  return (
+    status !== undefined && (status === 429 || (status >= 500 && status <= 599))
+  );
+}
+
+/**
  * Tells a transient token refresh failure from an ended session. The SDK
  * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
  * `AbortError` or `TimeoutError` when the request times out, and with a
- * `LogtoRequestError` whose code is `http_error_<status>` or `rate_limited`
- * for a response without an OAuth error body. Server errors and rate limits
- * are transient. A missing refresh token (`LogtoClientError`) and an OAuth
- * rejection such as `invalid_grant` mean that the session ended.
+ * `LogtoRequestError`. For a response without an OAuth error body the
+ * error code is `http_error_<status>` or `rate_limited`. For a response with
+ * an OAuth error body the code is the body code, and the SDK keeps the
+ * response in `cause`, so the HTTP status is read from `cause.status`.
+ * Server errors (5xx) and rate limits (429) are transient. A missing refresh
+ * token (`LogtoClientError`) and an OAuth rejection such as `invalid_grant`
+ * (HTTP 400 or 401) mean that the session ended.
  */
 export function isTransientTokenError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -80,7 +101,8 @@ export function isTransientTokenError(error: unknown): boolean {
     const { code } = error as Error & { code?: unknown };
     return (
       code === "rate_limited" ||
-      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code)) ||
+      isTransientHttpStatus(responseStatus(error.cause))
     );
   }
   return (

@@ -262,6 +262,48 @@ test("explicit-only skills set both invocation policies", (t) => {
   ]);
 });
 
+test("invocation policies are read with LF and CRLF line endings", (t) => {
+  const skillText = (name, explicit) =>
+    `---\nname: ${name}\n${explicit ? "disable-model-invocation: true\n" : ""}---\nBody.\n`;
+  const policyText = (explicit) =>
+    `policy:\n  allow_implicit_invocation: ${!explicit}\n`;
+  // Each skill sets explicit-only in SKILL.md, in openai.yaml, in both or in
+  // neither.
+  const settings = {
+    both: [true, true],
+    neither: [false, false],
+    "claude-only": [true, false],
+    "codex-only": [false, true],
+  };
+  for (const ending of ["\n", "\r\n"]) {
+    const files = {};
+    for (const [name, [claude, codex]] of Object.entries(settings)) {
+      const directory = `.agents/skills/${name}`;
+      files[`${directory}/SKILL.md`] = skillText(name, claude).replaceAll(
+        "\n",
+        ending,
+      );
+      files[`${directory}/agents/openai.yaml`] = policyText(codex).replaceAll(
+        "\n",
+        ending,
+      );
+    }
+    // Without the symbolic link, this test also runs on Windows checkouts that
+    // cannot create one.
+    const root = fixture(t, files, { claudeLink: false });
+    assert.deepEqual(
+      rulesOf(root).filter((problem) =>
+        problem.startsWith(`${RuleKind.SkillInvocationPolicy} `),
+      ),
+      [
+        `${RuleKind.SkillInvocationPolicy} .agents/skills/claude-only`,
+        `${RuleKind.SkillInvocationPolicy} .agents/skills/codex-only`,
+      ],
+      `line ending ${JSON.stringify(ending)}`,
+    );
+  }
+});
+
 test("SPDX headers match the license zone", (t) => {
   const root = fixture(t, {
     "apps/demo/main.ts": "export const value = 1;\n",

@@ -18,6 +18,20 @@ func ack(seq uint64) *ownsandv1.AgentEnvelope {
 	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: seq}}}
 }
 
+// saturatedSend sends on a full queue with a caller deadline that is well
+// above the queue-full wait of the tests. A lost queue-full timeout then
+// fails the test with its own diagnostic instead of a hang.
+func saturatedSend(t *testing.T, conn *Conn, env *ownsandv1.AgentEnvelope) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := conn.Send(ctx, env)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("send returned context.DeadlineExceeded: the queue-full wait did not release it")
+	}
+	return err
+}
+
 // TestSendClosesSaturatedChannel checks that a Send on a full queue that
 // no writer drains fails after the queue-full wait and closes the channel
 // with ErrQueueFull.
@@ -31,7 +45,7 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	err := conn.Send(context.Background(), ack(outboundQueue))
+	err := saturatedSend(t, conn, ack(outboundQueue))
 	if !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
@@ -68,7 +82,7 @@ func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("hook calls while the queue had room = %d, want 0", got)
 	}
-	if err := conn.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, conn, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -83,7 +97,7 @@ func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
 			t.Fatalf("send %d: %v", i, err)
 		}
 	}
-	if err := other.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, other, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -411,7 +425,7 @@ func TestSaturatedCloseKeepsReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := old.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, old, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if cause := context.Cause(old.Context()); !errors.Is(cause, ErrQueueFull) {
@@ -846,5 +860,50 @@ func TestOnRegisterReportsEveryRegistrationUntilRemoved(t *testing.T) {
 	h.Register(context.Background(), "device", "org")
 	if len(seen) != 3 {
 		t.Fatalf("listener saw %d channels after its removal, want 3", len(seen))
+	}
+}
+
+func TestWaitersRefuseDeliveryAfterTheirLimit(t *testing.T) {
+	t.Parallel()
+	w := NewWaiters[string, int]()
+
+	expired := false
+	ch := w.Register("in-time")
+	w.LimitDelivery("in-time", func() bool { return expired })
+	if !w.Deliver("in-time", 1) {
+		t.Fatal("a delivery before the limit was refused")
+	}
+	// The limit applies to the delivery: a waiter that gives up later still
+	// finds the accepted value.
+	expired = true
+	w.Cancel("in-time")
+	select {
+	case v := <-ch:
+		if v != 1 {
+			t.Fatalf("value = %d, want 1", v)
+		}
+	default:
+		t.Fatal("the accepted value is not in the channel")
+	}
+
+	late := w.Register("late")
+	w.LimitDelivery("late", func() bool { return expired })
+	if w.Deliver("late", 2) {
+		t.Fatal("a delivery after the limit was accepted")
+	}
+	expired = false
+	if w.Deliver("late", 3) {
+		t.Fatal("a refused waiter accepted a later value")
+	}
+	select {
+	case v := <-late:
+		t.Fatalf("the refused waiter received %d", v)
+	default:
+	}
+
+	// A limit for a key without a waiter is ignored.
+	w.LimitDelivery("gone", func() bool { return false })
+	if w.Deliver("gone", 4) {
+		t.Fatal("a delivery without a waiter was accepted")
 	}
 }

@@ -127,6 +127,12 @@ message Device {
   // that the scheduler uses for placement. It is 0 for a device with zero
   // limits.
   int64 effective_vcpu_limit_count = 16;
+  // The revision of the limits. The server increments it in the same
+  // transaction that changes the limits, so a larger value was committed
+  // after a smaller one for the same device. A client compares the values of
+  // two responses for one device to find the newer limits; the value has no
+  // other meaning. It is absent when an older server sent the message.
+  optional int64 limits_revision = 17;
 }
 
 message CreateEnrollmentTokenRequest {

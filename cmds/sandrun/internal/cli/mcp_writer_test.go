@@ -38,6 +38,20 @@ func TestAbandonableWriterKeepsFrameOrderAndErrors(t *testing.T) {
 	}
 }
 
+// awaitWriterEntry waits until the fake writer is entered. A caller result
+// before entry, or neither within the deadline, fails the test, so that its
+// deferred cleanup runs instead of the test hanging.
+func awaitWriterEntry(t *testing.T, entered <-chan struct{}, done <-chan error) {
+	t.Helper()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("Write returned before it reached the writer: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Write did not reach the writer")
+	}
+}
+
 type errWriter struct{ err error }
 
 func (e errWriter) Write([]byte) (int, error) { return 0, e.err }
@@ -61,7 +75,7 @@ func TestAbandonableWriterReleasesBlockedWrite(t *testing.T) {
 			w := newAbandonableWriter(ctx, bw)
 			done := make(chan error, 1)
 			go func() { _, err := w.Write([]byte("frame")); done <- err }()
-			<-bw.entered
+			awaitWriterEntry(t, bw.entered, done)
 			tc.release(cancel, w)
 			select {
 			case err := <-done:
@@ -87,7 +101,7 @@ func TestAbandonableWriterAbandonsStalledWriteAfterInputEnds(t *testing.T) {
 	w.grace = 50 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { _, err := w.Write([]byte("frame")); done <- err }()
-	<-bw.entered
+	awaitWriterEntry(t, bw.entered, done)
 	// A write blocked while the input is still open stays blocked: the
 	// client may still read it.
 	select {

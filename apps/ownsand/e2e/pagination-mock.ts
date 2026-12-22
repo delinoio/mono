@@ -654,6 +654,7 @@ export function createMockTransport(): Transport {
               billingAccountId: `0193a000-0000-7000-8000-${index.toString(16).padStart(12, "0")}`,
               name: `Billing fixture ${String(index).padStart(3, "0")}`,
               role: BillingAccountRole.OWNER,
+              createTimeUnixMicros: BigInt(index),
               balanceUsdMicros: 1_000_000n,
               subscriptionActive: true,
             };

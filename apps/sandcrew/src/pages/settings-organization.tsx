@@ -5,7 +5,12 @@ import {
   FieldMaskSchema,
   type Timestamp,
 } from "@bufbuild/protobuf/wkt";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  createQueryOptions,
+  useMutation,
+  useTransport,
+} from "@connectrpc/connect-query";
 import { CredentialScope } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   type OrganizationSettings,
@@ -13,7 +18,7 @@ import {
   OrganizationService,
   type RunnerProfile,
 } from "@delino/sandcrew-protos/v1/organization_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { NumberInput, type NumberInputDraft } from "delino-ui/number-input";
@@ -213,16 +218,37 @@ export function settingsUpdate(
   return paths.length === 0 ? undefined : { paths, settings };
 }
 
+/**
+ * Reads the organization settings. The editor needs the settings message, so a
+ * reply without it fails the read and is not cached: a failed refresh then
+ * keeps the previous settings.
+ */
+function useOrganizationSettings(organizationId: string) {
+  const options = createQueryOptions(
+    OrganizationService.method.getOrganizationSettings,
+    { organizationId },
+    { transport: useTransport() },
+  );
+  return useQuery({
+    ...options,
+    async queryFn(context: Parameters<typeof options.queryFn>[0]) {
+      const { settings, ...response } = await options.queryFn(context);
+      if (settings === undefined) {
+        throw new ConnectError(
+          "organization settings reply has no settings",
+          Code.Internal,
+        );
+      }
+      return { ...response, settings };
+    },
+  });
+}
+
 /** Route `SETTINGS_ORG`: owners and admins only. */
 export function OrganizationSettingsPage() {
   const { organizationId } = useOrg();
   const { t } = useI18n();
-  const settings = useQuery(
-    OrganizationService.method.getOrganizationSettings,
-    {
-      organizationId,
-    },
-  );
+  const settings = useOrganizationSettings(organizationId);
   return (
     <>
       <PageHeader
@@ -242,7 +268,7 @@ export function OrganizationSettingsPage() {
         organizationScoped
       >
         {(data) => (
-          <SettingsForm key={organizationId} settings={data.settings!} />
+          <SettingsForm key={organizationId} settings={data.settings} />
         )}
       </QueryBoundary>
     </>
