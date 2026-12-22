@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -16,12 +17,9 @@ import (
 // from its final referent, so the result does not depend on the order of the
 // links or on the length of the chain.
 //
-// Resolving the referent is not enough: os.Root.Symlink chooses the type of
-// the new link itself, by resolving the target through the links that exist at
-// that moment. A link whose target names another link that is still a file
-// symbolic link (for example "a -> b/" with "b -> logs") is therefore created
-// as a file link again. The repair thus recreates the links that another link
-// names before the links that name them.
+// The repair also creates each new link with the directory type itself
+// (createDirectorySymlink). It recreates the links that another link names
+// before the links that name them.
 func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.Root, dir string, st *extractStats) error {
 	var links []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -79,12 +77,67 @@ func (e archiveExtractor) repairDirectorySymlinks(ctx context.Context, root *os.
 		if err := root.Remove(name); err != nil {
 			return err
 		}
-		if err := e.createSymlink(root, target, name); err != nil {
+		if err := e.createDirectorySymlink(root, dir, target, name); err != nil {
 			st.files--
 			st.warnSymlink(name)
 		}
 	}
 	return nil
+}
+
+// createDirectorySymlink creates name, a local path below dir, as a directory
+// symbolic link with the text target.
+//
+// Workaround: os.Root.Symlink has no parameter for the link type. It makes a
+// directory link only when its own lookup of the target succeeds, and that
+// lookup follows at most eight links, so it creates a file link at the head of
+// a longer chain that verifyLinks accepts. Only this repair bypasses os.Root.
+// The path stays inside dir because the caller found name with filepath.WalkDir,
+// which does not descend into links, so every parent of name is a directory.
+// Remove this function when os.Root.Symlink accepts the link type or follows
+// as many links as maxLinkHops.
+func (e archiveExtractor) createDirectorySymlink(root *os.Root, dir, target, name string) error {
+	if e.symlink != nil {
+		return e.symlink(root, target, name)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	link, err := syscall.UTF16PtrFromString(extendedLengthPath(filepath.Join(abs, name)))
+	if err != nil {
+		return err
+	}
+	// Do not convert target: a relative link must keep its exact text.
+	referent, err := syscall.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	// Ask for unprivileged creation (Developer Mode). Windows versions before
+	// 1703 reject that flag, so retry without it, as os.Symlink does.
+	const allowUnprivilegedCreate = 0x2 // SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+	err = syscall.CreateSymbolicLink(link, referent, syscall.SYMBOLIC_LINK_FLAG_DIRECTORY|allowUnprivilegedCreate)
+	if err != nil {
+		err = syscall.CreateSymbolicLink(link, referent, syscall.SYMBOLIC_LINK_FLAG_DIRECTORY)
+	}
+	if err != nil {
+		return &os.LinkError{Op: "symlink", Old: target, New: name, Err: err}
+	}
+	return nil
+}
+
+// extendedLengthPath adds the extended-length prefix to the clean absolute path
+// p, so that a system call accepts it beyond MAX_PATH also where Windows does
+// not enable long paths for the process.
+func extendedLengthPath(p string) string {
+	switch {
+	case strings.HasPrefix(p, `\\?\`), strings.HasPrefix(p, `\\.\`):
+		return p
+	case strings.HasPrefix(p, `\\`):
+		return `\\?\UNC\` + p[2:]
+	default:
+		return `\\?\` + p
+	}
 }
 
 func isDirectorySymlink(info fs.FileInfo) bool {

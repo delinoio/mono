@@ -878,10 +878,8 @@ func directoryReferentHops(dir, rel string) (hops int, ok bool, err error) {
 // directoryLinkRepairOrder returns the links among rels, local paths below
 // dir, that resolve to an existing directory, ordered so that every link comes
 // after the links on its own resolution path: fewer followed links first, then
-// the order of rels. A link that another link names can only be recreated as a
-// directory link once the link it names has the directory type, because the
-// operating system decides the type of a new link by resolving its target
-// through the links that exist at that moment.
+// the order of rels. When the recreation of a link fails, the links that name it
+// are then still to come, so they lose their referent and stay file links.
 func directoryLinkRepairOrder(dir string, rels []string) ([]string, error) {
 	type candidate struct {
 		rel  string

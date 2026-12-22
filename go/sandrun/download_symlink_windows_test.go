@@ -121,7 +121,9 @@ func TestDownloadForwardDirectorySymlinkChains(t *testing.T) {
 	// link while its referent is still a file link, "reverse" is the control
 	// that repairs the referent first.
 	var longChain []*tar.Header
-	const chain = 9 // more than the eight links of os.Root.Stat
+	// The target of the first link needs nine links, more than the eight
+	// that os.Root follows.
+	const chain = 10
 	for i := 1; i <= chain; i++ {
 		target := fmt.Sprintf("chain%d", i+1)
 		if i == chain {
@@ -151,7 +153,7 @@ func TestDownloadForwardDirectorySymlinkChains(t *testing.T) {
 			links:   map[string]string{"a": "b/", "b": "c/", "c": "logs"},
 		},
 		{
-			name:    "nine-link-chain",
+			name:    "ten-link-chain",
 			entries: append(append([]*tar.Header{}, longChain...), dir, marker),
 			links: func() map[string]string {
 				links := map[string]string{}
