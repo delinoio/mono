@@ -332,6 +332,9 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("host did not accept the TCP connection: %v", ctx.Err())
 	}
+	// The test owns the received socket. Close it on every exit path; the
+	// peer stays open until then, so Close below runs with an idle peer.
+	defer hostConn.Close()
 	deadline, _ := ctx.Deadline()
 	_ = c.SetWriteDeadline(deadline)
 	_ = hostConn.SetReadDeadline(deadline)
