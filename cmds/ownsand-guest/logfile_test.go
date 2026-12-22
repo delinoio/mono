@@ -508,6 +508,43 @@ func TestTailTerminatingWriterSeparatesTheRecordAfterAShortWrite(t *testing.T) {
 	}
 }
 
+// TestOpenLogFileRotatesTheUnchangedTailAfterAQuietStart covers a start
+// whose rotation fails and that writes no record: the unterminated log stays
+// byte for byte, and the next successful rotation archives exactly it.
+func TestOpenLogFileRotatesTheUnchangedTailAfterAQuietStart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, logFile)
+	const seeded = "old line\n" + `{"level":"INFO","msg":"cut o` // over the limit, no newline
+	writeFile(t, path, seeded)
+	archive, _ := blockArchive(t, dir)
+
+	first := openLogForTest(t, dir, smallLogLimit)
+	if len(first.Notes) != 1 {
+		t.Fatalf("got %d notes, want 1", len(first.Notes))
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != seeded {
+		t.Fatalf("the quiet start changed the log: %q", got)
+	}
+
+	// The block ends.
+	if err := os.RemoveAll(archive); err != nil {
+		t.Fatal(err)
+	}
+	second := openLogForTest(t, dir, smallLogLimit)
+	if len(second.Notes) != 0 {
+		t.Fatalf("got %d notes after the block ended, want none", len(second.Notes))
+	}
+	if got := readFile(t, archive); got != seeded {
+		t.Fatalf("archive %q, want %q", got, seeded)
+	}
+	if got := readFile(t, path); got != "" {
+		t.Fatalf("the new active log %q is not empty", got)
+	}
+}
+
 func TestOpenLogFileReportsAnUnopenableLog(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
