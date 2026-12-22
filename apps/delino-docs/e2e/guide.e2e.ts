@@ -1155,6 +1155,9 @@ describe("small navigation screen links", () => {
       );
       await expect(browser.locator(panel)).not.toBeVisible();
       await expect.poll(bodyOverflow(browser)).toBe("");
+      // The focused link leaves the document with the screen, so focus goes
+      // back to the visible trigger.
+      await expect(browser.locator(trigger)).toBeFocused();
     });
   }
 
@@ -1175,6 +1178,8 @@ describe("small navigation screen links", () => {
     );
     await expect(browser.locator(panel)).not.toBeVisible();
     await expect.poll(bodyOverflow(browser)).toBe("");
+    // Another page keeps its own focus behavior.
+    await expect(browser.locator(trigger)).not.toBeFocused();
   });
 
   test("keeps the small screen open for a modified click on a link", async ({
