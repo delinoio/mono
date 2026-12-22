@@ -150,7 +150,15 @@ func (a *abandonedStart) launch(context.Context, *exec.Cmd, *slog.Logger) (helpe
 
 func abandonTestRuntime(t *testing.T, launch func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error)) (*Runtime, vmruntime.Spec) {
 	t.Helper()
-	t.Setenv("TMPDIR", t.TempDir())
+	// A private, short TMPDIR receives the socket directory. t.TempDir() embeds
+	// the test name, which pushes the socket path (TMPDIR/osb-*/g.sock) over the
+	// 103-byte unix socket path limit of macOS, so make a short one by hand.
+	tmp, err := os.MkdirTemp("", "pt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
 	rt, err := New(guestBinary, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

@@ -54,6 +54,10 @@ func init() {
 	os.Exit(0)
 }
 
+// supervisorWaitDelay bounds how long the reap of the supervisor waits for the
+// output pipes of the supervisor and its helper to close; see startHelper.
+const supervisorWaitDelay = time.Second
+
 // supervisorDeathKillsHelper reports whether the kernel kills the helper when
 // its supervisor dies, whatever the supervisor was doing. Linux sets a
 // parent-death signal on the helper (see configureGuestHelper). macOS has no
@@ -129,6 +133,13 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	supervisor := exec.Command(self, append([]string{supervisorArg}, cmd.Args...)...)
 	supervisor.Dir, supervisor.Env = cmd.Dir, cmd.Env
 	supervisor.Stdout, supervisor.Stderr = cmd.Stdout, cmd.Stderr
+	// A writer that is not an *os.File makes os/exec copy the output through a
+	// pipe that the helper inherits, and Wait blocks until every holder of the
+	// pipe is gone. A helper that outlived a killed supervisor holds it on
+	// macOS (no parent-death signal), so the reap would wait for the helper and
+	// the identity check that kills it would never run. WaitDelay bounds that
+	// wait. Remove it when the helper can no longer outlive its supervisor.
+	supervisor.WaitDelay = supervisorWaitDelay
 	supervisor.ExtraFiles = []*os.File{controlRead, replyWrite}
 	// Keep the supervisor out of both the agent's and helper's process
 	// groups. It must survive their signals long enough to reap the helper.
