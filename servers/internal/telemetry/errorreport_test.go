@@ -10,8 +10,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"runtime/pprof"
 	"strings"
@@ -278,6 +280,81 @@ func TestErrorReportAttributePathsStayDistinct(t *testing.T) {
 	} {
 		if got := reported[message]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s attributes = %v, want %v", message, got, want)
+		}
+	}
+}
+
+type reportPoint struct {
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+}
+
+type panickingMarshaler struct{}
+
+func (panickingMarshaler) MarshalJSON() ([]byte, error) { panic("marshal panic") }
+
+type nilMarshaler struct{ text string }
+
+func (m *nilMarshaler) MarshalJSON() ([]byte, error) { return json.Marshal(m.text) }
+
+// TestErrorReportValuesMatchStdout compares the values of one report with the
+// values of the same record on standard output.
+func TestErrorReportValuesMatchStdout(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 7, 890000000, time.FixedZone("", 9*60*60))
+	attrs := []slog.Attr{
+		slog.String("text", "<a&b>"),
+		slog.Duration("elapsed", 250*time.Millisecond),
+		slog.Time("at", at),
+		slog.Time("far", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)),
+		slog.Any("list", []int{2, 3}),
+		slog.Any("table", map[string]int{"eu": 1}),
+		slog.Any("point", reportPoint{Name: "<p>", Score: 1.5}),
+		slog.Any("times", []time.Time{at}),
+		slog.Any("bytes", []byte("abc")),
+		slog.Any("address", netip.MustParseAddr("192.0.2.1")),
+		slog.Any("nothing", nil),
+		slog.Float64("finite", 0.25),
+		slog.Float64("nan", math.NaN()),
+		slog.Float64("positive_infinity", math.Inf(1)),
+		slog.Float64("negative_infinity", math.Inf(-1)),
+		slog.Any("nan_list", []float64{1, math.NaN()}),
+		slog.Any("nan_table", map[string]float64{"ratio": math.Inf(1)}),
+		slog.Any("nan_point", reportPoint{Name: "p", Score: math.NaN()}),
+		slog.Any("channel", make(chan int)),
+		slog.Any("panic", panickingMarshaler{}),
+		slog.Any("nil_pointer", (*nilMarshaler)(nil)),
+		slog.Int("attempt", 3),
+		slog.Any("error", errors.New("database unavailable")),
+	}
+	reported, stdout := captureReportAttributes(t, func(logger *slog.Logger) {
+		logger.LogAttrs(t.Context(), slog.LevelError, "typed_values", attrs...)
+		logger.With(slog.Any("point", reportPoint{Name: "bound"}), slog.Float64("nan", math.NaN())).Error("bound_values")
+	})
+
+	for message, want := range map[string]int{"typed_values": len(attrs), "bound_values": 2} {
+		got := reported[message]
+		if len(got) != want {
+			t.Fatalf("%s attributes = %v, want %d", message, got, want)
+		}
+		for key, value := range got {
+			if !reflect.DeepEqual(value, stdout[message][key]) {
+				t.Errorf("%s attribute %q = %#v, stdout has %#v", message, key, value, stdout[message][key])
+			}
+		}
+	}
+	got := reported["typed_values"]
+	for key, want := range map[string]any{
+		"elapsed": 250000000.0,
+		"at":      "2026-03-04T05:06:07.89+09:00",
+		"list":    []any{2.0, 3.0},
+		"point":   map[string]any{"name": "<p>", "score": 1.5},
+		"finite":  0.25,
+		"nan":     "!ERROR:json: unsupported value: NaN",
+		"attempt": 3.0,
+		"error":   "database unavailable",
+	} {
+		if !reflect.DeepEqual(got[key], want) {
+			t.Errorf("attribute %q = %#v, want %#v", key, got[key], want)
 		}
 	}
 }
