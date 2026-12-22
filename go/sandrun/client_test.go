@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -90,14 +91,31 @@ func TestTokenSourceAndErrorMapping(t *testing.T) {
 	}
 
 	// A server message that echoes the token is redacted, and the code
-	// stays.
-	srv.Fail("/delino.sandrun.v1.OrganizationService/ListOrganizations", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("bad token %s", srv.AccessToken)))
+	// and details stay.
+	echo := connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("bad token %s", srv.AccessToken))
+	detail, err := connect.NewErrorDetail(wrapperspb.String("benign detail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo.AddDetail(detail)
+	srv.Fail("/delino.sandrun.v1.OrganizationService/ListOrganizations", echo)
 	_, err = c.Organizations().ListOrganizations(ctx, connect.NewRequest(&sandrunv1.ListOrganizationsRequest{}))
 	if connect.CodeOf(err) != connect.CodeInvalidArgument || strings.Contains(err.Error(), srv.AccessToken) || !strings.Contains(err.Error(), "[REDACTED]") {
 		t.Fatalf("redacted error: %v", err)
 	}
 	if !connect.IsWireError(err) {
 		t.Fatal("the redacted error lost its wire flag")
+	}
+	var redacted *connect.Error
+	if !errors.As(err, &redacted) || len(redacted.Details()) != 1 {
+		t.Fatalf("redacted error details: %v", err)
+	}
+	value, err := redacted.Details()[0].Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := value.(*wrapperspb.StringValue); !ok || got.GetValue() != "benign detail" {
+		t.Fatalf("redacted error detail = %T %v", value, value)
 	}
 
 	// A token source failure never reaches the server.
