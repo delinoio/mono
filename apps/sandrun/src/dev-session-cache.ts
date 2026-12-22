@@ -5,6 +5,7 @@ import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   RequestEndReason,
   RequestState,
+  RunnerEndReason,
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
@@ -59,11 +60,18 @@ export function canceledDevSession(request?: {
  * `SESSION_DELETED`. The control plane answers `DELETING` until the sandbox is
  * gone and the runner is already `DELETING` when the session has ended, so
  * either state tells that the session cannot be active.
+ *
+ * A runner that was already terminal for a reason other than a user deletion
+ * (for example `SANDBOX_ENDED`) ended the session on its own. The session is
+ * `ENDED` with an unspecified reason, because the response does not tell why
+ * the session ended. The list refetch that follows reads the authoritative
+ * reason, such as `SESSION_TTL_EXPIRED`.
  */
 export function deletedRunnerDevSession(runner?: {
   requestId: string;
   kind: WorkloadKind;
   state: RunnerState;
+  endReason?: RunnerEndReason;
   endedAt?: Timestamp;
 }): EndedDevSession | undefined {
   if (
@@ -75,10 +83,16 @@ export function deletedRunnerDevSession(runner?: {
   ) {
     return undefined;
   }
+  const deletedByUser =
+    runner.endReason === undefined ||
+    runner.endReason === RunnerEndReason.UNSPECIFIED ||
+    runner.endReason === RunnerEndReason.DELETED_BY_USER;
   return {
     devSessionId: runner.requestId,
     state: RequestState.ENDED,
-    endReason: RequestEndReason.SESSION_DELETED,
+    endReason: deletedByUser
+      ? RequestEndReason.SESSION_DELETED
+      : RequestEndReason.UNSPECIFIED,
     endedAt: runner.endedAt,
   };
 }

@@ -7,6 +7,7 @@ import { describe, expect, test } from "@rstest/core";
 import {
   RequestEndReason,
   RequestState,
+  RunnerEndReason,
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
@@ -357,17 +358,43 @@ describe("dev session end of a work mutation response", () => {
 
   test("reads the session end of a deleted dev session runner", () => {
     for (const state of [RunnerState.DELETING, RunnerState.DELETED]) {
+      for (const endReason of [
+        undefined,
+        RunnerEndReason.UNSPECIFIED,
+        RunnerEndReason.DELETED_BY_USER,
+      ]) {
+        expect(
+          deletedRunnerDevSession({
+            requestId: "a",
+            kind: WorkloadKind.DEV_SESSION,
+            state,
+            endReason,
+            endedAt,
+          }),
+        ).toEqual({
+          devSessionId: "a",
+          state: RequestState.ENDED,
+          endReason: RequestEndReason.SESSION_DELETED,
+          endedAt,
+        });
+      }
+    }
+  });
+
+  test("ends the session without inventing SESSION_DELETED when the runner ended for another reason", () => {
+    for (const state of [RunnerState.DELETING, RunnerState.DELETED]) {
       expect(
         deletedRunnerDevSession({
           requestId: "a",
           kind: WorkloadKind.DEV_SESSION,
           state,
+          endReason: RunnerEndReason.SANDBOX_ENDED,
           endedAt,
         }),
       ).toEqual({
         devSessionId: "a",
         state: RequestState.ENDED,
-        endReason: RequestEndReason.SESSION_DELETED,
+        endReason: RequestEndReason.UNSPECIFIED,
         endedAt,
       });
     }
@@ -390,4 +417,129 @@ describe("dev session end of a work mutation response", () => {
       deletedRunnerDevSession({ ...runner, kind: WorkloadKind.AGENT_SESSION }),
     ).toBeUndefined();
   });
+});
+
+describe("dev session of a runner that had already ended", () => {
+  const endedAt = timestampFromMs(3_000);
+  const TTL_EXPIRED = {
+    state: RequestState.EXPIRED,
+    endReason: RequestEndReason.SESSION_TTL_EXPIRED,
+  };
+
+  function ttlSession(id: string) {
+    return create(DevSessionSchema, { devSessionId: id, ...TTL_EXPIRED });
+  }
+
+  function deletedRunner(
+    state: RunnerState,
+    endReason: RunnerEndReason | undefined,
+  ) {
+    return deletedRunnerDevSession({
+      requestId: "a",
+      kind: WorkloadKind.DEV_SESSION,
+      state,
+      endReason,
+      endedAt,
+    });
+  }
+
+  test("shows no active state and no SESSION_DELETED while the Dev Sessions read is held or failed, then the authoritative reason", async () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b")),
+    );
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+
+    // The Runners row was stale: the delete response reports DELETED with
+    // SANDBOX_ENDED because the session had already ended on its own.
+    await endCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      deletedRunner(RunnerState.DELETED, RunnerEndReason.SANDBOX_ENDED),
+    );
+
+    expect(read(queryClient, active)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.ENDED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+
+    // A failed read keeps that result on screen.
+    await failRefresh(queryClient, history, Code.Unavailable);
+    expect(read(queryClient, history)?.[0]).toEqual([
+      "a",
+      RequestState.ENDED,
+      RequestEndReason.UNSPECIFIED,
+    ]);
+
+    // The authoritative read replaces it with the reason of the API.
+    await queryClient.fetchInfiniteQuery({
+      queryKey: history,
+      queryFn: async () => page(ttlSession("a"), session("b")),
+      initialPageParam: "",
+      staleTime: 0,
+    });
+    expect(read(queryClient, history)).toEqual([
+      ["a", TTL_EXPIRED.state, RequestEndReason.SESSION_TTL_EXPIRED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("keeps the TTL expiry of a session whose history the cache already holds", async () => {
+    const queryClient = new QueryClient();
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(ttlSession("a")),
+    );
+    const before = queryClient.getQueryData(history);
+
+    await endCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      deletedRunner(RunnerState.DELETED, RunnerEndReason.SANDBOX_ENDED),
+    );
+
+    expect(queryClient.getQueryData(history)).toBe(before);
+    expect(read(queryClient, history)).toEqual([
+      ["a", TTL_EXPIRED.state, RequestEndReason.SESSION_TTL_EXPIRED],
+    ]);
+  });
+
+  test.each([RunnerState.DELETING, RunnerState.DELETED])(
+    "marks the session of a user deletion that returns %s as SESSION_DELETED",
+    async (state) => {
+      const queryClient = new QueryClient();
+      const history = seed(
+        queryClient,
+        ORG,
+        { includeEnded: true },
+        page(session("a")),
+      );
+
+      await endCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        deletedRunner(state, RunnerEndReason.DELETED_BY_USER),
+      );
+
+      expect(read(queryClient, history)).toEqual([
+        ["a", RequestState.ENDED, RequestEndReason.SESSION_DELETED],
+      ]);
+    },
+  );
 });
