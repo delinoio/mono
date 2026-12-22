@@ -3407,6 +3407,19 @@ test("publish-binaries checks the signed manifest before it changes a release", 
   );
 });
 
+test("publish-binaries hydrates Git LFS license files in its checkout", () => {
+  const [checkout] = publishSteps();
+  assert.match(checkout, /^uses: actions\/checkout@/);
+  // `assemble` copies the declared license files from this checkout, as the
+  // build jobs do from theirs: a pointer file must not ship as a license.
+  assert.match(checkout, /^ {10}lfs: true$/m);
+  assert.match(checkout, /^ {10}persist-credentials: false$/m);
+  // The same option as in the jobs that read license files.
+  for (const job of ["build-binaries", "build-macos-binaries"]) {
+    assert.match(deployJob(job), /^ {10}lfs: true$/m, job);
+  }
+});
+
 // The value of a step's `if:` key, or undefined when the step has none. Block
 // scalars and continuation lines are joined, so no part of it can hide.
 function stepCondition(step) {

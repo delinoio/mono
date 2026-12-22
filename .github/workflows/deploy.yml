@@ -796,6 +796,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+          # `assemble` copies each declared license file from this checkout.
+          # Hydrate the Git LFS objects, as the build jobs do: otherwise a
+          # license stored in LFS would ship as its pointer file.
+          lfs: true
       - name: Reject missing release artifact IDs
         if: >-
           needs.build-binaries.outputs.manifest_tool_artifact_id == ''
