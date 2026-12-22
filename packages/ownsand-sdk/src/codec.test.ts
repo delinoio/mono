@@ -19,6 +19,12 @@ import {
   DataFrameSchema,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 
+// The period (251) does not divide the 16 KiB message size, so bytes that move
+// between messages or positions change the decoded payload.
+function patternBytes(size: number, seed: number) {
+  return Uint8Array.from({ length: size }, (_, i) => (seed + i) % 251);
+}
+
 function chunkFrame(streamId: bigint, size: number) {
   return create(DataFrameSchema, {
     streamId,
@@ -29,7 +35,7 @@ function chunkFrame(streamId: bigint, size: number) {
       value: {
         event: {
           case: "chunk",
-          value: { offset: 0n, data: new Uint8Array(size).fill(7) },
+          value: { offset: 0n, data: patternBytes(size, Number(streamId)) },
         },
       },
     },
@@ -109,31 +115,45 @@ describe("data channel codec", () => {
       expect(result.error).toBeUndefined();
       return result.frames;
     });
-    expect(frames).toHaveLength(1);
-    expect(frames[0]!.streamId).toBe(1n);
+    assert.deepStrictEqual(frames, [frame]);
     expect(payloadKind(frames[0]!)).toBe(DataFrameKind.FILE_READ_EVENT);
   });
 
+  test("detects a one-byte payload difference in a fragmented frame", () => {
+    const frame = chunkFrame(1n, 1 << 16);
+    const messages = encodeMessages(frame).map((m) => m.slice());
+    // A byte in the second message is well inside the payload.
+    messages[1]![100]! ^= 1;
+    const decoder = new FrameDecoder();
+    const frames = messages.flatMap((m) => decoder.push(m).frames);
+    expect(frames).toHaveLength(1);
+    assert.throws(
+      () => assert.deepStrictEqual(frames, [frame]),
+      assert.AssertionError,
+    );
+  });
+
   test("decodes several frames in one message and across random splits", () => {
-    const stream = new Uint8Array([
-      ...encodeFrame(chunkFrame(1n, 10)),
-      ...encodeFrame(chunkFrame(2n, 70_000)),
-      ...encodeFrame(chunkFrame(3n, 0)),
-    ]);
+    const inputs = [
+      chunkFrame(1n, 10),
+      chunkFrame(2n, 70_000),
+      chunkFrame(3n, 0),
+    ];
+    const stream = new Uint8Array(
+      inputs.flatMap((frame) => [...encodeFrame(frame)]),
+    );
     for (let round = 0; round < 20; round++) {
       const decoder = new FrameDecoder();
-      const ids: bigint[] = [];
+      const decoded: typeof inputs = [];
       let at = 0;
       while (at < stream.length) {
         const n = 1 + Math.floor(Math.random() * 40_000);
         const { frames, error } = decoder.push(stream.subarray(at, at + n));
         expect(error).toBeUndefined();
-        for (const f of frames) {
-          ids.push(f.streamId);
-        }
+        decoded.push(...frames);
         at += n;
       }
-      expect(ids).toEqual([1n, 2n, 3n]);
+      assert.deepStrictEqual(decoded, inputs);
     }
   });
 
