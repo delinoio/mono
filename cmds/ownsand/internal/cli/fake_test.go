@@ -113,6 +113,44 @@ type fakeServer struct {
 	// fake apply the final chunk for that path and then hold the reply until
 	// the request ends, as a relay does when the acknowledgement is lost.
 	holdFinalReplyPath string
+	// readHold, when set before a command, makes the relay ReadFile fake hold
+	// the response after the first FileChunk for hold.path until the test
+	// releases it, the request ends, or holdReadTimeout passes.
+	readHold *fakeReadHold
+}
+
+// holdReadTimeout bounds how long a held ReadFile response waits when the
+// test never releases it and the request context never ends.
+const holdReadTimeout = 10 * time.Second
+
+// fakeReadHold gates one relay ReadFile response after its first chunk so
+// that a test observes the bytes the receiver delivered while the sender is
+// still mid-transfer.
+type fakeReadHold struct {
+	path string
+	// held closes when the handler has sent the first chunk and waits.
+	held chan struct{}
+	// finished closes when the held handler returns.
+	finished chan struct{}
+	// release closes through Release to let the handler send the remaining
+	// chunks.
+	release     chan struct{}
+	heldOnce    sync.Once
+	releaseOnce sync.Once
+}
+
+func newFakeReadHold(path string) *fakeReadHold {
+	return &fakeReadHold{
+		path:     path,
+		held:     make(chan struct{}),
+		finished: make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+}
+
+// Release lets the held handler continue; it is safe to call more than once.
+func (h *fakeReadHold) Release() {
+	h.releaseOnce.Do(func() { close(h.release) })
 }
 
 func newFakeServer(t testing.TB) *fakeServer {
@@ -499,10 +537,14 @@ type fakeReadChunk struct {
 	size   int
 }
 
-func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.ReadFileRequest], s *connect.ServerStream[ownsandv1.ReadFileResponse]) error {
+func (h *fakeRelay) ReadFile(ctx context.Context, r *connect.Request[ownsandv1.ReadFileRequest], s *connect.ServerStream[ownsandv1.ReadFileResponse]) error {
 	failAfterChunk := r.Msg.GetPath() == "/tmp/fail-after-chunk"
 	readID := r.Msg.GetReadId()
 	h.f.mu.Lock()
+	hold := h.f.readHold
+	if hold != nil && hold.path != r.Msg.GetPath() {
+		hold = nil
+	}
 	data, ok := h.f.readSnapshots[readID]
 	if !ok {
 		data, ok = h.f.files[r.Msg.GetPath()]
@@ -534,6 +576,9 @@ func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.Rea
 	if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}}); err != nil {
 		return err
 	}
+	if hold != nil {
+		defer close(hold.finished)
+	}
 	// Send chunks of at most datapath.MaxFileChunkSize with continuous
 	// offsets, as the file transfer contract requires. A zero-byte file sends
 	// no chunk.
@@ -549,6 +594,16 @@ func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.Rea
 			return err
 		}
 		offset += n
+		if hold != nil && offset < len(data) {
+			hold.heldOnce.Do(func() { close(hold.held) })
+			select {
+			case <-hold.release:
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(holdReadTimeout):
+				return connect.NewError(connect.CodeDeadlineExceeded, errors.New("fixture read hold was not released"))
+			}
+		}
 	}
 	if failAfterChunk {
 		return connect.NewError(connect.CodeAborted, errors.New("fixture failed after chunk"))
