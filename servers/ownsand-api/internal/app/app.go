@@ -228,6 +228,7 @@ func New(opts Options) (*App, error) {
 		relayTiming = *opts.RelayTiming
 	}
 	plane := api.NewDataPlane(svc, relayLimits, relayTiming)
+	plane.SetMetrics(opts.Metrics)
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}
 	// WithReadMaxBytes runs before the interceptor chain, so an oversized or
 	// inflated request ends with resource_exhausted before authentication

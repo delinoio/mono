@@ -362,4 +362,62 @@ describe("the real Logto SDK with an unreachable token endpoint", () => {
     },
     2 * SDK_WAIT_MS + 5_000,
   );
+
+  test(
+    "an OAuth-style server error keeps the loaded accounts and offers Try again",
+    async () => {
+      // A negative lifetime makes each read refresh the token again.
+      const issued = () =>
+        Response.json({
+          access_token: "fresh",
+          token_type: "Bearer",
+          expires_in: -10,
+          scope: "",
+          refresh_token: "refresh-token",
+        });
+      tokenEndpoint = issued;
+      window.history.replaceState(null, "", "/billing");
+      const queryClient = fastQueryClient();
+      render(
+        <LogtoAuthProvider settings={SETTINGS}>
+          <Accounts
+            config={TEST_CONFIG}
+            checkout={undefined}
+            queryClient={queryClient}
+          />
+        </LogtoAuthProvider>,
+      );
+      expect(
+        await screen.findByRole(
+          "link",
+          { name: /Acme Robotics/ },
+          { timeout: SDK_WAIT_MS },
+        ),
+      ).toBeTruthy();
+
+      tokenEndpoint = () =>
+        Response.json({ error: "server_error" }, { status: 500 });
+      await act(async () => {
+        await queryClient.refetchQueries({ type: "active" });
+      });
+      await settle();
+      expect(screen.getByRole("link", { name: /Acme Robotics/ })).toBeTruthy();
+      const notice = document.querySelector(".notice-error") as HTMLElement;
+      expect(screen.queryByText(SESSION_ENDED)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Sign in with Delino" }),
+      ).toBeNull();
+
+      tokenEndpoint = issued;
+      await act(async () => {
+        fireEvent.click(
+          within(notice).getByRole("button", { name: "Try again" }),
+        );
+      });
+      await settle();
+      expect(document.querySelector(".notice-error")).toBeNull();
+      expect(screen.getByRole("link", { name: /Acme Robotics/ })).toBeTruthy();
+    },
+    2 * SDK_WAIT_MS + 5_000,
+  );
 });

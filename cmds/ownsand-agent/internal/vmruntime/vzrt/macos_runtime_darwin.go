@@ -74,6 +74,7 @@ func (r *Runtime) createMacOS(ctx context.Context, spec vmruntime.Spec, ops vmCr
 	start := time.Now()
 	model, err := prepareMacOSSource(ctx, spec, r.opts.MacOSImage, macOSHardwareModelSupported, ops.copyFile)
 	if err != nil {
+		logSnapshotDiskRejected(r.logger, spec, err)
 		return nil, err
 	}
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, network: spec.NetworkMode, guestOS: spec.GuestOS,
