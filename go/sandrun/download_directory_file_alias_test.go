@@ -189,7 +189,7 @@ func checkDirectoryAfterOmittedSymlink(t *testing.T, dest string, result *Downlo
 func TestDownloadDirectoryFileAliasSymlinkUnavailable(t *testing.T) {
 	const dirName, fileName, anchor = "Logs", "logs", "anchor.txt"
 	original := probeDistinctNames
-	probeDistinctNames = func(string) bool { return false }
+	probeDistinctNames = func(string) (bool, *probeCleanupFailure) { return false, nil }
 	t.Cleanup(func() { probeDistinctNames = original })
 
 	for _, layout := range directoryAliasLayouts(dirName) {
