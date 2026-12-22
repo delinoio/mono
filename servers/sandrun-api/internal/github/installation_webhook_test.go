@@ -75,7 +75,9 @@ func TestLinkGitHubInstallationAfterAcknowledgedLifecycleEvent(t *testing.T) {
 
 func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// The paused link keeps one application connection while the installation
+	// webhook needs another.
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	observer := newGitHubLockObserver(t, ctx, w)
@@ -283,7 +285,9 @@ func TestInstallationWebhookConcurrentOrganizationDeletion(t *testing.T) {
 			name = "deletion first"
 		}
 		t.Run(name, func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			// The first staged operation keeps one application connection while the
+			// second one needs another.
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
