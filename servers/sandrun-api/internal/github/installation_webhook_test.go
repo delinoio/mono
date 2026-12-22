@@ -110,7 +110,9 @@ func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 	w.gh.SetSuspended(githubID, true)
 	delivered := make(chan int, 1)
 	go func() {
-		_, status := w.gh.Send("installation", installationEvent("suspend", githubID, "acme"))
+		// The fixture context cancels the HTTP request, so a delivery that
+		// never answers cannot outlive the test or block the server close.
+		_, status := w.gh.SendContext(ctx, "installation", installationEvent("suspend", githubID, "acme"))
 		delivered <- status
 	}()
 	_, query := waitForInstallationTestBlock(t, ctx, observer, linkPID, "suspension behind the first link")
@@ -123,8 +125,13 @@ func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 	if err := <-linked; err != nil {
 		t.Fatalf("active authorized link failed: %v", err)
 	}
-	if status := <-delivered; status != http.StatusNoContent {
-		t.Fatalf("suspension delivery = %d, want 204", status)
+	select {
+	case status := <-delivered:
+		if status != http.StatusNoContent {
+			t.Fatalf("suspension delivery = %d, want 204", status)
+		}
+	case <-ctx.Done():
+		t.Fatalf("suspension delivery did not finish before the fixture deadline: %v", ctx.Err())
 	}
 	var state int16
 	err := pool.QueryRow(ctx, "SELECT state FROM github_installations WHERE github_installation_id = $1", githubID).Scan(&state)

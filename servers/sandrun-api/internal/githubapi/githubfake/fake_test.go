@@ -3,7 +3,9 @@
 package githubfake_test
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -223,5 +225,109 @@ func TestSendTransportFailureRecords502(t *testing.T) {
 	}
 	if len(deliveries) != 1 || deliveries[0].GUID != guid || deliveries[0].StatusCode != http.StatusBadGateway {
 		t.Fatalf("failed deliveries = %+v, want one 502", deliveries)
+	}
+}
+
+// holdingReceiver starts a receiver that answers only after the request
+// context ends. started reports each arriving request and ended each request
+// whose context ended.
+func holdingReceiver(t *testing.T) (target string, client *http.Client, started, ended chan struct{}) {
+	t.Helper()
+	started, ended = make(chan struct{}, 1), make(chan struct{}, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The server detects a closed connection only after the handler has
+		// read the whole body, as the production webhook handler does.
+		_, _ = io.Copy(io.Discard, r.Body)
+		started <- struct{}{}
+		<-r.Context().Done()
+		ended <- struct{}{}
+	}))
+	t.Cleanup(receiver.Close)
+	return receiver.URL, receiver.Client(), started, ended
+}
+
+func TestSendContextCancelStopsPendingDelivery(t *testing.T) {
+	t.Parallel()
+	target, targetClient, started, ended := holdingReceiver(t)
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	fake.Target, fake.TargetClient = target, targetClient
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type result struct {
+		guid   string
+		status int
+	}
+	done := make(chan result, 1)
+	go func() {
+		guid, status := fake.SendContext(ctx, "held_fixture", nil)
+		done <- result{guid, status}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver never received the delivery")
+	}
+	cancel()
+	select {
+	case got := <-done:
+		if got.status != 0 {
+			t.Fatalf("canceled delivery status = %d, want 0", got.status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SendContext did not return after cancellation")
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver did not observe the request cancellation")
+	}
+}
+
+func TestSendContextCanceledBeforeResultRead(t *testing.T) {
+	t.Parallel()
+	target, targetClient, started, ended := holdingReceiver(t)
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	fake.Target, fake.TargetClient = target, targetClient
+
+	// The buffered result channel lets the sender exit even though nobody
+	// reads it, as in a test that already returned.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	delivered := make(chan int, 1)
+	senderDone := make(chan struct{})
+	go func() {
+		defer close(senderDone)
+		_, status := fake.SendContext(ctx, "unread_fixture", nil)
+		delivered <- status
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver never received the delivery")
+	}
+	cancel()
+	for name, ch := range map[string]chan struct{}{"receiver": ended, "sender": senderDone} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not exit after cancellation", name)
+		}
+	}
+}
+
+func TestSendContextUncanceledMatchesSend(t *testing.T) {
+	t.Parallel()
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(receiver.Close)
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	fake.Target, fake.TargetClient = receiver.URL, receiver.Client()
+	if _, status := fake.SendContext(t.Context(), "ok_fixture", nil); status != http.StatusNoContent {
+		t.Fatalf("SendContext status = %d, want 204", status)
 	}
 }
