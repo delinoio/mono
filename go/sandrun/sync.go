@@ -125,6 +125,12 @@ type SyncResult struct {
 // acquisition. If the SDK loses the apply stream, it keeps the lock and
 // inputs until it observes a terminal result. If the result is unknown
 // after a bounded wait, the lock and inputs stay in the guest.
+//
+// The lock also stays while a write of a recovery journal (the pending
+// update list or the created-file record) can still arrive, because a later
+// sync could otherwise lose its own journal to it. When that write rewrites
+// the record after the sync already succeeded, the sync removes its
+// temporary files, keeps the lock and reports a warning.
 func (c *Client) Sync(ctx context.Context, p SyncParams) (*SyncResult, error) {
 	result, err := c.sync(ctx, p, syncMetadataLimit)
 	var changed *syncFileChangedError
@@ -309,8 +315,13 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		// Evidence of a path that the guest could not verify survives the sync,
 		// because the guest file may still be a file of a failed sync.
 		recordCleanup := len(storedCreated) > 0 && len(created.unresolved) == 0
+		lockWarning := "the guest could not release the sync lock; the next sync may need force"
 		if len(created.unresolved) > 0 {
-			res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, storedCreated, created.unresolved, metadataLimit)...)
+			warnings, keepLock := c.keepUnresolvedRecord(ctx, s, storedCreated, created.unresolved, metadataLimit)
+			res.Warnings = append(res.Warnings, warnings...)
+			if keepLock {
+				lockWarning = keepSyncLock(cleanupEnv)
+			}
 		}
 		if recordCleanup {
 			// Nothing remains that the record could reconcile.
@@ -318,7 +329,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 		r, err := c.cleanupSync(ctx, s, cleanupEnv)
 		res.Warnings = append(res.Warnings, syncCleanupWarnings(err, r, syncCleanupScope{
-			lockWarning: "the guest could not release the sync lock; the next sync may need force",
+			lockWarning: lockWarning,
 			record:      recordCleanup,
 		})...)
 		report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
@@ -532,19 +543,24 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	// publish; everything else is confirmed and leaves with the record.
 	remaining := created.unresolvedOutside(next.Files, syncPathKey(s.GetGuestOs()))
 	recordCleanup := (len(storedCreated) > 0 || writtenCreated) && len(remaining) == 0
+	lockWarning := "the guest could not remove the sync archive or release the sync lock; the next sync may need force"
 	if len(remaining) > 0 {
 		onDisk := storedCreated
 		if writtenCreated {
 			onDisk = created.record
 		}
-		res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, onDisk, remaining, metadataLimit)...)
+		warnings, keepLock := c.keepUnresolvedRecord(ctx, s, onDisk, remaining, metadataLimit)
+		res.Warnings = append(res.Warnings, warnings...)
+		if keepLock {
+			lockWarning = keepSyncLock(cleanupEnv)
+		}
 	}
 	if recordCleanup {
 		cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 	}
 	cr, err := c.cleanupSync(ctx, s, cleanupEnv)
 	res.Warnings = append(res.Warnings, syncCleanupWarnings(err, cr, syncCleanupScope{
-		lockWarning: "the guest could not remove the sync archive or release the sync lock; the next sync may need force",
+		lockWarning: lockWarning,
 		pending:     len(pending) > 0,
 		record:      recordCleanup,
 	})...)
@@ -586,19 +602,43 @@ func syncCleanupWarnings(err error, r *guestResult, scope syncCleanupScope) []st
 // keepUnresolvedRecord leaves the created-file record with the unresolved
 // evidence only. It skips the write when the guest record already has no
 // other entry. A failed write keeps the larger record, which stays valid,
-// and returns a warning, because the sync itself succeeded.
-func (c *Client) keepUnresolvedRecord(ctx context.Context, s *sandrunv1.DevSession, onDisk, unresolved createdRecord, limit int64) []string {
+// and returns a warning, because the sync itself succeeded. keepLock reports
+// that the guest may still publish the failed write. Every sync of the
+// workspace shares the record, so the caller then keeps the sync lock: a
+// later sync could otherwise save its own record first and the late write
+// replace it.
+func (c *Client) keepUnresolvedRecord(ctx context.Context, s *sandrunv1.DevSession, onDisk, unresolved createdRecord, limit int64) (warnings []string, keepLock bool) {
 	if !onDisk.extends(unresolved) {
-		return nil
+		return nil, false
 	}
-	if err := c.writeCreatedRecord(ctx, s, unresolved, limit); err != nil {
-		c.logger.WarnContext(ctx, "sandrun sync could not reduce the created-file record to unresolved evidence",
+	// A caller that already stopped sends no write, so nothing can arrive
+	// late and the lock does not have to stay.
+	err := ctx.Err()
+	if err == nil {
+		err = c.writeCreatedRecord(ctx, s, unresolved, limit)
+	}
+	if err == nil {
+		c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not verify",
+			"dev_session_id", s.GetDevSessionId(), "paths", len(unresolved))
+		return nil, false
+	}
+	var unconfirmed *unconfirmedWriteError
+	if errors.As(err, &unconfirmed) {
+		c.logger.WarnContext(ctx, "sandrun sync kept the lock for recovery after an unconfirmed created-file record rewrite",
 			"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-		return []string{"the guest could not rewrite the sync created-file record; the next sync reconciles it again"}
+		return []string{"the guest did not confirm the rewrite of the sync created-file record, so the sync kept the sync lock for recovery; after the rewrite can no longer arrive, run the next sync with force"}, true
 	}
-	c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not verify",
-		"dev_session_id", s.GetDevSessionId(), "paths", len(unresolved))
-	return nil
+	c.logger.WarnContext(ctx, "sandrun sync could not reduce the created-file record to unresolved evidence",
+		"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+	return []string{"the guest could not rewrite the sync created-file record; the next sync reconciles it again"}, false
+}
+
+// keepSyncLock makes the cleanup command of env remove the temporary files
+// only, because the command skips an empty lock path. It returns the warning
+// for a failure of that command.
+func keepSyncLock(env map[string]string) string {
+	env[guestEnvLock] = ""
+	return "the guest could not remove the temporary sync files"
 }
 
 func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) (*guestResult, error) {

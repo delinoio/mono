@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,5 +208,178 @@ func TestSyncKeepsLockAfterCanceledJournalWrite(t *testing.T) {
 			requireRetainedSyncLock(t, f.direct, f.srv, f.params)
 			target.recover(t, f)
 		})
+	}
+}
+
+// newReductionFixture leaves a failed sync with two recorded files in the
+// guest. The guest loses one and cannot verify the other, so that the next
+// sync rewrites the created-file record with the unresolved entry only.
+// restore brings the real inspect command back.
+func newReductionFixture(t *testing.T) (f *createdFixture, restore func()) {
+	t.Helper()
+	f = newCreatedFixture(t)
+	f.setLocal(t, createdNew, "created by the failed sync")
+	f.setLocal(t, createdLog+".new", "second file")
+	f.failManifestWrite()
+	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+	f.removeLocal(t, createdNew)
+	f.removeLocal(t, createdLog+".new")
+	if err := os.Remove(filepath.Join(f.ws, createdLog+".new")); err != nil {
+		t.Fatal(err)
+	}
+	// The inspect list is sorted, and the absent file is first.
+	restore = overrideScript(t, opInspect, `set -e
+: > "$SANDRUN_SYNC_INSPECT_RESULT"
+printf "absent\nunverified\n" >> "$SANDRUN_SYNC_INSPECT_RESULT"`)
+	return f, restore
+}
+
+func (f *createdFixture) through(t *testing.T, baseURL string) *Client {
+	t.Helper()
+	c, err := New(Options{BaseURL: baseURL, APIKey: f.srv.AccessToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.timing = f.c.timing
+	return c
+}
+
+// requireLockState checks the sync lock and that the sync removed its
+// temporary files, which leaves the created-file record only.
+func (f *createdFixture) requireLockState(t *testing.T, held bool) {
+	t.Helper()
+	_, err := os.Stat(f.ws + lockSuffix)
+	if held && err != nil || !held && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock stat = %v, want held = %t", err, held)
+	}
+	got, err := filepath.Glob(f.ws + ".sandrun-sync-*")
+	if err != nil || !slices.Equal(got, []string{f.ws + createdFilesSuffix}) {
+		t.Fatalf("guest sync files = %q, %v, want the created-file record only", got, err)
+	}
+}
+
+func requireWarning(t *testing.T, res *SyncResult, part string) {
+	t.Helper()
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], part) {
+		t.Fatalf("warnings = %q, want one that contains %q", res.Warnings, part)
+	}
+}
+
+// TestSyncKeepsLockAfterUnconfirmedRecordReduction covers the two places that
+// rewrite the created-file record after a sync succeeded: the sync without
+// changes and the sync after it published the manifest.
+func TestSyncKeepsLockAfterUnconfirmedRecordReduction(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
+	for _, site := range []struct {
+		name    string
+		prepare func(t *testing.T, f *createdFixture)
+	}{
+		{"unchanged sync", func(*testing.T, *createdFixture) {}},
+		{"after manifest publication", func(t *testing.T, f *createdFixture) {
+			t.Helper()
+			f.setLocal(t, createdTracked, "beta")
+		}},
+	} {
+		t.Run(site.name, func(t *testing.T) {
+			for _, outcome := range []struct {
+				name string
+				mode manifestWriteMode
+				// cancel ends the caller while the proxy holds the write.
+				cancel bool
+			}{
+				{"admitted attempt and rejected retry", manifestWriteLostThenReject, false},
+				{"canceled caller", manifestWriteHold, true},
+			} {
+				t.Run(outcome.name, func(t *testing.T) {
+					f, restore := newReductionFixture(t)
+					site.prepare(t, f)
+					proxy, baseURL := newManifestWriteProxy(t, f.srv, f.ws+createdFilesSuffix, outcome.mode)
+					c := f.through(t, baseURL)
+
+					ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+					defer cancel()
+					if outcome.cancel {
+						go func() {
+							select {
+							case <-proxy.admitted:
+								cancel()
+							case <-ctx.Done():
+							}
+						}()
+					}
+					res, err := c.Sync(ctx, f.params)
+					if err != nil || res == nil {
+						t.Fatalf("sync = %+v, %v, want success", res, err)
+					}
+					requireWarning(t, res, "kept the sync lock for recovery")
+					waitProxy(t, proxy.admitted, "the held record write")
+					f.requireLockState(t, true)
+					requireRetainedSyncLock(t, f.c, f.srv, f.params)
+
+					proxy.releaseHeld()
+					waitProxy(t, proxy.applied, "the late write")
+					f.requireRecordOwns(t, createdNew, "created by the failed sync")
+					requireRetainedSyncLock(t, f.c, f.srv, f.params)
+
+					restore()
+					forced := f.params
+					forced.Force = true
+					res, err = f.c.Sync(t.Context(), forced)
+					if err != nil || res.Deleted != 1 {
+						t.Fatalf("forced sync = %+v, %v, want one deletion", res, err)
+					}
+					f.requireGuestAbsent(t, createdNew)
+					f.requireNoRecoveryData(t)
+				})
+			}
+
+			t.Run("rejected write releases the lock", func(t *testing.T) {
+				f, _ := newReductionFixture(t)
+				site.prepare(t, f)
+				_, baseURL := newManifestWriteProxy(t, f.srv, f.ws+createdFilesSuffix, manifestWriteReject)
+
+				res, err := f.through(t, baseURL).Sync(t.Context(), f.params)
+				if err != nil || res == nil {
+					t.Fatalf("sync = %+v, %v, want success", res, err)
+				}
+				requireWarning(t, res, "the next sync reconciles it again")
+				f.requireLockState(t, false)
+				if got := f.record(t); len(got) != 2 {
+					t.Fatalf("record = %v, want both entries", got)
+				}
+				// An ordinary sync works without force.
+				if _, err := f.c.Sync(t.Context(), f.params); err != nil {
+					t.Fatal(err)
+				}
+				f.requireRecordOwns(t, createdNew, "created by the failed sync")
+			})
+		})
+	}
+}
+
+// TestKeepUnresolvedRecordWithoutRequest covers the failures before any write
+// request, which cannot change the guest later and so release the lock.
+func TestKeepUnresolvedRecordWithoutRequest(t *testing.T) {
+	f := newCreatedFixture(t)
+	unresolved := createdRecord{}
+	unresolved.add(createdNew, digestOf("new"))
+	onDisk := createdRecord{}
+	onDisk.add(createdNew, digestOf("new"))
+	onDisk.add(createdLog, digestOf("log"))
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		limit int64
+	}{
+		{"size limit", t.Context(), 1},
+		{"canceled before the write", canceled, syncMetadataLimit},
+	} {
+		writes := f.srv.Calls(writeProc)
+		warnings, keepLock := f.c.keepUnresolvedRecord(tc.ctx, f.ds, onDisk, unresolved, tc.limit)
+		if keepLock || len(warnings) != 1 || f.srv.Calls(writeProc) != writes {
+			t.Fatalf("%s: warnings = %q, keepLock = %t, want one warning, a released lock and no write", tc.name, warnings, keepLock)
+		}
 	}
 }
