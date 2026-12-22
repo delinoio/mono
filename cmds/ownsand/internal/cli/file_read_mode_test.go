@@ -74,7 +74,43 @@ func TestDownloadStagingCreateMode(t *testing.T) {
 	}
 }
 
-const fileReadUmaskChildEnv = "OWNSAND_TEST_FILE_READ_UMASK_CHILD"
+const (
+	// fileReadUmaskLegacyEnv is the variable that an earlier version of this
+	// fixture used as the child switch. The child ignores it. The regression
+	// check in TestFileReadUmask sets it to prove that.
+	fileReadUmaskLegacyEnv = "OWNSAND_TEST_FILE_READ_UMASK_CHILD"
+	// fileReadUmaskChildMarker is a positional test-binary argument, placed
+	// after "--", that only the launched child receives. The environment is not
+	// a safe switch because a runner can export it to every test process.
+	fileReadUmaskChildMarker = "ownsand-file-read-umask-child"
+	fileReadUmaskChildRun    = "-test.run=^TestFileReadUmaskChild$"
+)
+
+// fileReadUmaskChildArgs is the exact argument vector, after the program
+// name, that the launcher passes and the child guard requires.
+func fileReadUmaskChildArgs() []string {
+	return []string{fileReadUmaskChildRun, "-test.v", "--", fileReadUmaskChildMarker}
+}
+
+// isFileReadUmaskChild reports whether this test process was launched by
+// TestFileReadUmask with the exact child vector.
+func isFileReadUmaskChild() bool {
+	return slices.Equal(os.Args[1:], fileReadUmaskChildArgs())
+}
+
+// runFileReadUmaskChild launches this test executable with args and the
+// legacy variable set to "1", and returns its combined output.
+func runFileReadUmaskChild(t *testing.T, args []string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+	cmd.Env = append(os.Environ(), fileReadUmaskLegacyEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("umask subprocess %q: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
 
 // TestFileReadUmask runs TestFileReadUmaskChild in a subprocess. The umask is
 // a process-wide setting, so the subprocess keeps it away from the other
@@ -82,24 +118,34 @@ const fileReadUmaskChildEnv = "OWNSAND_TEST_FILE_READ_UMASK_CHILD"
 func TestFileReadUmask(t *testing.T) {
 	t.Parallel()
 
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestFileReadUmaskChild$", "-test.v")
-	cmd.Env = append(os.Environ(), fileReadUmaskChildEnv+"=1")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("umask subprocess: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), "--- PASS: TestFileReadUmaskChild") {
+	if out := runFileReadUmaskChild(t, fileReadUmaskChildArgs()); !strings.Contains(out, "--- PASS: TestFileReadUmaskChild") {
 		t.Fatalf("the umask subprocess did not run its test:\n%s", out)
+	}
+
+	// The legacy variable alone, and a broader selector with the marker, must
+	// not enable the child. Each must skip before it changes the umask.
+	notChild := map[string][]string{
+		"no marker":              {fileReadUmaskChildRun, "-test.v"},
+		"broader selector":       {"-test.run=^TestFileReadUmaskChild", "-test.v", "--", fileReadUmaskChildMarker},
+		"marker without --":      {fileReadUmaskChildRun, "-test.v", fileReadUmaskChildMarker},
+		"marker not alone after": {fileReadUmaskChildRun, "-test.v", "--", fileReadUmaskChildMarker, "extra"},
+	}
+	for name, args := range notChild {
+		if out := runFileReadUmaskChild(t, args); !strings.Contains(out, "--- SKIP: TestFileReadUmaskChild") {
+			t.Errorf("%s: the child did not skip:\n%s", name, out)
+		}
 	}
 }
 
 // TestFileReadUmaskChild runs only in the subprocess of TestFileReadUmask,
 // with the umask 027, which masks group write and all access for others.
 func TestFileReadUmaskChild(t *testing.T) { //nolint:paralleltest // Not parallel: the umask is process-wide, and this test runs alone in its own subprocess.
-	if os.Getenv(fileReadUmaskChildEnv) != "1" {
+	if !isFileReadUmaskChild() {
 		t.Skip("runs as a subprocess of TestFileReadUmask")
 	}
-	syscall.Umask(0o027)
+	// Restore the previous mask on every return, including a fatal assertion.
+	previous := syscall.Umask(0o027)
+	defer syscall.Umask(previous)
 
 	r := newRunner(t)
 	r.f.files["/tmp/x"] = []byte("downloaded contents")
@@ -146,7 +192,9 @@ func TestFileReadUmaskChild(t *testing.T) { //nolint:paralleltest // Not paralle
 		t.Errorf("wide destination: mode %v; want 0664", info.Mode().Perm())
 	}
 
-	// A missing destination gets the mode of a normal new file.
+	// A missing destination gets the mode of a normal new file. The os.Create
+	// reference runs under the same umask in the same directory, so it also
+	// reflects an inherited default ACL. A literal mode would not.
 	reference := filepath.Join(dir, "reference")
 	f, err := os.Create(reference)
 	if err != nil {
@@ -165,8 +213,8 @@ func TestFileReadUmaskChild(t *testing.T) { //nolint:paralleltest // Not paralle
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != refInfo.Mode().Perm() || info.Mode().Perm() != 0o640 {
-		t.Errorf("new destination mode = %04o, want the os.Create mode %04o (0640)", info.Mode().Perm(), refInfo.Mode().Perm())
+	if info.Mode().Perm() != refInfo.Mode().Perm() {
+		t.Errorf("new destination mode = %04o, want the os.Create mode %04o", info.Mode().Perm(), refInfo.Mode().Perm())
 	}
 
 	if entries := mustReadDir(t, dir); !slices.Equal(entries, []string{"existing", "missing", "reference", "wide"}) {
