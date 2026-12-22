@@ -25,7 +25,7 @@ func TestSyncAnchorsRootedPathToDriveRoot(t *testing.T) {
 		{"relative control", `sandrun-relative-missing`, filepath.Join(workDir, `sandrun-relative-missing`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			text, isErr := h.call("sync", map[string]any{"session_id": id, "local_path": tt.arg}, nil)
+			text, isErr := h.callT(t, "sync", map[string]any{"session_id": id, "local_path": tt.arg}, nil)
 			if !isErr || !strings.Contains(text, "local directory:") || !strings.Contains(text, tt.want) {
 				t.Fatalf("sync %q = %q (error %v), want a local directory error naming %q", tt.arg, text, isErr, tt.want)
 			}
