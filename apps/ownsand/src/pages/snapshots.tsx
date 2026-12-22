@@ -21,7 +21,7 @@ import {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { useState } from "react";
 import { invalidateServices } from "../api.ts";
-import { useOpenerRemovalFocus } from "../components/focus.ts";
+import { keepRowFocus, useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -336,6 +336,7 @@ export function SnapshotsPage() {
                         <div className="list-actions">
                           {exportable ? (
                             <Button
+                              ref={keepRowFocus}
                               variant={ButtonVariant.Secondary}
                               size={ButtonSize.Small}
                               aria-label={t("snapshots.exportNamed", {
@@ -361,6 +362,7 @@ export function SnapshotsPage() {
                           ) : null}
                           {s.state === SnapshotState.READY ? (
                             <Button
+                              data-row-focus
                               variant={ButtonVariant.Secondary}
                               size={ButtonSize.Small}
                               aria-label={t("snapshots.makeTemplateNamed", {

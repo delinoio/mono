@@ -144,3 +144,29 @@ export function useOpenerRemovalFocus(resetKey: unknown): OpenerRemovalFocus {
   });
   return api.current;
 }
+
+/**
+ * A ref callback for a row action that the row removes once its request
+ * succeeds (Export on Snapshots). Such an inline update opens no dialog and
+ * navigates nowhere, so nothing restores the focus. When the action holds the
+ * focus as it leaves the row, the focus moves to the row's element that has
+ * `data-row-focus`, or to its first link. A focus on any other element stays.
+ * Keep it a module-level function: a new identity on each render would detach
+ * and attach it again.
+ */
+export function keepRowFocus(action: HTMLElement | null) {
+  if (!action) return;
+  const row = action.closest("li");
+  return () => {
+    // Ref cleanup runs before React removes the element.
+    if (document.activeElement !== action) return;
+    // Choose the target after the commit, which can remove several actions.
+    queueMicrotask(() => {
+      if (!row?.isConnected || isHoldingFocus(document.activeElement)) return;
+      (
+        row.querySelector<HTMLElement>("[data-row-focus]") ??
+        row.querySelector<HTMLElement>("a[href]")
+      )?.focus();
+    });
+  };
+}
