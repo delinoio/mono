@@ -759,6 +759,12 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 			return nil, invalidArgument(invalidPosition)
 		}
 	}
+	// A month after the current one by the business clock has no rows, even if
+	// an instance with a later clock already stored usage for it. The check
+	// follows the token checks, so token validation does not depend on it.
+	if from.After(billing.MonthStart(h.now())) {
+		return connect.NewResponse(&accountsv1.ListUsageSummaryResponse{}), nil
+	}
 	rows, total, err := billing.UsageSummary(ctx, h.db.Pool, accountID, from, to, after, size+1)
 	if err != nil {
 		return nil, h.internal(ctx, "list_usage_summary", err)
