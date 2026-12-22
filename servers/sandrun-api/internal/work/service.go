@@ -539,10 +539,14 @@ func (h *Handler) withWatchQueueDeadline(next http.Handler, errorWriter *connect
 // result over ctx.Done(), so this is the only place that keeps a canceled
 // stream from submitting another event.
 func sendWatchQueueEvent(ctx context.Context, write func(*sandrunv1.WatchQueueResponse) error, msg *sandrunv1.WatchQueueResponse) error {
-	if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
-		return errWatchQueueRotation
-	}
+	// Observe cancellation once, then classify its cause. The rotation timer
+	// can fire at any moment, so reading the cause first could see a live
+	// context while ctx.Err() already reports the deadline, and the rotation
+	// would then surface as a caller deadline instead of the OK rotation stop.
 	if err := ctx.Err(); err != nil {
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
+			return errWatchQueueRotation
+		}
 		return err
 	}
 	return write(msg)

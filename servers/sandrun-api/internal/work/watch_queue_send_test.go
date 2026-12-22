@@ -5,6 +5,7 @@ package work
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,5 +82,37 @@ func TestSendWatchQueueEventStopsAfterCancellation(t *testing.T) {
 				t.Errorf("writes = %d, want %d", writes, tt.wantWrites)
 			}
 		})
+	}
+}
+
+// rotationAfterFirstErrContext reports a live context on its first Err call
+// and the expired rotation deadline on every later call. It models the
+// rotation timer that fires after a caller made its first read of the
+// context and before its second read.
+type rotationAfterFirstErrContext struct {
+	context.Context
+	errCalls atomic.Int32
+}
+
+func (c *rotationAfterFirstErrContext) Err() error {
+	if c.errCalls.Add(1) == 1 {
+		return nil
+	}
+	return c.Context.Err()
+}
+
+// TestSendWatchQueueEventClassifiesRotationFiringBetweenReads covers the
+// rotation deadline that fires while sendWatchQueueEvent inspects the context.
+// Either the helper observes the live context and starts the write, or it
+// observes the rotation and returns the sentinel. It must never return the raw
+// deadline error, because finish keeps that as a failure instead of the OK
+// rotation stop.
+func TestSendWatchQueueEventClassifiesRotationFiringBetweenReads(t *testing.T) {
+	expired, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(-time.Second), errWatchQueueRotation)
+	t.Cleanup(cancel)
+	ctx := &rotationAfterFirstErrContext{Context: expired}
+	err := sendWatchQueueEvent(ctx, func(*sandrunv1.WatchQueueResponse) error { return nil }, watchQueueSnapshotComplete())
+	if err != nil && !errors.Is(err, errWatchQueueRotation) {
+		t.Errorf("error = %v, want nil or %v", err, errWatchQueueRotation)
 	}
 }
