@@ -4384,6 +4384,11 @@ describe("chat view", () => {
     });
     const ended = await screen.findByRole("region", { name: "Session ended" });
     expect(within(ended).getByText("The agent exited.")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      }),
+    );
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(await screen.findByText("The notes are in NOTES.md.")).toBeTruthy();
     await type(
@@ -4408,7 +4413,8 @@ describe("chat view", () => {
     );
   });
 
-  test("focuses the restart message when an open chat ends and keeps later focus", async () => {
+  /** Delivers an ENDED state to the open chat of the active session. */
+  async function endOpenChat() {
     const queryClient = testQueryClient();
     const { transport, calls } = recording(createMockTransport());
     renderConsole(chatPath, { queryClient, transport });
@@ -4426,16 +4432,26 @@ describe("chat view", () => {
       expect(queryClient.getQueryState(sessionKey)?.fetchStatus).toBe("idle");
     });
     const response = queryClient.getQueryData<GetSessionResponse>(sessionKey)!;
-    await act(async () => {
-      queryClient.setQueryData<GetSessionResponse>(sessionKey, {
-        ...response,
-        session: {
-          ...response.session!,
-          state: SessionState.ENDED,
-          endReason: SessionEndReason.AGENT_EXITED,
-        },
+    return async () => {
+      await act(async () => {
+        queryClient.setQueryData<GetSessionResponse>(sessionKey, {
+          ...response,
+          session: {
+            ...response.session!,
+            state: SessionState.ENDED,
+            endReason: SessionEndReason.AGENT_EXITED,
+          },
+        });
       });
-    });
+    };
+  }
+
+  test("focuses the restart message when the composer that held the focus unmounts at the end of an open chat", async () => {
+    const deliverEnded = await endOpenChat();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    await deliverEnded();
     const ended = await screen.findByRole("region", { name: "Session ended" });
     const restartMessage = within(ended).getByRole("textbox", {
       name: "First message of the new session",
@@ -4451,6 +4467,43 @@ describe("chat view", () => {
       within(ended).getByText("Enter the first message of the new session."),
     ).toBeTruthy();
     expect(document.activeElement).toBe(restart);
+  });
+
+  test("keeps the transcript focus and scroll position when an open chat ends", async () => {
+    const deliverEnded = await endOpenChat();
+    const control = document.querySelector<HTMLElement>(
+      ".chat button, .chat a[href]",
+    );
+    expect(control).not.toBeNull();
+    control!.focus();
+    expect(document.activeElement).toBe(control);
+    // The user scrolled up: the end of the transcript is far below the window.
+    const scrolledUp = 480;
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: scrolledUp,
+    });
+    const focused: Element[] = [];
+    const originalFocus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...args) {
+      focused.push(this);
+      return originalFocus.apply(this, args);
+    };
+    try {
+      await deliverEnded();
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      const restartMessage = within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      });
+      expect(document.activeElement).toBe(control);
+      expect(focused).not.toContain(restartMessage);
+      expect(window.scrollY).toBe(scrolledUp);
+    } finally {
+      HTMLElement.prototype.focus = originalFocus;
+      Reflect.deleteProperty(window, "scrollY");
+    }
   });
 
   test("stays on another page when a restart finishes after the user left", async () => {
