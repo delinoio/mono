@@ -767,12 +767,14 @@ describe("top-up retry window on the monotonic clock", () => {
       app,
       browser,
       screen,
+      freezeClocks: true,
     });
+    // The one pending timer ends exactly at the cutoff, not after it.
     expect(
       await browser.evaluate(() =>
-        window.billingConfirmations.expiryTimerCount(),
+        window.billingConfirmations.expiryTimerDelays(),
       ),
-    ).toBe(1);
+    ).toEqual([24 * HOUR]);
     await moveClocks(23 * HOUR, 24 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
@@ -843,16 +845,18 @@ describe("top-up retry window on the monotonic clock", () => {
       app,
       browser,
       screen,
+      freezeClocks: true,
     });
     await moveClocks(HOUR, 20 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeHidden();
     await expect(retry).toBeEnabled();
+    // The replacement timer covers only the rest of the window.
     expect(
       await browser.evaluate(() =>
-        window.billingConfirmations.expiryTimerCount(),
+        window.billingConfirmations.expiryTimerDelays(),
       ),
-    ).toBe(1);
+    ).toEqual([4 * HOUR]);
     await moveClocks(0, 4 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
@@ -985,8 +989,15 @@ describe("cancellation confirmation after a subscription refresh", () => {
     await screen.getByRole("button", "Cancel subscription").click();
     const dialog = screen.getByRole("alertdialog", "Cancel the subscription?");
     await expect(dialog).toBeVisible();
+    // The page formats the period end in the time zone of the browser, so
+    // derive the date there instead of assuming the zone of the host.
+    const periodEnd = await browser.evaluate(() =>
+      new Date("2026-12-01T00:00:00Z").toLocaleDateString("en", {
+        dateStyle: "medium",
+      }),
+    );
     const activeWarning = dialog.getByText(
-      "It stays active until Dec 1, 2026. After that, linked organizations cannot use paid features. You can resume it before then.",
+      `It stays active until ${periodEnd}. After that, linked organizations cannot use paid features. You can resume it before then.`,
     );
     const pastDueWarning = dialog.getByText(
       "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
