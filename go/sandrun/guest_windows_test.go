@@ -3,14 +3,17 @@
 package sandrun
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -904,7 +907,9 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 	hiddenDir := mkdir("hidden-dir")
 	setWindowsHidden(t, hiddenDir)
 
-	probe := func(t *testing.T, path string) (string, int) {
+	// probe returns the output, the exit code, and the path that the command
+	// uses for the archive of a directory.
+	probe := func(t *testing.T, path string) (string, int, string) {
 		t.Helper()
 		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
 		if err != nil {
@@ -919,12 +924,12 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		var exit *exec.ExitError
 		switch {
 		case res.Err == nil:
-			return strings.TrimSpace(string(res.Stdout)), 0
+			return strings.TrimSpace(string(res.Stdout)), 0, archive
 		case errors.As(res.Err, &exit):
-			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode()
+			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode(), archive
 		default:
 			t.Fatal(res.Err)
-			return "", 0
+			return "", 0, ""
 		}
 	}
 
@@ -939,23 +944,52 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		{name: "missing file", path: filepath.Join(root, "missing.txt"), code: exitNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code := probe(t, tc.path)
+			out, code, _ := probe(t, tc.path)
 			if code != tc.code || out != tc.want {
 				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
 			}
 		})
 	}
-	// The archive size depends on the tar.exe version, so a directory only
-	// has to report the `dir` kind with a numeric size.
+	// The archive size depends on the tar.exe version, so a directory reports
+	// the size of the archive that this run wrote, not a fixed number.
 	for _, tc := range []struct{ name, path string }{
 		{name: "visible directory", path: visibleDir},
 		{name: "hidden directory", path: hiddenDir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code := probe(t, tc.path)
-			kind, size, _ := strings.Cut(out, " ")
-			if n, err := strconv.ParseInt(size, 10, 64); code != 0 || kind != "dir" || err != nil || n <= 0 {
-				t.Fatalf("probe = %q exit %d, want a dir kind with a positive size", out, code)
+			out, code, archive := probe(t, tc.path)
+			info, err := os.Stat(archive)
+			if err != nil {
+				t.Fatalf("probe = %q exit %d, no archive: %v", out, code, err)
+			}
+			if want := "dir " + strconv.FormatInt(info.Size(), 10); code != 0 || out != want {
+				t.Fatalf("probe = %q exit %d, want %q exit 0", out, code, want)
+			}
+			file, err := os.Open(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			contents := map[string]string{}
+			for tr := tar.NewReader(file); ; {
+				header, err := tr.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if header.Typeflag != tar.TypeReg {
+					continue
+				}
+				body, err := io.ReadAll(tr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				contents[path.Clean(header.Name)] = string(body)
+			}
+			if got, ok := contents["inner.txt"]; !ok || got != "inner" {
+				t.Fatalf("archive files = %q, want inner.txt with content %q", contents, "inner")
 			}
 		})
 	}
