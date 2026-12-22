@@ -150,15 +150,10 @@ func (a *abandonedStart) launch(context.Context, *exec.Cmd, *slog.Logger) (helpe
 
 func abandonTestRuntime(t *testing.T, launch func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error)) (*Runtime, vmruntime.Spec) {
 	t.Helper()
-	// A private, short TMPDIR receives the socket directory. t.TempDir() embeds
-	// the test name, which pushes the socket path (TMPDIR/osb-*/g.sock) over the
-	// 103-byte unix socket path limit of macOS, so make a short one by hand.
-	tmp, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
-	t.Setenv("TMPDIR", tmp)
+	// A private, short TMPDIR receives the socket directory. It is restored
+	// when the test or subtest that called this helper ends, so call it once
+	// per (sub)test.
+	privateShortTMPDIR(t)
 	rt, err := New(guestBinary, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -306,18 +301,22 @@ func TestCreateAbandonedStartRemovesFilesWhenNoHelperStarted(t *testing.T) {
 func TestCreateStartFailureWithProofRemovesFilesBeforeReturning(t *testing.T) {
 	// Not parallel: abandonTestRuntime sets TMPDIR.
 	for _, verdict := range []helperExit{helperNeverStarted, helperExitVerified} {
-		rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
-			return helperProcess{}, settledEnd(verdict), errors.New("start failed")
+		// A subtest per verdict restores TMPDIR, so that the second pass does not
+		// create its private directory inside the one of the first pass.
+		t.Run(verdict.String(), func(t *testing.T) {
+			rt, spec := abandonTestRuntime(t, func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error) {
+				return helperProcess{}, settledEnd(verdict), errors.New("start failed")
+			})
+			if _, err := rt.Create(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "start failed") {
+				t.Fatalf("Create error = %v; want the start error", err)
+			}
+			if dirExists(spec.Dir) {
+				t.Error("sandbox directory stayed after a start failure with proof")
+			}
+			if _, err := rt.lookup(spec.SandboxID); err == nil {
+				t.Error("sandbox stayed tracked after a start failure with proof")
+			}
 		})
-		if _, err := rt.Create(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "start failed") {
-			t.Fatalf("%v: Create error = %v; want the start error", verdict, err)
-		}
-		if dirExists(spec.Dir) {
-			t.Errorf("%v: sandbox directory stayed after a start failure with proof", verdict)
-		}
-		if _, err := rt.lookup(spec.SandboxID); err == nil {
-			t.Errorf("%v: sandbox stayed tracked after a start failure with proof", verdict)
-		}
 	}
 }
 

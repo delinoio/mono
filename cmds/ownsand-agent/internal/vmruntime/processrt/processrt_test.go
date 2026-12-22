@@ -433,6 +433,58 @@ func longSandboxDir(t *testing.T) string {
 // maxTestSocketPath is the longest unix socket path that macOS accepts.
 const maxTestSocketPath = 103
 
+// shortTMPDIRRoot is the fixed short directory that holds the private TMPDIR
+// of a test. It does not depend on the TMPDIR of the process: a TMPDIR that an
+// earlier test (or an earlier pass of one test) set would nest the new
+// directory inside the old one and make the socket path longer on every pass.
+func shortTMPDIRRoot() string {
+	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
+		return "/tmp"
+	}
+	return os.TempDir()
+}
+
+// privateShortTMPDIR creates a short private directory below a fixed short
+// root, makes it the TMPDIR of the test and returns it. t.Setenv restores the
+// previous TMPDIR when the test or subtest that calls it ends, and the
+// directory is removed then. t.TempDir() is not used: it embeds the test name,
+// which pushes the socket path (TMPDIR/osb-*/g.sock) over the 103-byte unix
+// socket path limit of macOS. Not for parallel tests: t.Setenv forbids them.
+func privateShortTMPDIR(t *testing.T) string {
+	t.Helper()
+	tmp, err := os.MkdirTemp(shortTMPDIRRoot(), "pt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+	return tmp
+}
+
+// A repeated call in one test must not nest the private TMPDIR and must keep
+// the socket path far below the limit (the margin covers the random suffixes
+// that os.MkdirTemp and newSocket add, and a longer root such as a macOS
+// /private/tmp).
+func TestPrivateShortTMPDIRStaysShort(t *testing.T) {
+	// Not parallel: privateShortTMPDIR sets TMPDIR.
+	const margin = 20
+	for pass := 0; pass < 3; pass++ {
+		t.Run(strconv.Itoa(pass), func(t *testing.T) {
+			first := privateShortTMPDIR(t)
+			second := privateShortTMPDIR(t)
+			if filepath.Dir(second) != filepath.Dir(first) {
+				t.Errorf("second private TMPDIR %s is nested below %s's root %s", second, first, filepath.Dir(first))
+			}
+			// The longest socket path: a 10-digit MkdirTemp suffix for each
+			// directory, as in "pt1234567890/osb-1234567890/g.sock".
+			socket := filepath.Join(second, socketDirPrefix+"1234567890", "g.sock")
+			if len(socket) > maxTestSocketPath-margin {
+				t.Errorf("socket path %s has %d bytes; want at most %d", socket, len(socket), maxTestSocketPath-margin)
+			}
+		})
+	}
+}
+
 func newRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	rt, err := New(guestBinary, slog.New(slog.NewJSONHandler(io.Discard, nil)))
@@ -1811,12 +1863,7 @@ func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadi
 	// A private, short TMPDIR receives the socket directory, so that the
 	// check below does not see the socket directories of other test packages
 	// that run at the same time.
-	tmp, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
-	t.Setenv("TMPDIR", tmp)
+	tmp := privateShortTMPDIR(t)
 
 	rt := newRuntime(t)
 	rt.guestBinary = binary
@@ -2161,12 +2208,7 @@ func TestCanceledSnapshotRestoreStartsNoHelper(t *testing.T) {
 			// A private, short TMPDIR receives the socket directory. It is
 			// set after the fixtures above, which live in the test's own
 			// temporary directory.
-			tmp, err := os.MkdirTemp("", "pt")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.RemoveAll(tmp) })
-			t.Setenv("TMPDIR", tmp)
+			tmp := privateShortTMPDIR(t)
 			_, err = rt.Create(&errAfterContext{Context: context.Background(), left: tc.calls}, spec)
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Create error = %v; want context.Canceled", err)
@@ -2237,19 +2279,12 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 		rt.guestBinary = missingHelper
 	}
 
-	socketBase, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	socketBase := privateShortTMPDIR(t)
 	t.Cleanup(func() {
 		if err := os.Chmod(socketBase, 0o700); err != nil {
 			t.Error(err)
 		}
-		if err := os.RemoveAll(socketBase); err != nil {
-			t.Error(err)
-		}
 	})
-	t.Setenv("TMPDIR", socketBase)
 
 	ctx := t.Context()
 	record := filepath.Join(spec.Dir, socketDirFile)
@@ -2275,7 +2310,7 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 		}
 		return ctx.Err()
 	}}
-	_, err = rt.Create(restoreCtx, spec)
+	_, err := rt.Create(restoreCtx, spec)
 	if socketDir == "" {
 		t.Fatalf("Create did not record a socket directory: %v", err)
 	}
@@ -2409,12 +2444,7 @@ func newRestoreFixture(t *testing.T, files int, afterJoin func(*restoreFixture))
 	fx.openGate = openFile(gateFile)
 	// A private, short TMPDIR receives the socket directory, so that a test
 	// sees only the socket directory of its own sandbox.
-	tmp, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
-	t.Setenv("TMPDIR", tmp)
+	tmp := privateShortTMPDIR(t)
 	fx.tmp = tmp
 
 	fx.rt = newRuntime(t)
