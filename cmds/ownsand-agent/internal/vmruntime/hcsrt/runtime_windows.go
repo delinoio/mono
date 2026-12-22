@@ -273,9 +273,9 @@ type vm struct {
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
 	stopUnconfirmed bool
-	// tunnelDial replaces dialHvsock for the network tunnel dial in tests, so
-	// they can control a pending dial. It is nil in production.
-	tunnelDial hvsockDialer
+	// hvDial replaces dialHvsock for the guest dials in tests, so they can
+	// control a pending dial. It is nil in production.
+	hvDial hvsockDialer
 }
 
 func (v *vm) markExited() { v.exitOnce.Do(func() { close(v.exited) }) }
@@ -305,57 +305,21 @@ func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 
-// dialPort connects to a vsock port of the guest through a Hyper-V socket,
-// which dial opens. It returns when the connect completes, ctx ends, the dial
-// timeout passes or the VM exits. A connection that completes after one of
-// these ended the dial, or whose result arrives when the VM exit is already
-// known, is closed, not returned.
-func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	defer cancel()
-	go func() {
-		select {
-		case <-v.exited:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
-	// The goroutine above cancels ctx only after it observes the VM exit, so
-	// ctx can still be active here when the VM already exited.
-	exited := false
-	select {
-	case <-v.exited:
-		exited = true
-	default:
-	}
-	if err == nil {
-		if err = ctx.Err(); err != nil || exited {
-			conn.Close()
-		}
-	}
-	if exited {
-		return nil, errors.New("hcsrt: the VM stopped")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("hcsrt: connect to guest port %d: %w", port, err)
-	}
-	return conn, nil
+// dialPort connects to a vsock port of the guest. The dial also ends when the
+// VM exits (see dialGuestPort).
+func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
+	return dialGuestPort(ctx, v.runtimeID, port, v.hvDial,
+		guestEnds{exited: v.exited, exitedErr: errors.New("hcsrt: the VM stopped")})
 }
 
-// dialTunnel connects to the tunnel port of the guest. Unlike the control
-// connection, its pending connect is canceled with ctx (see dialHvsock).
+// dialTunnel connects to the tunnel port of the guest.
 func (v *vm) dialTunnel(ctx context.Context) (net.Conn, error) {
-	dial := v.tunnelDial
-	if dial == nil {
-		dial = dialHvsock
-	}
-	return v.dialPort(ctx, TunnelPort, dial)
+	return v.dialPort(ctx, TunnelPort)
 }
 
 // Dial connects to the guest helper.
 func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
-	return v.dialPort(ctx, GuestPort, winioDial)
+	return v.dialPort(ctx, GuestPort)
 }
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
@@ -445,6 +409,17 @@ func removeAll(dir string) error {
 	}
 }
 
+// removeVMFiles removes a VM directory after its VM stopped and its console
+// copy ended. Only after the removal succeeded does it release the cap-event
+// entry of console.log: a directory that stays keeps its log and its entry.
+func removeVMFiles(dir string) error {
+	if err := removeAll(dir); err != nil {
+		return err
+	}
+	vmruntime.ForgetCappedLog(filepath.Join(dir, consoleFile))
+	return nil
+}
+
 // resetRemoveAllFunc removes the VM directory in resetVMDir. It is a variable
 // only so that a test can observe the first removal attempt and check that the
 // stop of a leftover compute system finished before it, without a Hyper-V
@@ -514,6 +489,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		copyFile:     copyFile,
 		makeFixedVHD: makeFixedVHD,
 		growVHDX:     growVHDX,
+		vhdxSubtype:  vhdxProviderSubtype,
 		grantVM:      grantVM,
 		createSystem: createSystem,
 	})
@@ -525,6 +501,9 @@ type vmCreateOps struct {
 	copyFile     func(context.Context, string, string) error
 	makeFixedVHD func(string, int64, bool) (int64, error)
 	growVHDX     func(string, int64) (int64, error)
+	// vhdxSubtype returns the provider subtype of a virtual disk without
+	// opening its parents. Only the Windows path uses it.
+	vhdxSubtype  func(string) (uint32, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
 	// startFn and propertiesFn replace the native start and the property
@@ -576,7 +555,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 			delete(r.vms, spec.SandboxID)
 		}
 		r.mu.Unlock()
-		if err := removeAll(spec.Dir); err != nil {
+		if err := removeVMFiles(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
 		return nil
@@ -1410,7 +1389,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		}
 	}
 	if r.opts.VMsDir != "" {
-		return removeAll(r.vmDir(sandboxID))
+		return removeVMFiles(r.vmDir(sandboxID))
 	}
 	return nil
 }

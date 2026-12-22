@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { runInNewContext } from "node:vm";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
@@ -30,6 +31,7 @@ import {
 import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
+  attemptDisconnectMessage,
   expectTransportInterruption,
   expectWindowExhausted,
 } from "./testing/recovery-assert.ts";
@@ -371,17 +373,20 @@ describe("file read", () => {
       if (call.index === 0) {
         yield file.chunk(0, "a");
       }
-      yield new Disconnect();
+      yield new Disconnect(attemptDisconnectMessage(`ReadFile ${call.index}`));
     });
     const error = await h.clock
       .run(h.client.sandbox(SANDBOX).readFileBytes("/data"))
       .catch((e) => e);
     // The operation ends with the last transport interruption, not with a
     // helper error such as the virtual clock's deadlock.
-    expectTransportInterruption(error);
+    const calls = h.api.callsOf("ReadFile");
+    expectTransportInterruption(
+      error,
+      attemptDisconnectMessage(`ReadFile ${calls.length - 1}`),
+    );
     // Every call ends in a failure and every failure but the last one waits
     // one back-off delay; the last one finds no time left in the window.
-    const calls = h.api.callsOf("ReadFile");
     expectWindowExhausted(h.clock.now(), calls.length - 1);
     const offsets = calls.slice(1).map((c) => (c.request as any).offset);
     expect(new Set(offsets)).toEqual(new Set([1n]));
@@ -1333,7 +1338,7 @@ describe("file write", () => {
       );
       const remote = await upload(pieces);
       const buffer = foreign<unknown>("Uint8Array.from([8, 9]).buffer");
-      const remoteBuffer = await upload([buffer] as any);
+      const remoteBuffer = await upload([buffer as ArrayBuffer]);
       expect([...remote.bytes]).toEqual([1, 2, 4, 5]);
       expect([...remoteBuffer.bytes]).toEqual([8, 9]);
     });
@@ -1344,8 +1349,39 @@ describe("file write", () => {
         view,
         Buffer.from([5, 6]),
         Uint8Array.from([7]).buffer,
-      ] as any);
+      ]);
       expect([...remote.bytes]).toEqual([1, 2, 3, 5, 6, 7]);
+    });
+
+    test("a typed async generator of mixed pieces uploads every byte", async () => {
+      async function* pieces(): AsyncGenerator<Uint8Array | ArrayBuffer> {
+        yield Uint8Array.of(1, 2);
+        yield Uint8Array.of(3, 4).buffer;
+      }
+      const remote = await upload(pieces());
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+    });
+
+    test("a Node.js stream of array buffers uploads every byte and copies each chunk", async () => {
+      const reused = new ArrayBuffer(2);
+      let pulls = 0;
+      const source = new NodeReadableStream<ArrayBuffer>(
+        {
+          pull(controller) {
+            pulls += 1;
+            if (pulls > 2) return controller.close();
+            // The source reuses its buffer between chunks.
+            new Uint8Array(reused).set(pulls === 1 ? [1, 2] : [3, 4]);
+            controller.enqueue(reused);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const remote = await upload(source);
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+      expect(source.locked).toBe(false);
     });
 
     test("a plain number array is not uploaded as zero bytes", async () => {
@@ -1443,7 +1479,6 @@ describe("file write", () => {
 
     test.each([
       ["a number", 7],
-      ["an ArrayBuffer", Uint8Array.of(1, 2, 3, 4, 5).buffer],
       ["a string", "abc"],
       ["a Uint16Array", new Uint16Array([1, 2, 3])],
       ["null", null],
@@ -1455,7 +1490,7 @@ describe("file write", () => {
         h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
       ).rejects.toThrow(
         new TypeError(
-          "writeFile: every chunk of a readable stream source must be a Uint8Array",
+          "writeFile: every chunk of a readable stream source must be a Uint8Array or an ArrayBuffer",
         ),
       );
       expect(h.api.calls).toHaveLength(0);

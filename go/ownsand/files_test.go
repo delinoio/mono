@@ -455,6 +455,170 @@ func checkReadRequests(t *testing.T, cp *fakeCP, want []int64) {
 	}
 }
 
+// servedReadKeepaliveTimeout bounds the wait of retireServedReadSession for
+// the client to queue the keepalive of a read.
+const servedReadKeepaliveTimeout = 10 * time.Second
+
+// servedReadRetirement arms the client-side observer of the installed session
+// of s and returns the afterReadKeepalive callback that retires that session
+// once the client queued the keepalive. Call it from the p2pScript callback,
+// which runs before the agent sends the keepalive. The client delays the
+// handling of every message, so a retirement that only sleeps would end the
+// session before the client queued the keepalive and count an unserved
+// retirement as a failure.
+func servedReadRetirement(t *testing.T, s *Sandbox) func(error) {
+	t.Helper()
+	// A nil *p2pSession in the interface would not compare equal to nil.
+	var ender interface{ end(error) }
+	if sess := s.installedSession(); sess != nil {
+		ender = sess
+	}
+	observed := tapReadKeepalive(t, s, 60*time.Millisecond)
+	return retireServedReadSession(t, ender, observed, servedReadKeepaliveTimeout)
+}
+
+// readRetirementReporter is the part of testing.TB that
+// retireServedReadSession uses, so a fixture control can record its reports.
+type readRetirementReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// retireServedReadSession returns the afterReadKeepalive callback that
+// retires sess after the client queued the keepalive of the read, which
+// marks the attempt as served. A fixed sleep cannot prove that: a completed
+// send does not show that the client received the event. observed comes from
+// tapReadKeepalive. The callback reports an error of the keepalive send and a
+// missing queue observation within timeout. Both reports retire the session,
+// so a failing test ends instead of waiting for its own context.
+func retireServedReadSession(t readRetirementReporter, sess interface{ end(error) }, observed <-chan struct{}, timeout time.Duration) func(error) {
+	return func(sendErr error) {
+		t.Helper()
+		switch {
+		case sendErr != nil:
+			t.Errorf("the agent could not send the read keepalive, so the client cannot queue it: %v", sendErr)
+		case observed == nil:
+			t.Errorf("no observer of the client queue for the read keepalive")
+		default:
+			timer := time.NewTimer(timeout)
+			defer timer.Stop()
+			select {
+			case <-observed:
+			case <-timer.C:
+				t.Errorf("the client did not queue the read keepalive on its session stream within %v", timeout)
+			}
+		}
+		if sess != nil {
+			sess.end(&errSessionRetired{})
+		}
+	}
+}
+
+// recordingReadRetirementReporter records the reports of
+// retireServedReadSession.
+type recordingReadRetirementReporter struct {
+	mu      sync.Mutex
+	reports []string
+}
+
+func (*recordingReadRetirementReporter) Helper() {}
+
+func (r *recordingReadRetirementReporter) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reports = append(r.reports, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingReadRetirementReporter) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.reports)
+}
+
+// endRecorder stands in for the session that retireServedReadSession retires.
+type endRecorder struct {
+	ended chan error
+}
+
+func newEndRecorder() *endRecorder { return &endRecorder{ended: make(chan error, 1)} }
+
+func (e *endRecorder) end(err error) { e.ended <- err }
+
+// TestRetireServedReadSessionWaitsForTheClientQueue checks the fixture
+// control: the retirement waits until the client queued the keepalive, then
+// retires the captured session as a retirement without a report.
+func TestRetireServedReadSessionWaitsForTheClientQueue(t *testing.T) {
+	t.Parallel()
+	rep := &recordingReadRetirementReporter{}
+	sess := newEndRecorder()
+	observed := make(chan struct{})
+	retire := retireServedReadSession(rep, sess, observed, 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		retire(nil)
+	}()
+	select {
+	case err := <-sess.ended:
+		t.Fatalf("the session ended before the client queued the keepalive: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(observed)
+	select {
+	case err := <-sess.ended:
+		var retired *errSessionRetired
+		if !errors.As(err, &retired) {
+			t.Fatalf("want a session retirement, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session was not retired after the client queued the keepalive")
+	}
+	<-done
+	if reports := rep.snapshot(); len(reports) != 0 {
+		t.Fatalf("unexpected reports: %q", reports)
+	}
+}
+
+// TestRetireServedReadSessionReportsAFailedKeepaliveSend checks the fixture
+// control: a failed keepalive send is reported and does not wait for the
+// client queue.
+func TestRetireServedReadSessionReportsAFailedKeepaliveSend(t *testing.T) {
+	t.Parallel()
+	rep := &recordingReadRetirementReporter{}
+	sess := newEndRecorder()
+	retire := retireServedReadSession(rep, sess, make(chan struct{}), 10*time.Second)
+	retire(errors.New("data channel closed"))
+	reports := rep.snapshot()
+	if len(reports) != 1 || !strings.Contains(reports[0], "could not send the read keepalive") || !strings.Contains(reports[0], "data channel closed") {
+		t.Fatalf("want one report of the failed keepalive send, got %q", reports)
+	}
+	select {
+	case <-sess.ended:
+	default:
+		t.Fatal("the session was not retired after the failed send")
+	}
+}
+
+// TestRetireServedReadSessionReportsAMissingQueueObservation checks the
+// fixture control: a keepalive that the client never queued is reported after
+// the bounded wait.
+func TestRetireServedReadSessionReportsAMissingQueueObservation(t *testing.T) {
+	t.Parallel()
+	rep := &recordingReadRetirementReporter{}
+	sess := newEndRecorder()
+	retire := retireServedReadSession(rep, sess, make(chan struct{}), 20*time.Millisecond)
+	retire(nil)
+	reports := rep.snapshot()
+	if len(reports) != 1 || !strings.Contains(reports[0], "did not queue the read keepalive") {
+		t.Fatalf("want one report of the missing queue observation, got %q", reports)
+	}
+	select {
+	case <-sess.ended:
+	default:
+		t.Fatal("the session was not retired after the timeout")
+	}
+}
+
 // TestReadFileServedSessionRetirementsDoNotHitFailureCap checks that a read
 // outlives more session retirements than the failure cap of 5 allows when the
 // agent served the read of every retired session (here with a keepalive
@@ -467,10 +631,9 @@ func TestReadFileServedSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 	want := randomBytes(t, 95)
 	cp.agent.setFile("/f", want)
 	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
 	cp.p2pScript = func(n int) p2pAction {
 		if n <= quietRotations {
-			return p2pAction{afterReadKeepalive: retire}
+			return p2pAction{afterReadKeepalive: servedReadRetirement(t, s)}
 		}
 		return p2pAction{}
 	}
@@ -503,14 +666,13 @@ func TestReadFileServedRetirementsContinueAtDeliveredOffset(t *testing.T) {
 	want := randomBytes(t, 95)
 	cp.agent.setFile("/f", want)
 	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
 	cp.p2pScript = func(n int) p2pAction {
 		switch {
 		case n == 1:
 			// Deliver the first chunk (10 bytes), then end the session.
 			return p2pAction{endAfter: 1, reason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED}
 		case n <= quietRotations+1:
-			return p2pAction{afterReadKeepalive: retire}
+			return p2pAction{afterReadKeepalive: servedReadRetirement(t, s)}
 		}
 		return p2pAction{}
 	}

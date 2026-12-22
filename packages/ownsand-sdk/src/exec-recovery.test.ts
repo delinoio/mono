@@ -118,6 +118,53 @@ function rotateThenNoRecord(h: Harness): void {
   attachWithoutRecord(h);
 }
 
+/**
+ * A clock for a timer that wakes early. The first sleep of `remainingMs` is
+ * truncated to whole milliseconds, as `setTimeout` truncates a fractional
+ * delay, and `leaveRemaining` shifts the monotonic time so that the recovery
+ * window has `remainingMs` left when the next state lookup starts. The
+ * lookup `lookupIndex` replies `DELETED` after `replyAfterMs` of virtual time.
+ */
+function earlyWakeLookup(
+  lookupIndex: number,
+  remainingMs: number,
+  replyAfterMs: number,
+) {
+  let monotonicOffset = 0;
+  const h = setup((clock) => ({
+    clock: {
+      now: () => clock.now() + monotonicOffset,
+      wallNow: () => clock.wallNow(),
+      sleep: (ms, signal) =>
+        clock.sleep(ms === remainingMs ? Math.floor(ms) : ms, signal),
+    },
+  }));
+  const lookup = { liveAtReply: undefined as boolean | undefined };
+  h.api.unary(SandboxService, "GetSandbox", async (req, call) => {
+    if (call.index !== lookupIndex) {
+      return {
+        sandbox: { sandboxId: req.sandboxId, state: SandboxState.RUNNING },
+      };
+    }
+    await h.clock.sleep(replyAfterMs);
+    lookup.liveAtReply = !call.signal.aborted;
+    return {
+      sandbox: {
+        sandboxId: req.sandboxId,
+        state: SandboxState.DELETED,
+        endReason: SandboxEndReason.IDLE_TTL_EXPIRED,
+      },
+    };
+  });
+  return {
+    h,
+    lookup,
+    leaveRemaining: () => {
+      monotonicOffset = MIN - remainingMs - h.clock.now();
+    },
+  };
+}
+
 /** Lets a state lookup settle after the deadline but before the timer runs. */
 function lateLookup(
   replyAt: number,
@@ -260,6 +307,32 @@ describe("the pre-start state lookup after AttachExec not_found", () => {
     disconnectThenNoRecord(h);
     const error = await h.clock.run(runExec(h)).catch((e) => e);
     expectTransportInterruption(error);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    expect(h.api.callsOf("Exec")).toHaveLength(1);
+  });
+
+  test("a timer that wakes early leaves the lookup live and a DELETED reply ends exec", async () => {
+    const { h, lookup, leaveRemaining } = earlyWakeLookup(0, 100.75, 100.5);
+    h.api.stream(RelayService, "Exec", async function* (_req, call) {
+      if (call.index === 0) {
+        yield new Disconnect();
+        return;
+      }
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started());
+      yield execMsg(ev.exited(0));
+    });
+    h.api.stream(RelayService, "AttachExec", async function* () {
+      leaveRemaining();
+      throw new ConnectError("no exec record", Code.NotFound);
+    });
+    const result = await h.clock.run(runExec(h));
+    expect(lookup.liveAtReply).toBe(true);
+    expect(result).toMatchObject({
+      kind: ExecResultKind.SandboxEnded,
+      reason: SandboxEndReason.IDLE_TTL_EXPIRED,
+    });
     expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
     expect(h.api.callsOf("AttachExec")).toHaveLength(1);
     expect(h.api.callsOf("Exec")).toHaveLength(1);
@@ -494,6 +567,20 @@ describe("a resent ExecRequest that the agent rejects with failed_precondition",
       expect(h.api.callsOf("Exec")).toHaveLength(2);
     },
   );
+
+  test("a timer that wakes early leaves the second lookup live and a DELETED reply ends exec", async () => {
+    const { h, lookup, leaveRemaining } = earlyWakeLookup(1, 100.75, 100.5);
+    rejectedResend(h, leaveRemaining);
+    const result = await h.clock.run(runExec(h));
+    expect(lookup.liveAtReply).toBe(true);
+    expect(result).toMatchObject({
+      kind: ExecResultKind.SandboxEnded,
+      reason: SandboxEndReason.IDLE_TTL_EXPIRED,
+    });
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(2);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    expect(h.api.callsOf("Exec")).toHaveLength(2);
+  });
 
   test("waits for a pause that outlasts the 60-second window and resends the identical request", async () => {
     const h = setup();

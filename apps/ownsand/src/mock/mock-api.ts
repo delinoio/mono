@@ -489,8 +489,10 @@ interface OrgState {
     billingAccountId: string | undefined;
     /** Start of the non-payment in ms, if the organization is in one. */
     blockedSinceMs: number | undefined;
-    /** Usage this month, one entry per meter in BillingMeter order. */
+    /** Usage of the month below, one entry per meter in BillingMeter order. */
     usage: BillingMeterUsage[];
+    /** Start of the UTC month, in ms, that `usage` belongs to. */
+    usageMonthStartMs: number;
   };
 }
 
@@ -502,6 +504,12 @@ function zeroUsage(): BillingMeterUsage[] {
       amountUsdMicros: 0n,
     }),
   );
+}
+
+/** Start of the current UTC month in ms. */
+function utcMonthStartMs(): number {
+  const today = new Date(now());
+  return Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1);
 }
 
 function seededUsage(): BillingMeterUsage[] {
@@ -518,6 +526,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.acmeBillingAccount,
         blockedSinceMs: undefined,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedUnlinked:
@@ -525,6 +534,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: undefined,
         blockedSinceMs: now() - DAY_MS,
         usage: zeroUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedLinked:
@@ -532,6 +542,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.Suspended:
@@ -539,6 +550,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - 4 * DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       pauseSandboxesForSuspension(org);
       return;
@@ -608,6 +620,7 @@ function emptyOrg(
       billingAccountId: undefined,
       blockedSinceMs,
       usage: zeroUsage(),
+      usageMonthStartMs: utcMonthStartMs(),
     },
   };
 }
@@ -679,6 +692,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 24,
       effectiveVcpuLimitCount: 24n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 10,
         vcpuTotalCount: 10n,
@@ -712,6 +726,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 0,
       effectiveVcpuLimitCount: 0n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 2,
         vcpuTotalCount: 2n,
@@ -1698,6 +1713,8 @@ function createMockTransportFor(
     const effective = effectiveVcpuLimit(l.vcpuCount, p);
     device.effectiveVcpuLimitCount = BigInt(effective);
     device.effectiveVcpuLimit = Math.min(effective, MAX_INT32);
+    // Like the server: every save increments the ordering token of the limits.
+    device.limitsRevision = (device.limitsRevision ?? 0n) + 1n;
     return device;
   };
   // Snapshot IDs are stored in canonical lowercase; like the server, match a
@@ -2155,6 +2172,8 @@ function createMockTransportFor(
           createTime: previous.createTime,
           state: DeviceState.REMOVED,
           limits: { vcpuOvercommitPercent: 100 },
+          // Like the server, the scrub keeps the revision of the row.
+          limitsRevision: previous.limitsRevision,
           allocation: { vcpuTotalCount: 0n },
         });
         org.devices[org.devices.indexOf(previous)] = device;
@@ -2238,7 +2257,14 @@ function createMockTransportFor(
           organizationId: org.organization.organizationId,
           mode: req.mode,
           pinnedVersion: req.pinnedVersion,
-          updateTime: ts(),
+          // Like the server, never go back to before the previous update, even
+          // after a backward clock step.
+          updateTime: timestampFromMs(
+            Math.max(
+              now(),
+              org.policy.updateTime ? timestampMs(org.policy.updateTime) : 0,
+            ),
+          ),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
         });
         return { policy: org.policy };
@@ -2688,15 +2714,17 @@ function createMockTransportFor(
             Code.FailedPrecondition,
           );
         }
-        const today = new Date(now());
+        const monthStartMs = utcMonthStartMs();
         return {
           billingAccountId: account.billingAccountId,
           billingAccountName: account.name,
           balanceUsdMicros: account.balanceUsdMicros,
-          monthStart: timestampFromMs(
-            Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1),
-          ),
-          meterUsages: org.billing.usage,
+          monthStart: timestampFromMs(monthStartMs),
+          // Seeded usage belongs to its own month; a later month has none.
+          meterUsages:
+            org.billing.usageMonthStartMs === monthStartMs
+              ? org.billing.usage
+              : zeroUsage(),
         };
       },
       listLinkableBillingAccounts(req) {

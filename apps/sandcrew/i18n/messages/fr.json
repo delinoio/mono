@@ -154,7 +154,7 @@
   "credentials.value": "Valeur",
   "credentials.showValue": "Afficher la valeur",
   "session.endedWithReason": "Session terminée : {reason}",
-  "session.scheduledDeletion": "Suppression prévue le {time} si la session ne reprend pas",
+  "session.scheduledDeletion": "Le bac à sable sera supprimé le {time} si la session ne reprend pas. La session se termine alors, mais son propriétaire peut toujours lire la transcription.",
   "chat.unsupportedContent": "Contenu que la console ne peut pas afficher",
   "chat.originalContent": "Contenu d’origine",
   "chat.footnotes.label": "Notes de bas de page",

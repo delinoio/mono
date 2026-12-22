@@ -2299,6 +2299,37 @@ for (const [path, operations, selected] of [
   }
 }
 
+// `TestClassifyPublishedTable` of ownsand-api reads the RPC table of the
+// OwnSand protos contract, so a change to that document alone selects the Go
+// checks. Another document stays unselected.
+for (const [path, selected] of [
+  ["docs/protos-ownsand-api-contract.md", true],
+  ["docs/protos-delino-accounts-api-contract.md", false],
+]) {
+  for (const operation of ["edit", "delete", "rename"]) {
+    test(`Go selection for ${operation} of ${path}`, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const base = f.commit();
+      if (operation === "delete") {
+        f.git("rm", "--quiet", path);
+      } else if (operation === "rename") {
+        f.git("mv", path, `${path}.moved`);
+      } else {
+        f.write(path, "changed fixture\n");
+      }
+      const result = plan(f.cwd, base, f.commit());
+      assert.equal(result.go, selected);
+      assert.equal(result.changesets, false);
+      assert.equal(result.e2e, false);
+      assert.equal(result.fixtures, false);
+      assert.equal(result.rust, false);
+      assert.equal(result.workflows, false);
+      assert.equal(result.workspace, false);
+    });
+  }
+}
+
 const guestLicenseSources = [
   "cmds/ownsand-guest/LICENSE",
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",

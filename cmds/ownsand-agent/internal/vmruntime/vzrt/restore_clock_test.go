@@ -29,10 +29,13 @@ const restoreClockBudget = 10 * time.Second
 func TestRestoreClock(t *testing.T) {
 	clockFailure := errors.New("clock RPC failed")
 	for _, tc := range []struct {
-		name        string
-		cancel      bool
-		rpcError    error
-		wait        bool
+		name     string
+		cancel   bool
+		rpcError error
+		wait     bool
+		// lateSuccess makes the callback wait for its context to end and
+		// then report success.
+		lateSuccess bool
 		parentLimit time.Duration
 		want        error
 		wantWarning bool
@@ -43,8 +46,9 @@ func TestRestoreClock(t *testing.T) {
 	}{
 		{name: "parent canceled", cancel: true, rpcError: context.Canceled, want: context.Canceled},
 		{name: "parent canceled as clock succeeds", cancel: true, want: context.Canceled},
-		{name: "parent deadline", wait: true, parentLimit: time.Second, want: context.DeadlineExceeded},
+		{name: "parent deadline", wait: true, parentLimit: time.Second, want: context.DeadlineExceeded, wantClockLimit: time.Second},
 		{name: "clock deadline only", wait: true, wantWarning: true, wantClockLimit: restoreClockBudget},
+		{name: "clock succeeds after its deadline", lateSuccess: true, wantWarning: true, wantClockLimit: restoreClockBudget},
 		{name: "clock error only", rpcError: clockFailure, wantWarning: true},
 		{name: "clock succeeds"},
 	} {
@@ -80,6 +84,13 @@ func TestRestoreClock(t *testing.T) {
 					}
 					if tc.cancel {
 						cancel()
+						if !errors.Is(clockCtx.Err(), context.Canceled) {
+							t.Fatalf("clock RPC context error after parent cancellation = %v, want %v", clockCtx.Err(), context.Canceled)
+						}
+					}
+					if tc.lateSuccess {
+						<-clockCtx.Done()
+						return nil
 					}
 					if tc.wait {
 						<-clockCtx.Done()

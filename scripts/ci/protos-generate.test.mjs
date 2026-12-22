@@ -154,6 +154,8 @@ exec find "$@"
 //   the generator shell once, when the destination ends with the value, and
 //   then return success without copying. The shell handles the signal after
 //   this command returns, as it does for a signal from outside.
+// - $FAKE_CP_SIGNAL_RESTORE names a signal. The first copy out of the backup
+//   tree into protos/ runs and then sends that signal to the generator shell.
 const fakeCp = `#!/usr/bin/env bash
 set -euo pipefail
 dest="\${@: -1}"
@@ -174,6 +176,13 @@ if [[ ! -e "$FAKE_CP_MARKER" ]] &&
     [[ -n "\${FAKE_CP_SIGNAL_BACKUP:-}" && "$dest" == */backup/*"$FAKE_CP_SIGNAL_BACKUP" ]]; }; then
   : > "$FAKE_CP_MARKER"
   kill -TERM "$PPID"
+  exit 0
+fi
+if [[ -n "\${FAKE_CP_SIGNAL_RESTORE:-}" && "$dest" == "$FAKE_PROTOS_DIR"/* &&
+  "$source_arg" == */backup/* && ! -e "$FAKE_CP_MARKER.restore-signal" ]]; then
+  : > "$FAKE_CP_MARKER.restore-signal"
+  PATH="$FAKE_FIND_PATH" cp "$@"
+  kill -s "$FAKE_CP_SIGNAL_RESTORE" "$PPID"
   exit 0
 fi
 export PATH="$FAKE_FIND_PATH"
@@ -251,6 +260,7 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   delete env.FAKE_CP_FAIL_RESTORE;
   delete env.FAKE_CP_SIGNAL_PUBLISH;
   delete env.FAKE_CP_SIGNAL_BACKUP;
+  delete env.FAKE_CP_SIGNAL_RESTORE;
 
   mkdirSync(repo);
   execFileSync("git", ["init", "--quiet", repo], { env });
@@ -800,6 +810,61 @@ test(
     assert.equal(existsSync(lockPath(f)), false);
   },
 );
+
+// A termination signal during the rollback that follows a write failure must
+// not stop the restore, or the scratch directory with the only copy of the
+// local edits would go while bindings are still missing.
+for (const signal of ["HUP", "INT", "TERM"]) {
+  test(
+    `a SIG${signal} during the rollback after a write failure still restores every binding`,
+    { skip },
+    (t) => {
+      const f = fixture(t);
+      const edited = editedBinding(f);
+      assertPreserved(
+        f,
+        () =>
+          run(f, "generate", {
+            FAKE_CP_FAIL: "delino/sandcrew/v1/new_pb.ts",
+            FAKE_CP_SIGNAL_RESTORE: signal,
+          }),
+        /No space left on device/,
+      );
+      assert.equal(existsSync(`${f.env.FAKE_CP_MARKER}.restore-signal`), true);
+      assert.equal(readFileSync(edited, "utf8"), "local edit\n");
+      assert.equal(existsSync(lockPath(f)), false);
+    },
+  );
+
+  test(
+    `a SIG${signal} during a rollback that cannot restore the edited binding keeps the backup`,
+    { skip },
+    (t) => {
+      const f = fixture(t);
+      editedBinding(f);
+      const failed = run(f, "generate", {
+        FAKE_CP_FAIL: "delino/sandcrew/v1/new_pb.ts",
+        FAKE_CP_FAIL_RESTORE: "delino/sandcrew/v1/a_pb.ts",
+        FAKE_CP_SIGNAL_RESTORE: signal,
+      });
+      assert.equal(failed.status, 1, failed.stderr);
+      assert.equal(existsSync(`${f.env.FAKE_CP_MARKER}.restore-signal`), true);
+      assert.match(
+        failed.stderr,
+        /cannot restore every committed binding of delino\/sandcrew/,
+      );
+      const backup = reportedBackup(f, failed);
+      assert.equal(
+        readFileSync(
+          join(backup, "protos", "delino", "sandcrew", "v1", "a_pb.ts"),
+          "utf8",
+        ),
+        "local edit\n",
+      );
+      assert.equal(existsSync(lockPath(f)), false);
+    },
+  );
+}
 
 // A SIGTERM before the first binding is deleted has nothing to restore: the
 // working files stay as they are and the scratch directory goes.

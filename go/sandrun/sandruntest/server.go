@@ -267,7 +267,14 @@ func checkAPIKeyOrganization(org string, msg any) error {
 		return nil
 	}
 	req, ok := msg.(interface{ GetOrganizationId() string })
-	if !ok || req.GetOrganizationId() != org {
+	if !ok {
+		return notFound("organization")
+	}
+	id, err := normalizeOrganizationID(req.GetOrganizationId())
+	if err != nil {
+		return err
+	}
+	if id != org {
 		return notFound("organization")
 	}
 	return nil

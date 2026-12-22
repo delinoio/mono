@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, StrictMode } from "react";
+import {
+  act,
+  StrictMode,
+  startTransition,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
@@ -989,6 +997,289 @@ describe("createI18n", () => {
     await act(async () => rootB.unmount());
   });
 
+  describe("removal of a provider", () => {
+    const frenchCatalog = { greeting: "Bonjour {name}" };
+
+    /**
+     * Replaces a keyed provider that has a pending Korean selection with a
+     * French provider in a transition, and releases the Korean catalog from
+     * the replacement's layout effect or passive effect. The transition
+     * commits without `act`, so React runs the passive cleanup of the removed
+     * provider after the layout effects of the replacement, as it does in a
+     * browser.
+     */
+    async function replaceWithPendingSelection(
+      releaseFrom: "layout" | "passive",
+    ) {
+      const { i18n, persisted, release } = setupDeferred();
+      let apiA: ReturnType<typeof i18n.useI18n> | undefined;
+      const observed = { oldDomGone: false, released: false };
+      function ProbeA() {
+        apiA = i18n.useI18n();
+        return <p data-provider="a">{apiA.t("greeting", { name: "Ada" })}</p>;
+      }
+      function ProbeB() {
+        const { t } = i18n.useI18n();
+        useLayoutEffect(() => {
+          observed.oldDomGone =
+            container!.querySelector('[data-provider="a"]') === null;
+          document.documentElement.lang = "fr";
+          localStorage.setItem("test.language", "fr");
+          if (releaseFrom === "layout") {
+            observed.released = true;
+            release();
+          }
+        }, []);
+        useEffect(() => {
+          if (releaseFrom === "passive") {
+            observed.released = true;
+            release();
+          }
+        }, []);
+        return <p data-provider="b">{t("greeting", { name: "Ada" })}</p>;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider key="a" initial={{ lang: "en", messages: source }}>
+            <ProbeA />
+          </i18n.I18nProvider>,
+        );
+      });
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = apiA!.setLanguage("ko");
+        await Promise.resolve();
+      });
+
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+      try {
+        startTransition(() => {
+          root.render(
+            <i18n.I18nProvider
+              key="b"
+              initial={{ lang: "fr", messages: frenchCatalog }}
+            >
+              <ProbeB />
+            </i18n.I18nProvider>,
+          );
+        });
+        const deadline = Date.now() + 5000;
+        while (!observed.released && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        await expect(pending).resolves.toBeUndefined();
+        // Let the passive effects and the pending state updates finish.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+      }
+      expect(observed.released).toBe(true);
+      expect(observed.oldDomGone).toBe(true);
+      expect(container.textContent).toBe("Bonjour Ada");
+      expect(document.documentElement.lang).toBe("fr");
+      expect(localStorage.getItem("test.language")).toBe("fr");
+      expect(persisted).toEqual([]);
+      await act(async () => root.unmount());
+    }
+
+    it("drops a load that resolves when the replacement's layout effect runs", async () => {
+      await replaceWithPendingSelection("layout");
+    });
+
+    it("drops a load that resolves when the replacement's passive effect runs", async () => {
+      await replaceWithPendingSelection("passive");
+    });
+
+    it("does not start a queued write after the provider is removed", async () => {
+      const started: string[] = [];
+      const releases: Array<() => void> = [];
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async (lang) => (lang === "ko" ? korean : frenchCatalog),
+        persistEffectiveLanguage: (lang) =>
+          new Promise<void>((resolve) => {
+            started.push(lang);
+            releases.push(resolve);
+          }),
+      });
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      function Probe() {
+        api = i18n.useI18n();
+        return null;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      let first: Promise<void> | undefined;
+      let second: Promise<void> | undefined;
+      await act(async () => {
+        first = api!.setLanguage("ko");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        second = api!.setLanguage("fr");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(started).toEqual(["ko"]);
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        releases[0]!();
+        await Promise.all([first, second]);
+      });
+      expect(started).toEqual(["ko"]);
+    });
+
+    it("keeps a pending selection of a provider that Suspense only hides", async () => {
+      const { i18n, persisted, release } = setupDeferred();
+      const events: string[] = [];
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      let setHidden: ((hidden: boolean) => void) | undefined;
+      const never = new Promise<void>(() => {});
+      function Probe() {
+        api = i18n.useI18n();
+        useLayoutEffect(() => {
+          events.push("attach");
+          return () => {
+            events.push("detach");
+          };
+        }, []);
+        return <p>{api.t("greeting", { name: "Ada" })}</p>;
+      }
+      function Suspender({ hidden }: { hidden: boolean }) {
+        if (hidden) throw never;
+        return null;
+      }
+      function App() {
+        const [hidden, setHiddenState] = useState(false);
+        setHidden = setHiddenState;
+        return (
+          <Suspense fallback={<p>Loading</p>}>
+            <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+              <Probe />
+              <Suspender hidden={hidden} />
+            </i18n.I18nProvider>
+          </Suspense>
+        );
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(<App />));
+      expect(container.textContent).toBe("Hello Ada");
+
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = api!.setLanguage("ko");
+        await Promise.resolve();
+      });
+      await act(async () => setHidden!(true));
+      expect(container.textContent).toContain("Loading");
+      // The boundary detached the provider's layout effects but did not
+      // remove it.
+      expect(events).toEqual(["attach", "detach"]);
+
+      await act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(persisted).toEqual([]);
+
+      await act(async () => setHidden!(false));
+      await act(async () => {
+        await pending;
+      });
+      expect(events).toEqual(["attach", "detach", "attach"]);
+      expect(container.textContent).toBe("안녕하세요 Ada");
+      expect(api!.lang).toBe("ko");
+      expect(api!.pendingLanguage).toBeNull();
+      expect(document.documentElement.lang).toBe("ko");
+      expect(localStorage.getItem("test.language")).toBe("ko");
+      expect(persisted).toEqual(["ko"]);
+      await act(async () => root.unmount());
+    });
+  });
+
+  it("does not start a queued write when the provider is removed while the write waits", async () => {
+    // The provider sets the document language right before it queues its
+    // persistence write. A removal can land in any microtask between the
+    // answer of the lifetime check and the start of the callback, so each run
+    // moves the removal back by one microtask.
+    const html = document.documentElement;
+    let owner: object | null = html;
+    while (owner && !Object.getOwnPropertyDescriptor(owner, "lang"))
+      owner = Object.getPrototypeOf(owner);
+    const descriptor = Object.getOwnPropertyDescriptor(owner!, "lang")!;
+    let onApply: (() => void) | null = null;
+    Object.defineProperty(html, "lang", {
+      configurable: true,
+      get: () => descriptor.get!.call(html),
+      set: (value: string) => {
+        descriptor.set!.call(html, value);
+        const hook = onApply;
+        onApply = null;
+        hook?.();
+      },
+    });
+    try {
+      for (let hops = 0; hops < 8; hops++) {
+        let removed = false;
+        const startedAfterRemoval: boolean[] = [];
+        const i18n = createI18n({
+          registry,
+          source,
+          storageKey: "test.language",
+          load: async () => korean,
+          persistEffectiveLanguage: async () => {
+            startedAfterRemoval.push(removed);
+          },
+        });
+        let api: ReturnType<typeof i18n.useI18n> | undefined;
+        function Probe() {
+          api = i18n.useI18n();
+          return null;
+        }
+        container = document.createElement("div");
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => {
+          root.render(
+            <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+              <Probe />
+            </i18n.I18nProvider>,
+          );
+        });
+        onApply = () => {
+          let step: Promise<void> = Promise.resolve();
+          for (let hop = 0; hop < hops; hop++) step = step.then(() => {});
+          void step.then(() => {
+            act(() => root.unmount());
+            removed = true;
+          });
+        };
+        await act(() => api!.setLanguage("ko"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect([hops, removed]).toEqual([hops, true]);
+        expect(startedAfterRemoval.filter(Boolean)).toEqual([]);
+        container.remove();
+        localStorage.clear();
+      }
+    } finally {
+      delete (html as { lang?: string }).lang;
+    }
+  });
+
   it("still applies a load in Strict Mode", async () => {
     const { i18n, persisted, release } = setupDeferred();
     let api: ReturnType<typeof i18n.useI18n> | undefined;
@@ -1062,12 +1353,12 @@ describe("createI18n", () => {
     expect(generations[0]).toBeGreaterThan(0);
     expect(generations[1]).toBeGreaterThan(generations[0]!);
     expect(generations[2]).toBeGreaterThan(generations[1]!);
-    // The language keeps its plain string value for readers that predate the
-    // generation, which sits under its own key.
+    // One record keeps the language with its generation. The plain language
+    // key mirrors it for readers that predate the record.
     expect(localStorage.getItem("test.language")).toBe("ko");
-    expect(localStorage.getItem("test.language.generation")).toBe(
-      String(generations[2]),
-    );
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection")!),
+    ).toEqual({ lang: "ko", generation: generations[2] });
     await act(async () => root.unmount());
   });
 
@@ -1212,7 +1503,7 @@ describe("createI18n", () => {
     using _getItem = rs
       .spyOn(localStorage, "getItem")
       .mockImplementation((key) =>
-        key === "test.language.generation" && held.length < 2
+        key === "test.language.selection" && held.length < 2
           ? null
           : getItem(key),
       );
@@ -1225,7 +1516,9 @@ describe("createI18n", () => {
       });
     }
     expect(held).toHaveLength(2);
-    expect(localStorage.getItem("test.language.generation")).toBe("1000");
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection") ?? "null"),
+    ).toMatchObject({ generation: 1000 });
 
     // The store receives French, then the earlier Korean write.
     await act(async () => {
@@ -1287,6 +1580,7 @@ describe("createI18n", () => {
 
     // An explicit selection keeps the generation observed at the start.
     persisted.length = 0;
+    // A legacy numeric generation still loads.
     localStorage.setItem("test.language.generation", "7");
     starting = loadInitialLanguage(["en"]);
     release?.();
@@ -1312,6 +1606,227 @@ describe("createI18n", () => {
     release?.();
     await starting;
     expect(persisted).toEqual([["ko", 0]]);
+  });
+
+  describe("selection record", () => {
+    const RECORD_KEY = "test.language.selection";
+    const OLD_GENERATION = 1700000000000;
+    const NEW_GENERATION = 1700000000001;
+    const portuguese = { greeting: "Olá {name}" };
+
+    /** Fake push worker that skips a write older than its stored generation. */
+    function createWorker() {
+      const worker = { lang: "", generation: -1 };
+      return {
+        worker,
+        persist: async (lang: string, generation: number) => {
+          if (generation >= worker.generation) {
+            worker.lang = lang;
+            worker.generation = generation;
+          }
+        },
+      };
+    }
+
+    function create(
+      persist: (lang: string, generation: number) => Promise<void>,
+    ) {
+      return createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async (lang) => {
+          if (lang === "pt-BR") return portuguese;
+          if (lang === "ko") return korean;
+          throw new Error("missing catalog");
+        },
+        persistEffectiveLanguage: persist,
+      });
+    }
+
+    async function mount(i18n: ReturnType<typeof create>) {
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      function Probe() {
+        api = i18n.useI18n();
+        return null;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      return { api: () => api!, root };
+    }
+
+    it("keeps the previous pair and the new selection when the paired write fails", async () => {
+      const { worker, persist } = createWorker();
+      const i18n = create(persist);
+      const previous = JSON.stringify({
+        lang: "en",
+        generation: OLD_GENERATION,
+      });
+      localStorage.setItem(RECORD_KEY, previous);
+      localStorage.setItem("test.language", "en");
+      // A quota that the new record exceeds by a few characters. The
+      // previous record and the mirror fit.
+      const realSetItem = localStorage.setItem.bind(localStorage);
+      using setItem = rs
+        .spyOn(localStorage, "setItem")
+        .mockImplementation((key: string, value: string) => {
+          if (value.length > previous.length) throw new Error("quota");
+          realSetItem(key, value);
+        });
+      using now = rs.spyOn(Date, "now").mockReturnValue(NEW_GENERATION);
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("pt-BR"));
+      expect(setItem).toHaveBeenCalled();
+      expect(now).toHaveBeenCalled();
+      // The page and the push preference use the new selection.
+      expect(api().lang).toBe("pt-BR");
+      expect(document.documentElement.lang).toBe("pt-BR");
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      // The failed write leaves the previous pair as it was.
+      expect(localStorage.getItem(RECORD_KEY)).toBe(previous);
+      expect(localStorage.getItem("test.language")).toBe("en");
+
+      // A fresh start from the previous pair cannot revert the push
+      // preference, because its generation is older.
+      const fresh = create(persist);
+      const initial = await fresh.loadInitialLanguage(["fr"]);
+      expect(initial.lang).toBe("en");
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      await act(async () => root.unmount());
+    });
+
+    it("starts and pushes the new pair after a complete paired write", async () => {
+      const { worker, persist } = createWorker();
+      const i18n = create(persist);
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "en", generation: OLD_GENERATION }),
+      );
+      localStorage.setItem("test.language", "en");
+      using now = rs.spyOn(Date, "now").mockReturnValue(NEW_GENERATION);
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("pt-BR"));
+      expect(now).toHaveBeenCalled();
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+        lang: "pt-BR",
+        generation: NEW_GENERATION,
+      });
+      expect(localStorage.getItem("test.language")).toBe("pt-BR");
+
+      const persisted: Array<[string, number]> = [];
+      const fresh = create(async (lang, generation) => {
+        persisted.push([lang, generation]);
+      });
+      expect((await fresh.loadInitialLanguage(["fr"])).lang).toBe("pt-BR");
+      expect(persisted).toEqual([["pt-BR", NEW_GENERATION]]);
+      await act(async () => root.unmount());
+    });
+
+    it("loads a plain language and a numeric generation of an earlier version", async () => {
+      const persisted: Array<[string, number]> = [];
+      const i18n = create(async (lang, generation) => {
+        persisted.push([lang, generation]);
+      });
+      localStorage.setItem("test.language", "ko");
+      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
+      localStorage.setItem("test.language.generation", "42");
+      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
+      // An unreadable or incomplete record counts as absent.
+      for (const record of [
+        "not json",
+        "null",
+        JSON.stringify({ lang: "fr" }),
+        JSON.stringify({ lang: "fr", generation: 0 }),
+        JSON.stringify({ lang: "fr", generation: "5" }),
+      ]) {
+        localStorage.setItem(RECORD_KEY, record);
+        expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("ko");
+      }
+      expect(persisted).toEqual([
+        ["ko", 0],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+      ]);
+      // A valid record wins over the legacy values.
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "pt-BR", generation: 50 }),
+      );
+      persisted.length = 0;
+      expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("pt-BR");
+      expect(persisted).toEqual([["pt-BR", 50]]);
+    });
+
+    it("allocates a generation after the stored record and a legacy value", async () => {
+      const calls: Array<[string, number]> = [];
+      const i18n = create(async (lang, generation) => {
+        calls.push([lang, generation]);
+      });
+      const future = Date.now() + 100_000;
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "en", generation: future }),
+      );
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("ko"));
+      expect(calls).toEqual([["ko", future + 1]]);
+      localStorage.removeItem(RECORD_KEY);
+      localStorage.setItem("test.language.generation", String(future + 10));
+      await act(() => api().setLanguage("pt-BR"));
+      expect(calls.at(-1)).toEqual(["pt-BR", future + 11]);
+      await act(async () => root.unmount());
+    });
+
+    it("pairs the language and generation of one startup read", async () => {
+      // Another tab stores two selections while the catalog of the start
+      // loads. The start must push one coherent pair, never the language of
+      // one selection with the generation of the other.
+      const persisted: Array<[string, number]> = [];
+      let release: (() => void) | undefined;
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async () => {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return korean;
+        },
+        persistEffectiveLanguage: async (lang, generation) => {
+          persisted.push([lang, generation]);
+        },
+      });
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 1 }),
+      );
+      const starting = i18n.loadInitialLanguage(["en"]);
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "pt-BR", generation: 2 }),
+      );
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 3 }),
+      );
+      release?.();
+      await starting;
+      expect(persisted).toEqual([["ko", 3]]);
+    });
   });
 
   it("uses the generation of its own call when the selection is not kept", async () => {
@@ -1352,6 +1867,48 @@ describe("createI18n", () => {
     expect(persisted).toHaveLength(1);
     expect(persisted[0]![0]).toBe("ko");
     expect(persisted[0]![1]).toBeGreaterThan(0);
+    await act(async () => root.unmount());
+  });
+
+  it("still applies a selection when reading localStorage throws", async () => {
+    const persisted: Array<[string, number]> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (lang, generation) => {
+        persisted.push([lang, generation]);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    // A browser that blocks persistent storage throws a SecurityError when
+    // the `localStorage` property is read.
+    using blocked = rs
+      .spyOn(globalThis, "localStorage", "get")
+      .mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+    await act(() => api!.setLanguage("ko"));
+    expect(blocked).toHaveBeenCalled();
+    expect(api!.lang).toBe("ko");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]![0]).toBe("ko");
     await act(async () => root.unmount());
   });
 

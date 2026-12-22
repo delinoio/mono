@@ -323,6 +323,10 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // with `go:embed` are read by `TestGuestLicenseCopyMatchesTheSource`, which
 // pins the copy to the source, so a change to either file alone must select
 // the Go checks. The license of any other command stays unselected.
+// `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
+// the RPC table of the OwnSand protos contract, so a change to that document
+// alone must select the Go checks. Every other document under `docs/` stays
+// unselected.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -334,6 +338,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/package.json",
+  "docs/protos-ownsand-api-contract.md",
 ]);
 
 // The OwnSand macOS installer compiles and includes these files through cgo
@@ -546,8 +551,9 @@ export function main(env = process.env, cwd) {
     }
   }
   const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD);
-  // A main push can cancel its predecessor and compare only its own
-  // changes, so validate the whole head, including all tooling and releases.
+  // A main push compares only its own changes (its predecessor may have
+  // failed or been rewritten), so validate the whole head, including all
+  // tooling and releases.
   // Formatting still checks only the resolved range, even on a pull request
   // where the job runs unconditionally.
   const mainPush = isMainPush(env);

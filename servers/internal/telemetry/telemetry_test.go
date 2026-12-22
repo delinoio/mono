@@ -61,6 +61,17 @@ func withoutSentryDSN(name string) (string, bool) {
 	return os.LookupEnv(name)
 }
 
+// pinSDKTiming sets the SDK export intervals and timeouts of an export fixture,
+// so that inherited values cannot export before Shutdown or expire an export
+// before it reaches the fixture collector.
+func pinSDKTiming(t *testing.T) {
+	t.Helper()
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_METRIC_EXPORT_TIMEOUT", "30000")
+	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	t.Setenv("OTEL_BLRP_EXPORT_TIMEOUT", "30000")
+}
+
 func scrape(t *testing.T, tel *Telemetry) string {
 	t.Helper()
 	srv := httptest.NewServer(tel.MetricsHandler(nil))
@@ -77,25 +88,39 @@ func scrape(t *testing.T, tel *Telemetry) string {
 	return string(body)
 }
 
-func TestNewRejectsInvalidResourceValueEscapes(t *testing.T) {
+func TestNewRejectsInvalidResourceAssignments(t *testing.T) {
+	const (
+		escapeError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
+		keyError    = "OTEL_RESOURCE_ATTRIBUTES contains an empty attribute key"
+		utf8Error   = "OTEL_RESOURCE_ATTRIBUTES contains a value that is not valid UTF-8"
+	)
+	// The exact error texts also show that no part of the setting is reported.
 	for _, tc := range []struct {
-		name  string
-		value string
+		name, attributes, wantError string
 	}{
-		{name: "invalid", value: "qa%ZZ"},
-		{name: "incomplete", value: "qa%"},
+		{name: "invalid escape", attributes: "deployment.environment=qa%ZZ", wantError: escapeError},
+		{name: "incomplete escape", attributes: "deployment.environment=qa%", wantError: escapeError},
+		{name: "empty key", attributes: "=blue", wantError: keyError},
+		{name: "empty key after valid pair", attributes: "deployment.environment=qa,=blue", wantError: keyError},
+		{name: "whitespace key after valid pair", attributes: "deployment.environment=qa,   =blue", wantError: keyError},
+		{name: "invalid UTF-8", attributes: "deployment.environment=qa%FF", wantError: utf8Error},
+		{name: "unescaped invalid UTF-8", attributes: "deployment.environment=qa\xff", wantError: utf8Error},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearResourceEnv(t)
-			t.Setenv(envResourceAttributes, "deployment.environment="+tc.value)
+			t.Setenv(envResourceAttributes, tc.attributes)
+			// The Windows environment is UTF-16. A byte that is not valid
+			// UTF-8 becomes U+FFFD there, so a process cannot receive it.
+			if os.Getenv(envResourceAttributes) != tc.attributes {
+				t.Skip("the process environment cannot hold this value")
+			}
 			tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: noEnv})
 			if tel != nil {
 				_ = tel.Shutdown(t.Context())
-				t.Error("New returned telemetry for an invalid resource value")
+				t.Error("New returned telemetry for an invalid resource setting")
 			}
-			const wantError = "OTEL_RESOURCE_ATTRIBUTES contains invalid percent encoding"
-			if err == nil || err.Error() != wantError {
-				t.Errorf("New error = %v, want %q", err, wantError)
+			if err == nil || err.Error() != tc.wantError {
+				t.Errorf("New error = %v, want %q", err, tc.wantError)
 			}
 		})
 	}
@@ -118,19 +143,24 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 	const encoded = "service.name=resource-name,deployment.environment= qa%2Cblue%3D1%25+canary "
 	for _, tc := range []struct {
 		name, attributes, serviceOverride string
-		wantLabels                        []string
+		wantLabels                        map[string]string
 	}{
-		{name: "default", wantLabels: []string{`service_name="test-api"`}},
+		{name: "default", wantLabels: map[string]string{"service_name": "test-api"}},
 		{
 			name:       "resource service name",
 			attributes: encoded,
-			wantLabels: []string{`service_name="resource-name"`, `deployment_environment="qa,blue=1%+canary"`},
+			wantLabels: map[string]string{"service_name": "resource-name", "deployment_environment": "qa,blue=1%+canary"},
 		},
 		{
 			name:            "explicit service name",
 			attributes:      encoded,
 			serviceOverride: "override-name",
-			wantLabels:      []string{`service_name="override-name"`, `deployment_environment="qa,blue=1%+canary"`},
+			wantLabels:      map[string]string{"service_name": "override-name", "deployment_environment": "qa,blue=1%+canary"},
+		},
+		{
+			name:       "percent-encoded Unicode value",
+			attributes: "deployment.environment=%ED%92%88%EC%A7%88%20%F0%9F%A7%AA",
+			wantLabels: map[string]string{"service_name": "test-api", "deployment_environment": "\ud488\uc9c8 \U0001f9ea"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,18 +177,54 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 				t.Fatal(err)
 			}
 			counter.Add(ctx, 1)
-			for line := range strings.Lines(scrape(t, tel)) {
-				if !strings.HasPrefix(line, "target_info{") {
-					continue
-				}
-				for _, want := range tc.wantLabels {
-					if !strings.Contains(line, want) {
-						t.Errorf("target_info = %s, want label %s", line, want)
-					}
-				}
-				return
+			if err := checkTargetInfoLabels(scrape(t, tel), tc.wantLabels); err != nil {
+				t.Error(err)
 			}
-			t.Error("metrics lack target_info")
+		})
+	}
+}
+
+// checkTargetInfoLabels parses a text exposition and checks exact label names
+// and values of its target_info sample. A substring search would accept a
+// prefixed label name.
+func checkTargetInfoLabels(exposition string, want map[string]string) error {
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(strings.NewReader(exposition))
+	if err != nil {
+		return fmt.Errorf("parse exposition: %w", err)
+	}
+	family := families["target_info"]
+	if family == nil || len(family.GetMetric()) != 1 {
+		return errors.New("want one target_info sample")
+	}
+	got := map[string]string{}
+	for _, label := range family.GetMetric()[0].GetLabel() {
+		got[label.GetName()] = label.GetValue()
+	}
+	var errs []error
+	for name, value := range want {
+		if actual, ok := got[name]; !ok || actual != value {
+			errs = append(errs, fmt.Errorf("target_info label %s = %q (present: %t), want %q", name, actual, ok, value))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func TestCheckTargetInfoLabels(t *testing.T) {
+	want := map[string]string{"service_name": "test-api", "deployment_environment": "qa"}
+	for _, tc := range []struct {
+		name, labels string
+		wantOK       bool
+	}{
+		{name: "exact", labels: `service_name="test-api",deployment_environment="qa"`, wantOK: true},
+		{name: "prefixed service name", labels: `previous_service_name="test-api",deployment_environment="qa"`},
+		{name: "prefixed environment", labels: `service_name="test-api",previous_deployment_environment="qa"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkTargetInfoLabels("# TYPE target_info gauge\ntarget_info{"+tc.labels+"} 1\n", want)
+			if (err == nil) != tc.wantOK {
+				t.Errorf("checkTargetInfoLabels(%s) = %v, want success %t", tc.labels, err, tc.wantOK)
+			}
 		})
 	}
 }
@@ -377,6 +443,7 @@ func (s *otlpServer) assertTestCounter(t *testing.T) {
 func TestOTLPExport(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 	ctx := context.Background()
 	collector := &otlpServer{}
 	srv := httptest.NewServer(collector)
@@ -510,8 +577,7 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			clearOTLPEnv(t)
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 			t.Setenv("OTEL_SERVICE_NAME", "")
-			t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
-			t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+			pinSDKTiming(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Test-Endpoint=logs")
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "gzip")
 
@@ -674,6 +740,7 @@ func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
 		clearResourceEnv(t)
 		t.Setenv(variant, decoyURL)
 		clearOTLPEnv(t)
+		pinSDKTiming(t)
 		if v, ok := os.LookupEnv(variant); ok {
 			t.Fatalf("case-variant %s survived clearOTLPEnv with value %q", variant, v)
 		}
@@ -1046,6 +1113,7 @@ func TestShutdownReportsDistinctExportErrors(t *testing.T) {
 func TestShutdownWithoutLogExport(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 	ctx := context.Background()
 	collector := &otlpServer{}
 	srv := httptest.NewServer(collector)
@@ -1072,11 +1140,68 @@ func TestShutdownWithoutLogExport(t *testing.T) {
 	collector.assertTestCounter(t)
 }
 
+// captureStderr redirects os.Stderr and the output of the standard logger to a
+// file until the test ends, and returns a function that reads what they
+// received. The standard logger keeps the file that os.Stderr held at process
+// start, so it needs its own redirect.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, logOutput := os.Stderr, log.Writer()
+	os.Stderr = file
+	log.SetOutput(file)
+	t.Cleanup(func() {
+		os.Stderr = stderr
+		log.SetOutput(logOutput)
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return func() string {
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+}
+
+// checkNoFailureDiagnostics returns an error when output holds a failure record
+// of this package or any of the collector details.
+func checkNoFailureDiagnostics(output string, collectorDetails ...string) error {
+	for _, s := range append([]string{"telemetry_export_failed", "telemetry_shutdown_failed"}, collectorDetails...) {
+		if strings.Contains(output, s) {
+			return fmt.Errorf("output contains %q: %q", s, output)
+		}
+	}
+	return nil
+}
+
+func TestCheckNoFailureDiagnostics(t *testing.T) {
+	const marker = "collector_diagnostic_marker"
+	for _, tc := range []struct {
+		output string
+		reject bool
+	}{
+		{output: ""},
+		{output: "unrelated warning\n"},
+		{output: `{"level":"ERROR","msg":"telemetry_export_failed","error_class":"canceled"}`, reject: true},
+		{output: `{"level":"ERROR","msg":"telemetry_shutdown_failed","error_class":"unclassified"}`, reject: true},
+		{output: "2026/01/01 00:00:00 " + marker + ": 401 Unauthorized\n", reject: true},
+	} {
+		if err := checkNoFailureDiagnostics(tc.output, marker); (err != nil) != tc.reject {
+			t.Errorf("checkNoFailureDiagnostics(%q) = %v, want rejection %t", tc.output, err, tc.reject)
+		}
+	}
+}
+
 func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
-	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
-	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	pinSDKTiming(t)
 	const marker = "collector_diagnostic_marker"
 	collector := &otlpServer{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1105,6 +1230,8 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		}
 	})
 	isolateErrorRoute(t)
+	// Before New, so that a logger that New builds on stderr writes to the file.
+	stderr := captureStderr(t)
 	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
@@ -1134,6 +1261,10 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		t.Error("Shutdown did not return the original provider error")
 	}
 	want = append(want, diagnostic{"telemetry_shutdown_failed", "unclassified"})
+
+	if err := checkNoFailureDiagnostics(stderr(), marker, srv.URL); err != nil {
+		t.Errorf("stderr: %v", err)
+	}
 
 	var got []diagnostic
 	for line := range strings.Lines(out.String()) {
@@ -1180,9 +1311,12 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "X-Inherited=metrics")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Inherited=logs")
 	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "gzip")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "gzip")
 	// A malformed inherited DSN must neither fail New nor enable error reports.
 	t.Setenv(EnvSentryDSN, "not-a-dsn")
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 
 	ctx := context.Background()
 	collector := &otlpServer{}
@@ -1221,6 +1355,9 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 		if encoding := h.Get("Content-Encoding"); encoding != "" {
 			t.Errorf("request %d to %s has Content-Encoding %q, want empty", i, collector.paths[i], encoding)
 		}
+	}
+	if !slices.Contains(collector.logs, "exported") {
+		t.Errorf("exported log bodies = %v, want the application record", collector.logs)
 	}
 	collector.assertTestCounter(t)
 }
