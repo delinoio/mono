@@ -5,9 +5,13 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -33,13 +37,43 @@ var memberChangeRPCs = []struct {
 	}},
 }
 
+// membershipQuerier is the part of *pgxpool.Pool and pgx.Tx that the role
+// reads need.
+type membershipQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+const membershipRoleQuery = "SELECT count(*), COALESCE(max(role), 0) FROM memberships WHERE organization_id = $1 AND user_id = $2"
+
 func membershipRole(t *testing.T, env *testenv.Env, orgID, userID string) (role int, found bool) {
 	t.Helper()
 	var n int
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*), COALESCE(max(role), 0) FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, userID).Scan(&n, &role); err != nil {
+	if err := env.DB.Pool.QueryRow(t.Context(), membershipRoleQuery, orgID, userID).Scan(&n, &role); err != nil {
 		t.Fatal(err)
 	}
 	return role, n == 1
+}
+
+// callerRoleReadStage names the read of readCallerRoleOnHolder in its error.
+const callerRoleReadStage = "read the caller role before the RPC commits"
+
+// readCallerRoleOnHolder reads a membership role through the dedicated
+// connection of a fixture lock holder, bounded by ctx. The application pool
+// can have no free connection while staged RPCs hold all of them, as with
+// pool_max_conns=2, so a read on the pool could wait for an RPC that waits
+// for the lock the holder still has to keep. The holder transaction has no
+// lock on memberships that conflicts with a plain read. The error names the
+// stage and wraps the cause, so a caller can fail with it and still reach
+// the cleanup of the holder.
+func readCallerRoleOnHolder(ctx context.Context, holder membershipQuerier, orgID, userID string) (int, error) {
+	var n, role int
+	if err := holder.QueryRow(ctx, membershipRoleQuery, orgID, userID).Scan(&n, &role); err != nil {
+		return 0, fmt.Errorf("%s: %w", callerRoleReadStage, err)
+	}
+	if n != 1 {
+		return 0, fmt.Errorf("%s: found %d memberships, want 1", callerRoleReadStage, n)
+	}
+	return role, nil
 }
 
 // TestMemberChangeRechecksCallerBeforeWrite makes the caller lose
@@ -138,7 +172,16 @@ func TestMemberChangeHoldsCallerLockThroughCommit(t *testing.T) {
 				return err
 			})
 			waitForBlockedFixtureQuery(t, env, "SELECT membership_id::text, role FROM memberships%FOR UPDATE", rpcPID)
-			if role, _ := membershipRole(t, env, org.ID, org.Admin); role != int(ownsandv1.Role_ROLE_ADMIN) {
+			// The holder keeps the audit lock until the read completes. The
+			// read uses the holder connection because both pooled
+			// connections can be held by the staged RPCs.
+			readCtx, cancelRead := context.WithTimeout(t.Context(), fixtureLockTimeout)
+			role, err := readCallerRoleOnHolder(readCtx, pause, org.ID, org.Admin)
+			cancelRead()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if role != int(ownsandv1.Role_ROLE_ADMIN) {
 				t.Fatalf("caller role before the RPC commits = %d, want ROLE_ADMIN", role)
 			}
 
@@ -153,6 +196,64 @@ func TestMemberChangeHoldsCallerLockThroughCommit(t *testing.T) {
 				t.Fatalf("caller role after both commit = %d, want ROLE_MEMBER", role)
 			}
 		})
+	}
+}
+
+// TestMemberCallerRoleReadStageFailure interrupts the pre-commit read of
+// TestMemberChangeHoldsCallerLockThroughCommit. The read waits for a lock on
+// memberships that another session holds until its deadline. The failure
+// must name the stage and wrap the deadline, and the cleanup of both
+// sessions must stay bounded and free the lock.
+func TestMemberCallerRoleReadStageFailure(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+
+	blocker := beginFixtureLock(t, env.DB.Pool)
+	lockCtx, cancelLock := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelLock()
+	if _, err := blocker.Exec(lockCtx, "LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	// The reader owns its connection, because a read that stops at a
+	// deadline leaves a connection that the transaction cleanup of
+	// beginFixtureLock cannot roll back.
+	reader, err := pgx.ConnectConfig(lockCtx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal("connect the interrupted reader")
+	}
+	t.Cleanup(func() { closeFixtureLockConn(t, reader) })
+	readerPID := reader.PgConn().PID()
+	tx, err := reader.Begin(lockCtx)
+	if err != nil {
+		t.Fatal("begin the interrupted reader transaction")
+	}
+
+	readCtx, cancelRead := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancelRead()
+	start := time.Now()
+	_, err = readCallerRoleOnHolder(readCtx, tx, org.ID, org.Admin)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("interrupted read took %v, want about 300ms", elapsed)
+	}
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), callerRoleReadStage+": ") {
+		t.Fatalf("interrupted read returned %v, want a %q error that wraps the deadline", err, callerRoleReadStage)
+	}
+
+	// Bounded cleanup: the interrupted session leaves PostgreSQL and the
+	// blocker releases its lock, which lets an application read finish.
+	finishFixtureLock(t, "roll back", blocker.Rollback)
+	testenv.Eventually(t, "the interrupted reader to disconnect", func() bool {
+		var count int
+		if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = $1", int32(readerPID)).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count == 0
+	})
+	appCtx, cancelApp := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelApp()
+	if role, err := readCallerRoleOnHolder(appCtx, env.DB.Pool, org.ID, org.Admin); err != nil || role != int(ownsandv1.Role_ROLE_ADMIN) {
+		t.Fatalf("read after cleanup = %d, %v, want ROLE_ADMIN", role, err)
 	}
 }
 

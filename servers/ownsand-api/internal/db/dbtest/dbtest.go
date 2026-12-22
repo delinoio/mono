@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/servers/internal/dbfixture"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 )
 
@@ -105,7 +106,9 @@ func New(t testing.TB) *db.DB {
 
 func withTestPoolDefault(child string) string {
 	const poolKey = "pool_max_conns"
-	_, query, _ := strings.Cut(child, "?")
+	// The query starts after the authority, so a '?' in a password or in a
+	// bracketed socket directory does not hide the first query pair.
+	_, query, _ := dbtesturl.SplitQuery(child)
 	// pgx splits on ampersands, trims literal spaces and percent-decodes
 	// keys without translating plus signs. Keep the raw pairs in order so
 	// pgx can validate their values and resolve duplicates itself.

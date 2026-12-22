@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type * as React from "react";
 
-export type SkeletonProps = Omit<React.ComponentProps<"span">, "children"> & {
+export type SkeletonProps = Omit<
+  React.ComponentProps<"span">,
+  "children" | "tabIndex"
+> & {
   /**
    * The width, as a CSS length such as `120px` or `60%`. The default is
    * `100%`. With `circle`, an omitted width equals the rendered `height`, and
@@ -45,6 +48,11 @@ export function Skeleton({
   style,
   ...props
 }: SkeletonProps) {
+  // `tabIndex` is not part of the type, because a decorative placeholder that
+  // is hidden from screen readers must stay out of the tab order. A
+  // JavaScript caller or an untyped prop spread can still pass it, so drop it
+  // here instead of forwarding it to the span.
+  delete (props as { tabIndex?: unknown }).tabIndex;
   // The stylesheet defaults are `100%` by `1em`, which would stretch a circle
   // into a wide ellipse. Copying one side to the other is not enough, because
   // a percentage width resolves against the container width and a percentage

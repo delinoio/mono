@@ -1067,6 +1067,27 @@ func renameWarmProfile(t *testing.T, w *workWorld, profileID string) {
 	}
 }
 
+// profileRunnerCountCtx counts the runners of a profile in a state under ctx.
+// A poll passes the observation context so a blocked connection checkout or
+// SQL read returns an error when the wait deadline ends.
+func profileRunnerCountCtx(ctx context.Context, w *workWorld, profileID string, state sandrunv1.RunnerState) (int, error) {
+	var n int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1 AND state = $2", profileID, int16(state)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting %s runners of profile %s: %w", state, profileID, err)
+	}
+	return n, nil
+}
+
+// profileWarmFailuresCtx reads the warm failure count of a profile under ctx.
+func profileWarmFailuresCtx(ctx context.Context, w *workWorld, profileID string) (int, error) {
+	var failures int
+	if err := w.env.DB.Pool.QueryRow(ctx,
+		"SELECT warm_failures FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&failures); err != nil {
+		return 0, fmt.Errorf("reading warm failures of profile %s: %w", profileID, err)
+	}
+	return failures, nil
+}
+
 func profileRunnerCount(t *testing.T, w *workWorld, profileID string, state sandrunv1.RunnerState) int {
 	t.Helper()
 	var n int

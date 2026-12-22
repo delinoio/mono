@@ -88,9 +88,10 @@ performance.now = () =>
   (frozenMonotonic ?? realPerformanceNow()) + monotonicOffset;
 
 // Timers longer than one hour are the retry-expiry timers. Capture them so a
-// test can hold their callbacks and run them at a chosen moment. The real
-// timer is never started because it could not fire within the test.
-const expiryTimers = new Map<number, () => void>();
+// test can check their delays, hold their callbacks and run them at a chosen
+// moment, which may be earlier than the delay. The real timer is never started
+// because it could not fire within the test.
+const expiryTimers = new Map<number, { delay: number; run: () => void }>();
 let nextExpiryTimer = 1_000_000_000;
 const realSetTimeout = window.setTimeout.bind(window);
 const realClearTimeout = window.clearTimeout.bind(window);
@@ -99,9 +100,13 @@ window.setTimeout = ((
   delay?: number,
   ...args: unknown[]
 ) => {
-  if (typeof handler === "function" && (delay ?? 0) > 60 * 60 * 1000) {
+  if (
+    typeof handler === "function" &&
+    delay !== undefined &&
+    delay > 60 * 60 * 1000
+  ) {
     const id = nextExpiryTimer++;
-    expiryTimers.set(id, () => handler(...args));
+    expiryTimers.set(id, { delay, run: () => handler(...args) });
     return id;
   }
   return realSetTimeout(handler, delay, ...args);
@@ -133,6 +138,9 @@ const openedLocales: (string | null)[] = [];
 // test can observe checkout opening while a post-start credit read is pending.
 let balanceHold: ReturnType<typeof deferred<void>> | undefined;
 let balanceReadStarted = deferred<void>();
+// Set when a held read has resolved `balanceReadStarted`, so that only a used
+// signal is replaced and no earlier waiter is left behind.
+let balanceReadHeld = false;
 // With `?first-balance=held`, the first GetBalance computes its response and
 // then waits, like a slow read that started before a payment.
 let holdFirstBalance = params.get("first-balance") === "held";
@@ -168,6 +176,7 @@ const transport: Transport = {
       method.name === "GetBalance" &&
       balanceHold !== undefined
     ) {
+      balanceReadHeld = true;
       balanceReadStarted.resolve();
       await balanceHold.promise;
     }
@@ -194,10 +203,14 @@ const transport: Transport = {
       return response;
     }
     holdFirstStart = false;
-    const started = await response;
-    responseReady.resolve();
-    await releaseResponse.promise;
-    return started;
+    // A rejected start is held too, so `waitForStartResponse` always settles.
+    // The caller receives the response or the error after the release.
+    try {
+      return await response;
+    } finally {
+      responseReady.resolve();
+      await releaseResponse.promise;
+    }
   },
 };
 if (checkout !== undefined) {
@@ -294,9 +307,17 @@ const fixture = {
   releaseStartResponse() {
     releaseResponse.resolve();
   },
+  /**
+   * Holds reads until `releaseBalanceReads()`. A call while a hold is active
+   * changes nothing, so held reads and their waiters keep their handles.
+   */
   holdBalanceReads() {
+    if (balanceHold !== undefined) return;
     balanceHold = deferred<void>();
-    balanceReadStarted = deferred<void>();
+    if (balanceReadHeld) {
+      balanceReadHeld = false;
+      balanceReadStarted = deferred<void>();
+    }
   },
   async waitForHeldBalanceRead() {
     await balanceReadStarted.promise;
@@ -431,7 +452,9 @@ const fixture = {
    */
   freezeClocks() {
     frozenWall ??= realNow();
-    frozenMonotonic ??= realPerformanceNow();
+    // A whole number keeps the remaining time, and so the captured timer
+    // delays, free of floating-point error.
+    frozenMonotonic ??= Math.floor(realPerformanceNow());
     return null;
   },
   /** Shifts the wall clock and the monotonic clock independently, in ms. */
@@ -444,11 +467,12 @@ const fixture = {
   runExpiryTimers() {
     const due = [...expiryTimers];
     expiryTimers.clear();
-    for (const callback of due.map(([, run]) => run)) callback();
+    for (const [, { run }] of due) run();
     return due.length;
   },
-  expiryTimerCount() {
-    return expiryTimers.size;
+  /** The delays, in ms, that the pending long timers were scheduled with. */
+  expiryTimerDelays() {
+    return Array.from(expiryTimers.values(), ({ delay }) => delay);
   },
   balanceReadCount() {
     return api.calls.filter(({ method }) => method === "GetBalance").length;

@@ -13,10 +13,12 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// TestOrganizationCreateTimeMatchesAcrossRPCs checks that CreateOrganization
-// returns the stored create_time. The column keeps microseconds, so a clock
-// reading with sub-microsecond nanoseconds must not make the create response
-// differ from GetOrganization and ListOrganizations.
+// TestOrganizationCreateTimeMatchesAcrossRPCs checks that CreateOrganization,
+// GetOrganization and ListOrganizations all return the stored create_time. The
+// column keeps microseconds, so a clock reading with sub-microsecond
+// nanoseconds must not make the create response differ from the stored row. The
+// expected value comes from the row itself, because the three RPCs share one
+// response mapping and could otherwise agree on a missing or wrong value.
 func TestOrganizationCreateTimeMatchesAcrossRPCs(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -43,11 +45,25 @@ func TestOrganizationCreateTimeMatchesAcrossRPCs(t *testing.T) {
 	if len(listed.Msg.GetOrganizations()) != 1 {
 		t.Fatalf("listed %d organizations, want 1", len(listed.Msg.GetOrganizations()))
 	}
-	want := org.GetCreateTime().AsTime()
-	if g := got.Msg.GetOrganization().GetCreateTime().AsTime(); !g.Equal(want) {
-		t.Fatalf("get create_time = %v, create returned %v", g, want)
+	var want time.Time
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT create_time FROM organizations WHERE organization_id = $1", org.GetOrganizationId()).Scan(&want); err != nil {
+		t.Fatalf("read stored create_time: %v", err)
 	}
-	if l := listed.Msg.GetOrganizations()[0].GetCreateTime().AsTime(); !l.Equal(want) {
-		t.Fatalf("list create_time = %v, create returned %v", l, want)
+	for _, response := range []struct {
+		rpc string
+		org *ownsandv1.Organization
+	}{
+		{"create", org},
+		{"get", got.Msg.GetOrganization()},
+		{"list", listed.Msg.GetOrganizations()[0]},
+	} {
+		createTime := response.org.GetCreateTime()
+		if createTime == nil {
+			t.Errorf("%s returned no create_time, stored %v", response.rpc, want)
+			continue
+		}
+		if g := createTime.AsTime(); !g.Equal(want) {
+			t.Errorf("%s create_time = %v, stored %v", response.rpc, g, want)
+		}
 	}
 }

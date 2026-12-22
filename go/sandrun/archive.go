@@ -281,16 +281,23 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a symbolic link that points outside the destination", filepath.ToSlash(name))
 				}
 			}
-			_ = root.Remove(name)
-			if err := e.link(root, target, name); err != nil {
-				if targetIsSymlink {
-					// Copying would follow the symbolic link and store its
-					// referent, not the link, so the copy fallback stays limited
-					// to regular files.
-					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to the symbolic link %s, which the destination filesystem cannot link: %w", filepath.ToSlash(name), filepath.ToSlash(target), err)
-				}
-				if err := e.copyFile(ctx, root, st, target, name); err != nil {
-					return st, err
+			// A hard link whose source is the staged entry of its own name
+			// (file, then ./file linked to file) already has the content that
+			// the entry names. Removing the destination first would remove the
+			// source, so keep the staged entry and update only the bookkeeping.
+			sameEntry := target == name || (previous >= 0 && names[previous].local == target)
+			if !sameEntry {
+				_ = root.Remove(name)
+				if err := e.link(root, target, name); err != nil {
+					if targetIsSymlink {
+						// Copying would follow the symbolic link and store its
+						// referent, not the link, so the copy fallback stays limited
+						// to regular files.
+						return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to the symbolic link %s, which the destination filesystem cannot link: %w", filepath.ToSlash(name), filepath.ToSlash(target), err)
+					}
+					if err := e.copyFile(ctx, root, st, target, name); err != nil {
+						return st, err
+					}
 				}
 			}
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)

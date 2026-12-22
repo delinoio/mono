@@ -57,6 +57,28 @@ func TestSecrets(t *testing.T) {
 			t.Errorf("WellFormed(%q) = true", bad)
 		}
 	}
+	// The base64 decoder skips CR and LF, so a damaged value of the right
+	// length can decode without an error to fewer than 32 bytes. All "A"
+	// keeps the unused bits of the shorter value zero, which Strict accepts.
+	for _, kind := range []SecretKind{SecretAPIKey, SecretInvitation} {
+		canonical := kind.Prefix() + strings.Repeat("A", 43)
+		if !WellFormed(kind, canonical) {
+			t.Errorf("WellFormed(%q) = false", canonical)
+		}
+		for _, random := range []string{
+			strings.Repeat("A", 42) + "\r",
+			strings.Repeat("A", 42) + "\n",
+			"\n" + strings.Repeat("A", 42),
+			strings.Repeat("A", 20) + "\r" + strings.Repeat("A", 22),
+			strings.Repeat("A", 20) + "\n" + strings.Repeat("A", 22),
+			strings.Repeat("A", 20) + "\r\n\n" + strings.Repeat("A", 20),
+			strings.Repeat("A", 43) + "\n",
+		} {
+			if bad := kind.Prefix() + random; WellFormed(kind, bad) {
+				t.Errorf("WellFormed(%q) = true", bad)
+			}
+		}
+	}
 	if WellFormed(SecretUnknown, good.Value) {
 		t.Fatal("unknown kind accepted")
 	}

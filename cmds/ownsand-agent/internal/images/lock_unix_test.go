@@ -5,7 +5,7 @@
 package images
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +25,27 @@ const (
 	lockUmaskHelperDir   = "OWNSAND_IMAGES_LOCK_UMASK_HELPER_DIR"
 	lockUmaskHelperUmask = "OWNSAND_IMAGES_LOCK_UMASK_HELPER_UMASK"
 	lockUmaskHelperKind  = "OWNSAND_IMAGES_LOCK_UMASK_HELPER_KIND"
+	lockUmaskHelperStall = "OWNSAND_IMAGES_LOCK_UMASK_HELPER_STALL"
 )
+
+// Stall points of the helper, for the controls of the parent's time bounds.
+const (
+	stallBeforeReady = "ready"
+	stallBeforeExit  = "exit"
+)
+
+// lockHelperBounds limits how long the parent waits for the helper.
+type lockHelperBounds struct {
+	ready time.Duration // start to the readiness line
+	exit  time.Duration // closed standard input to process exit
+	reap  time.Duration // kill to the end of cmd.Wait
+}
+
+var defaultLockHelperBounds = lockHelperBounds{
+	ready: 30 * time.Second,
+	exit:  30 * time.Second,
+	reap:  5 * time.Second,
+}
 
 // lockKinds names the two persistent lock files next to an image directory.
 var lockKinds = []struct {
@@ -50,7 +70,8 @@ func lockKindPath(t *testing.T, kind, dir string) string {
 // TestLockUmaskHelper is the subprocess body of the umask tests. It sets the
 // umask given by the environment, takes the exclusive lock of the named kind
 // on a fresh file, reports "locked" on standard output and holds the lock until
-// standard input reaches end of file.
+// standard input reaches end of file. A stall point makes it hang instead,
+// either before the report or after the release of the lock.
 func TestLockUmaskHelper(t *testing.T) {
 	dir := os.Getenv(lockUmaskHelperDir)
 	if dir == "" {
@@ -66,62 +87,199 @@ func TestLockUmaskHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stall := os.Getenv(lockUmaskHelperStall)
+	if stall == stallBeforeReady {
+		time.Sleep(time.Hour) // The parent kills this process.
+	}
 	fmt.Println("locked")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	if err := lock.Release(); err != nil {
 		t.Fatal(err)
 	}
+	if stall == stallBeforeExit {
+		time.Sleep(time.Hour) // The parent kills this process.
+	}
 }
 
 type lockHelper struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	kind   string
+	mask   int
+	bounds lockHelperBounds
+
+	exited  chan struct{} // closed after cmd.Wait returns
+	waitErr error         // valid after exited is closed
+	stopErr error         // set if finish had to kill the helper
 }
 
-func startLockHelper(t *testing.T, dir, kind string, mask int) *lockHelper {
-	t.Helper()
+// readyWriter closes ready when the helper prints its readiness line and
+// discards all other output.
+type readyWriter struct {
+	ready chan struct{}
+	line  []byte
+	seen  bool
+}
+
+func (w *readyWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	for !w.seen {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			w.line = append(w.line, p...)
+			break
+		}
+		if string(append(w.line, p[:i]...)) == "locked" {
+			w.seen = true
+			close(w.ready)
+		}
+		w.line, p = w.line[:0], p[i+1:]
+	}
+	return n, nil
+}
+
+// launchLockHelper starts the helper and waits, within bounds.ready, until it
+// holds the lock. On failure after the start, the returned helper is not nil
+// and its process is already killed and reaped.
+func launchLockHelper(dir, kind string, mask int, stall string, bounds lockHelperBounds) (*lockHelper, error) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLockUmaskHelper$", "-test.v")
 	cmd.Env = append(os.Environ(),
 		lockUmaskHelperDir+"="+dir,
 		lockUmaskHelperKind+"="+kind,
+		lockUmaskHelperStall+"="+stall,
 		fmt.Sprintf("%s=%04o", lockUmaskHelperUmask, mask))
+	stdout := &readyWriter{ready: make(chan struct{})}
+	cmd.Stdout = stdout
 	cmd.Stderr = os.Stderr
+	// Bound the output copy if something else keeps the pipe open.
+	cmd.WaitDelay = bounds.reap
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	h := &lockHelper{cmd: cmd, stdin: stdin, kind: kind, mask: mask, bounds: bounds, exited: make(chan struct{})}
+	go func() {
+		h.waitErr = cmd.Wait()
+		close(h.exited)
+	}()
+
+	timer := time.NewTimer(bounds.ready)
+	defer timer.Stop()
+	select {
+	case <-stdout.ready:
+		return h, nil
+	case <-h.exited:
+		// Wait copies all output first, so a helper that reported and then
+		// exited has closed ready by now.
+		select {
+		case <-stdout.ready:
+			return h, nil
+		default:
+		}
+		return h, h.errorf("exited without taking the lock: %v", h.waitErr)
+	case <-timer.C:
+		return h, errors.Join(h.errorf("did not report the lock within %v", bounds.ready), h.kill())
+	}
+}
+
+func startLockHelper(t *testing.T, dir, kind string, mask int) *lockHelper {
+	t.Helper()
+	h, err := launchLockHelper(dir, kind, mask, "", defaultLockHelperBounds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	h := &lockHelper{cmd: cmd, stdin: stdin}
-	t.Cleanup(func() { _ = h.finish() })
-	scanner := bufio.NewScanner(stdout)
-	ready := false
-	for scanner.Scan() {
-		if scanner.Text() == "locked" {
-			ready = true
-			break
+	t.Cleanup(func() {
+		if err := h.finish(); err != nil {
+			t.Error(err)
 		}
-	}
-	if !ready {
-		_ = h.finish()
-		t.Fatalf("helper under umask %04o did not take the %s lock", mask, kind)
-	}
-	// Drain the rest of the output so that the helper never blocks on it.
-	go func() { _, _ = io.Copy(io.Discard, stdout) }()
+	})
 	return h
 }
 
+func (h *lockHelper) errorf(format string, args ...any) error {
+	return fmt.Errorf("%s lock helper under umask %04o "+format, append([]any{h.kind, h.mask}, args...)...)
+}
+
+// kill terminates the helper and waits, within bounds.reap, until it is reaped.
+func (h *lockHelper) kill() error {
+	if err := h.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return h.errorf("could not be killed: %w", err)
+	}
+	timer := time.NewTimer(h.bounds.reap)
+	defer timer.Stop()
+	select {
+	case <-h.exited:
+		return nil
+	case <-timer.C:
+		return h.errorf("was not reaped within %v of the kill", h.bounds.reap)
+	}
+}
+
+// finish closes standard input and waits, within bounds.exit, for the helper to
+// release the lock and exit. It is safe to call more than once.
 func (h *lockHelper) finish() error {
 	_ = h.stdin.Close()
-	if h.cmd.ProcessState != nil {
-		return nil
+	timer := time.NewTimer(h.bounds.exit)
+	defer timer.Stop()
+	if h.stopErr == nil {
+		select {
+		case <-h.exited:
+		case <-timer.C:
+			h.stopErr = errors.Join(h.errorf("did not exit within %v of closed standard input", h.bounds.exit), h.kill())
+		}
 	}
-	return h.cmd.Wait()
+	if h.stopErr != nil {
+		return h.stopErr
+	}
+	if h.waitErr != nil {
+		return h.errorf("failed: %w", h.waitErr)
+	}
+	return nil
+}
+
+// TestLockHelperStallsAreBounded stalls the helper at each point where the
+// parent waits for it. The normal helper in the other tests is the control.
+func TestLockHelperStallsAreBounded(t *testing.T) {
+	const short = 200 * time.Millisecond
+	for _, k := range lockKinds {
+		for _, c := range []struct {
+			stall  string
+			bounds lockHelperBounds
+			want   string
+		}{
+			{stallBeforeReady, lockHelperBounds{ready: short, exit: short, reap: 5 * time.Second}, "did not report the lock"},
+			{stallBeforeExit, lockHelperBounds{ready: 30 * time.Second, exit: short, reap: 5 * time.Second}, "did not exit"},
+		} {
+			t.Run(c.stall+"/"+k.name, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), WindowsDir)
+				h, err := launchLockHelper(dir, k.name, 0o600, c.stall, c.bounds)
+				if c.stall == stallBeforeExit {
+					if err != nil {
+						t.Fatal(err)
+					}
+					err = h.finish()
+				}
+				if h == nil {
+					t.Fatalf("start: %v", err)
+				}
+				wantPrefix := k.name + " lock helper under umask 0600 " + c.want
+				if err == nil || !strings.HasPrefix(err.Error(), wantPrefix) || strings.Contains(err.Error(), "reaped") {
+					t.Fatalf("error = %v, want only %q", err, wantPrefix)
+				}
+				select {
+				case <-h.exited:
+				default:
+					t.Fatal("helper is not reaped")
+				}
+				if h.cmd.ProcessState == nil {
+					t.Fatal("helper has no process state")
+				}
+			})
+		}
+	}
 }
 
 func mustMode(t *testing.T, path string, want os.FileMode) {

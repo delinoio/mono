@@ -30,8 +30,14 @@ type stalledTemplateProvider struct {
 	mu      sync.Mutex
 	stalled map[string]bool
 	lookups atomic.Int32
+	// outerDeadline is the deadline of the fixture-owned context that the
+	// test passes to the pass, in Unix nanoseconds. It bounds the fixture, so
+	// a lookup that has no deadline of its own still ends.
+	outerDeadline atomic.Int64
 	// remaining and hasDeadline describe the context of the first stalled
 	// lookup when it arrived, so the test can check the lookup budget.
+	// hasDeadline is true only when the lookup context has a deadline that
+	// differs from outerDeadline, that is, its own deadline.
 	remaining   atomic.Int64
 	hasDeadline atomic.Bool
 }
@@ -57,7 +63,9 @@ func (c *stalledTemplateClient) TemplateGuestOS(ctx context.Context, templateID 
 	if p.armed.Load() && stalled {
 		if p.lookups.Add(1) == 1 {
 			deadline, ok := ctx.Deadline()
-			p.hasDeadline.Store(ok)
+			// A lookup context that inherits the outer deadline unchanged
+			// has no deadline of its own.
+			p.hasDeadline.Store(ok && deadline.UnixNano() != p.outerDeadline.Load())
 			p.remaining.Store(int64(time.Until(deadline)))
 		}
 		<-ctx.Done()
@@ -131,9 +139,17 @@ func TestStalledTemplateLookupEndsOrganizationPass(t *testing.T) {
 	}
 	healthyID := other.createProfile(t, devProfileProto("healthy", 1, 0))
 
+	// Run the stalled pass under a fixture-owned context with a deadline
+	// beyond the 2*budget upper bound of the stalled pass. If the lookup has
+	// no deadline of its own, the fake ends at the outer deadline and the
+	// test reports the missing deadline, not the Go package timeout.
+	stalledCtx, cancelStalled := context.WithTimeout(ctx, 3*budget)
+	defer cancelStalled()
+	outerDeadline, _ := stalledCtx.Deadline()
+	provider.outerDeadline.Store(outerDeadline.UnixNano())
 	provider.armed.Store(true)
 	start := time.Now()
-	w.l.Engine.Pass(ctx, w.org.ID)
+	w.l.Engine.Pass(stalledCtx, w.org.ID)
 	stalledPass := time.Since(start)
 	if n := provider.lookups.Load(); n != 1 {
 		t.Fatalf("stalled template lookups in one pass = %d, want 1 (the pass ends after the first stalled lookup)", n)

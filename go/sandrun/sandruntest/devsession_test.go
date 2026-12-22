@@ -94,6 +94,69 @@ func TestCreateDevSessionRunnerProfileID(t *testing.T) {
 	}
 }
 
+func TestCreateDevSessionGuestOSEligibility(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		guestOS      sandrunv1.GuestOs
+		allowWindows bool
+		wantRejected bool
+	}{
+		{name: "Windows", guestOS: sandrunv1.GuestOs_GUEST_OS_WINDOWS, wantRejected: true},
+		{name: "Windows with opt-in", guestOS: sandrunv1.GuestOs_GUEST_OS_WINDOWS, allowWindows: true},
+		{name: "Linux", guestOS: sandrunv1.GuestOs_GUEST_OS_LINUX},
+		{name: "macOS", guestOS: sandrunv1.GuestOs_GUEST_OS_MACOS},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := New()
+			t.Cleanup(s.Close)
+			s.AllowWindowsGuests = tt.allowWindows
+			org := s.AddOrganization("eligibility test").GetOrganizationId()
+			profile := s.AddDevSessionProfile(org, "legacy", tt.guestOS, t.TempDir())
+			client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+
+			_, err := client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+				OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+			}))
+			want := 1
+			if tt.wantRejected {
+				want = 0
+				const message = "runner profile legacy cannot start runners: WINDOWS runner profiles are not supported yet: " +
+					"OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. " +
+					"Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile."
+				var rpcErr *connect.Error
+				if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeFailedPrecondition || rpcErr.Message() != message {
+					t.Errorf("CreateDevSession error = %v, want failed_precondition: %s", err, message)
+				}
+			} else if err != nil {
+				t.Fatalf("CreateDevSession error = %v, want a session", err)
+			}
+
+			sessions, err := client.ListDevSessions(t.Context(), listTestRequest(&sandrunv1.ListDevSessionsRequest{
+				OrganizationId: org, IncludeEnded: true,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(sessions.Msg.GetDevSessions()); got != want {
+				t.Errorf("listed sessions = %d, want %d", got, want)
+			}
+			work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+			requests, err := work.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+				OrganizationId: org, IncludeEnded: true,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(requests.Msg.GetRequests()); got != want {
+				t.Errorf("listed requests = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
 func TestCreateDevSessionLabelLength(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)
@@ -1395,6 +1458,18 @@ func TestExecRequestPath(t *testing.T) {
 				if err != nil || path != filepath.Join(requestDir, tool+suffix) {
 					t.Fatalf("lookup returned (%q, %v), want the request PATH match", path, err)
 				}
+			})
+			t.Run("empty entry is skipped", func(t *testing.T) {
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"Path": ";" + requestDir, "PATHEXT": pathExt}, requestTool)
+			})
+			t.Run("only empty entries find nothing", func(t *testing.T) {
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"Path": ";", "PATHEXT": pathExt}, "")
+			})
+			t.Run("empty entry without the setting keeps ErrDot", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				failsWithErrDot(t, map[string]string{"Path": ";" + requestDir, "PATHEXT": pathExt})
 			})
 			t.Run("request setting with a value", func(t *testing.T) {
 				unsetNoCurrentDir(t)

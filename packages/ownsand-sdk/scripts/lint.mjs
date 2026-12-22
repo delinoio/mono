@@ -70,6 +70,11 @@ function callsConsole(file) {
   return visit(file);
 }
 
+function callsRequire(node) {
+  const callee = ts.skipOuterExpressions(node.expression);
+  return ts.isIdentifier(callee) && callee.text === "require";
+}
+
 function importsFromServers(name, file) {
   // Resolve paths as if the fixture tree were under the SDK source root.
   const sourceDir = dirname(resolve(sourceRoot, name));
@@ -93,6 +98,9 @@ function importsFromServers(name, file) {
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword
     ) {
+      specifier = node.arguments[0];
+    } else if (ts.isCallExpression(node) && callsRequire(node)) {
+      // Direct CommonJS `require("...")` calls, as `.cts` sources can use.
       specifier = node.arguments[0];
     }
 

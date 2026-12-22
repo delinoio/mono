@@ -57,8 +57,11 @@ func TestNewValidatesOptions(t *testing.T) {
 		t.Error("New accepted two credentials")
 	}
 	c, err := New(Options{APIKey: "k"})
-	if err != nil || c.BaseURL() != DefaultBaseURL {
-		t.Errorf("default base URL: %v %q", err, c.BaseURL())
+	if err != nil {
+		t.Fatalf("New with defaults: %v", err)
+	}
+	if got := c.BaseURL(); got != DefaultBaseURL {
+		t.Errorf("default base URL = %q, want %q", got, DefaultBaseURL)
 	}
 }
 
@@ -719,6 +722,7 @@ func TestWaitDevSessionDeadline(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 
@@ -746,6 +750,11 @@ func TestWaitDevSessionDeadline(t *testing.T) {
 				if !errors.Is(err, context.DeadlineExceeded) || !proto.Equal(session, tt.wantSession) || polls != 1 {
 					t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after one poll",
 						session, err, polls, tt.wantSession, context.DeadlineExceeded)
+				}
+				// The wait must end at the caller's deadline, not before it
+				// and not after the poll interval.
+				if elapsed := time.Since(start); ctx.Err() == nil || elapsed != time.Second {
+					t.Errorf("wait returned after %v with context error %v, want after %v with an ended context", elapsed, ctx.Err(), time.Second)
 				}
 			})
 		})

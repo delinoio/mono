@@ -20,7 +20,8 @@
 //
 // `sign` reads the PKCS#8 PEM private key from the environment variable
 // OWNSAND_AGENT_RELEASE_SIGNING_KEY. Exit codes: 0 success, 1 error, 2 usage
-// error.
+// error, 3 `add-release` refused a release that is older than one that the
+// verified current manifest lists.
 package main
 
 import (
@@ -48,21 +49,45 @@ const EnvSigningKey = "OWNSAND_AGENT_RELEASE_SIGNING_KEY"
 // replace it.
 var builtinKeys = releasekeys.PublicKeys
 
+// Exit codes of the command. scripts/ci/release-binaries.sh reads
+// exitNewerRelease to tell a superseded release from a broken one.
+const (
+	exitSuccess      = 0
+	exitError        = 1
+	exitUsage        = 2
+	exitNewerRelease = 3
+)
+
 type usageError struct{ error }
+
+// exitCode returns the exit code of a command that ended with err.
+func exitCode(err error) int {
+	var usage usageError
+	switch {
+	case err == nil:
+		return exitSuccess
+	case errors.As(err, &usage):
+		return exitUsage
+	case errors.Is(err, errNewerRelease):
+		return exitNewerRelease
+	default:
+		return exitError
+	}
+}
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	err := run(os.Args[1:], os.Stdin, os.Stdout, os.Getenv, logger)
-	var usage usageError
-	switch {
-	case err == nil:
-	case errors.As(err, &usage):
+	code := exitCode(err)
+	switch code {
+	case exitSuccess:
+		return
+	case exitUsage:
 		fmt.Fprintln(os.Stderr, "release-manifest:", err)
-		os.Exit(2)
 	default:
 		logger.Error("release manifest command failed", "error", err)
-		os.Exit(1)
 	}
+	os.Exit(code)
 }
 
 func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) string, logger *slog.Logger) error {

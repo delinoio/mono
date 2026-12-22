@@ -7,7 +7,10 @@ package dataplane
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
@@ -323,6 +326,151 @@ func TestRelayFullQueueTerminationReleasesWaitingSenders(t *testing.T) {
 	}
 }
 
+// errLateEndedStreamFrame marks a frame on a stream whose relay stream ended.
+var errLateEndedStreamFrame = errors.New("ended stream queued a late frame")
+
+// filterAfterStreamEnd returns the next frame of stream id, skipping exec
+// keepalives and frames of other streams, while it rejects any frame of the
+// ended stream. One call starts one relayFrameWait timer, so skipped frames
+// never restart the wait. The ended stream check runs before the target
+// stream and exec keepalive checks, so a keepalive on the ended stream is
+// still a late frame.
+func filterAfterStreamEnd(rc *relayConn, id, ended uint64) (*ownsandv1.DataFrame, error) {
+	timer := time.NewTimer(relayFrameWait)
+	defer timer.Stop()
+	for {
+		f, ok := rc.recv(timer.C)
+		if !ok {
+			return nil, fmt.Errorf("no relay frame on stream %d from the agent within %v", id, relayFrameWait)
+		}
+		if f.GetStreamId() == ended {
+			return nil, fmt.Errorf("%w: %v", errLateEndedStreamFrame, f)
+		}
+		if f.GetStreamId() == id && f.GetExecEvent().GetKeepalive() == nil {
+			return f, nil
+		}
+	}
+}
+
+// nextOnAfterStreamEnd is filterAfterStreamEnd that fails the test on error.
+func nextOnAfterStreamEnd(t *testing.T, rc *relayConn, id, ended uint64) *ownsandv1.DataFrame {
+	t.Helper()
+	f, err := filterAfterStreamEnd(rc, id, ended)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return f
+}
+
+// scheduledFrame is one frame that feedFrames offers at a time offset.
+type scheduledFrame struct {
+	at    time.Duration
+	frame *ownsandv1.DataFrame
+}
+
+// feedFrames offers each scheduled frame to rc at its offset from the call. The
+// schedule is finite, and the feeder also stops when stop closes. The returned
+// channel closes when the feeder returns, so the caller can join it.
+func feedFrames(rc *relayConn, stop <-chan struct{}, schedule []scheduledFrame) (done <-chan struct{}) {
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		start := time.Now()
+		for _, s := range schedule {
+			timer := time.NewTimer(s.at - time.Since(start))
+			select {
+			case <-stop:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			select {
+			case rc.frames <- s.frame:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return finished
+}
+
+// runFilterAfterStreamEnd runs filterAfterStreamEnd for stream 2 with stream 1
+// ended against a finite schedule, and reports the result and the synthetic
+// time the call took. It joins the feeder before it returns.
+func runFilterAfterStreamEnd(t *testing.T, schedule []scheduledFrame) (*ownsandv1.DataFrame, error, time.Duration) {
+	t.Helper()
+	rc := &relayConn{t: t, frames: make(chan *ownsandv1.DataFrame, 16)}
+	stop := make(chan struct{})
+	done := feedFrames(rc, stop, schedule)
+	start := time.Now()
+	f, err := filterAfterStreamEnd(rc, 2, 1)
+	elapsed := time.Since(start)
+	close(stop)
+	<-done
+	return f, err, elapsed
+}
+
+// TestRelayEndedStreamFilterKeepsOneDeadline pins one relayFrameWait deadline
+// per filter call: frames the filter skips at seconds 5, 10 and 15 must not
+// push the wait past second 20, so the matching frame at second 24 is late.
+func TestRelayEndedStreamFilterKeepsOneDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, err, elapsed := runFilterAfterStreamEnd(t, []scheduledFrame{
+			{5 * time.Second, execFrame(3)},
+			{10 * time.Second, execKeepaliveFrame(2)},
+			{15 * time.Second, execFrame(3)},
+			{24 * time.Second, execFrame(2)},
+		})
+		if err == nil {
+			t.Fatalf("filter returned %v, want a timeout", f)
+		}
+		if !strings.Contains(err.Error(), "stream 2") {
+			t.Fatalf("timeout error %q does not name stream 2", err)
+		}
+		if elapsed != relayFrameWait {
+			t.Fatalf("filter waited %v, want exactly %v", elapsed, relayFrameWait)
+		}
+	})
+}
+
+func TestRelayEndedStreamFilterReturnsMatchBeforeDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		want := execFrame(2)
+		f, err, elapsed := runFilterAfterStreamEnd(t, []scheduledFrame{
+			{5 * time.Second, execFrame(3)},
+			{10 * time.Second, execKeepaliveFrame(2)},
+			{15 * time.Second, execFrame(3)},
+			{19 * time.Second, want},
+		})
+		if err != nil {
+			t.Fatalf("filter failed: %v", err)
+		}
+		if f != want {
+			t.Fatalf("filter returned %v, want %v", f, want)
+		}
+		if elapsed != 19*time.Second {
+			t.Fatalf("filter returned after %v, want 19s", elapsed)
+		}
+	})
+}
+
+func TestRelayEndedStreamFilterRejectsLateEndedStreamKeepalive(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, err, elapsed := runFilterAfterStreamEnd(t, []scheduledFrame{
+			{19 * time.Second, execKeepaliveFrame(1)},
+		})
+		if !errors.Is(err, errLateEndedStreamFrame) {
+			t.Fatalf("filter returned frame %v and error %v, want a late stream 1 frame", f, err)
+		}
+		if elapsed != 19*time.Second {
+			t.Fatalf("filter failed after %v, want 19s", elapsed)
+		}
+	})
+}
+
 // This exercises the agent data plane over loopback HTTP/2 with the real
 // process-runtime guest. A second exec lets the original command print its
 // final output only after the first relay stream has ended.
@@ -370,15 +518,7 @@ func TestRelayTerminalOrderWithProcessGuest(t *testing.T) {
 			// unexpected reply or output on stream 1 cannot be skipped.
 			nextOn := func(id uint64) *ownsandv1.DataFrame {
 				t.Helper()
-				for {
-					f := rc.next()
-					if f.GetStreamId() == 1 {
-						t.Fatalf("ended stream queued a late frame: %v", f)
-					}
-					if f.GetStreamId() == id && f.GetExecEvent().GetKeepalive() == nil {
-						return f
-					}
-				}
+				return nextOnAfterStreamEnd(t, rc, id, 1)
 			}
 			run := func(id uint64, request *ownsandv1.DataFrame, grantID, want string) {
 				t.Helper()

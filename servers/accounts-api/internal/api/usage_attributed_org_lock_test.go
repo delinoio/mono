@@ -91,9 +91,9 @@ func TestAttributedReportHoldsOrganizationLockUntilCommit(t *testing.T) {
 	pauseInsert(t, env, "usage_reports", pauseReportKey, false)
 	release := holdKey(t, env, pauseReportKey)
 
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
 	waitAdvisoryWaiters(t, env, 1) // the report holds both locks and waits in its insert
-	linked := linkAsync(env, other, org, f.Owner.ID)
+	linked := linkAsync(t, env, other, org, f.Owner.ID)
 	waitAdvisoryWaiters(t, env, 2) // the link to the other account waits for the organization lock
 	if n := linkedOrganizations(t, env, other, org); n != 0 {
 		t.Fatalf("%d links to the other billing account committed while the report holds the organization lock", n)
@@ -154,7 +154,7 @@ func TestAttributedReportFollowsLinkThatCommitsWhileItWaitsForAccountLock(t *tes
 	linkedThenUnlinked(t, env, f.AccountID, org, f.Owner.ID)
 	release := holdAccountRow(t, env, f.AccountID)
 
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
 	waitRowLockWaiters(t, env, 1) // the report read the first link and waits for its billing account lock
 	// The holder uses its own connection, so the waiting report and this link
 	// need two pooled connections, the documented minimum. Bound the link so

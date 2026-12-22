@@ -20,7 +20,9 @@ func newBackend(cmd *exec.Cmd) groupBackend {
 	return otherUnixBackend{newUnixBackend(cmd)}
 }
 
-func (b otherUnixBackend) observe() (Exit, bool) { return reapExit(b.cmd), false }
+func (b otherUnixBackend) observe() (Exit, observation, error) {
+	return reapExit(b.cmd), observationReaped, nil
+}
 
 func (b otherUnixBackend) othersAlive() bool {
 	err := syscall.Kill(-b.pid, 0)

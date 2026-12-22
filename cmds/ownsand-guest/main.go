@@ -61,7 +61,7 @@ func main() {
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], nil)
+	code := runWithHooks(ctx, os.Args[1:], nil, runHooks{stdout: processStdout()})
 	stop()
 	os.Exit(code)
 }
@@ -95,7 +95,8 @@ type runHooks struct {
 	// message is fixed and never contains an argument or a path. When it
 	// is set, the parser writes nothing to standard error.
 	invalidArguments func(message string)
-	// stdout replaces os.Stdout as the output of --version (tests).
+	// stdout replaces os.Stdout as the output of --version (main and
+	// tests).
 	stdout io.Writer
 	// stderr replaces os.Stderr for the report of a failed --version write
 	// (tests).

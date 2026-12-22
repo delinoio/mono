@@ -6,10 +6,12 @@ import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertNoNoticeConflict } from "./notice-destinations.mjs";
 
 const {
   CEF_PATH,
   DELIDEV_CEF_CALLER_HOOK,
+  DELIDEV_CEF_CALLER_RESOURCES,
   DELIDEV_CEF_NOTICE_DIR,
   LOCALAPPDATA,
   SystemRoot,
@@ -141,5 +143,20 @@ if (platform) {
       console.error(`Cannot run the beforeBundleCommand: ${error.message}`);
     }
     process.exitCode = status ?? 1;
+  }
+
+  // The wrapper checked the caller's Windows resources before the build. The
+  // build and the hook above can add files to a directory or glob source, so
+  // check again right before the bundler reads them.
+  if (!process.exitCode && DELIDEV_CEF_CALLER_RESOURCES) {
+    try {
+      assertNoNoticeConflict(
+        JSON.parse(DELIDEV_CEF_CALLER_RESOURCES),
+        tauriDir,
+      );
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
   }
 }

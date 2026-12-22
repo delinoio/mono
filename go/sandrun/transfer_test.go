@@ -60,18 +60,62 @@ func transferTestMux(t *testing.T, upstream string, h transferHandlers) *http.Se
 
 func transferTestClient(t *testing.T, upstream string, h transferHandlers) *Client {
 	t.Helper()
+	return transferTestClientWithTransport(t, upstream, h, nil)
+}
+
+// transferTestClientWithTransport is transferTestClient with a wrapper around
+// the HTTP/2 cleartext transport of the client, so a test can observe what
+// the SDK does to the response. A nil wrap uses the default transport of the
+// SDK.
+func transferTestClientWithTransport(t *testing.T, upstream string, h transferHandlers, wrap func(http.RoundTripper) http.RoundTripper) *Client {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(transferTestMux(t, upstream, h))
 	srv.Config.Protocols = new(http.Protocols)
 	srv.Config.Protocols.SetUnencryptedHTTP2(true)
 	srv.Start()
 	t.Cleanup(srv.Close)
-	c, err := New(Options{BaseURL: srv.URL, APIKey: "test-access-token"})
+	opts := Options{BaseURL: srv.URL, APIKey: "test-access-token"}
+	if wrap != nil {
+		// Like the default transport of an http:// base URL: HTTP/2 with
+		// prior knowledge and no TLS.
+		tr := &http.Transport{Protocols: new(http.Protocols)}
+		tr.Protocols.SetUnencryptedHTTP2(true)
+		t.Cleanup(tr.CloseIdleConnections)
+		opts.HTTPClient = &http.Client{Transport: wrap(tr)}
+	}
+	c, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.timing.backoffMin = 5 * time.Millisecond
 	c.timing.backoffMax = 20 * time.Millisecond
 	return c
+}
+
+// bodyCloseRecorder wraps a transport and counts the Close calls on the
+// response bodies it returns. The SDK closes a body only through an explicit
+// stream.Close; cancelling the RPC context does not call Body.Close.
+type bodyCloseRecorder struct {
+	base   http.RoundTripper
+	closes atomic.Int32
+}
+
+func (r *bodyCloseRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		resp.Body = &recordedBody{ReadCloser: resp.Body, closes: &r.closes}
+	}
+	return resp, err
+}
+
+type recordedBody struct {
+	io.ReadCloser
+	closes *atomic.Int32
+}
+
+func (b *recordedBody) Close() error {
+	b.closes.Add(1)
+	return b.ReadCloser.Close()
 }
 
 // synctestTransferClient is transferTestClient for a test that runs in a
@@ -560,13 +604,13 @@ func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
 
 func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
 	var calls atomic.Int32
-	// The handler reports the caller context state at the moment it observes
-	// cancellation, so only a stream closed by the SDK while the caller context
-	// is still live satisfies the test; a caller deadline cancellation cannot.
-	type closure struct{ callerErr error }
-	closed := make(chan closure, 1)
-	var callerCtx atomic.Pointer[context.Context]
-	c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+	// The deferred clean-up of readGuestFile cancels the RPC context too, so
+	// the handler seeing a cancellation cannot show that the SDK closed the
+	// stream itself. The transport records Body.Close, which only the
+	// explicit stream.Close at the limit calls, so the test fails when the
+	// SDK omits it.
+	rec := &bodyCloseRecorder{}
+	c := transferTestClientWithTransport(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
 		if calls.Add(1) != 1 {
 			return connect.NewError(connect.CodeInternal, errors.New("retried an oversized read"))
 		}
@@ -577,33 +621,27 @@ func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
 			return err
 		}
 		<-ctx.Done()
-		var callerErr error
-		if cc := callerCtx.Load(); cc != nil {
-			callerErr = (*cc).Err()
-		}
-		closed <- closure{callerErr: callerErr}
 		return ctx.Err()
-	}})
+	}}, func(base http.RoundTripper) http.RoundTripper {
+		rec.base = base
+		return rec
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	callerCtx.Store(&ctx)
 	var out bytes.Buffer
 	n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, &out, nil)
 	var limitErr *readLimitError
 	if !errors.As(err, &limitErr) || limitErr.observed != 10 || n != 5 || out.String() != "first" || calls.Load() != 1 {
 		t.Fatalf("read %q (%d bytes) in %d requests: %v", out.String(), n, calls.Load(), err)
 	}
-	// The observation deadline is independent of, and shorter than, the RPC
-	// caller deadline above.
-	observe := time.NewTimer(2 * time.Second)
-	defer observe.Stop()
-	select {
-	case got := <-closed:
-		if got.callerErr != nil {
-			t.Fatalf("the handler saw cancellation only after the caller context ended (%v); the SDK did not close the stream", got.callerErr)
-		}
-	case <-observe.C:
-		t.Fatal("the SDK did not close the read stream within the observation deadline after exceeding the limit")
+	// readGuestFile has returned, so its deferred clean-up has run. The
+	// explicit close must have happened before that, and the caller context
+	// must still be live.
+	if got := rec.closes.Load(); got != 1 {
+		t.Fatalf("the SDK closed the response body %d times, want 1 explicit stream close at the limit", got)
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the caller context ended (%v) before the SDK closed the stream", err)
 	}
 }
 
@@ -848,38 +886,52 @@ func TestReadGuestFileWriteErrorKeepsContext(t *testing.T) {
 		{"live context short write", true, nil, io.ErrShortWrite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
-				if err := transferTestChunk(stream, 0, "data"); err != nil {
-					return err
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			}})
-			// The idle budget outlasts the test, so only the caller context can end the window.
-			c.timing.retryBudget = time.Minute
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.name == "deadline" {
-				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+			// Fake time keeps the 200 ms deadline from expiring before the
+			// transfer reaches Write, however slow the runner is: the clock
+			// advances only when every goroutine of the bubble waits.
+			synctest.Test(t, func(t *testing.T) {
+				c := synctestTransferClient(t, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+					if err := transferTestChunk(stream, 0, "data"); err != nil {
+						return err
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}})
+				// The idle budget outlasts the test, so only the caller context can end the window.
+				c.timing.retryBudget = time.Minute
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-			}
-			w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{}), err: writeErr}
-			if tc.short {
-				w.err, w.n = nil, 1
-			}
-			done := make(chan error, 1)
-			go func() {
-				_, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, w, nil)
-				done <- err
-			}()
-			<-w.entered
-			if tc.end != nil {
-				tc.end(cancel, ctx)
-			}
-			close(w.release)
-			if err := <-done; !errors.Is(err, tc.want) {
-				t.Fatalf("readGuestFile error = %v, want %v", err, tc.want)
-			}
+				if tc.name == "deadline" {
+					ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+					defer cancel()
+				}
+				w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{}), err: writeErr}
+				if tc.short {
+					w.err, w.n = nil, 1
+				}
+				done := make(chan error, 1)
+				go func() {
+					_, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", 9, w, nil)
+					done <- err
+				}()
+				// Wait for the writer, and fail at once when the transfer ends
+				// first (for example when the context ends before the first
+				// chunk reaches Write), because nothing else signals entry.
+				select {
+				case <-w.entered:
+				case err := <-done:
+					t.Fatalf("readGuestFile returned before the writer was entered: %v", err)
+				case <-time.After(10 * time.Second):
+					t.Fatal("the writer was not entered within 10 s of fake time")
+				}
+				if tc.end != nil {
+					tc.end(cancel, ctx)
+				}
+				close(w.release)
+				if err := <-done; !errors.Is(err, tc.want) {
+					t.Fatalf("readGuestFile error = %v, want %v", err, tc.want)
+				}
+			})
 		})
 	}
 }

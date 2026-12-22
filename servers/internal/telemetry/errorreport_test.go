@@ -297,6 +297,15 @@ func TestReportFingerprint(t *testing.T) {
 			"http: panic serving <addr>: boom",
 		},
 		{"http: TLS handshake error from 198.51.100.4:6000: EOF", "http: TLS handshake error from <addr>: EOF"},
+		{
+			"http: panic serving [fe80::1%eth0]:51234: boom\ngoroutine 7 [running]:",
+			"http: panic serving <addr>: boom",
+		},
+		{
+			"http: panic serving [fe80::1%eth0]:40000: boom\ngoroutine 8 [running]:",
+			"http: panic serving <addr>: boom",
+		},
+		{"http: TLS handshake error from [fe80::2%en0]:6000: EOF", "http: TLS handshake error from <addr>: EOF"},
 	} {
 		if got := reportFingerprint(tc.message); got != tc.want {
 			t.Errorf("reportFingerprint(%q) = %q, want %q", tc.message, got, tc.want)

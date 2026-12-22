@@ -17,10 +17,12 @@ import {
   withSiteOrigin,
 } from "@rspress/core/runtime";
 import {
+  HomeFeature as BaseHomeFeature,
   HomeLayout as BaseHomeLayout,
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
 } from "@rspress/core/theme-original";
+import type { Feature } from "@rspress/core";
 import { localizeCrossSiteHref } from "./cross-site-link";
 
 export * from "@rspress/core/theme-original";
@@ -67,9 +69,10 @@ export function LlmsHint() {
 // text. This override renders the same Markdown with the translated
 // `featuresHeading` theme text; `rspress.config.ts` fills it from the
 // `home.featuresHeading` catalog entry of the page language. It also maps the
-// hero action links through `localizeCrossSiteHref`, because the default
-// renderer prints raw frontmatter URLs and bypasses the theme `Link`, so a
-// translated page would send readers to the sibling site's English root. The
+// hero action links and the feature card links through
+// `localizeCrossSiteHref`, because the default renderer prints raw frontmatter
+// URLs and bypasses the theme `Link`, so a translated page would send readers
+// to the sibling site's English root. The
 // HTML layout stays the default one and shows no such heading.
 // Scope: delino-site only. Keep the line structure of the default renderer.
 // Remove when the pinned `@rspress/core` localizes this heading.
@@ -107,7 +110,7 @@ function HomeLayoutMarkdown() {
     for (const feature of features) {
       const icon = feature.icon ? `${feature.icon} ` : "";
       const title = feature.link
-        ? `[${icon}**${feature.title}**](${feature.link})`
+        ? `[${icon}**${feature.title}**](${localizeCrossSiteHref(feature.link, lang)})`
         : `${icon}**${feature.title}**`;
       lines.push(`- ${title}: ${feature.details}`);
     }
@@ -121,6 +124,35 @@ export function HomeLayout(props: ComponentProps<typeof BaseHomeLayout>) {
     <HomeLayoutMarkdown />
   ) : (
     <BaseHomeLayout {...props} />
+  );
+}
+
+// Workaround: the Rspress 2.1.6 stock `HomeFeature` navigates a linked feature
+// card to its raw frontmatter `link` through `useLinkNavigate`, so it bypasses
+// the theme `Link` below and a translated home page would send readers to the
+// sibling site's English root. This export renders the stock component with
+// every feature link mapped through `localizeCrossSiteHref` for the page
+// language; order, content and layout of the cards stay those of the
+// frontmatter, which stays unchanged. The default `HomeLayout` renders this
+// export, and `HomeLayoutMarkdown` above applies the same mapping to the
+// Markdown output.
+// Scope: delino-site only. A card without `link` stays unlinked.
+// Remove when the pinned `@rspress/core` navigates feature cards through the
+// theme `Link` or exposes a link hook.
+export function HomeFeature(props: ComponentProps<typeof BaseHomeFeature>) {
+  const { frontmatter } = useFrontmatter();
+  const lang = useLang();
+  const features: Feature[] | undefined =
+    props.features ?? frontmatter?.features;
+  return (
+    <BaseHomeFeature
+      {...props}
+      features={features?.map((feature) =>
+        feature.link
+          ? { ...feature, link: localizeCrossSiteHref(feature.link, lang) }
+          : feature,
+      )}
+    />
   );
 }
 

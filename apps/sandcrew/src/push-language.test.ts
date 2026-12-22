@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { act, render } from "@testing-library/react";
+import { createElement } from "react";
+import { I18nProvider, useI18n } from "./i18n.ts";
 import { persistPushLanguage, readPushLanguage } from "./push-language.ts";
 
 /**
@@ -150,6 +153,63 @@ describe("push language preference", () => {
     await Promise.all([startup, explicit]);
     expect(idb.data.get("language")).toBe("fr");
     expect(idb.data.get("languageGeneration")).toBe(11);
+  });
+
+  it("keeps the latest selection when two tabs create equal generations", async () => {
+    // Two providers stand for two tabs. They share `localStorage` and the
+    // worker preference, and use the adapter of the console.
+    const tabs: Array<ReturnType<typeof useI18n>> = [];
+    function Probe({ index }: { index: number }) {
+      tabs[index] = useI18n();
+      return null;
+    }
+    localStorage.clear();
+    for (const index of [0, 1]) {
+      render(
+        createElement(
+          I18nProvider,
+          { initial: { lang: "en", messages: {} as never } },
+          createElement(Probe, { index }),
+        ),
+      );
+    }
+    // Both tabs read the stored generation before either of them writes, in
+    // the same millisecond.
+    idb.hold = true;
+    using _now = rs.spyOn(Date, "now").mockReturnValue(1000);
+    const getItem = localStorage.getItem.bind(localStorage);
+    using _getItem = rs
+      .spyOn(localStorage, "getItem")
+      .mockImplementation((key) =>
+        key === "delino.language.generation" && idb.held.length < 2
+          ? null
+          : getItem(key),
+      );
+
+    const writes: Array<Promise<void>> = [];
+    for (const [index, lang] of ["ko", "fr"].entries()) {
+      await act(async () => {
+        writes.push(tabs[index]!.setLanguage(lang));
+        await rs.waitFor(() => expect(idb.held).toHaveLength(index + 1));
+      });
+      // The page applies the language while its worker write is held.
+      expect(tabs[index]!.lang).toBe(lang);
+    }
+    expect(localStorage.getItem("delino.language.generation")).toBe("1000");
+
+    // The write of the second tab commits first.
+    await act(async () => {
+      idb.fire(1);
+      await writes[1];
+    });
+    await act(async () => {
+      idb.fire(0);
+      await writes[0];
+    });
+    expect(idb.data.get("language")).toBe("fr");
+    expect(idb.data.get("languageGeneration")).toBe(1000);
+    expect(localStorage.getItem("delino.language")).toBe("fr");
+    localStorage.clear();
   });
 
   it("writes the first startup language into an empty store", async () => {

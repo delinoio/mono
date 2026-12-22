@@ -55,6 +55,11 @@ func main() {
 	}
 }
 
+// openDatabase opens the database of run. It is a variable only so that a
+// test child, which re-executes the test binary and calls main, can replace
+// the dial of the pool. Production code never changes it.
+var openDatabase = db.OpenWithDirect
+
 // workerDispatcher starts the billing worker and returns a channel that
 // receives the worker's result after it finishes.
 type workerDispatcher func(func() error) <-chan error
@@ -92,7 +97,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 	ctx, stop := shutdownContext()
 	defer stop()
 
-	database, err := db.OpenWithDirect(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
+	database, err := openDatabase(ctx, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 	if err != nil {
 		return err
 	}

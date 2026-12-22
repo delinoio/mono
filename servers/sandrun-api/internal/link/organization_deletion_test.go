@@ -105,6 +105,12 @@ func TestOrganizationDeletionEvictsOwnSandClient(t *testing.T) {
 
 	t.Run("no runners", func(t *testing.T) {
 		org, _ := newLink(t, "empty")
+		// SetOwnSandLink leaves no cached client. Prime one, so the eviction
+		// assertion does not depend on the deletion itself building a client.
+		client(t, org)
+		if wired.Links.CachedClientForTest(org.ID) == nil {
+			t.Fatal("the client was not cached before the deletion")
+		}
 		if err := deleteOrg(org); err != nil {
 			t.Fatal(err)
 		}

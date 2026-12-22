@@ -37,7 +37,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("vendor %s is not supported", b.start.GetVendor()))
 	}
 	b.spec = spec
-	credential := vendor.Credential{Kind: b.start.GetCredentialKind(), Value: envValue(b.cfg.Environ, vendor.EnvVendorCredential)}
+	credential := vendor.Credential{Kind: b.start.GetCredentialKind(), Value: envValue(b.cfg.Environ, vendor.EnvVendorCredential, b.cfg.GuestOS)}
 	if _, err := os.Stat(vendor.CodexAuthFile(b.cfg.StateDir)); err == nil {
 		credential.CodexAuthFileExists = true
 	}

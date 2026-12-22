@@ -24,12 +24,19 @@ import (
 var ErrStartUnconfirmed = errors.New("OwnSand has no guest start time for the reserved exec yet")
 
 // reservesProgramStart reports whether a source starts its runner program
-// under a durable exec ID reservation. Cursor, Devin and GitHub launch a
-// program whose exec may outlive the driver that sent it, so a successor must
-// attach to the original exec instead of launching a second program. Other
+// under a durable exec ID reservation. Claude Code, Cursor, OpenAI Codex,
+// Devin and GitHub launch a program whose exec may outlive the driver that
+// sent it, so a successor must attach to the original exec instead of
+// launching a second program. A paused attach can also acknowledge the
+// admitted exec before the guest starts it, and only the reservation lets the
+// start stay unconfirmed instead of being taken as the guest start. Other
 // sources keep the single in-memory start.
 func reservesProgramStart(source Source) bool {
-	return source == SourceCursor || source == SourceDevin || source == SourceGitHub
+	switch source {
+	case SourceClaudeCode, SourceCursor, SourceOpenAICodex, SourceDevin, SourceGitHub:
+		return true
+	}
+	return false
 }
 
 // reservesRunnerStart applies reservesProgramStart to a runner's request.
@@ -89,6 +96,14 @@ func (e *Engine) reserveCursorStart(ctx context.Context, g *Guest) bool {
 func cursorStartUncertain(err error) bool {
 	var dataPath *ownsand.DataPathError
 	return errors.As(err, &dataPath) || errors.Is(err, ErrStartUnconfirmed) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// StartUncertain reports whether err leaves the outcome of a reserved program
+// start unknown. An adapter that settles its request on a launch failure must
+// not do it for such an error: the exec may still start, and the engine keeps
+// the reservation pending so that a follower attaches to the same exec.
+func StartUncertain(err error) bool {
+	return cursorStartUncertain(err)
 }
 
 func cursorExecUnavailable(result *ownsand.ExecResult, err error) bool {

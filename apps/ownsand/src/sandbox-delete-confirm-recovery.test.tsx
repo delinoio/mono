@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
+import type { GetSandboxResponse } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -116,6 +118,84 @@ describe("sandbox Delete confirmation across a read failure", () => {
       await settle(100);
       expect(screen.getByRole("alertdialog")).toBe(dialog);
       expect(state.deletes).toBe(0);
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+/**
+ * A control plane where `DeleteSandbox` reaches its deadline and every later
+ * `GetSandbox` reports the sandbox of an offline device, with `lastKnownState`
+ * as its last known state.
+ */
+function offlineDeadline(lastKnownState: SandboxState): Transport {
+  const mock = createMockTransport();
+  let deleted = false;
+  return {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "DeleteSandbox") {
+        deleted = true;
+        throw new ConnectError("deadline", Code.DeadlineExceeded);
+      }
+      const response = await mock.unary(method, ...rest);
+      if (method.name === "GetSandbox" && deleted) {
+        const { sandbox } = response.message as GetSandboxResponse;
+        sandbox!.state = SandboxState.UNREACHABLE;
+        sandbox!.lastKnownState = lastKnownState;
+      }
+      return response;
+    },
+  };
+}
+
+async function deleteAtDeadline(lastKnownState: SandboxState) {
+  renderConsole(SANDBOX, {
+    transport: offlineDeadline(lastKnownState),
+    queryClient: new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    }),
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  });
+  const dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete sandbox" }),
+    );
+  });
+  return dialog;
+}
+
+describe("sandbox Delete deadline on an offline device", () => {
+  test(
+    "a pending deletion closes the confirmation and shows the state that was read",
+    async () => {
+      await deleteAtDeadline(SandboxState.DELETING);
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+      expect(document.body.textContent).toContain(
+        "Unreachable (last deleting)",
+      );
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "another last known state keeps the failure and the retry",
+    async () => {
+      const dialog = await deleteAtDeadline(SandboxState.RUNNING);
+      await within(dialog).findByRole("alert", undefined, WAIT);
+      expect(screen.getByRole("alertdialog")).toBe(dialog);
+      expect(
+        within(dialog).getByRole("button", { name: "Delete sandbox" }),
+      ).toBeTruthy();
     },
     2 * WAIT.timeout + TEST_SETUP_MS,
   );

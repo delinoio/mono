@@ -316,7 +316,9 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 				// The webhook only deactivates when GitHub reports the suspension.
 				w.gh.SetSuspended(installation, true)
 				workers.Go(func() {
-					_, status := w.gh.Send("installation", installationEvent("suspend", installation, "acme"))
+					// The scenario context cancels the HTTP request, so
+					// workers.Wait() cannot block on an unanswered delivery.
+					_, status := w.gh.SendContext(ctx, "installation", installationEvent("suspend", installation, "acme"))
 					deactivation <- status
 				})
 			}

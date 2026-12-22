@@ -783,6 +783,9 @@ func TestOpenWorkersReleaseAfterEarlyFixtureFailure(t *testing.T) {
 	fillOutbound(c)
 	ctx, cancel := context.WithCancel(context.Background())
 	var workers openWorkers
+	// The fallback release covers a staging failure before the explicit
+	// release below.
+	cleanupOpenWorkers(t, &workers, c, cancel)
 	first := workers.openAsync(ctx, c, "grant-a")
 	waitStreams(t, c, 1)
 	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")

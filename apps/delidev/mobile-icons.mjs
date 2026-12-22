@@ -328,8 +328,9 @@ function pendingMarkerPath(platform, tauriDir) {
 
 /**
  * Records that the `platform` host project still needs the tracked icons.
- * Call it before the stock CLI creates the host, so an init that fails before
- * or during icon installation stays retryable.
+ * Call it before the stock CLI creates the host or before a refresh of an
+ * existing host, so an init that fails before or during icon installation stays
+ * retryable.
  */
 export function markIconInstallPending(platform, tauriDir) {
   const marker = pendingMarkerPath(platform, tauriDir);

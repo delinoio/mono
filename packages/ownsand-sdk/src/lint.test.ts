@@ -103,6 +103,10 @@ describe("ownsand-sdk lint server imports", () => {
     'export type Example = typeof import("../../../servers/x");',
     'import x = require("../../../servers/x");',
     'export import x = require("../../../servers/x");',
+    'require("../../../servers/x");',
+    'const x = require("../../../servers/x");',
+    "require(`../../../servers/x`);",
+    '(require)("../../../servers/x");',
   ])("rejects %s", (source) => {
     const result = lint({ "a.ts": `${header}\n${source}\n` });
     expect(result.status).toBe(1);
@@ -128,6 +132,9 @@ describe("ownsand-sdk lint server imports", () => {
     "import x = Namespace.member;",
     'import "./local";',
     'void import("./local");',
+    'const x = require("./local");',
+    'const x = loader.require("../../../servers/x");',
+    "require(`../../../servers/${name}`);",
     'export type Example = import("./local").Example;',
     'import x from "./servers/local";',
     '// import x from "../../../servers/x";',
@@ -195,6 +202,11 @@ describe("ownsand-sdk lint module extensions", () => {
       expect(servers.stderr).toBe(
         `${name}: the SDK must not import from servers/\n`,
       );
+      const required = lint({
+        [name]: `${header}\nconst x = require("../../../servers/x");\n`,
+      });
+      expect(required.status).toBe(1);
+      expect(required.stderr).toBe(servers.stderr);
     },
   );
 

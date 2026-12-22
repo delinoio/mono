@@ -320,26 +320,30 @@ test("keeps the destination when a sibling token request fails during a successf
   expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
 });
 
-test("restores the chat after a successful sign-in with a failed sibling token request", async () => {
-  failToken = true;
-  captureSdkError();
-  const release = holdNextSignIn();
-  const view = open(CHAT, undefined, <TokenProbe />);
-  await waitFor(() => expect(signInCalls).toBe(1));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Request token" }));
-  });
-  await act(async () => {
-    release();
-  });
-  view.unmount();
-  failToken = false;
-  open(CALLBACK);
+test(
+  "restores the chat after a successful sign-in with a failed sibling token request",
+  async () => {
+    failToken = true;
+    captureSdkError();
+    const release = holdNextSignIn();
+    const view = open(CHAT, undefined, <TokenProbe />);
+    await waitFor(() => expect(signInCalls).toBe(1));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+    });
+    await act(async () => {
+      release();
+    });
+    view.unmount();
+    failToken = false;
+    open(CALLBACK);
 
-  await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
-  expect(window.location.pathname).toBe(CHAT);
-  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
-});
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
 
 test("shows the failure notice for each failed sign-in with the same Error object", async () => {
   failStart = true;
@@ -436,6 +440,81 @@ test.each(["unreadable", "failed"])(
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
+
+const LEGACY_SESSION_KEY = "logto:app";
+
+/**
+ * Make one sign-in session read throw, like a browser that denies storage.
+ * The spy replaces the `window.sessionStorage` getter, because the test
+ * environment's storage object does not keep a patched method.
+ */
+function denySessionRead(
+  scenario: "getter" | "current" | "legacy",
+  { removal = false }: { removal?: boolean } = {},
+) {
+  const denied = () =>
+    new DOMException("Session storage denied", "SecurityError");
+  const real = window.sessionStorage;
+  const deniedKey = scenario === "current" ? SESSION_KEY : LEGACY_SESSION_KEY;
+  const denying = new Proxy(real, {
+    get(target, property) {
+      if (property === "getItem") {
+        return (key: string) => {
+          if (key === deniedKey) throw denied();
+          return target.getItem(key);
+        };
+      }
+      if (property === "removeItem" && removal) {
+        return () => {
+          throw denied();
+        };
+      }
+      const value: unknown = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  rs.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    if (scenario === "getter") throw denied();
+    return denying;
+  });
+  return real;
+}
+
+test.each(["getter", "current", "legacy"] as const)(
+  "stays on the callback with a recovery action when the session read is denied (%s)",
+  async (scenario) => {
+    await beginSignIn(CHAT);
+    // The legacy key is read only while the current key holds nothing.
+    if (scenario === "legacy") window.sessionStorage.removeItem(SESSION_KEY);
+    const store = denySessionRead(scenario);
+    open(CALLBACK);
+
+    await screen.findByText("Something went wrong. Try again.");
+    expect(
+      screen.getByRole("button", { name: "Sign in with Delino" }),
+    ).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe(CALLBACK);
+    expect(callbackCalls).toBe(0);
+    // A denied getter also denies the removal. Otherwise the page clears the
+    // saved chat destination.
+    if (scenario !== "getter") {
+      await waitFor(() => expect(store.getItem(DESTINATION_KEY)).toBeNull());
+    }
+  },
+);
+
+test("offers sign-in when the session read and the destination removal are both denied", async () => {
+  await beginSignIn(CHAT);
+  denySessionRead("current", { removal: true });
+  open(CALLBACK);
+
+  await screen.findByText("Something went wrong. Try again.");
+  expect(
+    screen.getByRole("button", { name: "Sign in with Delino" }),
+  ).toBeTruthy();
+  expect(window.location.pathname + window.location.search).toBe(CALLBACK);
+  expect(callbackCalls).toBe(0);
+});
 
 const SHARED_SIGN_OUT_FAILED =
   "Shared sign-out did not start. Your Delino session may still be active.";

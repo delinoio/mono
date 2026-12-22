@@ -327,6 +327,9 @@ func (c *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
 func TestWaitForServeShutdownReleasesStuckConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pc := newFakePacketConn()
+		// Release the stand-in even if the helper fails to close the connection,
+		// so a failed assertion is not masked by a bubble deadlock panic.
+		defer func() { _ = pc.Close() }()
 		done := make(chan error, 1)
 		go func() {
 			_, _, err := pc.ReadFrom(make([]byte, 1))

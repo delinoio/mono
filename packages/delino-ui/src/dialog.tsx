@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/dialog";
 import { mergeProps, renderElement } from "@ui-sdk/react/primitive";
 import * as React from "react";
+import { backdropIn } from "./backdrop-portal.tsx";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
 import {
@@ -176,7 +177,10 @@ export function DialogContent({
   const nativeTargetRef = React.useRef<HTMLElement | null>(null);
   return (
     <>
-      <DialogBackdrop className="dui-dialog-backdrop" />
+      <DialogBackdrop
+        className="dui-dialog-backdrop"
+        render={backdropIn(props.container)}
+      />
       <DialogContentPart
         className={mergeClassName("dui-dialog-content", className)}
         {...props}

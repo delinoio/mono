@@ -257,8 +257,8 @@ func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, ne
 }
 
 func TestListenUnixAbstractAddress(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("abstract unix addresses exist on Linux only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("abstract unix addresses exist on Linux and Windows only")
 	}
 	t.Chdir(t.TempDir())
 	name := fmt.Sprintf("ownsand-guest-test-%d", os.Getpid())
@@ -271,10 +271,23 @@ func TestListenUnixAbstractAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if got, err := os.ReadFile("@" + name); err != nil || string(got) != "data" {
-		t.Fatalf("file content %q %v", got, err)
+	requireFile := func() {
+		t.Helper()
+		if got, err := os.ReadFile("@" + name); err != nil || string(got) != "data" {
+			t.Fatalf("file content %q %v", got, err)
+		}
 	}
-	if _, err := os.Lstat("@" + name + unixLockSuffix); !errors.Is(err, os.ErrNotExist) {
+	requireFile()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireFile()
+	// Only Windows keeps a sidecar lock file for an abstract address.
+	_, err = os.Lstat("@" + name + unixLockSuffix)
+	if runtime.GOOS == "windows" && err != nil {
+		t.Fatalf("abstract listener sidecar check = %v, want a file", err)
+	}
+	if runtime.GOOS == "linux" && !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("abstract listener sidecar check = %v, want no file", err)
 	}
 }

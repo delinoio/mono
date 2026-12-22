@@ -41,11 +41,17 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
-import { enumText } from "../text.ts";
+import { enumText, type MessageKey, type Text } from "../text.ts";
 
 enum KeyFilter {
   All = "all",
   Active = "active",
+}
+
+/** The name field error as data, so it follows the current language. */
+interface NameError {
+  key: MessageKey;
+  values?: Parameters<Text["t"]>[1];
 }
 
 /** Route `api-keys`: create, list and revoke organization API keys. */
@@ -110,7 +116,7 @@ export function ApiKeysPage() {
   });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [nameError, setNameError] = useState<string>();
+  const [nameError, setNameError] = useState<NameError>();
   const [secret, setSecret] = useState<string>();
   const [revoking, setRevoking] = useState<ApiKey>();
 
@@ -237,18 +243,17 @@ export function ApiKeysPage() {
         onSubmit={async (opening) => {
           const trimmedName = name.trim();
           if (trimmedName === "") {
-            setNameError(t("apiKeys.createDialog.nameRequired"));
+            setNameError({ key: "apiKeys.createDialog.nameRequired" });
             return;
           }
           // The API limit counts UTF-8 bytes of the trimmed name, so a native
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.
           if (isDisplayNameTooLong(trimmedName)) {
-            setNameError(
-              t("organizations.createDialog.nameTooLong", {
-                max: MAX_DISPLAY_NAME_BYTES,
-              }),
-            );
+            setNameError({
+              key: "organizations.createDialog.nameTooLong",
+              values: { max: MAX_DISPLAY_NAME_BYTES },
+            });
             return;
           }
           const res = await create.mutateAsync({
@@ -272,7 +277,7 @@ export function ApiKeysPage() {
             setName(v);
             setNameError(undefined);
           }}
-          error={nameError}
+          error={nameError && t(nameError.key, nameError.values)}
           autoFocus
         />
       </FormDialog>

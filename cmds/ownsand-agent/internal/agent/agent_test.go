@@ -987,9 +987,11 @@ func TestRemovalCleansUpHostNetwork(t *testing.T) {
 			cp := testcp.New(t)
 			st, id := enrollDevice(t, cp)
 			var rt *hostCleanerRuntime
+			rec := newRecordingHandler()
 			h := startWith(t, cp, st, id, func(o *Options) {
 				rt = &hostCleanerRuntime{Runtime: o.Runtime, err: tc.err}
 				o.Runtime = rt
+				o.Logger = slog.New(rec)
 			})
 			h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
 			cp.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Configuration{Configuration: &ownsandv1.AgentConfiguration{Limits: limits}}})
@@ -1021,6 +1023,37 @@ func TestRemovalCleansUpHostNetwork(t *testing.T) {
 				t.Fatal("removal not confirmed")
 			}
 			requireEmptyStateDir(t, st)
+
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			var warnings []slog.Record
+			for _, r := range *rec.records {
+				if r.Message == "removal host network clean-up failed" {
+					warnings = append(warnings, r)
+				}
+			}
+			if tc.err == nil {
+				if len(warnings) != 0 {
+					t.Fatalf("got %d clean-up warnings, want 0", len(warnings))
+				}
+				return
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("got %d clean-up warnings, want 1", len(warnings))
+			}
+			if warnings[0].Level != slog.LevelWarn {
+				t.Fatalf("clean-up warning level = %v, want %v", warnings[0].Level, slog.LevelWarn)
+			}
+			var logged error
+			warnings[0].Attrs(func(a slog.Attr) bool {
+				if a.Key == "error" {
+					logged, _ = a.Value.Any().(error)
+				}
+				return true
+			})
+			if !errors.Is(logged, tc.err) {
+				t.Fatalf("clean-up warning error = %v, want %v", logged, tc.err)
+			}
 		})
 	}
 }

@@ -179,6 +179,41 @@ fi
 	}
 }
 
+// TestDownloadRejectsNegativeProbeSize requires the SDK to treat a probe
+// result with a valid kind and a negative byte count like an unparsable one:
+// it returns the unexpected-result error before it prepares a local
+// destination or starts a read.
+func TestDownloadRejectsNegativeProbeSize(t *testing.T) {
+	t.Parallel()
+
+	for _, probe := range []string{"file -1", "dir -5"} {
+		t.Run(probe, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &scriptedDownloadSession{probe: probe}
+			client := newScriptedDownloadClient(t, fake)
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "nested", "result")
+
+			_, err := client.Download(t.Context(), DownloadParams{
+				OrganizationID: "org", DevSessionID: "session", GuestPath: "source", LocalPath: dest,
+			})
+			if connect.CodeOf(err) != connect.CodeInternal || err == nil || !strings.Contains(err.Error(), "unexpected result") {
+				t.Fatalf("Download error = %v, want an Internal unexpected-result error", err)
+			}
+			fake.mu.Lock()
+			reads := fake.reads
+			fake.mu.Unlock()
+			if reads != 0 {
+				t.Errorf("ReadDevSessionFile calls = %d, want 0", reads)
+			}
+			if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+				t.Errorf("local parent after the rejected probe = %v, %v, want it empty", entries, err)
+			}
+		})
+	}
+}
+
 func TestDownloadPreservesWindowsUNCProbePath(t *testing.T) {
 	for _, path := range []string{
 		`\??\C:\out\results.txt`,

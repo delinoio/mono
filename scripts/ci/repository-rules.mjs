@@ -35,6 +35,7 @@ export const RuleKind = Object.freeze({
   UnregisteredComponent: "unregistered-component",
   ComponentName: "component-name",
   WorkspacePackageName: "workspace-package-name",
+  E2eVersion: "e2e-version",
   MarkdownLink: "markdown-link",
   IssueReference: "issue-reference",
   SkillInvocationPolicy: "skill-invocation-policy",
@@ -573,6 +574,29 @@ export function checkWorkspacePackageNames(repo) {
   return problems;
 }
 
+// `.mcp.json` and `.codex/config.toml` run the root `e2e`, and that server
+// loads the config of an app, so both must be the same version.
+export function checkE2eVersions(repo) {
+  const versionOf = (path) =>
+    repo.tracked.has(path)
+      ? JSON.parse(repo.read(path))?.devDependencies?.e2e
+      : undefined;
+  const rootVersion = versionOf("package.json");
+  return repo.files.flatMap((path) => {
+    if (!/^apps\/[^/]+\/package\.json$/.test(path)) return [];
+    const version = versionOf(path);
+    return version === undefined || version === rootVersion
+      ? []
+      : [
+          problem(
+            RuleKind.E2eVersion,
+            path,
+            `devDependencies.e2e is ${version}, but the root package.json has ${rootVersion ?? "none"}; pin the same version in both`,
+          ),
+        ];
+  });
+}
+
 export function checkIssueReferences(repo) {
   const problems = [];
   for (const path of ownedAgentText(repo)) {
@@ -596,7 +620,7 @@ export function checkIssueReferences(repo) {
 }
 
 function frontMatter(text) {
-  const match = /^---\n([\s\S]*?)\n---/.exec(text);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   return match ? match[1] : "";
 }
 
@@ -971,6 +995,7 @@ export const Rules = Object.freeze([
   checkDocsCatalog,
   checkComponentRegistration,
   checkWorkspacePackageNames,
+  checkE2eVersions,
   checkMarkdownLinks,
   checkIssueReferences,
   checkSkillInvocationPolicy,

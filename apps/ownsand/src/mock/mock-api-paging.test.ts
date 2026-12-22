@@ -330,6 +330,13 @@ describe("mock snapshot list filters and paging", () => {
         deviceId: MOCK_IDS.buildBox,
       }),
     ).toEqual([MOCK_IDS.snapshot, created.snapshotId]);
+    // Both snapshots match the device, so only the sandbox filter rejects them.
+    expect(
+      await ids({
+        sandboxId: MOCK_IDS.pausedSandbox,
+        deviceId: MOCK_IDS.buildBox,
+      }),
+    ).toEqual([]);
   });
 
   test("pages in ascending ID order and ends with an empty page after a full one", async () => {
