@@ -62,7 +62,12 @@ async function deferBillingCreate(
   let creates = 0;
   let reads = 0;
   let created = false;
-  let heldList = false;
+  let heldListDone = false;
+  void heldListSettled.then(() => {
+    heldListDone = true;
+  });
+  // Procedures of the requests whose fulfillment attempt is over.
+  const answered: string[] = [];
   await browser.route(API_ORIGIN + "/**", async (route) => {
     const headers = {
       "access-control-allow-origin": "*",
@@ -75,6 +80,9 @@ async function deferBillingCreate(
     }
 
     const method = new URL(route.request.url).pathname.split("/").pop();
+    // Belongs to this request only, so that no other request can settle the
+    // barrier of the held list read.
+    let held = false;
     let body: Uint8Array<ArrayBufferLike> = new Uint8Array();
     switch (method) {
       case "CreateBillingAccount":
@@ -108,7 +116,7 @@ async function deferBillingCreate(
           }),
         );
         if (holdList === (reads === 1 ? "initial" : "refresh")) {
-          heldList = true;
+          held = true;
           markHeldListStarted();
           await listGate;
         }
@@ -144,13 +152,16 @@ async function deferBillingCreate(
     } finally {
       // A list read that the app cancelled cannot be fulfilled; its settlement
       // is still the end of that request.
-      if (heldList) markHeldListSettled();
+      answered.push(method!);
+      if (held) markHeldListSettled();
     }
   });
   return {
     createStarted,
     heldListStarted,
     heldListSettled,
+    isHeldListSettled: () => heldListDone,
+    answered: () => answered,
     releaseCreate,
     releaseList,
     counts() {
@@ -267,6 +278,15 @@ describe("billing account creation", () => {
             ).toBeVisible();
             await expect(name).toHaveValue(newAccount.name);
           }
+
+          // The create and the fresh list read are over, but they are not the
+          // held read, so its barrier must still be pending.
+          if (succeeds) {
+            await expect
+              .poll(billing.answered)
+              .toEqual(["CreateBillingAccount", "ListBillingAccounts"]);
+          }
+          expect(billing.isHeldListSettled()).toBe(false);
 
           // Let the held first read answer before the final checks: its body
           // holds only the old rows, so a late response must not replace the
