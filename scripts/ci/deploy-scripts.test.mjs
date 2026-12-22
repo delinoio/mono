@@ -44,6 +44,7 @@ import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
 import { pythonSkipReason } from "./fixture-python.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guard = join(root, "scripts/ci/check-pending-changesets.sh");
@@ -2575,11 +2576,7 @@ test("recovery rejects incomplete workflow run history", { skip }, (t) => {
 });
 
 function deployJob(workflow, job) {
-  return (
-    workflow.match(
-      new RegExp(`^ {2}${job}:\\n(?:(?: {4}.*)?\\n)+`, "m"),
-    )?.[0] ?? ""
-  );
+  return workflowJob(workflow, job) ?? "";
 }
 
 const recordingStepName = "Record the planned changeset files";
