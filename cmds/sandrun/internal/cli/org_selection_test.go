@@ -233,26 +233,21 @@ func TestSavedOrganizationUpdatesWaitForSettingsLock(t *testing.T) {
 
 	t.Run("contended", func(t *testing.T) {
 		f, other := setup(t)
-		// Hold the lookup of 'org use', so that the lock below blocks its
-		// save and not the read before the lookup.
-		held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+		// Hold the successful responses of both commands, so that both have
+		// passed the credential load, which takes the store lock on Windows,
+		// before the lock below is taken. Both holds are in place before
+		// either command starts, so each command uses the same transport.
+		heldUse, releaseUse := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+		heldDelete, releaseDelete := holdResponse(t, f, sandrunv1connect.OrganizationServiceDeleteOrganizationProcedure)
 		used := start(f, "org", "use", other)
-		awaitHeld(t, held, used)
-
-		st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
-		locked := make(chan struct{})
-		unlock := make(chan struct{})
-		lockDone := make(chan error, 1)
-		go func() {
-			lockDone <- st.WithLock(func() error {
-				close(locked)
-				<-unlock
-				return nil
-			})
-		}()
-		<-locked
-		release()
 		deleted := start(f, "org", "delete", f.org)
+		awaitBothHeld(t, heldUse, heldDelete, used, deleted)
+
+		// Only the settings updates after the responses can now wait for the
+		// lock.
+		lock := holdStoreLock(t, credstore.Store{Dir: f.cfg, Program: "sandrun"})
+		releaseUse()
+		releaseDelete()
 
 		select {
 		case r := <-deleted:
@@ -265,8 +260,7 @@ func TestSavedOrganizationUpdatesWaitForSettingsLock(t *testing.T) {
 			t.Fatalf("saved organization changed to %q while the lock was held", got)
 		}
 
-		close(unlock)
-		if err := <-lockDone; err != nil {
+		if err := lock.stop(lockSetupTimeout); err != nil {
 			t.Fatal(err)
 		}
 		requireBoth(t, f, other, deleted, used)
@@ -442,6 +436,131 @@ func holdResponse(t *testing.T, f *fixture, procedure string) (held <-chan struc
 	return ready, release
 }
 
+// lockSetupTimeout bounds the wait of a test for a lock holder to acquire or
+// release a lock.
+const lockSetupTimeout = 10 * time.Second
+
+// lockHolder runs a lock function in the background. Its callback reports that
+// the lock is held and keeps it until stop or release.
+type lockHolder struct {
+	locked   chan struct{}
+	unlock   chan struct{}
+	finished chan struct{}
+	release  func()
+	err      error // the result of the lock function; valid after finished closes
+}
+
+// startLockHolder calls withLock in a goroutine, in the shape of
+// credstore.Store.WithLock.
+func startLockHolder(withLock func(func() error) error) *lockHolder {
+	h := &lockHolder{
+		locked:   make(chan struct{}),
+		unlock:   make(chan struct{}),
+		finished: make(chan struct{}),
+	}
+	h.release = sync.OnceFunc(func() { close(h.unlock) })
+	go func() {
+		defer close(h.finished)
+		h.err = withLock(func() error {
+			close(h.locked)
+			<-h.unlock
+			return nil
+		})
+	}()
+	return h
+}
+
+// awaitLocked waits until the callback holds the lock. A lock function that
+// finishes first, as it does when it cannot acquire the lock, returns its own
+// error here instead of leaving the wait to the timeout.
+func (h *lockHolder) awaitLocked(timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-h.locked:
+		return nil
+	case <-h.finished:
+		if h.err == nil {
+			return errors.New("the lock function returned before its callback ran")
+		}
+		return h.err
+	case <-timer.C:
+		return errors.New("the lock was not acquired in time")
+	}
+}
+
+// stop releases the lock, which is safe to repeat, and returns the result of
+// the lock function. It returns an error when the lock function does not
+// finish within timeout.
+func (h *lockHolder) stop(timeout time.Duration) error {
+	h.release()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-h.finished:
+		return h.err
+	case <-timer.C:
+		return errors.New("the lock was not released in time")
+	}
+}
+
+// holdStoreLock takes the store lock and keeps it until the returned holder is
+// stopped or the test ends. The release is registered before the wait for the
+// lock, so a failure at any later point still releases an acquired lock.
+func holdStoreLock(t *testing.T, st credstore.Store) *lockHolder {
+	t.Helper()
+	h := startLockHolder(st.WithLock)
+	t.Cleanup(func() {
+		if err := h.stop(lockSetupTimeout); err != nil {
+			t.Errorf("release the store lock: %v", err)
+		}
+	})
+	if err := h.awaitLocked(lockSetupTimeout); err != nil {
+		t.Fatalf("take the store lock: %v", err)
+	}
+	return h
+}
+
+// A lock function that fails before its callback is reported at once with its
+// own error, and not after the setup timeout. A lock function that never
+// calls back is reported at the timeout.
+func TestLockHolderReportsAcquisitionFailure(t *testing.T) {
+	t.Run("lock error", func(t *testing.T) {
+		want := errors.New("open lock file: input/output error")
+		h := startLockHolder(func(func() error) error { return want })
+		begin := time.Now()
+		if err := h.awaitLocked(time.Minute); !errors.Is(err, want) {
+			t.Fatalf("awaitLocked = %v, want %v", err, want)
+		}
+		if elapsed := time.Since(begin); elapsed > 30*time.Second {
+			t.Fatalf("awaitLocked took %v, want a prompt report", elapsed)
+		}
+		if err := h.stop(time.Minute); !errors.Is(err, want) {
+			t.Fatalf("stop = %v, want %v", err, want)
+		}
+	})
+	t.Run("no callback", func(t *testing.T) {
+		stuck := make(chan struct{})
+		t.Cleanup(func() { close(stuck) })
+		h := startLockHolder(func(func() error) error { <-stuck; return nil })
+		if err := h.awaitLocked(50 * time.Millisecond); err == nil {
+			t.Fatal("awaitLocked succeeded without a callback")
+		}
+	})
+	t.Run("acquired", func(t *testing.T) {
+		h := startLockHolder(func(fn func() error) error { return fn() })
+		if err := h.awaitLocked(time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.stop(time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.stop(time.Minute); err != nil {
+			t.Fatalf("second stop = %v, want the same result", err)
+		}
+	})
+}
+
 // start runs a command in the background.
 func start(f *fixture, args ...string) <-chan result {
 	done := make(chan result, 1)
@@ -458,6 +577,28 @@ func awaitHeld(t *testing.T, held <-chan struct{}, done <-chan result) {
 		t.Fatalf("command finished before its response was held: %+v", r)
 	case <-time.After(10 * time.Second):
 		t.Fatal("no response was held")
+	}
+}
+
+// awaitBothHeld waits until the responses of two started commands are held. It
+// reports a command that finishes first, and bounds the wait.
+func awaitBothHeld(t *testing.T, heldA, heldB <-chan struct{}, doneA, doneB <-chan result) {
+	t.Helper()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for heldA != nil || heldB != nil {
+		select {
+		case <-heldA:
+			heldA = nil
+		case <-heldB:
+			heldB = nil
+		case r := <-doneA:
+			t.Fatalf("command finished before its response was held: %+v", r)
+		case r := <-doneB:
+			t.Fatalf("command finished before its response was held: %+v", r)
+		case <-timer.C:
+			t.Fatal("not every response was held")
+		}
 	}
 }
 
