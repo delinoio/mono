@@ -198,7 +198,9 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	// Hidden flag (not in the usage text): the launchd daemon definition
 	// passes it so that `run` maps its exit codes to the launchd KeepAlive
 	// predicate. See service.LaunchdExitCode.
-	manager := fs.String(strings.TrimPrefix(service.ManagerFlag, "--"), "", "service manager that starts run (launchd)")
+	managerFlag := strings.TrimPrefix(service.ManagerFlag, "--")
+	manager := fs.String(managerFlag, "", "service manager that starts run (launchd)")
+	hideFlagFromUsage(fs, managerFlag)
 	parseErr := fs.Parse(rest)
 	var explicitStateDir string
 	if parseErr == nil {
@@ -286,6 +288,27 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	}
 	fmt.Fprint(stderr, usage)
 	return exitUsage
+}
+
+// hideFlagFromUsage replaces the usage of fs with the default usage of the
+// flag package without the flag called hidden, which fs still parses. The flag
+// package has no hidden flags of its own.
+func hideFlagFromUsage(fs *flag.FlagSet, hidden string) {
+	fs.Usage = func() {
+		visible := flag.NewFlagSet(fs.Name(), flag.ContinueOnError)
+		visible.SetOutput(fs.Output())
+		fs.VisitAll(func(f *flag.Flag) {
+			if f.Name == hidden {
+				return
+			}
+			visible.Var(f.Value, f.Name, f.Usage)
+			// Var takes the current value as the default. A parse error
+			// prints the usage after earlier flags already set their values.
+			visible.Lookup(f.Name).DefValue = f.DefValue
+		})
+		fmt.Fprintf(visible.Output(), "Usage of %s:\n", visible.Name())
+		visible.PrintDefaults()
+	}
 }
 
 func newLogger(cfg config.Config) *slog.Logger {
