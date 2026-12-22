@@ -209,56 +209,91 @@ func TestOrgDeleteWithoutSavedOrganizationWritesNothing(t *testing.T) {
 // The cleanup and 'org use' take the same cross-process lock for their
 // read-modify-write. While another process holds the lock, neither command
 // touches config.json, so a cleanup cannot clear a newer selection that it
-// did not read under the lock.
+// did not read under the lock. Both serialized orders keep the new selection.
 func TestSavedOrganizationUpdatesWaitForSettingsLock(t *testing.T) {
-	f := newFixture(t)
-	other := f.srv.AddOrganization("other").GetOrganizationId()
-	f.ok("", "org", "use", f.org)
-	st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
-
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	lockDone := make(chan error, 1)
-	go func() {
-		lockDone <- st.WithLock(func() error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-
-	type outcome struct{ r result }
-	deleted := make(chan outcome, 1)
-	go func() { deleted <- outcome{f.run("", "org", "delete", f.org)} }()
-	used := make(chan outcome, 1)
-	go func() { used <- outcome{f.run("", "org", "use", other)} }()
-
-	select {
-	case o := <-deleted:
-		t.Fatalf("org delete finished while the settings lock was held: %+v", o.r)
-	case o := <-used:
-		t.Fatalf("org use finished while the settings lock was held: %+v", o.r)
-	case <-time.After(300 * time.Millisecond):
+	// setup saves the organization that the test deletes and creates the one
+	// that it selects instead.
+	setup := func(t *testing.T) (f *fixture, other string) {
+		f = newFixture(t)
+		other = f.srv.AddOrganization("other").GetOrganizationId()
+		f.ok("", "org", "use", f.org)
+		return f, other
 	}
-	if got := savedOrganization(t, f); got != f.org {
-		t.Fatalf("saved organization changed to %q while the lock was held", got)
-	}
-
-	close(release)
-	if err := <-lockDone; err != nil {
-		t.Fatal(err)
-	}
-	for _, ch := range []chan outcome{deleted, used} {
-		if o := <-ch; o.r.code != 0 {
-			t.Fatalf("command exited %d: %s", o.r.code, o.r.stderr)
+	requireBoth := func(t *testing.T, f *fixture, other string, commands ...<-chan result) {
+		t.Helper()
+		for _, done := range commands {
+			if r := <-done; r.code != ExitOK {
+				t.Fatalf("command exited %d: %s", r.code, r.stderr)
+			}
+		}
+		if got := savedOrganization(t, f); got != other {
+			t.Fatalf("saved organization = %q, want %q", got, other)
 		}
 	}
-	// Whichever command took the lock first, the final state is one of the
-	// two serialized results: cleared (delete last) or the other ID (use last).
-	if got := savedOrganization(t, f); got != "" && got != other {
-		t.Fatalf("saved organization = %q, want empty or %q", got, other)
-	}
+
+	t.Run("contended", func(t *testing.T) {
+		f, other := setup(t)
+		// Hold the lookup of 'org use', so that the lock below blocks its
+		// save and not the read before the lookup.
+		held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+		used := start(f, "org", "use", other)
+		awaitHeld(t, held, used)
+
+		st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
+		locked := make(chan struct{})
+		unlock := make(chan struct{})
+		lockDone := make(chan error, 1)
+		go func() {
+			lockDone <- st.WithLock(func() error {
+				close(locked)
+				<-unlock
+				return nil
+			})
+		}()
+		<-locked
+		release()
+		deleted := start(f, "org", "delete", f.org)
+
+		select {
+		case r := <-deleted:
+			t.Fatalf("org delete finished while the settings lock was held: %+v", r)
+		case r := <-used:
+			t.Fatalf("org use finished while the settings lock was held: %+v", r)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization changed to %q while the lock was held", got)
+		}
+
+		close(unlock)
+		if err := <-lockDone; err != nil {
+			t.Fatal(err)
+		}
+		requireBoth(t, f, other, deleted, used)
+	})
+
+	// The delete response arrives after 'org use' saved, so the cleanup runs
+	// last and must keep the new selection.
+	t.Run("cleanup after use", func(t *testing.T) {
+		f, other := setup(t)
+		held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceDeleteOrganizationProcedure)
+		deleted := start(f, "org", "delete", f.org)
+		awaitHeld(t, held, deleted)
+		f.ok("", "org", "use", other)
+		release()
+		requireBoth(t, f, other, deleted)
+	})
+
+	// The lookup response arrives after the cleanup, so 'org use' saves last.
+	t.Run("cleanup before use", func(t *testing.T) {
+		f, other := setup(t)
+		held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+		used := start(f, "org", "use", other)
+		awaitHeld(t, held, used)
+		f.ok("", "org", "delete", f.org)
+		release()
+		requireBoth(t, f, other, used)
+	})
 }
 
 // A cleanup that cannot take the settings lock warns but does not fail the
