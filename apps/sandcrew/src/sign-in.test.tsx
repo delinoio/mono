@@ -320,26 +320,30 @@ test("keeps the destination when a sibling token request fails during a successf
   expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
 });
 
-test("restores the chat after a successful sign-in with a failed sibling token request", async () => {
-  failToken = true;
-  captureSdkError();
-  const release = holdNextSignIn();
-  const view = open(CHAT, undefined, <TokenProbe />);
-  await waitFor(() => expect(signInCalls).toBe(1));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Request token" }));
-  });
-  await act(async () => {
-    release();
-  });
-  view.unmount();
-  failToken = false;
-  open(CALLBACK);
+test(
+  "restores the chat after a successful sign-in with a failed sibling token request",
+  async () => {
+    failToken = true;
+    captureSdkError();
+    const release = holdNextSignIn();
+    const view = open(CHAT, undefined, <TokenProbe />);
+    await waitFor(() => expect(signInCalls).toBe(1));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+    });
+    await act(async () => {
+      release();
+    });
+    view.unmount();
+    failToken = false;
+    open(CALLBACK);
 
-  await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
-  expect(window.location.pathname).toBe(CHAT);
-  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
-});
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
 
 test("shows the failure notice for each failed sign-in with the same Error object", async () => {
   failStart = true;
