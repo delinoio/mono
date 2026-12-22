@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
 var (
@@ -106,9 +108,18 @@ func (d *DB) ResumeOwnSandTeardown(ctx context.Context) error {
 // exec ID (pending_program_exec_id) or a start that migration 00017 marked as
 // possibly launched (legacy_cursor_start). An older worker ignores both
 // columns and would launch a second program for the same claim.
+//
+// An ended runner without pending sandbox cleanup has no start left to
+// recover. Rows that ended before SandRun cleared the marks on deletion can
+// keep them until retention, so the check excludes them. An ended runner with
+// pending cleanup still counts, because only a reservation-aware build keeps
+// its claim bound until the sandbox ends.
 func (d *DB) PendingCursorStarts(ctx context.Context) (bool, error) {
 	var pending bool
-	err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM runners WHERE pending_program_exec_id IS NOT NULL OR legacy_cursor_start)").Scan(&pending)
+	err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runners
+		WHERE (pending_program_exec_id IS NOT NULL OR legacy_cursor_start)
+			AND (state NOT IN ($1, $2) OR sandbox_cleanup))`,
+		int16(sandrunv1.RunnerState_RUNNER_STATE_DELETED), int16(sandrunv1.RunnerState_RUNNER_STATE_FAILED)).Scan(&pending)
 	return pending, err
 }
 

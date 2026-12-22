@@ -201,7 +201,12 @@ func (e *Engine) finishDelete(ctx context.Context, runnerID string) error {
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
 		// A late GitHub registration can add cleanup while sandbox deletion
 		// is in flight. Keep the mark for terminal cleanup.
-		r, err := e.setRunnerTx(ctx, tx, runnerID, []sandrunv1.RunnerState{runDeleting}, runDeleted, "")
+		// No driver can start or attach a program of a deleted runner, so
+		// its start reservation and legacy start mark are obsolete. Left in
+		// place, they would block a rollback to an image without start
+		// reservations until retention removes the row.
+		r, err := e.setRunnerTx(ctx, tx, runnerID, []sandrunv1.RunnerState{runDeleting}, runDeleted,
+			"pending_program_exec_id = NULL, legacy_cursor_start = false")
 		if r != nil {
 			orgID = r.OrganizationID
 		}
