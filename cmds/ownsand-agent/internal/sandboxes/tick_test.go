@@ -16,7 +16,7 @@ import (
 )
 
 func TestTTLExpiry(t *testing.T) {
-	e := newEnv(t)
+	e, ends := newTickEndEnv(t)
 	idle := e.create(10*time.Minute, time.Hour).GetSandboxId()
 	maxed := e.create(10*time.Minute, 20*time.Minute).GetSandboxId()
 	busy := e.create(10*time.Minute, time.Hour).GetSandboxId()
@@ -29,7 +29,11 @@ func TestTTLExpiry(t *testing.T) {
 	e.ex.running[maxed] = true
 	e.ex.mu.Unlock()
 	e.clk.Advance(11 * time.Minute)
-	e.m.Tick(context.Background(), false)
+	// Count the claims during the Tick call. A state read afterwards cannot
+	// tell which tick scheduled a teardown, because the worker runs later.
+	if scheduled := ends.tick(e, idle, false); scheduled != 1 {
+		t.Fatalf("first Tick scheduled %d ends, want 1 (the idle sandbox)", scheduled)
+	}
 	waitState(t, e.m, idle, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	if r := endReason(e.m, idle); r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
 		t.Fatalf("idle reason %v", r)
