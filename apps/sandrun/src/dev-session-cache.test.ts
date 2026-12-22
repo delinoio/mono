@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { createRouterTransport } from "@connectrpc/connect";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { describe, expect, test } from "@rstest/core";
 import {
@@ -168,6 +168,152 @@ describe("dev session cache after a work mutation", () => {
     await endCachedDevSession(queryClient, transport, ORG, undefined);
 
     expect(queryClient.getQueryData(history)).toBe(before);
+  });
+});
+
+/** Leaves the list in the error state of a failed refresh that kept its rows. */
+async function failRefresh(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  code: Code,
+) {
+  await queryClient
+    .fetchInfiniteQuery({
+      queryKey,
+      queryFn: () => Promise.reject(new ConnectError("Fixture failure.", code)),
+      initialPageParam: "",
+      staleTime: 0,
+      retry: false,
+    })
+    .catch(() => undefined);
+}
+
+function listState(queryClient: QueryClient, queryKey: readonly unknown[]) {
+  const state = queryClient.getQueryState(queryKey);
+  return {
+    status: state?.status,
+    error: state?.error,
+    dataUpdatedAt: state?.dataUpdatedAt,
+    errorUpdatedAt: state?.errorUpdatedAt,
+    data: state?.data,
+  };
+}
+
+describe("dev session cache lists that hold no matching active row", () => {
+  const ended = {
+    devSessionId: "a",
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.CANCELED_BY_USER,
+    endedAt: timestampFromMs(1_000),
+  };
+
+  test("keeps the data, error and timestamp of an unrelated filter while the matching filter changes", async () => {
+    const queryClient = new QueryClient();
+    const matching = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+    const unrelated = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false, ownedByCaller: true },
+      page(session("b")),
+    );
+    await failRefresh(queryClient, unrelated, Code.Unavailable);
+    const before = listState(queryClient, unrelated);
+    expect(before.status).toBe("error");
+    expect(before.error).toBeInstanceOf(ConnectError);
+    // The test clock must be able to tell a rewrite from a kept timestamp.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+
+    const after = listState(queryClient, unrelated);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(after.errorUpdatedAt).toBe(before.errorUpdatedAt);
+    expect(after.data).toBe(before.data);
+    expect(read(queryClient, matching)).toEqual([
+      ["a", RequestState.CANCELED, RequestEndReason.CANCELED_BY_USER],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("keeps the data, error and timestamp of a filter whose matching row is already terminal", async () => {
+    const queryClient = new QueryClient();
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a", RequestState.EXPIRED), session("b")),
+    );
+    await failRefresh(queryClient, history, Code.PermissionDenied);
+    const before = listState(queryClient, history);
+    expect(before.status).toBe("error");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+
+    const after = listState(queryClient, history);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(after.data).toBe(before.data);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.EXPIRED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("leaves the error of an unrelated filter in place while a replacement read is held", async () => {
+    const queryClient = new QueryClient();
+    const unrelated = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("b")),
+    );
+    await failRefresh(queryClient, unrelated, Code.Unavailable);
+    const before = listState(queryClient, unrelated);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const replacement = queryClient.fetchInfiniteQuery({
+      queryKey: unrelated,
+      queryFn: async () => {
+        await gate;
+        return page(session("b"), session("c"));
+      },
+      initialPageParam: "",
+      staleTime: 0,
+      retry: false,
+    });
+
+    const held = queryClient.getQueryState(unrelated);
+    expect(held?.fetchStatus).toBe("fetching");
+    expect(held?.status).toBe("error");
+    expect(held?.error).toBe(before.error);
+    expect(held?.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(read(queryClient, unrelated)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+
+    release();
+    await replacement;
+    const settled = queryClient.getQueryState(unrelated);
+    expect(settled?.status).toBe("success");
+    expect(settled?.error).toBeNull();
+    expect(read(queryClient, unrelated)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ["c", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
   });
 });
 

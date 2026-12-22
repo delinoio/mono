@@ -137,8 +137,8 @@ function endDevSession(
  * Dev Sessions lists of an organization, before the lists refetch. A list that
  * shows ended sessions marks the session terminal, so it shows no active state
  * and no Delete action. A list that omits ended sessions drops that row. Other
- * rows, filters and pages stay as they are, and a list that does not hold the
- * session is untouched. An error or a pending read of the lists keeps this
+ * rows, filters and pages stay as they are, and a list that holds no matching
+ * active row keeps its data, error and timestamp. An error or a pending read of the lists keeps this
  * result on screen until a refetch replaces it.
  */
 export async function endCachedDevSession(
@@ -160,10 +160,18 @@ export async function endCachedDevSession(
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
       query.queryKey,
-      (data) =>
-        data === undefined
-          ? data
-          : endDevSession(data, ended, listsEndedSessions(query.queryKey)),
+      (data) => {
+        if (data === undefined) return undefined;
+        const next = endDevSession(
+          data,
+          ended,
+          listsEndedSessions(query.queryKey),
+        );
+        // Returning `undefined` skips the write. A write with unchanged data
+        // would still turn an error state into success, clear the error and
+        // advance `dataUpdatedAt` in a list that holds no matching active row.
+        return next === data ? undefined : next;
+      },
     );
   }
 }
