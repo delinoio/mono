@@ -1274,6 +1274,15 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 		_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
 		return err
 	}
+	subscriptionStatus := func() billing.SubscriptionStatus {
+		t.Helper()
+		var status billing.SubscriptionStatus
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT status FROM subscriptions WHERE billing_account_id = $1`, f.AccountID).Scan(&status); err != nil {
+			t.Fatalf("read local subscription: %v", err)
+		}
+		return status
+	}
+	statusBefore := subscriptionStatus()
 	for name, body := range map[string]string{
 		"empty entity":       `{"data":{}}`,
 		"other subscription": `{"data":{"id":"sub_other","status":"canceled"}}`,
@@ -1287,9 +1296,8 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 		if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != before || before == 0 {
 			t.Fatalf("%s: balance = %d, want %d (non-zero)", name, got, before)
 		}
-		var status string
-		if err := env.DB.Pool.QueryRow(ctx(), `SELECT status FROM subscriptions WHERE billing_account_id = $1`, f.AccountID).Scan(&status); err != nil || status == "canceled" {
-			t.Fatalf("%s: local subscription = %q, %v; want it unchanged", name, status, err)
+		if got := subscriptionStatus(); got != statusBefore {
+			t.Fatalf("%s: local subscription = %q, want %q (unchanged)", name, got, statusBefore)
 		}
 	}
 	env.Paddle.Respond("POST /subscriptions/", 0, "")
