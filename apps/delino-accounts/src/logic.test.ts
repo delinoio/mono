@@ -521,6 +521,25 @@ describe("format", () => {
     expect(formatMonth({ year: 2026, month: 11 }, "ja")).toBe("2026年11月");
   });
 
+  test("formats the UTC month in a time zone west of UTC", () => {
+    const zone = process.env.TZ;
+    try {
+      // The suite pins UTC, which hides a missing `timeZone` in formatMonth.
+      process.env.TZ = "America/Los_Angeles";
+      expect(Intl.DateTimeFormat().resolvedOptions().timeZone).not.toBe("UTC");
+      expect(
+        new Intl.DateTimeFormat("en", {
+          year: "numeric",
+          month: "long",
+        }).format(new Date("2026-11-01T00:00:00Z")),
+      ).toBe("October 2026");
+      expect(formatMonth({ year: 2026, month: 11 })).toBe("November 2026");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   test.each([
     [0n, "0"],
     [999n, "999"],
