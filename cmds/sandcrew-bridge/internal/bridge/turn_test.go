@@ -104,14 +104,22 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	idle := h.waitIdle()
 	first := h.write(prompt("wait"))
 	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	// The agent holds the first response until release is closed.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.agent.promptOrderSnapshot()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent received no session/prompt")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	second := h.write(prompt("second"))
 	accepted := h.waitAccepted(idle, second)
-	// The queued prompt is not sent before the first turn ends.
+	// The queued prompt is not sent before the first turn ends. Check the
+	// requests of the agent, not the events: the bridge could send the
+	// request early and emit its event later.
 	time.Sleep(30 * time.Millisecond)
-	for _, e := range h.events()[accepted:] {
-		if e.GetUserMessageChunk().GetContent().GetText() == "second" {
-			t.Fatal("the queued prompt was sent during the turn")
-		}
+	if got, want := h.agent.promptOrderSnapshot(), []string{"received wait"}; !slices.Equal(got, want) {
+		t.Fatalf("prompt order while the first turn is held = %v, want %v", got, want)
 	}
 	close(h.agent.release)
 	firstEnd := h.waitKind(accepted, "turn_ended")
@@ -123,6 +131,10 @@ func TestPromptDuringTurnIsQueued(t *testing.T) {
 	})
 	secondEnd := h.waitKind(secondChunk, "turn_ended")
 	h.waitState(secondEnd, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	wantOrder := []string{"received wait", "completed wait", "received second"}
+	if got := h.agent.promptOrderSnapshot(); !slices.Equal(got, wantOrder) {
+		t.Fatalf("prompt order = %v, want %v", got, wantOrder)
+	}
 	// Between the turns the bridge stays WORKING: no IDLE before the
 	// second turn starts.
 	for _, e := range h.events()[firstEnd:secondChunk] {
