@@ -442,6 +442,52 @@ describe("languages", () => {
     }
   }
 
+  // A link activation that opens another tab leaves the current page in
+  // place, so the medium popup must stay open. A same-tab click closes it.
+  test("keeps the medium popup open for a modified language link click", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 800 });
+    await app.open("/ko/");
+    await browser.mouse.move(10, 200);
+
+    const navigation = screen.getByRole("button", "탐색 메뉴", {
+      exact: true,
+    });
+    const languages = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+    await expect(navigation).toHaveAttribute("aria-expanded", "true");
+    await languages.click();
+    await expect(english).toBeVisible();
+
+    // Control and Shift open the link in a new tab or window on every
+    // platform. Meta does so only on macOS, where it is the platform modifier,
+    // so a Linux run does not cover it. The current tab keeps its page.
+    for (const modifier of ["Control", "Shift"]) {
+      await browser.keyboard.down(modifier);
+      await english.click();
+      await browser.keyboard.up(modifier);
+
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+      await expect(english).toBeVisible();
+      await expect(browser).toHaveURL("/ko/");
+    }
+
+    await english.click();
+    await expect(browser).toHaveURL("/");
+    await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+    await expect(
+      screen.getByRole("button", "Navigation menu", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
   // Focus can sit on a control other than the Languages disclosure while it is
   // expanded. The first Escape must still collapse the disclosure first.
   for (const width of [768, 769]) {

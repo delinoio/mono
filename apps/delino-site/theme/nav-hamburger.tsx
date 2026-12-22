@@ -37,6 +37,23 @@ function collapseExpandedLanguages(panel: Element): boolean {
   return true;
 }
 
+// Whether a click on `link` opens another tab or window, so the current page
+// and its open popup stay in place. A modified primary click and a non-primary
+// button leave the browser default alone, and a `target` other than the
+// current browsing context opens a new one. Remove this helper when the
+// pinned Rspress popup keeps itself open for these activations.
+function opensAnotherContext(event: MouseEvent, link: Element): boolean {
+  const target = link.getAttribute("target")?.trim().toLowerCase();
+  return (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    (Boolean(target) && !["_self", "_parent", "_top"].includes(target ?? ""))
+  );
+}
+
 // Keep these bounds equal to the medium range in `compact-nav.css`.
 const MEDIUM_NAV_QUERY = "(768px < width <= 1280px)";
 
@@ -210,12 +227,12 @@ function MediumNav({ label }: { label: string }) {
         inert={!open}
         className={`rp-hover-group rp-hover-group--right${open ? "" : " rp-hover-group--hidden"}`}
         onClick={(event) => {
-          if (
-            event.target instanceof Element &&
-            event.target.closest("a[href]")
-          ) {
-            setOpen(false);
-          }
+          const link =
+            event.target instanceof Element
+              ? event.target.closest("a[href]")
+              : null;
+          if (!link || opensAnotherContext(event.nativeEvent, link)) return;
+          setOpen(false);
         }}
       >
         <div className="rp-nav-hamburger__md__hover-group">
