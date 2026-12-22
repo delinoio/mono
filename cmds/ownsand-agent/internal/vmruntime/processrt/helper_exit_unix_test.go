@@ -22,6 +22,18 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
+// devNull opens the null device for writing and closes it when the test ends.
+// The supervisor holds its own copy after startHelper returns.
+func devNull(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
 // exitStatus runs a shell that exits with code, or kills itself with signal
 // when signal is not zero, and returns its process state.
 func exitStatus(t *testing.T, code int, signal syscall.Signal) *os.ProcessState {
@@ -414,7 +426,10 @@ func TestSettleVerifiedExitClosesNotifier(t *testing.T) {
 func TestStartHelperVerifiesHelperExitAfterSupervisorKill(t *testing.T) {
 	t.Parallel()
 	cmd := exec.Command("sleep", "60")
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	// An *os.File makes os/exec hand the descriptor over directly. An io.Discard
+	// writer would make it copy the output through pipes that the surviving
+	// helper holds open on macOS, so the reap would depend on WaitDelay.
+	cmd.Stdout, cmd.Stderr = devNull(t), devNull(t)
 	helper, end, err := startHelper(context.Background(), cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("startHelper: %v", err)
