@@ -1901,6 +1901,9 @@ describe("medium popup in short viewports", () => {
     await browser.setViewport({ width: 800, height });
     await browser.mouse.move(10, 200);
     for (const selector of [".rp-nav-hamburger__md", languages]) {
+      // Wait for the control before the first Tab: the page can still be
+      // rendering after `app.open`, and the popup opens on the first pass.
+      await expect(browser.locator(selector)).toBeVisible();
       for (let step = 0; step < 10; step++) {
         await browser.keyboard.press("Tab");
         if (
@@ -1950,6 +1953,38 @@ describe("medium popup in short viewports", () => {
     };
   };
 
+  // Sends wheel input at the center of the popup and returns the page scroll
+  // position from before the input.
+  async function wheelOverPopup(browser: WebFixtures["browser"]) {
+    const pointer = await browser.evaluate((selector) => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        scrollY: window.scrollY,
+      };
+    }, popup);
+    await browser.mouse.move(pointer.x, pointer.y);
+    await browser.mouse.wheel(0, 400);
+    return pointer.scrollY;
+  }
+
+  const readScroll = (selectors: { popup: string; choices: string }) => {
+    const box = document.querySelector(selectors.popup) as HTMLElement;
+    const links = document.querySelectorAll(selectors.choices);
+    const last = links[links.length - 1] as HTMLElement;
+    const popupRect = box.getBoundingClientRect();
+    const lastRect = last.getBoundingClientRect();
+    return {
+      popupScrolled: box.scrollTop > 0,
+      lastVisible:
+        lastRect.top >= popupRect.top &&
+        lastRect.bottom <= popupRect.bottom + 0.5 &&
+        lastRect.bottom <= window.innerHeight,
+      scrollY: window.scrollY,
+    };
+  };
+
   test("keeps every language choice reachable at 800x300", async ({
     app,
     browser,
@@ -1963,11 +1998,17 @@ describe("medium popup in short viewports", () => {
     expect(before.scrollable).toBe(true);
     expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
 
-    await browser.evaluate((selector) => {
-      const box = document.querySelector(selector) as HTMLElement;
-      box.scrollTop = box.scrollHeight;
-      return null;
-    }, popup);
+    // The last locale starts below the fold of the popup.
+    expect(before.lastVisible).toBe(false);
+
+    // Scroll with real wheel input over the popup, as a visitor would. A
+    // programmatic scrollTop assignment also works when the popup has
+    // `overflow-y: hidden`, so it cannot prove that the popup scrolls.
+    const scrollY = await wheelOverPopup(browser);
+    await expect
+      .poll(() => browser.evaluate(readScroll, { popup, choices }))
+      .toEqual({ popupScrolled: true, lastVisible: true, scrollY });
+
     const after = await browser.evaluate(measure, { popup, choices });
     expect(after.lastLang).toBe("pt-BR");
     expect(after.lastVisible).toBe(true);
@@ -1975,6 +2016,38 @@ describe("medium popup in short viewports", () => {
 
     await browser.locator(`${choices}[hreflang="pt-BR"]`).click();
     await expect(browser.locator("html")).toHaveAttribute("lang", "pt-BR");
+  });
+
+  // Negative control: wheel input must not move a popup that hides its
+  // overflow, although a script can still scroll it.
+  test("does not scroll a hidden-overflow popup with wheel input", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+    await browser.evaluate((selector) => {
+      const box = document.querySelector<HTMLElement>(selector)!;
+      box.style.setProperty("overflow-y", "hidden", "important");
+      return null;
+    }, popup);
+
+    await wheelOverPopup(browser);
+    // Wheel scrolling is asynchronous. Give it time to apply before the read.
+    await browser.evaluate(
+      () => new Promise<null>((resolve) => setTimeout(resolve, 500, null)),
+    );
+    const wheeled = await browser.evaluate(readScroll, { popup, choices });
+    expect(wheeled.popupScrolled).toBe(false);
+    expect(wheeled.lastVisible).toBe(false);
+
+    await browser.evaluate((selector) => {
+      const box = document.querySelector(selector) as HTMLElement;
+      box.scrollTop = box.scrollHeight;
+      return null;
+    }, popup);
+    const scripted = await browser.evaluate(readScroll, { popup, choices });
+    expect(scripted.lastVisible).toBe(true);
   });
 
   test("keeps focus and Escape working in a short medium popup", async ({
