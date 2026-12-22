@@ -3,11 +3,14 @@
 package layers_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
@@ -58,4 +61,48 @@ func TestDevinOpenClaimAfterBackwardsClockStep(t *testing.T) {
 		t.Fatalf("end reason after the lost claim %v, want CANCELED_BY_SOURCE", got)
 	}
 	w.assertClaim(t, second, agent.ClaimReleased)
+}
+
+// TestCodexFailureAfterBackwardsClockStep checks that a session failure ends
+// the open request and retires its runner when a backwards clock step places
+// its claim behind the claim of an ended request by creation time.
+func TestCodexFailureAfterBackwardsClockStep(t *testing.T) {
+	t.Parallel()
+	w := newCodexWebhookWorld(t)
+	const sessionID, environmentID = "sess_clock_failed", "ccarenv_clock_failed"
+	w.openai.AddSession(sessionID, environmentID)
+	body := codexfake.ActionRequired(sessionID)
+
+	w.expectDelivery(t, "wh_clock_failed_1", body, http.StatusOK, webhook.ResultProcessed)
+	first := w.requestBySource(t, sessionID+":"+environmentID).GetRequestId()
+	w.cancel(t, first)
+	w.waitRequest(t, first, sandrunv1.RequestState_REQUEST_STATE_CANCELED)
+
+	w.env.Clock.Rewind(time.Hour)
+	w.expectDelivery(t, "wh_clock_failed_2", body, http.StatusOK, webhook.ResultProcessed)
+	second := w.requestBySource(t, sessionID+":"+environmentID+"#2").GetRequestId()
+	var runnerID string
+	eventually(t, "a bound runner with a sandbox", func() bool {
+		request := w.request(t, second)
+		runnerID = request.GetRunnerId()
+		if request.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || runnerID == "" {
+			return false
+		}
+		return w.runner(t, runnerID).GetOwnsandSandboxId() != ""
+	})
+
+	w.openai.Update(sessionID, func(s *codexfake.Session) {
+		s.Status, s.NeedsConnection = "failed", false
+	})
+	failed := codexfake.Event("agent.session.failed", sessionID)
+	w.expectDelivery(t, "wh_clock_failed_3", failed, http.StatusOK, webhook.ResultProcessed)
+	ended := w.waitRequest(t, second, sandrunv1.RequestState_REQUEST_STATE_FAILED)
+	if got := ended.GetEndReason(); got != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
+		t.Fatalf("end reason %v, want CANCELED_BY_SOURCE", got)
+	}
+	w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+	w.expectDelivery(t, "wh_clock_failed_3", failed, http.StatusOK, webhook.ResultDuplicate)
+	if got, all := w.openRequestCount(t), len(w.requests(t)); got != 0 || all != 2 {
+		t.Fatalf("%d open of %d requests after the failure, want 0 of 2", got, all)
+	}
 }

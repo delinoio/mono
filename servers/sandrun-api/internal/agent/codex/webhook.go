@@ -395,11 +395,11 @@ func (v *Vendor) sessionFailed(ctx context.Context, tx pgx.Tx, in integration.In
 		WHERE sender = $1 AND delivery_id = $2`, int16(webhook.SenderOpenAI), deliveryID, in.OrganizationID, sess.ID); err != nil {
 		return err
 	}
-	c, req, err := v.hub.LatestClaim(ctx, tx, in, sess.ID)
+	c, req, err := v.hub.OpenClaim(ctx, tx, in, sess.ID)
 	if err != nil {
 		return err
 	}
-	if c == nil || work.RequestTerminal(req.State) {
+	if c == nil {
 		o.detail = "confirmed failure with no open request"
 		return nil
 	}
