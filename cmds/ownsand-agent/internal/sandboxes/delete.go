@@ -27,6 +27,9 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 		return
 	}
 	defer m.bg.Done()
+	if m.afterExitWatcherAdmitted != nil {
+		m.afterExitWatcherAdmitted()
+	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
 	m.mu.Lock()
