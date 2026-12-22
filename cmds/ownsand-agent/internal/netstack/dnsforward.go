@@ -31,6 +31,12 @@ import (
 // listeners: they answer the generic record types themselves from the host
 // nameservers and pass every other message to the DNS service unchanged.
 //
+// One sandbox can make the forwarder run only a fixed number of UDP queries
+// and hold only a fixed number of TCP connections at a time, each limit on
+// its own. A UDP query beyond the limit is dropped (the guest resolver
+// retries) and a TCP connection beyond the limit is closed right after it is
+// accepted; neither starts upstream work.
+//
 // WORKAROUND scope: the readers are active only when a nameserver source
 // exists, which production provides on Windows only (hostNameservers).
 // Remove them, and the source, when the pinned gvisor-tap-vsock DNS service
@@ -119,27 +125,45 @@ type dnsForwarder struct {
 	ctx         context.Context
 	nameservers func() []string
 	logger      *slog.Logger
+	// limits holds the slots of the forwarded UDP queries and of the TCP
+	// connections.
+	limits *flowLimiter
+	// writeTimeout bounds one reply write on a TCP connection.
+	writeTimeout time.Duration
 
 	mu     sync.Mutex
 	closed bool
 	wg     sync.WaitGroup
 }
 
-func newDNSForwarder(ctx context.Context, nameservers func() []string, logger *slog.Logger) *dnsForwarder {
-	return &dnsForwarder{ctx: ctx, nameservers: nameservers, logger: logger}
+// newDNSForwarder returns a forwarder with the DNS limits of limits, whose
+// zero fields select the defaults.
+func newDNSForwarder(ctx context.Context, nameservers func() []string, logger *slog.Logger, limits flowLimits) *dnsForwarder {
+	limits = limits.withDefaults()
+	slots := newFlowLimiter(logger, flowLimits{maxUDPFlows: limits.maxDNSQueries, maxTCPConns: limits.maxDNSConns}, time.Now)
+	slots.rejectMessage = "gateway DNS forwarder at capacity; rejected work"
+	return &dnsForwarder{ctx: ctx, nameservers: nameservers, logger: logger, limits: slots, writeTimeout: limits.dnsWrite}
 }
 
-// run starts fn in a goroutine that close waits for, unless close ran.
+// run starts the UDP query fn in a goroutine that close waits for, unless
+// close ran or the limit of UDP queries is reached. fn holds its slot until
+// it returns.
 func (f *dnsForwarder) run(fn func()) {
+	release, ok := f.limits.acquire(TransportUDP)
+	if !ok {
+		return
+	}
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
+		release()
 		return
 	}
 	f.wg.Add(1)
 	f.mu.Unlock()
 	go func() {
 		defer f.wg.Done()
+		defer release()
 		fn()
 	}()
 }
@@ -354,12 +378,23 @@ type forwardListener struct {
 	forwarder *dnsForwarder
 }
 
+// Accept returns the next connection that fits the limit and closes the ones
+// beyond it. The connection holds its slot until it is closed, which the DNS
+// service does when the guest closes it, when its read deadline passes and
+// when the network closes.
 func (l *forwardListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		release, ok := l.forwarder.limits.acquire(TransportTCP)
+		if !ok {
+			_ = conn.Close()
+			continue
+		}
+		return &forwardConn{Conn: conn, reader: bufio.NewReader(conn), forwarder: l.forwarder, release: release}, nil
 	}
-	return &forwardConn{Conn: conn, reader: bufio.NewReader(conn), forwarder: l.forwarder}, nil
 }
 
 // forwardConn is one DNS connection of the gateway. Its reader parses the
@@ -377,6 +412,26 @@ type forwardConn struct {
 	// pending is the part of a message for the DNS service that Read did not
 	// hand over yet.
 	pending []byte
+	// release returns the connection slot.
+	release func()
+}
+
+// Close closes the connection and then returns its slot.
+func (c *forwardConn) Close() error {
+	defer c.release()
+	return c.Conn.Close()
+}
+
+// Write sends one reply within the write timeout, for the replies of the
+// forwarder and of the DNS service alike. A failed write leaves the stream
+// unusable, so it closes the connection.
+func (c *forwardConn) Write(p []byte) (int, error) {
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.forwarder.writeTimeout))
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		_ = c.Close()
+	}
+	return n, err
 }
 
 func (c *forwardConn) Read(p []byte) (int, error) {
@@ -397,7 +452,7 @@ func (c *forwardConn) Read(p []byte) (int, error) {
 		}
 		if resp := c.forwarder.answer(q, true); resp != nil {
 			framed := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(resp)), uint16(len(resp)))
-			if _, err := c.Conn.Write(append(framed, resp...)); err != nil {
+			if _, err := c.Write(append(framed, resp...)); err != nil {
 				return 0, err
 			}
 		}
