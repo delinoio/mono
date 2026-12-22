@@ -1695,6 +1695,90 @@ test(
 );
 
 test(
+  "assemble leaves every package unchanged when a later package is invalid",
+  { skip },
+  async (t) => {
+    const omit = (path) => (dir) => rmSync(join(dir, path));
+    for (const [label, change, message, omitted = []] of [
+      [
+        "omitted executable",
+        omit("release/ownsand-cli/ownsand-linux-arm64"),
+        /Missing or not a regular file: .*ownsand-linux-arm64/,
+      ],
+      [
+        "nonregular executable",
+        (dir) => {
+          const path = join(dir, "release/ownsand-cli/ownsand-linux-arm64");
+          rmSync(path);
+          mkdirSync(path);
+        },
+        /Missing or not a regular file: .*ownsand-linux-arm64/,
+      ],
+      [
+        "omitted checkout license file",
+        () => {},
+        /Missing or not a regular file: .*LICENSE-APACHE/,
+        ["LICENSE-APACHE"],
+      ],
+      [
+        "unexpected artifact entry",
+        (dir) => write(join(dir, "release/ownsand-cli/extra"), "extra\n"),
+        /contain an unexpected entry: release\/ownsand-cli\/extra/,
+      ],
+      [
+        "unexpected output entry",
+        (dir, assets) => write(join(assets, cli.name, "extra"), "extra\n"),
+        /contains an unexpected or nonregular entry: .*extra/,
+      ],
+    ]) {
+      for (const seeded of [false, true]) {
+        await t.test(
+          `${label}, ${seeded ? "pre-seeded" : "fresh"} output`,
+          (t) => {
+            const f = fixture(t);
+            const dir = artifacts(f);
+            const assets = join(f.dir, "assets");
+            const first = join(assets, agent.name);
+            let before;
+            if (seeded) {
+              const seed = f.run(["assemble", dir, assets]);
+              assert.equal(seed.status, 0, seed.stderr);
+              before = snapshotOf(first);
+              write(
+                join(dir, "release/ownsand-agent/ownsand-agent-linux-amd64"),
+                "changed\n",
+              );
+            }
+            change(dir, assets);
+            let checkout;
+            if (omitted.length > 0) {
+              checkout = licenseCheckout(f, omitted);
+              // The first package stays valid in the copied checkout.
+              for (const file of agent.licenseFiles) {
+                write(join(f.dir, "checkout", file), `${file}\n`);
+              }
+            }
+            const result = f.run(
+              ["assemble", dir, assets],
+              {},
+              undefined,
+              checkout,
+            );
+            assert.equal(result.status, 1, result.stderr);
+            assert.match(result.stderr, message);
+            if (seeded) {
+              assert.deepEqual(snapshotOf(first), before);
+            } else {
+              assert.equal(existsSync(first), false);
+            }
+          },
+        );
+      }
+    }
+  },
+);
+
+test(
   "assemble rejects linked and unreadable artifact directories before copying",
   { skip },
   async (t) => {
