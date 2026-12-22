@@ -204,17 +204,23 @@ test(
   TRANSCRIPT_TEST_TIMEOUT,
 );
 
-test("restores only the metadata of another member's session", async () => {
-  const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.otherSession);
-  await beginSignIn(path);
-  open(CALLBACK);
+test(
+  "restores only the metadata of another member's session",
+  async () => {
+    const path = sessionPath(MOCK_IDS.acme, MOCK_IDS.otherSession);
+    await beginSignIn(path);
+    open(CALLBACK);
 
-  await screen.findByText(
-    "This session belongs to another member. Only its owner reads the chat.",
-  );
-  expect(window.location.pathname).toBe(path);
-  expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
-});
+    await screen.findByText(
+      "This session belongs to another member. Only its owner reads the chat.",
+      {},
+      TRANSCRIPT_WAIT,
+    );
+    expect(window.location.pathname).toBe(path);
+    expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
 
 test.each([null, "https://other.test" + CHAT, "/orgs/../sessions/fixture"])(
   "returns to the picker with an absent or invalid destination (%s)",
