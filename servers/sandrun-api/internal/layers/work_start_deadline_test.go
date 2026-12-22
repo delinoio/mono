@@ -25,6 +25,58 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
+// leaseStatusCall is how the first held status handler of the lease row ended.
+type leaseStatusCall struct {
+	err error
+	at  time.Time
+}
+
+// errLeaseFixtureReleased is the end of a held handler that fixture cleanup
+// released. It is never a cancellation by the lease.
+var errLeaseFixtureReleased = errors.New("fixture released the held status handler")
+
+// checkLeaseCancellation reports why end does not show that the shutdown of
+// the lease canceled the in-flight status RPC. The handler error alone cannot
+// establish the cause: the RPC deadline of the client also resets the stream
+// and ends the handler context. So the call must end after the shutdown
+// request and before that deadline.
+func checkLeaseCancellation(end leaseStatusCall, shutdown, clientDeadline time.Time) error {
+	switch {
+	case end.at.Before(shutdown):
+		return fmt.Errorf("the status handler ended %v before the shutdown request: a completion that was buffered earlier is not a cancellation by the lease", shutdown.Sub(end.at))
+	case !errors.Is(end.err, context.Canceled):
+		return fmt.Errorf("the status handler ended with %v, want context.Canceled", end.err)
+	case !end.at.Before(clientDeadline):
+		return fmt.Errorf("the status handler ended %v after the client deadline: the deadline, not the shutdown, ended the call", end.at.Sub(clientDeadline))
+	}
+	return nil
+}
+
+func TestCheckLeaseCancellation(t *testing.T) {
+	t.Parallel()
+	shutdown := time.Unix(1000, 0)
+	deadline := shutdown.Add(20 * time.Second)
+	for _, tc := range []struct {
+		name    string
+		end     leaseStatusCall
+		wantErr bool
+	}{
+		{name: "canceled by the shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(time.Millisecond)}},
+		{name: "already completed before shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(-time.Millisecond)}, wantErr: true},
+		{name: "canceled at the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline}, wantErr: true},
+		{name: "canceled after the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline.Add(time.Millisecond)}, wantErr: true},
+		{name: "deadline exceeded after shutdown", end: leaseStatusCall{err: context.DeadlineExceeded, at: shutdown.Add(time.Second)}, wantErr: true},
+		{name: "released by fixture cleanup", end: leaseStatusCall{err: errLeaseFixtureReleased, at: shutdown.Add(time.Second)}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := checkLeaseCancellation(tc.end, shutdown, deadline); (err != nil) != tc.wantErr {
+				t.Fatalf("checkLeaseCancellation() = %v, want error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 	t.Parallel()
 	timing := testenv.FastWorkTiming()
@@ -45,9 +97,38 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			fake := ownsandfake.New()
 			var statusCalls, creates atomic.Int32
 			canceled := make(chan struct{}, 1)
+			// The lease row follows the first status call: the handler reports its
+			// entry and its end, and the SDK adapter reports its client deadline.
+			firstEntered := make(chan struct{})
+			firstEnd := make(chan leaseStatusCall, 1)
+			firstDeadline := make(chan time.Time, 1)
+			release := make(chan struct{})
+			rowTiming := timing
+			if tc.cancelLease {
+				// The status call must not reach its own deadline while the test
+				// waits for the shutdown to cancel it. The startup budget stays at
+				// StartTimeout.
+				rowTiming.CreateTimeout = 30 * time.Second
+			}
 			handler := connect.NewUnaryHandler(ownsandv1connect.SandboxServiceGetSandboxProcedure,
 				func(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
-					statusCalls.Add(1)
+					call := statusCalls.Add(1)
+					if tc.cancelLease {
+						if call == 1 {
+							close(firstEntered)
+						}
+						var err error
+						select {
+						case <-ctx.Done():
+							err = ctx.Err()
+						case <-release:
+							err = errLeaseFixtureReleased
+						}
+						if call == 1 {
+							firstEnd <- leaseStatusCall{err: err, at: time.Now()}
+						}
+						return nil, err
+					}
 					if tc.holdStatus {
 						<-ctx.Done()
 						// Non-blocking: the poller can issue several status RPCs and the test
@@ -77,8 +158,18 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			server.Start()
 			t.Cleanup(server.Close)
 
-			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL}}
-			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL},
+				onStatus: func(ctx context.Context) {
+					deadline, _ := ctx.Deadline()
+					select {
+					case firstDeadline <- deadline:
+					default:
+					}
+				}}
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &rowTiming})
+			// Registered after the world, so it runs before the shutdown of the
+			// world: a held handler cannot keep a failed row waiting.
+			t.Cleanup(func() { close(release) })
 			fake.SetCreateHook(func(context.Context) error {
 				// Prevent replacement sandboxes while checking the first attempt.
 				if creates.Add(1) > 1 {
@@ -92,11 +183,51 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			session := w.createSession(t, w.env.User(w.org.Member), profileID)
 			requestID := session.GetDevSessionId()
 
-			if tc.holdStatus {
-				eventually(t, "status RPC reached the h2c endpoint", func() bool { return statusCalls.Load() > 0 })
-				if tc.cancelLease {
-					w.env.StopBackground()
+			switch {
+			case tc.cancelLease:
+				select {
+				case <-firstEntered:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the first status RPC did not reach the h2c endpoint")
 				}
+				var clientDeadline time.Time
+				select {
+				case clientDeadline = <-firstDeadline:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the SDK adapter did not report the deadline of the first status call")
+				}
+				if clientDeadline.IsZero() {
+					t.Fatal("the first status call has no client deadline")
+				}
+				select {
+				case end := <-firstEnd:
+					t.Fatalf("the first status handler ended with %v before the shutdown", end.err)
+				default:
+				}
+				if left := time.Until(clientDeadline); left <= 5*time.Second {
+					t.Fatalf("the client deadline of the first status call has %v left, want more than the 5s observation window", left)
+				}
+				shutdown := time.Now()
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					w.env.StopBackground()
+				}()
+				select {
+				case end := <-firstEnd:
+					if err := checkLeaseCancellation(end, shutdown, clientDeadline); err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the OwnSand endpoint did not observe cancellation of the first status RPC within 5s of the shutdown request")
+				}
+				select {
+				case <-stopped:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the shutdown of the lease did not finish")
+				}
+			case tc.holdStatus:
+				eventually(t, "status RPC reached the h2c endpoint", func() bool { return statusCalls.Load() > 0 })
 				select {
 				case <-canceled:
 				case <-time.After(5 * time.Second):
@@ -529,6 +660,9 @@ func TestRunnerTransitionWriteRetry(t *testing.T) {
 type statusPollFactory struct {
 	*ownsandfake.Fake
 	sdk ownsandclient.SDKFactory
+	// onStatus, when set, sees the context of every status call before the SDK
+	// sends it.
+	onStatus func(ctx context.Context)
 }
 
 func (f statusPollFactory) New(orgID, key string) (ownsandclient.Client, error) {
@@ -540,14 +674,18 @@ func (f statusPollFactory) New(orgID, key string) (ownsandclient.Client, error) 
 	if err != nil {
 		return nil, err
 	}
-	return statusPollClient{Client: fakeClient, sdk: sdkClient}, nil
+	return statusPollClient{Client: fakeClient, sdk: sdkClient, onStatus: f.onStatus}, nil
 }
 
 type statusPollClient struct {
 	ownsandclient.Client
-	sdk ownsandclient.Client
+	sdk      ownsandclient.Client
+	onStatus func(ctx context.Context)
 }
 
 func (c statusPollClient) GetSandbox(ctx context.Context, id string) (*ownsandv1.Sandbox, error) {
+	if c.onStatus != nil {
+		c.onStatus(ctx)
+	}
 	return c.sdk.GetSandbox(ctx, id)
 }
