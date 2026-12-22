@@ -18,6 +18,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
@@ -34,7 +35,9 @@ func TestInstallationDeactivationAndProfileDeletionLockOrder(t *testing.T) {
 
 func testDeactivationLockOrder(t *testing.T, action, contention string) {
 	t.Helper()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// Profile deletion and deactivation each hold an application connection
+	// while they wait for the holder, so a pool_max_conns=1 URL needs two.
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	const githubID = 501
