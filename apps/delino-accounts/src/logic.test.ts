@@ -624,7 +624,7 @@ describe("sameBillingAccountId", () => {
     ).toBe(false);
   });
   test("reads a mixed-case path through parseRoute", () => {
-    const route = parseRoute(`/billing/${id.toUpperCase()}`);
+    const route = parseRoute("/billing/0193A1B2-c3d4-7ABC-8def-0123456789AB");
     expect(route.id).toBe(RouteId.BillingAccount);
     if (route.id === RouteId.BillingAccount) {
       expect(sameBillingAccountId(route.billingAccountId, id)).toBe(true);
