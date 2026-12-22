@@ -199,6 +199,17 @@ func appendDatabase(query, name string) string {
 	return query + "dbname=" + name
 }
 
+// SplitQuery splits a PostgreSQL URL at its query delimiter, without changing
+// any byte: base is the text before the first '?' after the authority, and
+// query is the text after it. As in AppendParams, a '?' in the userinfo or in a
+// bracketed host does not start the query. hasQuery reports whether the URL has
+// the delimiter.
+func SplitQuery(rawURL string) (base, query string, hasQuery bool) {
+	start, _ := authorityEnd(rawURL)
+	path, query, hasQuery := strings.Cut(rawURL[start:], "?")
+	return rawURL[:start] + path, query, hasQuery
+}
+
 // AppendParams appends raw query parameters to a PostgreSQL URL, preserving
 // the existing bytes. It adds "?" when the URL has no query delimiter and "&"
 // only when a non-empty query does not already end in a delimiter, so an
