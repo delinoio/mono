@@ -605,28 +605,34 @@ describe("languages", () => {
 
   // The raw query contains an encoded `?`, `#` and `%` and a URL value with
   // `//`. The literal query has a `%` that starts no escape sequence, which
-  // throws when a router decodes it. Switching language rewrites only the
-  // pathname, so each query must reach the destination byte for byte.
+  // throws when a router decodes it. The fragment has encoded `?` and `#`.
+  // Switching language rewrites only the pathname, so each query and fragment
+  // must reach the destination byte for byte.
   const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
   const literalPercentQuery = "?discount=50%";
+  const rawFragment = "#a%3Fb%23c";
 
-  for (const { query, queryName } of [
-    { query: rawQuery, queryName: "encoded delimiters" },
-    { query: literalPercentQuery, queryName: "a literal percent sign" },
+  for (const { suffix, suffixName } of [
+    { suffix: rawQuery, suffixName: "query with encoded delimiters" },
+    { suffix: literalPercentQuery, suffixName: "query with a literal percent" },
+    {
+      suffix: `${rawQuery}${rawFragment}`,
+      suffixName: "query and fragment",
+    },
   ]) {
     for (const { width, label } of [
       { width: 375, label: "small" },
       { width: 1024, label: "medium" },
       { width: 1440, label: "desktop" },
     ]) {
-      test(`keeps the raw query with ${queryName} when switching language in the ${label} layout`, async ({
+      test(`keeps the raw ${suffixName} when switching language in the ${label} layout`, async ({
         app,
         browser,
         screen,
       }) => {
         const errors: string[] = [];
         await browser.setViewport({ width, height: 900 });
-        await app.open(`/ko/${query}`);
+        await app.open(`/ko/${suffix}`);
         await browser.evaluate(() => {
           window.addEventListener("error", (event) => {
             (window as unknown as { __langErrors: string[] }).__langErrors ??=
@@ -656,15 +662,18 @@ describe("languages", () => {
         }
         await languages.click();
         await expect(english).toBeVisible();
-        await expect(english).toHaveAttribute("href", `/${query}`);
+        await expect(english).toHaveAttribute("href", `/${suffix}`);
         await english.click();
 
         await expect(browser.locator("html")).toHaveAttribute("lang", "en");
         expect(
           await browser.evaluate(
-            () => window.location.pathname + window.location.search,
+            () =>
+              window.location.pathname +
+              window.location.search +
+              window.location.hash,
           ),
-        ).toBe(`/${query}`);
+        ).toBe(`/${suffix}`);
         errors.push(
           ...(await browser.evaluate(
             () =>
@@ -677,13 +686,13 @@ describe("languages", () => {
     }
   }
 
-  test("drops the query and falls back to the target locale home on a missing page", async ({
+  test("drops the query and fragment and falls back to the target locale home on a missing page", async ({
     app,
     browser,
     screen,
   }) => {
     await browser.setViewport({ width: 1440, height: 900 });
-    await app.open(`/ko/this-route-does-not-exist${rawQuery}`);
+    await app.open(`/ko/this-route-does-not-exist${rawQuery}${rawFragment}`);
 
     await screen.getByRole("button", "한국어 · 언어", { exact: true }).click();
     await expect(
