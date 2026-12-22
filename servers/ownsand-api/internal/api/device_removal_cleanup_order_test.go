@@ -86,10 +86,12 @@ func TestFirstStateReportOfRemovedDeviceSendsCleanUpBeforeClose(t *testing.T) {
 	requireCleanUpThenClose(t, agent, 0)
 }
 
-// TestRemovalRacingHeartbeatsSendsOneCleanUp races RemoveDevice with
-// heartbeats on the open channel. Whichever of the heartbeat and the removal
-// event worker observes the removal first, the agent gets exactly one
-// clean-up command and then the close.
+// TestRemovalRacingHeartbeatsSendsOneCleanUp overlaps RemoveDevice with a
+// heartbeat on the open channel. A fixture row lock queues the removal first
+// and the heartbeat's device write behind it, so the heartbeat is in flight
+// while the removal commits. Whichever of the heartbeat and the removal event
+// worker observes the removal first, the agent gets exactly one clean-up
+// command and then the close.
 func TestRemovalRacingHeartbeatsSendsOneCleanUp(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -97,22 +99,18 @@ func TestRemovalRacingHeartbeatsSendsOneCleanUp(t *testing.T) {
 	dev, agent := setupAgent(t, env, org, nil)
 	from := len(agent.Received())
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for seq := uint64(1); ; seq++ {
-			select {
-			case <-agent.Closed():
-				return
-			default:
-			}
-			agent.Heartbeat(seq)
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	if err := removeDevice(org, dev.ID); err != nil {
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
+	removed := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
+		return removeDeviceWithContext(ctx, org, dev.ID)
+	})
+	removePID := waitForBlockedFixtureQuery(t, env, deviceRemovalLock, holder.Conn().PgConn().PID())
+	agent.Heartbeat(1)
+	// Fails the test if the heartbeat never reaches its device write.
+	waitForBlockedFixtureQuery(t, env, deviceHeartbeatUpdate, removePID)
+	finishFixtureLock(t, "roll back", holder.Rollback)
+
+	if err := <-removed; err != nil {
 		t.Fatal(err)
 	}
 	requireCleanUpThenClose(t, agent, from)
-	<-done
 }
