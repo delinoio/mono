@@ -17,10 +17,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  # The scheduled run has its own group: it shares `refs/heads/main` with the
-  # main pushes, which would otherwise cancel it.
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
-  cancel-in-progress: true
+  # Only pull request and manual runs cancel an older run of the same ref, so a
+  # new push to a pull request replaces its stale run. Every main push has its
+  # own group (its commit), so a burst of merges cannot cancel the main runs
+  # that are still validating earlier merges; without this, no main run ever
+  # finished while pull requests merged continuously. The scheduled run has
+  # its own group as well.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 jobs:
   # Each job timeout is at least three times the longest observed run without
   # caches, so a hung service, download or test fails the job instead of
