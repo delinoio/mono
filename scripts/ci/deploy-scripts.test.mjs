@@ -1522,14 +1522,20 @@ test(
 
 test("release pushes the version commit and tags atomically", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
-  const sha = addChangeset(work, "one", { a: "patch" });
-  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+  const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+  const result = runRelease(work, sha, [
+    { name: "a", version: "0.0.1" },
+    { name: "b", version: "0.0.1" },
+  ]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
-  assert.equal(
-    remoteGit(remote, "rev-parse", "a@0.0.1^{commit}"),
-    remoteGit(remote, "rev-parse", "main"),
-  );
+  assert.equal(remoteGit(remote, "tag"), "a@0.0.1\nb@0.0.1");
+  for (const tag of ["a@0.0.1", "b@0.0.1"]) {
+    assert.equal(remoteGit(remote, "rev-parse", `${tag}^{commit}^`), sha);
+    assert.equal(
+      remoteGit(remote, "rev-parse", `${tag}^{commit}`),
+      remoteGit(remote, "rev-parse", "main"),
+    );
+  }
   assert.match(
     remoteGit(remote, "show", "main:pkgs/a/package.json"),
     /"version": "0.0.1"/,
@@ -1539,7 +1545,62 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
     "",
   );
   assert.match(result.summary, /`a@0.0.1`/);
+  assert.match(result.summary, /`b@0.0.1`/);
 });
+
+// The `jq` stub fails only the tag extraction; every other call reaches the
+// real `jq`.
+for (const [name, extraction, error] of [
+  ["fails before the first tag", "exit 17", /Could not extract/],
+  ["fails after one of two tags", "echo a@0.0.1; exit 17", /Could not extract/],
+  [
+    "succeeds with one of two tags",
+    "echo a@0.0.1; exit 0",
+    /Extracted 1 release tags from RELEASES, expected 2/,
+  ],
+]) {
+  test(
+    `release stops before versioning when the tag extraction ${name}`,
+    { skip },
+    (t) => {
+      const { dir, remote, work } = releaseFixture(t);
+      const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+      const before = remoteRefs(remote);
+      const realJq = execFileSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).trim();
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "jq"),
+        `#!/bin/sh
+case "$*" in
+  *'@\\(.version)'*) ${extraction} ;;
+esac
+exec '${realJq}' "$@"
+`,
+        { mode: 0o755 },
+      );
+
+      const result = runRelease(
+        work,
+        sha,
+        [
+          { name: "a", version: "0.0.1" },
+          { name: "b", version: "0.0.1" },
+        ],
+        { PATH: `${bin}${delimiter}${baseEnv.PATH}` },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, error);
+      // `changeset version` did not run and nothing was pushed.
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "status", "--porcelain"), "");
+      assert.equal(git(work, "tag"), "");
+      assert.equal(remoteRefs(remote), before);
+    },
+  );
+}
 
 test(
   "release leaves all refs unchanged when the remote rejects a tag",
