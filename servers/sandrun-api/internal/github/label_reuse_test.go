@@ -419,6 +419,12 @@ func TestGitHubLabelReuseCallerDeadlineWatchFailsWhenInert(t *testing.T) {
 	_, err := claimLinuxLabelContext(ctx, t, w, "")
 	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)
 
+	// The caller gives up after 300ms, but the deletion reaches the fake GitHub
+	// on the server side and a loaded runner can delay it past the short window
+	// below. Wait for that first step with the full window, so the short window
+	// only measures how long the watch takes to fail on the missing cancellation.
+	awaitStep(t, 10*time.Second, "the fake GitHub to receive the runner deletion", watch.entered)
+
 	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
 	msg, took := runPoll(t, rt, 10*time.Second, func() { watch.awaitClaimEnd(rt, 500*time.Millisecond) })
 	if !strings.Contains(msg, "the runner deletion request to be canceled") {
