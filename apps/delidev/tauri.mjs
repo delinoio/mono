@@ -28,7 +28,7 @@ import {
   WINDOWS_NOTICE_TARGETS,
 } from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
+import { CliBuildCancelled, patchedCefCli } from "./tauri-debian-cli.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -352,10 +352,12 @@ function resolveBundleConfig() {
   const embedsCef = bundle?.cef?.embed !== false;
   const stageNotices =
     embedsCef && includesFormat(selectedFormats, noticeFormats);
-  // On Linux, DeliDev links CEF for both shared and embedded bundles.
+  // On Linux, DeliDev links CEF for both shared and embedded bundles. On
+  // Windows, only the MSI and NSIS installers that embed CEF need the backport.
   const usePatchedCli =
-    platformName === "linux" &&
-    (embedsCef || includesFormat(selectedFormats, ["deb", "rpm"]));
+    platformName === "linux"
+      ? embedsCef || includesFormat(selectedFormats, ["deb", "rpm"])
+      : platformName === "windows" && embedsCef;
   return {
     ...resolved,
     platformName,
@@ -650,7 +652,7 @@ const mobileIconInstallPending =
 
 try {
   const resolved = resolveBundleConfig();
-  const cli = resolved?.usePatchedCli ? await linuxCefCli() : undefined;
+  const cli = resolved?.usePatchedCli ? await patchedCefCli() : undefined;
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
   } else if (cli) {
