@@ -43,6 +43,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
+  clearedTtlComparisonError,
   CODEX_GUEST_OS_UNAVAILABLE,
   emptyProfileForm,
   formFromProfile,
@@ -761,16 +762,19 @@ function ProfileDialog({
             inputMode="decimal"
             step="any"
             defaultValue={String(initial[field] ?? "")}
-            onChange={(event) =>
-              set(
-                field,
-                parseProfileDurationFieldDraft(
-                  event.currentTarget.value,
-                  unitMs,
-                  initial[field],
-                ),
-              )
-            }
+            onChange={(event) => {
+              const next = parseProfileDurationFieldDraft(
+                event.currentTarget.value,
+                unitMs,
+                initial[field],
+              );
+              set(field, next);
+              // The idle-versus-maximum comparison error belongs to the idle
+              // field, so correcting the other field must clear it too.
+              setErrors((e) =>
+                clearedTtlComparisonError(e, { ...values, [field]: next }),
+              );
+            }}
             error={errorText[field]}
           />
         ))}

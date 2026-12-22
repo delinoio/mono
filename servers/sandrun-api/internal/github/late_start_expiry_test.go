@@ -29,6 +29,8 @@ func TestInProgressAtQueueDeadline(t *testing.T) {
 		{"started before the deadline but delivered after it", func(q time.Time) any { return q.Add(queueWait - time.Minute).Format(time.RFC3339Nano) }, false},
 		{"without started_at, processed after the deadline", func(time.Time) any { return nil }, true},
 		{"malformed started_at, processed after the deadline", func(time.Time) any { return "not a time" }, true},
+		{"numeric started_at, processed after the deadline", func(time.Time) any { return 1700000000 }, true},
+		{"boolean started_at, processed after the deadline", func(time.Time) any { return true }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

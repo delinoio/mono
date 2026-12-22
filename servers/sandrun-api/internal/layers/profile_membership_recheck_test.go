@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -52,6 +53,75 @@ func profileWrites() []profileWrite {
 				_, err := c.Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: orgID, RunnerProfileId: id}))
 				return err
 			}},
+	}
+}
+
+// profileWorkers runs the RPC goroutines of one fixture under one bounded
+// context. The Env clients have no HTTP timeout, so without the bound an RPC
+// that stalls after the fixture observed its lock would block the test until
+// the package deadline. A wait reports its own phase when the bound ends, and
+// the cleanup joins the started workers before the fixture server and database
+// close.
+type profileWorkers struct {
+	t       *testing.T
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	release []func()
+}
+
+// newProfileWorkers must run after the fixture environment is created. Cleanups
+// run in reverse order, so the join then runs before the environment closes.
+// release functions (for example a gate's open) run before the join.
+func newProfileWorkers(t *testing.T, release ...func()) *profileWorkers {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), testenv.FixtureRPCTimeout())
+	f := &profileWorkers{t: t, ctx: ctx, cancel: cancel, release: release}
+	t.Cleanup(f.join)
+	return f
+}
+
+// start runs call in a worker with the bounded context and returns its result.
+func (f *profileWorkers) start(call func(ctx context.Context) error) <-chan error {
+	errc := make(chan error, 1)
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		errc <- call(f.ctx)
+	}()
+	return errc
+}
+
+// result waits for the outcome of a worker. It fails with the phase name when
+// the fixture bound ends first.
+func (f *profileWorkers) result(phase string, errc <-chan error) error {
+	f.t.Helper()
+	select {
+	case err := <-errc:
+		return err
+	case <-f.ctx.Done():
+		f.t.Fatalf("%s: no result within the fixture bound of %v: %v", phase, testenv.FixtureRPCTimeout(), f.ctx.Err())
+		return nil
+	}
+}
+
+// join cancels the workers, releases what holds them and waits for them with a
+// bound, so that a worker never outlives the fixture server and database.
+func (f *profileWorkers) join() {
+	f.t.Helper()
+	f.cancel()
+	for _, release := range f.release {
+		release()
+	}
+	done := make(chan struct{})
+	go func() {
+		f.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(lockWaitTimeout):
+		f.t.Errorf("profile fixture workers did not finish within %v after cancellation", lockWaitTimeout)
 	}
 }
 
@@ -105,15 +175,17 @@ func TestRunnerProfileWritesRecheckCallerMembership(t *testing.T) {
 			t.Run(write.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				w := newWorld(t)
+				workers := newProfileWorkers(t)
 				id := createBaselineProfile(t, w)
 				namesBefore, auditsBefore := profileState(t, w)
 
 				holder := holdTxOutsidePool(t, w.env, tc.change, w.org.ID, w.org.Admin)
-				errc := make(chan error, 1)
-				go func() { errc <- write.call(context.Background(), w.env.User(w.org.Admin), w.org.ID, id) }()
+				errc := workers.start(func(ctx context.Context) error {
+					return write.call(ctx, w.env.User(w.org.Admin), w.org.ID, id)
+				})
 				waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: membershipRecheckQuery})
 				holder.commit()
-				wantCode(t, write.name+" after membership change", <-errc, tc.wantCode)
+				wantCode(t, write.name+" after membership change", workers.result(write.name+" write after the membership change commit", errc), tc.wantCode)
 
 				namesAfter, auditsAfter := profileState(t, w)
 				if len(namesAfter) != len(namesBefore) || namesAfter[0] != namesBefore[0] || auditsAfter != auditsBefore {
@@ -223,15 +295,15 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
-		change   func(w *world) error
+		change   func(ctx context.Context, w *world) error
 		wantCode connect.Code
 	}{
-		{name: "removed", wantCode: connect.CodeNotFound, change: func(w *world) error {
-			_, err := w.env.User(w.org.Owner).Member.RemoveMember(context.Background(), connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: w.org.ID, UserId: w.org.Admin}))
+		{name: "removed", wantCode: connect.CodeNotFound, change: func(ctx context.Context, w *world) error {
+			_, err := w.env.User(w.org.Owner).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: w.org.ID, UserId: w.org.Admin}))
 			return err
 		}},
-		{name: "demoted", wantCode: connect.CodePermissionDenied, change: func(w *world) error {
-			_, err := w.env.User(w.org.Owner).Member.UpdateMemberRole(context.Background(), connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
+		{name: "demoted", wantCode: connect.CodePermissionDenied, change: func(ctx context.Context, w *world) error {
+			_, err := w.env.User(w.org.Owner).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
 				OrganizationId: w.org.ID, UserId: w.org.Admin, Role: sandrunv1.Role_ROLE_MEMBER}))
 			return err
 		}},
@@ -240,22 +312,22 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 			t.Parallel()
 			gate := newAuthorizeGate()
 			w := newWorld(t, testenv.WithQueryTracer(t, gate))
-			defer gate.open()
+			// A failed phase cancels the workers and opens the gate, then the
+			// join waits for them before the fixture closes the server and database.
+			workers := newProfileWorkers(t, gate.open)
 			id := createBaselineProfile(t, w)
 			_, auditsBefore := profileState(t, w)
 
 			// The held warm_count update commits after the first attempt read the
 			// profile, so that attempt ends with errProfileChanged and retries.
 			holder := holdTxOutsidePool(t, w.env, "UPDATE runner_profiles SET warm_count = 3 WHERE runner_profile_id = $1", id)
-			updateErr := make(chan error, 1)
-			go func() {
-				updateErr <- profileWrites()[1].call(context.Background(), w.env.User(w.org.Admin), w.org.ID, id)
-			}()
+			updateErr := workers.start(func(ctx context.Context) error {
+				return profileWrites()[1].call(ctx, w.env.User(w.org.Admin), w.org.ID, id)
+			})
 			updatePID := waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"})
 			// The first attempt holds the membership share lock, so the change
 			// waits until that attempt rolls back for its retry.
-			changeErr := make(chan error, 1)
-			go func() { changeErr <- tc.change(w) }()
+			changeErr := workers.start(func(ctx context.Context) error { return tc.change(ctx, w) })
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: updatePID, query: "FROM memberships"})
 			gate.arm(w.org.Admin)
 			holder.commit()
@@ -265,12 +337,14 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 			case <-gate.reached:
 			case err := <-updateErr:
 				t.Fatalf("update ended without a retry that reads the membership: %v", err)
+			case <-workers.ctx.Done():
+				t.Fatalf("update retry did not reach its membership read within the fixture bound of %v: %v", testenv.FixtureRPCTimeout(), workers.ctx.Err())
 			}
-			if err := <-changeErr; err != nil {
+			if err := workers.result("membership change after the retry gate was reached", changeErr); err != nil {
 				t.Fatal(err)
 			}
 			gate.open()
-			wantCode(t, "update retry after membership change", <-updateErr, tc.wantCode)
+			wantCode(t, "update retry after membership change", workers.result("update retry after the membership change commit", updateErr), tc.wantCode)
 
 			names, audits := profileState(t, w)
 			if len(names) != 1 || names[0] != "dev" || audits != auditsBefore {

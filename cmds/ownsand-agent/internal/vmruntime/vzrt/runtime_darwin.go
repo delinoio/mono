@@ -1232,7 +1232,7 @@ func (r *Runtime) removeVMDir(sandboxID string) error {
 	if r.opts.VMsDir == "" {
 		return nil
 	}
-	return os.RemoveAll(r.vmDir(sandboxID))
+	return removeVMFiles(r.vmDir(sandboxID))
 }
 
 // discard releases the VM of a failed create: it stops the VM and then
@@ -1244,7 +1244,7 @@ func (r *Runtime) discard(v *vm) {
 		func() error { return r.stopVM(v) },
 		func() error {
 			r.closeConsole(v)
-			return os.RemoveAll(v.dir)
+			return removeVMFiles(v.dir)
 		})
 	if err != nil {
 		r.logger.Error("discard of a failed create incomplete; the VM stays tracked for a retry", "sandbox_id", v.id, "error", err)

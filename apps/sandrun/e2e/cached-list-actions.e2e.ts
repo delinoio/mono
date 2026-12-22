@@ -444,5 +444,18 @@ describe("cached list actions", () => {
     await opener.tap();
     await confirm.tap();
     await expect.poll(mutations).toEqual([request.mutation]);
+    expect(
+      await browser.evaluate(
+        () => window.sandrunCachedListActions.cancelAttempts,
+      ),
+    ).toEqual([1]);
+    await expect
+      .poll(() =>
+        browser.evaluate(() =>
+          window.sandrunCachedListActions.queuedRequestCanceled(),
+        ),
+      )
+      .toBe(true);
+    await expect(opener).toHaveCount(0);
   });
 });

@@ -28,7 +28,7 @@ import {
   WINDOWS_NOTICE_TARGETS,
 } from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
+import { CliBuildCancelled, patchedCefCli } from "./tauri-debian-cli.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -352,10 +352,12 @@ function resolveBundleConfig() {
   const embedsCef = bundle?.cef?.embed !== false;
   const stageNotices =
     embedsCef && includesFormat(selectedFormats, noticeFormats);
-  // On Linux, DeliDev links CEF for both shared and embedded bundles.
+  // On Linux, DeliDev links CEF for both shared and embedded bundles. On
+  // Windows, only the MSI and NSIS installers that embed CEF need the backport.
   const usePatchedCli =
-    platformName === "linux" &&
-    (embedsCef || includesFormat(selectedFormats, ["deb", "rpm"]));
+    platformName === "linux"
+      ? embedsCef || includesFormat(selectedFormats, ["deb", "rpm"])
+      : platformName === "windows" && embedsCef;
   return {
     ...resolved,
     platformName,
@@ -396,8 +398,9 @@ function preserveClears(base, override, additions) {
 }
 
 // Resolves { status, terminated }. `terminated` is false when a cancellation
-// could not verify that the CLI's process group ended, so the caller must keep
-// the files that a surviving process may still use.
+// could not verify that the CLI's process group (on Windows, its process tree)
+// ended, so the caller must keep the files that a surviving process may still
+// use.
 async function runPatchedCli(cli, args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
@@ -473,8 +476,8 @@ async function runNoticeBuild(
   const stagingRoot = windows ? join(tauriSourceDir, "target") : tmpdir();
   if (windows) mkdirSync(stagingRoot, { recursive: true });
   const noticeDir = mkdtempSync(join(stagingRoot, "delidev-cef-"));
-  // Keep the staging directory when a canceled CLI group could not be verified
-  // as ended, because a surviving hook may still read it.
+  // Keep the staging directory when a canceled CLI group or tree could not be
+  // verified as ended, because a surviving hook may still read it.
   let retainNoticeDir = false;
   try {
     const build = config?.build ?? {};
@@ -610,8 +613,12 @@ async function runNoticeBuild(
     process.exitCode = outcome.status;
     if (!outcome.terminated) {
       retainNoticeDir = true;
+      const unverified =
+        process.platform === "win32"
+          ? "process tree ended, because taskkill did not succeed"
+          : "process group ended after SIGKILL";
       console.error(
-        `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI ${unverified}. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
       );
     }
   } finally {
@@ -645,7 +652,7 @@ const mobileIconInstallPending =
 
 try {
   const resolved = resolveBundleConfig();
-  const cli = resolved?.usePatchedCli ? await linuxCefCli() : undefined;
+  const cli = resolved?.usePatchedCli ? await patchedCefCli() : undefined;
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
   } else if (cli) {

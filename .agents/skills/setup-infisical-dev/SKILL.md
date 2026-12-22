@@ -30,6 +30,24 @@ Write all messages to the user in the language of the user's request.
 
 ## 1. Check the prerequisites
 
+**Shell and utilities.** Meet this requirement before you run a command of this skill. The commands need a POSIX shell: they use `env -u`, command substitution, line continuations, pipes, `sed`, `head` and `tr`. They also run `node`, and a generated value needs `openssl`. PowerShell and Command Prompt cannot run these commands as written. Do not translate the commands into another shell, because a translation can lose the selector-clearing prefix.
+
+On Windows, use Git Bash from [Git for Windows](https://gitforwindows.org/). It includes the utilities above; `node` is the workspace Node.js. If your harness has a PowerShell tool and a Bash tool, use the Bash tool. Do not start `bash` from PowerShell, because that command can start the WSL shell, which has its own tools and CLI login. In Git Bash, `uname -s` prints a name that starts with `MINGW`. Git Bash also needs these two actions:
+
+- Run `export MSYS2_ARG_CONV_EXCL='--path='` in each shell call that runs a command with `--path`, also when the harness starts a new shell for each call. Without it, Git Bash rewrites a folder such as `--path="/servers/accounts-api"` into a Windows path below the Git installation, and the CLI gets the wrong folder.
+- Windows ignores the letter case of variable names, but `env -u` does not. A selector with another letter case, for example `Infisical_Token`, stays set behind the prefix of item 5 below, and the CLI reads it. Run this check, which prints names only:
+
+  ```sh
+  node -e '
+    const selectors = ["INFISICAL_TOKEN", "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN", "TOKEN", "INFISICAL_PROJECT_ID"];
+    for (const name of Object.keys(process.env)) {
+      if (selectors.includes(name.toUpperCase()) && !selectors.includes(name)) console.log(name);
+    }
+  '
+  ```
+
+  If it prints a name, ask the user to remove that variable, and stop until the check prints nothing.
+
 Run these checks in the repository root of the current checkout (`git rev-parse --show-toplevel`). The launcher reads the project configuration only from there.
 
 1. **CLI.** Run `infisical --version`. If the command is missing, tell the user to install the [Infisical CLI](https://infisical.com/docs/cli/overview), and stop until the user confirms the installation.

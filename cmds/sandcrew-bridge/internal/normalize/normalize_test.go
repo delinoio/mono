@@ -278,6 +278,55 @@ func TestToolCallDiffRequiresPathAndNewText(t *testing.T) {
 	}
 }
 
+func TestToolCallContentRequiresType(t *testing.T) {
+	t.Parallel()
+	const valid = `{"type":"content","content":{"type":"text","text":"replacement"}}`
+	for _, item := range []string{`{}`, `{"type":null}`, `{"type":""}`, `null`, `{"type":42}`} {
+		for _, variant := range []string{"tool_call", "tool_call_update"} {
+			for name, content := range map[string]string{
+				"alone":  `[` + item + `]`,
+				"after":  `[` + valid + `,` + item + `]`,
+				"before": `[` + item + `,` + valid + `]`,
+			} {
+				update := `{"sessionUpdate":"` + variant + `","toolCallId":"t1","title":"T","content":` + content + `}`
+				if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+					t.Fatalf("SessionUpdate(%s) %s = %v, want error", update, name, got)
+				}
+			}
+		}
+	}
+
+	// The error names the item without repeating its content.
+	_, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"secret":"raw-value"}]}`))
+	if err == nil || !strings.Contains(err.Error(), "item 0 requires a type string") || strings.Contains(err.Error(), "raw-value") {
+		t.Fatalf("error = %v, want the invalid field without the raw item", err)
+	}
+
+	// An unmapped nonempty type keeps its JSON next to its siblings.
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"future-display","path":[]},` + valid + `]}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(unmapped type): %v", err)
+	}
+	items := update.Event.GetToolCallUpdate().GetContent().GetItems()
+	if len(items) != 2 ||
+		items[0].GetBlock().GetUnsupported() != `{"type":"future-display","path":[]}` ||
+		items[1].GetBlock().GetText() != "replacement" {
+		t.Fatalf("content = %v, want the unsupported JSON and the text", items)
+	}
+
+	// An omitted list leaves the previous content; an empty list clears it.
+	for content, set := range map[string]bool{``: false, `,"content":[]`: true} {
+		update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1"` + content + `}`))
+		if err != nil {
+			t.Fatalf("SessionUpdate(%q): %v", content, err)
+		}
+		list := update.Event.GetToolCallUpdate().GetContent()
+		if (list != nil) != set || len(list.GetItems()) != 0 {
+			t.Fatalf("SessionUpdate(%q) content = %v, set = %t", content, list, set)
+		}
+	}
+}
+
 func TestPlanRequiresEveryEntryField(t *testing.T) {
 	t.Parallel()
 	const complete = `{"content":"Step","priority":"high","status":"pending"}`

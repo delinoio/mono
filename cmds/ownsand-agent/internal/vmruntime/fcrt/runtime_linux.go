@@ -566,7 +566,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		}
 		r.mu.Unlock()
 		v.dirFile.Close()
-		os.RemoveAll(spec.Dir)
+		if err := r.removeVMDirectory(spec.Dir); err != nil {
+			r.logger.Warn("remove VM directory of a failed create failed", "sandbox_id", v.id, "error", err)
+		}
 	}
 
 	memoryRestore := vmruntime.MemoryRestoreEligible(spec, true)
@@ -1159,8 +1161,20 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		v.dirFile.Close()
 	}
 	if r.opts.VMsDir != "" {
-		return os.RemoveAll(r.vmDir(sandboxID))
+		return r.removeVMDirectory(r.vmDir(sandboxID))
 	}
+	return nil
+}
+
+// removeVMDirectory removes the directory of a VM whose firecracker process
+// ended, and so whose log writer closed. Only after the removal succeeded does
+// it release the cap-event entry of firecracker.log: a directory that stays
+// keeps its log and its entry.
+func (r *Runtime) removeVMDirectory(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	vmruntime.ForgetCappedLog(filepath.Join(dir, logFile))
 	return nil
 }
 

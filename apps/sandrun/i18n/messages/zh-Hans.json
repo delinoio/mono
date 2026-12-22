@@ -409,7 +409,7 @@
   "settings.deleteDialog.description": "所有运行器都将被删除，所有排队请求都将被取消。SandRun 无法卸载 SandRun GitHub App，请自行在 GitHub 中卸载。此操作无法撤销。",
   "profiles.form.codexGuestOsUnavailable": "SandRun 尚未为 OpenAI Codex 验证任何来宾操作系统。你暂时无法保存此配置。",
   "profiles.form.workspacePath.required": "请输入工作区路径。同步开发会话时会向此路径写入数据。",
-  "profiles.form.workspacePath.tooLong": "工作区路径以 UTF-8 编码后不得超过 1,024 字节。",
+  "profiles.form.workspacePath.tooLong": "工作区路径以 UTF-8 编码后不得超过 {limit} 字节。",
   "profiles.form.workspacePath.finalSegmentTooLong": "工作区路径的最后一个组成部分以 UTF-8 编码后不得超过 {limit} 字节，以便其旁边的同步文件名符合客户机文件系统的限制。",
   "profiles.form.workspacePath.macosParentSegmentTooLong": "在 macOS 工作区路径中，最后一个组成部分之前的每个组成部分按 UTF-16 代码单元计算不得超过 {limit} 个，因为客户机文件系统会拒绝更长的名称。大多数字符占 1 个代码单元，表情符号等字符占 2 个。",
   "profiles.form.workspacePath.linuxParentSegmentTooLong": "在 Linux 工作区路径中，最后一个组成部分之前的每个组成部分以 UTF-8 编码后不得超过 {limit} 字节，因为客户机文件系统会拒绝更长的名称。大多数非 ASCII 字符占 2 到 4 个字节。",

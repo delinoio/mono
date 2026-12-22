@@ -42,6 +42,42 @@ export function useFieldAutoFocus(
 }
 
 /**
+ * The element that has focus, looking into same-origin iframes. A document
+ * reports only the iframe element when the focus is inside its document, so
+ * follow each `contentDocument`. The browser does not expose the document of a
+ * cross-origin iframe, so the iframe element is the result there.
+ */
+function getFocusedElement(): Element | null {
+  let focused = document.activeElement;
+  while (focused) {
+    const view = focused.ownerDocument.defaultView;
+    if (!view || !(focused instanceof view.HTMLIFrameElement)) {
+      break;
+    }
+    const inner = focused.contentDocument?.activeElement;
+    if (!inner) {
+      break;
+    }
+    focused = inner;
+  }
+  return focused;
+}
+
+/**
+ * Report whether the element is one that focus can return to or leave: an
+ * HTML element other than the body of its document. The element can belong to
+ * an iframe document, so check it with the constructors of its own view.
+ */
+function isFocusHolder(element: Element | null): element is HTMLElement {
+  const view = element?.ownerDocument.defaultView;
+  return (
+    !!view &&
+    element instanceof view.HTMLElement &&
+    element !== element.ownerDocument.body
+  );
+}
+
+/**
  * Keep focus where it was while a panel opens with `initialFocus="none"`.
  * The SDK leaves focus alone for `"none"`, but React focuses a mounting field
  * with `autoFocus` itself. Delino fields defer to the SDK in the `Deferred`
@@ -50,29 +86,22 @@ export function useFieldAutoFocus(
  * the element that had it before the content mounted. Children run their
  * layout effects first, so the effect sees the focus that React moved. The
  * panel ref is not set yet at that point, so the effect does not check that
- * focus moved into the panel.
+ * focus moved into the panel. The panel and the opener can be in a same-origin
+ * iframe, so both readings look through iframe documents.
  * Remove this workaround when the SDK keeps focus in place for `"none"`
  * regardless of React autofocus.
  */
 export function KeepFocusOnOpen({ children }: { children?: React.ReactNode }) {
   const [previous] = React.useState(() =>
-    typeof document === "undefined" ? null : document.activeElement,
+    typeof document === "undefined" ? null : getFocusedElement(),
   );
 
   React.useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (
-      !(active instanceof HTMLElement) ||
-      active === document.body ||
-      active === previous
-    ) {
+    const active = getFocusedElement();
+    if (!isFocusHolder(active) || active === previous) {
       return;
     }
-    if (
-      previous instanceof HTMLElement &&
-      previous !== document.body &&
-      previous.isConnected
-    ) {
+    if (isFocusHolder(previous) && previous.isConnected) {
       previous.focus({ preventScroll: true });
     } else {
       active.blur();

@@ -172,7 +172,7 @@ func (l *Layer) checkSurplus(ctx context.Context, check surplusCheck) bool {
 		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
 		return false
 	}
-	defer func() { _ = conn.Close(context.Background()) }()
+	defer l.closeSurplusSession(ctx, check, conn)
 	var locked bool
 	err = conn.QueryRow(checkCtx, `SELECT pg_try_advisory_lock(
 		hashtextextended('sandrun.github-surplus-worker:' || $1::text || ':' || $2::text, 0))`, check.installationID, check.profileID).Scan(&locked)
@@ -209,6 +209,22 @@ func (l *Layer) checkSurplus(ctx context.Context, check surplusCheck) bool {
 		return false
 	}
 	return true
+}
+
+// closeSurplusSession closes the claim session, which releases its advisory
+// lock. pgx writes a Terminate message before it closes the socket, and that
+// write can block on a stalled connection. The check context can already be
+// expired here and the lease context canceled, so bound the close by its own
+// deadline, detached from their cancellation. pgx closes the socket when that
+// deadline passes.
+func (l *Layer) closeSurplusSession(ctx context.Context, check surplusCheck, conn *pgx.Conn) {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.timing.SurplusCloseTimeout)
+	defer cancel()
+	err := conn.Close(closeCtx)
+	if closeCtx.Err() != nil {
+		l.svc.Logger.WarnContext(closeCtx, "github_surplus_session_close_timed_out", slog.String("organization_id", check.organizationID),
+			slog.String("runner_profile_id", check.profileID), slog.Any("error", err))
+	}
 }
 
 // acknowledgeSurplus runs the generation-checked statement on the claim

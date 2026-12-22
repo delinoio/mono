@@ -28,7 +28,10 @@ export class Sleep {
   constructor(readonly ms: number) {}
 }
 /** Ends the response body with a transport error (no end-of-stream message). */
-export class Disconnect {}
+export class Disconnect {
+  /** The message of the transport `TypeError`. */
+  constructor(readonly message: string = "terminated: other side closed") {}
+}
 /** Ends the response body cleanly but without the end-of-stream message. */
 export class Eof {}
 /**
@@ -424,9 +427,7 @@ export class FakeApi {
               if (step instanceof Eof) {
                 controller.close();
               } else {
-                controller.error(
-                  new TypeError("terminated: other side closed"),
-                );
+                controller.error(new TypeError(step.message));
               }
               // Publish the terminal result before cleanup, which can wait or fail.
               await steps.return(undefined).catch(() => {});

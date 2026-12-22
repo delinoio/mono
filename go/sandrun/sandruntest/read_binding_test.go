@@ -263,7 +263,19 @@ func TestFakeReadBinding(t *testing.T) {
 		if atEnd.events != 1 {
 			t.Fatalf("read at size sent %d events, want one end event", atEnd.events)
 		}
-		checkRejected(t, read(first, retainedID, path, size+1), connect.CodeInvalidArgument)
+		checkPastEnd := func(t *testing.T, got readResult) {
+			t.Helper()
+			checkRejected(t, got, connect.CodeOutOfRange)
+			const message = "OwnSand: offset is beyond the end of the file"
+			var rpcErr *connect.Error
+			if !errors.As(got.err, &rpcErr) || rpcErr.Message() != message {
+				t.Fatalf("read returned %v, want %q", got.err, message)
+			}
+		}
+		// The bound read ID keeps the size of its snapshot, not of the
+		// replaced file, and a new read ID uses the current size.
+		checkPastEnd(t, read(first, retainedID, path, size+1))
+		checkPastEnd(t, read(first, "018f0000-0000-7000-8000-000000000011", path, int64(len(replacement))+1))
 	})
 
 	t.Run("concurrent first reads", func(t *testing.T) {

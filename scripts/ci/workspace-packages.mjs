@@ -51,6 +51,18 @@ export const workspacePackageDirs = [
 // when it holds a `package.json`.
 const pnpmIgnoredDirNames = new Set(["node_modules", "bower_components"]);
 
+// Parses one workspace manifest. The parser reports only a position, so the
+// error also names the manifest by its workspace-relative path.
+function parseManifest(dir, text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new SyntaxError(`${dir}/package.json: ${error.message}`, {
+      cause: error,
+    });
+  }
+}
+
 // Reads the manifest of every workspace package under `repoRoot`.
 export function readWorkspacePackages(
   repoRoot,
@@ -61,7 +73,7 @@ export function readWorkspacePackages(
     const manifestPath = join(repoRoot, dir, "package.json");
     if (!existsSync(manifestPath)) return;
     try {
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const manifest = parseManifest(dir, readFileSync(manifestPath, "utf8"));
       packages.push({ dir, manifest });
     } catch (error) {
       if (!skipUnreadableManifests) throw error;

@@ -71,30 +71,37 @@ func hasUnterminatedTail(f *os.File) (bool, error) {
 }
 
 // tailTerminatingWriter ends an unfinished last record with a newline in the
-// same write as the first record that it appends, so that the record starts
-// on its own line. The open itself leaves the file unchanged: a start that
-// writes nothing keeps the file byte for byte, and a rotation of that file
-// later archives the old bytes only. An empty file and a file that ends with
-// a newline get no separator.
+// same write as the next record that it appends, so that the record starts
+// on its own line. The unfinished record is either the tail that the file
+// had at open or a prefix that a failed write committed later. The open
+// itself leaves the file unchanged: a start that writes nothing keeps the
+// file byte for byte, and a rotation of that file later archives the old
+// bytes only. An empty file and a file that ends with a newline get no
+// separator. Calls must not run concurrently; the slog handler that writes
+// here serializes them.
 type tailTerminatingWriter struct {
-	w       io.Writer
+	w io.Writer
+	// pending reports that the last committed byte is not a newline.
 	pending bool
 }
 
+// Write returns the number of bytes of p that were written, without the
+// separator, and the error of the underlying writer.
 func (t *tailTerminatingWriter) Write(p []byte) (int, error) {
-	if !t.pending || len(p) == 0 {
+	if len(p) == 0 {
 		return t.w.Write(p)
 	}
-	buf := make([]byte, 0, len(p)+1)
-	buf = append(append(buf, '\n'), p...)
+	buf, separator := p, 0
+	if t.pending {
+		buf = make([]byte, 0, len(p)+1)
+		buf = append(append(buf, '\n'), p...)
+		separator = 1
+	}
 	n, err := t.w.Write(buf)
 	if n > 0 {
-		t.pending = false
+		t.pending = buf[n-1] != '\n'
 	}
-	if n == 0 {
-		return 0, err
-	}
-	return max(n-1, 0), err
+	return max(n-separator, 0), err
 }
 
 type logSetupOperation string

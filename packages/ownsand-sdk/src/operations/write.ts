@@ -23,7 +23,11 @@ import {
 import { type OperationContext, Timing } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
-import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
+import {
+  linkedController,
+  relayCallWithDeadline,
+  writeAttemptWithDeadline,
+} from "../relay/stream.ts";
 import { abortable, RecoveryDeadlineError, recoverOrThrow } from "./common.ts";
 
 /** Contents that `writeFile` accepts. */
@@ -31,9 +35,9 @@ export type WriteSource =
   | Uint8Array
   | ArrayBuffer
   | string
-  | Iterable<Uint8Array>
-  | AsyncIterable<Uint8Array>
-  | ReadableStream<Uint8Array>;
+  | Iterable<Uint8Array | ArrayBuffer>
+  | AsyncIterable<Uint8Array | ArrayBuffer>
+  | ReadableStream<Uint8Array | ArrayBuffer>;
 
 /** Default mode of a written file. */
 export const DEFAULT_FILE_MODE = 0o644;
@@ -119,7 +123,9 @@ function ignoreFailure(): void {}
  * reader interface (`getReader`, `cancel` and a boolean `locked`) and not for
  * a constructor.
  */
-function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
+function isReadableStream(
+  value: unknown,
+): value is ReadableStream<Uint8Array | ArrayBuffer> {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as {
     getReader?: unknown;
@@ -161,15 +167,19 @@ async function* iterateSource(
           finished = true;
           return;
         }
-        // The stream type is not checked at run time. Any other chunk (a
-        // number, a string, an ArrayBuffer or another typed array) would
-        // upload as an empty file or as other bytes, so it is rejected.
-        if (!isUint8Array(value)) {
+        // The stream type is not checked at run time. An ArrayBuffer has no
+        // `length`, so it is wrapped before chunking. Any other chunk (a
+        // number, a string or another typed array) would upload as an empty
+        // file or as other bytes, so it is rejected.
+        if (isUint8Array(value)) {
+          yield value;
+        } else if (isArrayBuffer(value)) {
+          yield new Uint8Array(value);
+        } else {
           throw new TypeError(
-            "writeFile: every chunk of a readable stream source must be a Uint8Array",
+            "writeFile: every chunk of a readable stream source must be a Uint8Array or an ArrayBuffer",
           );
         }
-        yield value;
       }
     } finally {
       if (!finished) {
@@ -186,12 +196,12 @@ async function* iterateSource(
       }
     }
   } else {
-    const asyncIterator = (source as Partial<AsyncIterable<Uint8Array>>)[
-      Symbol.asyncIterator
-    ];
+    const asyncIterator = (
+      source as Partial<AsyncIterable<Uint8Array | ArrayBuffer>>
+    )[Symbol.asyncIterator];
     const iterator =
       asyncIterator === undefined || asyncIterator === null
-        ? (source as Iterable<Uint8Array>)[Symbol.iterator]()
+        ? (source as Iterable<Uint8Array | ArrayBuffer>)[Symbol.iterator]()
         : Reflect.apply(asyncIterator, source, []);
     let finished = false;
     try {
@@ -377,7 +387,15 @@ async function sendChunk(
       peerClose.throwIfAborted();
       throwIfWindowUsedUp();
       try {
-        const response = await session.writeFile(request, attemptSignal);
+        // The deadline covers the send and the wait for the result. The
+        // session drops a late result of an expired attempt, so the retry can
+        // only be completed by its own acknowledgement.
+        const response = await writeAttemptWithDeadline(
+          ctx,
+          attemptSignal,
+          Timing.writeAttemptDeadlineMs,
+          (deadlineSignal) => session.writeFile(request, deadlineSignal),
+        );
         return { response, peerClose };
       } catch (error) {
         failure = error;
