@@ -219,7 +219,13 @@ function TopUpForm({
   const currentI18n = useCurrentI18n(i18n);
   const { billingAccountId } = useBillingAccount();
   const [amount, setAmount] = useState("25.00");
-  const [amountError, setAmountError] = useState<string>();
+  // The rejected input, not the message text, so that the dialog translates the
+  // error with the current catalog.
+  const [invalidAmount, setInvalidAmount] = useState<string>();
+  const amountCheck =
+    invalidAmount === undefined
+      ? undefined
+      : checkTopUpAmount(invalidAmount, i18n);
   const [attemptKey, setAttemptKey] = useState(initialAttemptKey);
   const { pending, error, submit } = useDialogSubmission(true);
   const attempt = attempts.find(
@@ -283,12 +289,12 @@ function TopUpForm({
       }
       return send(attempt);
     }
-    const checked = checkTopUpAmount(amount, i18n);
+    const checked = checkTopUpAmount(amount);
     if (!checked.ok) {
-      setAmountError(checked.error);
+      setInvalidAmount(amount);
       return;
     }
-    setAmountError(undefined);
+    setInvalidAmount(undefined);
     const submittedAt = Date.now();
     const monotonicStart = performance.now();
     const idempotencyKey = uuidV7(submittedAt);
@@ -333,7 +339,7 @@ function TopUpForm({
             label={t("topUp.amount")}
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
-            error={amountError}
+            error={amountCheck?.ok === false ? amountCheck.error : undefined}
             autoFocus
             inputMode="decimal"
             autoComplete="off"
