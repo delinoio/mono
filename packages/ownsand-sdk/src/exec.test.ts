@@ -2434,6 +2434,40 @@ describe("exec over the relay", () => {
     expect(h.api.calls).toHaveLength(0);
   });
 
+  test.each([
+    ["a leading hole", () => new Array<string>(1), "needs a program"],
+    [
+      "a hole after a valid program",
+      () => {
+        const command = ["x"];
+        command.length = 2;
+        return command;
+      },
+      "elements must be strings",
+    ],
+    [
+      "a non-string element",
+      () => ["x", 1 as unknown as string],
+      "elements must be strings",
+    ],
+  ])(
+    "rejects %s in a command synchronously with a validation error and no request",
+    (_name, makeCommand, rule) => {
+      const h = setup();
+      const command = makeCommand();
+      let error: unknown;
+      try {
+        h.client.sandbox(SANDBOX).exec({ command });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(OwnSandValidationError);
+      expect((error as OwnSandValidationError).field).toBe("command");
+      expect((error as OwnSandValidationError).message).toContain(rule);
+      expect(h.api.calls).toHaveLength(0);
+    },
+  );
+
   test("rejects a timeout above the protobuf Duration maximum before sending", async () => {
     const h = setup();
     const sandbox = h.client.sandbox(SANDBOX);
