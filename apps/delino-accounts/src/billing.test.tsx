@@ -897,6 +897,8 @@ describe("subscription", () => {
 describe("pending subscription polling", () => {
   /** The subscription poll interval of the overview. */
   const POLL_MS = 2000;
+  /** How long the overview reads the balance after an activation. */
+  const CREDIT_WAIT_MS = 2 * 60 * 1000;
   /** Enough fake time for the loading skeleton delay and the first reads. */
   const SETTLE_MS = 100;
 
@@ -939,16 +941,39 @@ describe("pending subscription polling", () => {
     return api;
   }
 
-  /** Confirms the payment on the server like the verified webhook does. */
-  function confirm(api: ReturnType<typeof createFakeApi>) {
-    const account = api.accounts.get(ACCOUNT_ID)!;
-    account.subscription = {
+  /** Activates the subscription like `subscription.created` does. */
+  function activate(api: ReturnType<typeof createFakeApi>) {
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
       status: SubscriptionStatus.ACTIVE,
       cancelAtPeriodEnd: false,
       periodEnd: new Date("2026-12-01T00:00:00Z"),
     };
-    account.balance += 10_000_000n;
   }
+
+  /** Posts the payment credit like `transaction.completed` does. */
+  function postCredit(api: ReturnType<typeof createFakeApi>) {
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.balance += 10_000_000n;
+    account.grants = [
+      ...account.grants,
+      {
+        ...account.grants[0]!,
+        creditGrantId: "0193a1b2-0000-7000-8000-0000000000g3",
+        originalUsdMicros: 10_000_000n,
+        remainingUsdMicros: 10_000_000n,
+        paddleTransactionId: "txn_sub2",
+      },
+    ];
+  }
+
+  /** Confirms the payment on the server like the verified webhooks do. */
+  function confirm(api: ReturnType<typeof createFakeApi>) {
+    activate(api);
+    postCredit(api);
+  }
+
+  const grantCount = () =>
+    screen.getByRole("list", { name: "Credit grants" }).children.length;
 
   /** The balance text without `waitFor`, which cannot run on fake timers. */
   const balanceNow = () =>
@@ -986,8 +1011,72 @@ describe("pending subscription polling", () => {
     expect(balanceNow()).toBe("$22.35");
     expect(calls(api, "GetBalance").length).toBeGreaterThan(0);
 
-    // The transition invalidated the credit reads once; no timer remains.
+    // The wait for late credit ends, and no timer remains.
+    await advance(CREDIT_WAIT_MS);
+    api.calls.length = 0;
+    await advance(POLL_MS * 5);
+    expect(api.calls).toEqual([]);
+  });
+
+  test("credit posted after the activation appears without a reload", async () => {
+    const api = await renderPending(SubscriptionStatus.PENDING);
+    activate(api);
     await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(screen.queryByText("Waiting for payment")).toBeNull();
+    expect(balanceNow()).toBe("$12.35");
+    expect(grantCount()).toBe(2);
+
+    // The page keeps reading the balance of this account only.
+    api.calls.length = 0;
+    await advance(POLL_MS * 3);
+    expect(api.calls.map((call) => call.method)).toContain("GetBalance");
+    for (const call of api.calls) {
+      expect(call.method).toBe("GetBalance");
+      expect(call.request.billingAccountId).toBe(ACCOUNT_ID);
+    }
+    expect(balanceNow()).toBe("$12.35");
+
+    postCredit(api);
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(balanceNow()).toBe("$22.35");
+    expect(grantCount()).toBe(3);
+  });
+
+  test("the wait for credit ends when a payment adds none", async () => {
+    const api = await renderPending(SubscriptionStatus.PENDING);
+    activate(api);
+    await advance(POLL_MS);
+    await advance(CREDIT_WAIT_MS);
+    api.calls.length = 0;
+    await advance(POLL_MS * 5);
+    expect(api.calls).toEqual([]);
+    expect(balanceNow()).toBe("$12.35");
+  });
+
+  test("the wait for credit does not follow the user to another account", async () => {
+    const api = await renderPending(SubscriptionStatus.PENDING);
+    addBillingAccounts(api, 1);
+    const secondId = [...api.accounts.keys()].find((id) => id !== ACCOUNT_ID)!;
+    activate(api);
+    await advance(POLL_MS);
+    await act(async () => {
+      window.history.pushState(null, "", `/billing/${secondId}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    api.calls.length = 0;
+    await advance(POLL_MS * 5);
+    expect(api.calls).toEqual([]);
+  });
+
+  test("unmounting stops the wait for credit", async () => {
+    const api = await renderPending(SubscriptionStatus.PENDING);
+    activate(api);
+    await advance(POLL_MS);
+    cleanup();
     api.calls.length = 0;
     await advance(POLL_MS * 5);
     expect(api.calls).toEqual([]);
@@ -1113,6 +1202,7 @@ describe("pending subscription polling", () => {
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
     expect(balanceNow()).toBe("$22.35");
+    await advance(CREDIT_WAIT_MS);
     const settledOffset = api.calls.length;
     await advance(POLL_MS * 5);
     expect(api.calls.slice(settledOffset)).toEqual([]);

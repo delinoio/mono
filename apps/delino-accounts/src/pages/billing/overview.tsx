@@ -64,6 +64,16 @@ function pendingSubscriptionInterval(query: {
     : false;
 }
 
+/**
+ * How often the overview reads the balance after a subscription becomes
+ * `ACTIVE`, and for how long. The server can set `ACTIVE` before the payment
+ * webhook posts the credit, and a payment can add no credit at all, so no
+ * response tells that the credit is complete. The wait therefore has a fixed
+ * end.
+ */
+export const ACTIVATION_CREDIT_POLL_MS = 2000;
+export const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
+
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 
 /** The overview section: balance + subscription hero, credit grants and linked orgs. */
@@ -163,10 +173,36 @@ function SubscriptionCard() {
   );
   const refresh = () => invalidateServices(queryClient, CreditService);
 
+  // The account whose new activation still waits for its payment credit. A
+  // new object starts a new wait, and another account never polls for it.
+  const [creditWait, setCreditWait] = useState<{ accountId: string }>();
+  useEffect(() => {
+    if (creditWait === undefined) return;
+    const end = setTimeout(
+      () => setCreditWait(undefined),
+      ACTIVATION_CREDIT_WAIT_MS,
+    );
+    return () => clearTimeout(end);
+  }, [creditWait]);
+  // A second observer of the balance that the balance card and the credit
+  // list show. React Query pauses the interval while the tab is in the
+  // background.
+  useQuery(
+    CreditService.method.getBalance,
+    { billingAccountId },
+    {
+      refetchInterval:
+        creditWait?.accountId === billingAccountId
+          ? ACTIVATION_CREDIT_POLL_MS
+          : false,
+    },
+  );
+
   // When the stored status leaves PENDING, refresh the Top up action, the
-  // balance and any posted grants. The server may set ACTIVE before the
-  // payment webhook posts eligible credit. This runs once per transition
-  // within a billing account when the read has a status.
+  // balance and any posted grants. This runs once per transition within a
+  // billing account when the read has a status. The server may set ACTIVE
+  // before the payment webhook posts eligible credit, so a change to ACTIVE
+  // also starts the credit wait.
   const polledStatus = subscription.data?.subscription?.status;
   const previous = useRef<
     { accountId: string; status?: SubscriptionStatus } | undefined
@@ -174,6 +210,14 @@ function SubscriptionCard() {
   useEffect(() => {
     const last = previous.current;
     previous.current = { accountId: billingAccountId, status: polledStatus };
+    if (
+      last?.accountId === billingAccountId &&
+      last.status !== undefined &&
+      last.status !== SubscriptionStatus.ACTIVE &&
+      polledStatus === SubscriptionStatus.ACTIVE
+    ) {
+      setCreditWait({ accountId: billingAccountId });
+    }
     if (
       last?.accountId === billingAccountId &&
       last.status === SubscriptionStatus.PENDING &&
