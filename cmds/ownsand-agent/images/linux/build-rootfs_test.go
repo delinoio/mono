@@ -189,6 +189,22 @@ func TestFailedAppletListingFailsTheBuildAndKeepsTheOutput(t *testing.T) {
 	}
 }
 
+func TestStandaloneBuildReportsItsOutput(t *testing.T) {
+	t.Parallel()
+	b := newRootfsBuild(t)
+	mkfs := filepath.Join(b.dir, "bin", "mkfs.ext4")
+	if err := os.WriteFile(mkfs, []byte(stubMkfs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.run("STUB_APPLETS=sh", "OWNSAND_ROOTFS_QUIET=")
+	if err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	if want := "wrote " + b.out + "\n"; out != want {
+		t.Fatalf("output = %q, want %q", out, want)
+	}
+}
+
 func TestFailedAppletListingCreatesNoOutput(t *testing.T) {
 	b := newRootfsBuild(t)
 	out, err := b.run("STUB_APPLETS=sh", "STUB_LIST_STATUS=42")

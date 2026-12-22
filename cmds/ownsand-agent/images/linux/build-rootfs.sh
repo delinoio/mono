@@ -18,6 +18,9 @@
 # guest helper. build-image.sh sets it because the container has no checkout.
 #
 # Usage: build-rootfs.sh <output.ext4> [size-mib]
+#
+# Set OWNSAND_ROOTFS_QUIET=yes to leave out the final `wrote` line. Failure
+# diagnostics on standard error do not change.
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
@@ -219,4 +222,8 @@ if ! mv -f -- "$staged" "$out_dir"; then
   echo "could not publish rootfs image: $out" >&2
   exit 1
 fi
-echo "wrote $out"
+# build-image.sh sets OWNSAND_ROOTFS_QUIET=yes: its own summary follows the
+# publication of every image file, so the staged image is not reported here.
+if [ "${OWNSAND_ROOTFS_QUIET:-}" != yes ]; then
+  echo "wrote $out"
+fi
