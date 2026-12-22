@@ -107,6 +107,8 @@ Use explicit argument arrays and `shell: false` for child processes. Document an
 
 On Windows, the Accounts, OwnSand and SandRun API development launchers wait for their console-attached server after Ctrl-C. The console delivers the interrupt directly to the server. The launcher returns status `130` after the server exits. Ctrl-C during the build prevents server startup.
 
+The Accounts, OwnSand and SandRun API development launchers resolve a relative `TMPDIR`, `TMP` or `TEMP` against the directory that invokes them. The build and the server run in the package directory and receive the absolute value, and the launcher creates and removes its build directory at that resolved location. The directory that the variable names must exist.
+
 ### Frontend development URLs
 
 The purpose is that developers open each app by a name and never need to remember its port. The `dev` script of `@apps/delino-accounts`, `@apps/ownsand`, `@apps/sandrun`, `@apps/sandcrew`, `@apps/delino-docs` and `@apps/delino-site` is `portless run --prefix=`, which runs [portless](https://github.com/vercel-labs/portless); each app pins the devDependency `portless` `0.18.1`. portless starts the app's `dev:app` script, which holds the real development server command, on a free loopback port from 4000 to 4999. It passes that port in `PORT`, sets `HOST=127.0.0.1` and `PORTLESS_URL`, and serves the app through a local reverse proxy at a stable name:
