@@ -2483,6 +2483,7 @@ describe("exec over the relay", () => {
   test("accepts a timeout of exactly the protobuf Duration maximum", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
@@ -2498,6 +2499,7 @@ describe("exec over the relay", () => {
   test("accepts a timeout within the last second of the protobuf Duration maximum", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
@@ -2513,6 +2515,7 @@ describe("exec over the relay", () => {
   test("sends a fractional millisecond timeout at nanosecond precision", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
