@@ -249,6 +249,9 @@ func validWorkspace(dir string) bool {
 //	CODEX_API_KEY=<environment key> \
 //	  codex exec-server --remote <environment.remote_url> --environment-id <environment.id>
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, c *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Codex program exec ID must be reserved before start")
+	}
 	if dir := c.WorkspaceDirectory; dir != "" {
 		if !validWorkspace(dir) {
 			return work.StartResult{}, fmt.Errorf("the session's workspace directory is not an absolute path")

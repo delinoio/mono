@@ -829,6 +829,17 @@ func (f *statusFixture) runStatuses(t *testing.T, timing billing.StatusTiming, c
 	return statuses, startStatusRun(t, statuses, gate)
 }
 
+// startStatusRunWithTimer is startStatusRun for a Run whose poll timer is the
+// given fake. It gives the fake the Done channel of the run context.
+func startStatusRunWithTimer(t *testing.T, statuses *billing.Statuses, timer *fakeReportTimer) *statusWorker {
+	t.Helper()
+	return startStatusWorker(t, "status Run", nil, func(ctx context.Context) error {
+		timer.done = ctx.Done()
+		statuses.Run(ctx)
+		return nil
+	})
+}
+
 func startStatusRun(t *testing.T, statuses *billing.Statuses, gate *accountstest.Gate) *statusWorker {
 	t.Helper()
 	return startStatusWorker(t, "status Run", gate, func(ctx context.Context) error {
@@ -867,7 +878,7 @@ func TestRunPollCadence(t *testing.T) {
 			billing.SetRunSeamsForTest(statuses, cadence.Now, func(time.Duration) billing.TestStatusPollTimer {
 				return timer
 			})
-			startStatusRun(t, statuses, nil)
+			startStatusRunWithTimer(t, statuses, timer)
 			t.Cleanup(func() { close(closed) })
 
 			for i := range 6 {
@@ -1041,7 +1052,7 @@ func TestRunFailedPollRetriesAtNextInterval(t *testing.T) {
 	billing.SetRunSeamsForTest(statuses, cadence.Now, func(time.Duration) billing.TestStatusPollTimer {
 		return timer
 	})
-	startStatusRun(t, statuses, nil)
+	startStatusRunWithTimer(t, statuses, timer)
 	t.Cleanup(func() { close(closed) })
 
 	// nextReset returns the next timer delay and fails at once when the worker

@@ -193,11 +193,13 @@ type LedgerEntry struct {
 	// Balance after this entry. Negative while the billing account has debt.
 	BalanceAfterUsdMicros int64                  `protobuf:"varint,5,opt,name=balance_after_usd_micros,json=balanceAfterUsdMicros,proto3" json:"balance_after_usd_micros,omitempty"`
 	CreateTime            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	// Paddle transaction of a purchase or a refund. Empty for USAGE and
-	// EXPIRY.
+	// Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
+	// the original purchase transaction whose chargeback was reversed. Empty
+	// for USAGE and EXPIRY.
 	PaddleTransactionId string `protobuf:"bytes,7,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
-	// Credit grant that a purchase entry created, or that an EXPIRY or REFUND
-	// entry reduced. Empty for USAGE.
+	// Credit grant that a purchase entry created, that an EXPIRY or REFUND
+	// entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+	// Empty for USAGE.
 	CreditGrantId string `protobuf:"bytes,8,opt,name=credit_grant_id,json=creditGrantId,proto3" json:"credit_grant_id,omitempty"`
 	// USAGE only: stable lowercase identifier of the reporting service, for
 	// example `ownsand`. Empty for other kinds.
@@ -536,7 +538,8 @@ type AutoTopUpSettings struct {
 	MonthlyCapUsdMicros int64 `protobuf:"varint,4,opt,name=monthly_cap_usd_micros,json=monthlyCapUsdMicros,proto3" json:"monthly_cap_usd_micros,omitempty"`
 	// Output only; ignored in updates. Failed automatic top-ups in a row.
 	// After 2, accounts-api sets enabled to false and emails owners and
-	// admins. A successful top-up and enabling the setting reset it to 0.
+	// admins. A successful automatic top-up and enabling a previously disabled
+	// setting reset it to 0. A successful manual top-up leaves it unchanged.
 	ConsecutiveFailures int32 `protobuf:"varint,5,opt,name=consecutive_failures,json=consecutiveFailures,proto3" json:"consecutive_failures,omitempty"`
 	// Output only. Updates ignore this field. Monthly cap usage in the current
 	// UTC calendar month. The total includes completed, in-flight and
@@ -1513,11 +1516,13 @@ func (x *GetAutoTopUpSettingsResponse) GetSettings() *AutoTopUpSettings {
 type UpdateAutoTopUpSettingsRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	BillingAccountId string                 `protobuf:"bytes,1,opt,name=billing_account_id,json=billingAccountId,proto3" json:"billing_account_id,omitempty"`
-	// Required. Replaces every input field. With enabled true, a threshold
-	// below 10 USD, an amount below 25 USD or above 10,000 USD, a monthly cap
-	// below the amount (including a missing cap) or an amount that is not
-	// whole cents fails with `invalid_argument`. With enabled false, the values must be zero or
-	// non-negative whole cents; they are kept for a later enable.
+	// Required. Replaces every input field. Whether enabled is true or false,
+	// the threshold, amount and monthly cap must each be non-negative whole
+	// cents; other values fail with `invalid_argument`. With enabled true, a
+	// threshold below 10 USD, an amount below 25 USD or above 10,000 USD, or a
+	// monthly cap below the amount (including a missing cap) also fails with
+	// `invalid_argument`. With enabled false, no minimum or maximum applies;
+	// the values are kept for a later enable.
 	Settings      *AutoTopUpSettings `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

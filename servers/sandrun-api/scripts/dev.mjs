@@ -29,6 +29,10 @@
 // server is reached directly, so the TCP peer is the client address for rate
 // limits. TRUST_PROXY_CLIENT_ADDRESS=true still takes precedence.
 //
+// A relative TMPDIR, TMP or TEMP is resolved against the invoking directory:
+// the build and the server receive the absolute path (see
+// `applyAbsoluteTemporaryDirs`).
+//
 // Child processes use explicit argument arrays and `shell: false` according
 // to the repository environment contract.
 import { spawn, spawnSync } from "node:child_process";
@@ -91,6 +95,20 @@ function applyEnvDefault(env, name, value, platform) {
   if (isUnset(env[key])) env[key] = value;
 }
 
+// The build and the server run with the package directory as their working
+// directory (Go creates its work directory below TMPDIR, TMP or TEMP), so a
+// relative temporary directory would name a different place for them than for
+// the launcher. Resolve it against the invoking directory. Mutates `env`.
+function applyAbsoluteTemporaryDirs(env, platform) {
+  // Windows treats case variants of a name as one variable.
+  for (const key of Object.keys(env)) {
+    const name = platform === "win32" ? key.toUpperCase() : key;
+    if (["TMPDIR", "TMP", "TEMP"].includes(name) && env[key]) {
+      env[key] = resolve(env[key]);
+    }
+  }
+}
+
 export function resolveChildEnv(baseEnv, platform = process.platform) {
   const env = { ...baseEnv };
   applyEnvDefault(env, "ALLOW_DIRECT_CLIENT_ADDRESS", "true", platform);
@@ -101,6 +119,7 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
     [ProductionConsoleOrigin, ...DevelopmentConsoleOrigins].join(","),
     platform,
   );
+  applyAbsoluteTemporaryDirs(env, platform);
   return env;
 }
 
@@ -559,7 +578,7 @@ async function main() {
 }
 
 async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
-  const buildDir = await mkdtemp(join(tmpdir(), "sandrun-api-dev-"));
+  const buildDir = await mkdtemp(join(resolve(tmpdir()), "sandrun-api-dev-"));
   try {
     if (launcherAllowsPhase && !(await launcherAllowsPhase())) return 1;
     if (received) return stoppedStatus();

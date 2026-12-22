@@ -724,6 +724,15 @@ func (u *Updater) HandleOrdered(ctx context.Context, cmd *ownsandv1.UpdateAgentC
 		u.mu.Unlock()
 		return ErrRunningRevoked
 	}
+	// A pin must remove an owed PendingUpdate record before it takes effect.
+	// If the clear fails, the pin is rejected and the command order and the
+	// queued artifact stay as they were.
+	if comparisonErr == nil && comparison == 0 {
+		if err := u.reconcilePendingClearLocked(); err != nil {
+			u.mu.Unlock()
+			return err
+		}
+	}
 	// An admitted command supersedes the queued artifact. A failed or
 	// same-version target must not install the stale artifact.
 	u.applied = order
@@ -743,9 +752,6 @@ func (u *Updater) prepareAdmittedUpdate(ctx context.Context, cmd *ownsandv1.Upda
 		return err
 	}
 	if comparisonErr == nil && comparison == 0 {
-		if err := u.settleReconcilePending(order); err != nil {
-			return err
-		}
 		return u.setStateFor(order, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, "")
 	}
 	if u.opts.ManifestURL == "" {
@@ -1185,17 +1191,6 @@ func (u *Updater) reconcilePendingClearLocked() error {
 	u.pendingClearOwed = false
 	u.opts.Logger.Info("agent update pending record cleared")
 	return nil
-}
-
-// settleReconcilePending reconciles the owed PendingUpdate clear for the
-// command with the given order, before that command settles the target.
-func (u *Updater) settleReconcilePending(order uint64) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if err := u.commandInvalidationLocked(order); err != nil {
-		return err
-	}
-	return u.reconcilePendingClearLocked()
 }
 
 // finishInstall signals completion after the installer, its state writes and

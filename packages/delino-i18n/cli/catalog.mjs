@@ -152,15 +152,15 @@ function referenceLabel(label) {
 function scanReferenceDefinitions(
   text,
   continuations,
-  comments,
+  rawHtml,
   definitionStarts,
 ) {
   const definitions = [];
   let covered = 0;
   for (const offset of definitionStarts) {
     if (offset < covered) continue;
-    // A comment holds no definitions.
-    if (comments.some(({ start, end }) => start <= offset && offset < end))
+    // Raw HTML holds no definitions.
+    if (rawHtml.some(({ start, end }) => start <= offset && offset < end))
       continue;
     const prefix = definitionPrefixAt(text, offset);
     const definition = prefix && readReferenceDefinition(text, prefix);
@@ -195,19 +195,19 @@ function deactivateLinkOpeners(openers) {
 // inactive, so its `]` closes nothing and its destination is prose, while an
 // earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
-// lines, the ranges of the blocks that hold inline content and the HTML
-// comment ranges. Text between those block ranges (for example a raw HTML
-// block) is one segment per gap, so it never pairs with the blocks around it.
-// An HTML comment is not Markdown: its text holds no links, definitions or
+// lines, the ranges of the blocks that hold inline content and the raw HTML
+// ranges. Text between those block ranges (for example container markers) is
+// one segment per gap, so it never pairs with the blocks around it. An HTML
+// block or comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
 function markdownLinkNodes(
   text,
-  { continuations, blocks, comments, definitionStarts },
+  { continuations, blocks, rawHtml, definitionStarts },
 ) {
   const definitions = scanReferenceDefinitions(
     text,
     continuations,
-    comments,
+    rawHtml,
     definitionStarts,
   );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
@@ -235,12 +235,12 @@ function markdownLinkNodes(
   let openers = [];
   let next = 0;
   let blockIndex = 0;
-  let commentIndex = 0;
+  let htmlIndex = 0;
   let segment = 0;
   for (let match; (match = tokens.exec(text));) {
-    while (comments[commentIndex]?.end <= match.index) commentIndex++;
-    if (comments[commentIndex]?.start <= match.index) {
-      tokens.lastIndex = comments[commentIndex].end;
+    while (rawHtml[htmlIndex]?.end <= match.index) htmlIndex++;
+    if (rawHtml[htmlIndex]?.start <= match.index) {
+      tokens.lastIndex = rawHtml[htmlIndex].end;
       continue;
     }
     while (next < definitions.length && definitions[next].end <= match.index)

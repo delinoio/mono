@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
@@ -265,4 +266,75 @@ func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
 		t.Fatalf("after retry and replay: events %d, pending %d, refunds %d, balance %d", f.eventCount(), f.pendingCount(), f.refundCount(), f.balance(acct))
 	}
 	logs.want(logs.refund(acct, "txn_buy", "adj_refund", "refund", 4*usd, 6*usd, true))
+}
+
+// The grant has no refunded credit before the run, so the reversal becomes
+// eligible only after the chargeback of the same transaction applies.
+func TestReconcilePendingAdjustmentsCountsReversalClearedByChargeback(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	logs := f.captureAdjustmentLogs()
+	acct := f.account()
+	now := f.clock.Now()
+	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	insertPending(t, f.db, "adj_chargeback", "txn_buy", "chargeback", 4*usd, now)
+	insertPending(t, f.db, "adj_reversal", "txn_buy", "chargeback_reverse", 4*usd, now)
+
+	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if f.pendingCount() != 0 || f.balance(acct) != 10*usd {
+		t.Fatalf("pending %d, balance %d", f.pendingCount(), f.balance(acct))
+	}
+	logs.wantReconciliation(acct, "txn_buy", 2, 10*usd)
+}
+
+// Only the first reversal finds chargeback exposure; the second stays pending.
+func TestReconcilePendingAdjustmentsExcludesDeferredReversals(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	now := f.clock.Now()
+	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	if code := f.webhook(paddle.EventAdjustmentCreated,
+		paddletest.Adjustment("adj_chargeback", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
+		t.Fatalf("chargeback status = %d, want 200", code)
+	}
+	insertPending(t, f.db, "adj_reversal_1", "txn_buy", "chargeback_reverse", 4*usd, now)
+	insertPending(t, f.db, "adj_reversal_2", "txn_buy", "chargeback_reverse", 4*usd, now.Add(time.Second))
+	logs := f.captureAdjustmentLogs()
+
+	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if f.pendingCount() != 1 || f.balance(acct) != 10*usd {
+		t.Fatalf("pending %d, balance %d", f.pendingCount(), f.balance(acct))
+	}
+	logs.wantReconciliation(acct, "txn_buy", 1, 10*usd)
+}
+
+// wantReconciliation checks that exactly one reconciliation record follows the
+// per-adjustment records and reports rows and balance.
+func (logs *adjustmentLogs) wantReconciliation(accountID, transactionID string, rows int, balance int64) {
+	t := logs.fixture.t
+	t.Helper()
+	var last adjustmentLog
+	var count int
+	dec := json.NewDecoder(bytes.NewReader(logs.buffer.Bytes()))
+	for dec.More() {
+		var record adjustmentLog
+		if err := dec.Decode(&record); err != nil {
+			t.Fatalf("decode billing log: %v", err)
+		}
+		if record.Message == reconciliationMessage {
+			count++
+		}
+		if record.Message == refundMessage || record.Message == reconciliationMessage {
+			last = record
+		}
+	}
+	got, want := adjustmentLogJSON(t, last), adjustmentLogJSON(t, logs.reconciliation(accountID, transactionID, rows, balance))
+	if count != 1 || got != want {
+		t.Fatalf("reconciliation records = %d, last adjustment log = %s, want %s", count, got, want)
+	}
 }

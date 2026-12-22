@@ -78,6 +78,10 @@ const lockWaitTimeout = 10 * time.Second
 type heldTx struct {
 	pid    int32
 	commit func()
+	// release rolls the transaction back and ends the lock wait of any staged
+	// call that is blocked on it. It does nothing after commit and never fails
+	// the test, so a failure path can call it before it joins a worker.
+	release func()
 }
 
 // holdTx runs sql and holds its locks until commit or test cleanup.
@@ -101,16 +105,18 @@ func holdTxOn(t *testing.T, begin func(context.Context) (pgx.Tx, error), sql str
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	release := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
 		defer cancel()
 		_ = tx.Rollback(ctx)
-	})
+	}
+	t.Cleanup(release)
 	if _, err := tx.Exec(ctx, sql, args...); err != nil {
 		t.Fatal(err)
 	}
 	return heldTx{
-		pid: int32(tx.Conn().PgConn().PID()),
+		pid:     int32(tx.Conn().PgConn().PID()),
+		release: release,
 		commit: func() {
 			t.Helper()
 			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)

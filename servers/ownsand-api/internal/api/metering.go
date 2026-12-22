@@ -131,11 +131,34 @@ func (s *Service) recordUsage(orgID string, meter ownsandv1.BillingMeter, quanti
 // authentication, authorization, validation or any later step returns an
 // error and is never counted.
 //
+// A relay server stream that rotated without a terminal event gets its final
+// result here, after the handler cleanup (see relayRotation).
+//
 // A server-streaming relay RPC over the Connect protocol is counted later,
 // when the response writer wrote the OK end-of-stream envelope: Connect
 // writes that final status after the interceptors return, and a failed write
 // must not leave a count (see relayEgress.deferCall).
 type meterInterceptor struct{ s *Service }
+
+// relayRotation carries a relay server stream that rotated without a terminal
+// event from serveStream to the meter interceptor. The handler decides on an
+// OK result before it closes the stream, and the caller can leave during that
+// cleanup. The interceptor therefore takes the final result after the handler
+// returned, and counts the call and writes the relay_rpc record with that one
+// result. The interceptors and the handler of a call run on one goroutine, so
+// it needs no lock.
+type relayRotation struct {
+	// logCall writes the relay_rpc record. serveStream sets it, only for such
+	// a rotation, instead of writing the record itself.
+	logCall func(err error)
+}
+
+type relayRotationKey struct{}
+
+func relayRotationFrom(ctx context.Context) *relayRotation {
+	rotation, _ := ctx.Value(relayRotationKey{}).(*relayRotation)
+	return rotation
+}
 
 // usageCall is a billed call that is eligible to count once it ends with an
 // OK status.
@@ -203,7 +226,18 @@ func (m *meterInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFun
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
 		leave := m.s.enterBilledRPC(conn.Spec().Procedure)
 		defer leave()
-		err := next(ctx, conn)
+		rotation := &relayRotation{}
+		err := next(context.WithValue(ctx, relayRotationKey{}, rotation), conn)
+		if rotation.logCall != nil {
+			// The caller never received a final event, so a caller that left
+			// by now did not get an OK call.
+			if err == nil {
+				err = ctx.Err()
+			}
+			// The record is written after the count, so that the log write
+			// does not delay the count.
+			defer rotation.logCall(err)
+		}
 		if err == nil && deferStatusWriteCount(ctx, conn) {
 			// The call counts when the end-of-stream envelope is written.
 			if call, ok := m.eligible(ctx, conn.Spec().Procedure, nil); ok {

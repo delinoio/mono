@@ -154,6 +154,16 @@ func TestWaitDevSessionPollResult(t *testing.T) {
 					DevSessionID:   "session",
 					Interval:       interval,
 				})
+				// A deadline result must come from the ended caller context:
+				// no early return and no extra wait after the deadline.
+				if tt.wantErr == context.DeadlineExceeded {
+					// The wait can return at the deadline before the context
+					// timer publishes its error. Let that timer run first.
+					synctest.Wait()
+					if elapsed := time.Since(start); ctx.Err() == nil || elapsed != tt.deadline {
+						t.Errorf("wait returned after %v with context error %v, want after %v with an ended context", elapsed, ctx.Err(), tt.deadline)
+					}
+				}
 				var want *sandrunv1.DevSession
 				if tt.wantState != empty {
 					want = &sandrunv1.DevSession{DevSessionId: "session", State: tt.wantState}
@@ -226,6 +236,57 @@ func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
 		if !proto.Equal(session, want) || err != context.DeadlineExceeded || polls != 2 {
 			t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after 2 polls",
 				session, err, polls, want, context.DeadlineExceeded)
+		}
+	})
+}
+
+// TestWaitDevSessionStopsAtUnpublishedDeadline checks that a deadline that
+// passes between two polls, before ctx.Err() reports it, ends the pause on time
+// and starts no new poll.
+func TestWaitDevSessionStopsAtUnpublishedDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			interval = time.Second
+			deadline = 500 * time.Millisecond
+		)
+		polls := 0
+		start := time.Now()
+		ctx := lateDeadlineContext{Context: t.Context(), deadline: start.Add(deadline)}
+		transport := waitTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			polls++
+			payload, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{
+				DevSession: &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/proto"}},
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		})
+		client, err := sandrun.New(sandrun.Options{
+			BaseURL:    "https://example.test",
+			APIKey:     "test-key",
+			HTTPClient: &http.Client{Transport: transport},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{
+			OrganizationID: "org",
+			DevSessionID:   "session",
+			Interval:       interval,
+		})
+		want := &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED}
+		if !proto.Equal(session, want) || err != context.DeadlineExceeded || polls != 1 {
+			t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after 1 poll",
+				session, err, polls, want, context.DeadlineExceeded)
+		}
+		if elapsed := time.Since(start); elapsed != deadline {
+			t.Errorf("wait returned after %v, want %v", elapsed, deadline)
 		}
 	})
 }

@@ -14,7 +14,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -877,5 +880,88 @@ func TestReadEventsPayloadLimitUsesDecodedSize(t *testing.T) {
 	}
 	if called {
 		t.Fatal("event dispatched despite exceeding the decoded limit")
+	}
+}
+
+func TestClientKeepRedirectMethod(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		keep   bool
+		// want lists the requests that reach the redirect destination.
+		want    []string
+		wantErr int
+	}{
+		{"301 stops", http.StatusMovedPermanently, true, nil, http.StatusMovedPermanently},
+		{"302 stops", http.StatusFound, true, nil, http.StatusFound},
+		{"303 stops", http.StatusSeeOther, true, nil, http.StatusSeeOther},
+		{"307 resends the POST", http.StatusTemporaryRedirect, true, []string{`POST {"id":"a"}`}, 0},
+		{"308 resends the POST", http.StatusPermanentRedirect, true, []string{`POST {"id":"a"}`}, 0},
+		{"302 is followed without the option", http.StatusFound, false, []string{"GET "}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var got []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/start" {
+					http.Redirect(w, r, "/moved", tc.status)
+					return
+				}
+				body, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				defer mu.Unlock()
+				got = append(got, r.Method+" "+string(body))
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer srv.Close()
+			c := &Client{Vendor: "DEVIN", BaseURL: srv.URL, HTTP: srv.Client(), KeepRedirectMethod: tc.keep,
+				Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			err := c.Do(context.Background(), "release", http.MethodPost, "/start", nil, map[string]string{"id": "a"}, nil)
+			if Status(err) != tc.wantErr || (tc.wantErr == 0) != (err == nil) {
+				t.Fatalf("Do = %v, want status %d", err, tc.wantErr)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("destination requests = %q, want %q", got, tc.want)
+			}
+			if srv.Client().CheckRedirect != nil {
+				t.Fatal("the configured client was changed")
+			}
+		})
+	}
+}
+
+func TestClientKeepRedirectMethodLimitsRedirects(t *testing.T) {
+	stop := errors.New("configured policy")
+	for _, tc := range []struct {
+		name  string
+		check func(*http.Request, []*http.Request) error
+		calls int
+	}{
+		{"default limit", nil, maxRedirects},
+		{"configured policy", func(*http.Request, []*http.Request) error { return stop }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
+			}))
+			defer srv.Close()
+			hc := srv.Client()
+			hc.CheckRedirect = tc.check
+			c := &Client{Vendor: "DEVIN", BaseURL: srv.URL, HTTP: hc, KeepRedirectMethod: true}
+			err := c.Do(context.Background(), "release", http.MethodPost, "/start", nil, map[string]string{}, nil)
+			if err == nil || Status(err) != 0 {
+				t.Fatalf("Do = %v, want a transport error", err)
+			}
+			if tc.check != nil && !errors.Is(err, stop) {
+				t.Fatalf("Do = %v, want the configured policy error", err)
+			}
+			if got := int(calls.Load()); got != tc.calls {
+				t.Fatalf("requests = %d, want %d", got, tc.calls)
+			}
+		})
 	}
 }

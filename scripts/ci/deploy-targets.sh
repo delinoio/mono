@@ -222,6 +222,17 @@ build_static_sites() {
       echo "::error::The build of $name produced no $output directory."
       exit 1
     fi
+    # Reject unsupported entries here, before the artifact exists and before
+    # `deploy-servers` can start: `deploy-static-sites` runs the same check on
+    # the downloaded copy, but only after the servers are deployed, so a late
+    # failure would leave a partial deployment. Wrangler follows symlinks, and
+    # special files have no place in a site.
+    local unexpected
+    unexpected="$(find "$output" ! -type f ! -type d -print)"
+    if [[ -n "$unexpected" ]]; then
+      echo "::error::The build output of $name contains entries that are not regular files or directories: ${unexpected//$'\n'/, }"
+      exit 1
+    fi
     echo "::endgroup::"
   done 3<<< "$rows"
 }

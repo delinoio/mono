@@ -1,3 +1,17 @@
+diff --git a/dist/components/accordion/accordion.js b/dist/components/accordion/accordion.js
+index 0cf5fda6f59552a0f92c8ef8a774d45a48c8e2aa..ba4be104a4016009fd0bea5aeec40535352b3eff 100644
+--- a/dist/components/accordion/accordion.js
++++ b/dist/components/accordion/accordion.js
+@@ -360,6 +360,9 @@ var accordionPrimitive = /* @__PURE__ */ definePrimitive({
+           id: `${id}-trigger-${idPart(key)}`,
+           type: "button",
+           "aria-expanded": String(open),
++          // Server render: link the panel that is present in the page now, as
++          // the panel decides. `live` below keeps it in line after mount.
++          "aria-controls": open || state.exiting.includes(key) || state.keepMounted || state.hiddenUntilFound ? `${id}-panel-${idPart(key)}` : void 0,
+           // Also when the open item can't close, as the APG asks.
+           "aria-disabled": disabled || locked(state, key) ? "true" : void 0,
+           ...openAttrs(open),
 diff --git a/dist/components/avatar/avatar.d.ts b/dist/components/avatar/avatar.d.ts
 index d15d9361f1f2474633e588316b288a8d60339a42..008eb9437d9c4d696049bd6fca47f163df9ac5c3 100644
 --- a/dist/components/avatar/avatar.d.ts

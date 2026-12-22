@@ -439,6 +439,7 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 		return nil, s.Internal(ctx, "get github installation", err)
 	}
 	var retired, deleted []string
+	var released bool
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
@@ -452,7 +453,9 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 		}
 		var skip map[string]bool
 		if l.Configured() && cur.Active() {
-			retired, skip, err = l.retireUnlinkRunners(ctx, tx, cur)
+			var out unlinkRetirement
+			out, err = l.retireUnlinkRunners(ctx, tx, cur)
+			retired, skip, released = out.retired, out.skip, out.released
 			if err != nil {
 				return err
 			}
@@ -481,7 +484,9 @@ func (h *Handler) UnlinkGitHubInstallation(ctx context.Context, req *connect.Req
 	for _, id := range retired {
 		l.engine.DeleteSandboxOf(context.WithoutCancel(ctx), c.OrganizationID, id)
 	}
-	if err == nil || len(retired) > 0 {
+	// A committed removal marker frees pool capacity even when the runner
+	// could not be retired.
+	if err == nil || len(retired) > 0 || released {
 		s.WorkChanged(c.OrganizationID)
 	}
 	if err != nil {

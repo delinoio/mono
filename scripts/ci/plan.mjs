@@ -10,6 +10,7 @@ import {
   UnavailablePathPolicy,
 } from "./format-changed.mjs";
 import {
+  declaredReleaseDirectories,
   declaredReleaseInputs,
   releaseOnlyPackageDirs,
   taskPackageDirs,
@@ -322,6 +323,10 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // with `go:embed` are read by `TestGuestLicenseCopyMatchesTheSource`, which
 // pins the copy to the source, so a change to either file alone must select
 // the Go checks. The license of any other command stays unselected.
+// `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
+// the RPC table of the OwnSand protos contract, so a change to that document
+// alone must select the Go checks. Every other document under `docs/` stays
+// unselected.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -333,6 +338,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/package.json",
+  "docs/protos-ownsand-api-contract.md",
 ]);
 
 // The OwnSand macOS installer compiles and includes these files through cgo
@@ -464,12 +470,21 @@ export function plan(cwd, base, head) {
   // job, so a change, deletion or rename of one must run it. The diff lists
   // both sides of a rename (`--no-renames`).
   const releaseInputs = declaredReleaseInputs(repositoryRoot(cwd));
+  // Directories that a release symlink needs to resolve a later `..`. Deleting
+  // the last tracked file of one removes the directory from a clean checkout
+  // and the diff lists only that file, so match descendants on a slash boundary.
+  const releaseDirectories = [
+    ...declaredReleaseDirectories(repositoryRoot(cwd)),
+  ];
   const changesets = paths.some(
     (path) =>
       changesetInputs.has(path) ||
       path.startsWith(".changeset/") ||
       isWorkspaceManifest(path) ||
-      releaseInputs.has(path),
+      releaseInputs.has(path) ||
+      releaseDirectories.some(
+        (directory) => path === directory || path.startsWith(`${directory}/`),
+      ),
   );
   const go = paths.some(isGoInput);
   const rust = paths.some(isRustInput);

@@ -29,10 +29,15 @@ func TestSessionSyncAnchorsRootedPathToDriveRoot(t *testing.T) {
 	if err := json.Unmarshal([]byte(created.stdout), &session); err != nil || session.ID == "" {
 		t.Fatalf("decode created session %q: %v", created.stdout, err)
 	}
-	volume := filepath.VolumeName(f.wd)
+	// The rooted inputs come from an uncreated child of a test-owned temporary
+	// directory on the working directory's volume (f.wd is itself a temporary
+	// directory), so a directory that already exists at the drive root cannot
+	// change the result.
+	missing := filepath.Join(t.TempDir(), "missing")
+	rooted := strings.TrimPrefix(missing, filepath.VolumeName(missing))
 	for _, tt := range []struct{ name, arg, want string }{
-		{"backslash", `\sandrun-rooted-missing`, volume + `\sandrun-rooted-missing`},
-		{"slash", `/sandrun-rooted-missing`, volume + `\sandrun-rooted-missing`},
+		{"backslash", rooted, missing},
+		{"slash", filepath.ToSlash(rooted), missing},
 		{"relative control", `sandrun-relative-missing`, filepath.Join(f.wd, `sandrun-relative-missing`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

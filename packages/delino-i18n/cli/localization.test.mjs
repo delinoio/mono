@@ -916,6 +916,68 @@ test("code spans pair within one GFM table cell and never across cells or rows",
   assert.deepEqual(spans("one ` two\n\nthree ` four"), []);
 });
 
+test("one-column GFM tables need no pipe in the header or delimiter row", () => {
+  const spans = (text) =>
+    scanMarkdown(text).code.map((range) => text.slice(range.start, range.end));
+  const rows = "| Unmatched ` delimiter |\n| `[code](/guide)` |\n";
+  for (const head of [
+    "| Example |\n:---\n",
+    "Example\n|:---|\n",
+    "Example\n| --- |\n",
+    "Example\n---|\n",
+    "Example\n:---\n",
+    "Example\n---:\n",
+    "Example\n  :---:\n",
+    "intro\nExample\n:---\n",
+  ]) {
+    const source = head + rows;
+    assert.deepEqual(spans(source), ["`[code](/guide)`"], head);
+    assert.equal(localizeLinks(source, "ko", "en"), source, head);
+    validateTranslation(source, source.replace("delimiter", "repère"), true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replace("[code]", "[changed]"),
+          true,
+        ),
+      /protected code spans/u,
+      head,
+    );
+  }
+  // Body rows need no pipe either, also in a block quote and a list item.
+  assert.deepEqual(spans("Example\n:---\nx `\n`y`\n"), ["`y`"]);
+  assert.deepEqual(spans("> Example\n> :---\n> x `\n> `y`\n"), ["`y`"]);
+  assert.deepEqual(spans("- Example\n  :---\n  x `\n  `y`\n"), ["`y`"]);
+
+  // A lazy or indented line ends the table, so a span after it pairs across
+  // lines again.
+  for (const text of [
+    "> Example\n> :---\nx ` y\nz `\n",
+    "Example\n:---\nrow\n    x ` y\nz `\n",
+  ])
+    assert.deepEqual(spans(text), ["` y\nz `"], text);
+  // Controls: these are not tables, so a span still pairs across lines. A
+  // header row cannot be indented by four or more columns, a delimiter row
+  // cannot be lazy or indented, and its cell count must match the header.
+  for (const text of [
+    "intro\n    Example\n:---\nx ` y\nz `\n",
+    "Example\n    :---\nx ` y\nz `\n",
+    "> Example\n:---\nx ` y\nz `\n",
+    "a | b\n:--\nx ` y\nz `\n",
+  ])
+    assert.deepEqual(spans(text), ["` y\nz `"], text);
+  // A plain `---` line stays a Setext underline.
+  for (const text of ["Example\n---\n", "| Example |\n---\n"]) {
+    const scan = scanMarkdown(text);
+    assert.deepEqual(
+      scan.headings.map(({ level }) => level),
+      [2],
+      text,
+    );
+  }
+});
+
 test("Markdown protects full inline destinations, definitions and autolinks", () => {
   for (const link of [
     "[Guide](https://example.test/guide_(notes)/original)",
@@ -2164,6 +2226,156 @@ test("HTML comment text is excluded from link scanning and routing", () => {
       name,
     );
   }
+});
+
+// The lines of a CommonMark HTML block are raw HTML, so link-like text there
+// is no link. Each case holds `[draft](/not-a-page)` inside a block and the
+// real link `[Guide](/guide)` outside it.
+const HTML_BLOCK_LINKS = [
+  [
+    "closing tag before the blank line",
+    "<div>\n```\n</div>\n[draft](/not-a-page)\n\n# Title\n\n[Guide](/guide)\n",
+  ],
+  [
+    "references and autolinks",
+    "<div>\n[draft](/not-a-page)\n[ref]: /not-a-page\n<https://example.test/a>\n\n[Guide](/guide)\n",
+  ],
+  [
+    "block that interrupts a paragraph",
+    "[Guide](/guide)\n<section>\n[draft](/not-a-page)\n",
+  ],
+  [
+    "whitespace-only blank line",
+    "<div>\n[draft](/not-a-page)\n \t \n[Guide](/guide)\n",
+  ],
+  ["block quote exit", "> <div>\n> [draft](/not-a-page)\n[Guide](/guide)\n"],
+  ["list exit", "- <div>\n  [draft](/not-a-page)\n[Guide](/guide)\n"],
+  [
+    "blank line in a list item",
+    "- <div>\n  [draft](/not-a-page)\n\n  [Guide](/guide)\n",
+  ],
+  ["end of file", "[Guide](/guide)\n\n<div>\n[draft](/not-a-page)"],
+  [
+    "script with a blank line",
+    "<script>\n\n[draft](/not-a-page)\n</script>\n[Guide](/guide)\n",
+  ],
+  [
+    "text after a closing tag on its line",
+    "<pre></pre> [draft](/not-a-page)\n[Guide](/guide)\n",
+  ],
+  ["processing instruction", "<?x\n[draft](/not-a-page) ?>\n[Guide](/guide)\n"],
+  ["declaration", "<!X\n[draft](/not-a-page) >\n[Guide](/guide)\n"],
+  ["CDATA", "<![CDATA[\n[draft](/not-a-page) ]]>\n[Guide](/guide)\n"],
+  [
+    "complete tag alone on its line",
+    "<custom-el>\n[draft](/not-a-page)\n\n[Guide](/guide)\n",
+  ],
+];
+
+test("link-like text inside a raw HTML block is not a link", () => {
+  for (const [name, text] of HTML_BLOCK_LINKS) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+      name,
+    );
+    validateTranslation(text, text.replace("/not-a-page", "/other"), true);
+    assert.throws(
+      () =>
+        validateTranslation(text, text.replace("(/guide)", "(/other)"), true),
+      /protected links/u,
+      name,
+    );
+  }
+  // `<divx>` is no block-level name. Followed by text it starts no block, and
+  // alone on its line it cannot interrupt a paragraph.
+  for (const text of [
+    "<divx> [Guide](/guide)\n",
+    "text\n<divx>\n[Guide](/guide)\n",
+  ])
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("(/guide)", "(/ko/guide)"),
+      text,
+    );
+  // A heading, a link and a fence after the block keep their rules.
+  const after =
+    "<div>\n```\n[draft](/not-a-page)\n\n# Title {#id}\n\n[Guide](/guide)\n\n```md\n[Literal](/example)\n```\n";
+  validateTranslation(after, after.replace("Title", "Titre"), true);
+  assert.equal(
+    localizeLinks(after, "ko", "en"),
+    after.replace("(/guide)", "(/ko/guide)"),
+  );
+  assert.throws(
+    () => validateTranslation(after, after.replace("{#id}", "{#other}"), true),
+    /protected (heading IDs|placeholders)/u,
+  );
+  assert.throws(
+    () => validateTranslation(after, after.replace("Literal", "Changed"), true),
+    /protected code blocks/u,
+  );
+});
+
+test("the route check skips link-like text inside a raw HTML block", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source =
+    "# Setup\n\n<div>\n[draft](/not-a-page)\n</div>\n\n[Home](/)\n";
+  await writeFile(join(root, "docs/en/index.md"), source);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("[Home](/)", "[Home](/ko/)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
+test("comment-like text in an inline HTML tag starts no comment", () => {
+  const source =
+    'Read <span title="<!-- example">this</span> [Guide](/guide) <!-- real comment -->.';
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    source.replace("(/guide)", "(/ko/guide)"),
+  );
+  validateTranslation(source, source.replace("Read", "Lire"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("(/guide)", "(/other)"), true),
+    /protected links/u,
+  );
+  // A tag that spans lines, a tag in a heading and an escaped `<` start no
+  // comment either, and neither does a `<!--` inside a code span.
+  for (const text of [
+    "a <span\ntitle='<!--'> [Guide](/guide) <!-- [draft](/not-a-page) -->\n",
+    '# <a title="<!--">T</a> [Guide](/guide) <!-- [draft](/not-a-page) -->\n',
+    "a \\<!-- [Guide](/guide) -->\n",
+    "Text `<!--` [Guide](/guide) <!-- [draft](/not-a-page) -->\n",
+  ]) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("(/guide)", "(/ko/guide)"),
+      text,
+    );
+    validateTranslation(text, text.replace("/not-a-page", "/other"), true);
+  }
+  // A real comment that holds a tag stays one comment.
+  const comment =
+    'Text <!-- <b title="-->"> [Guide](/guide) <!-- <i> [draft](/not-a-page) -->\n';
+  assert.equal(
+    localizeLinks(comment, "ko", "en"),
+    comment.replace("(/guide)", "(/ko/guide)"),
+  );
 });
 
 test("link text after a comment still pairs and brackets in it do not", () => {
@@ -4159,25 +4371,28 @@ test(
     const other = await batchProject(t);
     const started = Promise.withResolvers();
     const release = Promise.withResolvers();
-    const running = generate(first, async (_locale, input) => {
-      started.resolve();
-      await release.promise;
-      return input;
-    });
-    try {
-      await started.promise;
-      await assert.rejects(
-        generate(
-          await loadProject(first.root),
-          async (_locale, input) => input,
-        ),
-        /already running/u,
-      );
-      assert.equal(await generate(other, async (_locale, input) => input), 81);
-    } finally {
-      release.resolve();
-      await running;
-    }
+    const result = await whilePaused(
+      { entered: started.promise, release: release.resolve },
+      generate(first, async (_locale, input) => {
+        started.resolve();
+        await release.promise;
+        return input;
+      }),
+      async () => {
+        await assert.rejects(
+          generate(
+            await loadProject(first.root),
+            async (_locale, input) => input,
+          ),
+          /already running/u,
+        );
+        assert.equal(
+          await generate(other, async (_locale, input) => input),
+          81,
+        );
+      },
+    );
+    assert.equal(result.error, undefined);
     assert.deepEqual((await inspect(await loadProject(first.root))).issues, []);
   },
 );
@@ -5282,6 +5497,40 @@ function pausedTranslator(failure) {
   };
 }
 
+// Converts a promise into one that never rejects, so a late rejection is never
+// unhandled and joining it cannot replace another failure.
+function settlement(promise) {
+  return promise.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
+}
+
+// Runs `body` while the generation sits in a paused translator. Entry is raced
+// against the generation settling, so a generation that rejects or completes
+// before the translator starts fails the test with its own error instead of
+// hanging. The translator is always released and the generator joined in
+// `finally`; the join never rejects, so it cannot replace the original failure.
+// Returns the settlement of the generation.
+async function whilePaused(paused, running, body) {
+  const outcome = settlement(running);
+  try {
+    const early = await Promise.race([
+      paused.entered.then(() => undefined),
+      outcome,
+    ]);
+    if (early && "error" in early) throw early.error;
+    if (early) {
+      throw new Error("generation completed before the translator was entered");
+    }
+    await body();
+  } finally {
+    paused.release();
+    await outcome;
+  }
+  return outcome;
+}
+
 async function rejectedWhileLocked(t, root, lock) {
   let calls = 0;
   await withOtherTemporaryRoot(t, async () => {
@@ -5313,18 +5562,14 @@ for (const failure of [false, true]) {
     const root = await lockProject(t);
     const lock = join(root, "i18n/.translation.lock");
     const first = pausedTranslator(failure);
-    const running = generate(await loadProject(root), first.translate, "ko");
-    // Settle the promise now so a late rejection is never unhandled.
-    const outcome = running.then(
-      (value) => ({ value }),
-      (error) => ({ error }),
+    const result = await whilePaused(
+      first,
+      generate(await loadProject(root), first.translate, "ko"),
+      async () => {
+        assert.equal((await stat(lock)).isDirectory(), true);
+        await rejectedWhileLocked(t, root, lock);
+      },
     );
-    await first.entered;
-    assert.equal((await stat(lock)).isDirectory(), true);
-    await rejectedWhileLocked(t, root, lock);
-
-    first.release();
-    const result = await outcome;
     // The lock is released on success and on a thrown failure.
     await assert.rejects(stat(lock), { code: "ENOENT" });
     if (failure) {
@@ -5350,16 +5595,19 @@ test("a generation in one app does not block another app", async (t) => {
   const root = await lockProject(t);
   const other = await lockProject(t);
   const first = pausedTranslator(false);
-  const running = generate(await loadProject(root), first.translate, "ko");
-  await first.entered;
-  assert.equal(
-    await withOtherTemporaryRoot(t, async () =>
-      generate(await loadProject(other), async (_l, input) => input, "ja"),
-    ),
-    1,
+  const result = await whilePaused(
+    first,
+    generate(await loadProject(root), first.translate, "ko"),
+    async () => {
+      assert.equal(
+        await withOtherTemporaryRoot(t, async () =>
+          generate(await loadProject(other), async (_l, input) => input, "ja"),
+        ),
+        1,
+      );
+    },
   );
-  first.release();
-  assert.equal(await running, 1);
+  assert.equal(result.value, 1);
 });
 
 test("a reference definition that only images use keeps its asset path", () => {

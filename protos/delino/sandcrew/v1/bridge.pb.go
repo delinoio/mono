@@ -323,7 +323,8 @@ const (
 	PermissionOutcome_PERMISSION_OUTCOME_UNSPECIFIED PermissionOutcome = 0
 	// An option was selected; PermissionResponse.option_id names it.
 	PermissionOutcome_PERMISSION_OUTCOME_SELECTED PermissionOutcome = 1
-	// The turn was cancelled before an answer.
+	// The permission request closed without a selected option. This can
+	// happen when the turn ends normally.
 	PermissionOutcome_PERMISSION_OUTCOME_CANCELLED PermissionOutcome = 2
 )
 
@@ -501,7 +502,9 @@ const (
 	AgentActivity_AGENT_ACTIVITY_IDLE AgentActivity = 2
 	// A turn runs.
 	AgentActivity_AGENT_ACTIVITY_WORKING AgentActivity = 3
-	// A turn waits for the answer to an ASK-mode permission request.
+	// A permission request awaits a human answer. This happens in ASK mode,
+	// and in AUTO_APPROVE mode when the request offers no allow option. The
+	// fallback keeps AUTO_APPROVE active.
 	AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION AgentActivity = 4
 )
 
@@ -635,7 +638,12 @@ type InputRejectionReason int32
 
 const (
 	InputRejectionReason_INPUT_REJECTION_REASON_UNSPECIFIED InputRejectionReason = 0
-	// The file is too large or does not parse as a BridgeInput.
+	// The input file is larger than 1 MiB, its protobuf JSON does not
+	// decode as a BridgeInput, its decoded input_id differs from the filename
+	// stem, or a field of a recognized input case fails validation (for
+	// example empty prompt text, an empty required ID, a missing mode target
+	// or an invalid permission mode). A decoded input with a matching ID and
+	// no recognized top-level case is UNSUPPORTED instead.
 	InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED InputRejectionReason = 1
 	// No pending permission request has the ID.
 	InputRejectionReason_INPUT_REJECTION_REASON_UNKNOWN_PERMISSION_REQUEST InputRejectionReason = 2
@@ -643,7 +651,8 @@ const (
 	InputRejectionReason_INPUT_REJECTION_REASON_UNKNOWN_OPTION InputRejectionReason = 3
 	// A cancel request arrived when no turn runs.
 	InputRejectionReason_INPUT_REJECTION_REASON_NO_ACTIVE_TURN InputRejectionReason = 4
-	// The input case is unknown or the agent does not support it.
+	// The decoded input has a matching ID but no recognized top-level input
+	// case, or the agent does not support the input.
 	InputRejectionReason_INPUT_REJECTION_REASON_UNSUPPORTED InputRejectionReason = 5
 )
 

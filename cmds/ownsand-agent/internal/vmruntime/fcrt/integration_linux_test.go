@@ -315,7 +315,7 @@ func testFirecrackerIntegration(t *testing.T, rootfsEnv string, diskSizing bool)
 	t.Cleanup(func() {
 		d.Close()
 		m.Close()
-		rt.Close()
+		closeRuntime(t, rt)
 	})
 	e := &env{t: t, m: m, d: d}
 	if diskSizing {

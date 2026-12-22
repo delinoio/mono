@@ -265,13 +265,24 @@ export function validateExec(input: {
   workingDirectory?: string;
   timeoutMs?: number;
 }): void {
-  if (input.command.length === 0 || input.command[0] === "") {
+  if (
+    input.command.length === 0 ||
+    input.command[0] === "" ||
+    input.command[0] === undefined
+  ) {
     throw new OwnSandValidationError(
       "command",
       "needs a program as its first element",
     );
   }
-  for (const argument of input.command) {
+  for (let index = 0; index < input.command.length; index++) {
+    // An array hole or a non-string element (reachable through a cast) is not
+    // a command argument. Reject it here: it would otherwise reach
+    // `isWellFormed` as `undefined` and throw a raw TypeError.
+    const argument: unknown = input.command[index];
+    if (typeof argument !== "string") {
+      throw new OwnSandValidationError("command", "elements must be strings");
+    }
     validateUtf8("command", argument);
   }
   for (const [key, value] of Object.entries(input.env ?? {})) {

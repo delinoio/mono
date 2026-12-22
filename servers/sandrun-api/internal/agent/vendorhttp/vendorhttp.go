@@ -50,6 +50,9 @@ const (
 	// DefaultCallTimeout bounds one unary call when the caller's context has
 	// no earlier deadline.
 	DefaultCallTimeout = 30 * time.Second
+	// maxRedirects is the redirect limit of net/http, which a client with its
+	// own CheckRedirect must apply itself.
+	maxRedirects = 10
 )
 
 const codexInvalidAPIKey = "invalid_api_key"
@@ -81,6 +84,12 @@ type Client struct {
 	// StreamErrorBodyTimeout limits reads after non-2xx stream headers.
 	// Zero selects DefaultCallTimeout.
 	StreamErrorBodyTimeout time.Duration
+	// KeepRedirectMethod stops a redirect that would change the request
+	// method (net/http turns a 301, 302 or 303 of a POST into a GET). The call
+	// returns the redirect answer as a *StatusError, because an answer to
+	// another method says nothing about the request. A 307 or 308 keeps the
+	// method and body and is followed.
+	KeepRedirectMethod bool
 }
 
 // StatusError is a vendor API answer that is not 2xx.
@@ -120,10 +129,28 @@ func AsStatus(err error) (*StatusError, bool) {
 }
 
 func (c *Client) httpClient() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
+	base := c.HTTP
+	if base == nil {
+		base = http.DefaultClient
 	}
-	return http.DefaultClient
+	if !c.KeepRedirectMethod {
+		return base
+	}
+	// A copy, so that the policy applies to this client only.
+	hc := *base
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.Method != via[0].Method {
+			return http.ErrUseLastResponse
+		}
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(req, via)
+		}
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		return nil
+	}
+	return &hc
 }
 
 func (c *Client) logger() *slog.Logger {

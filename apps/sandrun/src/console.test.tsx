@@ -7084,14 +7084,21 @@ describe("runner profiles", () => {
     const client = renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
       transport,
     });
-    await waitFor(() => expect(state.profileTokens).toEqual(["", "1"]));
+    await waitFor(() =>
+      expect(state.profileTokens).toEqual(["", MOCK_IDS.linuxProfile]),
+    );
 
     await act(() => refreshRunnerProfiles(client));
 
     expect(state.profileContinuationAborted).toBe(true);
     const list = await screen.findByRole("list", { name: "Runner profiles" });
     expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(1);
-    expect(state.profileTokens.slice(0, 4)).toEqual(["", "1", "", "1"]);
+    expect(state.profileTokens.slice(0, 4)).toEqual([
+      "",
+      MOCK_IDS.linuxProfile,
+      "",
+      MOCK_IDS.linuxProfile,
+    ]);
   });
 
   test("follows the token after a full second page to an empty terminal page", async () => {
@@ -7113,8 +7120,11 @@ describe("runner profiles", () => {
     const list = await screen.findByRole("list", { name: "Runner profiles" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(400);
-    expect(rows[0]?.textContent).toContain("codex-linux");
-    expect(rows[399]?.textContent).toContain("linux-build");
+    expect(rows[0]?.textContent).toContain("linux-build");
+    expect(rows[399]?.textContent).toContain("fixture-linux-");
+    // Each full page resumes after its last profile ID.
+    const [, second] = pages.map((page) => page.pageToken);
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
     expect(
       pages.map(({ organizationId, pageSize, pageToken }) => [
         organizationId,
@@ -7123,8 +7133,8 @@ describe("runner profiles", () => {
       ]),
     ).toEqual([
       [MOCK_IDS.acme, 200, ""],
-      [MOCK_IDS.acme, 200, "200"],
-      [MOCK_IDS.acme, 200, "400"],
+      [MOCK_IDS.acme, 200, second],
+      [MOCK_IDS.acme, 200, MOCK_IDS.lastProfile],
     ]);
   });
 
@@ -7194,7 +7204,8 @@ describe("runner profiles", () => {
       name: "Waiting requests",
     });
     expect(within(queue).getByText("linux-build")).toBeTruthy();
-    expect(pages).toEqual(["", "200", "", "200"]);
+    expect(pages[1]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(pages).toEqual(["", pages[1], "", pages[1]]);
     expect(selectedProfiles).toEqual([
       MOCK_IDS.linuxProfile,
       MOCK_IDS.linuxProfile,
@@ -12602,7 +12613,7 @@ describe("confirmation dialog requests", () => {
         await act(async () => calls[0].settle());
         await waitFor(() => expect(onListRefresh).toHaveBeenCalled());
         expect(window.location.pathname).toBe("/");
-        if (method === "RemoveMember") expect(reset).not.toHaveBeenCalled();
+        if (method === "RemoveMember") expect(reset).toHaveBeenCalledTimes(3);
       } finally {
         await act(async () => releaseList());
       }

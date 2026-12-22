@@ -4,10 +4,16 @@ package dbtest
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
@@ -114,23 +120,137 @@ func TestCleanupDropsGeneratedDatabase(t *testing.T) {
 	}
 }
 
+// databaseProbeTimeout bounds the connection and the query of one existence
+// check together. databaseProbeCloseTimeout bounds the connection cleanup.
+const (
+	databaseProbeTimeout      = 30 * time.Second
+	databaseProbeCloseTimeout = 5 * time.Second
+)
+
 func databaseExists(t *testing.T, admin, name string) bool {
 	t.Helper()
-	ctx := context.Background()
 	config, err := pgxpool.ParseConfig(admin)
 	if err != nil {
 		t.Fatal("parse the admin database configuration failed")
 	}
-	conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
+	exists, err := probeDatabase(t.Context(), config.ConnConfig, name, databaseProbeTimeout)
 	if err != nil {
-		t.Fatal("connect to the admin database failed")
-	}
-	defer func() { _ = conn.Close(ctx) }()
-	var exists bool
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
-		t.Fatalf("query pg_database: %v", err)
+		t.Fatal(err)
 	}
 	return exists
+}
+
+// probeDatabase reports whether pg_database lists name, within budget.
+func probeDatabase(ctx context.Context, config *pgx.ConnConfig, name string, budget time.Duration) (bool, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(probeCtx, config)
+	if err != nil {
+		return false, probeError("connect to the admin database", err)
+	}
+	defer func() {
+		closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), databaseProbeCloseTimeout)
+		defer cancelClose()
+		_ = conn.Close(closeCtx)
+	}()
+	var exists bool
+	if err := conn.QueryRow(probeCtx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		return false, probeError("query pg_database", err)
+	}
+	return exists, nil
+}
+
+// probeError names the failed operation. It omits the driver text, which can
+// hold the URL, the user or the host.
+func probeError(operation string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", operation, context.DeadlineExceeded)
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return fmt.Errorf("%s failed with SQLSTATE %s", operation, pgErr.Code)
+	}
+	return fmt.Errorf("%s failed", operation)
+}
+
+// Not parallel: t.Setenv, see TestPoolOptionQuerySeparators. The synthetic
+// server needs no database.
+func TestProbeDatabaseStalledServer(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
+	for _, tc := range []struct {
+		name string
+		// ready makes the server complete the startup, so that the query
+		// stalls instead of the connection.
+		ready     bool
+		operation string
+	}{
+		{name: "connect", operation: "connect to the admin database"},
+		{name: "query", ready: true, operation: "query pg_database"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			address := stalledPostgres(t, tc.ready)
+			config, err := pgx.ParseConfig("postgres://probe-user:probe-secret@" + address + "/db?sslmode=disable")
+			if err != nil {
+				t.Fatal("parse the synthetic database configuration failed")
+			}
+			// The outer deadline keeps a probe without its own budget from
+			// hanging the package.
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			start := time.Now()
+			_, err = probeDatabase(ctx, config, "accounts_test_stalled", time.Second)
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Errorf("probe took %v, want about its one second budget", elapsed)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("probe error = %v, want context.DeadlineExceeded", err)
+			}
+			if want := tc.operation + ": " + context.DeadlineExceeded.Error(); err.Error() != want {
+				t.Errorf("probe error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+// stalledPostgres listens on loopback and never answers. With ready, it first
+// accepts the startup of a connection and then answers no query.
+func stalledPostgres(t *testing.T, ready bool) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for the synthetic server: %v", err)
+	}
+	done := make(chan struct{})
+	var conns []net.Conn
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			conns = append(conns, conn)
+			if !ready || len(conns) > 1 {
+				continue
+			}
+			backend := pgproto3.NewBackend(conn, conn)
+			if _, err := backend.ReceiveStartupMessage(); err != nil {
+				continue
+			}
+			backend.Send(&pgproto3.AuthenticationOk{})
+			backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+			_ = backend.Flush()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+	return listener.Addr().String()
 }
 
 func TestFixtureMigrationModes(t *testing.T) {

@@ -89,6 +89,8 @@ import { useI18n } from "../i18n.ts";
 import {
   cancelUncachedList,
   refetchUnlessRetryableLaterPageFailed,
+  rejectedContinuationError,
+  useRejectedContinuation,
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
@@ -318,6 +320,11 @@ export function SandboxesPage() {
         : sum,
     0,
   );
+  // A rejected `page_token` fails the same way on every retry, so Show more
+  // gives way to a restart from the first page. The loaded rows stay until the
+  // restart succeeds.
+  const rejection = useRejectedContinuation(list);
+  const restartRejectedList = () => list.refetch({ cancelRefetch: false });
   // A failed "Show more" request is not a failed refresh of the list: the
   // loaded rows stay, and the error and its retry sit next to the button
   // (`QueryBoundary` would offer `refetch`, which reads the first page again
@@ -326,9 +333,14 @@ export function SandboxesPage() {
   // boundary's full-error path, like every other list.
   const nextPageFailed =
     list.isFetchNextPageError && !isTerminalError(list.error);
+  // The query keeps the rejected error while the restart is in flight.
+  const rejectionShown = rejection !== null && !isTerminalError(list.error);
   const boundaryQuery = {
     data: list.data,
-    error: nextPageFailed ? null : list.error,
+    error:
+      nextPageFailed || (rejection !== null && list.error === rejection)
+        ? null
+        : list.error,
     isPending: list.isPending,
     isFetching: list.isFetching,
     refetch: list.refetch,
@@ -508,10 +520,15 @@ export function SandboxesPage() {
                 </table>
               </TableRegion>
             )}
-            {nextPageFailed && !list.isFetchingNextPage ? (
+            {rejectionShown ? (
+              <ErrorNotice
+                error={rejectedContinuationError}
+                onRetry={restartRejectedList}
+              />
+            ) : nextPageFailed && !list.isFetchingNextPage ? (
               <ErrorNotice error={list.error} onRetry={requestNextPage} />
             ) : null}
-            {list.hasNextPage ? (
+            {list.hasNextPage && !rejectionShown ? (
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={list.isFetchingNextPage}

@@ -109,6 +109,7 @@ func WellFormed(kind SecretKind, value string) bool {
 	if prefix == "" || !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+secretEncodedLen {
 		return false
 	}
-	_, err := base64.RawURLEncoding.Strict().DecodeString(value[len(prefix):])
-	return err == nil
+	// The decoder skips CR and LF, so the decoded length must be checked too.
+	random, err := base64.RawURLEncoding.Strict().DecodeString(value[len(prefix):])
+	return err == nil && len(random) == secretRandomBytes
 }

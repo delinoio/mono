@@ -42,7 +42,7 @@ import {
   type UsageSummaryRow,
 } from "@delino/accounts-protos/v1/usage_pb";
 import { type UtcMonth, utcMonthOf } from "../format.ts";
-import { awaitDeferredCall } from "./form-submit-deferral.ts";
+import { awaitDeferredCall, deliverReply } from "./form-submit-deferral.ts";
 
 type Init<T> = Omit<T, "$typeName" | "$unknown">;
 
@@ -729,7 +729,9 @@ export function createFakeApi({
         record("GetBillingAccount", req);
         await awaitDeferredCall(api, "GetBillingAccount");
         await api.gates.get("GetBillingAccount");
-        return { billingAccount: view(load(req.billingAccountId).account) };
+        return deliverReply(api, "GetBillingAccount", {
+          billingAccount: view(load(req.billingAccountId).account),
+        });
       },
       async listBillingAccounts(req) {
         record("ListBillingAccounts", req);

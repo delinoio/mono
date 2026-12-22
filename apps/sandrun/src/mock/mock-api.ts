@@ -120,6 +120,7 @@ import {
 } from "../format.ts";
 import {
   MAX_DISK_GIB,
+  MAX_MACOS_WORKSPACE_PATH_BYTES,
   MAX_MEMORY_MIB,
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
@@ -172,6 +173,11 @@ export const MOCK_IDS = {
   codexProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
   claudeProfile: "0193b000-0000-7000-8000-0000000000b4",
+  /**
+   * The last profile of a list longer than three profiles. Its ID sorts after
+   * every generated UUID v7, so it stays on the last page of the ID cursor.
+   */
+  lastProfile: "ffffffff-ffff-7fff-8fff-ffffffffffff",
   codexIntegration: "0193b000-0000-7000-8000-0000000000c1",
   claudeIntegration: "0193b002-0000-7000-8000-0000000000c2",
   installation: "0193b000-0000-7000-8000-0000000000d1",
@@ -533,24 +539,24 @@ function seed(
       }),
     );
   }
+  // Lists are served in ascending profile ID order, so the insertion order of
+  // the generated profiles does not matter.
+  acme.profiles.unshift(linuxBuild);
   if (runnerProfileCount > 3) {
+    const generated = runnerProfileCount - acme.profiles.length;
     acme.profiles.push(
-      ...Array.from(
-        { length: runnerProfileCount - acme.profiles.length - 1 },
-        (_, index) =>
-          profile(MOCK_IDS.acme, {
-            runnerProfileId: uuidV7(),
-            name: `fixture-linux-${index + 1}`,
-            workloadKind: WorkloadKind.GITHUB_JOB,
-            guestOs: GuestOs.LINUX,
-            source: { case: "baseImage", value: GuestOs.LINUX },
-            priority: Priority.NORMAL,
-          }),
+      ...Array.from({ length: generated }, (_, index) =>
+        profile(MOCK_IDS.acme, {
+          runnerProfileId:
+            index === generated - 1 ? MOCK_IDS.lastProfile : uuidV7(),
+          name: `fixture-linux-${index + 1}`,
+          workloadKind: WorkloadKind.GITHUB_JOB,
+          guestOs: GuestOs.LINUX,
+          source: { case: "baseImage", value: GuestOs.LINUX },
+          priority: Priority.NORMAL,
+        }),
       ),
-      linuxBuild,
     );
-  } else {
-    acme.profiles.unshift(linuxBuild);
   }
   acme.requests.push(
     create(RequestSchema, {
@@ -1114,7 +1120,10 @@ function requireValidDisplayName(name: string, limit: number): void {
 export interface MockTransportOptions {
   /** The signed-in user. Default: `MOCK_USER`. */
   userId?: string;
-  /** The Acme runner profile count. Larger lists put linux-build last. */
+  /**
+   * The Acme runner profile count. Lists serve in ascending profile ID order,
+   * so a larger list ends with the fixed `MOCK_IDS.lastProfile` profile.
+   */
   runnerProfileCount?: number;
   /** Seeds the Acme dev profile path directly, including paths from older profiles. */
   acmeDevWorkspacePath?: string;
@@ -2425,7 +2434,7 @@ export function createMockTransport(
             req.workloadKind === WorkloadKind.UNSPECIFIED ||
             p.workloadKind === req.workloadKind,
         );
-        const p = page(items, req, true);
+        const p = idCursorPage(items, req, (x) => x.runnerProfileId);
         return { profiles: p.items, nextPageToken: p.nextPageToken };
       },
       updateRunnerProfile(req) {
@@ -2441,6 +2450,9 @@ export function createMockTransport(
           );
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
+        // Mirrors applyUpdate of sandrun-api: the guest OS that the update
+        // would leave is checked before the mask is applied.
+        checkGuestOs(paths.includes("guest_os") ? input.guestOs : p.guestOs);
         if (
           paths.includes("workload_kind") ||
           paths.includes("agent_integration_id")
@@ -3197,6 +3209,17 @@ export const WINDOWS_PROFILE_MESSAGE =
   "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
 
 /**
+ * Mirrors Rules.CheckGuestOS of sandrun-api, which runs before every other
+ * field check. OwnSand Windows guests require NONE networking and SandRun
+ * requires OUTBOUND, so a Windows profile can never start. Remove this check
+ * when sandrun-api accepts WINDOWS profiles again.
+ */
+function checkGuestOs(guestOs: GuestOs): void {
+  if (guestOs === GuestOs.WINDOWS)
+    throw new ConnectError(WINDOWS_PROFILE_MESSAGE, Code.InvalidArgument);
+}
+
+/**
  * The guest OSes that an AGENT_SESSION profile of a vendor may use. It mirrors
  * Rules.AgentGuestOSes of sandrun-api; the OpenAI Codex list is the verified
  * list that the forms read too.
@@ -3247,6 +3270,7 @@ function validateProfile(
     return duration.seconds * 1_000n + BigInt(duration.nanos / 1_000_000);
   }
 
+  checkGuestOs(p.guestOs);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.name) || p.name.length > 40)
     fail("name must be lowercase kebab-case with 1 to 40 characters");
   if (p.workloadKind === WorkloadKind.UNSPECIFIED)
@@ -3276,10 +3300,6 @@ function validateProfile(
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
   if (GuestOsSchema.value[p.guestOs] === undefined)
     fail("invalid guest_os: must be LINUX, MACOS or WINDOWS");
-  // Mirrors the API: OwnSand Windows guests require NONE networking and
-  // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
-  // this check when sandrun-api accepts WINDOWS profiles again.
-  if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
   let vendor: AgentVendor | undefined;
   if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
     // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
@@ -3303,7 +3323,12 @@ function validateProfile(
     p.workloadKind === WorkloadKind.DEV_SESSION &&
     workspacePathIssue(p.guestOs, p.workspacePath) !== undefined
   )
-    fail("invalid workspace_path: must be a valid absolute path for guest_os");
+    // Mirrors Rules.Validate, which names the macOS total limit.
+    fail(
+      p.guestOs === GuestOs.MACOS
+        ? `invalid workspace_path: must be a valid absolute path for guest_os, at most ${MAX_MACOS_WORKSPACE_PATH_BYTES} UTF-8 bytes in total on MACOS`
+        : "invalid workspace_path: must be a valid absolute path for guest_os",
+    );
   if (![Priority.HIGH, Priority.NORMAL, Priority.LOW].includes(p.priority))
     fail("invalid priority: must be HIGH, NORMAL or LOW");
   let source = p.source;

@@ -30,7 +30,7 @@ import {
   takeEntryInputFromAddress,
 } from "./entry.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
-import { takeSecretFromAddress } from "./invitation.ts";
+import { secretFromFragment, takeSecretFromAddress } from "./invitation.ts";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
 import { AuditPage } from "./pages/audit.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
@@ -237,13 +237,23 @@ function EntryRoute({
   // for the language catalog. Use that capture only until an entry route
   // has mounted once; a later mount reads the address again, which no
   // longer carries the values.
-  const [input, setInput] = useState<EntryInput | undefined>(() =>
-    initialEntry !== undefined &&
-    !initialEntry.claimed &&
-    initialEntry.id === id
-      ? initialEntry.input
-      : undefined,
-  );
+  const [input, setInput] = useState<EntryInput | undefined>(() => {
+    if (
+      initialEntry === undefined ||
+      initialEntry.claimed ||
+      initialEntry.id !== id
+    ) {
+      return undefined;
+    }
+    // A newer invitation link can reach the address during that wait, so it
+    // wins over the capture. Only read it here; the effect below removes it,
+    // and the invitation page takes its first value from this state.
+    if (id === RouteId.Invitation) {
+      const newerSecret = secretFromFragment(window.location.hash);
+      if (newerSecret !== undefined) return { invitationSecret: newerSecret };
+    }
+    return initialEntry.input;
+  });
 
   useLayoutEffect(() => {
     if (initialEntry !== undefined) initialEntry.claimed = true;

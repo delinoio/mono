@@ -142,7 +142,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
     return <SignIn configured={false} />;
   }
   if (auth.isLoading) {
-    return null;
+    return <Loading label={t("common.loading")} />;
   }
   if (!auth.isAuthenticated) {
     return <SignIn configured={configured} />;

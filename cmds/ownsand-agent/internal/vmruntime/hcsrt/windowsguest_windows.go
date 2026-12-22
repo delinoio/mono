@@ -205,6 +205,24 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 	if err := ctx.Err(); err != nil {
 		return vmSpec{}, 0, err
 	}
+	// An imported snapshot supplies disk.vhdx. A differencing disk names its
+	// parent in the file, and opening it without NO_PARENTS would make the
+	// agent open that path (for example a UNC path) with its own account.
+	// Check the type, without opening parents, before anything else opens the
+	// copy.
+	subtype, err := ops.vhdxSubtype(disk)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return vmSpec{}, 0, ctxErr
+	}
+	if err != nil {
+		return vmSpec{}, 0, fmt.Errorf("hcsrt: check the Windows disk type: %w", err)
+	}
+	if st := vhdProviderSubtype(subtype); st != vhdProviderSubtypeFixed && st != vhdProviderSubtypeDynamic {
+		r.logger.Warn("Windows disk type rejected", "sandbox_id", spec.SandboxID, "from_snapshot", spec.Snapshot != nil,
+			"provider_subtype", subtype)
+		return vmSpec{}, 0, fmt.Errorf("%w: the Windows disk must be a fixed or dynamic VHDX, not provider subtype %d",
+			vmruntime.ErrUnsupported, subtype)
+	}
 	size, err := ops.growVHDX(disk, spec.Resources.GetDiskGib()<<30)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return vmSpec{}, 0, ctxErr

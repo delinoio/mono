@@ -27,8 +27,10 @@ type p2pConfig struct {
 	// before the final setup wait.
 	gateDataChannelOpen func(context.Context, *webrtc.PeerConnection, <-chan struct{}) <-chan struct{}
 	// setupDone lets tests close the handle or end the caller context after
-	// a session setup ends and before the handle can install the session.
-	setupDone func()
+	// a session setup ends and before the handle can install the session. It
+	// receives the setup result, so a test can check that the setup produced
+	// a live session before it triggers the shutdown event.
+	setupDone func(sess *p2pSession, err error)
 	// now replaces time.Now for the setup deadline check. Tests advance it
 	// past the setup window to model a timer callback that has not run yet.
 	now func() time.Time

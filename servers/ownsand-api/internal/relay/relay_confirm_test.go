@@ -354,15 +354,53 @@ func TestConfirmedWriteContextCanceledAfterStreamCloseWake(t *testing.T) {
 	}
 }
 
+// expiryContext is a test-controlled context. Deadline reports a fixture
+// deadline, and the context ends with context.DeadlineExceeded only when the
+// test calls expire. No real timer decides when the forwarding deadline passes.
+type expiryContext struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	mu       sync.Mutex
+	err      error
+}
+
+func newExpiryContext(parent context.Context, deadline time.Time) *expiryContext {
+	return &expiryContext{Context: parent, deadline: deadline, done: make(chan struct{})}
+}
+
+func (c *expiryContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *expiryContext) Done() <-chan struct{} { return c.done }
+
+func (c *expiryContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *expiryContext) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+}
+
 // A confirmed send that completes before the forwarding deadline stays
 // successful when the connection lock delays the acceptance bookkeeping past
 // that deadline: the writer publishes the result before it takes the lock.
+//
+// The forwarding deadline is a fixture. The test decides when it passes, so
+// scheduling delays during the setup cannot change the order of the transport
+// completion and the expiry. Real time only bounds the waits of the test.
 func TestSendConfirmedSucceedsWhenBookkeepingWaitsPastTheDeadline(t *testing.T) {
 	t.Parallel()
-	const forwardingBudget = 50 * time.Millisecond
-	deadline := time.Now().Add(forwardingBudget)
-	ctx, cancel := context.WithDeadline(t.Context(), deadline)
-	defer cancel()
+	// The deadline is far in the future, so a result that the writer
+	// completes during the test is always on time for the waiter.
+	deadline := time.Now().Add(time.Hour)
+	ctx := newExpiryContext(t.Context(), deadline)
 	c := NewConn(t.Context(), "device", 1, testLimits)
 	s := openStream(t, c)
 	frame := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
@@ -373,24 +411,66 @@ func TestSendConfirmedSucceedsWhenBookkeepingWaitsPastTheDeadline(t *testing.T) 
 	c.mu.Lock()
 	release := sync.OnceFunc(c.mu.Unlock)
 	defer release()
+	gate := make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
 	writerDone := make(chan error, 1)
+	sentAtCh := make(chan time.Time, 1)
 	go func() {
-		writerDone <- c.sendMeasured(outFrame{frame: frame}, func(*ownsandv1.DataFrame) error { return nil })
+		<-gate
+		writerDone <- c.sendMeasured(outFrame{frame: frame}, func(*ownsandv1.DataFrame) error {
+			sentAtCh <- time.Now()
+			return nil
+		})
 	}()
+	// fail ends the test as failed. It first releases the lock so that the
+	// writer, which waits for c.mu after the publication, can finish before
+	// the test joins it. Real time bounds every wait of the fixture.
+	fail := func(format string, args ...any) {
+		t.Helper()
+		release()
+		openGate()
+		select {
+		case <-writerDone:
+		case <-time.After(confirmTimeout):
+			t.Errorf("the writer did not return after the lock release")
+		}
+		t.Fatalf(format, args...)
+	}
+	// The writer starts late: the forwarding context stays live until the
+	// test signals expiry.
+	if err := ctx.Err(); err != nil {
+		fail("forwarding context ended with %v before the writer started, want it live", err)
+	}
+	openGate()
 	// The transport finished before the deadline, while the lock is held.
+	publishDeadline := time.Now().Add(confirmTimeout)
 	for len(w.done) == 0 {
-		if !time.Now().Before(deadline) {
-			t.Fatal("the writer did not publish the send result before the forwarding deadline")
+		if !time.Now().Before(publishDeadline) {
+			fail("the writer did not publish the send result while the connection lock was held")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	<-ctx.Done()
+	sentAt := <-sentAtCh // The stub ran before the writer published the result.
+	if !sentAt.Before(deadline) {
+		fail("transport send completed at %v, want it before the forwarding deadline %v", sentAt, deadline)
+	}
+	if err := ctx.Err(); err != nil {
+		fail("forwarding context ended with %v before the test signaled expiry, want it live", err)
+	}
+	// Expiry and the buffered on-time result are both observable now, and the
+	// lock is still held.
+	ctx.expire()
 	if err := w.wait(ctx); err != nil {
-		t.Fatalf("SendConfirmed wait = %v, want success after an on-time send", err)
+		fail("SendConfirmed wait = %v, want success after an on-time send", err)
 	}
 	release()
-	if err := <-writerDone; err != nil {
-		t.Fatalf("transport send = %v, want success", err)
+	select {
+	case err := <-writerDone:
+		if err != nil {
+			t.Fatalf("transport send = %v, want success", err)
+		}
+	case <-time.After(confirmTimeout):
+		t.Fatal("the writer did not return after the lock release")
 	}
 	c.mu.Lock()
 	window := s.acceptance.window
