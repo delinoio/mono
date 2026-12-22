@@ -7,15 +7,21 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 	"weak"
 
+	"connectrpc.com/connect"
 	"github.com/Microsoft/go-winio"
 	"github.com/Microsoft/go-winio/pkg/guid"
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // newTestHvConn returns an hvConn over a TCP loopback socket, and the peer of
@@ -269,6 +275,67 @@ func TestHvConnClassifiesCanceledOperationsOfAHyperVSocket(t *testing.T) {
 	}
 	if err := <-result; !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("read at close: error = %v, want net.ErrClosed", err)
+	}
+}
+
+// readyService answers CheckReady with a fixed helper version.
+type readyService struct {
+	ownsandv1connect.UnimplementedGuestServiceHandler
+}
+
+func (readyService) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+	return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: "loopback"}), nil
+}
+
+// The guest helper connection runs HTTP/2 over the Hyper-V socket that
+// dialPort connects, so this test uses a loopback Hyper-V connection.
+func TestGuestHelperRequestsUseTheDialedHyperVSocket(t *testing.T) {
+	t.Parallel()
+	// A random vsock port keeps the service ID of this listener private to this
+	// test run.
+	id, err := guid.NewV4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := id.Data1
+	listener, err := winio.ListenHvsock(&winio.HvsockAddr{VMID: winio.HvsockGUIDLoopback(), ServiceID: winio.VsockServiceID(port)})
+	if err != nil {
+		t.Skipf("Hyper-V sockets are not available: %v", err)
+	}
+	path, handler := ownsandv1connect.NewGuestServiceHandler(readyService{})
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{Handler: mux, Protocols: &protocols, ReadHeaderTimeout: 5 * time.Second}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = server.Serve(listener)
+	}()
+	t.Cleanup(func() {
+		_ = server.Close()
+		<-served
+	})
+
+	v := newDialTestVM()
+	v.runtimeID = winio.HvsockGUIDLoopback()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	probe, err := v.dialPort(ctx, port)
+	if err != nil {
+		t.Skipf("Hyper-V loopback connections are not available: %v", err)
+	}
+	_ = probe.Close()
+
+	client := guestclient.New(func(ctx context.Context) (net.Conn, error) { return v.dialPort(ctx, port) })
+	defer client.Close()
+	// The second request reuses the pooled connection.
+	for range 2 {
+		resp, err := client.CheckReady(ctx)
+		if err != nil || resp.GetHelperVersion() != "loopback" {
+			t.Fatalf("CheckReady = %v, %v", resp, err)
+		}
 	}
 }
 
