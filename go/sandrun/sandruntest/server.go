@@ -61,6 +61,10 @@ type Server struct {
 	APIKey      string
 	// UserID is the user associated with all accepted credentials.
 	UserID string
+	// AllowWindowsGuests lets CreateDevSession create a session from a WINDOWS
+	// profile, so tests can exercise Windows guest behavior. The default,
+	// false, rejects the profile with failed_precondition, as sandrun-api does.
+	AllowWindowsGuests bool
 	// ExecStreamEventLimit ends every exec and attach stream with an OK
 	// status after this many events, like the 14-minute limit of sandrun-api.
 	// Zero means no limit.
