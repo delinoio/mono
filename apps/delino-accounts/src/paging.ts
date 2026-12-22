@@ -37,6 +37,18 @@ export function isReadOnBlocked(query: {
   return query.fetchStatus !== "idle" || query.isRefetchError;
 }
 
+/**
+ * Whether the last loaded page of a list returned an empty token, which is the
+ * only end of a list. A page can be empty and still have a next page, so a
+ * list without rows is not an empty list before this. A repeated token does
+ * not end the list either; it is a pagination failure.
+ */
+export function isListExhausted(
+  data: { pages: readonly { nextPageToken: string }[] } | undefined,
+): boolean {
+  return data?.pages.at(-1)?.nextPageToken === "";
+}
+
 /** The state of a list that is read through all of its pages. */
 export interface AllPages<Item> {
   /** Every item that has loaded, in server order, without duplicates. */
@@ -57,6 +69,12 @@ export interface AllPages<Item> {
   refreshError: unknown;
   /** The list continues, so a later page is loading or has not loaded. */
   isLoadingMore: boolean;
+  /**
+   * The server ended the list with an empty token. A list without items shows
+   * its empty state only then, because a page without items can have a next
+   * page.
+   */
+  isExhausted: boolean;
   /**
    * A request for a later page failed. The items of the earlier pages stay
    * and `retryContinuation` resumes at the failed page.
@@ -323,6 +341,10 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   const items = recovering ? recoveryItems : loadedItems;
   return {
     items,
+    // A recovery still shows the rows of the failed chain, whose end the
+    // server has not reported.
+    isExhausted:
+      !recovering && isListExhausted(data && { pages: data.pages.map(read) }),
     isPending: query.isPending,
     isFetching: fetchStatus === "fetching",
     error: query.isLoadingError ? query.error : undefined,

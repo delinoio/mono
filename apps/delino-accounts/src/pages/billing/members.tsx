@@ -413,56 +413,58 @@ function Invitations() {
         <Loading label={t("invitations.loading")} />
       ) : list.error ? (
         <ErrorNotice error={list.error} onRetry={list.refetch} />
-      ) : list.items.length === 0 ? (
+      ) : list.items.length === 0 && list.isExhausted ? (
         <Empty title={t("invitations.empty")} />
       ) : (
         <>
-          <ul className="list" role="list" aria-label={t("invitations.list")}>
-            {list.items.map((i) => (
-              <li key={i.invitationId} className="list-row">
-                <div className="list-main">
-                  <span className="list-title">{i.email}</span>
-                  <span className="muted">
-                    {t("invitations.details", {
-                      role: t(labels.role(i.role)),
-                      date: formatDate(i.expireTime, lang),
-                    })}
-                  </span>
-                </div>
-                <Button
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  pendingAnnouncement={t("common.loading")}
-                  onClick={async () => {
-                    try {
-                      await revoke.mutateAsync({
-                        billingAccountId,
-                        invitationId: i.invitationId,
-                      });
-                      revokeFailure.clear();
-                      toast.success(
-                        currentI18n.current.t("invitations.revoked"),
-                      );
-                    } catch (error) {
-                      revokeFailure.report(error);
-                      if (
-                        error instanceof ConnectError &&
-                        error.code === Code.FailedPrecondition
-                      ) {
-                        // A continuation cannot refresh the stale first page.
-                        void queryClient.refetchQueries(
-                          invitationList(billingAccountId),
-                          { cancelRefetch: true },
+          {list.items.length > 0 ? (
+            <ul className="list" role="list" aria-label={t("invitations.list")}>
+              {list.items.map((i) => (
+                <li key={i.invitationId} className="list-row">
+                  <div className="list-main">
+                    <span className="list-title">{i.email}</span>
+                    <span className="muted">
+                      {t("invitations.details", {
+                        role: t(labels.role(i.role)),
+                        date: formatDate(i.expireTime, lang),
+                      })}
+                    </span>
+                  </div>
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    size={ButtonSize.Small}
+                    pendingAnnouncement={t("common.loading")}
+                    onClick={async () => {
+                      try {
+                        await revoke.mutateAsync({
+                          billingAccountId,
+                          invitationId: i.invitationId,
+                        });
+                        revokeFailure.clear();
+                        toast.success(
+                          currentI18n.current.t("invitations.revoked"),
                         );
+                      } catch (error) {
+                        revokeFailure.report(error);
+                        if (
+                          error instanceof ConnectError &&
+                          error.code === Code.FailedPrecondition
+                        ) {
+                          // A continuation cannot refresh the stale first page.
+                          void queryClient.refetchQueries(
+                            invitationList(billingAccountId),
+                            { cancelRefetch: true },
+                          );
+                        }
                       }
-                    }
-                  }}
-                >
-                  {t("invitations.revoke")}
-                </Button>
-              </li>
-            ))}
-          </ul>
+                    }}
+                  >
+                    {t("invitations.revoke")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <MorePages pages={list} />
         </>
       )}
