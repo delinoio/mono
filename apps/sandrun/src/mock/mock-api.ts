@@ -1009,6 +1009,68 @@ function activeRequestPage(items: Request[], req: PageRequest) {
   return cursorPage(items, size, requestPageToken);
 }
 
+/** Orders ended requests: newest end first, then by ID. */
+function compareEndedOrder(a: EndedPosition, b: EndedPosition): number {
+  return (
+    compareTimestamps(b.endedAt, a.endedAt) ||
+    a.requestId.localeCompare(b.requestId)
+  );
+}
+
+type EndedPosition = Pick<Request, "endedAt" | "requestId">;
+
+/** The part of a mixed request list that a page boundary is in. */
+enum RequestSection {
+  Open = "o",
+  Ended = "e",
+}
+
+function mixedRequestPageToken(request: Request): string {
+  if (!TERMINAL_REQUEST_STATES.has(request.state)) {
+    const { priority, queuedAt, requestId } = request;
+    return `m1:${RequestSection.Open}:${priority}:${queuedAt?.seconds ?? 0n}:${queuedAt?.nanos ?? 0}:${requestId}`;
+  }
+  const { endedAt, requestId } = request;
+  return `m1:${RequestSection.Ended}:${endedAt?.seconds ?? 0n}:${endedAt?.nanos ?? 0}:${requestId}`;
+}
+
+/** Whether a request sorts after the boundary of an `m1` page token. */
+function requestsAfter(token: string): (request: Request) => boolean {
+  const openPrefix = `m1:${RequestSection.Open}:`;
+  if (token.startsWith(openPrefix)) {
+    const boundary = requestPageBoundary(
+      `q1:${token.slice(openPrefix.length)}`,
+    );
+    // Every ended request follows the open part, also one that ended after
+    // the token was issued.
+    return (r) =>
+      TERMINAL_REQUEST_STATES.has(r.state) ||
+      compareQueueOrder(r, boundary) > 0;
+  }
+  const match = /^m1:e:(-?[0-9]{1,19}):([0-9]{1,9}):(.+)$/s.exec(token);
+  if (match === null) throw invalidPageToken();
+  const [, seconds, nanos, requestId] = match;
+  const boundary: EndedPosition = {
+    endedAt: create(TimestampSchema, {
+      seconds: BigInt(seconds),
+      nanos: Number(nanos),
+    }),
+    requestId,
+  };
+  return (r) =>
+    TERMINAL_REQUEST_STATES.has(r.state) && compareEndedOrder(r, boundary) > 0;
+}
+
+/**
+ * Pages open requests followed by ended ones. The token is a sort key, so a
+ * request that ends between pages does not shift the rows after it.
+ */
+function mixedRequestPage(items: Request[], req: PageRequest) {
+  const size = listPageSize(req.pageSize);
+  if (req.pageToken !== "") items = items.filter(requestsAfter(req.pageToken));
+  return cursorPage(items, size, mixedRequestPageToken);
+}
+
 function activeRunnerPage(items: Runner[], req: PageRequest) {
   const size = listPageSize(req.pageSize);
   const prefix = "r1:";
@@ -2621,11 +2683,7 @@ export function createMockTransport(
         const ended = includeEnded
           ? org.requests
               .filter((r) => TERMINAL_REQUEST_STATES.has(r.state))
-              .sort(
-                (a, b) =>
-                  compareTimestamps(b.endedAt, a.endedAt) ||
-                  a.requestId.localeCompare(b.requestId),
-              )
+              .sort(compareEndedOrder)
           : [];
         const runnerProfileId = normalizeRunnerProfileFilter(
           req.runnerProfileId,
@@ -2636,9 +2694,14 @@ export function createMockTransport(
             (req.kind === WorkloadKind.UNSPECIFIED || r.kind === req.kind) &&
             (!hasStateFilter || req.states.includes(r.state)),
         );
-        const p = includeEnded
-          ? page(items, req)
-          : activeRequestPage(items, req);
+        const mixed =
+          !hasStateFilter ||
+          req.states.some((state) => !TERMINAL_REQUEST_STATES.has(state));
+        const p = !includeEnded
+          ? activeRequestPage(items, req)
+          : mixed
+            ? mixedRequestPage(items, req)
+            : page(items, req);
         return { requests: p.items, nextPageToken: p.nextPageToken };
       },
       getRequest(req) {
