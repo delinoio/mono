@@ -363,6 +363,215 @@ func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
 	}
 }
 
+// setEmptyDACL gives path a present, unprotected DACL without entries.
+// SetKernelObjectSecurity stores the descriptor as written, while the
+// SetNamedSecurityInfo family adds the inherited entries of the parent. The
+// auto-inherit request keeps the list marked as inheriting; without it Windows
+// reports the empty list as protected.
+func setEmptyDACL(t *testing.T, path string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString("D:AI")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sd.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := openStateEntry(path, windows.WRITE_DAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if err := windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, sd); err != nil {
+		t.Fatal(err)
+	}
+	aces, protected := dacl(t, path)
+	if protected || len(aces) != 0 {
+		t.Fatalf("%s: protected %v with %d ACEs, want an empty unprotected DACL", path, protected, len(aces))
+	}
+}
+
+// openForRead opens path for reading without backup semantics, so an enabled
+// backup privilege cannot bypass the DACL.
+func openForRead(t *testing.T, path string) error {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, shareReadWrite, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return err
+	}
+	return windows.CloseHandle(h)
+}
+
+// The walk of Open repairs a trusted file or directory whose DACL is present,
+// unprotected and empty. Such a DACL denies all access, and it has no entry
+// that marks it as noncompliant. Another child keeps its allowed explicit
+// entry. The test trusts the test user in addition to SYSTEM and
+// Administrators, so it needs no elevation.
+func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
+	user, _, err := processIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPrincipals(user, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.trusted = append(p.trusted, user)
+	root := t.TempDir()
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: fileAllAccess,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       inheritFlags,
+		Trustee:           trustee(user),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(root, IdentityFile)
+	directory := filepath.Join(root, "directory")
+	record := filepath.Join(directory, "record.json")
+	other := filepath.Join(root, "other.json")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{identity, record, other} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addExplicitACE(t, other, p.vmGroup, vmacl.ReadExecute, windows.NO_INHERITANCE)
+	otherBefore := securityDescriptorString(t, other)
+	setEmptyDACL(t, identity)
+	setEmptyDACL(t, directory)
+	if err := openForRead(t, identity); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("read with an empty DACL = %v, want access denied", err)
+	}
+
+	if err := resetChildren(root, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{identity, record} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != "fixture" {
+			t.Fatalf("%s after the repair = %q, %v", path, b, err)
+		}
+	}
+	for _, path := range []string{identity, directory} {
+		aces, protected := dacl(t, path)
+		if protected || len(aces) != 1 || !aces[0].inherited || aces[0].sid == nil || !aces[0].sid.Equals(user) {
+			t.Fatalf("%s: protected %v, entries %+v, want the inherited entry of the parent", path, protected, aces)
+		}
+	}
+	if after := securityDescriptorString(t, other); after != otherBefore {
+		t.Fatalf("the repair changed another child from %q to %q", otherBefore, after)
+	}
+	before := securityDescriptorString(t, identity)
+	if err := resetChildren(root, p); err != nil {
+		t.Fatal(err)
+	}
+	if after := securityDescriptorString(t, identity); after != before {
+		t.Fatalf("a second walk changed the security descriptor from %q to %q", before, after)
+	}
+}
+
+// The open for an empty DACL does not apply to an entry that denies access
+// through its entries.
+func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
+	user, _, err := processIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPrincipals(user, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), IdentityFile)
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: windows.READ_CONTROL,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee:           trustee(user),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, _, err := openStateEntry(path, windows.READ_CONTROL); err == nil {
+		windows.CloseHandle(h)
+		t.Skip("an enabled backup privilege bypasses the DACL")
+	}
+	before := securityDescriptorString(t, path)
+	if _, err := resetChild(path, p, false); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("resetChild = %v, want access denied", err)
+	}
+	if after := securityDescriptorString(t, path); after != before {
+		t.Fatalf("resetChild changed the security descriptor from %q to %q", before, after)
+	}
+}
+
+// Open restores access to identity.json when its DACL is empty below a state
+// root that is already compliant, and another child keeps its allowed explicit
+// entry.
+func TestOpenRepairsEmptyChildDACL(t *testing.T) {
+	requireTrustedProcess(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveIdentity(&Identity{DeviceID: "d", PrivateKeySeed: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	vmGroup, err := windows.StringToSid(vmacl.GroupSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernel := s.Path(ImagesDir, "vmlinux")
+	if err := os.WriteFile(kernel, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addExplicitACE(t, kernel, vmGroup, vmacl.ReadExecute, windows.NO_INHERITANCE)
+	identity := s.Path(IdentityFile)
+	setEmptyDACL(t, identity)
+
+	for i := 0; i < 2; i++ {
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatalf("Open %d: %v", i, err)
+		}
+		if id, err := s.LoadIdentity(); err != nil || id.DeviceID != "d" {
+			t.Fatalf("Open %d: load the identity: %v", i, err)
+		}
+		aces, protected := dacl(t, identity)
+		if protected {
+			t.Errorf("Open %d: identity.json has a protected DACL", i)
+		}
+		assertOnlyTrusted(t, identity, aces)
+		for _, a := range aces {
+			if !a.inherited {
+				t.Errorf("Open %d: identity.json has an explicit ACE for %s", i, a.sid)
+			}
+		}
+		if kAces, _ := dacl(t, kernel); !hasSID(kAces, vmGroup) {
+			t.Errorf("Open %d: the kernel lost its explicit worker group entry", i)
+		}
+	}
+}
+
 // Wiping the local data recreates the subdirectories with the inherited
 // entries.
 func TestWipeLocalDataKeepsACL(t *testing.T) {
