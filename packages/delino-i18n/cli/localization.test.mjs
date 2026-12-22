@@ -2279,6 +2279,43 @@ test("the route check skips link-like text inside a raw HTML block", async (t) =
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
 
+test("comment-like text in an inline HTML tag starts no comment", () => {
+  const source =
+    'Read <span title="<!-- example">this</span> [Guide](/guide) <!-- real comment -->.';
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    source.replace("(/guide)", "(/ko/guide)"),
+  );
+  validateTranslation(source, source.replace("Read", "Lire"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("(/guide)", "(/other)"), true),
+    /protected links/u,
+  );
+  // A tag that spans lines, a tag in a heading and an escaped `<` start no
+  // comment either, and neither does a `<!--` inside a code span.
+  for (const text of [
+    "a <span\ntitle='<!--'> [Guide](/guide) <!-- [draft](/not-a-page) -->\n",
+    '# <a title="<!--">T</a> [Guide](/guide) <!-- [draft](/not-a-page) -->\n',
+    "a \\<!-- [Guide](/guide) -->\n",
+    "Text `<!--` [Guide](/guide) <!-- [draft](/not-a-page) -->\n",
+  ]) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("(/guide)", "(/ko/guide)"),
+      text,
+    );
+    validateTranslation(text, text.replace("/not-a-page", "/other"), true);
+  }
+  // A real comment that holds a tag stays one comment.
+  const comment =
+    'Text <!-- <b title="-->"> [Guide](/guide) <!-- <i> [draft](/not-a-page) -->\n';
+  assert.equal(
+    localizeLinks(comment, "ko", "en"),
+    comment.replace("(/guide)", "(/ko/guide)"),
+  );
+});
+
 test("link text after a comment still pairs and brackets in it do not", () => {
   const text =
     "Before <!-- [ --> [Guide](/guide)\n\nBefore <!-- ] --> [a](/example)\n";

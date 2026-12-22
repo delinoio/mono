@@ -771,24 +771,38 @@ function headingIds(text, start, end, code, codeIndex) {
   return ids;
 }
 
-// Appends the inline HTML comments of a paragraph or heading. A comment that
-// starts inside a code span of the same block is code text, not a comment.
+// Appends the inline HTML comments of a paragraph or heading. A `<!--` inside a
+// code span or an inline HTML tag (for example in a quoted attribute value) of
+// the same block, or after a backslash escape, is text of that construct and
+// starts no comment.
 function scanInlineComments(text, start, end, code, codeIndex, rawHtml) {
-  let cursor = start;
-  for (const match of text.slice(start, end).matchAll(/<!--/gu)) {
-    const position = start + match.index;
-    if (position < cursor) continue;
-    if (
-      code
-        .slice(codeIndex)
-        .some((range) => range.start <= position && position < range.end)
-    )
+  let position = start;
+  while (position < end) {
+    const span = code[codeIndex];
+    if (span && span.start <= position) {
+      position = Math.max(position, span.end);
+      codeIndex++;
       continue;
+    }
+    if (text[position] === "\\") {
+      position += 2;
+      continue;
+    }
+    if (text[position] !== "<") {
+      position++;
+      continue;
+    }
     HTML_COMMENT.lastIndex = position;
+    HTML_TAG.lastIndex = position;
     const comment = HTML_COMMENT.exec(text);
-    if (!comment || position + comment[0].length > end) continue;
-    cursor = position + comment[0].length;
-    rawHtml.push({ start: position, end: cursor });
+    const match = comment ?? HTML_TAG.exec(text);
+    if (!match || position + match[0].length > end) {
+      position++;
+      continue;
+    }
+    if (comment)
+      rawHtml.push({ start: position, end: position + match[0].length });
+    position += match[0].length;
   }
 }
 
