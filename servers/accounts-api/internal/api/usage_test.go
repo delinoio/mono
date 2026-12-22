@@ -1881,6 +1881,62 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 	}
 }
 
+// A month that is future by the business clock has no rows, also when an
+// instance with a later clock already stored usage for it.
+func TestListUsageSummaryFutureMonthByBusinessClock(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	pinMidMonth(env)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	org := "future-usage"
+	link(t, env, f.AccountID, org, f.Owner.ID, "Future")
+
+	// Report the first windows of the next month after they end.
+	monthStart := billing.MonthStart(env.Clock.Now()).AddDate(0, 1, 0)
+	env.Clock.Set(monthStart.Add(2 * billing.WindowLength))
+	reportUsage(t, env.Service(),
+		report(org, meterClassB, monthStart, 3, 30),
+		report(org, meterEgress, monthStart, 100, 10_000),
+	)
+
+	summary := func(p person, token string) (*accountsv1.ListUsageSummaryResponse, error) {
+		resp, err := env.BillingUsage(p.ID).ListUsageSummary(ctx(), connect.NewRequest(&accountsv1.ListUsageSummaryRequest{
+			BillingAccountId: f.AccountID, Year: int32(monthStart.Year()), Month: int32(monthStart.Month()), PageSize: 1, PageToken: token}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+	first, err := summary(f.Viewer, "")
+	if err != nil || len(first.GetRows()) != 1 || first.GetTotalAmountUsdMicros() != 10_030 || first.GetNextPageToken() == "" {
+		t.Fatalf("current month = %v, %v", first, err)
+	}
+
+	// The clock steps back to the previous UTC day.
+	env.Clock.Set(monthStart.Add(-24 * time.Hour))
+	for _, token := range []string{"", first.GetNextPageToken()} {
+		future, err := summary(f.Viewer, token)
+		if err != nil || len(future.GetRows()) != 0 || future.GetTotalAmountUsdMicros() != 0 || future.GetNextPageToken() != "" {
+			t.Fatalf("future month with token %q = %v, %v", token, future, err)
+		}
+	}
+	_, err = summary(f.Outsider, "")
+	wantCode(t, err, connect.CodeNotFound)
+
+	// The same data appears when the month is current again.
+	env.Clock.Set(monthStart)
+	again, err := summary(f.Viewer, "")
+	if err != nil || len(again.GetRows()) != 1 || again.GetRows()[0].GetMeter() != first.GetRows()[0].GetMeter() ||
+		again.GetTotalAmountUsdMicros() != 10_030 || again.GetNextPageToken() == "" {
+		t.Fatalf("restored month = %v, %v", again, err)
+	}
+	next, err := summary(f.Viewer, again.GetNextPageToken())
+	if err != nil || len(next.GetRows()) != 1 || next.GetTotalAmountUsdMicros() != 10_030 || next.GetNextPageToken() != "" {
+		t.Fatalf("second page = %v, %v", next, err)
+	}
+}
+
 // pinMidMonth moves the clock to noon UTC on the 15th of the current month,
 // or of the next month when that moment has passed. A test that reads usage
 // by the clock month and by the month of its windows calls it before the
