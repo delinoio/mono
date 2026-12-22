@@ -1492,6 +1492,7 @@ func TestIsVolumeRootPath(t *testing.T) {
 		`\\?\C:\`:                       true,
 		`\\?\UNC\server\share`:          true,
 		`\\?\UNC\server\share\`:         true,
+		`//?/unc/server/share`:          true,
 		guid + `\`:                      true,
 		`C:\state`:                      false,
 		`\\server\share\state`:          false,

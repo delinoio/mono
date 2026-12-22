@@ -102,6 +102,14 @@ func isVolumeRootPath(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Workaround: up to Go 1.26, filepath.VolumeName reports only \\?\UNC for
+	// \\?\UNC\server\share, so compare the equivalent \\server\share form.
+	// This applies to that prefix only. Remove it when the toolchain in go.mod
+	// is Go 1.27 or later.
+	const extendedUNC = `\\?\UNC\`
+	if len(full) >= len(extendedUNC) && strings.EqualFold(full[:len(extendedUNC)], extendedUNC) {
+		full = `\\` + full[len(extendedUNC):]
+	}
 	return strings.Trim(full[len(filepath.VolumeName(full)):], `\`) == "", nil
 }
 
