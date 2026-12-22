@@ -17,15 +17,19 @@ import {
   withSiteOrigin,
 } from "@rspress/core/runtime";
 import {
+  HomeBackground,
   HomeFeature as BaseHomeFeature,
-  HomeLayout as BaseHomeLayout,
+  HomeFooter,
+  type HomeLayout as BaseHomeLayout,
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
 } from "@rspress/core/theme-original";
 import type { Feature } from "@rspress/core";
 import { localizeCrossSiteHref } from "./cross-site-link";
+import { HomeHero } from "./home-hero";
 
 export * from "@rspress/core/theme-original";
+export { HomeHero };
 export { NavHamburger } from "./nav-hamburger";
 export { SwitchAppearance } from "./switch-appearance";
 
@@ -73,7 +77,7 @@ export function LlmsHint() {
 // `localizeCrossSiteHref`, because the default renderer prints raw frontmatter
 // URLs and bypasses the theme `Link`, so a translated page would send readers
 // to the sibling site's English root. The
-// HTML layout stays the default one and shows no such heading.
+// HTML layout shows no such heading.
 // Scope: delino-site only. Keep the line structure of the default renderer.
 // Remove when the pinned `@rspress/core` localizes this heading.
 function HomeLayoutMarkdown() {
@@ -119,11 +123,37 @@ function HomeLayoutMarkdown() {
   return <>{lines.join("\n")}</>;
 }
 
-export function HomeLayout(props: ComponentProps<typeof BaseHomeLayout>) {
-  return import.meta.env.SSG_MD ? (
-    <HomeLayoutMarkdown />
-  ) : (
-    <BaseHomeLayout {...props} />
+// Workaround: the Rspress 2.1.6 default HTML `HomeLayout` renders no `main`
+// landmark, so landmark navigation cannot reach the page content. This export
+// renders the default parts in the default order with the hero and the feature
+// cards in one `main`. The background and the footer stay outside it.
+// Scope: delino-site only.
+// Remove when the pinned `@rspress/core` renders a `main` on its home page.
+export function HomeLayout({
+  beforeHero,
+  afterHero,
+  beforeFeatures,
+  afterFeatures,
+  beforeHeroActions,
+  afterHeroActions,
+}: ComponentProps<typeof BaseHomeLayout>) {
+  if (import.meta.env.SSG_MD) return <HomeLayoutMarkdown />;
+  return (
+    <>
+      <HomeBackground />
+      <main>
+        {beforeHero}
+        <HomeHero
+          beforeHeroActions={beforeHeroActions}
+          afterHeroActions={afterHeroActions}
+        />
+        {afterHero}
+        {beforeFeatures}
+        <HomeFeature />
+        {afterFeatures}
+      </main>
+      <HomeFooter />
+    </>
   );
 }
 

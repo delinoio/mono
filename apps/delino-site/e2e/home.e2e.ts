@@ -767,6 +767,60 @@ async function tabTo(
 }
 
 describe("small navigation screen", () => {
+  for (const { route, navigationName, hreflang, destination, lang, name } of [
+    {
+      route: "/ko/",
+      navigationName: "탐색 메뉴",
+      hreflang: "en",
+      destination: "/",
+      lang: "en",
+      name: "Navigation menu",
+    },
+    {
+      route: "/",
+      navigationName: "Navigation menu",
+      hreflang: "ko",
+      destination: "/ko/",
+      lang: "ko",
+      name: "탐색 메뉴",
+    },
+  ]) {
+    test(`keeps keyboard focus after choosing a language with Enter on ${route}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 375, height: 800 });
+      await app.open(route);
+      const navigation = screen.getByRole("button", navigationName, {
+        exact: true,
+      });
+      await tabTo(browser, ".rp-nav-hamburger__sm", navigation);
+      await browser.keyboard.press("Enter");
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+      await tabTo(
+        browser,
+        ".rp-nav-screen-langs",
+        browser.locator(".rp-nav-screen--open .rp-nav-screen-langs"),
+      );
+      await browser.keyboard.press("Enter");
+      const link = `.rp-nav-screen-langs-group a[hreflang="${hreflang}"]`;
+      await tabTo(
+        browser,
+        link,
+        browser.locator(`.rp-nav-screen--open ${link}`),
+      );
+      await browser.keyboard.press("Enter");
+
+      await expect(browser).toHaveURL(destination);
+      await expect(browser.locator("html")).toHaveAttribute("lang", lang);
+      const translated = screen.getByRole("button", name, { exact: true });
+      await expect(translated).toHaveAttribute("aria-expanded", "false");
+      await expect(browser.locator(".rp-nav-screen")).not.toBeVisible();
+      await expect(translated).toBeFocused();
+    });
+  }
+
   test("removes the small navigation resize listener when the screen closes", async ({
     app,
     browser,

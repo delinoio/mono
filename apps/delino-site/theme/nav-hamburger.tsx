@@ -104,7 +104,24 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
           />
         </button>
         {isScreenOpen && (
-          <div id={screenId}>
+          <div
+            id={screenId}
+            // The route change of a language link closes the screen and removes
+            // the focused link, so keyboard focus would fall to the document
+            // body. Enter on a link clicks it with `detail` 0, so move focus to
+            // the trigger, which stays mounted across the same-tab route change.
+            // Listen in the capture phase, because `NavScreen` stops the
+            // propagation of clicks. Remove this handler when Rspress keeps
+            // focus in the header after a language change.
+            onClickCapture={(event) => {
+              const link =
+                event.target instanceof Element
+                  ? event.target.closest(".rp-nav-screen-langs-group a[href]")
+                  : null;
+              if (!link || opensAnotherContext(event.nativeEvent, link)) return;
+              if (event.detail === 0) trigger.current?.focus();
+            }}
+          >
             <NavScreen
               {...props}
               isScreenOpen={isScreenOpen}
