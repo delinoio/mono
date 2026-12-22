@@ -1048,18 +1048,44 @@ test(
   },
 );
 
-test("within rejects with the awaited phase and clears its timer", async () => {
+test("within rejects with the awaited phase and clears its timer", async (t) => {
   await assert.rejects(
     within(new Promise(() => {}), 20, "the launcher to exit after SIGINT"),
     { message: "timed out waiting for the launcher to exit after SIGINT" },
   );
+
+  // Record the timers of the early paths. A leaked timer would only delay the
+  // runner's exit, so the assertions must observe the clearTimeout call.
+  const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } =
+    globalThis;
+  const created = [];
+  const cleared = new Set();
+  t.mock.method(globalThis, "setTimeout", (...args) => {
+    const timer = realSetTimeout(...args);
+    created.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer) => {
+    cleared.add(timer);
+    realClearTimeout(timer);
+  });
+  // Release leaked timers so that a failing run still exits promptly.
+  t.after(() => created.forEach((timer) => realClearTimeout(timer)));
+  const assertTimerCleared = (path) => {
+    assert.equal(created.length, 1, `${path} creates one timer`);
+    assert.ok(cleared.has(created[0]), `${path} clears its timer`);
+    realClearTimeout(created.pop());
+  };
+
   assert.equal(
     await within(Promise.resolve("done"), 60_000, "a value"),
     "done",
   );
+  assertTimerCleared("early fulfillment");
   await assert.rejects(within(Promise.reject(new Error("boom")), 60_000, "x"), {
     message: "boom",
   });
+  assertTimerCleared("early rejection");
 });
 
 test(
