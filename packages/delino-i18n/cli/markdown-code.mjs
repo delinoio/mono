@@ -368,6 +368,9 @@ function* markdownBlocks(text, bodyStart) {
       // container markers. Keep its original container for the next line.
       block.end = end;
       if (definitionLine.test(content)) block.definitions.push(start);
+      // The table scan needs to know these lines.
+      if (!sameContainer) block.lazyLines.add(start);
+      if (indented) block.indentedLines.add(start);
       continue;
     }
 
@@ -422,6 +425,8 @@ function* markdownBlocks(text, bodyStart) {
       start,
       end,
       definitions: definitionLine.test(content) ? [start] : [],
+      lazyLines: new Set(),
+      indentedLines: new Set(),
     };
   }
   if (block) yield block;
@@ -552,12 +557,16 @@ function scanInlineCode(text, start, end, ranges) {
 }
 
 // GFM tables. A table is a paragraph's header row, a delimiter row with the
-// same number of cells and the rows after them. A table can interrupt a
-// paragraph, and its rows run to the end of the block. A code span never spans
-// two cells or two rows, so the inline scan runs once per cell. The cells of a
-// row split at each `|` that no odd run of backslashes escapes, also inside
-// backticks; the outer pipes of a row are optional and their lines can start
-// with block quote markers or a list item marker.
+// same number of cells and the rows after them. The delimiter row needs a `|`
+// or a `:`, so a one-column table can have no pipe in its header row, its
+// delimiter row (`:---`) or both. A table can interrupt a paragraph. A line
+// indented by four or more columns is no header row, a lazy or indented line is
+// no delimiter row, and the rows run to the next such line or to the end of the
+// block. A code span never spans two cells or two rows, so the inline scan runs
+// once per cell. The cells of a row split at each `|` that no odd run of
+// backslashes escapes, also inside backticks; the outer pipes of a row are
+// optional and their lines can start with block quote markers or a list item
+// marker.
 const tableLinePrefix =
   /(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* */uy;
 
@@ -588,7 +597,8 @@ function tableCells(text, lineStart, lineEnd) {
 }
 
 function isDelimiterRow(text, line, headerCellCount) {
-  if (!text.slice(line.start, line.end).includes("|")) return false;
+  // Without a `|` or a `:` the line is a Setext underline or a thematic break.
+  if (!/[|:]/u.test(text.slice(line.start, line.end))) return false;
   const cells = tableCells(text, line.start, line.end);
   return (
     cells.length === headerCellCount &&
@@ -599,8 +609,11 @@ function isDelimiterRow(text, line, headerCellCount) {
 }
 
 // Scans the inline content of a paragraph or heading for code spans. The
-// lines before a table form an ordinary paragraph.
-function scanBlockCode(text, start, end, ranges) {
+// lines before a table form an ordinary paragraph, and so do the lines after
+// its last row. `block` holds the offsets of the lazy and indented lines.
+function scanBlockCode(text, start, end, ranges, block) {
+  const lazy = (line) => block.lazyLines?.has(line.start);
+  const indented = (line) => block.indentedLines?.has(line.start);
   const lines = [];
   for (const { 0: line, index } of text
     .slice(start, end)
@@ -608,7 +621,9 @@ function scanBlockCode(text, start, end, ranges) {
     lines.push({ start: start + index, end: start + index + line.length });
   for (let index = 0; index + 1 < lines.length; index++) {
     if (
-      !text.slice(lines[index].start, lines[index].end).includes("|") ||
+      indented(lines[index]) ||
+      lazy(lines[index + 1]) ||
+      indented(lines[index + 1]) ||
       !isDelimiterRow(
         text,
         lines[index + 1],
@@ -617,10 +632,15 @@ function scanBlockCode(text, start, end, ranges) {
     )
       continue;
     if (index > 0) scanInlineCode(text, start, lines[index - 1].end, ranges);
+    let rest = index + 2;
+    while (rest < lines.length && !lazy(lines[rest]) && !indented(lines[rest]))
+      rest++;
     // The delimiter row holds no backtick; the rows after it do.
-    for (const row of [lines[index], ...lines.slice(index + 2)])
+    for (const row of [lines[index], ...lines.slice(index + 2, rest)])
       for (const cell of tableCells(text, row.start, row.end))
         scanInlineCode(text, cell.start, cell.end, ranges);
+    if (rest < lines.length)
+      scanBlockCode(text, lines[rest].start, end, ranges, block);
     return;
   }
   scanInlineCode(text, start, end, ranges);
@@ -861,8 +881,7 @@ export function scanMarkdown(text, bodyStart = 0) {
       block.definitions ?? [],
     );
     const codeIndex = code.length;
-    // A setext heading is never a table: its underline has no pipe.
-    scanBlockCode(text, inlineStart, block.end, code);
+    scanBlockCode(text, inlineStart, block.end, code, block);
     scanInlineComments(text, inlineStart, block.end, code, codeIndex, rawHtml);
     if (block.level) {
       headings.push({

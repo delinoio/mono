@@ -916,6 +916,68 @@ test("code spans pair within one GFM table cell and never across cells or rows",
   assert.deepEqual(spans("one ` two\n\nthree ` four"), []);
 });
 
+test("one-column GFM tables need no pipe in the header or delimiter row", () => {
+  const spans = (text) =>
+    scanMarkdown(text).code.map((range) => text.slice(range.start, range.end));
+  const rows = "| Unmatched ` delimiter |\n| `[code](/guide)` |\n";
+  for (const head of [
+    "| Example |\n:---\n",
+    "Example\n|:---|\n",
+    "Example\n| --- |\n",
+    "Example\n---|\n",
+    "Example\n:---\n",
+    "Example\n---:\n",
+    "Example\n  :---:\n",
+    "intro\nExample\n:---\n",
+  ]) {
+    const source = head + rows;
+    assert.deepEqual(spans(source), ["`[code](/guide)`"], head);
+    assert.equal(localizeLinks(source, "ko", "en"), source, head);
+    validateTranslation(source, source.replace("delimiter", "repère"), true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replace("[code]", "[changed]"),
+          true,
+        ),
+      /protected code spans/u,
+      head,
+    );
+  }
+  // Body rows need no pipe either, also in a block quote and a list item.
+  assert.deepEqual(spans("Example\n:---\nx `\n`y`\n"), ["`y`"]);
+  assert.deepEqual(spans("> Example\n> :---\n> x `\n> `y`\n"), ["`y`"]);
+  assert.deepEqual(spans("- Example\n  :---\n  x `\n  `y`\n"), ["`y`"]);
+
+  // A lazy or indented line ends the table, so a span after it pairs across
+  // lines again.
+  for (const text of [
+    "> Example\n> :---\nx ` y\nz `\n",
+    "Example\n:---\nrow\n    x ` y\nz `\n",
+  ])
+    assert.deepEqual(spans(text), ["` y\nz `"], text);
+  // Controls: these are not tables, so a span still pairs across lines. A
+  // header row cannot be indented by four or more columns, a delimiter row
+  // cannot be lazy or indented, and its cell count must match the header.
+  for (const text of [
+    "intro\n    Example\n:---\nx ` y\nz `\n",
+    "Example\n    :---\nx ` y\nz `\n",
+    "> Example\n:---\nx ` y\nz `\n",
+    "a | b\n:--\nx ` y\nz `\n",
+  ])
+    assert.deepEqual(spans(text), ["` y\nz `"], text);
+  // A plain `---` line stays a Setext underline.
+  for (const text of ["Example\n---\n", "| Example |\n---\n"]) {
+    const scan = scanMarkdown(text);
+    assert.deepEqual(
+      scan.headings.map(({ level }) => level),
+      [2],
+      text,
+    );
+  }
+});
+
 test("Markdown protects full inline destinations, definitions and autolinks", () => {
   for (const link of [
     "[Guide](https://example.test/guide_(notes)/original)",
