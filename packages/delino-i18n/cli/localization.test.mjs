@@ -2166,6 +2166,119 @@ test("HTML comment text is excluded from link scanning and routing", () => {
   }
 });
 
+// The lines of a CommonMark HTML block are raw HTML, so link-like text there
+// is no link. Each case holds `[draft](/not-a-page)` inside a block and the
+// real link `[Guide](/guide)` outside it.
+const HTML_BLOCK_LINKS = [
+  [
+    "closing tag before the blank line",
+    "<div>\n```\n</div>\n[draft](/not-a-page)\n\n# Title\n\n[Guide](/guide)\n",
+  ],
+  [
+    "references and autolinks",
+    "<div>\n[draft](/not-a-page)\n[ref]: /not-a-page\n<https://example.test/a>\n\n[Guide](/guide)\n",
+  ],
+  [
+    "block that interrupts a paragraph",
+    "[Guide](/guide)\n<section>\n[draft](/not-a-page)\n",
+  ],
+  [
+    "whitespace-only blank line",
+    "<div>\n[draft](/not-a-page)\n \t \n[Guide](/guide)\n",
+  ],
+  ["block quote exit", "> <div>\n> [draft](/not-a-page)\n[Guide](/guide)\n"],
+  ["list exit", "- <div>\n  [draft](/not-a-page)\n[Guide](/guide)\n"],
+  [
+    "blank line in a list item",
+    "- <div>\n  [draft](/not-a-page)\n\n  [Guide](/guide)\n",
+  ],
+  ["end of file", "[Guide](/guide)\n\n<div>\n[draft](/not-a-page)"],
+  [
+    "script with a blank line",
+    "<script>\n\n[draft](/not-a-page)\n</script>\n[Guide](/guide)\n",
+  ],
+  [
+    "text after a closing tag on its line",
+    "<pre></pre> [draft](/not-a-page)\n[Guide](/guide)\n",
+  ],
+  ["processing instruction", "<?x\n[draft](/not-a-page) ?>\n[Guide](/guide)\n"],
+  ["declaration", "<!X\n[draft](/not-a-page) >\n[Guide](/guide)\n"],
+  ["CDATA", "<![CDATA[\n[draft](/not-a-page) ]]>\n[Guide](/guide)\n"],
+  [
+    "complete tag alone on its line",
+    "<custom-el>\n[draft](/not-a-page)\n\n[Guide](/guide)\n",
+  ],
+];
+
+test("link-like text inside a raw HTML block is not a link", () => {
+  for (const [name, text] of HTML_BLOCK_LINKS) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+      name,
+    );
+    validateTranslation(text, text.replace("/not-a-page", "/other"), true);
+    assert.throws(
+      () =>
+        validateTranslation(text, text.replace("(/guide)", "(/other)"), true),
+      /protected links/u,
+      name,
+    );
+  }
+  // `<divx>` is no block-level name. Followed by text it starts no block, and
+  // alone on its line it cannot interrupt a paragraph.
+  for (const text of [
+    "<divx> [Guide](/guide)\n",
+    "text\n<divx>\n[Guide](/guide)\n",
+  ])
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("(/guide)", "(/ko/guide)"),
+      text,
+    );
+  // A heading, a link and a fence after the block keep their rules.
+  const after =
+    "<div>\n```\n[draft](/not-a-page)\n\n# Title {#id}\n\n[Guide](/guide)\n\n```md\n[Literal](/example)\n```\n";
+  validateTranslation(after, after.replace("Title", "Titre"), true);
+  assert.equal(
+    localizeLinks(after, "ko", "en"),
+    after.replace("(/guide)", "(/ko/guide)"),
+  );
+  assert.throws(
+    () => validateTranslation(after, after.replace("{#id}", "{#other}"), true),
+    /protected (heading IDs|placeholders)/u,
+  );
+  assert.throws(
+    () => validateTranslation(after, after.replace("Literal", "Changed"), true),
+    /protected code blocks/u,
+  );
+});
+
+test("the route check skips link-like text inside a raw HTML block", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source =
+    "# Setup\n\n<div>\n[draft](/not-a-page)\n</div>\n\n[Home](/)\n";
+  await writeFile(join(root, "docs/en/index.md"), source);
+  assert.equal(
+    await generate(await loadProject(root), async (_locale, input) => input),
+    1,
+  );
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("[Home](/)", "[Home](/ko/)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("link text after a comment still pairs and brackets in it do not", () => {
   const text =
     "Before <!-- [ --> [Guide](/guide)\n\nBefore <!-- ] --> [a](/example)\n";
