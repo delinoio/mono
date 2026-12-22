@@ -830,6 +830,15 @@ func TestWindowsGuestInspect(t *testing.T) {
 		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
 		"other", "other", "other",
 	}
+	if got := runWindowsInspect(t, ws, entries); !slices.Equal(got, want) {
+		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// runWindowsInspect runs the production inspect command on entries of the
+// workspace ws and returns its result lines.
+func runWindowsInspect(t *testing.T, ws string, entries []string) []string {
+	t.Helper()
 	scratch := t.TempDir()
 	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
 	if err := os.WriteFile(list, pathList(entries, true), 0o644); err != nil {
@@ -852,8 +861,164 @@ func TestWindowsGuestInspect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
+	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+}
+
+// denyWindowsAccess denies the current user the icacls rights on path until the
+// returned function or the test cleanup runs.
+func denyWindowsAccess(t *testing.T, path, rights string) (restore func()) {
+	t.Helper()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := "*" + user.User.Sid.String()
+	icacls := func(args ...string) {
+		t.Helper()
+		// Not t.Context: it is already canceled when the cleanup runs.
+		ctx, cancel := context.WithTimeout(context.Background(), fixtureCommandTimeout)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "icacls.exe", append([]string{path}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("icacls %s %v: %v: %s", path, args, err, out)
+		}
+	}
+	restore = func() {
+		t.Helper()
+		// The test can have removed the entry after it restored the access.
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		icacls("/remove:d", sid)
+	}
+	t.Cleanup(restore)
+	icacls("/deny", sid+":("+rights+")")
+	return restore
+}
+
+// denyWindowsAttributes makes the attribute lookup of path fail. NTFS grants
+// that lookup through either the entry or the listing right of its parent, so
+// both are denied. It confirms that the denial takes effect.
+func denyWindowsAttributes(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	// Deny the entry first. icacls can open it again only after its parent is
+	// listable, so the restore and the cleanups run in the reverse order.
+	restoreEntry := denyWindowsAccess(t, path, "RA")
+	restoreParent := denyWindowsAccess(t, filepath.Dir(path), "RD")
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.GetFileAttributes(name); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("attribute lookup of %s = %v, want access denied", path, err)
+	}
+	return func() {
+		restoreParent()
+		restoreEntry()
+	}
+}
+
+func writeWindowsWorkspaceFile(t *testing.T, ws, rel, contents string) {
+	t.Helper()
+	path := filepath.Join(ws, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWindowsGuestInspectAccessDenied checks that a lookup that Windows denies
+// is not reported as absence, for the path itself and for one of its parents.
+func TestWindowsGuestInspectAccessDenied(t *testing.T) {
+	ws := t.TempDir()
+	writeWindowsWorkspaceFile(t, ws, "locked/file.txt", "file")
+	writeWindowsWorkspaceFile(t, ws, "locked/dir/child.txt", "child")
+	writeWindowsWorkspaceFile(t, ws, "unreadable.txt", "secret")
+	denyWindowsAttributes(t, filepath.Join(ws, "locked", "file.txt"))
+	denyWindowsAttributes(t, filepath.Join(ws, "locked", "dir"))
+	denyWindowsAccess(t, filepath.Join(ws, "unreadable.txt"), "RD")
+
+	entries := []string{
+		"hlocked/file.txt", "elocked/file.txt", "hlocked/dir/child.txt", "elocked/dir/child.txt",
+		"hlocked/dir", "hunreadable.txt", "eunreadable.txt",
+		// Windows still confirms absence in a directory that it cannot list.
+		"elocked/missing.txt", "hlocked/missing/child.txt", "emissing.txt",
+	}
+	want := []string{
+		"unverified", "unverified", "unverified", "unverified",
+		"unverified", "unverified", "file",
+		"absent", "absent", "absent",
+	}
+	if got := runWindowsInspect(t, ws, entries); !slices.Equal(got, want) {
 		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestWindowsGuestInspectLongPath checks paths that exceed MAX_PATH, which
+// Windows PowerShell 5.1 can report as not found although they exist.
+func TestWindowsGuestInspectLongPath(t *testing.T) {
+	ws := t.TempDir()
+	segment := strings.Repeat("d", 100)
+	long := strings.Join([]string{segment, segment, segment, "file.txt"}, "/")
+	writeWindowsWorkspaceFile(t, ws, long, "long")
+
+	got := runWindowsInspect(t, ws, []string{"h" + long, "emissing/" + long})
+	// A host whose PowerShell supports long paths reports the file itself.
+	if len(got) != 2 || (got[0] != "unverified" && got[0] != "file "+digestOf("long")) {
+		t.Fatalf("existing long path = %q, want unverified or its digest", got)
+	}
+	// The first missing parent is within MAX_PATH, so absence is confirmed.
+	if got[1] != "absent" {
+		t.Fatalf("missing long path = %q, want absent", got[1])
+	}
+}
+
+// TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails denies the inspect
+// command access to a file that a failed sync created. The sync must keep the
+// file and its record until a later sync can inspect the path again.
+func TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails(t *testing.T) {
+	const rel, contents = "gen/new.txt", "created by the failed sync"
+	for _, tc := range []struct {
+		name string
+		// denied is the workspace entry whose lookup Windows denies.
+		denied string
+	}{
+		{name: "file", denied: rel},
+		{name: "parent", denied: "gen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+			f := &createdFixture{c: c, srv: srv, ds: ds, ws: ds.GetWorkspacePath()}
+			f.dir = newRepo(t, map[string]string{createdTracked: "alpha"}, nil, "")
+			f.params = SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: f.dir}
+			if _, err := c.Sync(t.Context(), f.params); err != nil {
+				t.Fatal(err)
+			}
+			f.before = guestManifest(t, ds)
+			writeWindowsWorkspaceFile(t, f.dir, rel, contents)
+			f.failManifestWrite()
+			f.requireFailedSync(t, c, connect.CodePermissionDenied)
+			f.requireGuestFile(t, rel, contents)
+			f.removeLocal(t, rel)
+
+			restore := denyWindowsAttributes(t, filepath.Join(f.ws, filepath.FromSlash(tc.denied)))
+			res, err := f.freshClient(t).Sync(t.Context(), f.params)
+			if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+				t.Fatalf("sync with denied lookup = %+v, %v", res, err)
+			}
+			f.requireRecordOwns(t, rel, contents)
+
+			restore()
+			f.requireGuestFile(t, rel, contents)
+			res, err = f.freshClient(t).Sync(t.Context(), f.params)
+			if err != nil || res.Deleted != 1 || res.Uploaded != 0 {
+				t.Fatalf("retry = %+v, %v, want one deletion", res, err)
+			}
+			f.requireGuestAbsent(t, rel)
+			f.requireNoRecoveryData(t)
+		})
 	}
 }
 
