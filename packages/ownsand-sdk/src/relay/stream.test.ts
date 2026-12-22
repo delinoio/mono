@@ -892,6 +892,132 @@ describe("watchedRelayStream activity at the idle cutoff", () => {
     );
     await clock.settle();
   });
+  /**
+   * A receive that does not observe the call signal, like a response body read
+   * that was already in progress when the SDK cancelled the call: it yields
+   * what `rest` yields after `gate` settles.
+   */
+  async function deaf(
+    ctx: OperationContext,
+    rest: string[],
+    options: { caller?: AbortSignal; terminal?: string } = {},
+  ) {
+    const seen: { signal?: AbortSignal; activityId?: string } = {};
+    const gate = Promise.withResolvers<void>();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      options.caller,
+      (call) => {
+        seen.signal = call.signal;
+        seen.activityId = new Headers(call.headers).get(ACTIVITY_HEADER) ?? "";
+        return (async function* () {
+          yield "first";
+          await gate.promise;
+          yield* rest;
+        })();
+      },
+      undefined,
+      undefined,
+      (value) => value === options.terminal,
+    );
+    expect((await stream.next()).value).toBe("first");
+    return { seen, gate, stream };
+  }
+
+  test.each([{ late: 0 }, { late: 1 }, { late: 5_000 }])(
+    "a frame whose bytes arrive $late ms past the cutoff is discarded",
+    async ({ late }) => {
+      const { ctx, skew } = skewed();
+      const { seen, gate, stream } = await deaf(ctx, ["late"]);
+      const next = stream.next().catch((error) => error);
+      skew.ms = Timing.streamIdleMs + late;
+      ctx.activity.notify(seen.activityId!);
+      gate.resolve();
+      expect(await next).toBeInstanceOf(StreamIdleError);
+    },
+  );
+
+  test("a frame whose bytes arrive one millisecond before the cutoff is delivered", async () => {
+    const { ctx, skew } = skewed();
+    const { seen, gate, stream } = await deaf(ctx, ["timely"]);
+    const next = stream.next();
+    skew.ms = Timing.streamIdleMs - 1;
+    ctx.activity.notify(seen.activityId!);
+    gate.resolve();
+    expect(await next).toEqual({ done: false, value: "timely" });
+    expect(seen.signal?.aborted).toBe(false);
+    await stream.return(undefined);
+  });
+
+  test.each([{ trigger: "bytes" }, { trigger: "timer" }])(
+    "a clean end after the idle limit cancelled the call ($trigger) is an idle error",
+    async ({ trigger }) => {
+      const { clock, ctx, skew } = skewed();
+      const { seen, gate, stream } = await deaf(ctx, []);
+      const next = stream.next().catch((error) => error);
+      if (trigger === "bytes") {
+        skew.ms = Timing.streamIdleMs;
+        ctx.activity.notify(seen.activityId!);
+      } else {
+        await clock.advance(Timing.streamIdleMs);
+      }
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      gate.resolve();
+      expect(await next).toBeInstanceOf(StreamIdleError);
+    },
+  );
+
+  test("a clean end after a delivered terminal event stays a normal end", async () => {
+    const { clock, ctx } = skewed();
+    const seen: { signal?: AbortSignal } = {};
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      (call) => {
+        seen.signal = call.signal;
+        return (async function* () {
+          yield "terminal";
+        })();
+      },
+      undefined,
+      hold,
+      () => true,
+    );
+    expect((await stream.next()).value).toBe("terminal");
+    hold.release();
+    await clock.advance(Timing.streamIdleMs);
+    expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+    expect(await stream.next()).toEqual({ done: true, value: undefined });
+  });
+
+  test.each([{ rest: ["late"] }, { rest: [] }])(
+    "caller cancellation keeps precedence over the idle limit for $rest",
+    async ({ rest }) => {
+      const { ctx, skew } = skewed();
+      const caller = new AbortController();
+      const reason = new Error("caller stop");
+      const { seen, gate, stream } = await deaf(ctx, rest, {
+        caller: caller.signal,
+      });
+      const next = stream.next().catch((error) => error);
+      caller.abort(reason);
+      skew.ms = Timing.streamIdleMs;
+      ctx.activity.notify(seen.activityId!);
+      gate.resolve();
+      const outcome = await next;
+      // A clean end stays a clean end; the operation checks its own signal.
+      if (rest.length === 0) {
+        expect(outcome).toEqual({ done: true, value: undefined });
+      } else {
+        expect(outcome).toBe(reason);
+      }
+      expect(seen.signal?.reason).toBe(reason);
+    },
+  );
+
   describe("the first claim of an unclaimed hold", () => {
     /** A stream that yielded its first item ahead of any reader. */
     async function unread() {

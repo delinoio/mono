@@ -2775,6 +2775,67 @@ describe("exec handle iteration that ends early", () => {
   });
 });
 
+describe("an exec attempt that the idle limit cancelled", () => {
+  /**
+   * A relay exec that delivers one output byte. Then the monotonic reading
+   * passes the idle cutoff, without the virtual timers, and the stream still
+   * produces `late`: a terminal frame or, when empty, its clean end.
+   */
+  function lateSetup(late: Parameters<typeof execMsg>[0][]) {
+    const skew = { ms: 0 };
+    const h = setup((clock) => ({
+      clock: {
+        now: () => clock.now() + skew.ms,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+      },
+    }));
+    h.api.stream(RelayService, "Exec", async function* (req) {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started(req.execId));
+      yield execMsg(ev.stdout(0, "a"));
+      // The SDK waits for the next frame when the cutoff passes.
+      yield new Sleep(1);
+      skew.ms = Timing.streamIdleMs;
+      yield* late.map(execMsg);
+    });
+    h.api.stream(RelayService, "AttachExec", async function* () {
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.stdout(1, "b"));
+      yield attachMsg(ev.exited(0));
+    });
+    return h;
+  }
+
+  test.each([
+    { name: "a late terminal frame", late: [ev.exited(7)] },
+    { name: "a late output frame", late: [ev.stdout(1, "x")] },
+    { name: "a clean end", late: [] },
+  ])(
+    "$name is not used; AttachExec continues from the delivered offsets",
+    async ({ late }) => {
+      const h = lateSetup(late);
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      const events = await h.clock.run(collect(handle));
+      expect(stdoutText(events)).toBe("ab");
+      expect(await handle.wait()).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+        complete: true,
+      });
+      const attaches = h.api.callsOf("AttachExec");
+      expect(attaches).toHaveLength(1);
+      expect(attaches[0]!.request).toMatchObject({
+        stdoutOffset: 1n,
+        stderrOffset: 0n,
+      });
+      // The stalled attempt is a recovery failure and not a rotation, so the
+      // grant is renewed.
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+    },
+  );
+});
+
 describe("a pending accessToken callback", () => {
   /** A token source whose promise the test settles by hand. */
   function deferredToken() {
