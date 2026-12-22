@@ -26,9 +26,11 @@ const bundler = {
   sha256: "3584509319122de69155798e3bf6ab931e1bb9165d80e7536cb53ab6ce7bb6f6",
 };
 
-// Linux portion of Tauri commit 6620118f0fe85472abfdccea8d99fd0ec9447c3f.
-// CEF 154 no longer ships standalone ANGLE libraries. Remove this backport
-// when the published CLI pin includes the fix.
+// CEF 154 no longer ships standalone ANGLE libraries. The Linux and Windows
+// lists below are the portions of Tauri commit
+// 6620118f0fe85472abfdccea8d99fd0ec9447c3f for those platforms. macOS copies
+// the whole CEF framework and uses the published CLI. Remove this backport when
+// the published CLI pin includes the fix.
 const angleCopyLists = [
   "src/bundle/linux/debian.rs",
   "src/bundle/linux/rpm.rs",
@@ -36,6 +38,13 @@ const angleCopyLists = [
 ];
 const angleFiles =
   '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n';
+// The MSI and NSIS bundlers fail on a missing file in these lists.
+const windowsAngleCopyLists = [
+  "src/bundle/windows/msi/mod.rs",
+  "src/bundle/windows/nsis/mod.rs",
+];
+const windowsAngleFiles =
+  '      // ANGLE support\n      "libEGL.dll",\n      "libGLESv2.dll",\n';
 
 // The pinned CLI groups CEF with custom runtimes, but CEF uses GTK 4.
 // Remove this patch when the published CLI pin declares GTK 4 for CEF.
@@ -59,7 +68,7 @@ export function patchCefLinuxDependencies(source) {
   return source.replace(before, after);
 }
 
-// Thrown when SIGINT or SIGTERM stops the Linux CLI preparation. The caller
+// Thrown when a signal stops the CLI preparation. The caller
 // exits with the conventional signal status instead of starting Tauri.
 export class CliBuildCancelled extends Error {
   constructor(signal) {
@@ -80,13 +89,18 @@ function throwIfCancelled(build) {
 
 // Run a subprocess in its own process group so a wrapper signal reaches Cargo,
 // rustc and their descendants. Terminal Ctrl-C does not reach a detached group.
+// Windows has no process groups: the child stays attached to the console and a
+// cancellation ends its process tree instead (see process-group.mjs).
 function runInGroup(build, command, args) {
   return new Promise((resolve, reject) => {
     if (build.signal.aborted) {
       reject(new CliBuildCancelled(build.signal.reason ?? "SIGTERM"));
       return;
     }
-    const child = spawn(command, args, { stdio: "inherit", detached: true });
+    const child = spawn(command, args, {
+      stdio: "inherit",
+      detached: process.platform !== "win32",
+    });
     if (child.pid !== undefined) build.groups.add(child.pid);
     child.once("error", (error) => {
       build.groups.delete(child.pid);
@@ -121,41 +135,86 @@ async function unpackCrate(build, { name, version, sha256 }) {
 
   const archive = join(workDir, `${packageName}.crate`);
   writeFileSync(archive, bytes);
-  await runInGroup(build, "tar", ["-xzf", archive, "-C", workDir]);
+  // Use the bsdtar that ships with Windows. A GNU tar earlier in PATH (for
+  // example from Git for Windows) reads "C:" in the archive path as a host.
+  const windowsTar = join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "tar.exe",
+  );
+  const tar =
+    process.platform === "win32" && existsSync(windowsTar) ? windowsTar : "tar";
+  await runInGroup(build, tar, ["-xzf", archive, "-C", workDir]);
   return join(workDir, packageName);
 }
 
-export async function linuxCefCli() {
+// The patches and the cache location of the CLI for one host platform.
+function backport(host) {
+  const hash = (...parts) => {
+    const digest = createHash("sha256")
+      .update(cli.sha256)
+      .update(bundler.sha256);
+    for (const part of parts) digest.update(part);
+    return digest.digest("hex");
+  };
+  const { LOCALAPPDATA, XDG_CACHE_HOME } = process.env;
+
+  if (process.platform === "win32") {
+    const cache =
+      LOCALAPPDATA && isAbsolute(LOCALAPPDATA)
+        ? LOCALAPPDATA
+        : join(homedir(), "AppData", "Local");
+    // The MSVC tools fail on paths over 260 characters, and Cargo creates deep
+    // paths below the build directory. Keep this directory short: the hash
+    // covers the host, which therefore needs no directory of its own.
+    const version = hash(
+      host,
+      JSON.stringify([windowsAngleCopyLists, windowsAngleFiles]),
+    ).slice(0, 16);
+    return {
+      platformName: "Windows",
+      cacheDir: join(cache, "delidev", "tauri-cli", version),
+      executableName: "cargo-tauri.exe",
+      cliPatches: [],
+      copyLists: windowsAngleCopyLists,
+      removedFiles: windowsAngleFiles,
+    };
+  }
+
+  const cache =
+    XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
+      ? XDG_CACHE_HOME
+      : join(homedir(), ".cache");
+  const version = hash(
+    JSON.stringify([angleCopyLists, angleFiles, cefDependencyPatch]),
+  );
+  return {
+    platformName: "Linux",
+    cacheDir: join(cache, "delidev", "tauri-debian-cli", host, version),
+    executableName: "cargo-tauri",
+    cliPatches: [
+      { path: cefDependencyPatch.path, apply: patchCefLinuxDependencies },
+    ],
+    copyLists: angleCopyLists,
+    removedFiles: angleFiles,
+  };
+}
+
+// Builds, or reuses, the pinned CLI with the CEF backport of the host.
+export async function patchedCefCli() {
   const manifest = JSON.parse(
     readFileSync(new URL("./package.json", import.meta.url)),
   );
   if (manifest.devDependencies["@tauri-apps/cli"] !== cli.version) {
-    throw new Error(
-      "Review the Linux CEF backport for the new Tauri CLI version",
-    );
+    throw new Error("Review the CEF backport for the new Tauri CLI version");
   }
   const rustc = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
   const host = /^host: (.+)$/m.exec(rustc)?.[1];
   if (!host) throw new Error("Could not determine the Rust host target");
 
-  const { XDG_CACHE_HOME } = process.env;
-  const cache =
-    XDG_CACHE_HOME && isAbsolute(XDG_CACHE_HOME)
-      ? XDG_CACHE_HOME
-      : join(homedir(), ".cache");
-  const cacheVersion = createHash("sha256")
-    .update(cli.sha256)
-    .update(bundler.sha256)
-    .update(JSON.stringify([angleCopyLists, angleFiles, cefDependencyPatch]))
-    .digest("hex");
-  const cacheDir = join(
-    cache,
-    "delidev",
-    "tauri-debian-cli",
-    host,
-    cacheVersion,
-  );
-  const executable = join(cacheDir, "cargo-tauri");
+  const patches = backport(host);
+  const { cacheDir } = patches;
+  const executable = join(cacheDir, patches.executableName);
   if (existsSync(executable)) return executable;
 
   // Own the signals for the whole preparation. The wrapper must stop Cargo and
@@ -167,17 +226,21 @@ export async function linuxCefCli() {
     abort.abort(signal);
     onSignal({ signal });
   };
-  process.on("SIGINT", cancel);
-  process.on("SIGTERM", cancel);
+  const signals =
+    process.platform === "win32"
+      ? ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]
+      : ["SIGINT", "SIGTERM"];
+  for (const signal of signals) process.on(signal, cancel);
   mkdirSync(cacheDir, { recursive: true });
   const workDir = mkdtempSync(join(cacheDir, "build-"));
   const build = { workDir, signal: abort.signal, groups: new Set() };
-  const building = buildCli(build, host, executable);
+  const building = buildCli(build, host, patches, executable);
   // The cancellation path awaits the build; avoid an unhandled rejection
   // while it is still being stopped.
   building.catch(() => {});
-  // Keep the build directory when a canceled subprocess group could not be
-  // verified as ended, because a surviving process may still write into it.
+  // Keep the build directory when a canceled subprocess group (on Windows,
+  // process tree) could not be verified as ended, because a surviving process
+  // may still write into it.
   let retainWorkDir = false;
   try {
     const result = await Promise.race([building, cancellation]);
@@ -189,39 +252,49 @@ export async function linuxCefCli() {
     await building.catch(() => {});
     if (verified.includes(false)) {
       retainWorkDir = true;
+      const unverified =
+        process.platform === "win32"
+          ? "ended, because taskkill did not succeed"
+          : "ended after SIGKILL";
       console.error(
-        `Could not verify that the Tauri CLI build processes ended after SIGKILL. Kept the build directory ${workDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI build processes ${unverified}. Kept the build directory ${workDir}; remove it after the processes have ended.`,
       );
     }
     throw new CliBuildCancelled(signal);
   } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
-    if (!retainWorkDir) rmSync(workDir, { recursive: true, force: true });
+    for (const signal of signals) process.off(signal, cancel);
+    // Windows can keep files of a just-terminated process locked for a moment.
+    if (!retainWorkDir) {
+      rmSync(workDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    }
   }
 }
 
-async function buildCli(build, host, executable) {
+async function buildCli(build, host, patches, executable) {
   const { workDir } = build;
   console.error(
-    `Building Tauri CLI ${cli.version} with the Linux CEF backport`,
+    `Building Tauri CLI ${cli.version} with the ${patches.platformName} CEF backport`,
   );
   const cliDir = await unpackCrate(build, cli);
   const bundlerDir = await unpackCrate(build, bundler);
-  const runtimePath = join(cliDir, cefDependencyPatch.path);
-  writeFileSync(
-    runtimePath,
-    patchCefLinuxDependencies(readFileSync(runtimePath, "utf8")),
-  );
-  for (const copyList of angleCopyLists) {
+  for (const { path, apply } of patches.cliPatches) {
+    const patched = join(cliDir, path);
+    writeFileSync(patched, apply(readFileSync(patched, "utf8")));
+  }
+  for (const copyList of patches.copyLists) {
     const sourcePath = join(bundlerDir, copyList);
     const source = readFileSync(sourcePath, "utf8");
-    if (!source.includes(angleFiles)) {
+    if (!source.includes(patches.removedFiles)) {
       throw new Error(
         `Could not locate the pinned ANGLE copy list in ${copyList}`,
       );
     }
-    writeFileSync(sourcePath, source.replace(angleFiles, ""));
+    writeFileSync(sourcePath, source.replace(patches.removedFiles, ""));
   }
 
   // Keep the published lockfile and dependency graph. An empty workspace
@@ -249,8 +322,9 @@ async function buildCli(build, host, executable) {
   // Cargo can exit with status zero after it handled the forwarded signal.
   // Everything below runs synchronously, so a cancellation cannot interleave.
   throwIfCancelled(build);
-  const stagedCli = join(workDir, "cargo-tauri");
-  copyFileSync(join(targetDir, host, "release", "cargo-tauri"), stagedCli);
+  const { executableName } = patches;
+  const stagedCli = join(workDir, executableName);
+  copyFileSync(join(targetDir, host, "release", executableName), stagedCli);
   renameSync(stagedCli, executable);
   return executable;
 }

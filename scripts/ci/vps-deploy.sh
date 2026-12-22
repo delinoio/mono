@@ -602,7 +602,9 @@ main() {
   fi
   if (( route_result == 1 )); then
     discard_replacement "$new" "$replacement_stop_timeout"
-    if (( ${#stopped[@]} > 0 )); then
+    # An unverified route with no container to restart still means that
+    # nothing is confirmed to serve.
+    if (( ${#stopped[@]} > 0 )) || [[ -n "$udp_route_unestablished" ]]; then
       fail_udp_deployment "$failure" "the previous containers were started again." "${stopped[@]}"
     fi
     fail "$failure; $previous_serving."
@@ -982,6 +984,9 @@ fail_udp_deployment() {
   incomplete="$(udp_incomplete_detail "${failed_restarts[@]}")"
   if [[ -z "$incomplete" ]]; then
     fail "$reason; $restored"
+  fi
+  if (( $# == 0 )) && [[ -n "${udp_route_unestablished:-}" ]]; then
+    incomplete+=" No previous container was started, so no container of the service is confirmed to serve."
   fi
   # `udp_replacement_retained` belongs to main: it names a replacement that a
   # failed removal left behind. The caller's restored text covers it when the
