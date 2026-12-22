@@ -55,7 +55,9 @@ type DownloadResult struct {
 	// Bytes counts the regular-file bytes written, including hard-link fallback copies.
 	Bytes int64 `json:"bytes"`
 	// Warnings reports issues that did not prevent installation, including
-	// skipped archive entries and failures to remove the previous destination.
+	// skipped archive entries, failures to remove the previous destination
+	// and failures to remove a temporary directory that the SDK left beside
+	// the destination.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -74,7 +76,11 @@ type DownloadResult struct {
 // only after the download succeeded. When the SDK cannot remove that
 // temporary location afterwards, a successful download reports the stage path
 // and the removal error in DownloadResult.Warnings. A failed download keeps
-// its own error, joined with the removal error and the stage path.
+// its own error, joined with the removal error and the stage path. The same
+// holds for the temporary .sandrun-probe-* directory that the SDK creates in
+// the parent directory to learn how the volume treats names: when the SDK
+// cannot remove it, the warning or the joined error names the retained
+// directory and the removal error.
 func (c *Client) Download(ctx context.Context, p DownloadParams) (*DownloadResult, error) {
 	return c.download(ctx, p, downloadLimits{file: DownloadFileLimit, total: DownloadTotalLimit},
 		archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link})
@@ -176,6 +182,24 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	// Deferred first, so it runs after the staging directory is removed.
 	defer reservation.release()
+	// Registered after the release, so it runs after the staging directory is
+	// removed and before the reservation ends. A probe that finishes later,
+	// because another download triggered it, is not reported.
+	defer func() {
+		failure := reservation.takeProbeCleanup()
+		if failure == nil {
+			return
+		}
+		c.logger.WarnContext(ctx, "sandrun download could not remove the local filename probe directory",
+			slog.String("probe_path", failure.path), slog.Any("error", failure.err))
+		if err != nil {
+			err = errors.Join(err, fmt.Errorf("sandrun: the download left the local filename probe directory %s: %w", failure.path, failure.err))
+			return
+		}
+		if res != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("sandrun: could not remove the local filename probe directory %s: %v", failure.path, failure.err))
+		}
+	}()
 	c.logger.DebugContext(ctx, "sandrun download reserved the local destination",
 		slog.String("reservation_path", reservation.path), slog.Duration("wait", time.Since(reserveStart)))
 	dest, err := prepareDownloadDestination(p.LocalPath)
@@ -352,6 +376,13 @@ type downloadPublication struct {
 	probeOnce sync.Once
 	distinct  bool
 
+	// probeMu guards probeCleanup, which the probe can set from the goroutine
+	// of another download that compares names against this reservation.
+	probeMu sync.Mutex
+	// probeCleanup is the probe directory that the probe could not remove. The
+	// download that owns the reservation takes and reports it.
+	probeCleanup *probeCleanupFailure
+
 	releaseOnce sync.Once
 	done        chan struct{}
 }
@@ -363,8 +394,26 @@ func (p *downloadPublication) distinctNames() bool {
 	if p.parent == nil {
 		return false
 	}
-	p.probeOnce.Do(func() { p.distinct = probeDistinctNames(p.parentDir) })
+	p.probeOnce.Do(func() {
+		distinct, failure := probeDistinctNames(p.parentDir)
+		p.distinct = distinct
+		if failure != nil {
+			p.probeMu.Lock()
+			p.probeCleanup = failure
+			p.probeMu.Unlock()
+		}
+	})
 	return p.distinct
+}
+
+// takeProbeCleanup returns the probe directory that the probe of this
+// reservation could not remove, or nil. It reports each failure once.
+func (p *downloadPublication) takeProbeCleanup() *probeCleanupFailure {
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+	failure := p.probeCleanup
+	p.probeCleanup = nil
+	return failure
 }
 
 // release ends the reservation and wakes the downloads that wait for it.
@@ -382,27 +431,43 @@ func (p *downloadPublication) release() {
 // that aliases names.
 var probeDistinctNames = namesProvablyDistinct
 
+// removeProbeDir removes the probe directory. It is a variable only so that
+// tests can simulate a removal failure.
+var removeProbeDir = os.RemoveAll
+
+// probeCleanupFailure is a probe directory that the SDK could not remove.
+type probeCleanupFailure struct {
+	path string
+	err  error
+}
+
 // namesProvablyDistinct creates a probe file inside dir and reports whether
 // its case-changed and Unicode-renormalized spellings address no entry. Any
 // probe failure, such as a read-only directory, returns false, which keeps
 // the lock conservative: names then match after case folding and
-// canonical decomposition.
-func namesProvablyDistinct(dir string) bool {
+// canonical decomposition. A failure to remove the probe directory does not
+// change the result; the second return value names the retained directory so
+// that the owner of the reservation can report it.
+func namesProvablyDistinct(dir string) (distinct bool, retained *probeCleanupFailure) {
 	probe, err := os.MkdirTemp(dir, ".sandrun-probe-*")
 	if err != nil {
-		return false
+		return false, nil
 	}
-	defer func() { _ = os.RemoveAll(probe) }()
+	defer func() {
+		if rerr := removeProbeDir(probe); rerr != nil {
+			retained = &probeCleanupFailure{path: probe, err: rerr}
+		}
+	}()
 	const nfc = "Caf\u00e9"
 	if err := os.WriteFile(filepath.Join(probe, nfc), nil, 0o600); err != nil {
-		return false
+		return false, nil
 	}
 	for _, alias := range []string{"cAf\u00e9", "Cafe\u0301"} {
 		if _, err := os.Lstat(filepath.Join(probe, alias)); !errors.Is(err, os.ErrNotExist) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 var downloadPublications = struct {
