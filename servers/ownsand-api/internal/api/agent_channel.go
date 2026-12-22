@@ -852,26 +852,7 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		// applied or delivered must no longer be signed.
 		s.imports.end(conn, info.snapshotID, res.GetCommandId())
 	}
-	var handled bool
-	var err error
-	switch {
-	case res.GetFenceResume() != nil && res.GetError() == nil && (outcome == takeUnknown || info.kind == cmdFenceResume):
-		fence := res.GetFenceResume()
-		entry := fence.GetSandbox()
-		// The fence can confirm completion without confirming VM state
-		// after a failed rollback. Release the attempt and keep ownership.
-		handled, err = s.settleCallerPause(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
-		if !handled && err == nil {
-			handled, err = s.settleBillingResume(ctx, conn, fence.GetResumeCommandId(), entry, entry == nil)
-		}
-	case outcome == takeUnknown || info.kind == cmdPauseSandbox:
-		handled, err = s.settleCallerPause(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
-		if outcome == takeUnknown && !handled && err == nil {
-			handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
-		}
-	case info.kind == cmdResumeSandbox:
-		handled, err = s.settleBillingResume(ctx, conn, res.GetCommandId(), res.GetSandbox().GetSandbox(), res.GetError() != nil)
-	}
+	handled, err := s.settleSandboxCommand(ctx, conn, res, info, outcome)
 	if outcome == takeUnknown {
 		switch {
 		case err != nil:
@@ -953,8 +934,8 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		// A pause settlement error leaves caller_pause_command_id pending
 		// even when the agent rejected the pause, so the waiting caller must
 		// see INTERNAL instead of the rejection that was not recorded. A
-		// resume rejection has no durable state to settle, so it keeps the
-		// agent's status.
+		// rejected resume changes no sandbox state, so it keeps the agent's
+		// status also when its pending ID could not be cleared.
 		if info.kind == cmdPauseSandbox || (res.GetError() == nil && info.kind == cmdResumeSandbox) {
 			res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
 				Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the control plane could not record the sandbox command result",

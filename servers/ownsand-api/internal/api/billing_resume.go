@@ -149,23 +149,19 @@ func (s *Service) sendSandboxFence(ctx context.Context, conn *hub.Conn, period *
 // settleBillingResume accepts only results from the device that owns the
 // command ID. A result with a valid sandbox entry applies the revision and
 // clears the ID in one transaction. A definitive result without state only
-// clears the ID, leaving the billing mark for the next eligible command.
-func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, completedWithoutState bool) (bool, error) {
+// clears the ID, leaving the billing mark for the next eligible command. It
+// records what it found and the side effects of the entry in settlement,
+// which the caller runs.
+func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, completedWithoutState bool, settlement *commandSettlement) error {
 	if !uuidv7.Valid(commandID) {
-		return false, nil
+		return nil
 	}
-	if entry == nil && completedWithoutState {
-		tag, err := s.DB.Pool.Exec(ctx, "UPDATE sandboxes SET billing_resume_command_id = NULL WHERE billing_resume_command_id = $1 AND device_id = $2", commandID, conn.DeviceID)
-		return tag.RowsAffected() > 0, err
+	if (entry != nil || !completedWithoutState) && !uuidv7.Valid(entry.GetSandboxId()) {
+		return nil
 	}
-	if !uuidv7.Valid(entry.GetSandboxId()) {
-		return false, nil
-	}
-	sandboxID := canonicalUUID(entry.GetSandboxId())
-	var matched bool
+	var owner string
 	var applied entryResult
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		var owner string
 		err := tx.QueryRow(ctx, `SELECT sandbox_id::text FROM sandboxes
 			WHERE billing_resume_command_id = $1 AND device_id = $2 FOR UPDATE`, commandID, conn.DeviceID).Scan(&owner)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -174,25 +170,19 @@ func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, comma
 		if err != nil {
 			return err
 		}
-		matched = true
-		if owner != sandboxID {
-			return nil
-		}
-		applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
-		if err != nil || !applied.known {
-			return err
+		settlement.matched = true
+		if entry != nil {
+			if owner != canonicalUUID(entry.GetSandboxId()) {
+				return nil
+			}
+			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
+			if err != nil || !applied.known {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE sandboxes SET billing_resume_command_id = NULL WHERE sandbox_id = $1`, owner)
 		return err
 	})
-	if err != nil {
-		return matched, err
-	}
-	if applied.applied {
-		s.watch.fire(sandboxID)
-	}
-	if applied.delete != nil {
-		s.sendDelete(ctx, conn, conn.OrganizationID, *applied.delete)
-	}
-	return matched, nil
+	settlement.record(owner, applied)
+	return err
 }

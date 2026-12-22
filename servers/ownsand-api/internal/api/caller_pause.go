@@ -141,8 +141,9 @@ func (s *Service) releaseUndispatchedCallerPause(ctx context.Context, sandboxID,
 // settleCallerPause applies the state and releases the attempt atomically.
 // A definitive rejection or a fence without state releases the attempt
 // and preserves prior billing ownership. A result or fence that confirms
-// PAUSED transfers ownership.
-func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, rejected bool) (bool, error) {
+// PAUSED transfers ownership. It reports whether this call found the pending
+// ID and records its side effects in settlement, which the caller runs.
+func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, rejected bool, settlement *commandSettlement) (bool, error) {
 	if !uuidv7.Valid(commandID) || (entry == nil && !rejected) {
 		return false, nil
 	}
@@ -158,7 +159,7 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 		if err != nil {
 			return err
 		}
-		matched = true
+		matched, settlement.matched = true, true
 		// A fence answer reports the current state of the VM, which can be
 		// the PAUSED state of an earlier billing pause. An attempt that never
 		// reached dispatch took no ownership, so it settles as a rejection.
@@ -179,17 +180,12 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 			!rejected && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 		return err
 	})
+	settlement.record(sandboxID, applied)
 	if err != nil {
 		return matched, err
 	}
 	if matched {
 		s.undispatchedCallerPauses.forget(sandboxID, commandID)
-	}
-	if applied.applied {
-		s.watch.fire(sandboxID)
-	}
-	if applied.delete != nil {
-		s.sendDelete(ctx, conn, conn.OrganizationID, *applied.delete)
 	}
 	return matched, nil
 }
