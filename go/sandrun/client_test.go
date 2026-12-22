@@ -57,8 +57,11 @@ func TestNewValidatesOptions(t *testing.T) {
 		t.Error("New accepted two credentials")
 	}
 	c, err := New(Options{APIKey: "k"})
-	if err != nil || c.BaseURL() != DefaultBaseURL {
-		t.Errorf("default base URL: %v %q", err, c.BaseURL())
+	if err != nil {
+		t.Fatalf("New with defaults: %v", err)
+	}
+	if got := c.BaseURL(); got != DefaultBaseURL {
+		t.Errorf("default base URL = %q, want %q", got, DefaultBaseURL)
 	}
 }
 
