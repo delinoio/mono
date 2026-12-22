@@ -68,6 +68,10 @@ import {
   memberPaginationFixture,
 } from "./member-pagination-fixture.ts";
 import {
+  LEAVE_WORK_LISTS_FIXTURE,
+  leaveWorkListsFixture,
+} from "./leave-work-lists-fixture.ts";
+import {
   MEMBERSHIP_INVITATION_FIXTURE,
   membershipInvitation,
 } from "./membership-invitation-fixture.ts";
@@ -149,6 +153,10 @@ declare global {
       paths: string[];
       source: { case: string; value: string | number } | null;
     }[];
+    sandrunLeaveWorkLists?: Omit<
+      ReturnType<typeof leaveWorkListsFixture>,
+      "transport"
+    >;
     sandrunMemberRemovalFixture?: Omit<
       ReturnType<typeof memberRemovalFixture>,
       "transport"
@@ -197,6 +205,7 @@ declare global {
  */
 export function createMockQueryClient() {
   const controlsFreshness = [
+    LEAVE_WORK_LISTS_FIXTURE,
     MEMBER_REMOVAL_FIXTURE,
     DEV_SESSION_REFRESH_FIXTURE,
     DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE,
@@ -275,6 +284,21 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
       memberIdentityMode === "hold",
     );
     window.sandrunMemberIdentity = fixture;
+    return transport;
+  }
+
+  if (sessionStorage.getItem(LEAVE_WORK_LISTS_FIXTURE) === "enabled") {
+    const { transport, ...fixture } = leaveWorkListsFixture(
+      createSettingsMock,
+      {
+        ...options,
+        invitationFixtures: [
+          ...(options?.invitationFixtures ?? []),
+          membershipInvitation(),
+        ],
+      },
+    );
+    window.sandrunLeaveWorkLists = fixture;
     return transport;
   }
 

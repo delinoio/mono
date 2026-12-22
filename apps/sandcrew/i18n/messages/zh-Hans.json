@@ -154,7 +154,7 @@
   "credentials.value": "值",
   "credentials.showValue": "显示值",
   "session.endedWithReason": "已结束：{reason}",
-  "session.scheduledDeletion": "若未恢复，会话将于 {time} 删除",
+  "session.scheduledDeletion": "若会话未恢复，沙盒将于 {time} 删除。之后会话会结束，但所有者仍可查看聊天记录。",
   "chat.unsupportedContent": "控制台无法显示的内容",
   "chat.originalContent": "原始内容",
   "chat.footnotes.label": "脚注",

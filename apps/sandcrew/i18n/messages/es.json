@@ -154,7 +154,7 @@
   "credentials.value": "Valor",
   "credentials.showValue": "Mostrar valor",
   "session.endedWithReason": "Finalizada: {reason}",
-  "session.scheduledDeletion": "Se eliminará el {time} si no se reanuda",
+  "session.scheduledDeletion": "El entorno aislado se eliminará el {time} si la sesión no se reanuda. Después la sesión termina, pero su propietario podrá seguir leyendo la transcripción.",
   "chat.unsupportedContent": "La consola no puede mostrar este contenido",
   "chat.originalContent": "Contenido original",
   "chat.footnotes.label": "Notas al pie",

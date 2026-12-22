@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -61,18 +62,68 @@ func rawPostError(t *testing.T, env *testenv.Env, procedure, contentType, encodi
 		t.Fatalf("POST %s: %v", procedure, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusOK {
-		return resp.StatusCode, "", ""
+	code, message, err := readRawResponse(resp.StatusCode, resp.Body)
+	if err != nil {
+		t.Fatalf("POST %s: %v", procedure, err)
+	}
+	return resp.StatusCode, code, message
+}
+
+// readRawResponse reads the whole response body and returns the Connect error
+// code and message of a response that is not HTTP 200. A read error is returned
+// before the status or the body is interpreted: a partial body can look like a
+// success or like a complete Connect error.
+func readRawResponse(status int, body io.Reader) (string, string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", "", fmt.Errorf("status %d: read response body: %w", status, err)
+	}
+	if status == http.StatusOK {
+		return "", "", nil
 	}
 	var e struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(data, &e); err != nil {
-		t.Fatalf("POST %s: status %d with a body that is no Connect error: %q", procedure, resp.StatusCode, data)
+		return "", "", fmt.Errorf("status %d with a body that is no Connect error: %q", status, data)
 	}
-	return resp.StatusCode, e.Code, e.Message
+	return e.Code, e.Message, nil
+}
+
+// TestRawResponseReadError checks that a failed body read is never accepted as
+// a success or as a Connect error, and that a fully read body still is.
+func TestRawResponseReadError(t *testing.T) {
+	t.Parallel()
+	const connectError = `{"code":"resource_exhausted","message":"too large"}`
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body          string
+		readErr       error
+		code, message string
+	}{
+		{name: "HTTP 200 read error", status: http.StatusOK, body: "partial", readErr: io.ErrUnexpectedEOF},
+		// The bytes before the error are a complete Connect error.
+		{name: "HTTP 429 read error", status: http.StatusTooManyRequests, body: connectError, readErr: io.ErrUnexpectedEOF},
+		{name: "HTTP 200 fully read", status: http.StatusOK, body: "partial"},
+		{name: "HTTP 429 fully read", status: http.StatusTooManyRequests, body: connectError, code: "resource_exhausted", message: "too large"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := io.Reader(strings.NewReader(tc.body))
+			if tc.readErr != nil {
+				body = io.MultiReader(body, iotest.ErrReader(tc.readErr))
+			}
+			code, message, err := readRawResponse(tc.status, body)
+			if !errors.Is(err, tc.readErr) {
+				t.Fatalf("error = %v, want %v", err, tc.readErr)
+			}
+			if code != tc.code || message != tc.message {
+				t.Fatalf("code %q message %q, want %q %q", code, message, tc.code, tc.message)
+			}
+		})
+	}
 }
 
 func gzipBytes(t *testing.T, b []byte) []byte {
