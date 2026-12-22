@@ -1582,14 +1582,30 @@ func TestCursorClaimExpiresAtRunnerBinding(t *testing.T) {
 				w.env.Clock.Advance(time.Hour)
 				resume()
 				bindingPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: query})
+				// A failed check must not leave the pass running, and a
+				// stalled pass must not hold the test until the package
+				// timeout.
+				passCtx, cancelPass := context.WithCancel(ctx)
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					w.l.Engine.Pass(ctx, w.org.ID)
+					w.l.Engine.Pass(passCtx, w.org.ID)
 				}()
+				t.Cleanup(func() {
+					cancelPass()
+					select {
+					case <-done:
+					case <-time.After(lockWaitTimeout):
+						t.Errorf("competing sweep pass did not exit within %s after cancellation", lockWaitTimeout)
+					}
+				})
 				waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: query, earlierWaiterPID: bindingPID})
 				holder.commit()
-				<-done
+				select {
+				case <-done:
+				case <-time.After(lockWaitTimeout):
+					t.Fatalf("competing sweep pass did not finish within %s after the holder committed", lockWaitTimeout)
+				}
 			} else {
 				w.env.Clock.Advance(time.Hour)
 				resume()
