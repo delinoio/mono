@@ -151,6 +151,9 @@ describe("automatic top-up settings", () => {
     await expect(amount).toHaveValue("75");
     await expect(cap).toHaveValue("250");
     await amount.fill("80");
+    // Leave the switch different from the saved value that the read confirms.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
     await app.screenshot("automatic-top-up-confirmation-pending");
 
     await browser.evaluate(() => window.autoTopUpFixture.releaseConfirmation());
@@ -158,6 +161,7 @@ describe("automatic top-up settings", () => {
     await expect(threshold).toHaveValue("15");
     await expect(amount).toHaveValue("80");
     await expect(cap).toHaveValue("250");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
     await app.screenshot("automatic-top-up-draft-preserved");
 
     await save.click();
@@ -165,7 +169,7 @@ describe("automatic top-up settings", () => {
     const saves = await browser.evaluate(() => window.autoTopUpFixture.saves());
     expect(saves).toHaveLength(2);
     expect(saves[1]).toEqual({
-      enabled: true,
+      enabled: false,
       threshold: "15000000",
       amount: "80000000",
       cap: "250000000",
