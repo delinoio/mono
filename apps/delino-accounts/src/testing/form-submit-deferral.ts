@@ -50,3 +50,49 @@ export async function awaitDeferredCall(
   const next = deferrals.get(api)?.get(method)?.shift();
   if (next !== undefined) await next;
 }
+
+const replyDeferrals = new WeakMap<
+  FakeApi,
+  Map<string, ((reply: unknown) => Promise<void>)[]>
+>();
+
+/**
+ * Holds only the delivery of the next reply of `method`: the handler builds
+ * the reply at once, so it keeps the server data of that moment however the
+ * fake state changes before `release`. `captured` resolves with that reply.
+ * Only handlers that call `deliverReply` honor it.
+ */
+export function deferNextReply<T>(api: FakeApi, method: string) {
+  let release!: () => void;
+  let capture!: (reply: T) => void;
+  const delivery = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const captured = new Promise<T>((resolve) => {
+    capture = resolve;
+  });
+  const queues =
+    replyDeferrals.get(api) ??
+    new Map<string, ((reply: unknown) => Promise<void>)[]>();
+  replyDeferrals.set(api, queues);
+  const queue = queues.get(method) ?? [];
+  queue.push((reply) => {
+    capture(reply as T);
+    return delivery;
+  });
+  queues.set(method, queue);
+  return { release, captured };
+}
+
+/**
+ * Called by a fake API handler with the reply it built for `method`: returns
+ * it at once unless a deferral holds its delivery.
+ */
+export async function deliverReply<T>(
+  api: FakeApi,
+  method: string,
+  reply: T,
+): Promise<T> {
+  await replyDeferrals.get(api)?.get(method)?.shift()?.(reply);
+  return reply;
+}
