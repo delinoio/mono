@@ -5,10 +5,13 @@ package cli
 import (
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -373,5 +376,185 @@ func TestCleanupWithoutMatchingSelectionDoesNotWarn(t *testing.T) {
 				t.Fatalf("saved organization = %q, want %q", got, saved)
 			}
 		})
+	}
+}
+
+// holdResponse delays the next response of procedure after the fake server has
+// handled the request. held closes when the response is ready, and release
+// delivers it. Commands started before the call keep their transport.
+func holdResponse(t *testing.T, f *fixture, procedure string) (held <-chan struct{}, release func()) {
+	t.Helper()
+	next := http.DefaultTransport
+	if f.httpClient != nil {
+		next = f.httpClient.Transport
+	}
+	ready := make(chan struct{})
+	released := make(chan struct{})
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	var taken atomic.Bool
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		res, err := next.RoundTrip(r)
+		if r.URL.Path == procedure && taken.CompareAndSwap(false, true) {
+			close(ready)
+			select {
+			case <-released:
+			case <-r.Context().Done():
+			}
+		}
+		return res, err
+	})}
+	return ready, release
+}
+
+// start runs a command in the background.
+func start(f *fixture, args ...string) <-chan result {
+	done := make(chan result, 1)
+	go func() { done <- f.run("", args...) }()
+	return done
+}
+
+// awaitHeld waits until the response of a started command is held.
+func awaitHeld(t *testing.T, held <-chan struct{}, done <-chan result) {
+	t.Helper()
+	select {
+	case <-held:
+	case r := <-done:
+		t.Fatalf("command finished before its response was held: %+v", r)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no response was held")
+	}
+}
+
+// departures of one organization, by the command that causes them.
+var departureCommands = map[string]func(org string) []string{
+	"org delete":   func(org string) []string { return []string{"org", "delete", org} },
+	"member leave": func(org string) []string { return []string{"--org", org, "member", "leave"} },
+}
+
+// A lookup that is older than a completed delete or leave of the same
+// organization cannot save it again. The departure finishes while the lookup
+// response is held, so 'org use' holds no lock during the RPC.
+func TestOrgUseDoesNotRestoreDepartedOrganization(t *testing.T) {
+	for command, args := range departureCommands {
+		t.Run(command, func(t *testing.T) {
+			f := newFixture(t)
+			if command == "member leave" {
+				becomeMember(t, f, f.org)
+			}
+			f.ok("", "org", "use", f.org)
+			held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+			used := start(f, "org", "use", f.org)
+			awaitHeld(t, held, used)
+			f.ok("", args(f.org)...)
+			release()
+			r := <-used
+			if r.code != ExitError || !strings.Contains(r.stderr, "was deleted or left") || strings.Contains(r.stderr, "Commands now use") {
+				t.Fatalf("org use = %d, stderr %q; want the departure error", r.code, r.stderr)
+			}
+			if got := savedOrganization(t, f); got != "" {
+				t.Fatalf("saved organization = %q, want it to stay cleared", got)
+			}
+			requireNoSelection(t, f)
+		})
+		// The record is written although the settings cleanup fails on a
+		// malformed file.
+		t.Run(command+" with malformed settings", func(t *testing.T) {
+			f := newFixture(t)
+			if command == "member leave" {
+				becomeMember(t, f, f.org)
+			}
+			held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+			used := start(f, "org", "use", f.org)
+			awaitHeld(t, held, used)
+			path := filepath.Join(f.cfg, configFile)
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.ok("", args(f.org)...)
+			release()
+			if r := <-used; r.code != ExitError {
+				t.Fatalf("org use = %d, want %d: %s", r.code, ExitError, r.stderr)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != "{" {
+				t.Fatalf("config.json = %q, %v; want it unchanged", b, err)
+			}
+		})
+	}
+}
+
+// A departure from one organization does not stop a concurrent selection of
+// another one.
+func TestOrgUseKeepsSelectionOfOtherOrganization(t *testing.T) {
+	for command, args := range departureCommands {
+		t.Run(command, func(t *testing.T) {
+			f := newFixture(t)
+			other := f.srv.AddOrganization("other").GetOrganizationId()
+			if command == "member leave" {
+				becomeMember(t, f, f.org)
+			}
+			f.ok("", "org", "use", f.org)
+			held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+			used := start(f, "org", "use", other)
+			awaitHeld(t, held, used)
+			f.ok("", args(f.org)...)
+			release()
+			if r := <-used; r.code != ExitOK {
+				t.Fatalf("org use = %d, want 0: %s", r.code, r.stderr)
+			}
+			if got := savedOrganization(t, f); got != other {
+				t.Fatalf("saved organization = %q, want %q", got, other)
+			}
+		})
+	}
+}
+
+// An earlier departure does not block a new lookup of the same organization,
+// for example after the user joins it again.
+func TestOrgUseAfterRejoin(t *testing.T) {
+	f := newFixture(t)
+	becomeMember(t, f, f.org)
+	f.ok("", "--org", f.org, "member", "leave")
+	if !f.srv.AddMember(f.org, "member-2", sandrunv1.Role_ROLE_MEMBER) {
+		t.Fatal("AddMember: unknown organization")
+	}
+	f.ok("", "org", "use", f.org)
+	if got := savedOrganization(t, f); got != f.org {
+		t.Fatalf("saved organization = %q, want %q", got, f.org)
+	}
+}
+
+// Departure records that are not valid JSON do not block 'org use', and the
+// next departure replaces them and stays visible to an older lookup.
+func TestOrgUseWithMalformedDepartureRecords(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.cfg, departureFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.ok("", "org", "use", f.org)
+	held, release := holdResponse(t, f, sandrunv1connect.OrganizationServiceGetOrganizationProcedure)
+	used := start(f, "org", "use", f.org)
+	awaitHeld(t, held, used)
+	f.ok("", "org", "delete", f.org)
+	release()
+	if r := <-used; r.code != ExitError {
+		t.Fatalf("org use = %d, want %d: %s", r.code, ExitError, r.stderr)
+	}
+}
+
+// A departure that cannot be recorded warns, and the saved selection is
+// cleared nevertheless.
+func TestDepartureRecordFailureWarns(t *testing.T) {
+	f := newFixture(t)
+	f.ok("", "org", "use", f.org)
+	if err := os.Mkdir(filepath.Join(f.cfg, departureFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := f.ok("", "org", "delete", f.org)
+	if !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+		t.Fatalf("stderr = %q, want the cleanup warning", r.stderr)
+	}
+	if got := savedOrganization(t, f); got != "" {
+		t.Fatalf("saved organization = %q, want it cleared", got)
 	}
 }
