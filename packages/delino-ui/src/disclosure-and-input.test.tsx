@@ -3457,6 +3457,22 @@ describe("Forced colors", () => {
     );
   });
 
+  // Any border declaration other than a reset would widen the control.
+  function expectNoVisibleBorder(rule: string) {
+    expect(
+      parseDeclarations(rule).filter(
+        ({ property, value }) =>
+          BORDER_PARTS.test(property) && !/^(?:0|none)$/.test(value),
+      ),
+    ).toEqual([]);
+  }
+
+  test("rejects a visible border in an active-state rule", () => {
+    expect(() =>
+      expectNoVisibleBorder("border: 2px solid CanvasText;"),
+    ).toThrow();
+  });
+
   test("fills the pressed Toggle and the current page without a border", () => {
     const forced = forcedColorsStyles();
     const filled = findRuleBlock(
@@ -3466,6 +3482,7 @@ describe("Forced colors", () => {
     expect(filled).toContain("forced-color-adjust: none;");
     expect(filled).toContain("background: Highlight;");
     expect(filled).toContain("color: HighlightText;");
+    expectNoVisibleBorder(filled ?? "");
     expect(findRuleBlock(forced, ".dui-toggle[data-pressed]")).toContain(
       "box-shadow: none;",
     );
