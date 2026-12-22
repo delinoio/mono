@@ -80,7 +80,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
-import { formatTime, labels, vendorName } from "../format.ts";
+import { enumLabel, formatTime, labels, vendorName } from "../format.ts";
 import {
   type Localizer,
   type MessageKey,
@@ -203,7 +203,7 @@ export function IntegrationsPage() {
   const ownSandStatusText =
     ownSandLink === undefined
       ? t("integrations.summary.notLinked")
-      : t(labels.ownSandLinkState[ownSandLink.state]);
+      : t(enumLabel(labels.ownSandLinkState, ownSandLink.state));
 
   const githubStatusText =
     githubSummary.active > 0
@@ -542,7 +542,7 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                 </Detail>
                 <Detail term={t("common.column.state")}>
                   <StateBadge
-                    text={t(labels.ownSandLinkState[current.state])}
+                    text={t(enumLabel(labels.ownSandLinkState, current.state))}
                     tone={
                       current.state === OwnSandLinkState.INVALID
                         ? BadgeVariant.DangerSubtle
@@ -892,7 +892,7 @@ function GitHubSection({ admin }: { admin: boolean }) {
                   <div className="list-main">
                     <span className="list-title github-installation-title">
                       {i.githubAccountLogin} ·{" "}
-                      {t(labels.gitHubInstallationState[i.state])}
+                      {t(enumLabel(labels.gitHubInstallationState, i.state))}
                     </span>
                     <span className="muted">
                       {t("integrations.github.runnerGroup", {
@@ -1396,7 +1396,9 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                         {i.credentials.map((c) => (
                           <span className="muted" key={c.credential}>
                             {t("integrations.agent.credentialState", {
-                              credential: t(labels.credential[c.credential]),
+                              credential: t(
+                                enumLabel(labels.credential, c.credential),
+                              ),
                               state: credentialText(
                                 c.credentialSet,
                                 c.credentialSetAt,
