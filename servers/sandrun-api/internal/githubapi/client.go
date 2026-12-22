@@ -689,7 +689,8 @@ func (d Delivery) Succeeded() bool {
 // ListDeliveries lists app webhook attempts of all statuses at or after since.
 // It follows the Link cursor from GET /app/hook/deliveries until the listing
 // ends or a page contains an older attempt. GitHub lists the newest attempts
-// first, although its documentation does not specify that order.
+// first, although its documentation does not specify that order. It returns no
+// attempts unless every page that it requests is a JSON array.
 func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Delivery, error) {
 	jwt, err := c.AppJWT()
 	if err != nil {
@@ -707,6 +708,13 @@ func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Deliver
 		h, err := c.do(ctx, request{op: "list_hook_deliveries", method: http.MethodGet, url: next, auth: jwt, ok: []int{http.StatusOK}, out: &items})
 		if err != nil {
 			return nil, err
+		}
+		// JSON null decodes without an error and leaves the slice nil, while []
+		// makes an empty slice. A null page says nothing about the attempts, so
+		// the earlier pages are not the whole scan.
+		if items == nil {
+			c.logger.WarnContext(ctx, "github_api_error", slog.String("op", "list_hook_deliveries"), slog.Int("status", http.StatusOK), slog.String("error", "invalid response body"))
+			return nil, errors.New("github list_hook_deliveries: invalid response body")
 		}
 		done := false
 		for _, d := range items {

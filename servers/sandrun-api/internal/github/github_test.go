@@ -1442,7 +1442,9 @@ func TestLostDeliveriesIncompleteListing(t *testing.T) {
 	)
 	f := githubfake.New(nil)
 	t.Cleanup(f.Server.Close)
-	for _, mode := range []string{"http error", "canceled"} {
+	// "empty page" is the control: an empty array ends a complete listing, so
+	// the job requests the redelivery that the other modes must not request.
+	for _, mode := range []string{"http error", "canceled", "null page", "empty page"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -1477,7 +1479,14 @@ func TestLostDeliveriesIncompleteListing(t *testing.T) {
 					}
 					return
 				}
-				http.Error(w, "listing failed", http.StatusBadGateway)
+				switch mode {
+				case "null page":
+					_, _ = w.Write([]byte("null"))
+				case "empty page":
+					_, _ = w.Write([]byte("[]"))
+				default:
+					http.Error(w, "listing failed", http.StatusBadGateway)
+				}
 			}))
 			t.Cleanup(upstream.Close)
 			transport := &http.Transport{ResponseHeaderTimeout: responseHeaderTimeout}
@@ -1505,7 +1514,11 @@ func TestLostDeliveriesIncompleteListing(t *testing.T) {
 				}
 			})
 
-			if n := l.GitHub.RedeliverOnce(ctx); n != 0 || attempts.Load() != 0 || pages.Load() != 2 {
+			wantRedeliveries := 0
+			if mode == "empty page" {
+				wantRedeliveries = 1
+			}
+			if n := l.GitHub.RedeliverOnce(ctx); n != wantRedeliveries || attempts.Load() != int32(wantRedeliveries) || pages.Load() != 2 {
 				t.Errorf("requested %d redeliveries after %d page requests and %d attempts", n, pages.Load(), attempts.Load())
 			}
 			if mode == "canceled" {
@@ -1519,7 +1532,7 @@ func TestLostDeliveriesIncompleteListing(t *testing.T) {
 					t.Error("page-two handler did not report request cancellation")
 				}
 			}
-			if mode == "http error" && !strings.Contains(env.Logs.String(), "github_redelivery_list_failed") {
+			if (mode == "http error" || mode == "null page") && !strings.Contains(env.Logs.String(), "github_redelivery_list_failed") {
 				t.Error("the later page failure did not take the listing-error path")
 			}
 		})
