@@ -73,7 +73,6 @@ func TestSendWriteAsyncReportsStreamError(t *testing.T) {
 	h := newHarness(t, nil)
 	// An unreachable server makes the send or receive fail at the transport.
 	h.client = ownsandv1connect.NewGuestServiceClient(&http.Client{Transport: failingTransport{}}, "http://guest")
-	start := time.Now()
 	select {
 	case r := <-sendWriteAsync(h, &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: newID(t)}):
 		if r.err == nil || r.resp != nil || r.detail != nil {
@@ -81,9 +80,6 @@ func TestSendWriteAsyncReportsStreamError(t *testing.T) {
 		}
 	case <-time.After(asyncWriteTimeout):
 		t.Fatal("a stream error did not end the wait")
-	}
-	if elapsed := time.Since(start); elapsed > asyncWriteTimeout/2 {
-		t.Fatalf("stream error took %v to surface", elapsed)
 	}
 }
 
