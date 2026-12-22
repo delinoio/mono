@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
 import {
   interpolate,
+  hasOwnKey,
   type LocaleRegistry,
   matchLanguage,
   Translator,
@@ -111,6 +112,67 @@ describe("Translator", () => {
       key: "constructor",
       lang: "ko",
     });
+  });
+
+  it("ignores inherited selected-catalog keys and uses the own source entry", () => {
+    using logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    const inherited = Object.create({ greeting: "inherited {name}" }) as Record<
+      string,
+      string
+    >;
+    const translator = new Translator("ko", inherited, source);
+    expect(translator.t("greeting", { name: "Ada" })).toBe("Hello Ada");
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("uses an own selected-catalog key before the source entry", () => {
+    const translator = new Translator<Key>("ko", korean, source);
+    expect(translator.t("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
+  });
+
+  it("reads null-prototype catalogs and placeholder values", () => {
+    const messages = Object.assign(Object.create(null), {
+      greeting: "안녕 {name}",
+    }) as Record<string, string>;
+    const values = Object.assign(Object.create(null), {
+      name: "Ada",
+    }) as Record<string, string>;
+    const translator = new Translator<Key>("ko", messages, source);
+    expect(translator.t("greeting", values)).toBe("안녕 Ada");
+    expect(translator.t("termsLink")).toBe("terms");
+  });
+
+  it("keeps an inherited placeholder value visible", () => {
+    const values = Object.create({ missing: "inherited" }) as Record<
+      string,
+      string
+    >;
+    values.name = "Ada";
+    expect(interpolate("{name} {missing}", values)).toBe("Ada {missing}");
+  });
+
+  it("works when Object.hasOwn is missing, as on iOS 15.0 to 15.3", () => {
+    const original = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+    delete (Object as { hasOwn?: unknown }).hasOwn;
+    try {
+      expect(Object.hasOwn).toBeUndefined();
+      const inherited = Object.create({ greeting: "inherited" }) as Record<
+        string,
+        string
+      >;
+      const fallback = new Translator("ko", inherited, source);
+      expect(fallback.t("greeting", { name: "Ada" })).toBe("Hello Ada");
+      const translator = new Translator<Key>("ko", korean, source);
+      expect(translator.t("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
+      expect(translator.plural("items", 3)).toBe("항목 3개");
+      expect(interpolate("{name} {missing}", { name: "Ada" })).toBe(
+        "Ada {missing}",
+      );
+      expect(hasOwnKey(Object.create(null), "x")).toBe(false);
+    } finally {
+      if (original) Object.defineProperty(Object, "hasOwn", original);
+    }
+    expect(typeof Object.hasOwn).toBe("function");
   });
 
   it("selects plural categories and falls back to other", () => {
@@ -287,6 +349,39 @@ describe("createI18n", () => {
     release?.();
     await unchanged;
     expect(persisted).toEqual(["ko"]);
+  });
+
+  it("renders the provider tree when Object.hasOwn is missing", async () => {
+    const { i18n } = setup();
+    function Probe() {
+      const api = i18n.useI18n();
+      return (
+        <p>
+          {api.t("greeting", { name: "Ada" })} {api.plural("items", 2)}{" "}
+          {api.rich("terms", { other: "unused" } as never)}
+        </p>
+      );
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const original = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+    delete (Object as { hasOwn?: unknown }).hasOwn;
+    try {
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      // A missing placeholder value stays visible, as with `Object.hasOwn`.
+      expect(container.textContent).toBe(
+        "Hello Ada 2 items Read the {link} first.",
+      );
+    } finally {
+      if (original) Object.defineProperty(Object, "hasOwn", original);
+    }
   });
 
   it("renders, switches and keeps the language", async () => {

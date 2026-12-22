@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -149,6 +151,73 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 	}
 }
 
+// checkPrometheusFamilies parses a text exposition and checks the exact
+// families that TestPrometheusNames records. A substring search would accept a
+// prefixed name or a changed type.
+func checkPrometheusFamilies(exposition string) error {
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(strings.NewReader(exposition))
+	if err != nil {
+		return fmt.Errorf("parse exposition: %w", err)
+	}
+	var errs []error
+	if f := families["test_events_total"]; f == nil {
+		errs = append(errs, errors.New("no test_events_total family"))
+	} else {
+		if got := f.GetType().String(); got != "COUNTER" {
+			errs = append(errs, fmt.Errorf("test_events_total type = %s, want COUNTER", got))
+		}
+		if got := f.GetHelp(); got != "Events." {
+			errs = append(errs, fmt.Errorf("test_events_total help = %q, want %q", got, "Events."))
+		}
+		if m := f.GetMetric(); len(m) != 1 || len(m[0].GetLabel()) != 1 ||
+			m[0].GetLabel()[0].GetName() != "kind" || m[0].GetLabel()[0].GetValue() != "a" ||
+			m[0].GetCounter().GetValue() != 2 {
+			errs = append(errs, fmt.Errorf("test_events_total samples = %v, want kind=\"a\" with value 2", m))
+		}
+	}
+	if f := families["test_lag_seconds"]; f == nil {
+		errs = append(errs, errors.New("no test_lag_seconds family"))
+	} else if got := f.GetType().String(); got != "GAUGE" {
+		errs = append(errs, fmt.Errorf("test_lag_seconds type = %s, want GAUGE", got))
+	} else if m := f.GetMetric(); len(m) != 1 || len(m[0].GetLabel()) != 0 || m[0].GetGauge().GetValue() != 1.5 {
+		errs = append(errs, fmt.Errorf("test_lag_seconds samples = %v, want one unlabeled value 1.5", m))
+	}
+	return errors.Join(errs...)
+}
+
+func TestCheckPrometheusFamilies(t *testing.T) {
+	const counter = "# HELP test_events_total Events.\n# TYPE test_events_total counter\ntest_events_total{kind=\"a\"} 2\n"
+	for _, tc := range []struct {
+		name  string
+		gauge string
+		want  string
+	}{
+		{name: "expected", gauge: "# TYPE test_lag_seconds gauge\ntest_lag_seconds 1.5\n"},
+		{
+			name:  "prefixed gauge name",
+			gauge: "# TYPE prefixed_test_lag_seconds gauge\nprefixed_test_lag_seconds 1.5\n",
+			want:  "no test_lag_seconds family",
+		},
+		{
+			name:  "different gauge type",
+			gauge: "# TYPE test_lag_seconds counter\ntest_lag_seconds 1.5\n",
+			want:  "test_lag_seconds type = COUNTER, want GAUGE",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkPrometheusFamilies(counter + tc.gauge)
+			var got string
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("checkPrometheusFamilies = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a
 // _total suffix on counters, a unit suffix, no scope labels, and the Go
 // runtime metrics.
@@ -171,10 +240,11 @@ func TestPrometheusNames(t *testing.T) {
 	gauge.Record(ctx, 1.5)
 
 	body := scrape(t, tel)
-	for _, want := range []string{`test_events_total{kind="a"} 2`, `test_lag_seconds 1.5`, `go_goroutine_count`, `# HELP test_events_total Events.`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("metrics lack %q:\n%s", want, body)
-		}
+	if err := checkPrometheusFamilies(body); err != nil {
+		t.Errorf("%v:\n%s", err, body)
+	}
+	if !strings.Contains(body, "go_goroutine_count") {
+		t.Errorf("metrics lack go_goroutine_count:\n%s", body)
 	}
 	if strings.Contains(body, "otel_scope_name") {
 		t.Errorf("metrics have scope labels:\n%s", body)
