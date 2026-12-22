@@ -12,7 +12,11 @@ import {
 } from "@testing-library/react";
 import koreanMessages from "../i18n/messages/ko.json";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
-import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
+import {
+  createMockTransport,
+  MOCK_IDS,
+  MockBillingState,
+} from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
 
 const STORAGE_KEY = "delino.language";
@@ -38,20 +42,10 @@ function ChangeLanguage() {
   );
 }
 
-async function openForm() {
-  const mock = createMockTransport();
-  const requests: CreateSandboxRequest[] = [];
-  const transport: Transport = {
-    ...mock,
-    unary(method, ...rest) {
-      if (method.name === "CreateSandbox") {
-        requests.push(rest[3] as CreateSandboxRequest);
-      }
-      return mock.unary(method, ...rest);
-    },
-  };
+/** Renders the console at `path` in English with a Korean switch button. */
+async function renderTranslatable(path: string, transport: Transport) {
   const initial = await loadInitialLanguage(["en"]);
-  renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+  renderConsole(path, {
     transport,
     wrap: (console) => (
       <I18nProvider initial={initial}>
@@ -60,18 +54,45 @@ async function openForm() {
       </I18nProvider>
     ),
   });
+}
+
+async function openDialog(opener: string, name: string) {
   await act(async () => {
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Create sandbox" }, WAIT),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: opener }, WAIT));
   });
   await settle(60);
-  const dialog = await screen.findByRole(
-    "dialog",
-    { name: "Create a sandbox" },
-    WAIT,
+  return screen.findByRole("dialog", { name }, WAIT);
+}
+
+async function switchToKorean() {
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to Korean", hidden: true }),
+    );
+  });
+}
+
+/** Records each request of one method on top of `mock`. */
+function recording(mock: Transport, methodName: string) {
+  const requests: unknown[] = [];
+  const transport: Transport = {
+    ...mock,
+    unary(method, ...rest) {
+      if (method.name === methodName) requests.push(rest[3]);
+      return mock.unary(method, ...rest);
+    },
+  };
+  return { transport, requests };
+}
+
+async function openForm() {
+  const { transport, requests } = recording(
+    createMockTransport(),
+    "CreateSandbox",
   );
-  return { dialog, requests };
+  await renderTranslatable(`/orgs/${MOCK_IDS.acme}/sandboxes`, transport);
+  const dialog = await openDialog("Create sandbox", "Create a sandbox");
+  return { dialog, requests: requests as CreateSandboxRequest[] };
 }
 
 describe("sandbox create validation language", () => {
@@ -94,14 +115,7 @@ describe("sandbox create validation language", () => {
       ).toBeTruthy();
       expect(requests).toHaveLength(0);
 
-      await act(async () => {
-        fireEvent.click(
-          screen.getByRole("button", {
-            name: "Switch to Korean",
-            hidden: true,
-          }),
-        );
-      });
+      await switchToKorean();
       const translated = koreanMessages["forms.resources.vcpuRange"].replace(
         "{max}",
         "2147483647",
@@ -132,5 +146,91 @@ describe("sandbox create validation language", () => {
     // that open the form and the two waits after it. The runner must outlast
     // them so a missing element reports the lookup failure, not a timeout.
     4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("API key and billing validation language", () => {
+  test.each([
+    {
+      value: "",
+      english: "Enter a name, for example the program that uses the key.",
+      korean: koreanMessages["apiKeys.createDialog.nameRequired"],
+    },
+    {
+      value: "a".repeat(101),
+      english: "Enter a name of at most 100 bytes.",
+      korean: koreanMessages["organizations.createDialog.nameTooLong"].replace(
+        "{max}",
+        "100",
+      ),
+    },
+  ])(
+    "translates a visible API key name error: $english",
+    async ({ value, english, korean }) => {
+      const { transport, requests } = recording(
+        createMockTransport(),
+        "CreateApiKey",
+      );
+      await renderTranslatable(`/orgs/${MOCK_IDS.acme}/api-keys`, transport);
+      const dialog = await openDialog("Create API key", "Create an API key");
+      const name = within(dialog).getByLabelText<HTMLInputElement>("Name");
+      await act(async () => {
+        fireEvent.input(name, { target: { value } });
+      });
+      await act(async () => {
+        fireEvent.submit(name.closest("form")!);
+      });
+      expect(within(dialog).getByText(english)).toBeTruthy();
+
+      await switchToKorean();
+      await waitFor(
+        () => expect(within(dialog).getByText(korean)).toBeTruthy(),
+        WAIT,
+      );
+      expect(within(dialog).queryByText(english)).toBeNull();
+      expect(name.value).toBe(value);
+      expect(requests).toHaveLength(0);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "translates a visible billing account choice error",
+    async () => {
+      const { transport, requests } = recording(
+        createMockTransport({
+          billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
+        }),
+        "LinkBillingAccount",
+      );
+      await renderTranslatable(
+        `/orgs/${MOCK_IDS.acme}/settings?tab=billing`,
+        transport,
+      );
+      const dialog = await openDialog(
+        "Link a billing account",
+        "Link a billing account",
+      );
+      await within(dialog).findAllByRole("radio", {}, WAIT);
+      await act(async () => {
+        fireEvent.submit(dialog.querySelector("form")!);
+      });
+      const english = "Choose a billing account.";
+      expect(within(dialog).getByText(english)).toBeTruthy();
+
+      await switchToKorean();
+      await waitFor(
+        () =>
+          expect(
+            within(dialog).getByText(
+              koreanMessages["billing.linkDialog.chooseAccount"],
+            ),
+          ).toBeTruthy(),
+        WAIT,
+      );
+      expect(within(dialog).queryByText(english)).toBeNull();
+      expect(requests).toHaveLength(0);
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

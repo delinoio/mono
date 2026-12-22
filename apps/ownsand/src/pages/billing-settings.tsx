@@ -444,7 +444,8 @@ function LinkBillingDialog({
     },
   });
   const [selected, setSelected] = useState<string | null>(null);
-  const [selectionError, setSelectionError] = useState<string>();
+  // A flag, not the translated text, so a visible error follows the language.
+  const [selectionMissing, setSelectionMissing] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const didFocusFirst = useRef(false);
   const focusedRadio = useRef<HTMLElement | null>(null);
@@ -463,7 +464,7 @@ function LinkBillingDialog({
   ) {
     setSelected(null);
   }
-  if (!open && selectionError !== undefined) setSelectionError(undefined);
+  if (!open && selectionMissing) setSelectionMissing(false);
 
   useEffect(() => {
     if (!open) didFocusFirst.current = false;
@@ -553,10 +554,12 @@ function LinkBillingDialog({
           onValueChange={(v: unknown) => {
             if (typeof v === "string") {
               setSelected(v);
-              setSelectionError(undefined);
+              setSelectionMissing(false);
             }
           }}
-          error={selectionError}
+          error={
+            selectionMissing ? t("billing.linkDialog.chooseAccount") : undefined
+          }
         >
           {options.map(({ billingAccountId, label }, index) => (
             <RadioGroupItem
@@ -583,7 +586,7 @@ function LinkBillingDialog({
       onSubmit={async (opening) => {
         if (!open || !canSubmit()) return;
         if (selectedId === undefined) {
-          setSelectionError(t("billing.linkDialog.chooseAccount"));
+          setSelectionMissing(true);
           return;
         }
         const res = await link.mutateAsync({
