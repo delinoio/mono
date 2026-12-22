@@ -369,7 +369,6 @@ func TestSnapshotDeletionWaitsForSigner(t *testing.T) {
 	t.Parallel()
 	env, gate := signingRaceEnv(t)
 	requireRacePoolCapacity(t, env.DB.Pool, signerRaceMinPoolConns)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, agent := exportingSnapshot(t, env, org)
 	prefix := "organizations/" + org.ID + "/snapshots/" + snapID + "/"
@@ -378,11 +377,10 @@ func TestSnapshotDeletionWaitsForSigner(t *testing.T) {
 	defer gate.open() // release the signer before fixture cleanup on failure
 	requestUploadURLs(agent, snapID, "sign-first")
 	gate.waitEntered(t)
-	done := make(chan error, 1)
-	go func() {
+	done, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteSnapshot", func(ctx context.Context) error {
 		_, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		done <- err
-	}()
+		return err
+	})
 	waitDeletionBlocked(t, env, "DeleteSnapshot", done,
 		"FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE",
 		"DELETE FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2")
@@ -392,7 +390,7 @@ func TestSnapshotDeletionWaitsForSigner(t *testing.T) {
 	if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
 		t.Fatalf("grant = %v", grant)
 	}
-	if err := <-done; err != nil {
+	if err := awaitFixtureLockWorker(t, done, cancelDelete, "DeleteSnapshot after the signer release"); err != nil {
 		t.Fatal(err)
 	}
 	assertSweepCoversURLs(t, env, gate, prefix)
@@ -500,7 +498,6 @@ func TestOrganizationDeletionWaitsForSigner(t *testing.T) {
 	t.Parallel()
 	env, gate := signingRaceEnv(t)
 	requireRacePoolCapacity(t, env.DB.Pool, signerRaceMinPoolConns)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	snapID, agent := exportingSnapshot(t, env, org)
 	orgPrefix := "organizations/" + org.ID + "/"
@@ -509,17 +506,16 @@ func TestOrganizationDeletionWaitsForSigner(t *testing.T) {
 	defer gate.open() // release the signer before fixture cleanup on failure
 	requestUploadURLs(agent, snapID, "sign-org")
 	gate.waitEntered(t)
-	done := make(chan error, 1)
-	go func() {
+	done, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 		_, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-		done <- err
-	}()
+		return err
+	})
 	waitDeletionBlocked(t, env, "DeleteOrganization", done,
 		"FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE",
 		"DELETE FROM organizations WHERE organization_id = $1")
 	env.Clock.Advance(5 * time.Minute)
 	gate.open()
-	if err := <-done; err != nil {
+	if err := awaitFixtureLockWorker(t, done, cancelDelete, "DeleteOrganization after the signer release"); err != nil {
 		t.Fatal(err)
 	}
 	assertSweepCoversURLs(t, env, gate, orgPrefix)
