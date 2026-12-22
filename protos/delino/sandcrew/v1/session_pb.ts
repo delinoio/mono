@@ -137,7 +137,9 @@ export type Session = Message<"delino.sandcrew.v1.Session"> & {
   endedAt?: Timestamp | undefined;
 
   /**
-   * Set while PAUSED with a limited paused-session retention.
+   * Set while PAUSED when a deletion is scheduled. A pause under a limited
+   * paused-session retention schedules it, and it remains in effect after a
+   * change to unlimited.
    *
    * @generated from field: google.protobuf.Timestamp scheduled_deletion_time = 15;
    */

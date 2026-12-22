@@ -378,6 +378,40 @@ describe("mock agent version policy", () => {
     },
   );
 
+  test("never returns an earlier update time after a backward clock step", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    const savedAt = Date.UTC(2026, 0, 1, 12);
+    rs.setSystemTime(savedAt);
+    const client = createClient(DeviceService, createMockTransport());
+    const request = { organizationId: MOCK_IDS.acme };
+    await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion: "1.4.2",
+    });
+
+    rs.setSystemTime(savedAt - 3_600_000);
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.HOLD,
+    });
+    expect(policy).toMatchObject({
+      mode: AgentVersionPolicyMode.HOLD,
+      pinnedVersion: "",
+      updateTime: timestampFromMs(savedAt),
+    });
+    expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+      policy,
+    );
+
+    rs.setSystemTime(savedAt + 1000);
+    const later = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.FOLLOW_DEFAULT,
+    });
+    expect(later.policy?.updateTime).toEqual(timestampFromMs(savedAt + 1000));
+  });
+
   test.each([
     ["ASCII", "v".repeat(64), "v".repeat(65)],
     ["multibyte", "a" + "界".repeat(21), "界".repeat(22)],
@@ -2927,6 +2961,12 @@ describe("mock billing", () => {
     );
   const codeOf = async (call: Promise<unknown>) =>
     ((await call.catch((e: unknown) => e)) as ConnectError).code;
+  const meters = [
+    BillingMeter.RELAY_EGRESS,
+    BillingMeter.R2_STORAGE,
+    BillingMeter.CLASS_A_RPC,
+    BillingMeter.CLASS_B_RPC,
+  ];
 
   test("seeds each billing state", async () => {
     const cases = [
@@ -2974,17 +3014,31 @@ describe("mock billing", () => {
       ADMIN,
     ).getBillingUsage({ organizationId });
     expect(res.balanceUsdMicros).toBeLessThan(0n);
-    expect(res.meterUsages.map((u) => u.meter)).toEqual([
-      BillingMeter.RELAY_EGRESS,
-      BillingMeter.R2_STORAGE,
-      BillingMeter.CLASS_A_RPC,
-      BillingMeter.CLASS_B_RPC,
-    ]);
+    expect(res.meterUsages.map((u) => u.meter)).toEqual(meters);
     expect(
       res.meterUsages.some(
         (u) => u.amountUsdMicros > 0n && u.amountUsdMicros < 10_000n,
       ),
     ).toBe(true);
+  });
+
+  test("returns seeded usage only in the UTC month that it belongs to", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(Date.UTC(2026, 10, 30, 23, 59));
+    const client = billing(MockBillingState.AllowedLinked, ADMIN);
+    const seeded = await client.getBillingUsage({ organizationId });
+    expect(seeded.monthStart).toEqual(timestampFromMs(Date.UTC(2026, 10, 1)));
+    expect(seeded.meterUsages.map((u) => u.meter)).toEqual(meters);
+    expect(seeded.meterUsages.every((u) => u.quantity > 0n)).toBe(true);
+    expect(seeded.meterUsages.every((u) => u.amountUsdMicros > 0n)).toBe(true);
+
+    rs.setSystemTime(Date.UTC(2026, 11, 1, 0, 1));
+    const next = await client.getBillingUsage({ organizationId });
+    expect(next.monthStart).toEqual(timestampFromMs(Date.UTC(2026, 11, 1)));
+    expect(
+      next.meterUsages.map((u) => [u.meter, u.quantity, u.amountUsdMicros]),
+    ).toEqual(meters.map((meter) => [meter, 0n, 0n]));
+    expect(next.balanceUsdMicros).toBe(seeded.balanceUsdMicros);
   });
 
   test("applies the role matrix", async () => {
