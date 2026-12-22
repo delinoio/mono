@@ -1801,6 +1801,48 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  it("still applies a selection when reading localStorage throws", async () => {
+    const persisted: Array<[string, number]> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (lang, generation) => {
+        persisted.push([lang, generation]);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    // A browser that blocks persistent storage throws a SecurityError when
+    // the `localStorage` property is read.
+    using blocked = rs
+      .spyOn(globalThis, "localStorage", "get")
+      .mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+    await act(() => api!.setLanguage("ko"));
+    expect(blocked).toHaveBeenCalled();
+    expect(api!.lang).toBe("ko");
+    expect(document.documentElement.lang).toBe("ko");
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]![0]).toBe("ko");
+    await act(async () => root.unmount());
+  });
+
   it("uses the source language outside a provider", () => {
     const { i18n } = setup();
     function Probe() {

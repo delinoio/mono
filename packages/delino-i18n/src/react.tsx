@@ -172,9 +172,12 @@ function storeSelection(
   lang: string,
   generation: number,
 ): boolean {
-  const storage = globalThis.localStorage;
-  if (!storage) return false;
+  let storage: Storage | undefined;
   try {
+    // Reading the `localStorage` property itself can throw a `SecurityError`
+    // when the browser blocks persistent storage.
+    storage = globalThis.localStorage;
+    if (!storage) return false;
     // One write keeps the pair whole. When it fails, the previous record
     // stays as it was, and the selection still applies to this page.
     storage.setItem(
