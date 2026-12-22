@@ -37,8 +37,12 @@ import (
 )
 
 const (
-	devinAPIToken     = "apk_devin_service_user_token_0123"
-	devinOutpostToken = "dot_devin_outpost_token_4567"
+	devinAPIToken = "apk_devin_service_user_token_0123"
+	// devinWatcherAPIToken is the API token of the watcher integration in the
+	// cross-integration renewal tests. It differs from devinAPIToken, so the
+	// token on a vendor call shows which integration made it.
+	devinWatcherAPIToken = "apk_devin_watcher_user_token_8901"
+	devinOutpostToken    = "dot_devin_outpost_token_4567"
 )
 
 type devinWorld struct {

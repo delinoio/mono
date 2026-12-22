@@ -1061,3 +1061,39 @@ func TestGateLookupsHoldsOnlyGatedEntryLookups(t *testing.T) {
 		t.Fatalf("lookup after release = %d, %v", status, err)
 	}
 }
+
+// TestAddedTokenAuthenticatesAndIsRecorded covers a second API token: the fake
+// accepts it besides Token, rejects any other token, and records which token
+// made each claim.
+func TestAddedTokenAuthenticatesAndIsRecorded(t *testing.T) {
+	t.Parallel()
+	fake := New(t, "primary", "outpost")
+	fake.AddToken("secondary")
+	fake.AddSession("ses-1", false)
+	claim := func(token string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.Server.URL+"/opbeta/outposts/devins/ses-1/claim",
+			strings.NewReader(`{"acceptor_id":"acceptor"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := fake.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{{"primary", http.StatusOK}, {"secondary", http.StatusOK}, {"unknown", http.StatusUnauthorized}, {"", http.StatusUnauthorized}} {
+		if got := claim(tc.token); got != tc.want {
+			t.Fatalf("claim with token %q: status = %d, want %d", tc.token, got, tc.want)
+		}
+	}
+	if got, want := fake.ClaimTokens("ses-1"), []string{"primary", "secondary"}; !slices.Equal(got, want) {
+		t.Fatalf("claim tokens = %v, want %v", got, want)
+	}
+}

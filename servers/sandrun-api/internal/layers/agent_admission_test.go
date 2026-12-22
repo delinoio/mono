@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -576,11 +577,14 @@ func (w *devinWorld) startCrossIntegrationRenewal(t *testing.T, fake *devinfake.
 		req.GetRequestId()).Scan(&original); err != nil {
 		t.Fatal(err)
 	}
+	// The fake accepts the watcher's own token, so a call that used the watcher
+	// client would succeed and show up in the recorded tokens.
+	fake.AddToken(devinWatcherAPIToken)
 	watcher := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
 		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: "devin-watcher",
 		Settings: &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: &sandrunv1.DevinSettings{OutpostName: "sandrun-outpost"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_DevinCredentials{DevinCredentials: &sandrunv1.DevinCredentials{
-			ApiToken: devinAPIToken, OutpostToken: devinOutpostToken}},
+			ApiToken: devinWatcherAPIToken, OutpostToken: devinOutpostToken}},
 	})
 	w.env.Stop()
 	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET agent_integration_id = $1 WHERE runner_profile_id = $2",
@@ -621,6 +625,15 @@ func TestDevinCrossIntegrationRenewalWithOneConnectionPool(t *testing.T) {
 	}
 	if fake.Claims(sid) != 2 || fake.ReleaseAttempts(sid) != 0 {
 		t.Fatalf("vendor claims = %d and release attempts = %d, want 2 and 0", fake.Claims(sid), fake.ReleaseAttempts(sid))
+	}
+	// The first claim came from the original integration; the renewal must
+	// carry the original integration's token, not the watcher's.
+	if got, want := fake.ClaimTokens(sid), []string{devinAPIToken, devinAPIToken}; !slices.Equal(got, want) {
+		t.Fatalf("claim tokens = %v, want %v: the renewal must use the original integration's credential, not the watcher's", got, want)
+	}
+	// The watcher integration observed the demand with its own token.
+	if !slices.Contains(fake.WatchTokens(), devinWatcherAPIToken) {
+		t.Fatalf("watch tokens = %v, want one with the watcher's token", fake.WatchTokens())
 	}
 	t.Log("A replica with a one-connection pool renewed a claim of another integration without a second pool connection.")
 }

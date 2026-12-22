@@ -67,6 +67,14 @@ type Fake struct {
 	watchCursors    []string
 	watchOutposts   []string
 	claims          map[string]int
+	// extraTokens holds the API tokens that AddToken accepted besides Token.
+	// claimTokens records, per session, the token of each accepted claim call,
+	// and watchTokens the token of each accepted watch request, so a test can
+	// tell which integration's credential made a call. The fake creates both
+	// maps lazily, so a Fake literal built without New works too.
+	extraTokens     map[string]struct{}
+	claimTokens     map[string][]string
+	watchTokens     []string
 	releaseAttempts map[string]int
 	// firstReleaseMessages records how many operator messages a session had when
 	// its first release call arrived, before any failure answer.
@@ -169,8 +177,35 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// AddToken makes the fake accept one more API token besides Token, so a test
+// can give each integration its own credential and see which one a call used.
+func (f *Fake) AddToken(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.extraTokens == nil {
+		f.extraTokens = map[string]struct{}{}
+	}
+	f.extraTokens[token] = struct{}{}
+}
+
+// authorize returns the bearer token of a request and whether the fake accepts it.
+func (f *Fake) authorize(r *http.Request) (string, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return "", false
+	}
+	if token == f.Token {
+		return token, true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok = f.extraTokens[token]
+	return token, ok
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer "+f.Token {
+	token, authorized := f.authorize(r)
+	if !authorized {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 		return
 	}
@@ -191,6 +226,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "watch requires the outpost of this fake"})
 			return
 		}
+		f.mu.Lock()
+		f.watchTokens = append(f.watchTokens, token)
+		f.mu.Unlock()
 		f.watch(w, r)
 	case r.Method == http.MethodGet && path == "/opbeta/outposts/devins":
 		if q.Get("outpost") != f.OutpostID {
@@ -298,6 +336,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			e.Phase, e.AcceptorID = "claimed", body.AcceptorID
 			f.claims[sid]++
+			if f.claimTokens == nil {
+				f.claimTokens = map[string][]string{}
+			}
+			f.claimTokens[sid] = append(f.claimTokens[sid], token)
 			f.broadcastLocked("MODIFIED", e)
 			obj := e.object(f.OutpostID)
 			obj["status"].(map[string]any)["connect_token"] = "connect-token-secret"
@@ -848,6 +890,21 @@ func (f *Fake) Claims(sid string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.claims[sid]
+}
+
+// ClaimTokens returns the API token of each accepted claim call of a session,
+// in call order.
+func (f *Fake) ClaimTokens(sid string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.claimTokens[sid])
+}
+
+// WatchTokens returns the API token of each accepted watch request, in call order.
+func (f *Fake) WatchTokens() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.watchTokens)
 }
 
 // ReleaseAttempts returns the number of release calls, including rejected calls.
