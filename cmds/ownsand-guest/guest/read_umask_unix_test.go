@@ -5,6 +5,7 @@
 package guest
 
 import (
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,15 +27,20 @@ func TestReadSnapshotUnderRestrictiveUmask(t *testing.T) {
 	const (
 		umaskEnv = "OWNSAND_READ_UMASK_TEST_UMASK"
 		rootEnv  = "OWNSAND_READ_UMASK_TEST_ROOT"
-		// An inherited variable alone must not select the child path.
-		childEnv = "OWNSAND_READ_UMASK_TEST_CHILD"
+		// readUmaskChildMarker is a positional test-binary argument, placed
+		// after "--", that only the subprocess below receives. The environment
+		// is not a safe switch: an inherited variable would run a case in the
+		// main test process and change its process-wide umask while other
+		// parallel tests run. The marker is checked before any child setting
+		// is read from the environment.
+		readUmaskChildMarker = "ownsand-guest-test-read-umask-child"
 	)
-	if os.Getenv(childEnv) != "1" {
+	if args := flag.Args(); len(args) != 1 || args[0] != readUmaskChildMarker {
 		for _, umask := range []string{"0022", "0200", "0400"} {
 			t.Run("umask "+umask, func(t *testing.T) {
 				t.Parallel()
-				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadSnapshotUnderRestrictiveUmask$", "-test.v")
-				cmd.Env = append(os.Environ(), umaskEnv+"="+umask, rootEnv+"="+t.TempDir(), childEnv+"=1")
+				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadSnapshotUnderRestrictiveUmask$", "-test.v", "--", readUmaskChildMarker)
+				cmd.Env = append(os.Environ(), umaskEnv+"="+umask, rootEnv+"="+t.TempDir())
 				output, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("read under umask %s: %v\n%s", umask, err, output)
