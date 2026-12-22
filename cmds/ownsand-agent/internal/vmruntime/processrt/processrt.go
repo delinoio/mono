@@ -78,6 +78,11 @@ type Runtime struct {
 	// returns the sandbox, and can count the calls that Create's own cleanup
 	// makes.
 	listProcesses func(context.Context) ([]process, error)
+	// launchHelper is a test seam: it is nil in production, which starts the
+	// helper with startHelper. A test replaces it to supply the completion
+	// results of a supervisor, such as a reaped supervisor whose helper exit
+	// is not confirmed.
+	launchHelper func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error)
 }
 
 // Options configures a process runtime.
@@ -203,8 +208,12 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 // helperProcess keeps the identity and signal path of the guest helper. On
 // macOS the agent waits on a separate supervisor, which owns the helper.
 type helperProcess struct {
-	pid    int
-	signal func(syscall.Signal) error
+	pid int
+	// identity is the PID and start time that the supervisor reported, which
+	// verify the original helper after its supervisor ended. Its start is ""
+	// when the supervisor could not read it.
+	identity identifiedProcess
+	signal   func(syscall.Signal) error
 	// signalLeader signals only the helper process and not its group. It is
 	// nil where a group-wide stop cannot block the helper; see signalHelper.
 	signalLeader func(syscall.Signal) error
@@ -219,7 +228,27 @@ type vm struct {
 	socket    string
 	socketDir string
 	helper    helperProcess
-	exited    chan struct{}
+	// exited closes when the exit of the original helper is confirmed: its
+	// supervisor reaped it, or the process table proved it gone (see
+	// helperExit). A supervisor that ended without that proof leaves exited
+	// open.
+	exited chan struct{}
+	// completed closes when the supervisor ended and the verdict is recorded,
+	// whether or not it confirmed the exit. A nil completed means the same as
+	// exited (see completion).
+	completed chan struct{}
+	// exitOnce and completeOnce close exited and completed once.
+	exitOnce     sync.Once
+	completeOnce sync.Once
+	// stateMu guards unconfirmed and reconfirm.
+	stateMu sync.Mutex
+	// unconfirmed is true when the supervisor ended without proof that the
+	// helper exited. The sandbox stays tracked and its files stay in place,
+	// and no signal goes to the helper PID, which may belong to another
+	// process now.
+	unconfirmed bool
+	// reconfirm repeats the verification of an unconfirmed helper.
+	reconfirm func(ctx context.Context) helperExit
 	restore   ownsandv1.SandboxRestorePath
 	// onSignal is a test seam: it is nil in production and records each
 	// signal that signalHelper sends to the helper's group, so that a test
@@ -267,11 +296,75 @@ func (v *vm) hasExited() bool {
 	}
 }
 
+// completion returns the channel that closes when the supervisor ended.
+func (v *vm) completion() <-chan struct{} {
+	if v.completed == nil {
+		return v.exited
+	}
+	return v.completed
+}
+
+// confirmExit records that the original helper exited and notifies Exited.
+func (v *vm) confirmExit() {
+	v.stateMu.Lock()
+	v.unconfirmed = false
+	v.stateMu.Unlock()
+	v.exitOnce.Do(func() { close(v.exited) })
+}
+
+// settle records what the end of the supervisor proved. Only a proof closes
+// the exit notification; an unconfirmed verdict keeps the sandbox owned.
+func (v *vm) settle(verdict helperExit, reconfirm func(context.Context) helperExit) {
+	if verdict.proven() {
+		v.confirmExit()
+	} else {
+		v.stateMu.Lock()
+		v.unconfirmed, v.reconfirm = true, reconfirm
+		v.stateMu.Unlock()
+	}
+	if v.completed != nil {
+		v.completeOnce.Do(func() { close(v.completed) })
+	}
+}
+
+// exitUnconfirmed reports whether the supervisor ended without proof that the
+// helper exited.
+func (v *vm) exitUnconfirmed() bool {
+	v.stateMu.Lock()
+	defer v.stateMu.Unlock()
+	return v.unconfirmed && !v.hasExited()
+}
+
+// confirmUnconfirmedExit verifies the exit of the original helper after its
+// supervisor ended without proof. It kills the helper only while the process
+// table shows its recorded identity. A confirmed exit closes the exit
+// notification. The check does not use the caller's cancellation, because an
+// agent that shuts down must still clean up, and it has a budget of its own.
+func (v *vm) confirmUnconfirmedExit(ctx context.Context) error {
+	v.stateMu.Lock()
+	reconfirm := v.reconfirm
+	v.stateMu.Unlock()
+	verdict := helperExitUnconfirmed
+	if reconfirm != nil {
+		verdict = reconfirm(context.WithoutCancel(ctx))
+	}
+	if !verdict.proven() {
+		return fmt.Errorf("processrt: sandbox %s: %w; its files stay in place and Delete can be retried", v.id, errHelperExitUnconfirmed)
+	}
+	v.confirmExit()
+	return nil
+}
+
 // signalHelper sends sig through the platform-specific helper signal path.
 // The exit notification lets callers skip signals after cleanup is complete.
 func (v *vm) signalHelper(sig syscall.Signal) error {
 	if v.hasExited() {
 		return errHelperExited
+	}
+	if v.exitUnconfirmed() {
+		// The supervisor is gone, so nothing delivers the signal, and the
+		// helper PID may belong to another process.
+		return errHelperExitUnconfirmed
 	}
 	if v.onSignal != nil {
 		v.onSignal(sig)
@@ -439,7 +532,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		fsutil.RemoveAll(dir)
 		return nil, err
 	}
-	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
+	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), completed: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
 	if err := recordSocketDir(dir, socketDir); err != nil {
 		fsutil.RemoveAll(dir)
 		removeSocketDir(v)
@@ -466,21 +559,24 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	cmd.Env = append(os.Environ(), "HOME="+root)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	helper, wait, err := startHelper(ctx, cmd, r.logger.With("sandbox_id", v.id))
+	launch := startHelper
+	if r.launchHelper != nil {
+		launch = r.launchHelper
+	}
+	helper, end, err := launch(ctx, cmd, r.logger.With("sandbox_id", v.id))
 	if err != nil {
 		return nil, errors.Join(
 			fmt.Errorf("processrt: start guest helper: %w", err),
-			r.removeSandbox(v),
+			r.abandonStart(v, end),
 		)
 	}
 	v.helper = helper
-	go func() {
-		wait()
-		close(v.exited)
-	}()
 	r.mu.Lock()
 	r.vms[spec.SandboxID] = v
 	r.mu.Unlock()
+	go func() {
+		v.settle(<-end.done, end.reconfirm)
+	}()
 
 	readyCtx, cancel := context.WithTimeout(ctx, ReadyTimeout)
 	defer cancel()
@@ -491,7 +587,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		_, err := client.WaitReady(readyCtx, 50*time.Millisecond)
 		readyDone <- err
 	}()
-	if err := waitReadyResult(readyDone, v.exited); err != nil {
+	if err := waitReadyResult(readyDone, v.completion()); err != nil {
 		r.deleteAfterFailedStart(v)
 		return nil, err
 	}
@@ -522,6 +618,56 @@ func checkHelperExit(exited <-chan struct{}) error {
 	}
 }
 
+// abandonStart settles the sandbox of a start that failed, and returns the
+// error of the file removal that the proof allows. The start error itself
+// returns promptly: when the supervisor is still ending, a goroutine keeps the
+// sandbox, its directories and its tracking until it has proof that the helper
+// never started or that the original helper exited. A supervisor that ended
+// without that proof leaves the sandbox tracked with its files in place, so a
+// helper that may still run keeps its sockets, and Delete reports the
+// incomplete cleanup.
+func (r *Runtime) abandonStart(v *vm, end helperEnd) error {
+	select {
+	case verdict := <-end.done:
+		// The supervisor already ended, so the proof is available at once.
+		if verdict.proven() {
+			v.settle(verdict, end.reconfirm)
+			return r.removeSandbox(v)
+		}
+		r.keepAbandoned(v, verdict, end.reconfirm)
+		return nil
+	default:
+	}
+	// Track the sandbox before the goroutine runs, so that a Delete or a new
+	// Create finds the owner of these directories.
+	r.mu.Lock()
+	r.vms[v.id] = v
+	r.mu.Unlock()
+	go func() {
+		verdict := <-end.done
+		if !verdict.proven() {
+			r.keepAbandoned(v, verdict, end.reconfirm)
+			return
+		}
+		v.settle(verdict, end.reconfirm)
+		if err := r.removeSandbox(v); err != nil {
+			r.logger.Error("process sandbox cleanup after an abandoned start failed", "sandbox_id", v.id, "error", err)
+		}
+	}()
+	return nil
+}
+
+// keepAbandoned keeps the sandbox of an abandoned start whose helper exit is
+// not confirmed: tracked, with its directories in place and the exit
+// notification open.
+func (r *Runtime) keepAbandoned(v *vm, verdict helperExit, reconfirm func(context.Context) helperExit) {
+	v.settle(verdict, reconfirm)
+	r.mu.Lock()
+	r.vms[v.id] = v
+	r.mu.Unlock()
+	r.logger.Error("process sandbox cleanup after an abandoned start is incomplete: the guest helper exit is unconfirmed; the sandbox files stay and Delete can be retried", "sandbox_id", v.id, "verdict", verdict.String())
+}
+
 // deleteAfterFailedStart removes a sandbox whose helper did not become ready.
 //
 // The caller records a failed create as terminal and does not delete the
@@ -530,13 +676,23 @@ func checkHelperExit(exited <-chan struct{}) error {
 // helper was never handed out, so no caller could start an exec worker below
 // it, and the cleanup kills the helper's process group directly. A cleanup
 // error is logged and the sandbox stays tracked; Close kills a helper that is still alive.
+// The files go only once the exit of the original helper is confirmed: a
+// supervisor that ended without proof leaves the sandbox tracked, and the
+// check by the helper's identity gets one more attempt here.
 func (r *Runtime) deleteAfterFailedStart(v *vm) {
 	if !v.hasExited() {
 		_ = v.signalHelper(sigKill)
 		select {
 		case <-v.exited:
+		case <-v.completion():
 		case <-time.After(stopTimeout):
 			r.logger.Error("process sandbox cleanup after a failed start failed", "sandbox_id", v.id, "error", "helper did not stop")
+			return
+		}
+	}
+	if !v.hasExited() {
+		if err := v.confirmUnconfirmedExit(context.Background()); err != nil {
+			r.logger.Error("process sandbox cleanup after a failed start failed", "sandbox_id", v.id, "error", err)
 			return
 		}
 	}
@@ -765,6 +921,11 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 		// process now.
 		return nil, nil
 	}
+	if v.exitUnconfirmed() {
+		// The supervisor ended, so the helper PID may belong to another
+		// process now, and its descendants are not the workers.
+		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, errHelperExitUnconfirmed)
+	}
 	// A pause or resume must not act on an inventory with an unconfirmed
 	// member, so the groups that come with an error are dropped here. Only the
 	// supervisor cleanup (killWorkers) signals them.
@@ -836,10 +997,21 @@ func (r *Runtime) Delete(ctx context.Context, sandboxID string) error {
 	if !ok {
 		return r.removeUntracked(sandboxID)
 	}
-	if !v.hasExited() {
-		if err := r.stopHelper(ctx, v); err != nil {
+	if !v.hasExited() && !v.exitUnconfirmed() {
+		if err := r.stopHelper(ctx, v); err != nil && !v.exitUnconfirmed() {
 			return err
 		}
+	}
+	if !v.hasExited() {
+		// The supervisor ended without proof that the helper exited. Only the
+		// helper's recorded identity can show it, and nothing else may
+		// authorize the removal of the files.
+		if err := v.confirmUnconfirmedExit(ctx); err != nil {
+			r.logger.Error("process sandbox cleanup is incomplete; delete can be retried", "sandbox_id", sandboxID, "error", err)
+			return err
+		}
+	}
+	if v.hasExited() {
 		r.logger.Info("process sandbox stopped", "sandbox_id", sandboxID)
 	}
 	return r.removeSandbox(v)
@@ -960,6 +1132,11 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 		r.logger.Error("process sandbox helper did not stop; delete can be retried", "sandbox_id", v.id, "error", err)
 		return err
 	}
+	if v.exitUnconfirmed() {
+		// The supervisor ended during the stop. The helper PID may belong to
+		// another process now, so do not enumerate or signal below it.
+		return errHelperExitUnconfirmed
+	}
 	if err := r.signalDescendants(context.WithoutCancel(ctx), v, sigKill); err != nil {
 		r.logger.Error("process sandbox exec workers may keep running; delete can be retried", "sandbox_id", v.id, "error", err)
 		return err
@@ -973,6 +1150,12 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 	select {
 	case <-v.exited:
 		return nil
+	case <-v.completion():
+		if v.hasExited() {
+			return nil
+		}
+		// The supervisor ended without proof that the helper exited.
+		return errHelperExitUnconfirmed
 	case <-time.After(stopTimeout):
 		return fmt.Errorf("processrt: sandbox %s did not stop", v.id)
 	}
