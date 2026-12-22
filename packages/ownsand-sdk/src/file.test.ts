@@ -1852,8 +1852,18 @@ describe("file write", () => {
     expect(writes[writes.length - 1].finish.mode).toBe(want);
   });
 
-  test.each(["\\file.txt", "\\x", "\\", "\\?x"])(
-    "rejects root-relative Windows path %j without echoing it",
+  test.each([
+    "\\file.txt",
+    "\\x",
+    "\\",
+    "\\?x",
+    "\\??\\",
+    "\\??\\file.txt",
+    "\\??\\C:",
+    "\\??\\UNC\\server\\file.txt",
+    "\\??\\unc/server/file.txt",
+  ])(
+    "rejects a Windows path without a root, %j, without echoing it",
     async (path) => {
       const h = setup();
       const err = await h.client
@@ -1881,9 +1891,13 @@ describe("file write", () => {
     "\\\\server\\share",
     "\\/server/share",
     "\\??\\C:\\x",
+    "\\??\\C:\\",
+    "\\??\\C:/x",
+    "\\??\\UNC\\server\\share\\x",
+    "\\??\\unc/server/share/",
+    "\\??\\UNCx\\x",
     "\\\\?\\C:\\x",
     "\\\\",
-    "\\??\\",
     "//x",
   ])("accepts absolute guest path %j", (path) => {
     expect(() => validateGuestPath("path", path)).not.toThrow();
