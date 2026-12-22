@@ -35,6 +35,7 @@ import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { formatUsageCost, formatUsd } from "../../money.ts";
 import {
   getNextUnusedPageParam,
+  isListExhausted,
   isReadOnBlocked,
   useAllPages,
 } from "../../paging.ts";
@@ -158,7 +159,9 @@ function UsageSummary() {
             })}
           </p>
           {rows.length === 0 ? (
-            <Empty title={t("usage.empty")} />
+            isListExhausted(summary.data) ? (
+              <Empty title={t("usage.empty")} />
+            ) : null
           ) : (
             <div
               className="table-wrap"
@@ -296,44 +299,46 @@ function Ledger() {
           error={ledger.error}
           onRetry={() => void ledger.refetch()}
         />
-      ) : entries.length === 0 ? (
+      ) : entries.length === 0 && isListExhausted(ledger.data) ? (
         <Empty title={t("ledger.empty")} />
       ) : (
         <>
-          <ul className="list" role="list" aria-label={t("ledger.list")}>
-            {entries.map((entry) => {
-              const details = ledgerDetails(entry, i18n);
-              return (
-                <li key={entry.ledgerEntryId} className="list-row">
-                  <div className="list-main">
-                    <span className="list-title">
-                      {t(labels.ledgerKind(entry.kind))}
-                    </span>
-                    <span className="muted">
-                      {formatTime(entry.createTime, lang)}
-                      {details !== "" ? ` · ${details}` : ""}
-                    </span>
-                  </div>
-                  <div className="list-amount">
-                    <span
-                      className={
-                        entry.amountUsdMicros > 0n
-                          ? "amount amount-positive"
-                          : "amount"
-                      }
-                    >
-                      {ledgerAmount(entry, lang)}
-                    </span>
-                    <span className="muted">
-                      {t("ledger.balance", {
-                        amount: formatUsd(entry.balanceAfterUsdMicros, lang),
-                      })}
-                    </span>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          {entries.length > 0 ? (
+            <ul className="list" role="list" aria-label={t("ledger.list")}>
+              {entries.map((entry) => {
+                const details = ledgerDetails(entry, i18n);
+                return (
+                  <li key={entry.ledgerEntryId} className="list-row">
+                    <div className="list-main">
+                      <span className="list-title">
+                        {t(labels.ledgerKind(entry.kind))}
+                      </span>
+                      <span className="muted">
+                        {formatTime(entry.createTime, lang)}
+                        {details !== "" ? ` · ${details}` : ""}
+                      </span>
+                    </div>
+                    <div className="list-amount">
+                      <span
+                        className={
+                          entry.amountUsdMicros > 0n
+                            ? "amount amount-positive"
+                            : "amount"
+                        }
+                      >
+                        {ledgerAmount(entry, lang)}
+                      </span>
+                      <span className="muted">
+                        {t("ledger.balance", {
+                          amount: formatUsd(entry.balanceAfterUsdMicros, lang),
+                        })}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           {ledger.hasNextPage ? (
             <Button
               variant={ButtonVariant.Secondary}

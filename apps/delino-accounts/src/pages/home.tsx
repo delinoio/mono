@@ -12,6 +12,7 @@ import {
   Empty,
   ErrorNotice,
   Loading,
+  MorePages,
   PageHeader,
   RefetchNotice,
   SignInButton,
@@ -110,53 +111,61 @@ function BillingAccountsPreview({ onCreate }: { onCreate: () => void }) {
         <Loading label={t("billingAccounts.loading")} />
       ) : accounts.error ? (
         <ErrorNotice error={accounts.error} onRetry={accounts.refetch} />
-      ) : visible.length === 0 ? (
+      ) : visible.length === 0 && accounts.isExhausted ? (
         <Empty title={t("billingAccounts.empty.title")}>
           {t("billingAccounts.empty.description")}
         </Empty>
       ) : (
-        <ul
-          className="list"
-          role="list"
-          aria-label={t("home.yourBillingAccounts")}
-        >
-          {visible.map((account) => (
-            <li key={account.billingAccountId} className="list-row">
-              <Link
-                to={routePath({
-                  id: RouteId.BillingAccount,
-                  billingAccountId: account.billingAccountId,
-                })}
-                className="list-link"
-              >
-                <div className="list-main">
-                  <span className="list-title">{account.name}</span>
-                  {account.createTime !== undefined ? (
-                    <span className="muted">
-                      {t("billingAccounts.created", {
-                        date: formatDate(account.createTime, lang),
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="list-actions">
-                  <Badge
-                    variant={
-                      account.callerRole === BillingAccountRole.OWNER
-                        ? BadgeVariant.AccentSubtle
-                        : BadgeVariant.Neutral
-                    }
+        <>
+          {visible.length > 0 ? (
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("home.yourBillingAccounts")}
+            >
+              {visible.map((account) => (
+                <li key={account.billingAccountId} className="list-row">
+                  <Link
+                    to={routePath({
+                      id: RouteId.BillingAccount,
+                      billingAccountId: account.billingAccountId,
+                    })}
+                    className="list-link"
                   >
-                    {t(labels.role(account.callerRole))}
-                  </Badge>
-                  <span className="chevron" aria-hidden="true">
-                    ›
-                  </span>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
+                    <div className="list-main">
+                      <span className="list-title">{account.name}</span>
+                      {account.createTime !== undefined ? (
+                        <span className="muted">
+                          {t("billingAccounts.created", {
+                            date: formatDate(account.createTime, lang),
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="list-actions">
+                      <Badge
+                        variant={
+                          account.callerRole === BillingAccountRole.OWNER
+                            ? BadgeVariant.AccentSubtle
+                            : BadgeVariant.Neutral
+                        }
+                      >
+                        {t(labels.role(account.callerRole))}
+                      </Badge>
+                      <span className="chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {/* Later pages can only change a preview that is not full. */}
+          {visible.length < HOME_ACCOUNT_PREVIEW_LIMIT ? (
+            <MorePages pages={accounts} />
+          ) : null}
+        </>
       )}
     </section>
   );

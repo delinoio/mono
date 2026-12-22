@@ -21,7 +21,11 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useI18n } from "../../i18n.ts";
 import { formatUsd } from "../../money.ts";
-import { getNextUnusedPageParam, isReadOnBlocked } from "../../paging.ts";
+import {
+  getNextUnusedPageParam,
+  isListExhausted,
+  isReadOnBlocked,
+} from "../../paging.ts";
 
 /**
  * Opens an empty tab synchronously, inside the click, so that pop-up
@@ -124,60 +128,62 @@ export function InvoicesSection() {
           error={invoices.error}
           onRetry={() => void invoices.refetch()}
         />
-      ) : list.length === 0 ? (
+      ) : list.length === 0 && isListExhausted(invoices.data) ? (
         <Empty title={t("invoices.empty")} />
       ) : (
         <>
-          <ul className="list" role="list" aria-label={t("invoices.title")}>
-            {list.map((invoice) => (
-              <li key={invoice.paddleTransactionId} className="list-row">
-                <div className="list-main">
-                  <div className="list-title-row">
-                    <span className="list-title">
-                      {t("invoices.summary", {
-                        kind: t(labels.ledgerKind(invoice.kind)),
-                        amount: formatUsd(invoice.amountUsdMicros, lang),
+          {list.length > 0 ? (
+            <ul className="list" role="list" aria-label={t("invoices.title")}>
+              {list.map((invoice) => (
+                <li key={invoice.paddleTransactionId} className="list-row">
+                  <div className="list-main">
+                    <div className="list-title-row">
+                      <span className="list-title">
+                        {t("invoices.summary", {
+                          kind: t(labels.ledgerKind(invoice.kind)),
+                          amount: formatUsd(invoice.amountUsdMicros, lang),
+                        })}
+                      </span>
+                      <Badge
+                        variant={
+                          invoice.kind === LedgerEntryKind.MANUAL_TOP_UP ||
+                          invoice.kind === LedgerEntryKind.AUTO_TOP_UP
+                            ? BadgeVariant.AccentSubtle
+                            : BadgeVariant.Neutral
+                        }
+                      >
+                        {t(labels.ledgerKind(invoice.kind))}
+                      </Badge>
+                    </div>
+                    <span className="muted">
+                      {rich("invoices.dateAndTransaction", {
+                        date: formatDate(invoice.createTime, lang),
+                        transaction: <code>{invoice.paddleTransactionId}</code>,
                       })}
                     </span>
-                    <Badge
-                      variant={
-                        invoice.kind === LedgerEntryKind.MANUAL_TOP_UP ||
-                        invoice.kind === LedgerEntryKind.AUTO_TOP_UP
-                          ? BadgeVariant.AccentSubtle
-                          : BadgeVariant.Neutral
-                      }
-                    >
-                      {t(labels.ledgerKind(invoice.kind))}
-                    </Badge>
                   </div>
-                  <span className="muted">
-                    {rich("invoices.dateAndTransaction", {
-                      date: formatDate(invoice.createTime, lang),
-                      transaction: <code>{invoice.paddleTransactionId}</code>,
-                    })}
-                  </span>
-                </div>
-                <div className="list-actions">
-                  <span className="amount">
-                    {formatUsd(invoice.amountUsdMicros, lang)}
-                  </span>
-                  <Button
-                    variant={ButtonVariant.Secondary}
-                    size={ButtonSize.Small}
-                    aria-label={t("invoices.openLabel", {
-                      date: formatDate(invoice.createTime, lang),
-                      amount: formatUsd(invoice.amountUsdMicros, lang),
-                      transaction: invoice.paddleTransactionId,
-                    })}
-                    pendingAnnouncement={t("common.loading")}
-                    onClick={() => open(invoice)}
-                  >
-                    {t("invoices.open")}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <div className="list-actions">
+                    <span className="amount">
+                      {formatUsd(invoice.amountUsdMicros, lang)}
+                    </span>
+                    <Button
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      aria-label={t("invoices.openLabel", {
+                        date: formatDate(invoice.createTime, lang),
+                        amount: formatUsd(invoice.amountUsdMicros, lang),
+                        transaction: invoice.paddleTransactionId,
+                      })}
+                      pendingAnnouncement={t("common.loading")}
+                      onClick={() => open(invoice)}
+                    >
+                      {t("invoices.open")}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {invoices.hasNextPage ? (
             <div className="list-footer">
               <Button

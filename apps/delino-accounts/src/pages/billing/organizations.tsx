@@ -77,54 +77,56 @@ export function OrganizationsSection() {
           <Loading label={t("organizations.loading")} />
         ) : orgs.error ? (
           <ErrorNotice error={orgs.error} onRetry={orgs.refetch} />
-        ) : orgs.items.length === 0 ? (
+        ) : orgs.items.length === 0 && orgs.isExhausted ? (
           <Empty title={t("organizations.empty")} />
         ) : (
           <>
-            <ul
-              className="list"
-              role="list"
-              aria-label={t("organizations.title")}
-            >
-              {orgs.items.map((org) => (
-                <li
-                  key={`${org.service}/${org.organizationId}`}
-                  className="list-row"
-                >
-                  <div className="list-main">
-                    <div className="list-title-row">
-                      <span className="list-title">
-                        {org.organizationName !== ""
-                          ? org.organizationName
-                          : org.organizationId}
+            {orgs.items.length > 0 ? (
+              <ul
+                className="list"
+                role="list"
+                aria-label={t("organizations.title")}
+              >
+                {orgs.items.map((org) => (
+                  <li
+                    key={`${org.service}/${org.organizationId}`}
+                    className="list-row"
+                  >
+                    <div className="list-main">
+                      <div className="list-title-row">
+                        <span className="list-title">
+                          {org.organizationName !== ""
+                            ? org.organizationName
+                            : org.organizationId}
+                        </span>
+                        <Badge>{serviceName(org.service, i18n)}</Badge>
+                      </div>
+                      <span className="muted">
+                        {t("organizations.details", {
+                          service: serviceName(org.service, i18n),
+                          date: formatDate(org.linkTime, lang),
+                        })}
                       </span>
-                      <Badge>{serviceName(org.service, i18n)}</Badge>
                     </div>
-                    <span className="muted">
-                      {t("organizations.details", {
-                        service: serviceName(org.service, i18n),
-                        date: formatDate(org.linkTime, lang),
-                      })}
-                    </span>
-                  </div>
-                  <div className="list-actions">
-                    <StatusBadge org={org} />
-                    {org.service === ServiceId.OWNSAND ? (
-                      <a
-                        href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {t("organizations.openInService", {
-                          service: "OwnSand",
-                        })}{" "}
-                        →
-                      </a>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
+                    <div className="list-actions">
+                      <StatusBadge org={org} />
+                      {org.service === ServiceId.OWNSAND ? (
+                        <a
+                          href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t("organizations.openInService", {
+                            service: "OwnSand",
+                          })}{" "}
+                          →
+                        </a>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <MorePages pages={orgs} />
           </>
         )}
