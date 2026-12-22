@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"runtime"
@@ -424,23 +425,30 @@ func TestWaiterRunsTheSetupWhenTheOpenerEnds(t *testing.T) {
 }
 
 // neverRepliesSTUN returns a STUN URL on a loopback UDP socket that reads
-// requests and never answers them, so ICE gathering waits for the server.
-func neverRepliesSTUN(t *testing.T) string {
+// requests and never answers them, so ICE gathering waits for the server. The
+// channel receives one value when the socket reads its first request, which
+// proves that the gathering stage reached the server.
+func neverRepliesSTUN(t *testing.T) (string, <-chan struct{}) {
 	t.Helper()
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pc.Close() })
+	received := make(chan struct{}, 1)
 	go func() {
 		buf := make([]byte, 1500)
 		for {
 			if _, _, err := pc.ReadFrom(buf); err != nil {
 				return
 			}
+			select {
+			case received <- struct{}{}:
+			default:
+			}
 		}
 	}()
-	return "stun:" + pc.LocalAddr().String()
+	return "stun:" + pc.LocalAddr().String(), received
 }
 
 // stalledStage names a stage of the session setup that stalls.
@@ -453,20 +461,130 @@ const (
 	stageChannelOpen   stalledStage = "channel-open"
 )
 
-// stallSetup configures the fake so that the setup stalls in stage.
-func stallSetup(t *testing.T, cp *fakeCP, stage stalledStage) {
+// stageCheckpointWait bounds the wait for a stage checkpoint. The checkpoint
+// of a healthy setup arrives within milliseconds, so the bound only keeps a
+// missing checkpoint from hanging until the package test timeout.
+const stageCheckpointWait = 10 * time.Second
+
+// stallProbe observes that a setup entered the stage that a subtest stalls. A
+// result that only looks like the expected timeout or fallback cannot pass
+// without the checkpoint: an earlier failure or an expired caller context
+// produces the same error or route without reaching the stage.
+type stallProbe struct {
+	stage stalledStage
+	// reached receives want when the setup entered the stage.
+	reached <-chan string
+	want    string
+	// onOpen is the data channel open hook of the channel-open stage. It is
+	// nil for the other stages.
+	onOpen func(context.Context, *webrtc.PeerConnection, <-chan struct{}) <-chan struct{}
+}
+
+// stallSetup configures the fake so that the setup stalls in stage. The
+// returned probe reports when the setup reaches the stage. A stage that
+// observes the client needs probe.attach on the client before the first
+// operation.
+func stallSetup(t *testing.T, cp *fakeCP, stage stalledStage) *stallProbe {
 	t.Helper()
 	cp.gateHits = make(chan string, 8)
+	probe := &stallProbe{stage: stage}
 	switch stage {
 	case stageGetIceServers:
 		cp.iceGate = make(chan struct{})
+		probe.reached, probe.want = cp.gateHits, "ice"
 	case stageOpenSession:
 		cp.openGate = make(chan struct{})
+		probe.reached, probe.want = cp.gateHits, "open"
 	case stageGathering:
-		cp.iceServers = []string{neverRepliesSTUN(t)}
+		url, received := neverRepliesSTUN(t)
+		cp.iceServers = []string{url}
+		hits := make(chan string, 1)
+		go func() {
+			// The sink stops with the test, and its receipt channel never
+			// closes, so the forwarder ends with the test context.
+			select {
+			case <-received:
+				hits <- "stun"
+			case <-t.Context().Done():
+			}
+		}()
+		probe.reached, probe.want = hits, "stun"
 	case stageChannelOpen:
 		cp.iceFail = true
+		hits := make(chan string, 1)
+		probe.reached, probe.want = hits, "channel-open"
+		// The SDK calls the hook after it applied the answer, right before
+		// the final wait for the channel. The hook passes the original open
+		// signal through, so the wait itself stays unchanged.
+		probe.onOpen = func(_ context.Context, _ *webrtc.PeerConnection, opened <-chan struct{}) <-chan struct{} {
+			select {
+			case hits <- "channel-open":
+			default:
+			}
+			return opened
+		}
 	}
+	return probe
+}
+
+// attach installs the probe's client hook, if its stage needs one.
+func (p *stallProbe) attach(c *Client) {
+	if p.onOpen != nil {
+		c.p2p.gateDataChannelOpen = p.onOpen
+	}
+}
+
+// observe waits until the setup reached the stalled stage. It reports an error
+// that names the stage when the operation returned (out), the caller's
+// context ended or the bounded wait expired first. When the operation returned
+// before the checkpoint, observe also returns its result with the error. When
+// the operation returned at the same moment as the checkpoint, observe returns
+// its result without an error.
+func (p *stallProbe) observe(ctx context.Context, out <-chan execResult) (*execResult, error) {
+	// A checkpoint that arrived before the end of the operation, or before
+	// the caller's deadline, counts even when the end is also ready.
+	checkpoint := func() bool {
+		select {
+		case got := <-p.reached:
+			return got == p.want
+		default:
+			return false
+		}
+	}
+	select {
+	case got := <-p.reached:
+		if got != p.want {
+			return nil, fmt.Errorf("the %s stage saw %q, want %q", p.stage, got, p.want)
+		}
+		return nil, nil
+	case r := <-out:
+		if checkpoint() {
+			return &r, nil
+		}
+		return &r, fmt.Errorf("the operation returned before the %s stage stalled (error: %v)", p.stage, r.err)
+	case <-ctx.Done():
+		if checkpoint() {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("the caller context ended before the %s stage stalled: %w", p.stage, context.Cause(ctx))
+	case <-time.After(stageCheckpointWait):
+		return nil, fmt.Errorf("the setup did not reach the %s stage", p.stage)
+	}
+}
+
+// exec runs one Exec on s in the background, requires the setup to reach the
+// probe's stage first and then waits for the Exec to return.
+func (p *stallProbe) exec(t *testing.T, ctx context.Context, s *Sandbox) execResult {
+	t.Helper()
+	out := startExec(ctx, s)
+	early, err := p.observe(ctx, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early != nil {
+		return *early
+	}
+	return waitExec(t, out)
 }
 
 func TestStalledSetupFallsBackToRelayWithinTheSetupWindow(t *testing.T) {
@@ -475,14 +593,15 @@ func TestStalledSetupFallsBackToRelayWithinTheSetupWindow(t *testing.T) {
 		t.Run(string(stage), func(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(3, 0)
-			stallSetup(t, cp, stage)
+			probe := stallSetup(t, cp, stage)
 			c := cp.client(t, TransportAuto)
+			probe.attach(c)
 			c.timing.p2pOpenTimeout = 300 * time.Millisecond
 			s := cp.handle(t, c)
 
 			start := time.Now()
 			// No caller deadline: only the setup window ends the stall.
-			r := waitExec(t, startExec(context.Background(), s))
+			r := probe.exec(t, context.Background(), s)
 			if r.err != nil {
 				t.Fatal(r.err)
 			}
@@ -520,12 +639,13 @@ func TestStalledSetupOnForcedPeerToPeerReturnsTheSetupError(t *testing.T) {
 		t.Run(string(stage), func(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(3, 0)
-			stallSetup(t, cp, stage)
+			probe := stallSetup(t, cp, stage)
 			c := cp.client(t, TransportPeerToPeer)
+			probe.attach(c)
 			c.timing.p2pOpenTimeout = 300 * time.Millisecond
 			s := cp.handle(t, c)
 
-			r := waitExec(t, startExec(context.Background(), s))
+			r := probe.exec(t, context.Background(), s)
 			var openErr *errP2POpen
 			if !errors.As(r.err, &openErr) || !errors.Is(r.err, errSetupTimeout) {
 				t.Fatalf("exec error: %v", r.err)
@@ -543,15 +663,18 @@ func TestCallerDeadlineEndsStalledSetupWithoutRelayRecovery(t *testing.T) {
 		t.Run(string(stage), func(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(3, 0)
-			stallSetup(t, cp, stage)
+			probe := stallSetup(t, cp, stage)
 			c := cp.client(t, TransportAuto)
+			probe.attach(c)
 			c.timing.p2pOpenTimeout = 5 * time.Second
 			s := cp.handle(t, c)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			// The deadline leaves room for the setup to reach its stage; the
+			// probe fails the subtest when the deadline ends first.
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			r := waitExec(t, startExec(ctx, s))
+			r := probe.exec(t, ctx, s)
 			if !errors.Is(r.err, context.DeadlineExceeded) {
 				t.Fatalf("exec error: %v", r.err)
 			}
@@ -565,6 +688,133 @@ func TestCallerDeadlineEndsStalledSetupWithoutRelayRecovery(t *testing.T) {
 				t.Fatal("the handle moved to the relay on a caller deadline")
 			}
 		})
+	}
+}
+
+// TestStallProbeRejectsResultsThatSkipTheStalledStage checks the checkpoints
+// themselves: a setup that ends in the expected result without reaching the
+// named stage fails the probe with the stage name.
+func TestStallProbeRejectsResultsThatSkipTheStalledStage(t *testing.T) {
+	t.Parallel()
+	expired := func(t *testing.T) context.Context {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		t.Cleanup(cancel)
+		return ctx
+	}
+	for _, tc := range []struct {
+		name      string
+		stage     stalledStage
+		transport Transport
+		// earlyIceFailure makes GetIceServers fail at once.
+		earlyIceFailure bool
+		// holdIce holds GetIceServers through the setup window.
+		holdIce bool
+		ctx     func(t *testing.T) context.Context
+		check   func(t *testing.T, s *Sandbox, r execResult)
+	}{
+		{
+			// The automatic fallback to the relay succeeds without a stall.
+			name: "early-get-ice-servers-failure-gathering", stage: stageGathering,
+			transport: TransportAuto, earlyIceFailure: true,
+			check: expectRelayFallback,
+		},
+		{
+			name: "early-get-ice-servers-failure-channel-open", stage: stageChannelOpen,
+			transport: TransportAuto, earlyIceFailure: true,
+			check: expectRelayFallback,
+		},
+		{
+			name: "early-get-ice-servers-failure-open-session", stage: stageOpenSession,
+			transport: TransportAuto, earlyIceFailure: true,
+			check: expectRelayFallback,
+		},
+		{
+			// An earlier stage that uses the setup window gives the forced
+			// peer-to-peer transport the same timeout.
+			name: "earlier-stage-uses-the-window-gathering", stage: stageGathering,
+			transport: TransportPeerToPeer, holdIce: true,
+			check: expectSetupTimeout,
+		},
+		{
+			name: "earlier-stage-uses-the-window-open-session", stage: stageOpenSession,
+			transport: TransportPeerToPeer, holdIce: true,
+			check: expectSetupTimeout,
+		},
+		{
+			// A caller that is already expired returns its context error
+			// before the setup starts.
+			name: "expired-caller-get-ice-servers", stage: stageGetIceServers,
+			transport: TransportAuto, ctx: expired,
+			check: expectCallerDeadline,
+		},
+		{
+			name: "expired-caller-gathering", stage: stageGathering,
+			transport: TransportAuto, ctx: expired,
+			check: expectCallerDeadline,
+		},
+		{
+			name: "expired-caller-open-session", stage: stageOpenSession,
+			transport: TransportAuto, ctx: expired,
+			check: expectCallerDeadline,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.run = lineRun(3, 0)
+			probe := stallSetup(t, cp, tc.stage)
+			if tc.earlyIceFailure {
+				cp.iceGate = make(chan struct{})
+				cp.gateErr = connect.NewError(connect.CodeInternal, errors.New("injected GetIceServers failure"))
+			}
+			if tc.holdIce {
+				cp.iceGate = make(chan struct{})
+			}
+			c := cp.client(t, tc.transport)
+			probe.attach(c)
+			c.timing.p2pOpenTimeout = 300 * time.Millisecond
+			s := cp.handle(t, c)
+
+			ctx := context.Background()
+			if tc.ctx != nil {
+				ctx = tc.ctx(t)
+			}
+			out := startExec(ctx, s)
+			r, err := probe.observe(ctx, out)
+			if err == nil {
+				t.Fatal("the probe accepted a setup that skipped the stalled stage")
+			}
+			if !strings.Contains(err.Error(), string(tc.stage)) {
+				t.Fatalf("probe error %q does not name the %s stage", err, tc.stage)
+			}
+			// The final result alone would have passed the matrix assertions.
+			if r == nil {
+				got := waitExec(t, out)
+				r = &got
+			}
+			tc.check(t, s, *r)
+		})
+	}
+}
+
+func expectRelayFallback(t *testing.T, s *Sandbox, r execResult) {
+	t.Helper()
+	if r.err != nil || r.res == nil || r.res.Transport != relayTransport || s.Transport() != relayTransport {
+		t.Fatalf("exec = %+v, error %v: want a relay fallback", r.res, r.err)
+	}
+}
+
+func expectSetupTimeout(t *testing.T, _ *Sandbox, r execResult) {
+	t.Helper()
+	var openErr *errP2POpen
+	if !errors.As(r.err, &openErr) || !errors.Is(r.err, errSetupTimeout) {
+		t.Fatalf("exec error: %v, want the setup timeout", r.err)
+	}
+}
+
+func expectCallerDeadline(t *testing.T, _ *Sandbox, r execResult) {
+	t.Helper()
+	if !errors.Is(r.err, context.DeadlineExceeded) {
+		t.Fatalf("exec error: %v, want the caller deadline", r.err)
 	}
 }
 
