@@ -15,10 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
@@ -380,7 +379,7 @@ func TestShutdownSupervisorReapsStalledChild(t *testing.T) {
 	t.Logf("parent report:\n%s", res.failure)
 	t.Logf("the parent finished %v after it started the child (including fixture setup of the child)", elapsed)
 	// The subtest cleanup dropped the parent-owned database.
-	conn, err := pgx.Connect(t.Context(), databaseURL)
+	conn, err := dbfixture.Connect(t.Context(), databaseURL)
 	if err == nil {
 		_ = conn.Close(t.Context())
 		t.Error("the parent-owned database still accepts connections after its cleanup")

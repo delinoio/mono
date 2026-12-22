@@ -51,7 +51,7 @@ func TestPostgresLeakGuardDropsLeftoverDatabase(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), setupTimeout)
 	defer cancel()
-	observer, err := pgx.Connect(ctx, admin)
+	observer, err := Connect(ctx, admin)
 	if err != nil {
 		t.Fatal("connect observer session failed")
 	}
@@ -82,7 +82,7 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), setupTimeout)
 	defer cancel()
-	creator, err := pgx.Connect(ctx, admin)
+	creator, err := Connect(ctx, admin)
 	if err != nil {
 		t.Fatal("connect creator session failed")
 	}
@@ -92,7 +92,7 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 			_ = creator.Close(context.Background())
 		}
 	}()
-	observer, err := pgx.Connect(ctx, admin)
+	observer, err := Connect(ctx, admin)
 	if err != nil {
 		t.Fatal("connect observer session failed")
 	}
@@ -122,7 +122,7 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 	go func() {
 		defer close(done)
 		dropDatabase(reporter, name, true, func(ctx context.Context) (adminConn, error) {
-			return pgx.Connect(ctx, admin)
+			return Connect(ctx, admin)
 		})
 	}()
 
@@ -169,14 +169,14 @@ func TestPostgresFixtureCreatesAndDropsDatabase(t *testing.T) {
 	var child string
 	t.Run("fixture", func(t *testing.T) {
 		child = f.NewEmptyURL(t)
-		conn, err := pgx.Connect(t.Context(), child)
+		conn, err := Connect(t.Context(), child)
 		if err != nil {
 			t.Fatal("connect to generated database failed")
 		}
 		_ = conn.Close(t.Context())
 	})
 
-	if conn, err := pgx.Connect(t.Context(), child); err == nil {
+	if conn, err := Connect(t.Context(), child); err == nil {
 		_ = conn.Close(t.Context())
 		t.Fatal("generated database still accepts connections after the test cleanup")
 	}
