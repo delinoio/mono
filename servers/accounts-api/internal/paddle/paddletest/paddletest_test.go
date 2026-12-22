@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -204,6 +205,40 @@ func failureBody(code string) string {
 	return `{"error":{"code":"` + code + `","detail":"fake failure","type":"request_error"},"meta":{"request_id":"req_fake"}}` + "\n"
 }
 
+// pauseTimeout bounds each wait between a test and a paused POST.
+const pauseTimeout = 5 * time.Second
+
+// pausedWriter records a response and holds WriteHeader until release, which
+// stops a handler after it sets the status and before it encodes the body.
+type pausedWriter struct {
+	*httptest.ResponseRecorder
+	t        *testing.T
+	paused   chan struct{}
+	released chan struct{}
+	release  func()
+}
+
+func newPausedWriter(t *testing.T) *pausedWriter {
+	released := make(chan struct{})
+	return &pausedWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		t:                t,
+		paused:           make(chan struct{}),
+		released:         released,
+		release:          sync.OnceFunc(func() { close(released) }),
+	}
+}
+
+func (w *pausedWriter) WriteHeader(status int) {
+	w.ResponseRecorder.WriteHeader(status)
+	close(w.paused)
+	select {
+	case <-w.released:
+	case <-time.After(pauseTimeout):
+		w.t.Error("paused writer was not released")
+	}
+}
+
 func TestCreateTransactionKeepsDraftResponse(t *testing.T) {
 	const id = "txn_00000000000000000000000001"
 	for _, tc := range []struct {
@@ -234,28 +269,43 @@ func TestCreateTransactionKeepsDraftResponse(t *testing.T) {
 			fake := New(t)
 			request := transactionRequest(http.MethodPost, "/transactions",
 				`{"collection_mode":"automatic","custom_data":{"billing_account_id":"acct_test"}}`)
-			response := httptest.NewRecorder()
+			response := newPausedWriter(t)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
 				fake.serve(response, request)
 			}()
-			defer func() { <-done }()
+			waitDone := func() {
+				select {
+				case <-done:
+				case <-time.After(pauseTimeout):
+					t.Error("POST did not finish")
+				}
+			}
+			// Deferred calls run in reverse order, so a failure releases the
+			// writer before it waits for the POST.
+			defer waitDone()
+			defer response.release()
 
-			// Coordinate the update with publication to the map. Waiting for
-			// the POST handler here would serialize the accesses under test.
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				if _, ok := fake.Transaction(id); ok {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("transaction was not published")
-				}
-				time.Sleep(time.Millisecond)
+			// The handler has published the transaction and has not encoded it
+			// yet, so the whole update happens before the response body.
+			select {
+			case <-response.paused:
+			case <-done:
+				t.Fatalf("POST finished without pausing, status = %d", response.Code)
+			case <-time.After(pauseTimeout):
+				t.Fatal("POST did not reach WriteHeader")
 			}
 			tc.update(t, fake)
-			<-done
+			updated, ok := fake.Transaction(id)
+			if !ok || updated.Status != tc.status || !updated.UpdatedAt.After(updated.CreatedAt) {
+				t.Fatalf("transaction before encoding = %+v, found = %t, want %s with a newer update time", updated, ok, tc.status)
+			}
+			if response.Body.Len() != 0 {
+				t.Fatalf("POST encoded %q before release", response.Body)
+			}
+			response.release()
+			waitDone()
 
 			if response.Code != http.StatusCreated {
 				t.Fatalf("POST status = %d, want %d", response.Code, http.StatusCreated)
