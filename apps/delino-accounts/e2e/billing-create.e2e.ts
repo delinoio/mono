@@ -10,6 +10,7 @@ import {
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import { sentRequests, trackFixtureRequests } from "./request-settlement.ts";
 
 const existingAccount = {
   billingAccountId: "0193a1b2-0000-7000-8000-000000000001",
@@ -178,6 +179,7 @@ describe("billing account creation", () => {
         : "opens the created account while the list refresh is held",
       async ({ app, browser, screen }) => {
         await seedFixtureSession(browser, app.baseUrl);
+        await trackFixtureRequests(browser, app.baseUrl);
         const billing = await deferBillingCreate(
           browser,
           leave ? "none" : "refresh",
@@ -204,6 +206,7 @@ describe("billing account creation", () => {
           const historyLength = await browser.evaluate(
             () => window.history.length,
           );
+          const listReads = await sentRequests(browser, "ListBillingAccounts");
           const response = browser.waitForResponse(/\/CreateBillingAccount$/);
           billing.releaseCreate();
           await (await response).body();
@@ -225,7 +228,12 @@ describe("billing account creation", () => {
             await expect(screen.getByRole("link", /Northwind/)).toBeVisible();
             await app.screenshot("billing-list-after-late-create");
           } else {
-            await billing.heldListStarted;
+            // The account page reads no list, so leaving the list page cancels
+            // the refresh, sometimes before the route receives it. Waiting for
+            // the route would then hang. Check that the app sent it.
+            await expect
+              .poll(() => sentRequests(browser, "ListBillingAccounts"))
+              .toBe(listReads + 1);
             await expect(browser).toHaveURL(
               `${app.baseUrl}/billing/${newAccount.billingAccountId}`,
             );
@@ -235,7 +243,8 @@ describe("billing account creation", () => {
             await expect(screen.getByRole("dialog")).toBeHidden();
             await app.screenshot("new-account-during-list-refresh");
           }
-          expect(billing.counts()).toEqual({ creates: 1, reads: 2 });
+          expect(billing.counts().creates).toBe(1);
+          if (leave) expect(billing.counts().reads).toBe(2);
         } finally {
           billing.releaseCreate();
           billing.releaseList();

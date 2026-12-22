@@ -10,6 +10,7 @@ import { API_ORIGIN } from "./fixture-session.ts";
 const MAX_FOLLOW_UP_DELAY_MS = 2_000;
 
 interface FixtureRequests {
+  sent(procedure: string): number;
   handled(procedure: string): boolean;
   idle(): boolean;
 }
@@ -57,6 +58,8 @@ export async function trackFixtureRequests(
 
       let pending = 0;
       const requested = new Set<string>();
+      // Every `fetch` call per procedure, also the aborted ones.
+      const calls = new Map<string, number>();
       // Procedures whose first sent request settled.
       const settled = new Set<string>();
       const fetch = window.fetch.bind(window);
@@ -68,6 +71,7 @@ export async function trackFixtureRequests(
         if (url.origin !== apiOrigin) return fetch(input, init);
 
         const procedure = url.pathname.split("/").pop()!;
+        calls.set(procedure, (calls.get(procedure) ?? 0) + 1);
         // A request that is aborted before `fetch` never reaches the route, as
         // with the first mount of a query under `StrictMode`. It is not the
         // first request.
@@ -102,11 +106,26 @@ export async function trackFixtureRequests(
       (
         window as unknown as { fixtureRequests: FixtureRequests }
       ).fixtureRequests = {
+        sent: (procedure) => calls.get(procedure) ?? 0,
         handled: (procedure) => settled.has(procedure) && timers.size === 0,
         idle: () => pending === 0 && timers.size === 0,
       };
     },
     { appOrigin, apiOrigin: API_ORIGIN, maxDelay: MAX_FOLLOW_UP_DELAY_MS },
+  );
+}
+
+/**
+ * Counts the requests of `procedure` that the app passed to `fetch`. A request
+ * that the app cancels can be counted here and never reach the route.
+ */
+export function sentRequests(browser: Browser, procedure: string) {
+  return browser.evaluate(
+    (procedure) =>
+      (
+        window as unknown as { fixtureRequests: FixtureRequests }
+      ).fixtureRequests.sent(procedure),
+    procedure,
   );
 }
 
