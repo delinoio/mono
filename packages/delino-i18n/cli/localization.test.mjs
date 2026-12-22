@@ -4159,25 +4159,28 @@ test(
     const other = await batchProject(t);
     const started = Promise.withResolvers();
     const release = Promise.withResolvers();
-    const running = generate(first, async (_locale, input) => {
-      started.resolve();
-      await release.promise;
-      return input;
-    });
-    try {
-      await started.promise;
-      await assert.rejects(
-        generate(
-          await loadProject(first.root),
-          async (_locale, input) => input,
-        ),
-        /already running/u,
-      );
-      assert.equal(await generate(other, async (_locale, input) => input), 81);
-    } finally {
-      release.resolve();
-      await running;
-    }
+    const result = await whilePaused(
+      { entered: started.promise, release: release.resolve },
+      generate(first, async (_locale, input) => {
+        started.resolve();
+        await release.promise;
+        return input;
+      }),
+      async () => {
+        await assert.rejects(
+          generate(
+            await loadProject(first.root),
+            async (_locale, input) => input,
+          ),
+          /already running/u,
+        );
+        assert.equal(
+          await generate(other, async (_locale, input) => input),
+          81,
+        );
+      },
+    );
+    assert.equal(result.error, undefined);
     assert.deepEqual((await inspect(await loadProject(first.root))).issues, []);
   },
 );
@@ -5282,6 +5285,40 @@ function pausedTranslator(failure) {
   };
 }
 
+// Converts a promise into one that never rejects, so a late rejection is never
+// unhandled and joining it cannot replace another failure.
+function settlement(promise) {
+  return promise.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
+}
+
+// Runs `body` while the generation sits in a paused translator. Entry is raced
+// against the generation settling, so a generation that rejects or completes
+// before the translator starts fails the test with its own error instead of
+// hanging. The translator is always released and the generator joined in
+// `finally`; the join never rejects, so it cannot replace the original failure.
+// Returns the settlement of the generation.
+async function whilePaused(paused, running, body) {
+  const outcome = settlement(running);
+  try {
+    const early = await Promise.race([
+      paused.entered.then(() => undefined),
+      outcome,
+    ]);
+    if (early && "error" in early) throw early.error;
+    if (early) {
+      throw new Error("generation completed before the translator was entered");
+    }
+    await body();
+  } finally {
+    paused.release();
+    await outcome;
+  }
+  return outcome;
+}
+
 async function rejectedWhileLocked(t, root, lock) {
   let calls = 0;
   await withOtherTemporaryRoot(t, async () => {
@@ -5313,18 +5350,14 @@ for (const failure of [false, true]) {
     const root = await lockProject(t);
     const lock = join(root, "i18n/.translation.lock");
     const first = pausedTranslator(failure);
-    const running = generate(await loadProject(root), first.translate, "ko");
-    // Settle the promise now so a late rejection is never unhandled.
-    const outcome = running.then(
-      (value) => ({ value }),
-      (error) => ({ error }),
+    const result = await whilePaused(
+      first,
+      generate(await loadProject(root), first.translate, "ko"),
+      async () => {
+        assert.equal((await stat(lock)).isDirectory(), true);
+        await rejectedWhileLocked(t, root, lock);
+      },
     );
-    await first.entered;
-    assert.equal((await stat(lock)).isDirectory(), true);
-    await rejectedWhileLocked(t, root, lock);
-
-    first.release();
-    const result = await outcome;
     // The lock is released on success and on a thrown failure.
     await assert.rejects(stat(lock), { code: "ENOENT" });
     if (failure) {
@@ -5350,16 +5383,19 @@ test("a generation in one app does not block another app", async (t) => {
   const root = await lockProject(t);
   const other = await lockProject(t);
   const first = pausedTranslator(false);
-  const running = generate(await loadProject(root), first.translate, "ko");
-  await first.entered;
-  assert.equal(
-    await withOtherTemporaryRoot(t, async () =>
-      generate(await loadProject(other), async (_l, input) => input, "ja"),
-    ),
-    1,
+  const result = await whilePaused(
+    first,
+    generate(await loadProject(root), first.translate, "ko"),
+    async () => {
+      assert.equal(
+        await withOtherTemporaryRoot(t, async () =>
+          generate(await loadProject(other), async (_l, input) => input, "ja"),
+        ),
+        1,
+      );
+    },
   );
-  first.release();
-  assert.equal(await running, 1);
+  assert.equal(result.value, 1);
 });
 
 test("a reference definition that only images use keeps its asset path", () => {
