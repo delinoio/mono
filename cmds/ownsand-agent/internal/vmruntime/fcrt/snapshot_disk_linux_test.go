@@ -72,7 +72,7 @@ func TestCreateColdBootsSnapshotAtAndAboveDiskCapacity(t *testing.T) {
 			if err != nil || info.Size() != requestGiB<<30 {
 				t.Fatalf("working disk = %v, %v; want %d GiB", info, err, requestGiB)
 			}
-			head, err := os.ReadFile(disk)
+			head, err := readDiskHead(disk)
 			if err != nil || !strings.HasPrefix(string(head), capturedDisk) {
 				t.Fatalf("the working disk lost the snapshot data: %v", err)
 			}
