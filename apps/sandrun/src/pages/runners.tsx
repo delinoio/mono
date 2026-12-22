@@ -48,6 +48,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
+  enumLabel,
   formatTime,
   guestOsName,
   labels,
@@ -303,7 +304,7 @@ export function RunnersPage() {
                           )}
                         </td>
                         <td>
-                          {t(labels.workloadKind[r.kind])} ·{" "}
+                          {t(enumLabel(labels.workloadKind, r.kind))} ·{" "}
                           {guestOsName(r.guestOs, t)}
                         </td>
                         <td>
@@ -315,7 +316,7 @@ export function RunnersPage() {
                         </td>
                         <td>
                           <StateBadge
-                            text={t(labels.runnerState[r.state])}
+                            text={t(enumLabel(labels.runnerState, r.state))}
                             tone={runnerTone(r.state)}
                           />
                         </td>
@@ -325,11 +326,19 @@ export function RunnersPage() {
                             : r.ownsandEndReason
                               ? t("runners.endReasonWithDetail", {
                                   reason: t(
-                                    labels.runnerEndReason[r.endReason],
+                                    enumLabel(
+                                      labels.runnerEndReason,
+                                      r.endReason,
+                                    ),
                                   ),
                                   detail: r.ownsandEndReason,
                                 })
-                              : t(labels.runnerEndReason[r.endReason])}
+                              : t(
+                                  enumLabel(
+                                    labels.runnerEndReason,
+                                    r.endReason,
+                                  ),
+                                )}
                         </td>
                         <td>{formatTime(r.createdAt, lang)}</td>
                         {admin ? (
