@@ -1481,3 +1481,132 @@ func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
 		t.Fatalf("hard-link target = %q, %v", b, err)
 	}
 }
+
+func TestIsVolumeRootPath(t *testing.T) {
+	const guid = `\\?\Volume{00000000-0000-0000-0000-000000000000}`
+	for path, want := range map[string]bool{
+		`C:\`:                           true,
+		`c:/`:                           true,
+		`C:\.`:                          true,
+		`C:\state\..`:                   true,
+		`\\server\share`:                true,
+		`\\server\share\`:               true,
+		`\\?\C:\`:                       true,
+		`\\?\UNC\server\share`:          true,
+		`\\?\UNC\server\share\`:         true,
+		`//?/unc/server/share`:          true,
+		guid + `\`:                      true,
+		`C:\state`:                      false,
+		`\\server\share\state`:          false,
+		`\\?\C:\state`:                  false,
+		`\\?\UNC\server\share\state`:    false,
+		guid + `\state`:                 false,
+		filepath.Join(t.TempDir(), "s"): false,
+	} {
+		got, err := isVolumeRootPath(path)
+		if err != nil || got != want {
+			t.Errorf("isVolumeRootPath(%q) = %v, %v, want %v", path, got, err, want)
+		}
+	}
+}
+
+// The handle check catches the forms of a volume root that the path check does
+// not see. It only reads attributes, so it is safe on the real system volume.
+func TestIsVolumeRootHandle(t *testing.T) {
+	drive := os.Getenv("SystemDrive")
+	name, err := windows.UTF16PtrFromString(drive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := make([]uint16, windows.MAX_PATH)
+	if _, err := windows.QueryDosDevice(name, &device[0], uint32(len(device))); err != nil {
+		t.Fatal(err)
+	}
+	// The path check does not see a volume root in this form.
+	alias := `\\?\GLOBALROOT` + windows.UTF16ToString(device) + `\`
+	if root, err := isVolumeRootPath(alias); err != nil || root {
+		t.Fatalf("isVolumeRootPath(%q) = %v, %v, want false", alias, root, err)
+	}
+	for path, want := range map[string]bool{drive + `\`: true, alias: true, t.TempDir(): false} {
+		h, _, err := openStateEntry(path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := isVolumeRootHandle(h)
+		windows.CloseHandle(h)
+		if err != nil || got != want {
+			t.Errorf("isVolumeRootHandle(%q) = %v, %v, want %v", path, got, err, want)
+		}
+	}
+}
+
+// substDrive maps an unused drive letter to dir and returns the root of that
+// drive. It stands in for a volume root, so that a failing check can only
+// change a directory that the test owns. Never run state preparation on a real
+// volume root.
+func substDrive(t *testing.T, dir string) string {
+	t.Helper()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for letter := 'Z'; letter > 'C'; letter-- {
+		if used&(1<<(letter-'A')) != 0 {
+			continue
+		}
+		device, err := windows.UTF16PtrFromString(string(letter) + ":")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := windows.UTF16PtrFromString(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.DefineDosDevice(0, device, target); err != nil {
+			t.Fatalf("map drive %c: %v", letter, err)
+		}
+		t.Cleanup(func() {
+			if err := windows.DefineDosDevice(windows.DDD_REMOVE_DEFINITION, device, nil); err != nil {
+				t.Errorf("remove drive %c: %v", letter, err)
+			}
+		})
+		return string(letter) + `:\`
+	}
+	t.Skip("no unused drive letter")
+	return ""
+}
+
+func TestWindowsStateRejectsVolumeRoot(t *testing.T) {
+	target := t.TempDir()
+	sentinel := filepath.Join(target, IdentityFile)
+	if err := os.WriteFile(sentinel, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := securityDescriptorString(t, target)
+	root := substDrive(t, target)
+
+	requireStatePathReason(t, PrepareDir(root), root, StatePathVolumeRoot)
+	s, err := OpenForRead(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.LockImageBuild(t.Context())
+	if unlock != nil {
+		unlock()
+	}
+	requireStatePathReason(t, err, root, StatePathVolumeRoot)
+	_, err = Open(root)
+	requireStatePathReason(t, err, root, StatePathVolumeRoot)
+	requireStatePathReason(t, ResetDir(root), root, StatePathVolumeRoot)
+
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != 1 || entries[0].Name() != IdentityFile {
+		t.Fatalf("volume root entries = %v, %v", entries, err)
+	}
+	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "fixture" {
+		t.Fatalf("volume root sentinel = %q, %v", b, err)
+	}
+	if after := securityDescriptorString(t, target); before != after {
+		t.Fatal("volume root security descriptor changed")
+	}
+}
