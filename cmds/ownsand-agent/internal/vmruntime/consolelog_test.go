@@ -129,22 +129,35 @@ func TestCappedLogBelowCapIsCaptured(t *testing.T) {
 // and a later launch in the same directory counts what is already there.
 func TestCappedLogTrimsAndCountsExistingBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "firecracker.log")
-	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 128), 0o644); err != nil {
+	// The bytes below the cap depend on their position and differ from every
+	// byte above it, so a trim that keeps other bytes at the right length
+	// fails the comparisons.
+	seed := bytes.Repeat([]byte{0xff}, 128)
+	for i := range 64 {
+		seed[i] = byte(i + 1)
+	}
+	if err := os.WriteFile(path, seed, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	assertPrefix := func(when string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, seed[:64]) {
+			t.Fatalf("file %s = %x, want the original first 64 bytes %x", when, got, seed[:64])
+		}
 	}
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindFirecracker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := os.Stat(path); st.Size() != 64 {
-		t.Fatalf("size after open = %d, want 64", st.Size())
-	}
+	assertPrefix("after open")
 	w.Write([]byte("more"))
 	w.Close()
-	if st, _ := os.Stat(path); st.Size() != 64 {
-		t.Fatalf("size after a write at the cap = %d, want 64", st.Size())
-	}
+	assertPrefix("after a write at the cap")
 
 	// First launch writes 40 bytes, a second launch (boot fallback) may add 24.
 	path2 := filepath.Join(t.TempDir(), "firecracker.log")

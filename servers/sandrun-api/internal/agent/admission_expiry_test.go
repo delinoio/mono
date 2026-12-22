@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // expiredTransactionID names the oldest normal transaction ID. PostgreSQL has
@@ -164,29 +165,61 @@ func (f *admissionFixture) hasLocalEntry(key vendorRequestKey) bool {
 }
 
 // transactionID runs a transaction that takes an ID and ends in the given
-// way. For "in progress" it keeps the transaction open until the test ends.
+// way. For "open" it keeps the transaction open until the test ends.
 func (f *admissionFixture) transactionID(t *testing.T, end string) string {
 	t.Helper()
-	tx, err := f.h.svc.DB.Pool.Begin(t.Context())
+	id, err := takeTransactionID(t, f.h.svc.DB.Pool, "SELECT pg_current_xact_id()::text", end)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var id string
-	if err := tx.QueryRow(t.Context(), "SELECT pg_current_xact_id()::text").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	finish := func() error { return tx.Rollback(context.WithoutCancel(t.Context())) }
-	if end == "commit" {
-		finish = func() error { return tx.Commit(context.WithoutCancel(t.Context())) }
-	}
-	if end == "open" {
-		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
-		return id
-	}
-	if err := finish(); err != nil {
-		t.Fatal(err)
-	}
 	return id
+}
+
+// takeTransactionID begins a transaction, reads its ID with query and ends the
+// transaction as end says: "commit", "rollback" or "open". It registers a
+// rollback for the end of the test right after Begin succeeds, so every
+// failure path releases the pool checkout before the pool closes. A rollback
+// after a commit or an earlier rollback only returns pgx.ErrTxClosed, which
+// the cleanup ignores. The cleanup context must outlive the canceled test
+// context.
+func takeTransactionID(t *testing.T, pool *pgxpool.Pool, query, end string) (string, error) {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		return "", err
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+	var id string
+	if err := tx.QueryRow(t.Context(), query).Scan(&id); err != nil {
+		return "", err
+	}
+	switch end {
+	case "open":
+		return id, nil
+	case "commit":
+		return id, tx.Commit(context.WithoutCancel(t.Context()))
+	default:
+		return id, tx.Rollback(context.WithoutCancel(t.Context()))
+	}
+}
+
+// TestTakeTransactionIDReleasesCheckoutAfterFailedRead covers a failed first
+// read: the transaction must roll back at the end of the test, before the
+// pool closes. The subtest runs its cleanup before t.Run returns.
+func TestTakeTransactionIDReleasesCheckoutAfterFailedRead(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.New(t).Pool
+	t.Run("failed read", func(t *testing.T) {
+		if _, err := takeTransactionID(t, pool, "SELECT 1 / 0", "open"); err == nil {
+			t.Fatal("the failing read returned no error")
+		}
+		if got := pool.Stat().AcquiredConns(); got != 1 {
+			t.Fatalf("checked-out connections before cleanup = %d, want 1", got)
+		}
+	})
+	if got := pool.Stat().AcquiredConns(); got != 0 {
+		t.Fatalf("checked-out connections after a failed read = %d, want 0", got)
+	}
 }
 
 func TestProbeAdmissionClassifiesTransactionStatus(t *testing.T) {

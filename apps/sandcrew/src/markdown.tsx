@@ -9,7 +9,6 @@ import {
 import ReactMarkdown, {
   type Components,
   type ExtraProps,
-  type Options,
   type UrlTransform,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -31,82 +30,45 @@ export function safeHref(raw: string): string | undefined {
   }
 }
 
-/** The part of a hast node that the footnote plugin reads and writes. */
-interface HastNode {
+/** The part of an mdast node that the footnote plugin reads and writes. */
+interface MdastNode {
   type: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: HastNode[];
+  identifier?: string;
+  children?: MdastNode[];
 }
 
-/** Separates a footnote label from the occurrence number in a reference ID. */
-const REFERENCE_OCCURRENCE_SEPARATOR = "--";
-
 /**
- * Makes the ID of every footnote reference unambiguous.
+ * Replaces each footnote identifier with a decimal token before the Markdown
+ * processor builds IDs from it.
  *
- * The Markdown processor names the first reference to a footnote
- * `fnref-<label>` and later ones `fnref-<label>-<n>`. A label that ends in
- * `-<n>` (such as `note-2`) therefore collides with the `n`th reference to
- * the label without the suffix (`note`), and the return link of one footnote
- * would jump to the reference of the other. This plugin rewrites each
- * reference ID and its return link to `fnref-<label>--<n>`. The number never
- * contains a hyphen, so the ID decodes uniquely.
- *
- * The rewrite counts references and return links by position instead of
- * parsing the generated IDs, because those IDs are the ambiguous part. The
- * processor numbers the references of one footnote in document order and
- * writes one return link per reference in the same order.
+ * `mdast-util-to-hast` URI-normalizes the label in the `fn-` and `fnref-`
+ * IDs, so distinct labels such as `a"b` and `a%22b` get the same ID. It also
+ * adds `-<n>` to repeated references, which a label that ends in `-<n>` can
+ * repeat. Distinct integers avoid both collisions. Identifiers that differ
+ * only in letter case share a token, as the processor matches them that way.
  *
  * Workaround scope: this only compensates for the ID scheme of
  * `mdast-util-to-hast`. Remove it when that package makes the IDs unique.
  */
-function rehypeUniqueFootnoteReferences(options: { prefix: string }) {
-  const referenceIdPrefix = `${options.prefix}fnref-`;
-  const noteIdPrefix = `${options.prefix}fn-`;
-  const referenceId = (label: string, occurrence: number) =>
-    `${referenceIdPrefix}${label}${REFERENCE_OCCURRENCE_SEPARATOR}${occurrence}`;
-  const noteLabel = (id: unknown) =>
-    typeof id === "string" && id.startsWith(noteIdPrefix)
-      ? id.slice(noteIdPrefix.length)
-      : undefined;
-
-  return (tree: HastNode) => {
-    const referenceCounts = new Map<string, number>();
-    // The footnote whose list item contains the node, with its return links
-    // seen so far. Return links sit in the last paragraph of the list item,
-    // so the counter is shared with every descendant.
-    interface Note {
-      label: string;
-      returnLinks: number;
-    }
-    const walk = (node: HastNode, note: Note | undefined) => {
-      const properties = node.properties;
-      let current = note;
-      if (node.tagName === "li") {
-        const label = noteLabel(properties?.id);
-        if (label !== undefined) {
-          current = { label, returnLinks: 0 };
-        }
-      } else if (node.tagName === "a" && properties) {
-        const href = properties.href;
-        if (properties.dataFootnoteRef === true && typeof href === "string") {
-          const label = noteLabel(href.slice(1));
-          if (label !== undefined) {
-            const occurrence = (referenceCounts.get(label) ?? 0) + 1;
-            referenceCounts.set(label, occurrence);
-            properties.id = referenceId(label, occurrence);
-          }
-        } else if (properties.dataFootnoteBackref === "" && current) {
-          current.returnLinks += 1;
-          properties.href = `#${referenceId(current.label, current.returnLinks)}`;
-        }
+function remarkUniqueFootnoteIdentifiers() {
+  return (tree: MdastNode) => {
+    const tokens = new Map<string, string>();
+    const walk = (node: MdastNode) => {
+      if (
+        (node.type === "footnoteDefinition" ||
+          node.type === "footnoteReference") &&
+        node.identifier !== undefined
+      ) {
+        const key = node.identifier.toUpperCase();
+        const token = tokens.get(key) ?? String(tokens.size + 1);
+        tokens.set(key, token);
+        node.identifier = token;
       }
       for (const child of node.children ?? []) {
-        walk(child, current);
+        walk(child);
       }
     };
-    walk(tree, undefined);
+    walk(tree);
   };
 }
 
@@ -210,16 +172,11 @@ export function Markdown({ text }: { text: string }) {
     }),
     [footnotePrefix, t],
   );
-  const rehypePlugins = useMemo<Options["rehypePlugins"]>(
-    () => [[rehypeUniqueFootnoteReferences, { prefix: footnotePrefix }]],
-    [footnotePrefix],
-  );
   return (
     <div className="markdown">
       <FootnoteLabelIdContext.Provider value={`${footnotePrefix}label`}>
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          rehypePlugins={rehypePlugins}
+          remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
           remarkRehypeOptions={remarkRehypeOptions}
           skipHtml
           urlTransform={transformUrl}

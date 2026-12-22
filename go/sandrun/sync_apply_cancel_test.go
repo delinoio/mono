@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -110,44 +111,85 @@ func TestSyncCancelInApplyingCallbackStopsBeforeApply(t *testing.T) {
 // lock, because the guest can still change the workspace.
 func TestSyncCancelAfterApplyDispatchKeepsLock(t *testing.T) {
 	needPOSIX(t)
-	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
-	params := SyncParams{
-		OrganizationID: org, DevSessionID: ds.GetDevSessionId(),
-		LocalDir: newRepo(t, map[string]string{"a.txt": "payload"}, nil, ""),
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	callCtx, cancelCall := context.WithCancel(ctx)
-	defer cancelCall()
-	var applyID atomic.Value
-	srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
-		if isApplyRequest(req) {
-			applyID.Store(req.GetExecId())
-			cancelCall()
-		}
-	}
-	// The SDK cannot learn the outcome of the exec.
-	srv.Fail(sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure,
-		connect.NewError(connect.CodeNotFound, errors.New("exec unknown")))
+	for _, tc := range []struct {
+		name string
+		// holdAdmission keeps the fake from admitting the apply until Sync
+		// has returned.
+		holdAdmission bool
+	}{
+		{name: "admission races the return"},
+		{name: "admission after the return", holdAdmission: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			params := SyncParams{
+				OrganizationID: org, DevSessionID: ds.GetDevSessionId(),
+				LocalDir: newRepo(t, map[string]string{"a.txt": "payload"}, nil, ""),
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			callCtx, cancelCall := context.WithCancel(ctx)
+			defer cancelCall()
+			returned := make(chan struct{})
+			var applyID atomic.Value
+			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
+				if !isApplyRequest(req) {
+					return
+				}
+				applyID.Store(req.GetExecId())
+				cancelCall()
+				if tc.holdAdmission {
+					select {
+					case <-returned:
+					case <-ctx.Done():
+					}
+				}
+			}
+			// The SDK cannot learn the outcome of the exec.
+			srv.Fail(sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure,
+				connect.NewError(connect.CodeNotFound, errors.New("exec unknown")))
 
-	res, err := c.Sync(callCtx, params)
-	var streamErr *ExecStreamError
-	id, _ := applyID.Load().(string)
-	if res != nil || id == "" || !errors.As(err, &streamErr) || !errors.Is(err, context.Canceled) || streamErr.ExecID != id {
-		t.Fatalf("sync = %+v, %v, want the original cancellation for apply %q", res, err, id)
+			res, err := c.Sync(callCtx, params)
+			close(returned)
+			var streamErr *ExecStreamError
+			id, _ := applyID.Load().(string)
+			if res != nil || id == "" || !errors.As(err, &streamErr) || !errors.Is(err, context.Canceled) || streamErr.ExecID != id {
+				t.Fatalf("sync = %+v, %v, want the original cancellation for apply %q", res, err, id)
+			}
+			// Sync can return before the fake admits the apply, and an attach
+			// to an exec that is not admitted fails. The apply command then
+			// runs in the guest. Wait for it, so that the test directory is
+			// not removed under it.
+			waitAdmittedExec(ctx, t, srv, id)
+			if result, err := c.AttachExec(ctx, AttachParams{
+				OrganizationID: org, DevSessionID: ds.GetDevSessionId(), ExecID: id,
+			}); err != nil || result.Kind != ExecResultExited {
+				t.Fatalf("observe the apply = %+v, %v", result, err)
+			}
+			if _, err := os.Stat(ds.GetWorkspacePath() + lockSuffix); err != nil {
+				t.Errorf("lock stat = %v, want the lock kept after the unknown outcome", err)
+			}
+			if _, err := c.Sync(ctx, params); !errors.Is(err, ErrSyncLocked) {
+				t.Errorf("sync after the unknown outcome = %v, want ErrSyncLocked", err)
+			}
+		})
 	}
-	// The apply command still runs in the guest. Wait for it, so that the
-	// test directory is not removed under it.
-	if result, err := c.AttachExec(ctx, AttachParams{
-		OrganizationID: org, DevSessionID: ds.GetDevSessionId(), ExecID: id,
-	}); err != nil || result.Kind != ExecResultExited {
-		t.Fatalf("observe the apply = %+v, %v", result, err)
-	}
-	if _, err := os.Stat(ds.GetWorkspacePath() + lockSuffix); err != nil {
-		t.Errorf("lock stat = %v, want the lock kept after the unknown outcome", err)
-	}
-	if _, err := c.Sync(ctx, params); !errors.Is(err, ErrSyncLocked) {
-		t.Errorf("sync after the unknown outcome = %v, want ErrSyncLocked", err)
+}
+
+// waitAdmittedExec blocks until the fake admitted the exec with id, or fails
+// the test when ctx ends first.
+func waitAdmittedExec(ctx context.Context, t *testing.T, srv *sandruntest.Server, id string) {
+	t.Helper()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for !slices.ContainsFunc(srv.ExecRequests(), func(req *sandrunv1.ExecDevSessionRequest) bool {
+		return req.GetExecId() == id
+	}) {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the fake did not admit exec %q: %v", id, ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }

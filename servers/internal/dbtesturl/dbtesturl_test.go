@@ -387,3 +387,25 @@ func TestAppendParamsKeepsUserinfoQuestionMark(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitQuery(t *testing.T) {
+	cases := []struct {
+		url, base, query string
+		hasQuery         bool
+	}{
+		{url: "postgres://u@localhost/db", base: "postgres://u@localhost/db"},
+		{url: "postgres://u@localhost/db?", base: "postgres://u@localhost/db", hasQuery: true},
+		{url: "postgres://u@localhost?a=1&b=?#", base: "postgres://u@localhost", query: "a=1&b=?#", hasQuery: true},
+		{url: "postgres://u:fake?pw=1&x@localhost/db?a=1", base: "postgres://u:fake?pw=1&x@localhost/db", query: "a=1", hasQuery: true},
+		{url: "postgres://u:fake?pw@localhost/db", base: "postgres://u:fake?pw@localhost/db"},
+		{url: "postgres://u@[/run/pg?dir]/db?a=%20+", base: "postgres://u@[/run/pg?dir]/db", query: "a=%20+", hasQuery: true},
+		{url: "postgres://u@[/run/pg?dir],other:5433/db", base: "postgres://u@[/run/pg?dir],other:5433/db"},
+	}
+	for _, tc := range cases {
+		base, query, hasQuery := SplitQuery(tc.url)
+		if base != tc.base || query != tc.query || hasQuery != tc.hasQuery {
+			t.Errorf("SplitQuery(%q) = %q, %q, %t; want %q, %q, %t",
+				tc.url, base, query, hasQuery, tc.base, tc.query, tc.hasQuery)
+		}
+	}
+}

@@ -73,7 +73,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	device := fs.String("device", "", "device ID")
 	hostOS := fs.String("os", "", "host OS filter: linux, macos or windows")
 	arch := fs.String("arch", "", "architecture filter: amd64 or arm64")
-	network := fs.String("network", "", "network mode: outbound (default) or none")
+	network := fs.String("network", "", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
 	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
 	labels := &multiFlag{name: "label"}
 	fs.Var(labels, "label", "label key=value (repeatable; never put secrets in labels)")
@@ -785,8 +785,10 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 		// A new destination gets 0666 before the umask, the mode that
 		// os.Create would give it. A staging file for an existing file
 		// requests no bit that the file lacks, so that no reader can open
-		// the staging file with more access than the destination grants.
-		f, err := openStaging(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, stagingCreateMode(info))
+		// the staging file with more access than the destination grants. On
+		// Windows, where mode bits do not limit access, createStagingFile gives
+		// that staging file the DACL of the destination when it creates it.
+		f, err := createStagingFile(openStaging, tmp, path, info)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -802,9 +804,9 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 				_ = os.Remove(tmp)
 				return nil, err
 			}
-			// Keep the access restrictions that Windows keeps in the
-			// security descriptor, which the mode bits do not carry. Like
-			// the group, this runs before the CLI writes any content.
+			// Keep the access restrictions that the mode bits do not carry,
+			// such as the Linux access ACL and the Windows DACL. Like the
+			// group, this runs before the CLI writes any content.
 			if err := preserveDownloadAccess(f, path); err != nil {
 				_ = f.Close()
 				_ = os.Remove(tmp)

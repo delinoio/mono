@@ -113,7 +113,7 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 			} else if acceptTime != nil || acceptedBy != nil {
 				t.Error("expired invitation was consumed")
 			}
-			if n := countAction(auditActions(t, env, orgID), sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED); n != wantWrites {
+			if n := countAction(auditActionsCtx(t, ctx, env, orgID, "post-acceptance MEMBER_JOINED audit read"), sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED); n != wantWrites {
 				t.Errorf("join audit events = %d, want %d", n, wantWrites)
 			}
 		})
