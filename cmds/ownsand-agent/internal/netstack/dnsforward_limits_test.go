@@ -109,6 +109,12 @@ func TestGatewayDNSBoundsForwardedUDPQueries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Datagrams that wait for the guest's ARP resolution can be overtaken by
+	// later ones, so resolve the gateway first to keep the queries in order.
+	send(packQuery(t, 0xff, "fast.test.", dnsmessage.TypeA, 0))
+	if reply := readUDPReply(t, c); reply.ID != 0xff {
+		t.Fatalf("first typed lookup = %+v", reply)
+	}
 	for id := range uint16(5) {
 		send(packQuery(t, id+1, "example.test.", dnsmessage.TypeSOA, 0))
 	}
