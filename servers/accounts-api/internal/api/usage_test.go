@@ -160,22 +160,29 @@ func TestReportUsageValidation(t *testing.T) {
 	env := testenv.New(t)
 	c := env.Service()
 	org := newOrg(t)
-	now := env.Clock.Now()
-	good := report(org, meterEgress, window(now).Add(-time.Hour), 10, 5)
-	future := window(now).Add(10 * time.Minute)
+	// The fixture states the window length of the contract itself instead of
+	// reading billing.WindowLength, so that a change of that constant fails here
+	// instead of moving the inputs together with the checks. boundary is at
+	// minute 05 in UTC: it is on a 5-minute grid and outside a 10-minute grid.
+	const fiveMinutes = 5 * time.Minute
+	boundary := time.Date(2026, time.March, 10, 12, 5, 0, 0, time.UTC)
+	env.Clock.Set(boundary)
+	hourAgo := boundary.Add(-time.Hour)
+	good := report(org, meterEgress, hourAgo, 10, 5)
+	future := boundary.Add(2 * fiveMinutes)
 	for name, bad := range map[string]*accountsv1.UsageReport{
 		"no service":       {OrganizationId: org, Meter: meterEgress, WindowStart: good.WindowStart},
 		"unknown service":  {Service: 99, OrganizationId: org, Meter: meterEgress, WindowStart: good.WindowStart},
-		"empty org":        report("", meterEgress, window(now).Add(-time.Hour), 1, 1),
-		"long org":         report(strings.Repeat("a", 129), meterEgress, window(now).Add(-time.Hour), 1, 1),
-		"non-ascii org":    report("org-é", meterEgress, window(now).Add(-time.Hour), 1, 1),
-		"no meter":         report(org, accountsv1.Meter_METER_UNSPECIFIED, window(now).Add(-time.Hour), 1, 1),
+		"empty org":        report("", meterEgress, hourAgo, 1, 1),
+		"long org":         report(strings.Repeat("a", 129), meterEgress, hourAgo, 1, 1),
+		"non-ascii org":    report("org-é", meterEgress, hourAgo, 1, 1),
+		"no meter":         report(org, accountsv1.Meter_METER_UNSPECIFIED, hourAgo, 1, 1),
 		"no window":        {Service: ownsand, OrganizationId: org, Meter: meterEgress},
-		"unaligned":        report(org, meterEgress, window(now).Add(-time.Hour+time.Minute), 1, 1),
-		"nanos":            report(org, meterEgress, window(now).Add(-time.Hour+time.Nanosecond), 1, 1),
+		"unaligned":        report(org, meterEgress, hourAgo.Add(time.Minute), 1, 1),
+		"nanos":            report(org, meterEgress, hourAgo.Add(time.Nanosecond), 1, 1),
 		"future":           report(org, meterEgress, future, 1, 1),
-		"negative qty":     report(org, meterEgress, window(now).Add(-time.Hour), -1, 1),
-		"negative amount":  report(org, meterEgress, window(now).Add(-time.Hour), 1, -1),
+		"negative qty":     report(org, meterEgress, hourAgo, -1, 1),
+		"negative amount":  report(org, meterEgress, hourAgo, 1, -1),
 		"nil report entry": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -194,42 +201,39 @@ func TestReportUsageValidation(t *testing.T) {
 	wantCode(t, err, connect.CodeInvalidArgument)
 	many := make([]*accountsv1.UsageReport, 501)
 	for i := range many {
-		many[i] = report(org, meterEgress, window(now).Add(-time.Duration(i+1)*billing.WindowLength), 1, 1)
+		many[i] = report(org, meterEgress, hourAgo.Add(-time.Duration(i)*fiveMinutes), 1, 1)
 	}
 	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: many}))
 	wantCode(t, err, connect.CodeInvalidArgument)
 	// The server accepts a window that ends at most 1 minute after its own
-	// time. Pin the test clock relative to a 5-minute boundary so the check
-	// does not depend on the wall time at which the test starts: boundary is
-	// the first aligned window end more than 1 minute ahead of the clock.
-	setClock := func(target time.Time) {
-		// Now reads the clock and advances it by a millisecond.
-		read := env.Clock.Now()
-		env.Clock.Advance(target.Sub(read) - time.Millisecond)
+	// time. endingAtBoundary covers the 5 minutes before boundary and
+	// startingAtBoundary the 5 minutes after it.
+	endingAtBoundary := report(org, meterEgress, boundary.Add(-fiveMinutes), 1, 0)
+	startingAtBoundary := report(org, meterEgress, boundary, 1, 0)
+	rejectedAsAhead := func(at time.Time, r *accountsv1.UsageReport) {
+		t.Helper()
+		env.Clock.Set(at)
+		_, err := c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{r}}))
+		wantCode(t, err, connect.CodeInvalidArgument)
+		if want := "reports[0]: the window must not end more than 1 minute after the server time"; !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
 	}
-	boundary := window(env.Clock.Now().Add(time.Minute + 10*time.Second)).Add(billing.WindowLength)
-	endingAtBoundary := report(org, meterEgress, boundary.Add(-billing.WindowLength), 1, 0)
-	// One second before the limit the window that ends at the boundary is
-	// still too far ahead.
-	setClock(boundary.Add(-time.Minute - time.Second))
-	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{endingAtBoundary}}))
-	wantCode(t, err, connect.CodeInvalidArgument)
-	if !strings.Contains(err.Error(), "reports[0]") {
-		t.Fatalf("error %v does not name the index", err)
-	}
-	// At the limit the window that ends at the boundary is accepted, and the
-	// next aligned window, which ends 5 minutes later, is rejected.
-	setClock(boundary.Add(-time.Minute))
-	nextAligned := report(org, meterEgress, boundary, 1, 0)
-	_, err = c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{nextAligned}}))
-	wantCode(t, err, connect.CodeInvalidArgument)
-	if !strings.Contains(err.Error(), "reports[0]") {
-		t.Fatalf("error %v does not name the index", err)
-	}
-	setClock(boundary.Add(-time.Minute))
+	// One second before the limit the window that ends at boundary is still too
+	// far ahead.
+	rejectedAsAhead(boundary.Add(-time.Minute-time.Second), endingAtBoundary)
+	// At the limit the window that ends at boundary is accepted, and the next
+	// window, which ends 5 minutes later, is rejected.
+	rejectedAsAhead(boundary.Add(-time.Minute), startingAtBoundary)
+	env.Clock.Set(boundary.Add(-time.Minute))
 	// An old window is accepted together with it; 500 reports are accepted.
 	reportUsage(t, c, endingAtBoundary, report(org, meterEgress, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), 1, 0))
 	reportUsage(t, c, many[:500]...)
+	// The window that starts at minute 05 ends exactly 5 minutes later, so it
+	// reaches the limit 4 minutes after its start.
+	rejectedAsAhead(boundary.Add(fiveMinutes-time.Minute-time.Second), startingAtBoundary)
+	env.Clock.Set(boundary.Add(fiveMinutes - time.Minute))
+	reportUsage(t, c, startingAtBoundary)
 }
 
 // TestReportUsageWindowStartValidation separates a missing window_start from
