@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -197,11 +198,15 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 // is used so the staging file never is the target. The comparison folds
 // letter case, because the staging file also is the target on a
 // case-insensitive file system (macOS APFS, Windows NTFS) when the target
-// differs from the name only in letter case.
+// differs from the name only in letter case. On Windows, the comparison also
+// uses the name that Win32 resolves, see win32FileName.
 func tempPath(target, writeID string) string {
 	dir, base := splitTarget(target)
 	id := boundedWriteID(writeID)
 	name := ".ownsand-" + id + ".tmp"
+	if runtime.GOOS == "windows" {
+		base = win32FileName(base)
+	}
 	if strings.EqualFold(name, base) {
 		name = ".ownsand-stage-" + id + ".tmp"
 	}
