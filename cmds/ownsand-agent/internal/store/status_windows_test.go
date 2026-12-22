@@ -217,15 +217,54 @@ func TestStatusReadTimesOutDuringStuckPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlockStatus(publisher)
-	reads := 0
-	data, err := readWindowsStatus(path, statusWait, func(path string) ([]byte, error) {
-		reads++
-		return os.ReadFile(path)
-	})
-	var report string
-	err = decodeJSON(path, data, err, &report)
-	if !errors.Is(err, context.DeadlineExceeded) || reads != 1 {
-		t.Fatalf("read during stuck publication: %v after %d read calls", err, reads)
+	// overrun is how far past statusWait the read may end. It absorbs the
+	// scheduling delay of a loaded Windows runner and stays far below a wait
+	// that disregards statusWait.
+	const overrun = 5 * time.Second
+	const limit = statusWait + overrun
+	// The reader goroutine owns these until it closes finished.
+	var (
+		reads, contentions int
+		elapsed            time.Duration
+		readErr            error
+	)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		begin := time.Now()
+		data, err := readWindowsStatusObserved(path, statusWait, func(path string) ([]byte, error) {
+			reads++
+			return os.ReadFile(path)
+		}, func(err error) {
+			if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+				contentions++
+			}
+		})
+		elapsed = time.Since(begin)
+		var report string
+		readErr = decodeJSON(path, data, err, &report)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(limit):
+		// Release the lock so the reader can end before the directory cleanup.
+		unlockStatus(publisher)
+		select {
+		case <-finished:
+		case <-time.After(fixtureWait):
+		}
+		t.Fatalf("read during stuck publication did not end within %v", limit)
+	}
+	if !errors.Is(readErr, context.DeadlineExceeded) || reads != 1 {
+		t.Fatalf("read during stuck publication: %v after %d read calls", readErr, reads)
+	}
+	if contentions == 0 {
+		t.Fatal("read ended without contending for the shared lock")
+	}
+	// A context deadline never expires early, so the lower bound does not
+	// depend on scheduler precision.
+	if elapsed < statusWait || elapsed > limit {
+		t.Fatalf("read during stuck publication ended after %v, want %v to %v", elapsed, statusWait, limit)
 	}
 }
 
