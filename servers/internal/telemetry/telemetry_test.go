@@ -61,6 +61,17 @@ func withoutSentryDSN(name string) (string, bool) {
 	return os.LookupEnv(name)
 }
 
+// pinSDKTiming sets the SDK export intervals and timeouts of an export fixture,
+// so that inherited values cannot export before Shutdown or expire an export
+// before it reaches the fixture collector.
+func pinSDKTiming(t *testing.T) {
+	t.Helper()
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
+	t.Setenv("OTEL_METRIC_EXPORT_TIMEOUT", "30000")
+	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	t.Setenv("OTEL_BLRP_EXPORT_TIMEOUT", "30000")
+}
+
 func scrape(t *testing.T, tel *Telemetry) string {
 	t.Helper()
 	srv := httptest.NewServer(tel.MetricsHandler(nil))
@@ -377,6 +388,7 @@ func (s *otlpServer) assertTestCounter(t *testing.T) {
 func TestOTLPExport(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 	ctx := context.Background()
 	collector := &otlpServer{}
 	srv := httptest.NewServer(collector)
@@ -510,8 +522,7 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			clearOTLPEnv(t)
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 			t.Setenv("OTEL_SERVICE_NAME", "")
-			t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
-			t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+			pinSDKTiming(t)
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Test-Endpoint=logs")
 			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "gzip")
 
@@ -674,6 +685,7 @@ func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
 		clearResourceEnv(t)
 		t.Setenv(variant, decoyURL)
 		clearOTLPEnv(t)
+		pinSDKTiming(t)
 		if v, ok := os.LookupEnv(variant); ok {
 			t.Fatalf("case-variant %s survived clearOTLPEnv with value %q", variant, v)
 		}
@@ -1046,6 +1058,7 @@ func TestShutdownReportsDistinctExportErrors(t *testing.T) {
 func TestShutdownWithoutLogExport(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 	ctx := context.Background()
 	collector := &otlpServer{}
 	srv := httptest.NewServer(collector)
@@ -1072,11 +1085,68 @@ func TestShutdownWithoutLogExport(t *testing.T) {
 	collector.assertTestCounter(t)
 }
 
+// captureStderr redirects os.Stderr and the output of the standard logger to a
+// file until the test ends, and returns a function that reads what they
+// received. The standard logger keeps the file that os.Stderr held at process
+// start, so it needs its own redirect.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, logOutput := os.Stderr, log.Writer()
+	os.Stderr = file
+	log.SetOutput(file)
+	t.Cleanup(func() {
+		os.Stderr = stderr
+		log.SetOutput(logOutput)
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return func() string {
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+}
+
+// checkNoFailureDiagnostics returns an error when output holds a failure record
+// of this package or any of the collector details.
+func checkNoFailureDiagnostics(output string, collectorDetails ...string) error {
+	for _, s := range append([]string{"telemetry_export_failed", "telemetry_shutdown_failed"}, collectorDetails...) {
+		if strings.Contains(output, s) {
+			return fmt.Errorf("output contains %q: %q", s, output)
+		}
+	}
+	return nil
+}
+
+func TestCheckNoFailureDiagnostics(t *testing.T) {
+	const marker = "collector_diagnostic_marker"
+	for _, tc := range []struct {
+		output string
+		reject bool
+	}{
+		{output: ""},
+		{output: "unrelated warning\n"},
+		{output: `{"level":"ERROR","msg":"telemetry_export_failed","error_class":"canceled"}`, reject: true},
+		{output: `{"level":"ERROR","msg":"telemetry_shutdown_failed","error_class":"unclassified"}`, reject: true},
+		{output: "2026/01/01 00:00:00 " + marker + ": 401 Unauthorized\n", reject: true},
+	} {
+		if err := checkNoFailureDiagnostics(tc.output, marker); (err != nil) != tc.reject {
+			t.Errorf("checkNoFailureDiagnostics(%q) = %v, want rejection %t", tc.output, err, tc.reject)
+		}
+	}
+}
+
 func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 	clearResourceEnv(t)
 	clearOTLPEnv(t)
-	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
-	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "3600000")
+	pinSDKTiming(t)
 	const marker = "collector_diagnostic_marker"
 	collector := &otlpServer{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1105,6 +1175,8 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		}
 	})
 	isolateErrorRoute(t)
+	// Before New, so that a logger that New builds on stderr writes to the file.
+	stderr := captureStderr(t)
 	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
@@ -1134,6 +1206,10 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		t.Error("Shutdown did not return the original provider error")
 	}
 	want = append(want, diagnostic{"telemetry_shutdown_failed", "unclassified"})
+
+	if err := checkNoFailureDiagnostics(stderr(), marker, srv.URL); err != nil {
+		t.Errorf("stderr: %v", err)
+	}
 
 	var got []diagnostic
 	for line := range strings.Lines(out.String()) {
@@ -1180,9 +1256,12 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "X-Inherited=metrics")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Inherited=logs")
 	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "gzip")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "gzip")
 	// A malformed inherited DSN must neither fail New nor enable error reports.
 	t.Setenv(EnvSentryDSN, "not-a-dsn")
 	clearOTLPEnv(t)
+	pinSDKTiming(t)
 
 	ctx := context.Background()
 	collector := &otlpServer{}
@@ -1221,6 +1300,9 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 		if encoding := h.Get("Content-Encoding"); encoding != "" {
 			t.Errorf("request %d to %s has Content-Encoding %q, want empty", i, collector.paths[i], encoding)
 		}
+	}
+	if !slices.Contains(collector.logs, "exported") {
+		t.Errorf("exported log bodies = %v, want the application record", collector.logs)
 	}
 	collector.assertTestCounter(t)
 }
