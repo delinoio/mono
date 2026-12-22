@@ -49,6 +49,14 @@ const MAX_WORKSPACE_PATH_BYTES = 1024;
 // the longest sibling name that sync and download add. Keep it equal to
 // MaxWorkspaceFinalSegment in servers/sandrun-api/internal/profile/validate.go.
 export const MAX_WORKSPACE_FINAL_SEGMENT_BYTES = 191;
+// The macOS guest looks a path up in a buffer of 1,024 bytes (PATH_MAX) that
+// includes the terminating NUL, and sync reads sibling files of the workspace
+// path with suffixes of up to 64 bytes, such as
+// `.sandrun-sync-<uuid>.replace-alias`. The workspace path of a macOS profile
+// therefore has at most 1,024 - 64 - 1 = 959 UTF-8 bytes. Linux and Windows
+// keep MAX_WORKSPACE_PATH_BYTES. Keep it equal to MaxMacOSWorkspacePath in
+// servers/sandrun-api/internal/profile/validate.go.
+export const MAX_MACOS_WORKSPACE_PATH_BYTES = 959;
 // The file name limit of the macOS guest file system in UTF-16 code units,
 // the unit in which HFS+ and APFS limit a name component. A native check on
 // APFS (macOS 27.2.1) accepted 255 and rejected 256 single-unit characters,
@@ -145,11 +153,17 @@ export function workspacePathIssue(
   if (path.trim() === "") {
     return ["profiles.form.workspacePath.required"];
   }
-  if (
-    path.length > MAX_WORKSPACE_PATH_BYTES ||
-    utf8.encode(path).length > MAX_WORKSPACE_PATH_BYTES
-  ) {
-    return ["profiles.form.workspacePath.tooLong"];
+  // The macOS limit is smaller than the total limit of the other guests, so
+  // the same message names the limit that applies to the guest OS.
+  const totalLimit =
+    guestOs === GuestOs.MACOS
+      ? MAX_MACOS_WORKSPACE_PATH_BYTES
+      : MAX_WORKSPACE_PATH_BYTES;
+  if (path.length > totalLimit || utf8.encode(path).length > totalLimit) {
+    return [
+      "profiles.form.workspacePath.tooLong",
+      { limit: totalLimit.toLocaleString("en-US") },
+    ];
   }
   if (WORKSPACE_PATH_INVALID_CHARACTER.test(path)) {
     return ["profiles.form.workspacePath.invalidCharacter"];
