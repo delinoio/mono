@@ -42,6 +42,7 @@ import test from "node:test";
 import { main as deployPlan } from "./deploy-plan.mjs";
 import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
+import { pythonSkipReason } from "./fixture-python.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -4921,10 +4922,12 @@ function assertOnlyReplacementCleanup(calls, predecessors) {
 }
 
 const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
+// The script's route checks call `str.removesuffix`, so these fixtures need
+// Python 3.9 or newer, not only a `python3` on PATH.
 const skipVps =
   skip ||
   (!realFlock && "flock is not installed") ||
-  (!hasPython && "python3 is not installed") ||
+  pythonSkipReason() ||
   deadlineSkipReason();
 // configure-docker-logs.sh edits the Docker daemon configuration with python3
 // and exits 1 with "needs python3" without it, so its fixtures need python3.
@@ -12831,6 +12834,8 @@ test(
 // Run a selection of this file's fixtures as a child `node --test` whose PATH
 // has the tools the fixtures need but no python3. The python3-dependent
 // fixtures must skip with a dependency diagnostic and the others must run.
+// Then add a python3 that behaves like 3.8: the VPS deployment fixtures must
+// skip with the required version.
 test(
   "fixtures that need python3 skip without it and the others still run",
   { skip: skipProvision },
@@ -12886,25 +12891,29 @@ test(
     // instead of printing TAP.
     const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
     const env = { ...inherited, PATH: bin };
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-reporter=tap",
-        ...[...needPython, ...independent].flatMap((name) => [
-          "--test-name-pattern",
-          `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-        ]),
-        fileURLToPath(import.meta.url),
-      ],
-      { encoding: "utf8", env },
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const outcomes = new Map();
-    for (const line of result.stdout.split("\n")) {
-      const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
-      if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
-    }
+    const runFixtures = (names) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--test",
+          "--test-reporter=tap",
+          ...names.flatMap((name) => [
+            "--test-name-pattern",
+            `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          ]),
+          fileURLToPath(import.meta.url),
+        ],
+        { encoding: "utf8", env },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const outcomes = new Map();
+      for (const line of result.stdout.split("\n")) {
+        const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
+        if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
+      }
+      return outcomes;
+    };
+    const outcomes = runFixtures([...needPython, ...independent]);
     for (const name of needPython) {
       const outcome = outcomes.get(name);
       assert.ok(outcome, `${name} was not reported`);
@@ -12917,6 +12926,16 @@ test(
       assert.equal(outcome.status, "ok", name);
       assert.equal(outcome.skip, undefined, name);
     }
+
+    // Python 3.8 prints its version, then fails on `"".removesuffix`.
+    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho 3.8\nexit 1\n", {
+      mode: 0o755,
+    });
+    const vpsFixture = "vps deploy accepts only a 2xx health status";
+    const oldPython = runFixtures([vpsFixture]).get(vpsFixture);
+    assert.ok(oldPython, `${vpsFixture} was not reported`);
+    assert.equal(oldPython.status, "ok");
+    assert.match(oldPython.skip ?? "", /Python 3\.9 or newer.*found 3\.8/);
   },
 );
 
