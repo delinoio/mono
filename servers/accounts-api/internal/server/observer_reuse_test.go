@@ -156,6 +156,61 @@ func (c countingConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// firstReadListener wraps the connections that a listener accepts so that the
+// first read of each connection returns want bytes, as far as the connection
+// delivers them, regardless of how TCP splits them into segments.
+type firstReadListener struct {
+	net.Listener
+	want int
+}
+
+func (l firstReadListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &firstReadConn{Conn: conn, want: l.want}, nil
+}
+
+type firstReadConn struct {
+	net.Conn
+	want int
+	mu   sync.Mutex
+	// started is set by the first read. pending holds the bytes of that read
+	// that did not fit the caller's buffer.
+	started bool
+	pending []byte
+}
+
+func (c *firstReadConn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.started {
+		c.started = true
+		// Read until want bytes arrived. An error ends the wait early: the
+		// bytes read so far are returned and the next read reports the error
+		// again, as the connection does for a closed or timed-out socket.
+		buf := make([]byte, c.want)
+		got := 0
+		var readErr error
+		for got < c.want && readErr == nil {
+			var n int
+			n, readErr = c.Conn.Read(buf[got:])
+			got += n
+		}
+		if got == 0 {
+			return 0, readErr
+		}
+		c.pending = buf[:got]
+	}
+	if len(c.pending) > 0 {
+		n := copy(p, c.pending)
+		c.pending = c.pending[n:]
+		return n, nil
+	}
+	return c.Conn.Read(p)
+}
+
 // headGate holds the response of the first request until the connection has
 // read every byte of the pipelined requests, so that the server cannot close
 // the connection before it has seen the second head.
@@ -172,6 +227,18 @@ type headGate struct {
 
 func newHeadGate(want int, timeout time.Duration) *headGate {
 	return &headGate{counter: newReadCounter(), want: want, timeout: timeout}
+}
+
+// wrap counts the reads of every connection that listener accepts, like
+// counter.wrap, and makes the first read of each connection return all want
+// bytes of the pipelined heads. A client write does not fix the boundaries of
+// the server reads: TCP may hand the two heads over in two reads, and then
+// net/http, which reads one byte in the background while the handler runs,
+// never reads the second head before the gated handler gives up waiting for
+// it. The control TestHeadGateReportsAWithheldSecondHead uses counter.wrap
+// because it withholds the second head on purpose.
+func (g *headGate) wrap(listener net.Listener) net.Listener {
+	return g.counter.wrap(firstReadListener{Listener: listener, want: g.want})
 }
 
 // hold blocks the calling handler until the connection read the whole request.
@@ -222,20 +289,105 @@ func TestHeadGateReportsAWithheldSecondHead(t *testing.T) {
 	}
 }
 
+// TestFirstReadConnCoalescesTheFirstRead shows that the first read returns
+// every requested byte although the connection delivers them in pieces, and
+// that the reads after it continue the stream.
+func TestFirstReadConnCoalescesTheFirstRead(t *testing.T) {
+	const data = "0123456789abcdefghij"
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+		bufLen int
+		want   int
+	}{
+		{"split pieces", io.MultiReader(strings.NewReader(data[:3]), strings.NewReader(data[3:11]), strings.NewReader(data[11:])), 4096, len(data)},
+		{"one piece", strings.NewReader(data), 4096, len(data)},
+		{"smaller buffer", io.MultiReader(strings.NewReader(data[:5]), strings.NewReader(data[5:])), 8, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := &firstReadConn{Conn: readerConn{reader: tc.reader}, want: len(data)}
+			buf := make([]byte, tc.bufLen)
+			n, err := conn.Read(buf)
+			if err != nil || n != tc.want || string(buf[:n]) != data[:tc.want] {
+				t.Fatalf("first read = %q, %v; want %q", buf[:n], err, data[:tc.want])
+			}
+			rest, err := io.ReadAll(conn)
+			if err != nil || string(buf[:n])+string(rest) != data {
+				t.Fatalf("stream after the first read = %q + %q, %v; want %q", buf[:n], rest, err, data)
+			}
+		})
+	}
+}
+
+// splitListener caps the bytes that each read of the connections returns, so
+// that a test forces the split of pipelined heads that TCP may produce.
+type splitListener struct {
+	net.Listener
+	limit int
+}
+
+func (l splitListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return splitConn{Conn: conn, limit: l.limit}, nil
+}
+
+type splitConn struct {
+	net.Conn
+	limit int
+}
+
+func (c splitConn) Read(p []byte) (int, error) {
+	if len(p) > c.limit {
+		p = p[:c.limit]
+	}
+	return c.Conn.Read(p)
+}
+
 // TestObserverLogsNoRejectionBehindARealClose pipelines a request with an
 // unsupported Expect header behind a request that really closes the
 // connection. net/http reads nothing after the close, so the second request
 // is never answered and must produce no record of its own. The first handler
 // waits until the connection has read both heads, so the close cannot win a
-// race against the read of the second head.
+// race against the read of the second head, and the first read of the
+// connection returns both heads, so the wait does not depend on how TCP
+// splits them. The second case forces a split at the head boundary below that
+// read to prove it.
 func TestObserverLogsNoRejectionBehindARealClose(t *testing.T) {
-	const request = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n" +
-		"GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	const (
+		firstHead = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"
+		request   = firstHead + "GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	)
+	for _, tc := range []struct {
+		name string
+		// below wraps the accepted connections under the gate, or is nil.
+		below func(net.Listener) net.Listener
+	}{
+		{"as TCP delivers the heads", nil},
+		{"reads split at the head boundary", func(l net.Listener) net.Listener {
+			return splitListener{Listener: l, limit: len(firstHead)}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkNoRejectionBehindARealClose(t, request, tc.below)
+		})
+	}
+}
+
+func checkNoRejectionBehindARealClose(t *testing.T, request string, below func(net.Listener) net.Listener) {
+	t.Helper()
 	gate := newHeadGate(len(request), headReadTimeout)
 	addr, logs, closed := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 		gate.hold()
 		w.WriteHeader(http.StatusOK)
-	}, nil, gate.counter.wrap)
+	}, nil, func(l net.Listener) net.Listener {
+		if below != nil {
+			l = below(l)
+		}
+		return gate.wrap(l)
+	})
 	conn := dialObserved(t, addr)
 	if _, err := io.WriteString(conn, request); err != nil {
 		t.Fatalf("write: %v", err)

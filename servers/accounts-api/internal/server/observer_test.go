@@ -2507,7 +2507,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 					w.Header().Set("Connection", "close")
 				}
 				w.WriteHeader(http.StatusExpectationFailed)
-			}, nil, gate.counter.wrap)
+			}, nil, gate.wrap)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
