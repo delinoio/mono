@@ -625,7 +625,7 @@ func TestOrgUseDoesNotRestoreDepartedOrganization(t *testing.T) {
 			f.ok("", args(f.org)...)
 			release()
 			r := <-used
-			if r.code != ExitError || !strings.Contains(r.stderr, "was deleted or left") || strings.Contains(r.stderr, "Commands now use") {
+			if r.code != ExitError || !strings.Contains(r.stderr, "was deleted or left") || strings.Contains(r.stderr, "Saved the organization") {
 				t.Fatalf("org use = %d, stderr %q; want the departure error", r.code, r.stderr)
 			}
 			if got := savedOrganization(t, f); got != "" {

@@ -104,7 +104,12 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	if err := a.saveSelection(rest[0], checkDeparture); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.env.Stderr, "Commands now use the organization %s.\n", rest[0])
+	fmt.Fprintf(a.env.Stderr, "Saved the organization %s as the default.\n", rest[0])
+	// SANDRUN_ORG outranks the saved ID, so name the organization that later
+	// commands without --org really use. IDs are UUIDs: ignore letter case.
+	if override := a.getenv(EnvOrganization); override != "" && !strings.EqualFold(override, rest[0]) {
+		fmt.Fprintf(a.env.Stderr, "%s is set, so commands without --org use the organization %s.\n", EnvOrganization, override)
+	}
 	return nil
 }
 
