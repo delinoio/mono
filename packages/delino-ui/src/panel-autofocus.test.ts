@@ -89,6 +89,40 @@ describe("automatic focus in another document", () => {
       expect(resolve(content)).toBe(field(content, "plan-a"));
     });
 
+    test(`${name}: skips a marked noneditable contenteditable element`, () => {
+      for (const value of ["invalid", "false", "FALSE"]) {
+        const content = createForeignPanel(
+          `<div contenteditable="${value}" data-autofocus>Note</div>
+           <button id="save" data-autofocus>Save</button>`,
+        );
+        expect(resolve(content)).toBe(field(content, "save"));
+      }
+    });
+
+    test(`${name}: selects a marked editing host`, () => {
+      for (const value of ["", "true", "plaintext-only", "TRUE"]) {
+        for (const markup of [
+          `<div id="note" contenteditable="${value}" data-autofocus></div>`,
+          // Neither a `false` nor an invalid ancestor makes the host nested.
+          `<div contenteditable="false"><div id="note" contenteditable="${value}" data-autofocus></div></div>`,
+          `<div contenteditable="invalid"><div id="note" contenteditable="${value}" data-autofocus></div></div>`,
+        ]) {
+          const content = createForeignPanel(
+            `${markup}<button data-autofocus>Save</button>`,
+          );
+          expect(resolve(content)).toBe(field(content, "note"));
+        }
+      }
+    });
+
+    test(`${name}: skips a marked host nested in another editing host`, () => {
+      const content = createForeignPanel(
+        `<div contenteditable="true"><div contenteditable="invalid"><div contenteditable="true" data-autofocus></div></div></div>
+         <button id="save" data-autofocus>Save</button>`,
+      );
+      expect(resolve(content)).toBe(field(content, "save"));
+    });
+
     test(`${name}: falls back to the first tabbable descendant without a marker`, () => {
       const content = createForeignPanel(
         `<span>Text</span><button id="close">Cancel</button><input id="name" />`,
