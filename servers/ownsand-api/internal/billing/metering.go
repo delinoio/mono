@@ -654,7 +654,9 @@ func (m *Metering) sendBatch(ctx context.Context, rows []outboxRow) (int, error)
 		if index, ok := rejectedIndex(err, len(rows)); ok {
 			return index, m.deferRejected(ctx, rows, index, err)
 		}
-		m.recordFailure(ctx, rows, err)
+		// The pass ends with the request error either way; recordFailure logs
+		// a retry update that did not persist.
+		_ = m.recordFailure(ctx, rows, err)
 		return -1, err
 	}
 	now := m.now()
@@ -754,7 +756,10 @@ func rejectedIndex(err error, reports int) (int, bool) {
 // unavailable result (the rejection carries no per-row Accounts result), and
 // records a failure with the bounded back-off only for the rejected row. The row keeps its key, quantity and amount and is never
 // deleted unreported, so it is sent again after the back-off, and accounts-api
-// accepts it once credit restores headroom.
+// accepts it once credit restores headroom. It returns an error when the prefix
+// acknowledgement or the retry update does not persist, which ends the pass: a
+// rejected row without a stored back-off is still due and would be selected
+// again immediately.
 func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index int, cause error) error {
 	acknowledged := 0
 	if index > 0 {
@@ -776,7 +781,9 @@ func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index in
 	m.logger.Warn("billing_usage_report_rejected", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
 		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
 		slog.Int("report_index", index), slog.Int("acknowledged_before", acknowledged))
-	m.recordFailure(ctx, rows[index:index+1], cause)
+	if err := m.recordFailure(ctx, rows[index:index+1], cause); err != nil {
+		return err
+	}
 	_ = m.RefreshMetrics(ctx)
 	return nil
 }
@@ -809,7 +816,9 @@ func echoesWindowStart(echoed, reported *timestamppb.Timestamp) bool {
 	return echoed.AsTime().Equal(reported.AsTime())
 }
 
-func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) {
+// recordFailure counts a failed report of rows and stores their next attempt.
+// It logs and returns an error of the retry update.
+func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) error {
 	code := connect.CodeOf(cause).String()
 	add(m.metrics.reportFailures, attribute.String("code", code))
 
@@ -845,13 +854,14 @@ func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause er
 	}
 	if err != nil {
 		m.logger.Warn("billing_usage_report_retry_store_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
-		return
+		return err
 	}
 	for _, r := range retries {
 		m.logger.Warn("billing_usage_report_failed", slog.String("organization_id", r.Org), slog.String("meter", MeterID(r.Meter)),
 			slog.Time("window_start", r.WindowStart.UTC()), slog.Int("attempt", r.Attempt), slog.String("code", code),
 			slog.String("error", cause.Error()), slog.Time("next_attempt_time", r.Next))
 	}
+	return nil
 }
 
 // nextDue returns the earliest next attempt time of an unreported row of a
