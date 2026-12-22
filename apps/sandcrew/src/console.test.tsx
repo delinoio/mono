@@ -4397,9 +4397,19 @@ describe("chat view", () => {
   });
 
   test("replaces the composer of an ended session with a restart from the transcript", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
+    const base = createMockTransport({ agentStepMs: 5 });
+    let restartedId: string | undefined;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "RestartSessionFromTranscript") {
+          restartedId = (response.message as { session?: Session }).session
+            ?.sessionId;
+        }
+        return response;
+      },
+    });
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
       transport,
     });
@@ -4429,8 +4439,10 @@ describe("chat view", () => {
       sessionId: MOCK_IDS.endedSession,
       firstMessage: "Continue",
     });
+    await waitFor(() => expect(restartedId).toBeTruthy());
+    expect(restartedId).not.toBe(MOCK_IDS.endedSession);
     await waitFor(() =>
-      expect(window.location.pathname).not.toContain(MOCK_IDS.endedSession),
+      expect(window.location.pathname).toBe(sessionPath(ACME, restartedId!)),
     );
   });
 
