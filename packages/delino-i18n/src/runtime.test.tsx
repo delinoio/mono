@@ -1062,12 +1062,12 @@ describe("createI18n", () => {
     expect(generations[0]).toBeGreaterThan(0);
     expect(generations[1]).toBeGreaterThan(generations[0]!);
     expect(generations[2]).toBeGreaterThan(generations[1]!);
-    // The language keeps its plain string value for readers that predate the
-    // generation, which sits under its own key.
+    // One record keeps the language with its generation. The plain language
+    // key mirrors it for readers that predate the record.
     expect(localStorage.getItem("test.language")).toBe("ko");
-    expect(localStorage.getItem("test.language.generation")).toBe(
-      String(generations[2]),
-    );
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection")!),
+    ).toEqual({ lang: "ko", generation: generations[2] });
     await act(async () => root.unmount());
   });
 
@@ -1195,6 +1195,7 @@ describe("createI18n", () => {
 
     // An explicit selection keeps the generation observed at the start.
     persisted.length = 0;
+    // A legacy numeric generation still loads.
     localStorage.setItem("test.language.generation", "7");
     starting = loadInitialLanguage(["en"]);
     release?.();
@@ -1220,6 +1221,227 @@ describe("createI18n", () => {
     release?.();
     await starting;
     expect(persisted).toEqual([["ko", 0]]);
+  });
+
+  describe("selection record", () => {
+    const RECORD_KEY = "test.language.selection";
+    const OLD_GENERATION = 1700000000000;
+    const NEW_GENERATION = 1700000000001;
+    const portuguese = { greeting: "Olá {name}" };
+
+    /** Fake push worker that skips a write older than its stored generation. */
+    function createWorker() {
+      const worker = { lang: "", generation: -1 };
+      return {
+        worker,
+        persist: async (lang: string, generation: number) => {
+          if (generation >= worker.generation) {
+            worker.lang = lang;
+            worker.generation = generation;
+          }
+        },
+      };
+    }
+
+    function create(
+      persist: (lang: string, generation: number) => Promise<void>,
+    ) {
+      return createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async (lang) => {
+          if (lang === "pt-BR") return portuguese;
+          if (lang === "ko") return korean;
+          throw new Error("missing catalog");
+        },
+        persistEffectiveLanguage: persist,
+      });
+    }
+
+    async function mount(i18n: ReturnType<typeof create>) {
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      function Probe() {
+        api = i18n.useI18n();
+        return null;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      return { api: () => api!, root };
+    }
+
+    it("keeps the previous pair and the new selection when the paired write fails", async () => {
+      const { worker, persist } = createWorker();
+      const i18n = create(persist);
+      const previous = JSON.stringify({
+        lang: "en",
+        generation: OLD_GENERATION,
+      });
+      localStorage.setItem(RECORD_KEY, previous);
+      localStorage.setItem("test.language", "en");
+      // A quota that the new record exceeds by a few characters. The
+      // previous record and the mirror fit.
+      const realSetItem = localStorage.setItem.bind(localStorage);
+      using setItem = rs
+        .spyOn(localStorage, "setItem")
+        .mockImplementation((key: string, value: string) => {
+          if (value.length > previous.length) throw new Error("quota");
+          realSetItem(key, value);
+        });
+      using now = rs.spyOn(Date, "now").mockReturnValue(NEW_GENERATION);
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("pt-BR"));
+      expect(setItem).toHaveBeenCalled();
+      expect(now).toHaveBeenCalled();
+      // The page and the push preference use the new selection.
+      expect(api().lang).toBe("pt-BR");
+      expect(document.documentElement.lang).toBe("pt-BR");
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      // The failed write leaves the previous pair as it was.
+      expect(localStorage.getItem(RECORD_KEY)).toBe(previous);
+      expect(localStorage.getItem("test.language")).toBe("en");
+
+      // A fresh start from the previous pair cannot revert the push
+      // preference, because its generation is older.
+      const fresh = create(persist);
+      const initial = await fresh.loadInitialLanguage(["fr"]);
+      expect(initial.lang).toBe("en");
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      await act(async () => root.unmount());
+    });
+
+    it("starts and pushes the new pair after a complete paired write", async () => {
+      const { worker, persist } = createWorker();
+      const i18n = create(persist);
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "en", generation: OLD_GENERATION }),
+      );
+      localStorage.setItem("test.language", "en");
+      using now = rs.spyOn(Date, "now").mockReturnValue(NEW_GENERATION);
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("pt-BR"));
+      expect(now).toHaveBeenCalled();
+      expect(worker).toEqual({ lang: "pt-BR", generation: NEW_GENERATION });
+      expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+        lang: "pt-BR",
+        generation: NEW_GENERATION,
+      });
+      expect(localStorage.getItem("test.language")).toBe("pt-BR");
+
+      const persisted: Array<[string, number]> = [];
+      const fresh = create(async (lang, generation) => {
+        persisted.push([lang, generation]);
+      });
+      expect((await fresh.loadInitialLanguage(["fr"])).lang).toBe("pt-BR");
+      expect(persisted).toEqual([["pt-BR", NEW_GENERATION]]);
+      await act(async () => root.unmount());
+    });
+
+    it("loads a plain language and a numeric generation of an earlier version", async () => {
+      const persisted: Array<[string, number]> = [];
+      const i18n = create(async (lang, generation) => {
+        persisted.push([lang, generation]);
+      });
+      localStorage.setItem("test.language", "ko");
+      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
+      localStorage.setItem("test.language.generation", "42");
+      expect((await i18n.loadInitialLanguage(["fr"])).lang).toBe("ko");
+      // An unreadable or incomplete record counts as absent.
+      for (const record of [
+        "not json",
+        "null",
+        JSON.stringify({ lang: "fr" }),
+        JSON.stringify({ lang: "fr", generation: 0 }),
+        JSON.stringify({ lang: "fr", generation: "5" }),
+      ]) {
+        localStorage.setItem(RECORD_KEY, record);
+        expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("ko");
+      }
+      expect(persisted).toEqual([
+        ["ko", 0],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+        ["ko", 42],
+      ]);
+      // A valid record wins over the legacy values.
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "pt-BR", generation: 50 }),
+      );
+      persisted.length = 0;
+      expect((await i18n.loadInitialLanguage(["en"])).lang).toBe("pt-BR");
+      expect(persisted).toEqual([["pt-BR", 50]]);
+    });
+
+    it("allocates a generation after the stored record and a legacy value", async () => {
+      const calls: Array<[string, number]> = [];
+      const i18n = create(async (lang, generation) => {
+        calls.push([lang, generation]);
+      });
+      const future = Date.now() + 100_000;
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "en", generation: future }),
+      );
+      const { api, root } = await mount(i18n);
+      await act(() => api().setLanguage("ko"));
+      expect(calls).toEqual([["ko", future + 1]]);
+      localStorage.removeItem(RECORD_KEY);
+      localStorage.setItem("test.language.generation", String(future + 10));
+      await act(() => api().setLanguage("pt-BR"));
+      expect(calls.at(-1)).toEqual(["pt-BR", future + 11]);
+      await act(async () => root.unmount());
+    });
+
+    it("pairs the language and generation of one startup read", async () => {
+      // Another tab stores two selections while the catalog of the start
+      // loads. The start must push one coherent pair, never the language of
+      // one selection with the generation of the other.
+      const persisted: Array<[string, number]> = [];
+      let release: (() => void) | undefined;
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async () => {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return korean;
+        },
+        persistEffectiveLanguage: async (lang, generation) => {
+          persisted.push([lang, generation]);
+        },
+      });
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 1 }),
+      );
+      const starting = i18n.loadInitialLanguage(["en"]);
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "pt-BR", generation: 2 }),
+      );
+      localStorage.setItem(
+        RECORD_KEY,
+        JSON.stringify({ lang: "ko", generation: 3 }),
+      );
+      release?.();
+      await starting;
+      expect(persisted).toEqual([["ko", 3]]);
+    });
   });
 
   it("uses the generation of its own call when the selection is not kept", async () => {

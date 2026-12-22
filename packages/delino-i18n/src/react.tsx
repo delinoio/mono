@@ -78,32 +78,68 @@ export interface I18n<K extends string> {
   rich(key: K, values: Readonly<Record<string, ReactNode>>): ReactNode;
 }
 
-function readStoredLanguage(storageKey: string): string | null {
-  try {
-    return globalThis.localStorage?.getItem(storageKey) ?? null;
-  } catch {
-    // Storage can be unavailable, for example in a private window.
-    return null;
-  }
+/** An explicit language selection and its generation, read together. */
+interface StoredSelection {
+  /** The stored language tag, or `null` when none is stored. */
+  readonly lang: string | null;
+  /** The stored generation, or `0` when it is missing or invalid. */
+  readonly generation: number;
 }
 
 /**
- * The `localStorage` key of the generation of the explicit selection. The
- * language keeps its own key and its plain string value, so an app version
- * that does not know the generation still reads it.
+ * The `localStorage` key of the authoritative selection record, a JSON
+ * object `{"lang": ..., "generation": ...}`. One `setItem` call writes the
+ * language and its generation together, so a failed write cannot leave the
+ * language of one selection with the generation of another.
  */
-function generationKeyOf(storageKey: string): string {
+function recordKeyOf(storageKey: string): string {
+  return `${storageKey}.selection`;
+}
+
+/**
+ * The `localStorage` key of the generation that app versions before the
+ * selection record kept next to the plain language. It is read only when no
+ * valid selection record exists.
+ */
+function legacyGenerationKeyOf(storageKey: string): string {
   return `${storageKey}.generation`;
 }
 
-/** Returns the stored generation, or 0 for a missing or invalid value. */
-function readStoredGeneration(storageKey: string): number {
+function isGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/**
+ * Reads the stored selection in one pass. A valid selection record is
+ * authoritative. Without one, the plain language under `storageKey` and the
+ * numeric generation of an earlier app version still load; a missing or
+ * invalid generation counts as `0`.
+ */
+function readStoredSelection(storageKey: string): StoredSelection {
   try {
-    const raw = globalThis.localStorage?.getItem(generationKeyOf(storageKey));
-    const value = raw === null || raw === undefined ? 0 : Number(raw);
-    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    const storage = globalThis.localStorage;
+    if (!storage) return { lang: null, generation: 0 };
+    const raw = storage.getItem(recordKeyOf(storageKey));
+    if (raw !== null) {
+      try {
+        const record: unknown = JSON.parse(raw);
+        if (typeof record === "object" && record !== null) {
+          const { lang, generation } = record as Record<string, unknown>;
+          if (typeof lang === "string" && isGeneration(generation))
+            return { lang, generation };
+        }
+      } catch {
+        // An unreadable record counts as absent, and the legacy values apply.
+      }
+    }
+    const lang = storage.getItem(storageKey);
+    if (lang === null) return { lang: null, generation: 0 };
+    const legacy = storage.getItem(legacyGenerationKeyOf(storageKey));
+    const generation = legacy === null ? 0 : Number(legacy);
+    return { lang, generation: isGeneration(generation) ? generation : 0 };
   } catch {
-    return 0;
+    // Storage can be unavailable, for example in a private window.
+    return { lang: null, generation: 0 };
   }
 }
 
@@ -113,29 +149,35 @@ function readStoredGeneration(storageKey: string): number {
  * them strictly increasing when the clock does not advance or moves back.
  */
 function nextGeneration(storageKey: string): number {
-  return Math.max(Date.now(), readStoredGeneration(storageKey) + 1);
+  return Math.max(Date.now(), readStoredSelection(storageKey).generation + 1);
 }
 
 /** Returns true when the selection is kept in `localStorage`. */
-function storeLanguage(
+function storeSelection(
   storageKey: string,
   lang: string,
   generation: number,
 ): boolean {
+  const storage = globalThis.localStorage;
+  if (!storage) return false;
   try {
-    const storage = globalThis.localStorage;
-    if (!storage) return false;
-    // The generation goes first. A reader that sees it before the language
-    // pairs the previous language with the new generation, and the pair
-    // heals when the language arrives; the reverse order would let the new
-    // language carry an outdated generation that a shared store can skip.
-    storage.setItem(generationKeyOf(storageKey), String(generation));
-    storage.setItem(storageKey, lang);
-    return true;
+    // One write keeps the pair whole. When it fails, the previous record
+    // stays as it was, and the selection still applies to this page.
+    storage.setItem(
+      recordKeyOf(storageKey),
+      JSON.stringify({ lang, generation }),
+    );
   } catch {
-    // The selection still applies to this page; it is not kept.
     return false;
   }
+  try {
+    // A compatibility mirror for app versions that read only the plain
+    // language. The record stays authoritative if this write fails.
+    storage.setItem(storageKey, lang);
+  } catch {
+    // Not needed to keep the selection.
+  }
+  return true;
 }
 
 function applyDocumentLanguage(lang: string) {
@@ -204,11 +246,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       ? []
       : navigator.languages,
   ): Promise<InitialLanguage> {
-    const stored = readStoredLanguage(storageKey);
-    // Observed with the language, before the catalog loads. A write that
-    // this start makes late must not claim a newer generation.
+    // The language and its generation come from one read, so they always
+    // belong to the same selection. Observed before the catalog loads: a
+    // write that this start makes late must not claim a newer generation.
+    const observed = readStoredSelection(storageKey);
+    const stored = observed.lang;
     const explicit = stored !== null && isRegistered(registry, stored);
-    const observedGeneration = explicit ? readStoredGeneration(storageKey) : 0;
+    const observedGeneration = explicit ? observed.generation : 0;
     const lang = explicit ? stored : matchLanguage(registry, requested);
     let current: InitialLanguage;
     try {
@@ -224,16 +268,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       // The shared persistence still compares generations when it applies
       // the write, because another tab can store a selection after this
       // check and before the write reaches the shared persistence.
-      const latestStored = readStoredLanguage(storageKey);
+      const latest = readStoredSelection(storageKey);
       if (
-        latestStored !== stored &&
-        latestStored &&
-        isRegistered(registry, latestStored)
+        latest.lang !== null &&
+        isRegistered(registry, latest.lang) &&
+        (latest.lang !== stored || latest.generation !== observed.generation)
       ) {
-        await persistEffectiveLanguage(
-          latestStored,
-          readStoredGeneration(storageKey),
-        );
+        await persistEffectiveLanguage(latest.lang, latest.generation);
       } else {
         await persistEffectiveLanguage(current.lang, observedGeneration);
       }
@@ -295,7 +336,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         // fail; its selection was superseded by the unmount.
         if (request !== latest.current || !mounted.current) return;
         const generation = nextGeneration(storageKey);
-        const kept = storeLanguage(storageKey, lang, generation);
+        const kept = storeSelection(storageKey, lang, generation);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
         const appliedToken = ++applied.current;
@@ -318,9 +359,9 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
               // the shared storage like `loadInitialLanguage`. Without a kept
               // selection or a registered stored language, it writes the
               // language and generation of this call.
-              const stored = kept ? readStoredLanguage(storageKey) : null;
-              return stored && isRegistered(registry, stored)
-                ? persist(stored, readStoredGeneration(storageKey))
+              const stored = kept ? readStoredSelection(storageKey) : null;
+              return stored?.lang && isRegistered(registry, stored.lang)
+                ? persist(stored.lang, stored.generation)
                 : persist(lang, generation);
             });
           persistQueue.current = write;
