@@ -121,10 +121,17 @@ func (f *fixture) account() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.accountWithID(id)
+	return id
+}
+
+// accountWithID is account with a caller-chosen billing account ID.
+func (f *fixture) accountWithID(id string) {
+	f.t.Helper()
 	n := accountSeq.Add(1)
 	f.lastAccountSeq = n
 	now := f.clock.Now()
-	_, err = f.db.Pool.Exec(ctx(), `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
+	_, err := f.db.Pool.Exec(ctx(), `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
 		VALUES ($1, $2, $3, $3)`, id, fmt.Sprintf("Account %d", n), now)
 	if err != nil {
 		f.t.Fatal(err)
@@ -137,7 +144,6 @@ func (f *fixture) account() string {
 		}
 		f.dir.Set(user, directory.User{PrimaryEmail: user + "@example.com"})
 	}
-	return id
 }
 
 func (f *fixture) tx(fn func(tx pgx.Tx) error) {
