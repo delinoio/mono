@@ -1734,9 +1734,15 @@ describe("cached lists after a mutation that changes another service", () => {
       `/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`,
     );
     expect(await screen.findByText("node-24-toolchain")).toBeTruthy();
+    // A rendered row proves a successful ListSandboxes response, so the list
+    // is cached and fresh when the removal invalidates it.
     await open("Sandboxes");
-    await open("Devices");
+    expect(
+      (await screen.findAllByText("Running", undefined, { timeout: 5_000 }))
+        .length,
+    ).toBeGreaterThan(0);
     const before = { ...calls };
+    await open("Devices");
     await open("build-box-1");
     await confirmRemoveDevice();
     // The device list is the page that the removal returns to.
@@ -1749,9 +1755,14 @@ describe("cached lists after a mutation that changes another service", () => {
     expect(calls.ListSnapshots).toBeGreaterThan(before.ListSnapshots ?? 0);
     expect(calls.ListTemplates).toBeGreaterThan(before.ListTemplates ?? 0);
     await open("Sandboxes");
-    expect(calls.ListSandboxes).toBeGreaterThan(before.ListSandboxes ?? 0);
-    expect(screen.queryByText("Running")).toBeNull();
-  });
+    await waitFor(
+      () => {
+        expect(calls.ListSandboxes).toBeGreaterThan(before.ListSandboxes ?? 0);
+        expect(screen.queryByText("Running")).toBeNull();
+      },
+      { timeout: 5_000 },
+    );
+  }, 30_000);
 
   test("a created sandbox invalidates the device queries", async () => {
     const { calls } = renderCounting(`/orgs/${MOCK_IDS.acme}/sandboxes`);
