@@ -194,6 +194,29 @@ test("app and server package names match their workspace paths", (t) => {
   ]);
 });
 
+test("the root and every app pin the same e2e version", (t) => {
+  const manifest = (name, e2e) =>
+    JSON.stringify({ name, devDependencies: e2e ? { e2e } : {} });
+  const apps = {
+    "apps/demo/package.json": manifest("@apps/demo", "1.0.0"),
+    "apps/other/package.json": manifest("@apps/other", "2.0.0"),
+    "apps/plain/package.json": manifest("@apps/plain"),
+    "docs/project-demo.md":
+      "# Demo\n\nOwns `apps/demo/`, `apps/other/`, `apps/plain/` and `internal/util/`.\n",
+  };
+  const pinned = fixture(t, {
+    ...apps,
+    "package.json": manifest("root", "1.0.0"),
+  });
+  assert.deepEqual(rulesOf(pinned), [
+    `${RuleKind.E2eVersion} apps/other/package.json`,
+  ]);
+  assert.deepEqual(rulesOf(fixture(t, apps)).sort(), [
+    `${RuleKind.E2eVersion} apps/demo/package.json`,
+    `${RuleKind.E2eVersion} apps/other/package.json`,
+  ]);
+});
+
 test("Markdown links must resolve to a file and heading", (t) => {
   assert.deepEqual(
     [
