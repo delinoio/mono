@@ -77,7 +77,7 @@ The Go SDK client lives in the package root `ownsand`. Recorded decisions of the
 
 In the Go SDK, `Sandboxes().GetByCreateRequest` takes the original create request and uses the client's default organization if the request omits it. The generated TypeScript service client takes `GetSandboxByCreateRequestRequest` with the organization ID set inside `createRequest`. See the [lookup contract](protos-ownsand-api-contract.md#read-by-create-request).
 
-The TypeScript SDK's `createSandbox` requires exactly one defined source selector: `baseImage`, `snapshotId` or `templateId`. An explicitly `undefined` selector counts as absent. If the input has zero or multiple defined selectors, the SDK rejects it with an `OwnSandValidationError` before sending the RPC. The error names the `source` field and the rule. It omits the selector values.
+The TypeScript SDK's `createSandbox` requires exactly one defined source selector: `baseImage`, `snapshotId` or `templateId`. An explicitly `undefined` selector counts as absent, and the `SandboxSourceInput` type accepts it, also under `exactOptionalPropertyTypes`; a source that defines two selectors does not compile. If the input has zero or multiple defined selectors, the SDK rejects it with an `OwnSandValidationError` before sending the RPC. The error names the `source` field and the rule. It omits the selector values.
 
 The TypeScript SDK accepts only an integer `BaseImage` enum number for `baseImage`. It rejects enum names such as `"LINUX"`, numeric strings such as `"0"`, `NaN` and fractional numbers with an `OwnSandValidationError` for `source.base_image` before sending the RPC. The numeric `UNSPECIFIED` value and unknown numbers keep their own errors.
 
