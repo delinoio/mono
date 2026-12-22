@@ -194,7 +194,9 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 		moreThanOnce bool
 	}{
 		{name: "permanent error", code: "23514", budget: 10 * time.Second},
-		{name: "budget ends", code: "40001", budget: 400 * time.Millisecond, moreThanOnce: true},
+		// The budget must leave room for a second update on a loaded host. An
+		// attempt that starts after the budget ends never reaches the database.
+		{name: "budget ends", code: "40001", budget: 2 * time.Second, moreThanOnce: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, exportFailTiming(tc.budget, 20*time.Millisecond))
@@ -225,6 +227,13 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 			}
 			if tc.moreThanOnce != strings.Contains(logs, `"msg":"export_fail_transition_retry"`) {
 				t.Fatalf("retry logged = %v, want %v:\n%s", !tc.moreThanOnce, tc.moreThanOnce, logs)
+			}
+			// The retry log precedes the next attempt, so only the fault
+			// counter shows that the update ran again.
+			if got := fault.calls(); tc.moreThanOnce && got < 2 {
+				t.Fatalf("update calls = %d, want at least 2", got)
+			} else if !tc.moreThanOnce && got != 1 {
+				t.Fatalf("update calls = %d, want 1", got)
 			}
 			if got := snapshotExportState(t, c, org.ID, snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 				t.Fatalf("state while the compensation failed = %v", got)
