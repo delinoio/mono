@@ -7,12 +7,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -144,47 +147,71 @@ func TestUTF8JSONASCIIAndSingleImage(t *testing.T) {
 }
 
 var (
-	kernel32               = windows.NewLazySystemDLL("kernel32.dll")
-	procGetConsoleOutputCP = kernel32.NewProc("GetConsoleOutputCP")
-	procSetConsoleOutputCP = kernel32.NewProc("SetConsoleOutputCP")
-	errNoConsole           = fmt.Errorf("the test process has no console")
+	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	procGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
+	procSetConsoleOutputCP    = kernel32.NewProc("SetConsoleOutputCP")
 )
 
-// consoleOutputCP returns the output code page of the console of the test
-// process, or 0 when it has no console.
-func consoleOutputCP() uint32 {
-	cp, _, _ := procGetConsoleOutputCP.Call()
-	return uint32(cp)
+// oemCodePageHelper marks the copy of the test process that runs the code
+// page matrix in its own console.
+const oemCodePageHelper = "OWNSAND_TEST_OEM_CODE_PAGE_HELPER"
+
+// consoleProcessCount returns the number of processes that are attached to
+// the console of the test process, or 0 when it has no console.
+func consoleProcessCount() uint32 {
+	var pids [1]uint32
+	n, _, _ := procGetConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)))
+	return uint32(n)
 }
 
 // setConsoleOutputCP sets the output code page of the console of the test
 // process, which the child PowerShell processes share.
 func setConsoleOutputCP(cp uint32) error {
-	if consoleOutputCP() == 0 {
-		return errNoConsole
-	}
 	if r, _, err := procSetConsoleOutputCP.Call(uintptr(cp)); r == 0 {
 		return err
 	}
 	return nil
 }
 
-// TestUTF8JSONUnderOEMCodePages simulates localized hosts: it sets the
-// console output code page, which Windows PowerShell uses to encode redirected
+// TestUTF8JSONUnderOEMCodePages simulates localized hosts: it sets a console
+// output code page, which Windows PowerShell uses to encode redirected
 // standard output, to an OEM or ANSI code page of a localized Windows and
-// reads the synthetic localized metadata through the wrapper. It restores the
-// code page and skips where the process has no console or the code page is
-// not installed.
+// reads the synthetic localized metadata through the wrapper. The output code
+// page belongs to the console, which the caller shell and other test runs can
+// share, so the matrix runs in a copy of the test process that has its own
+// console. It skips a code page that is not installed.
 func TestUTF8JSONUnderOEMCodePages(t *testing.T) {
-	original := consoleOutputCP()
-	if original == 0 {
-		t.Skip("the test process has no console, so its output code page cannot be set")
+	if os.Getenv(oemCodePageHelper) != "" {
+		runOEMCodePageMatrix(t)
+		return
 	}
-	t.Cleanup(func() {
-		if err := setConsoleOutputCP(original); err != nil {
-			t.Errorf("restore console output code page %d: %v", original, err)
-		}
-	})
+	// Longer than the deadline of the matrix, so that the helper can report
+	// its own failure.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1")
+	cmd.Env = append(os.Environ(), oemCodePageHelper+"=1")
+	// CREATE_NO_WINDOW gives the helper a new console without a window.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	// A PowerShell process that outlives a killed helper keeps the output
+	// pipe open.
+	cmd.WaitDelay = 10 * time.Second
+	out, err := cmd.CombinedOutput()
+	t.Logf("code page matrix in its own console:\n%s", out)
+	if err != nil {
+		t.Fatalf("run the code page matrix: %v", err)
+	}
+	// A run that matches no test also exits successfully.
+	if !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
+		t.Fatal("the helper process did not run the code page matrix")
+	}
+}
+
+func runOEMCodePageMatrix(t *testing.T) {
+	// Never change the code page of a console that another process uses.
+	if n := consoleProcessCount(); n != 1 {
+		t.Fatalf("%d processes are attached to the console, want only the helper", n)
+	}
 	ctx := testContext(t)
 	for _, cp := range []uint32{437, 850, 932, 936, 949, 1252} {
 		t.Run(fmt.Sprintf("cp%d", cp), func(t *testing.T) {
@@ -270,10 +297,9 @@ func TestLegacyListUnchanged(t *testing.T) {
 // has no console window (CREATE_NO_WINDOW). It does not test a process with no console at all: Windows
 // PowerShell 5.1 started with DETACHED_PROCESS does not run its script.
 func TestUTF8JSONWithoutWindow(t *testing.T) {
-	const createNoWindow = 0x08000000
 	ctx := testContext(t)
 	cmd := powershellCommand(ctx, utf8JSONScript(listPipeline(localizedImages)))
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
