@@ -677,6 +677,93 @@ func shutdownCollector(t *testing.T, path string, handler http.Handler) (string,
 	return srv.URL + path, arrived, release
 }
 
+// Failures of the shutdown fixture itself, as opposed to the errors that the
+// shutdown under test returns.
+var (
+	errFixtureArrival  = errors.New("OTLP shutdown requests did not both arrive in time")
+	errFixtureStuck    = errors.New("shutdown did not return before the fixture deadline")
+	errFixtureTeardown = errors.New("shutdown did not return during fixture teardown")
+)
+
+// shutdownFixture is one bounded run of a shutdown against two collectors.
+type shutdownFixture struct {
+	shutdown       func(context.Context) error
+	metricsArrived <-chan struct{}
+	logsArrived    <-chan struct{}
+	releaseMetrics func()
+	releaseLogs    func()
+	// releaseLogsOnArrival lets the log collector respond after both requests
+	// arrive.
+	releaseLogsOnArrival bool
+
+	arrivalTimeout  time.Duration
+	shutdownTimeout time.Duration
+	// completionGrace is how long past the shutdown deadline, and how long in
+	// teardown, the fixture waits for shutdown to return. It does not depend on
+	// the shutdown honoring its context.
+	completionGrace time.Duration
+}
+
+// run returns the error of the shutdown and, separately, the failure of the
+// fixture. Every wait is bounded, so a shutdown that never returns cannot hold
+// up the test. Teardown cancels the shutdown context and releases both
+// collectors.
+func (f shutdownFixture) run(parent context.Context) (shutdownErr, fixtureErr error) {
+	start := time.Now()
+	ctx, cancel := context.WithDeadline(parent, start.Add(f.shutdownTimeout))
+	arrivalDeadline := start.Add(f.arrivalTimeout)
+	arrivalTimer := time.NewTimer(time.Until(arrivalDeadline))
+	defer arrivalTimer.Stop()
+	// Buffered, so that a shutdown that returns late does not block.
+	result := make(chan error, 1)
+	go func() { result <- f.shutdown(ctx) }()
+	returned := false
+	defer func() {
+		cancel()
+		f.releaseMetrics()
+		f.releaseLogs()
+		if returned {
+			return
+		}
+		select {
+		case shutdownErr = <-result:
+		case <-time.After(f.completionGrace):
+			fixtureErr = errors.Join(fixtureErr, fmt.Errorf("%w: still running after %v", errFixtureTeardown, f.completionGrace))
+		}
+	}()
+
+	metricsArrived, logsArrived := f.metricsArrived, f.logsArrived
+	for metricsArrived != nil || logsArrived != nil {
+		select {
+		case <-metricsArrived:
+			metricsArrived = nil
+		case <-logsArrived:
+			logsArrived = nil
+		case <-arrivalTimer.C:
+			return nil, fmt.Errorf("%w: waited %v (metrics arrived: %t, logs arrived: %t)",
+				errFixtureArrival, f.arrivalTimeout, metricsArrived == nil, logsArrived == nil)
+		}
+	}
+	// A ready arrival channel can win the select after the timer fires.
+	if !time.Now().Before(arrivalDeadline) {
+		return nil, fmt.Errorf("%w: both arrived after %v", errFixtureArrival, f.arrivalTimeout)
+	}
+	if f.releaseLogsOnArrival {
+		f.releaseLogs()
+	}
+	limit := f.shutdownTimeout + f.completionGrace
+	select {
+	case shutdownErr = <-result:
+		returned = true
+	case <-time.After(time.Until(start.Add(limit))):
+		return nil, fmt.Errorf("%w: still running %v after the start with a %v deadline", errFixtureStuck, limit, f.shutdownTimeout)
+	}
+	if elapsed := time.Since(start); elapsed > limit {
+		fixtureErr = fmt.Errorf("%w: took %v with a %v deadline", errFixtureStuck, elapsed, f.shutdownTimeout)
+	}
+	return shutdownErr, fixtureErr
+}
+
 // shutdownWithCollectors holds both responses while it checks for concurrent
 // export. After both requests arrive, it lets a healthy log collector respond.
 func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
@@ -712,46 +799,76 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 	counter.Add(ctx, 1)
 	tel.Logger.Info("queued")
 
-	start := time.Now()
-	shutdownCtx, cancel := context.WithDeadline(ctx, start.Add(shutdownTimeout))
-	arrivalDeadline := start.Add(arrivalTimeout)
-	arrivalTimer := time.NewTimer(time.Until(arrivalDeadline))
-	defer arrivalTimer.Stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		err = tel.Shutdown(shutdownCtx)
-	}()
-	defer func() {
-		cancel()
-		releaseMetrics()
-		releaseLogs()
-		<-done
-	}()
-
-	for metricsArrived != nil || logsArrived != nil {
-		select {
-		case <-metricsArrived:
-			metricsArrived = nil
-		case <-logsArrived:
-			logsArrived = nil
-		case <-arrivalTimer.C:
-			t.Fatalf("OTLP shutdown requests did not both arrive within %v (metrics arrived: %t, logs arrived: %t)",
-				arrivalTimeout, metricsArrived == nil, logsArrived == nil)
-		}
-	}
-	// A ready arrival channel can win the select after the timer fires.
-	if !time.Now().Before(arrivalDeadline) {
-		t.Fatalf("both OTLP shutdown requests must arrive within %v", arrivalTimeout)
-	}
-	if logHandler != nil {
-		releaseLogs()
-	}
-	<-done
-	if elapsed := time.Since(start); elapsed > shutdownTimeout+2*time.Second {
-		t.Errorf("Shutdown took %v with a %v deadline", elapsed, shutdownTimeout)
+	err, fixtureErr := shutdownFixture{
+		shutdown:             tel.Shutdown,
+		metricsArrived:       metricsArrived,
+		logsArrived:          logsArrived,
+		releaseMetrics:       releaseMetrics,
+		releaseLogs:          releaseLogs,
+		releaseLogsOnArrival: logHandler != nil,
+		arrivalTimeout:       arrivalTimeout,
+		shutdownTimeout:      shutdownTimeout,
+		completionGrace:      2 * time.Second,
+	}.run(ctx)
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
 	}
 	return err
+}
+
+// TestShutdownFixtureBoundsStuckShutdown checks that the fixture diagnoses a
+// shutdown that ignores its context, both when the collector requests arrive
+// and when they do not.
+func TestShutdownFixtureBoundsStuckShutdown(t *testing.T) {
+	arrived := make(chan struct{})
+	close(arrived)
+	for _, tc := range []struct {
+		name    string
+		arrived <-chan struct{}
+		want    error
+	}{
+		{"after arrival", arrived, errFixtureStuck},
+		{"after arrival timeout", nil, errFixtureArrival},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unblock := make(chan struct{})
+			t.Cleanup(func() { close(unblock) })
+			// A nil channel would count as already arrived, so the missing
+			// request is a channel that never closes.
+			requests := tc.arrived
+			if requests == nil {
+				requests = make(chan struct{})
+			}
+			var shutdownCtx context.Context
+			started := make(chan struct{})
+			var metricsReleased, logsReleased bool
+			_, fixtureErr := shutdownFixture{
+				shutdown: func(ctx context.Context) error {
+					shutdownCtx = ctx
+					close(started)
+					<-unblock
+					return nil
+				},
+				metricsArrived:  requests,
+				logsArrived:     requests,
+				releaseMetrics:  func() { metricsReleased = true },
+				releaseLogs:     func() { logsReleased = true },
+				arrivalTimeout:  100 * time.Millisecond,
+				shutdownTimeout: 200 * time.Millisecond,
+				completionGrace: 100 * time.Millisecond,
+			}.run(t.Context())
+			if !errors.Is(fixtureErr, tc.want) || !errors.Is(fixtureErr, errFixtureTeardown) {
+				t.Errorf("fixture error = %v, want %q and %q", fixtureErr, tc.want, errFixtureTeardown)
+			}
+			if !metricsReleased || !logsReleased {
+				t.Errorf("released: metrics %t, logs %t", metricsReleased, logsReleased)
+			}
+			<-started
+			if shutdownCtx.Err() == nil {
+				t.Error("the shutdown context is still live after the fixture returned")
+			}
+		})
+	}
 }
 
 // TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
