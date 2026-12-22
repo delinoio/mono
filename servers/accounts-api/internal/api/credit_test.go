@@ -717,7 +717,8 @@ func wantCancellationLookupLog(t *testing.T, env *testenv.Env, offset int, opera
 }
 
 // checkCancellationLookupLog parses every JSON log line in logs and succeeds when one is the
-// expected warning without Paddle response detail or credentials.
+// expected record at the WARN level. No record with the same fields, at any level, may hold
+// Paddle response detail or credentials.
 func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddleID string) error {
 	found := false
 	for line := range strings.SplitSeq(logs, "\n") {
@@ -734,6 +735,9 @@ func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddl
 		}
 		if strings.Contains(line, "fake failure") || strings.Contains(line, paddletest.APIKey) {
 			return fmt.Errorf("lookup failure log for %s includes Paddle response detail or credentials", operation)
+		}
+		if record["level"] != "WARN" {
+			continue
 		}
 		found = true
 	}
@@ -762,6 +766,7 @@ func TestCheckCancellationLookupLogOnlyAcceptsValidRecords(t *testing.T) {
 		t.Fatal("a previous record satisfied a case with no new warning")
 	}
 	for name, logs := range map[string]string{
+		"wrong level":     strings.Replace(valid, `"WARN"`, `"INFO"`, 1),
 		"wrong operation": strings.Replace(valid, "get_subscription", "other", 1),
 		"wrong account":   strings.Replace(valid, `"acct"`, `"other"`, 1),
 		"wrong paddle id": strings.Replace(valid, `"sub"`, `"other"`, 1),
