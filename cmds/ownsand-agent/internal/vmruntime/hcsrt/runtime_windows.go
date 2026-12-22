@@ -514,6 +514,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		copyFile:     copyFile,
 		makeFixedVHD: makeFixedVHD,
 		growVHDX:     growVHDX,
+		vhdxSubtype:  vhdxProviderSubtype,
 		grantVM:      grantVM,
 		createSystem: createSystem,
 	})
@@ -525,6 +526,9 @@ type vmCreateOps struct {
 	copyFile     func(context.Context, string, string) error
 	makeFixedVHD func(string, int64, bool) (int64, error)
 	growVHDX     func(string, int64) (int64, error)
+	// vhdxSubtype returns the provider subtype of a virtual disk without
+	// opening its parents. Only the Windows path uses it.
+	vhdxSubtype  func(string) (uint32, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
 	// startFn and propertiesFn replace the native start and the property
