@@ -25,6 +25,10 @@ import (
 // addresses. It must run before the authentication interceptor so that it
 // also logs rejected calls.
 //
+// A call whose handler does not return, because it panicked, still writes its
+// record while the stack unwinds, with the fixed unwoundCode. The interceptor
+// never recovers the panic.
+//
 // connect-go runs interceptors only after it has read and decoded the request
 // message, so a request that fails earlier (an undecodable body or a message
 // over the read limit) never reaches the interceptor. WrapMount closes that
@@ -75,11 +79,16 @@ func observeCaller(ctx context.Context) {
 	}
 }
 
-func (l *LogInterceptor) log(ctx context.Context, procedure string, slot *callerSlot, start time.Time, err error) {
+// unwoundCode is the code that the record of a call without a completed
+// Connect response has. It is fixed, so the record holds nothing of the panic
+// value.
+const unwoundCode = connect.CodeInternal
+
+func (l *LogInterceptor) log(ctx context.Context, procedure, code, userID string, start time.Time) {
 	l.logger.LogAttrs(ctx, slog.LevelInfo, "rpc",
 		slog.String("procedure", procedure),
-		slog.String("code", codeString(err)),
-		slog.String("user_id", slot.userID),
+		slog.String("code", code),
+		slog.String("user_id", userID),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 }
 
@@ -101,8 +110,17 @@ func (l *LogInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		start := time.Now()
 		markIntercepted(ctx)
 		slot := &callerSlot{}
+		// The deferred record covers a panicking handler. It does not recover,
+		// so the panic continues to net/http unchanged.
+		returned := false
+		defer func() {
+			if !returned {
+				l.log(ctx, req.Spec().Procedure, unwoundCode.String(), slot.userID, start)
+			}
+		}()
 		resp, err := next(context.WithValue(ctx, callerSlotKey{}, slot), req)
-		l.log(ctx, req.Spec().Procedure, slot, start, err)
+		returned = true
+		l.log(ctx, req.Spec().Procedure, codeString(err), slot.userID, start)
 		return resp, err
 	}
 }
@@ -116,8 +134,15 @@ func (l *LogInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc)
 		start := time.Now()
 		markIntercepted(ctx)
 		slot := &callerSlot{}
+		returned := false
+		defer func() {
+			if !returned {
+				l.log(ctx, conn.Spec().Procedure, unwoundCode.String(), slot.userID, start)
+			}
+		}()
 		err := next(context.WithValue(ctx, callerSlotKey{}, slot), conn)
-		l.log(ctx, conn.Spec().Procedure, slot, start, err)
+		returned = true
+		l.log(ctx, conn.Spec().Procedure, codeString(err), slot.userID, start)
 		return err
 	}
 }
@@ -150,13 +175,22 @@ const maxCapturedErrorBytes = 4 << 10
 // an empty `user_id` (no caller was authenticated) and the duration. A
 // request that reaches the interceptor is logged there and never here, so no
 // request is logged twice. WrapMount never reads the request body, and it
-// keeps only the error code of the response, never its message.
+// keeps only the error code of the response, never its message. A request that
+// unwinds through WrapMount before it reaches the interceptor writes the record
+// with unwoundCode, without recovering the panic.
 func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		st := &requestState{}
 		rw := &statusRecorder{ResponseWriter: w, state: st}
+		returned := false
+		defer func() {
+			if !returned && !st.intercepted.Load() {
+				l.log(r.Context(), r.URL.Path, unwoundCode.String(), "", start)
+			}
+		}()
 		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), requestStateKey{}, st)))
+		returned = true
 		if st.intercepted.Load() {
 			return
 		}
@@ -164,11 +198,7 @@ func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		l.logger.LogAttrs(r.Context(), slog.LevelInfo, "rpc",
-			slog.String("procedure", r.URL.Path),
-			slog.String("code", code),
-			slog.String("user_id", ""),
-			slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+		l.log(r.Context(), r.URL.Path, code, "", start)
 	})
 }
 
