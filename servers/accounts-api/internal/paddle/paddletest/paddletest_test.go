@@ -3,8 +3,10 @@
 package paddletest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,24 +182,45 @@ func assertRuleResponse(t *testing.T, fake *Server, method, path, requestBody st
 	}
 }
 
+// requestTimeout bounds each request that sendRequest sends, from the first
+// byte of the request to the last byte of the response body. A fake rule that
+// hangs or stalls then fails the test with a diagnostic instead of blocking
+// until the Go package timeout, so that the fake can still shut down.
+const requestTimeout = 10 * time.Second
+
 func sendRequest(t *testing.T, fake *Server, method, path, requestBody string) (int, []byte) {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), method, fake.URL+path, strings.NewReader(requestBody))
+	status, body, err := requestWithin(t.Context(), requestTimeout, fake, method, path, requestBody)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return status, body
+}
+
+// requestWithin sends one request to the fake and reads the whole response
+// body under a single deadline derived from parent. The deadline stays active
+// through the body read, so it bounds both the response headers and the body.
+// An error names the method, the path, the timeout and the underlying error.
+func requestWithin(parent context.Context, timeout time.Duration, fake *Server, method, path, requestBody string) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, method, fake.URL+path, strings.NewReader(requestBody))
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s %s: build request: %w", method, path, err)
 	}
 	request.Header.Set("Authorization", "Bearer "+APIKey)
 	request.Header.Set("Paddle-Version", "1")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, fmt.Errorf("%s %s did not return response headers within %s: %w", method, path, timeout, err)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, fmt.Errorf("%s %s did not return a complete body within %s (status %d): %w",
+			method, path, timeout, response.StatusCode, err)
 	}
-	return response.StatusCode, body
+	return response.StatusCode, body, nil
 }
 
 func failureBody(code string) string {
@@ -1078,6 +1101,80 @@ func TestFailureRulesAreSnapshots(t *testing.T) {
 	transactionResponse(t, fake, http.MethodPost, "/transactions", "{}", http.StatusCreated)
 	if status, body := sendRequest(t, fake, http.MethodPost, chargePath, "{}"); status != http.StatusOK {
 		t.Errorf("charge after removal returned status %d and body %q, want %d", status, body, http.StatusOK)
+	}
+}
+
+// TestFailureRuleSnapshotRegressionTimesOut shows that the request deadline
+// turns the regression that TestFailureRulesAreSnapshots detects into a local
+// timeout. The fake copies a rule, so each control simulates a setter that
+// kept the caller's pointer by storing the edited (hanging) rule directly,
+// one setter at a time. Each subtest ends with the fake's own cleanup, so a
+// subtest that returns has also finished the teardown.
+func TestFailureRuleSnapshotRegressionTimesOut(t *testing.T) {
+	t.Parallel()
+	const timeout = 200 * time.Millisecond
+	hang := Failure{Status: http.StatusServiceUnavailable, Code: "registered", Hang: true}
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		retain func(*Server)
+	}{
+		{
+			name:   "Fail retains pointer",
+			method: http.MethodPost,
+			path:   "/transactions",
+			retain: func(fake *Server) {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				fake.failures["POST /transactions"] = hang
+			},
+		},
+		{
+			name:   "FailCharges retains pointer",
+			method: http.MethodPost,
+			path:   "/subscriptions/sub_demo/charge",
+			retain: func(fake *Server) {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				rule := hang
+				fake.chargeFailure = &rule
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var fake *Server
+			// The inner subtest owns the fake, so its cleanup runs before
+			// t.Run returns and proves that the hung handler was released.
+			t.Run("request", func(t *testing.T) {
+				fake = New(t)
+				fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+				tc.retain(fake)
+
+				started := time.Now()
+				_, _, err := requestWithin(t.Context(), timeout, fake, tc.method, tc.path, "{}")
+				if err == nil {
+					t.Fatalf("%s %s returned a response, want a timeout", tc.method, tc.path)
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("error = %v, want it to wrap %v", err, context.DeadlineExceeded)
+				}
+				for _, want := range []string{tc.method, tc.path, timeout.String()} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error = %q, want it to contain %q", err, want)
+					}
+				}
+				if elapsed := time.Since(started); elapsed > requestTimeout/2 {
+					t.Errorf("request took %s, want about %s", elapsed, timeout)
+				}
+			})
+			select {
+			case <-fake.shutdown:
+			default:
+				t.Error("fake teardown did not run after the request timed out")
+			}
+		})
 	}
 }
 
