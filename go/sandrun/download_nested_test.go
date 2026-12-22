@@ -94,9 +94,12 @@ func TestReplacePathSerializesNestedDestinations(t *testing.T) {
 		if !errors.Is(descendantErr, publishErr) {
 			t.Errorf("descendant error = %v, want the publication failure", descendantErr)
 		}
-		if match := regexp.MustCompile(`backup at "([^"]+)"`).FindStringSubmatch(descendantErr.Error()); match != nil {
-			if _, err := os.Lstat(match[1]); err != nil {
-				t.Errorf("reported backup path is missing: %v", err)
+		// A nil error is already reported above and has no message to inspect.
+		if descendantErr != nil {
+			if match := regexp.MustCompile(`backup at "([^"]+)"`).FindStringSubmatch(descendantErr.Error()); match != nil {
+				if _, err := os.Lstat(match[1]); err != nil {
+					t.Errorf("reported backup path is missing: %v", err)
+				}
 			}
 		}
 		if ancestorErr != nil {
