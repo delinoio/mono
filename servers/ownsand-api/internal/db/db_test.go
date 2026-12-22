@@ -1840,16 +1840,29 @@ func TestExportOwnerClaimGuardMigration(t *testing.T) {
 	wantOwner(control, devA, secondCmd)
 }
 
-// TestExportOwnerExplicitClaimMigration upgrades a database at the schema of
-// migration 0026 that holds failed export attempts owned by an imported
-// copy's device B and checks the claim statements on the migrated schema. A
-// release from between migrations 0024 and 0026 assigns the owner device
-// without a marker, also when it selects B again. That claim must keep B,
-// although the value of export_device_id does not change.
+// TestExportOwnerExplicitClaimMigration upgrades a database that holds failed
+// export attempts owned by an imported copy's device B and checks the claim
+// statements on the migrated schema. A release from between migrations 0024
+// and 0026 assigns the owner device without a marker, also when it selects B
+// again. That claim must keep B, although the value of export_device_id does
+// not change. The upgrade starts before the marker exists (0025), where the
+// backfill of migration 0026 writes it, and at the schema of migration 0026.
 func TestExportOwnerExplicitClaimMigration(t *testing.T) {
 	t.Parallel()
+	for name, from := range map[string]int64{
+		"from 0025": exportOwnerClaimGuardMigration - 1,
+		"from 0026": exportOwnerClaimGuardMigration,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testExportOwnerExplicitClaimMigration(t, from)
+		})
+	}
+}
+
+func testExportOwnerExplicitClaimMigration(t *testing.T, from int64) {
 	ctx := t.Context()
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, exportOwnerClaimGuardMigration))
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, from))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1865,6 +1878,7 @@ func TestExportOwnerExplicitClaimMigration(t *testing.T) {
 		omitted   = "018f0000-0000-7000-8000-0000000000e4"
 		omittedOn = "018f0000-0000-7000-8000-0000000000e5"
 		stateOnly = "018f0000-0000-7000-8000-0000000000e6"
+		onA       = "018f0000-0000-7000-8000-0000000000e7"
 		oldCmd    = "018f0000-0000-7000-8000-0000000000f1"
 		oldChan   = "018f0000-0000-7000-8000-0000000000f2"
 		newCmd    = "018f0000-0000-7000-8000-0000000000f3"
@@ -1886,16 +1900,20 @@ func TestExportOwnerExplicitClaimMigration(t *testing.T) {
 			originalArg = original
 		}
 		exec(`INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id, device_id, state, export_state, guest_os, host_os, arch,
-			vcpu_count, memory_mib, disk_gib, network_mode, created_by_kind, created_by_id, create_time, export_command_id, export_channel_id, export_device_id, export_owner_command_id)
-			VALUES ($1, $2, $1, $3, 1, 4, 1, 1, 1, 1, 512, 8, 1, 1, 'u', now(), $4, $5, $6, $4)`, id, org, originalArg, oldCmd, oldChan, devB)
+			vcpu_count, memory_mib, disk_gib, network_mode, created_by_kind, created_by_id, create_time, export_command_id, export_channel_id, export_device_id)
+			VALUES ($1, $2, $1, $3, 1, 4, 1, 1, 1, 1, 512, 8, 1, 1, 'u', now(), $4, $5, $6)`, id, org, originalArg, oldCmd, oldChan, devB)
+		if from >= exportOwnerClaimGuardMigration {
+			exec("UPDATE snapshots SET export_owner_command_id = export_command_id WHERE snapshot_id = $1", id)
+		}
 	}
 	for _, id := range []string{detached, moved, marked, omitted} {
 		seed(id, "")
 	}
 	seed(omittedOn, devA)
+	seed(onA, devA)
 	seed(stateOnly, "")
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
-		t.Fatalf("upgrade from migration 0026: %v", err)
+		t.Fatalf("upgrade from migration %d: %v", from, err)
 	}
 	wantOwner := func(id, wantDevice, wantMarker string) {
 		t.Helper()
@@ -1924,6 +1942,9 @@ func TestExportOwnerExplicitClaimMigration(t *testing.T) {
 	// The retry on the same copy B keeps B and marks the new attempt.
 	exec(unmarkedClaim, detached, 2, 1<<20, newCmd, newChan, devB)
 	wantOwner(detached, devB, newCmd)
+	// The same applies while A still holds the original.
+	exec(unmarkedClaim, onA, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(onA, devB, newCmd)
 	// A claim on another copy keeps its explicit owner, as before.
 	exec(unmarkedClaim, moved, 2, 1<<20, newCmd, newChan, devC)
 	wantOwner(moved, devC, oldCmd)
