@@ -2226,12 +2226,22 @@ func TestLauncherStopDrainTimeoutUsesTheFinalSet(t *testing.T) {
 	p := newLauncherProc(t, exec.Command("sh", "-c", "trap '' TERM; echo ready; exec sleep 300"), func(p *launcherProc) {
 		p.collect = held.collect
 		p.drainTimeout = drain
+		// The held identity is a fixture pid above the pid range of macOS,
+		// where ps rejects it with "process id too large" and the lookup fails
+		// instead of reporting a missing process. The fixture pid is answered
+		// as a missing process without ps; the launcher is probed for real.
 		p.lookup = func(ctx context.Context, pid int) (procIdentity, bool, error) {
 			killPass.add(pid)
+			if pid == held.id.pid {
+				return procIdentity{}, false, nil
+			}
 			return lookupProcIdentity(ctx, pid)
 		}
 		p.alive = func(ctx context.Context, id procIdentity) (bool, error) {
 			exitPass.add(id.pid)
+			if id.pid == held.id.pid {
+				return false, nil
+			}
 			return identityAlive(ctx, id)
 		}
 		p.errorf = func(format string, args ...any) { t.Errorf(format, args...) }
