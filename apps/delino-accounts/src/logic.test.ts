@@ -484,7 +484,9 @@ describe("format", () => {
   // Guards the TZ pin in rstest.config.ts: fixtures use UTC-midnight
   // timestamps that `formatDate` renders in the process time zone.
   test("runs in UTC", () => {
-    expect(new Date().getTimezoneOffset()).toBe(0);
+    // Check the zone, not the current offset: Europe/London also has offset 0
+    // in winter.
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("UTC");
     expect(
       formatDate(timestampFromDate(new Date("2026-12-01T00:00:00Z"))),
     ).toBe("Dec 1, 2026");
