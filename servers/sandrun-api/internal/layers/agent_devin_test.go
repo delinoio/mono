@@ -2080,8 +2080,12 @@ func TestDevinOutpostPagination(t *testing.T) {
 		lastCursor string
 		hasNext    bool
 		match      bool
+		// delay holds back the response that fails the lookup.
+		delay time.Duration
 	}{
 		{name: "unmatched cycle retries", lastCursor: "page-1", hasNext: true},
+		// Control: a response slower than the backoff must not count toward it.
+		{name: "slow unmatched cycle retries", lastCursor: "page-1", hasNext: true, delay: 200 * time.Millisecond},
 		{name: "match on the page that repeats a cursor", lastCursor: "page-1", hasNext: true, match: true},
 		{name: "match on the final page", lastCursor: "page-3", match: true},
 	} {
@@ -2101,10 +2105,13 @@ func TestDevinOutpostPagination(t *testing.T) {
 				}
 				cursor := r.URL.Query().Get("cursor")
 				n := count.Add(1)
-				if n <= 4 {
-					lookups <- lookup{cursor: cursor, at: time.Now()}
+				record := func() {
+					if n <= 4 {
+						lookups <- lookup{cursor: cursor, at: time.Now()}
+					}
 				}
 				if n == 4 && cursor == "" && !tc.match {
+					record()
 					// Hold the retry before it can list the pending queue.
 					<-r.Context().Done()
 					return
@@ -2113,8 +2120,15 @@ func TestDevinOutpostPagination(t *testing.T) {
 				if cursor == "page-2" && tc.match {
 					items = fmt.Sprintf(`[{"metadata":{"outpost_id":%q},"spec":{"name":%q}}]`, fake.OutpostID, fake.OutpostName)
 				}
+				if cursor == "page-2" {
+					time.Sleep(tc.delay)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprintf(w, `{"items":%s,"cursor":%q,"has_next_page":%t}`, items, cursors[cursor], cursor != "page-2" || tc.hasNext)
+				// Record after the response is produced, so its latency cannot
+				// satisfy the retry backoff. The small body stays buffered until
+				// the handler returns, so the client cannot retry before this.
+				record()
 			}))
 			t.Cleanup(server.Close)
 
