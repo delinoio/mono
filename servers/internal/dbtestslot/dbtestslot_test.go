@@ -613,8 +613,12 @@ func TestFailedUnlockKeepsTheKeyUnavailableUntilReconciled(t *testing.T) {
 	if !s.suspect[suspectSlot] {
 		t.Fatal("the key became available before it was reconciled")
 	}
-	// The next lock reconciles the key and takes it.
-	release3, err := s.lock(t.Context())
+	// The next lock reconciles the key and takes it. This wait has its own
+	// bound, because the context of the test does not end while lock waits for
+	// a slot that the reconciliation never frees.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	release3, err := s.lock(ctx)
 	if err != nil {
 		t.Fatalf("lock after the reconciliation: %v", err)
 	}
