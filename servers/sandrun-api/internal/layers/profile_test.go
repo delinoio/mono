@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,10 +202,16 @@ func TestRunnerProfileTemplateErrorsOwnSandCodes(t *testing.T) {
 func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 	t.Parallel()
 	const callerTimeoutMs = "2000"
+	// The client timeout must stay longer than the caller's two-second
+	// deadline, so that a regression that loses the deadline fails on the
+	// client timeout and the deadline cases still see the header's deadline.
+	const templateClientTimeout = 10 * time.Second
 	cases := []struct {
 		name string
 		// lookup scripts the OwnSand lookup. entered is closed when it starts.
-		lookup   func(entered chan<- struct{}) func(ctx context.Context) error
+		// release is closed at the fixture cleanup and ends a lookup that
+		// outlives the request context.
+		lookup   func(entered chan<- struct{}, release <-chan struct{}) func(ctx context.Context) error
 		wantCode connect.Code
 		wantMsg  string
 	}{
@@ -214,11 +221,15 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			// expires, and then reports it as a Connect deadline_exceeded
 			// error.
 			name: "caller deadline",
-			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+			lookup: func(entered chan<- struct{}, release <-chan struct{}) func(ctx context.Context) error {
 				return func(ctx context.Context) error {
 					close(entered)
-					<-ctx.Done()
-					return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+					select {
+					case <-ctx.Done():
+						return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+					case <-release:
+						return connect.NewError(connect.CodeAborted, errors.New("the fixture released the lookup before the deadline ended the request"))
+					}
 				}
 			},
 			wantCode: connect.CodeDeadlineExceeded,
@@ -228,7 +239,7 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			// OwnSand reports its own deadline while the request context is
 			// still live.
 			name: "provider deadline with live request",
-			lookup: func(entered chan<- struct{}) func(ctx context.Context) error {
+			lookup: func(entered chan<- struct{}, _ <-chan struct{}) func(ctx context.Context) error {
 				return func(ctx context.Context) error {
 					close(entered)
 					if err := ctx.Err(); err != nil {
@@ -249,7 +260,10 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 				factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
 				env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
 				w := &world{env: env, org: env.NewOrg("alice")}
-				admin := env.User(w.org.Admin)
+				// The client timeout is the fixture's own bound. It is longer than
+				// the Connect-Timeout-Ms header, and the request context carries no
+				// deadline, so the header is the only deadline the handler sees.
+				admin := env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Admin, templateClientTimeout)
 				osOrg, key := api.NewID(), ownsandKey('a')
 				fake.AddOrg(osOrg, key)
 				if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
@@ -257,7 +271,8 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 				}
 				templateID := api.NewID()
 				entered := make(chan struct{})
-				factory.lookups[templateID] = tc.lookup(entered)
+				release := releaseOnCleanup(t)
+				factory.lookups[templateID] = tc.lookup(entered, release)
 
 				ctx := t.Context()
 				templateSource := &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
@@ -291,6 +306,74 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRunnerProfileTemplateLookupStallBounded injects the failure that the
+// deadline fixture guards against: a lookup that waits on a context that never
+// ends, as when the caller's deadline does not reach the handler. The client
+// timeout must end the call, and the shutdown must finish once the fixture
+// releases the lookup.
+func TestRunnerProfileTemplateLookupStallBounded(t *testing.T) {
+	t.Parallel()
+	const (
+		clientTimeout  = time.Second
+		shutdownBudget = 5 * time.Second
+	)
+	fake := ownsandfake.New()
+	factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
+	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
+	w := &world{env: env, org: env.NewOrg("alice")}
+	admin := env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Admin, clientTimeout)
+	osOrg, key := api.NewID(), ownsandKey('a')
+	fake.AddOrg(osOrg, key)
+	if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
+		t.Fatal(err)
+	}
+	templateID := api.NewID()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseLookup := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseLookup)
+	factory.lookups[templateID] = func(context.Context) error {
+		close(entered)
+		<-release // ignores the request context, like a lookup that never sees a deadline
+		return connect.NewError(connect.CodeAborted, errors.New("released"))
+	}
+
+	input := linuxDevProfile()
+	input.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
+	start := time.Now()
+	_, err := admin.Profile.CreateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: input}))
+	elapsed := time.Since(start)
+	select {
+	case <-entered:
+	default:
+		t.Fatalf("the template lookup never ran (error %v)", err)
+	}
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("create with a stalled lookup: got %v, want the client timeout", err)
+	}
+	if elapsed < clientTimeout || elapsed > shutdownBudget {
+		t.Fatalf("the client timeout fired after %v, want about %v", elapsed, clientTimeout)
+	}
+
+	releaseLookup()
+	start = time.Now()
+	env.Stop()
+	if elapsed := time.Since(start); elapsed > shutdownBudget {
+		t.Fatalf("shutdown took %v after the release, want at most %v", elapsed, shutdownBudget)
+	}
+}
+
+// releaseOnCleanup returns a channel that the test cleanup closes. Call it
+// after the test creates its environment: cleanups run in reverse order, so the
+// channel is closed before the environment closes the server, which waits for
+// its active handlers.
+func releaseOnCleanup(t *testing.T) <-chan struct{} {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	return release
 }
 
 func TestRunnerProfiles(t *testing.T) {
