@@ -383,14 +383,18 @@ function Invitations() {
   });
   const [creating, setCreating] = useState(false);
   const [email, setEmail] = useState("");
-  const [emailError, setEmailError] = useState<string>();
+  // The rejected address, not the message text, so that the dialog translates
+  // the error with the current catalog.
+  const [invalidEmail, setInvalidEmail] = useState<string>();
+  const emailCheck =
+    invalidEmail === undefined ? undefined : checkEmail(invalidEmail, i18n);
   const [inviteRole, setInviteRole] = useState(
     String(BillingAccountRole.VIEWER),
   );
   const openInvite = (open: boolean) => {
     if (!open) {
       setEmail("");
-      setEmailError(undefined);
+      setInvalidEmail(undefined);
       setInviteRole(String(BillingAccountRole.VIEWER));
     }
     setCreating(open);
@@ -473,12 +477,12 @@ function Invitations() {
         description={t("invitations.dialog.description")}
         submitLabel={t("invitations.dialog.submit")}
         onSubmit={async () => {
-          const checked = checkEmail(email, i18n);
+          const checked = checkEmail(email);
           if (!checked.ok) {
-            setEmailError(checked.error);
+            setInvalidEmail(email);
             return formInvalid();
           }
-          setEmailError(undefined);
+          setInvalidEmail(undefined);
           await create.mutateAsync({
             billingAccountId,
             email: checked.value,
@@ -501,7 +505,7 @@ function Invitations() {
           type="email"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          error={emailError}
+          error={emailCheck?.ok === false ? emailCheck.error : undefined}
           autoFocus
           autoComplete="off"
         />

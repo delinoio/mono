@@ -29,6 +29,19 @@ import { DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, formatUsd } from "../money.ts";
 import { useAllPages } from "../paging.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 
+enum NameFeedbackKind {
+  Invalid,
+  Unconfirmed,
+}
+
+/**
+ * The message under the account name field. It keeps what the message is
+ * about, not its text, so the dialog translates it with the current catalog.
+ */
+type NameFeedback =
+  | { kind: NameFeedbackKind.Invalid; submitted: string }
+  | { kind: NameFeedbackKind.Unconfirmed };
+
 /** Route `billing`: the caller's billing accounts and account creation. */
 export function BillingAccountsPage() {
   const accounts = useAllPages(
@@ -157,14 +170,21 @@ export function CreateBillingAccountDialog({
   const queryClient = useQueryClient();
   const create = useMutation(BillingAccountService.method.createBillingAccount);
   const [name, setName] = useState("");
-  const [error, setError] = useState<string>();
+  const [feedback, setFeedback] = useState<NameFeedback>();
   const reset = (next: boolean) => {
     if (!next) {
       setName("");
-      setError(undefined);
+      setFeedback(undefined);
     }
     onOpenChange(next);
   };
+  let error: string | undefined;
+  if (feedback?.kind === NameFeedbackKind.Unconfirmed) {
+    error = t("createAccount.unconfirmed");
+  } else if (feedback !== undefined) {
+    const checked = checkAccountName(feedback.submitted, i18n);
+    error = checked.ok ? undefined : checked.error;
+  }
   return (
     <FormDialog
       open={open}
@@ -175,12 +195,12 @@ export function CreateBillingAccountDialog({
       })}
       submitLabel={t("createAccount.submit")}
       onSubmit={async () => {
-        const checked = checkAccountName(name, i18n);
+        const checked = checkAccountName(name);
         if (!checked.ok) {
-          setError(checked.error);
+          setFeedback({ kind: NameFeedbackKind.Invalid, submitted: name });
           return formInvalid();
         }
-        setError(undefined);
+        setFeedback(undefined);
         const res = await create.mutateAsync({ name: checked.value });
         // Refresh the cached lists in the background. The dialog must not wait
         // for a read of the list: a stalled refetch would keep it open with a
@@ -195,7 +215,9 @@ export function CreateBillingAccountDialog({
         // second create request automatically.
         const createdId = res.billingAccount?.billingAccountId.trim();
         if (!createdId) {
-          return formSubmitted(() => setError(t("createAccount.unconfirmed")));
+          return formSubmitted(() =>
+            setFeedback({ kind: NameFeedbackKind.Unconfirmed }),
+          );
         }
         // Close and navigate only when this opening is still current.
         return formSubmitted(() => {
