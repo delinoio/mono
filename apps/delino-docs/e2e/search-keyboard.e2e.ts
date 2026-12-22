@@ -1,7 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, test } from "@e2e-dev/web";
+import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { pressSearchShortcut } from "./search-shortcut.ts";
+
+type SearchGate = {
+  held: boolean;
+  heldTimers: Array<{ id: number; run: () => void }>;
+  release: () => void;
+};
+type SearchGateProbe = typeof window & { searchGate?: SearchGate };
+
+// Rspress debounces each nonempty query by this many milliseconds before it
+// starts the search. The search itself runs against an in-page index, so
+// there is no request to hold. Holding the debounce timer keeps the
+// replacement search pending, whatever the time between browser actions.
+const SEARCH_DEBOUNCE_MS = 150;
+
+// Hold the debounce timer of the search panel until `release` runs. The gate
+// replaces `window.setTimeout` for the page and lasts until the page closes.
+async function holdSearchStart(browser: WebFixtures["browser"]) {
+  await browser.evaluate((delay) => {
+    const probe = window as SearchGateProbe;
+    const nativeSetTimeout = window.setTimeout.bind(window);
+    const gate: SearchGate = {
+      held: true,
+      heldTimers: [],
+      release: () => {
+        gate.held = false;
+        for (const timer of gate.heldTimers.splice(0)) {
+          window.clearTimeout(timer.id);
+          nativeSetTimeout(timer.run, 0);
+        }
+      },
+    };
+    window.setTimeout = ((
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) => {
+      if (!gate.held || timeout !== delay || typeof handler !== "function") {
+        return nativeSetTimeout(handler, timeout, ...args);
+      }
+      // The largest delay never fires in the test, and `clearTimeout` of the
+      // returned id still cancels the held timer like a native one.
+      const id = nativeSetTimeout(() => undefined, 2 ** 31 - 1);
+      gate.heldTimers.push({ id, run: () => handler(...args) });
+      return id;
+    }) as typeof window.setTimeout;
+    probe.searchGate = gate;
+    return true;
+  }, SEARCH_DEBOUNCE_MS);
+}
+
+async function heldSearchStarts(browser: WebFixtures["browser"]) {
+  return browser.evaluate(
+    () => (window as SearchGateProbe).searchGate?.heldTimers.length ?? 0,
+  );
+}
+
+async function releaseSearchStart(browser: WebFixtures["browser"]) {
+  await browser.evaluate(() => {
+    (window as SearchGateProbe).searchGate?.release();
+    return true;
+  });
+}
 
 describe("search keyboard", () => {
   for (const width of [375, 1440]) {
@@ -296,9 +358,28 @@ describe("search keyboard", () => {
     await expect(textbox).toBeFocused();
     await expect(browser).toHaveURL("/");
 
+    // Establish the previous selection, then hold the replacement search so
+    // that Enter arrives while it is pending and the previous suggestions
+    // are still in the panel state.
     await textbox.fill("placeholder");
     await expect(result).toBeVisible();
-    await textbox.fill("unmatched-search-keyboard-value");
+    await holdSearchStart(browser);
+    try {
+      await textbox.fill("unmatched-search-keyboard-value");
+      expect(await heldSearchStarts(browser)).toBeGreaterThan(0);
+      await expect(
+        browser.locator(".rp-search-panel__search-icon--loading"),
+      ).toBeVisible();
+      await expect(textbox).toHaveValue("unmatched-search-keyboard-value");
+      await browser.keyboard.press("Enter");
+      await expect(textbox).toBeFocused();
+      await expect(browser).toHaveURL("/");
+    } finally {
+      await releaseSearchStart(browser);
+    }
+    await expect(
+      browser.locator(".rp-search-panel__search-icon--loading"),
+    ).not.toBeVisible();
     await browser.keyboard.press("Enter");
     await expect(textbox).toBeFocused();
     await expect(browser).toHaveURL("/");
