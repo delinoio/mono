@@ -420,6 +420,8 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 			message: "Resource not accessible by integration"},
 		{name: "forbidden unreadable body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
 			truncated: true, retry: true},
+		{name: "forbidden oversized body", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"1"}},
+			message: "You have exceeded a secondary rate limit." + strings.Repeat(" ", 16<<10), retry: true},
 		{name: "not found", status: http.StatusNotFound},
 		{name: "busy", status: http.StatusUnprocessableEntity},
 		{name: "give up", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, retry: true, giveUp: true},

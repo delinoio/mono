@@ -870,15 +870,23 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	t.Parallel()
 	const message = "You have exceeded a secondary rate limit. Private response detail."
 	const response = `{"message":"` + message + `"}`
+	// The client classifies at most 8 KiB of a 403 body.
+	const classificationCap = 8 << 10
+	padded := func(body string, size int) string { return body + strings.Repeat(" ", size-len(body)) }
+	const ordinary = `{"message":"Resource not accessible by integration"}`
 	for _, tc := range []struct {
-		name        string
-		body        string
-		rateLimited bool
+		name         string
+		body         string
+		rateLimited  bool
+		unclassified bool
 	}{
 		{name: "message", body: response, rateLimited: true},
 		{name: "nested message", body: `{"errors":[` + response + `]}`},
 		{name: "malformed JSON", body: response + " trailing data"},
-		{name: "oversized body", body: response + strings.Repeat(" ", 64<<10)},
+		{name: "ordinary refusal", body: ordinary},
+		{name: "body at the cap", body: padded(ordinary, classificationCap)},
+		{name: "body one byte over the cap", body: padded(ordinary, classificationCap+1), unclassified: true},
+		{name: "oversized body", body: response + strings.Repeat(" ", 64<<10), unclassified: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := githubfake.New(nil)
@@ -904,6 +912,9 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 			}
 			if got := githubapi.IsRateLimited(err); got != tc.rateLimited {
 				t.Errorf("rate limited = %t, want %t", got, tc.rateLimited)
+			}
+			if got := githubapi.IsUnclassifiedForbidden(err); got != tc.unclassified {
+				t.Errorf("unclassified = %t, want %t", got, tc.unclassified)
 			}
 			if err.Error() != "github delete_runner: HTTP 403" || strings.Contains(logs.String(), "Private response detail") {
 				t.Fatal("unexpected diagnostics for GitHub 403")
