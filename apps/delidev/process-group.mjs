@@ -8,7 +8,8 @@ const ESCALATION_DELAY_MS = 1000;
 // After SIGKILL, the wrapper waits this long for a verified group exit. A
 // group that stays unverified after this phase is reported, not assumed gone.
 const VERIFICATION_DELAY_MS = 5000;
-// A hung "ps" must not stall the escalation or the bounded phase.
+// A hung "ps" must not stall the escalation or the bounded phase. This is the
+// longest one call may take; stopProcessGroup also ends it at its next deadline.
 const PS_TIMEOUT_MS = 2000;
 const POLL_INTERVAL_MS = 25;
 
@@ -18,11 +19,14 @@ const systemOperations = {
   platform: () => process.platform,
   listProcesses: () => readdirSync("/proc"),
   readStat: (pid) => readFileSync(`/proc/${pid}/stat`, "utf8"),
-  psTable: () =>
+  psTable: (timeout) =>
     execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: PS_TIMEOUT_MS,
+      timeout,
+      // execFileSync blocks until the child exits, so a "ps" that ignores the
+      // default SIGTERM would outlast its timeout.
+      killSignal: "SIGKILL",
     }),
   kill: (pid, signal) => process.kill(pid, signal),
   now: () => performance.now(),
@@ -55,10 +59,17 @@ function probeGroupPresence(group, operations) {
 }
 
 // Returns undefined when "ps" cannot answer (missing, failed or timed out).
-function probeFromPs(group, operations) {
+// The call is synchronous and blocks every timer, so it must not run past the
+// caller's deadline.
+function probeFromPs(group, operations, deadline) {
+  // The timeout option accepts only whole milliseconds, and 0 disables it.
+  const timeout = Math.max(
+    1,
+    Math.ceil(Math.min(PS_TIMEOUT_MS, deadline - operations.now())),
+  );
   let table;
   try {
-    table = operations.psTable();
+    table = operations.psTable(timeout);
   } catch {
     return undefined;
   }
@@ -103,13 +114,13 @@ function probeFromProcfs(group, operations) {
 // Whether the group still has a running member: true, false, or undefined
 // when no probe could tell. Probes are ordered from most to least precise:
 // procfs (Linux), "ps" with a deadline, then the presence-only group probe.
-function hasLiveProcessGroupMembers(group, operations) {
+function hasLiveProcessGroupMembers(group, operations, deadline) {
   if (operations.platform() === "linux") {
     const fromProcfs = probeFromProcfs(group, operations);
     if (fromProcfs !== undefined) return fromProcfs;
   }
   return (
-    probeFromPs(group, operations) ??
+    probeFromPs(group, operations, deadline) ??
     // Without procfs and ps, wait for the group to disappear. Zombies that
     // nobody reaps can delay cleanup until the one-second SIGKILL, but never
     // skip it.
@@ -147,8 +158,12 @@ export async function stopProcessGroup(group, signal, overrides = {}) {
   let killed = signal === "SIGKILL";
   for (;;) {
     // A probe failure must not skip the escalation: the timer below does not
-    // depend on the probe answering.
-    if (hasLiveProcessGroupMembers(group, operations) === false) return true;
+    // depend on the probe answering. A stalled probe must not delay it either,
+    // so the probe ends at the next deadline.
+    const deadline = killed ? giveUpAt : forceAt;
+    if (hasLiveProcessGroupMembers(group, operations, deadline) === false) {
+      return true;
+    }
     const now = operations.now();
     if (now >= giveUpAt) return false;
     if (now >= forceAt && !killed) {
