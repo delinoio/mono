@@ -190,8 +190,20 @@ export interface MockBillingAccount {
   name: string;
   /** The mock user's role in the billing account. */
   role: BillingAccountRole;
+  /** Creation time in Unix microseconds, the precision of the page token. */
+  createTimeUnixMicros: bigint;
   balanceUsdMicros: bigint;
   subscriptionActive: boolean;
+}
+
+/**
+ * The sort and continuation key of ListLinkableBillingAccounts. Like
+ * delino-accounts, it orders by creation time and then by account ID. The
+ * time has a fixed width, so the string order is the tuple order.
+ */
+function billingAccountPageKey(account: MockBillingAccount): string {
+  const time = account.createTimeUnixMicros.toString().padStart(19, "0");
+  return `${time}:${account.billingAccountId.toLowerCase()}`;
 }
 
 /** Whether an account has an active subscription and a positive balance. */
@@ -209,6 +221,7 @@ export const MOCK_BILLING_ACCOUNTS: readonly MockBillingAccount[] = [
     billingAccountId: MOCK_IDS.acmeBillingAccount,
     name: "Acme Robotics billing",
     role: BillingAccountRole.OWNER,
+    createTimeUnixMicros: 1_736_000_000_000_000n,
     balanceUsdMicros: 42_517_300n,
     subscriptionActive: true,
   },
@@ -216,6 +229,7 @@ export const MOCK_BILLING_ACCOUNTS: readonly MockBillingAccount[] = [
     billingAccountId: MOCK_IDS.labBillingAccount,
     name: "Research lab credits",
     role: BillingAccountRole.ADMIN,
+    createTimeUnixMicros: 1_740_000_000_000_000n,
     // Debt: a balance below zero.
     balanceUsdMicros: -1_234_567n,
     subscriptionActive: true,
@@ -1123,6 +1137,10 @@ function placeSandbox(
 const PAGE_TOKEN_PREFIX = "v1:";
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const BILLING_ACCOUNT_PAGE_KEY = new RegExp(
+  `^[0-9]{19}:${UUID_V7.source.replace(/^\^/, "")}`,
+  UUID_V7.flags,
+);
 
 /**
  * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device ID: an empty
@@ -1191,8 +1209,14 @@ function pageOf<T>(
   idOf: (row: T) => string,
   {
     tokenPrefix = PAGE_TOKEN_PREFIX,
+    keyPattern = UUID_V7,
     requireMoreRows = false,
-  }: { tokenPrefix?: string; requireMoreRows?: boolean } = {},
+  }: {
+    tokenPrefix?: string;
+    /** The form of the keys that idOf returns and that a token carries. */
+    keyPattern?: RegExp;
+    requireMoreRows?: boolean;
+  } = {},
 ): { page: T[]; nextPageToken: string } {
   if (req.pageSize < 0) {
     throw new ConnectError("invalid page_size", Code.InvalidArgument);
@@ -1201,7 +1225,7 @@ function pageOf<T>(
   const limit = requireMoreRows ? pageSize + 1 : pageSize;
   let after = "";
   if (req.pageToken !== "") {
-    after = decodePageToken(req.pageToken, tokenPrefix);
+    after = decodePageToken(req.pageToken, tokenPrefix, keyPattern);
   }
   const page = rows
     .filter((row) => after === "" || idOf(row).toLowerCase() > after)
@@ -1230,7 +1254,11 @@ function encodePageToken(id: string, prefix: string): string {
   );
 }
 
-function decodePageToken(token: string, prefix: string): string {
+function decodePageToken(
+  token: string,
+  prefix: string,
+  keyPattern: RegExp,
+): string {
   const invalid = new ConnectError("invalid page_token", Code.InvalidArgument);
   if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalid;
   let raw: string;
@@ -1244,7 +1272,7 @@ function decodePageToken(token: string, prefix: string): string {
   }
   if (!raw.startsWith(prefix)) throw invalid;
   const after = raw.slice(prefix.length);
-  if (!UUID_V7.test(after)) throw invalid;
+  if (!keyPattern.test(after)) throw invalid;
   return after.toLowerCase();
 }
 
@@ -2674,9 +2702,10 @@ function createMockTransportFor(
         const { page, nextPageToken } = pageOf(
           linkable,
           req,
-          (a) => a.billingAccountId,
+          billingAccountPageKey,
           {
             tokenPrefix: `v1:ListLinkableBillingAccounts:${encodeURIComponent(userId)}:`,
+            keyPattern: BILLING_ACCOUNT_PAGE_KEY,
             requireMoreRows: true,
           },
         );
