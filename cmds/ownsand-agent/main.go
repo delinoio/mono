@@ -629,15 +629,19 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// The host clean-up runs after the local reset, and not when the reset
 	// kept the local data because a Firecracker stop was not confirmed or
 	// never ran: a VM that may still run needs its tap device and firewall
-	// rules. That covers an unconfirmed stop and an enrollment lock wait that
-	// expired before the launch records were verified. An absent or damaged
-	// state directory has no VM to confirm, so the clean-up still runs. A
-	// failed host clean-up does not undo the local deletion; it makes the
-	// reset fail, and running reset again deletes the remaining host
-	// resources.
+	// rules. That covers an unconfirmed stop and every failure before the
+	// launch records were checked, such as an enrollment lock that cannot be
+	// opened or taken. An absent state directory, a state path that is a file
+	// and a damaged layout without launch records have no VM to confirm, so
+	// the clean-up still runs. A failed host clean-up does not undo the local
+	// deletion; it makes the reset fail, and running reset again deletes the
+	// remaining host resources.
 	code := exitOK
 	var stopErr *resetStopError
-	if !errors.As(stateErr, &stopErr) && !errors.Is(stateErr, store.ErrEnrollmentBusy) {
+	var unverifiedErr *resetUnverifiedError
+	unverified := errors.As(stateErr, &unverifiedErr)
+	busy := errors.Is(stateErr, store.ErrEnrollmentBusy)
+	if !errors.As(stateErr, &stopErr) && !unverified && !busy {
 		if err := resetHost(cfg); err != nil {
 			fmt.Fprintln(stderr, "ownsand-agent: reset host resources:", err)
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again, as an operator with CAP_NET_ADMIN, to delete the remaining host resources")
@@ -646,8 +650,11 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	}
 	if stateErr != nil {
 		fmt.Fprintln(stderr, "ownsand-agent:", stateErr)
-		if errors.Is(stateErr, store.ErrEnrollmentBusy) {
+		switch {
+		case busy:
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again after enrollment, image builds or other cleanup ends")
+		case unverified:
+			fmt.Fprintln(stderr, "ownsand-agent: local data and host network resources kept; resolve the failure and run reset again")
 		}
 		return exitError
 	}
