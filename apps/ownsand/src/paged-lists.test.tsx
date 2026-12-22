@@ -56,8 +56,11 @@ import {
   TEST_SETUP_MS,
   fullListRefresh,
   holdingTransport,
+  onFixtureTeardown,
   renderConsole,
   settle,
+  teardownFixtures,
+  trackQueryClient,
 } from "./test-support.tsx";
 
 /**
@@ -382,6 +385,7 @@ describe("template creation and management pages", () => {
     const firstPage = new Promise<void>((resolve) => {
       releaseFirstPage = resolve;
     });
+    const state = { firstPageDelivered: false };
     const held = holdingTransport(["CreateTemplate"], () => true, {
       ...mock,
       async unary(method, signal, timeout, header, input, contextValues) {
@@ -408,6 +412,7 @@ describe("template creation and management pages", () => {
             request,
             contextValues,
           );
+          state.firstPageDelivered = true;
           return {
             ...response,
             message: { ...response.message, templates: [], nextPageToken: "" },
@@ -423,10 +428,14 @@ describe("template creation and management pages", () => {
         );
       },
     });
+    onFixtureTeardown(() => {
+      held.releaseAll();
+      releaseFirstPage();
+    });
     renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
       transport: held.transport,
     });
-    return { ...held, requests, releaseFirstPage };
+    return { ...held, requests, state, releaseFirstPage };
   }
 
   async function openForm(name: string) {
@@ -492,6 +501,20 @@ describe("template creation and management pages", () => {
     },
   );
 
+  test("releases the held list and write of a test that ends early", async () => {
+    const { calls, state } = renderTemplates({ holdFirstPage: true });
+    submit(await openForm(templateName));
+    await waitFor(() => expect(calls.CreateTemplate).toHaveLength(1));
+    expect(calls.CreateTemplate![0]!.settled).toBe(false);
+    expect(state.firstPageDelivered).toBe(false);
+
+    // What the after-test hook does when a test fails at this point.
+    await teardownFixtures();
+
+    expect(calls.CreateTemplate![0]!.settled).toBe(true);
+    await waitFor(() => expect(state.firstPageDelivered).toBe(true));
+  });
+
   test("shows the failure in the current form without refreshing the first page", async () => {
     const { calls, requests, releaseFirstPage } = renderTemplates({
       holdFirstPage: true,
@@ -545,14 +568,10 @@ describe("template creation and management pages", () => {
 });
 
 describe("snapshot and template writes with an uncached picker list", () => {
-  /**
-   * Holds the first request of one list method, which is the picker list that
-   * a test observes before it renders the console. The held response is read
-   * before the write, so it stays stale when its request is released late.
-   */
   /** The part of a picker list observer that these tests read. */
   interface PickerObserver {
     subscribe(listener: () => void): () => void;
+    hasListeners(): boolean;
     getCurrentResult(): {
       isSuccess: boolean;
       fetchStatus: string;
@@ -560,6 +579,11 @@ describe("snapshot and template writes with an uncached picker list", () => {
     };
   }
 
+  /**
+   * Holds the first request of one list method, which is the picker list that
+   * a test observes before it renders the console. The held response is read
+   * before the write, so it stays stale when its request is released late.
+   */
   function heldPickerList(
     list: "ListSnapshots" | "ListTemplates",
     mockOptions: Parameters<typeof createMockTransport>[0] = {},
@@ -570,6 +594,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
     const staleReleased = new Promise<void>((resolve) => {
       releaseStale = resolve;
     });
+    const state = { staleDelivered: false };
     const listing: Transport = {
       ...mock,
       async unary(method, signal, timeout, header, input, contextValues) {
@@ -605,6 +630,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
         );
         const message = clone(method.output, response.message);
         await staleReleased;
+        state.staleDelivered = true;
         return { ...response, message };
       },
     };
@@ -613,7 +639,11 @@ describe("snapshot and template writes with an uncached picker list", () => {
       () => true,
       listing,
     );
-    const queryClient = createQueryClient();
+    onFixtureTeardown(() => {
+      held.releaseAll();
+      releaseStale();
+    });
+    const queryClient = trackQueryClient(createQueryClient());
     const picker: PickerObserver =
       list === "ListSnapshots"
         ? new InfiniteQueryObserver(
@@ -624,7 +654,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
             queryClient,
             templateListOptions(held.transport, MOCK_IDS.acme, "picker"),
           );
-    return { ...held, queryClient, picker, requests, releaseStale };
+    return { ...held, queryClient, picker, requests, state, releaseStale };
   }
 
   const press = (button: HTMLElement) =>
@@ -648,7 +678,7 @@ describe("snapshot and template writes with an uncached picker list", () => {
     fixture: ReturnType<typeof heldPickerList>,
     tab?: "templates",
   ) {
-    const unsubscribe = fixture.picker.subscribe(() => {});
+    onFixtureTeardown(fixture.picker.subscribe(() => {}));
     await waitFor(() => expect(fixture.requests).toHaveLength(1));
     renderConsole(
       tab
@@ -659,7 +689,6 @@ describe("snapshot and template writes with an uncached picker list", () => {
         queryClient: fixture.queryClient,
       },
     );
-    return unsubscribe;
   }
 
   /** Releases the stale picker response and waits for the list to settle. */
@@ -676,38 +705,66 @@ describe("snapshot and template writes with an uncached picker list", () => {
     await settle(60);
   }
 
+  test("removes the picker observer of a setup that fails", async () => {
+    const fixture = heldPickerList("ListTemplates");
+    // A request that setup does not expect, so that its first check fails.
+    fixture.requests.push(undefined);
+    await expect(startWithHeldPicker(fixture, "templates")).rejects.toThrow();
+    expect(fixture.picker.hasListeners()).toBe(true);
+
+    // What the after-test hook does when a test fails at this point.
+    await teardownFixtures();
+
+    expect(fixture.picker.hasListeners()).toBe(false);
+  });
+
+  test("releases the held read and write of a test that ends early", async () => {
+    const fixture = heldPickerList("ListTemplates");
+    await startWithHeldPicker(fixture, "templates");
+    await press(
+      await screen.findByRole("button", {
+        name: /^Delete template node-24-toolchain /,
+      }),
+    );
+    await press(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete template",
+      }),
+    );
+    await waitFor(() => expect(fixture.calls.DeleteTemplate).toHaveLength(1));
+    expect(fixture.calls.DeleteTemplate![0]!.settled).toBe(false);
+    expect(fixture.state.staleDelivered).toBe(false);
+
+    await teardownFixtures();
+
+    expect(fixture.calls.DeleteTemplate![0]!.settled).toBe(true);
+    expect(fixture.picker.hasListeners()).toBe(false);
+    await waitFor(() => expect(fixture.state.staleDelivered).toBe(true));
+  });
+
   test.each([false, true])(
     "template deletion restarts an uncached picker read (dismissed: %s)",
     async (dismissed) => {
       const fixture = heldPickerList("ListTemplates");
-      const unsubscribe = await startWithHeldPicker(fixture, "templates");
-      try {
-        await press(
-          await screen.findByRole("button", {
-            name: /^Delete template node-24-toolchain /,
-          }),
-        );
-        const dialog = await screen.findByRole("alertdialog");
-        await press(
-          within(dialog).getByRole("button", { name: "Delete template" }),
-        );
-        await waitFor(() =>
-          expect(fixture.calls.DeleteTemplate).toHaveLength(1),
-        );
-        if (dismissed) {
-          fireEvent.keyDown(dialog, { key: "Escape" });
-        }
-        await act(async () => fixture.calls.DeleteTemplate![0]!.settle());
-        await waitFor(() =>
-          expect(screen.queryByRole("alertdialog")).toBeNull(),
-        );
-        await releaseStaleAndWait(fixture);
-        expect(pickerIds(fixture.picker, "ListTemplates")).toEqual([]);
-        expect(await screen.findByText("No templates")).toBeTruthy();
-      } finally {
-        unsubscribe();
-        await act(async () => fixture.releaseStale());
+      await startWithHeldPicker(fixture, "templates");
+      await press(
+        await screen.findByRole("button", {
+          name: /^Delete template node-24-toolchain /,
+        }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      await press(
+        within(dialog).getByRole("button", { name: "Delete template" }),
+      );
+      await waitFor(() => expect(fixture.calls.DeleteTemplate).toHaveLength(1));
+      if (dismissed) {
+        fireEvent.keyDown(dialog, { key: "Escape" });
       }
+      await act(async () => fixture.calls.DeleteTemplate![0]!.settle());
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await releaseStaleAndWait(fixture);
+      expect(pickerIds(fixture.picker, "ListTemplates")).toEqual([]);
+      expect(await screen.findByText("No templates")).toBeTruthy();
     },
     WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
@@ -716,50 +773,42 @@ describe("snapshot and template writes with an uncached picker list", () => {
     "snapshot deletion restarts an uncached picker read (dismissed: %s)",
     async (dismissed) => {
       const fixture = heldPickerList("ListSnapshots", { extraSnapshots: 1 });
-      const unsubscribe = await startWithHeldPicker(fixture);
-      try {
-        await waitForRows("Snapshots", 2);
-        const extra = (
-          await createClient(SnapshotService, fixture.transport).listSnapshots({
-            organizationId: MOCK_IDS.acme,
-          })
-        ).snapshots.find((s) => s.snapshotId !== MOCK_IDS.snapshot)!;
-        // The held first request has already read both snapshots.
-        await press(
-          screen.getByRole("button", {
-            name: `Delete snapshot ${shortIdText(extra.snapshotId)}`,
-          }),
-        );
-        const dialog = await screen.findByRole("alertdialog");
-        await press(
-          within(dialog).getByRole("button", { name: "Delete snapshot" }),
-        );
-        await waitFor(() =>
-          expect(fixture.calls.DeleteSnapshot).toHaveLength(1),
-        );
-        if (dismissed) {
-          fireEvent.keyDown(dialog, { key: "Escape" });
-        }
-        await act(async () => fixture.calls.DeleteSnapshot![0]!.settle());
-        await waitFor(() =>
-          expect(screen.queryByRole("alertdialog")).toBeNull(),
-        );
-        await releaseStaleAndWait(fixture);
-        expect(pickerIds(fixture.picker, "ListSnapshots")).toEqual([
-          MOCK_IDS.snapshot,
-        ]);
-      } finally {
-        unsubscribe();
-        await act(async () => fixture.releaseStale());
+      await startWithHeldPicker(fixture);
+      await waitForRows("Snapshots", 2);
+      const extra = (
+        await createClient(SnapshotService, fixture.transport).listSnapshots({
+          organizationId: MOCK_IDS.acme,
+        })
+      ).snapshots.find((s) => s.snapshotId !== MOCK_IDS.snapshot)!;
+      // The held first request has already read both snapshots.
+      await press(
+        screen.getByRole("button", {
+          name: `Delete snapshot ${shortIdText(extra.snapshotId)}`,
+        }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      await press(
+        within(dialog).getByRole("button", { name: "Delete snapshot" }),
+      );
+      await waitFor(() => expect(fixture.calls.DeleteSnapshot).toHaveLength(1));
+      if (dismissed) {
+        fireEvent.keyDown(dialog, { key: "Escape" });
       }
+      await act(async () => fixture.calls.DeleteSnapshot![0]!.settle());
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await releaseStaleAndWait(fixture);
+      expect(pickerIds(fixture.picker, "ListSnapshots")).toEqual([
+        MOCK_IDS.snapshot,
+      ]);
     },
     WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
-  test("snapshot export restarts an uncached picker read", async () => {
-    const fixture = heldPickerList("ListSnapshots");
-    const unsubscribe = await startWithHeldPicker(fixture);
-    try {
+  test(
+    "snapshot export restarts an uncached picker read",
+    async () => {
+      const fixture = heldPickerList("ListSnapshots");
+      await startWithHeldPicker(fixture);
       await press(
         await screen.findByRole("button", {
           name: `Export snapshot ${shortIdText(MOCK_IDS.snapshot)}`,
@@ -772,11 +821,9 @@ describe("snapshot and template writes with an uncached picker list", () => {
       expect(
         (page as ListSnapshotsResponse).snapshots.map((s) => s.exportState),
       ).toEqual([SnapshotExportState.EXPORTED]);
-    } finally {
-      unsubscribe();
-      await act(async () => fixture.releaseStale());
-    }
-  });
+    },
+    WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
 
   test("a cached picker list keeps its pages when a template is deleted", async () => {
     const mock = createMockTransport({ extraTemplates: 1 });
