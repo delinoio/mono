@@ -280,30 +280,86 @@ func TestPollTokenOtherTransportFailuresEndThePolling(t *testing.T) {
 }
 
 func TestPollTokenResponseTimeoutEndsThePolling(t *testing.T) {
-	release := make(chan struct{})
-	var mu sync.Mutex
-	requests := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		requests++
-		mu.Unlock()
-		<-release
-	}))
-	defer srv.Close()
-	defer close(release)
-	// The connection is made; only the response takes longer than the client
-	// timeout, which is not a connection-establishment timeout.
-	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: &http.Client{Timeout: 100 * time.Millisecond}}
-	_, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, time.Millisecond)
-	var ne net.Error
-	if !errors.As(err, &ne) || !ne.Timeout() || errors.Is(err, ErrExpired) {
-		t.Fatalf("got %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if requests != 1 {
-		t.Fatalf("%d requests, want 1", requests)
-	}
+	// The fake clock of the bubble makes the client timeout start and end at
+	// known instants, however long the machine takes to dispatch the request.
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			base          = time.Second
+			clientTimeout = 100 * time.Millisecond
+			lifetime      = time.Minute
+		)
+		var attempts, entries int
+		var method, path string
+		// handle is the in-memory server: the request reaches it, and it
+		// withholds the response until the request ends.
+		handle := func(req *http.Request) (*http.Response, error) {
+			entries++
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts++
+			method, path = req.Method, req.URL.Path
+			return handle(req)
+		})
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{Transport: transport, Timeout: clientTimeout}}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		type result struct {
+			tok *Token
+			err error
+			at  time.Duration
+		}
+		start := time.Now()
+		done := make(chan result, 1)
+		exited := make(chan struct{})
+		// A failed assertion must not leave the polling blocked in the bubble.
+		defer func() {
+			cancel()
+			<-exited
+		}()
+		go func() {
+			defer close(exited)
+			tok, err := cfg.PollToken(ctx, &DeviceAuthorization{DeviceCode: "d", ExpiresIn: int(lifetime / time.Second)}, base)
+			done <- result{tok: tok, err: err, at: time.Since(start)}
+		}()
+
+		// The client timeout starts with the request, after the base interval.
+		// Stop just before it ends.
+		time.Sleep(base + clientTimeout - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case r := <-done:
+			t.Fatalf("polling returned at %v, before the client timeout: %v", r.at, r.err)
+		default:
+		}
+		if attempts != 1 || entries != 1 {
+			t.Fatalf("%d attempts and %d handler entries before the timeout, want 1 each", attempts, entries)
+		}
+		if method != http.MethodPost || path != "/oidc/token" {
+			t.Fatalf("got %s %s, want POST /oidc/token", method, path)
+		}
+
+		// Only the response takes longer than the client timeout, which is not
+		// a connection-establishment timeout.
+		r := <-done
+		if r.at != base+clientTimeout {
+			t.Fatalf("polling returned at %v, want %v: %v", r.at, base+clientTimeout, r.err)
+		}
+		var ne net.Error
+		if r.tok != nil || !errors.As(r.err, &ne) || !ne.Timeout() || isDialTimeout(r.err) || errors.Is(r.err, ErrExpired) {
+			t.Fatalf("got token %v and error %v, want no token and a response timeout", r.tok, r.err)
+		}
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("caller context ended: %v", err)
+		}
+		// Pass the rest of the device grant: no retry may follow.
+		time.Sleep(lifetime)
+		synctest.Wait()
+		if attempts != 1 || entries != 1 {
+			t.Fatalf("%d attempts and %d handler entries after the timeout, want 1 each", attempts, entries)
+		}
+	})
 }
 
 func TestIsDialTimeout(t *testing.T) {
