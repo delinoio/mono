@@ -4210,6 +4210,66 @@ describe("peer-to-peer data path", () => {
         expect(h.api.callsOf("OpenSession")).toHaveLength(1);
         expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
       });
+
+      test.each([
+        ["closing the handle ends both waiters and starts no relay work", true],
+        ["an open handle uses the relay for both waiters", false],
+      ] as const)("when setup selects the relay, %s", async (_name, closes) => {
+        let sandbox!: Sandbox;
+        const { h, rtc } = p2pSetup(exiting, {
+          logger: (record) => {
+            if (
+              closes &&
+              record.event === LogEvent.TransportSelected &&
+              record.transport === "RELAY"
+            ) {
+              sandbox.close();
+            }
+          },
+        });
+        const reply = Promise.withResolvers<void>();
+        h.api.unary(DataPathService, "OpenSession", async () => {
+          await reply.promise;
+          throw new ConnectError("agent unreachable", Code.Unavailable);
+        });
+        h.api.stream(RelayService, "Exec", function* () {
+          yield execMsg(ev.accepted());
+          yield execMsg(ev.exited(0));
+        });
+        sandbox = h.client.sandbox(SANDBOX);
+        const withSignal = sandbox
+          .run({ command: ["a"], signal: new AbortController().signal })
+          .catch((error: unknown) => error);
+        const withoutSignal = sandbox
+          .run({ command: ["b"] })
+          .catch((error: unknown) => error);
+        // Both callers wait for the same setup before OpenSession fails.
+        await h.clock.advance(1_000);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        reply.resolve();
+
+        const results = await h.clock.run(
+          Promise.all([withSignal, withoutSignal]),
+        );
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(rtc.connections).toHaveLength(1);
+        expect(rtc.closedConnections).toBe(1);
+        expect(rtc.frames).toHaveLength(0);
+        if (closes) {
+          expect(results[0]).toBeInstanceOf(OwnSandHandleClosedError);
+          expect(results[1]).toBe(results[0]);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+          expect(h.api.callsOf("Exec")).toHaveLength(0);
+        } else {
+          for (const result of results) {
+            expect(result).toMatchObject({
+              result: { kind: ExecResultKind.Exited },
+            });
+          }
+          expect(h.api.callsOf("Exec")).toHaveLength(2);
+        }
+      });
     });
 
     describe("from the access token callback of the first request", () => {
