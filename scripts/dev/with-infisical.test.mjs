@@ -248,7 +248,11 @@ function startLauncher(f, args) {
   const stop = () =>
     within(reap(), exitDeadlineMs, "the fixture group to stop");
   f.teardowns.push(stop);
-  return { child, exited, output: () => stdout, reap: stop, signalGroup };
+  // Every wait for the exit needs a deadline: `exited` also waits for both
+  // captured streams, so a hung child or a held pipe would leave the test
+  // pending and its teardown would never run.
+  const exit = (what, ms = exitDeadlineMs) => within(exited, ms, what);
+  return { child, exit, output: () => stdout, reap: stop, signalGroup };
 }
 
 const records = (stderr) =>
@@ -301,9 +305,9 @@ async function waitFor(predicate, what) {
   }
 }
 
-// How long a test waits for the launcher to exit after it signals it. The
-// command of the fixture exits 300 ms after the signal, so this only expires
-// when the launcher or the command hangs.
+// The default time a test waits for the launcher to exit and for its output to
+// end. The fixture commands end at once, or 300 ms after a signal, so this only
+// expires when the launcher, a command or an output stream hangs.
 const exitDeadlineMs = 10_000;
 
 // Settles like `promise`, but rejects with a message that names `what` when
@@ -716,8 +720,10 @@ test(
   posixOnly,
   async (t) => {
     const f = fixture(t);
-    const result = await startLauncher(f, ["--path=/api", ...commandArgs(7)])
-      .exited;
+    const result = await startLauncher(f, [
+      "--path=/api",
+      ...commandArgs(7),
+    ]).exit("the direct launch");
     assert.equal(result.code, 7, result.stderr);
     assert.equal(existsSync(f.infisicalArgs), false, "the CLI must not run");
     assert.deepEqual(started(f).args, ["7"]);
@@ -753,7 +759,7 @@ test(
         const result = await startLauncher(f, [
           "--path=/servers/accounts-api",
           ...commandArgs(3),
-        ]).exited;
+        ]).exit(`the launch with ${config}`);
         assert.equal(result.code, 3, result.stderr);
         // The CLI runs in the repository root, where it finds the project
         // configuration, with the pinned arguments.
@@ -804,8 +810,10 @@ test(
         ]),
       },
     });
-    const result = await startLauncher(f, ["--path=/api", ...commandArgs(0)])
-      .exited;
+    const result = await startLauncher(f, [
+      "--path=/api",
+      ...commandArgs(0),
+    ]).exit("the __proto__ launch");
     assert.equal(result.code, 0, result.stderr);
     const start = started(f);
     assert.equal(start.PROTO_OWN, true);
@@ -843,7 +851,7 @@ test(
         const result = await startLauncher(f, [
           "--path=/api",
           ...commandArgs(0),
-        ]).exited;
+        ]).exit(`the launch with a ${name}`);
         assert.equal(result.code, 1, result.stderr);
         assert.equal(existsSync(`${f.out}.start`), false);
         const failure = records(result.stderr).find(
@@ -878,7 +886,7 @@ test(
     const expected = await startLauncher(reference, [
       "--path=/api",
       ...commandArgs(7),
-    ]).exited;
+    ]).exit("the reference launch");
     assert.equal(expected.code, 7, expected.stderr);
     const base = fixture(t);
     for (const [name, launcher] of symlinkedLaunchers(base)) {
@@ -887,7 +895,7 @@ test(
         const result = await startLauncher({ ...base, launcher }, [
           "--path=/api",
           ...commandArgs(7),
-        ]).exited;
+        ]).exit(`the direct launch through a ${name}`);
         assert.equal(result.code, 7, result.stderr);
         assert.equal(existsSync(base.infisicalArgs), false);
         assert.deepEqual(started(base).args, ["7"]);
@@ -910,7 +918,7 @@ test(
         const result = await startLauncher({ ...base, launcher }, [
           "--path=/api",
           ...commandArgs(0),
-        ]).exited;
+        ]).exit(`the launch through a ${name} without the CLI`);
         assert.equal(result.code, 1, result.stderr);
         assert.equal(existsSync(`${base.out}.start`), false);
         const failure = records(result.stderr).find(
@@ -940,7 +948,7 @@ test(
         const result = await startLauncher({ ...base, launcher }, [
           "--path=/api",
           ...commandArgs(3),
-        ]).exited;
+        ]).exit(`the configured launch through a ${name}`);
         assert.equal(result.code, 3, result.stderr);
         assert.equal(started(base).DEV_VALUE, secretValue);
         assert.deepEqual(
@@ -973,8 +981,10 @@ test("invalid launcher arguments exit with status 2", posixOnly, async (t) => {
   ]) {
     await t.test(JSON.stringify(options), async (t) => {
       const f = fixture(t);
-      const result = await startLauncher(f, [...options, ...commandArgs(0)])
-        .exited;
+      const result = await startLauncher(f, [
+        ...options,
+        ...commandArgs(0),
+      ]).exit(`the usage error for ${options.join(" ")}`);
       assert.equal(result.code, 2, result.stderr);
       assert.equal(existsSync(`${f.out}.start`), false);
       assert.deepEqual(
@@ -999,11 +1009,7 @@ test(
         await waitFor(() => launcher.output().includes("ready"), "the command");
         // A terminal Ctrl-C signals the whole foreground process group.
         launcher.signalGroup("SIGINT");
-        const result = await within(
-          launcher.exited,
-          exitDeadlineMs,
-          "the launcher to exit after SIGINT",
-        );
+        const result = await launcher.exit("the launcher to exit after SIGINT");
         // The launcher waits for the command and exits with its status.
         assert.equal(result.code, 0, result.stderr);
         assert.equal(readFileSync(`${f.out}.signals`, "utf8"), "SIGINT\n");
@@ -1079,7 +1085,7 @@ test(
       commandPid = started(f).pid;
       launcher.signalGroup("SIGINT");
       await assert.rejects(
-        within(launcher.exited, 500, "the launcher to exit after SIGINT"),
+        launcher.exit("the launcher to exit after SIGINT", 500),
         { message: "timed out waiting for the launcher to exit after SIGINT" },
       );
       // The command received the signal but is still running.
@@ -1107,7 +1113,7 @@ test(
         await waitFor(() => launcher.output().includes("ready"), "the command");
         const { pid } = started(f);
         await launcher.reap();
-        const result = await launcher.exited;
+        const result = await launcher.exit("the force-stopped launcher");
         assert.equal(result.code, null);
         assert.equal(result.signal, "SIGKILL");
         await waitFor(() => !alive(pid), "the command to stop");
@@ -1125,7 +1131,7 @@ test(
       env: { FAKE_INFISICAL_SIZE_MODE: "exact" },
     });
     const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
-    const result = await within(launcher.exited, exitDeadlineMs, "the command");
+    const result = await launcher.exit("the command after a 16 MiB export");
     assert.equal(result.code, 7, result.stderr);
     assert.deepEqual(started(f).args, ["7"]);
   },
@@ -1146,11 +1152,7 @@ test("an oversized export stops the launcher", posixOnly, async (t) => {
       // holder, if the launcher fails to meet this deadline.
       const startTime = performance.now();
       const launcher = startLauncher(f, ["--path=/api", ...commandArgs(0)]);
-      const result = await within(
-        launcher.exited,
-        deadlineMs,
-        "export shutdown",
-      );
+      const result = await launcher.exit("export shutdown", deadlineMs);
       assert.equal(result.code, 1, result.stderr);
       assert.deepEqual(records(result.stderr), [
         {
@@ -1204,11 +1206,7 @@ test(
     assert.equal(alive(fetchPid), true, "the export is still waiting");
     assert.equal(existsSync(`${f.out}.start`), false);
     launcher.signalGroup("SIGINT");
-    const result = await within(
-      launcher.exited,
-      exitDeadlineMs,
-      "the launcher",
-    );
+    const result = await launcher.exit("the launcher");
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
   },
@@ -1243,11 +1241,7 @@ test(
         );
         const startTime = performance.now();
         assert.equal(await launcher.child.kill("SIGTERM"), true);
-        const result = await within(
-          launcher.exited,
-          deadlineMs,
-          "the launcher",
-        );
+        const result = await launcher.exit("the launcher", deadlineMs);
         assert.equal(result.code, 143, result.stderr);
         assert.equal(existsSync(`${f.out}.start`), false);
         const pid = Number(readFileSync(`${f.infisicalArgs}.pid`, "utf8"));
@@ -1282,7 +1276,7 @@ test(
     );
     const holder = Number(readFileSync(`${f.infisicalArgs}.holder`, "utf8"));
     launcher.signalGroup("SIGINT");
-    const result = await within(launcher.exited, 3_000, "the launcher");
+    const result = await launcher.exit("the launcher", 3_000);
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
     assert.equal(alive(holder), true, "the fixture still holds stdout");
@@ -1298,7 +1292,7 @@ test("releasing the fetch starts the command", posixOnly, async (t) => {
   assert.equal(existsSync(`${f.out}.start`), false);
 
   writeFileSync(`${f.infisicalArgs}.release`, "");
-  const result = await within(launcher.exited, exitDeadlineMs, "the command");
+  const result = await launcher.exit("the released command");
   assert.equal(result.code, 7, result.stderr);
   assert.deepEqual(started(f).args, ["7"]);
 });
@@ -1309,12 +1303,12 @@ test("reaping an exited launcher is idempotent", posixOnly, async (t) => {
   });
   const f = fixture(t);
   const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
-  const result = await within(launcher.exited, exitDeadlineMs, "the launcher");
+  const result = await launcher.exit("the launcher");
   assert.equal(result.code, 7, result.stderr);
   assert.equal(result.signal, null);
   assert.equal(started(f).pid > 0, true);
   assert.deepEqual(await launcher.reap(), await launcher.reap());
-  assert.deepEqual(await launcher.exited, result);
+  assert.deepEqual(await launcher.exit("the reaped launcher"), result);
   assert.equal(kill.mock.callCount(), 0);
 });
 
@@ -1339,7 +1333,7 @@ test(
     // Bypass the stop acknowledgement to model an unexpected owner exit.
     launcher.signalGroup("SIGKILL");
     await assert.rejects(
-      within(launcher.exited, exitDeadlineMs, "the launcher"),
+      launcher.exit("the launcher"),
       /Fixture process owner disconnected/,
     );
     const clean = cleanup;
@@ -1355,26 +1349,60 @@ test(
   },
 );
 
+// Replaces the development command with one that exits with status 7 and leaves
+// a descendant holding its stdout open. It writes the descendant's process ID to
+// the DEV_COMMAND_OUT file.
+function holdStdoutAfterExit(f) {
+  writeFileSync(
+    join(f.packageDir, "dev-command.mjs"),
+    [
+      'import { spawn } from "node:child_process";',
+      'import { writeFileSync } from "node:fs";',
+      'for await (const chunk of process.stdin) throw new Error("expected EOF");',
+      'const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {',
+      '  stdio: ["ignore", "inherit", "ignore"],',
+      "});",
+      "writeFileSync(process.env.DEV_COMMAND_OUT, String(holder.pid));",
+      "holder.unref();",
+      'console.log("stdin reached EOF");',
+      "process.exitCode = 7;",
+    ].join("\n"),
+  );
+}
+
+test(
+  "a held output stream fails the exit wait and is cleaned up",
+  posixOnly,
+  async (t) => {
+    let f;
+    let holder;
+    await t.test("held stdout", async (t) => {
+      f = fixture(t);
+      holdStdoutAfterExit(f);
+      const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
+      await waitFor(() => launcher.child.exitCode !== null, "launcher exit");
+      holder = Number(readFileSync(f.out, "utf8"));
+      await assert.rejects(launcher.exit("the held output to end", 500), {
+        message: "timed out waiting for the held output to end",
+      });
+      assert.equal(alive(holder), true);
+    });
+    // The fixture teardown ran when the subtest ended.
+    await waitFor(() => !alive(holder), "the stdout holder to stop");
+    assert.equal(
+      existsSync(f.root),
+      false,
+      "the fixture directory was removed",
+    );
+  },
+);
+
 test(
   "teardown closes stdout held after launcher exit",
   posixOnly,
   async (t) => {
     const f = fixture(t, { config: ProjectConfigFile.Yaml });
-    writeFileSync(
-      join(f.packageDir, "dev-command.mjs"),
-      [
-        'import { spawn } from "node:child_process";',
-        'import { writeFileSync } from "node:fs";',
-        'for await (const chunk of process.stdin) throw new Error("expected EOF");',
-        'const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {',
-        '  stdio: ["ignore", "inherit", "ignore"],',
-        "});",
-        "writeFileSync(process.env.DEV_COMMAND_OUT, String(holder.pid));",
-        "holder.unref();",
-        'console.log("stdin reached EOF");',
-        "process.exitCode = 7;",
-      ].join("\n"),
-    );
+    holdStdoutAfterExit(f);
     const launcher = startLauncher(f, ["--path=/api", ...commandArgs(7)]);
     await waitFor(() => launcher.child.exitCode !== null, "launcher exit");
     assert.equal(launcher.child.exitCode, 7);
@@ -1383,7 +1411,7 @@ test(
     assert.equal(alive(holder), true);
 
     await launcher.reap();
-    const result = await launcher.exited;
+    const result = await launcher.exit("the output after the reap");
     assert.equal(result.code, 7, result.stderr);
     assert.equal(result.signal, null);
     assert.equal(result.stdout, "stdin reached EOF\n");
@@ -1472,8 +1500,10 @@ test(
       },
     });
     assert.ok(f.root.startsWith(inside), "the fixture must be inside TMPDIR");
-    const result = await startLauncher(f, ["--path=/api", ...commandArgs(0)])
-      .exited;
+    const result = await startLauncher(f, [
+      "--path=/api",
+      ...commandArgs(0),
+    ]).exit("the launch with TMPDIR in the repository");
     assert.equal(result.code, 0, result.stderr);
     assert.equal(started(f).DEV_VALUE, secretValue);
   },
