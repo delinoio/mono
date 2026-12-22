@@ -4,6 +4,8 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -415,6 +417,51 @@ func TestTransferStatusKnownIDCallerContext(t *testing.T) {
 					r, err := poll(t.Context(), new(0))
 					if err != nil || r.Running || !reflect.DeepEqual(r.Download, want) {
 						t.Fatalf("poll after release = %+v, %v", r, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+// An ended caller gets its context error even when the transfer already failed,
+// and the stored failure stays available to a fresh poll.
+func TestTransferStatusKnownIDFailedTransferCallerContext(t *testing.T) {
+	t.Parallel()
+	for _, code := range []connect.Code{connect.CodeDeadlineExceeded, connect.CodeCanceled} {
+		for _, wait := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s/wait_%d", code, wait), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := New(Config{maxWait: time.Minute})
+					defer s.Close()
+					tr, err := s.startTransfer("download", func(_ context.Context, t *transfer) {
+						t.mu.Lock()
+						t.err = connect.NewError(connect.CodeFailedPrecondition, errors.New("fixture did not download"))
+						t.mu.Unlock()
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					<-tr.done
+					poll := func(ctx context.Context, wait int) error {
+						_, _, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: &wait})
+						return err
+					}
+
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					if code == connect.CodeCanceled {
+						cancel()
+					} else {
+						time.Sleep(2 * time.Second)
+					}
+					if err := poll(ctx, wait); err == nil || !strings.HasPrefix(err.Error(), code.String()+":") {
+						t.Fatalf("transfer_status = %v, want %v", err, code)
+					}
+
+					const want = "failed_precondition: fixture did not download"
+					if err := poll(t.Context(), 0); err == nil || err.Error() != want {
+						t.Fatalf("poll after caller ended = %v, want %q", err, want)
 					}
 				})
 			})

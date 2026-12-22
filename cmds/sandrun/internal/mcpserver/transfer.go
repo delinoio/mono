@@ -249,17 +249,16 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.missingTransferStatus))(ctx, nil, noArgs{})
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
-	if err != nil {
-		return nil, r, err
-	}
 	// awaitTransfer also wakes when the caller ends. Unlike sync and download,
 	// whose tool deadline hands the started transfer back as a snapshot, a
 	// status poll has no transfer to hand off: report the caller's end, even
-	// with a zero wait. The transfer stays pollable with a fresh context.
-	if err := ctx.Err(); err != nil {
-		return nil, transferResult{}, toolError(err)
+	// with a zero wait and over a failed transfer's stored error. The transfer
+	// stays pollable with a fresh context. Server shutdown keeps precedence:
+	// awaitTransfer already reported it.
+	if callerErr := ctx.Err(); callerErr != nil && s.ctx.Err() == nil {
+		return nil, transferResult{}, toolError(callerErr)
 	}
-	return nil, r, nil
+	return nil, r, err
 }
 
 func (s *Server) missingTransferStatus(ctx context.Context, _ *mcp.CallToolRequest, _ noArgs) (*mcp.CallToolResult, transferResult, error) {
