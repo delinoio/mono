@@ -1602,9 +1602,13 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	env := testenv.New(t)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
-	var txnID string
+	var txnID, grantID string
 	for _, e := range mustLedger(t, env, f) {
 		txnID = e.GetPaddleTransactionId()
+		grantID = e.GetCreditGrantId()
+	}
+	if txnID == "" || grantID == "" {
+		t.Fatalf("purchase entry has no references: txn %q, grant %q", txnID, grantID)
 	}
 	for _, adj := range []struct{ id, action string }{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
 		if code := env.Webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment(adj.id, adj.action, "approved", txnID, 1000)); code != http.StatusOK {
@@ -1614,5 +1618,8 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	entries := mustLedger(t, env, f)
 	if entries[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL || entries[0].GetAmountUsdMicros() != 10*usd {
 		t.Fatalf("newest entry = %v", entries[0])
+	}
+	if entries[0].GetPaddleTransactionId() != txnID || entries[0].GetCreditGrantId() != grantID {
+		t.Fatalf("reversal references = txn %q, grant %q; want purchase txn %q and grant %q", entries[0].GetPaddleTransactionId(), entries[0].GetCreditGrantId(), txnID, grantID)
 	}
 }
