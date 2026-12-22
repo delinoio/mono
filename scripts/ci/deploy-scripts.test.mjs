@@ -44,6 +44,7 @@ import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
 import { pythonSkipReason } from "./fixture-python.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guard = join(root, "scripts/ci/check-pending-changesets.sh");
@@ -2636,11 +2637,7 @@ test("recovery rejects incomplete workflow run history", { skip }, (t) => {
 });
 
 function deployJob(workflow, job) {
-  return (
-    workflow.match(
-      new RegExp(`^ {2}${job}:\\n(?:(?: {4}.*)?\\n)+`, "m"),
-    )?.[0] ?? ""
-  );
+  return workflowJob(workflow, job) ?? "";
 }
 
 const recordingStepName = "Record the planned changeset files";
@@ -9362,6 +9359,48 @@ test(
     );
     // The running containers are still restarted as before.
     assert.ok(lost.calls.includes(`docker start ${unknown.retained}`));
+  },
+);
+
+test(
+  "vps deploy reports an unverified UDP route when only stopped containers precede a discarded replacement",
+  { skip: skipVps },
+  (t) => {
+    for (const [label, env] of [
+      ["final readiness", { STUB_UNHEALTHY_AFTER_ADAPT: "1" }],
+      ["rejected switch", { STUB_RELOAD: "1" }],
+    ]) {
+      // The live route lookup is unavailable. A blank running list leaves only
+      // the stopped predecessor.
+      const result = runVps(t, udpArgs, {
+        env: {
+          ...env,
+          STUB_ADMIN: "unavailable",
+          STUB_OLD_IDS: "old1",
+          STUB_RUNNING_IDS: " ",
+        },
+      });
+      assert.equal(result.status, 1, label + result.stderr);
+      const finalError = result.stderr.trimEnd().split("\n").at(-1);
+      assert.match(
+        finalError,
+        /UDP recovery incomplete\. Could not establish the routed container.+no container of the service is confirmed to serve\./,
+        label,
+      );
+      assert.doesNotMatch(finalError, /keeps serving/, label);
+      const replacement = result.calls
+        .find((call) => call.startsWith("docker create "))
+        .split(" ")[3];
+      assert.ok(
+        result.calls.includes(`docker rm ${replacement}`) ||
+          result.calls.includes(`docker rm --force ${replacement}`),
+        label + result.calls.join("\n"),
+      );
+      assert.ok(
+        !result.calls.some((call) => call.startsWith("docker start old1")),
+        label,
+      );
+    }
   },
 );
 

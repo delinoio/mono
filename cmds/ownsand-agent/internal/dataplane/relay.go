@@ -241,6 +241,12 @@ type relay struct {
 	wake      chan struct{}
 	ctx       context.Context
 	cancel    context.CancelFunc
+
+	// requestDone is a test hook that the request worker of a stream calls as
+	// its last step, after the stream ended. A test fixture sets it before it
+	// delivers the request frame and joins the worker through it; the field
+	// never changes afterwards. nil, the production value, calls nothing.
+	requestDone func()
 }
 
 // outboundDequeued wakes stream senders to recheck admission and capacity.

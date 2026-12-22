@@ -207,18 +207,20 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 		}
 	})
 
-	t.Run("linux guest with explicit macos image", func(t *testing.T) {
+	t.Run("macos guest with explicit macos image", func(t *testing.T) {
 		rec.mu.Lock()
 		rec.creates = nil
 		rec.mu.Unlock()
-		r := f.run("", append(append([]string{}, base...), "create", "--name", "mac", "--kind", "github-job", "--os", "linux", "--image", "macos")...)
+		r := f.run("", append(append([]string{}, base...), "create", "--name", "mac", "--kind", "github-job", "--os", "macos", "--image", "macos")...)
 		if r.code != 0 {
 			t.Fatalf("SandRun exited %d: %s%s", r.code, r.stdout, r.stderr)
 		}
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
-		if len(rec.creates) != 1 || rec.creates[0].GetProfile().GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_MACOS {
-			t.Fatalf("creates = %v, want one create with the macos base image", rec.creates)
+		if len(rec.creates) != 1 ||
+			rec.creates[0].GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_MACOS ||
+			rec.creates[0].GetProfile().GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_MACOS {
+			t.Fatalf("creates = %v, want one create with the macos guest and the macos base image", rec.creates)
 		}
 	})
 

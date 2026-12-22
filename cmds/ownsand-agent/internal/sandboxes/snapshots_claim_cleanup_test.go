@@ -139,16 +139,12 @@ func TestDuplicateCanceledCreateAbortsAfterFailedCleanup(t *testing.T) {
 	e.m.SetSnapshotRemovalHookForTest(func(string) error {
 		return errors.New("injected snapshot removal error")
 	})
-	claims := []*SnapshotCreateClaim{e.m.ClaimSnapshotCreate(snapID), e.m.ClaimSnapshotCreate(snapID)}
-	defer claims[0].Release()
-	defer claims[1].Release()
+	// Register the join before any worker starts, so that a failed wait below
+	// still releases the gate and joins the workers before the store cleanup.
+	workers := newSnapshotCreateWorkers(t, e, 2)
+	claims := []*SnapshotCreateClaim{workers.claim(snapID), workers.claim(snapID)}
 
-	results := make(chan claimedCreateResult, 2)
-	run := func(claim *SnapshotCreateClaim) {
-		entry, err := e.m.CreateClaimedSnapshot(t.Context(), cmd, claim)
-		results <- claimedCreateResult{entry, err}
-	}
-	go run(claims[0])
+	workers.startClaimed(cmd, claims[0])
 	select {
 	case <-e.rt.snapStarted:
 	case <-time.After(5 * time.Second):
@@ -157,9 +153,13 @@ func TestDuplicateCanceledCreateAbortsAfterFailedCleanup(t *testing.T) {
 	// The second create passes its lookup, then waits for the sandbox lock
 	// that the capturing first create holds.
 	reachedLock := make(chan struct{}, 1)
-	e.m.SetSnapshotLookupHookForTest(func(string) { reachedLock <- struct{}{} })
-	defer e.m.SetSnapshotLookupHookForTest(nil)
-	go run(claims[1])
+	e.m.SetSnapshotLookupHookForTest(func(string) {
+		select {
+		case reachedLock <- struct{}{}:
+		default:
+		}
+	})
+	workers.startClaimed(cmd, claims[1])
 	select {
 	case <-reachedLock:
 	case <-time.After(5 * time.Second):
@@ -168,10 +168,10 @@ func TestDuplicateCanceledCreateAbortsAfterFailedCleanup(t *testing.T) {
 	if err := e.m.DeleteSnapshot(&ownsandv1.DeleteSnapshotCommand{SnapshotId: snapID}); err != nil {
 		t.Fatalf("delete = %v", err)
 	}
-	close(e.rt.snapBlock)
+	workers.release()
 	for range 2 {
 		select {
-		case res := <-results:
+		case res := <-workers.results:
 			requireErrCode(t, res.err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "create canceled by a delete")
 			if res.entry != nil {
 				t.Errorf("entry = %v, want nil", res.entry)
