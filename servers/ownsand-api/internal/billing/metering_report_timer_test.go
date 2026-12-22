@@ -371,7 +371,12 @@ func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T)
 	newHolder.Store(true)
 	accounts.setFailing(connect.NewError(connect.CodeUnavailable, errors.New("fixture outage")))
 	newTimer := start(newHolder.Load)
-	newTimer.NextReset(t)
+	// The manual timer fires at any time, so the retry below does not show
+	// when the reporter wanted to wake. The failed pass must arm the timer
+	// for the persisted retry of the first row, not for the Report interval.
+	if d := newTimer.NextReset(t); d != timing.BackoffMin {
+		t.Fatalf("reset after the failed pass = %s, want the retry delay %s", d, timing.BackoffMin)
+	}
 	f.clock.Advance(timing.BackoffMin)
 	accounts.setFailing(nil)
 	newTimer.Fire(t)
