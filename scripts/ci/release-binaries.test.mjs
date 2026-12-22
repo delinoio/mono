@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/release-binaries.sh");
@@ -3150,9 +3151,7 @@ function deployJob(name) {
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
   ).replaceAll("\r\n", "\n");
-  const job = workflow
-    .split(/^ {2}(?=\S)/m)
-    .find((section) => section.startsWith(`${name}:\n`));
+  const job = workflowJob(workflow, name);
   assert.ok(job, `expected workflow job ${name}`);
   return job;
 }
