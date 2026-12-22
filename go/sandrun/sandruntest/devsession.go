@@ -377,7 +377,9 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		return cmp.Compare(a.GetDevSessionId(), b.GetDevSessionId())
 	})
 	res := &sandrunv1.ListDevSessionsResponse{}
-	if len(mine) > limit {
+	// Like sandrun-api, every full page has a next token, so the page after an
+	// exactly full final page is empty.
+	if len(mine) >= limit {
 		mine = mine[:limit]
 		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(mine[limit-1].GetDevSessionId()))
 	}
