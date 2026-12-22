@@ -45,10 +45,22 @@ const cssEscape = String.raw`\\(?:${cssHexEscape}|${cssSimpleEscape})`;
 // An identifier may contain escapes, so `@\69mport` is the `@import` keyword.
 const cssIdentifier = String.raw`(?:[-\w\u0080-￿]|${cssEscape})+`;
 const cssUnquotedUrl = String.raw`(?:${cssEscape}|[^\s"'()\\])+`;
+// Each letter of `url` may be literal or escaped, so `u\72l(` is also `url(`.
+// The arguments are the hex code points of the two cases without the last digit
+// and that digit, for example `7` and `5` for `U` (0x55) and `u` (0x75).
+const cssLetter = (letter: string, hexHigh: string, hexLow: string) => {
+  const either = `[${letter}${letter.toUpperCase()}]`;
+  return String.raw`(?:${either}|\\${either}|\\0{0,4}${hexHigh}${hexLow}(?:\r\n|[ \t\r\n\f])?)`;
+};
+const cssUrlName = [
+  cssLetter("u", "[57]", "5"),
+  cssLetter("r", "[57]", "2"),
+  cssLetter("l", "[46]", "[cC]"),
+].join("");
 // A complete unquoted url token is one token: its body may contain `[` or
 // `]`, which must not change the block depth. The function name must not
 // continue an identifier, so `foo-url(...)` is not matched.
-const cssUnquotedUrlToken = String.raw`(?<![-\w\u0080-\uFFFF\\])[uU][rR][lL]\(\s*${cssUnquotedUrl}\s*\)`;
+const cssUnquotedUrlToken = String.raw`(?<![-\w\u0080-\uFFFF\\])${cssUrlName}\(\s*${cssUnquotedUrl}\s*\)`;
 const cssToken = new RegExp(
   String.raw`${cssComment}|${cssString}|${cssUnquotedUrlToken}|@${cssIdentifier}|\\[\s\S]|\s+|.`,
   "gs",
