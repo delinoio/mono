@@ -230,6 +230,57 @@ func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
 	})
 }
 
+// TestWaitDevSessionStopsAtUnpublishedDeadline checks that a deadline that
+// passes between two polls, before ctx.Err() reports it, ends the pause on time
+// and starts no new poll.
+func TestWaitDevSessionStopsAtUnpublishedDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			interval = time.Second
+			deadline = 500 * time.Millisecond
+		)
+		polls := 0
+		start := time.Now()
+		ctx := lateDeadlineContext{Context: t.Context(), deadline: start.Add(deadline)}
+		transport := waitTransport(func(req *http.Request) (*http.Response, error) {
+			defer req.Body.Close()
+			polls++
+			payload, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{
+				DevSession: &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/proto"}},
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		})
+		client, err := sandrun.New(sandrun.Options{
+			BaseURL:    "https://example.test",
+			APIKey:     "test-key",
+			HTTPClient: &http.Client{Transport: transport},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{
+			OrganizationID: "org",
+			DevSessionID:   "session",
+			Interval:       interval,
+		})
+		want := &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED}
+		if !proto.Equal(session, want) || err != context.DeadlineExceeded || polls != 1 {
+			t.Errorf("wait = (%v, %v) after %d polls, want (%v, %v) after 1 poll",
+				session, err, polls, want, context.DeadlineExceeded)
+		}
+		if elapsed := time.Since(start); elapsed != deadline {
+			t.Errorf("wait returned after %v, want %v", elapsed, deadline)
+		}
+	})
+}
+
 // TestWaitDevSessionEndedContext checks that a context that ended before the
 // call neither calls the token source nor sends a request.
 func TestWaitDevSessionEndedContext(t *testing.T) {

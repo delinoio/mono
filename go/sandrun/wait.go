@@ -34,9 +34,11 @@ type WaitDevSessionParams struct {
 // WaitDevSession calls GetDevSession repeatedly until the dev session is
 // RUNNING or terminal, and returns it. If a successful reply omits the dev
 // session, the wait keeps polling and retains the last accepted session.
-// If ctx has ended before a poll, the wait returns the last accepted dev
-// session (or nil) and ctx.Err() without calling the token source or sending a
-// request. If ctx ends, or a poll result arrives at or after the ctx deadline, before
+// If ctx has ended or its deadline has passed before a poll, the wait returns
+// the last accepted dev session (or nil) and the context error without calling
+// the token source or sending a request. The pause between polls ends no later
+// than the ctx deadline. The context error is context.DeadlineExceeded when the
+// deadline has passed but ctx.Err() is still nil. If ctx ends, or a poll result arrives at or after the ctx deadline, before
 // the wait accepts that result, it returns the last
 // accepted dev session (or nil) and ctx.Err(). An organization ID or dev
 // session ID that is not valid UTF-8 returns an invalid_argument error at once,
@@ -56,8 +58,9 @@ func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*s
 	var last *sandrunv1.DevSession
 	for {
 		// Check before each poll so an already-ended context neither calls the
-		// token source nor sends a request.
-		if err := ctx.Err(); err != nil {
+		// token source nor sends a request. The check includes the absolute
+		// deadline, which can pass before ctx.Err() reports it.
+		if err := contextEnded(ctx); err != nil {
 			return last, err
 		}
 		res, err := c.devSessions.GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{
@@ -88,7 +91,12 @@ func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*s
 		default:
 			return last, err
 		}
-		if err := sleep(ctx, interval); err != nil {
+		// End the pause at the deadline so the wait returns on time.
+		pause := interval
+		if dl, ok := ctx.Deadline(); ok {
+			pause = min(pause, time.Until(dl))
+		}
+		if err := sleep(ctx, pause); err != nil {
 			return last, err
 		}
 	}
