@@ -271,6 +271,55 @@ describe("low-balance alert settings", () => {
   });
 });
 
+// The inline error element inside the wrapper of the labelled field.
+function inlineFieldError(browser: Browser, label: string) {
+  return browser.locator(
+    `.dui-text-field:has(label:text-is("${label}")) .dui-text-field-error`,
+  );
+}
+
+// Reads the inline error elements that the labelled textbox references with its
+// own aria-describedby, and whether each one is inside the textbox's own field
+// wrapper. Referenced help text is ignored.
+function describedErrors(browser: Browser, label: string) {
+  return browser.evaluate((label) => {
+    const control = [...document.querySelectorAll("label")].find(
+      (candidate) => candidate.textContent?.trim() === label,
+    )?.control;
+    if (control === null || control === undefined) return null;
+    const wrapper = control.closest(".dui-text-field");
+    return {
+      invalid: control.getAttribute("aria-invalid"),
+      errors: (control.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .map((id) => document.getElementById(id))
+        .filter((element) => element?.matches(".dui-text-field-error") ?? false)
+        .map((element) => ({
+          own: wrapper?.contains(element!) ?? false,
+          text: element!.textContent,
+        })),
+    };
+  }, label);
+}
+
+function swapDescriptions(browser: Browser, first: string, second: string) {
+  return browser.evaluate(
+    ([first, second]) => {
+      const [a, b] = [first, second].map(
+        (label) =>
+          [...document.querySelectorAll("label")].find(
+            (candidate) => candidate.textContent?.trim() === label,
+          )!.control!,
+      );
+      const descriptions = a.getAttribute("aria-describedby")!;
+      a.setAttribute("aria-describedby", b.getAttribute("aria-describedby")!);
+      b.setAttribute("aria-describedby", descriptions);
+      return null;
+    },
+    [first, second],
+  );
+}
+
 async function installCapUsageClock(
   browser: Browser,
   msBeforeRollover: number,
@@ -332,12 +381,21 @@ describe("billing settings language changes", () => {
     await name.getByRole("textbox", "Billing account name").fill("");
     await name.getByRole("button", "Save").click();
     await topUp.getByRole("switch", "Automatic top-up").click();
+    await topUp.getByRole("textbox", "Threshold (USD)").fill("");
     await topUp.getByRole("textbox", "Top-up amount (USD)").fill("1");
+    await topUp.getByRole("textbox", "Monthly cap (USD)").fill("");
     await topUp.getByRole("button", "Save").click();
     await alert.getByRole("textbox", "Alert threshold (USD)").fill("-1");
     await alert.getByRole("button", "Save").click();
     await expect(name.getByText("Enter a name.")).toBeVisible();
     await expect(topUp.getByText("Enter at least $25.00.")).toBeVisible();
+    // The threshold and the cap show the same message, so find each one by
+    // the wrapper of its own field.
+    for (const label of ["Threshold (USD)", "Monthly cap (USD)"]) {
+      await expect(inlineFieldError(browser, label)).toHaveText(
+        "Enter an amount.",
+      );
+    }
     await expect(
       alert.getByText("Enter an amount in USD, for example 25.00."),
     ).toBeVisible();
@@ -360,9 +418,21 @@ describe("billing settings language changes", () => {
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
+        label: "Umbral (USD)",
+        value: "",
+        message: "Introduce un importe.",
+      },
+      {
+        form: screen.getByRole("form", "Recarga automática"),
         label: "Importe de la recarga (USD)",
         value: "1",
         message: `Introduce un importe de al menos ${formatUsdInputSyntax(25_000_000n)}.`,
+      },
+      {
+        form: screen.getByRole("form", "Recarga automática"),
+        label: "Límite mensual (USD)",
+        value: "",
+        message: "Introduce un importe.",
       },
       {
         form: screen.getByRole("form", "Alerta de saldo bajo"),
@@ -373,30 +443,37 @@ describe("billing settings language changes", () => {
     ];
     for (const { form, label, value, message } of invalidFields) {
       await expect(form.getByRole("textbox", label)).toHaveValue(value);
-      await expect(form.getByText(message, { exact: true })).toBeVisible();
+      const error = inlineFieldError(browser, label);
+      await expect(error).toBeVisible();
+      await expect(error).toHaveText(message);
     }
-    // Resolve each invalid textbox by its own label and read only the elements
-    // that its own aria-describedby references. A page-wide search would stay
-    // green when two fields swapped their error references.
     for (const { label, message } of invalidFields) {
-      const field = await browser.evaluate((label) => {
-        const control = [...document.querySelectorAll("label")].find(
-          (candidate) => candidate.textContent?.trim() === label,
-        )?.control;
-        return control === null || control === undefined
-          ? null
-          : {
-              invalid: control.getAttribute("aria-invalid"),
-              descriptions: (control.getAttribute("aria-describedby") ?? "")
-                .split(/\s+/)
-                .filter((id) => id !== "")
-                .map((id) => document.getElementById(id)?.textContent ?? null),
-            };
-      }, label);
-      expect(field, `textbox labelled "${label}"`).not.toBeNull();
-      expect(field?.invalid, `${label} aria-invalid`).toBe("true");
-      // A field may also reference its help text, so only require the message.
-      expect(field?.descriptions, `${label} descriptions`).toContain(message);
+      expect(await describedErrors(browser, label), label).toEqual({
+        invalid: "true",
+        errors: [{ own: true, text: message }],
+      });
+    }
+    // Negative controls: exchange the references of two fields and require the
+    // same read to report another field's error. The threshold and the cap
+    // have equal messages, so only the owning element can tell them apart.
+    for (const [first, second] of [
+      [invalidFields[2], invalidFields[4]],
+      [invalidFields[1], invalidFields[3]],
+    ]) {
+      await swapDescriptions(browser, first.label, second.label);
+      for (const [field, other] of [
+        [first, second],
+        [second, first],
+      ]) {
+        expect(
+          await describedErrors(browser, field.label),
+          `${field.label} with swapped references`,
+        ).toEqual({
+          invalid: "true",
+          errors: [{ own: false, text: other.message }],
+        });
+      }
+      await swapDescriptions(browser, first.label, second.label);
     }
     expect(
       await browser.evaluate(() => window.alertSettingsFixture.saveCalls()),
