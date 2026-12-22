@@ -31,6 +31,21 @@ const (
 	ExpiredMemory = 30 * time.Minute
 )
 
+// agentCallLimit is the longest that the device agent holds one read call: the
+// absolute lifetime of a peer-to-peer session of the data path contract. The
+// stream deadline of a relay grant is shorter.
+const agentCallLimit = time.Hour
+
+// inheritedMarkerRetention is how long a helper keeps a read_id marker that it
+// found at start, counted from the start or from the last end of a call for
+// that read_id, on the helper's own elapsed time. A call that the start of the
+// helper interrupted can stay open on the device agent, without any call to
+// this helper, until the agent ends its stream (at most agentCallLimit later).
+// The agent then keeps the read record for OperationRetention and removes it in
+// a periodic sweep, so the helper adds that time twice: the extra time covers
+// the sweep.
+const inheritedMarkerRetention = agentCallLimit + 2*OperationRetention
+
 // snapshotCopyChunk is how many bytes one copy step moves before the worker
 // checks whether the manager was closed. The step is a LimitedReader copy, so
 // the kernel copy offload (copy_file_range) stays in use.
@@ -105,9 +120,16 @@ type readManager struct {
 	dir string
 	// idDir holds one durable marker file per read_id whose snapshot was
 	// prepared. Unlike dir, it survives a helper restart (see readIDMarker).
-	idDir   string
-	entries map[string]*readEntry
-	expired map[string]time.Time
+	idDir string
+	// inherited holds the marker paths that this manager found at start, each
+	// with the time from which its retention counts (see
+	// inheritedMarkerRetention). Guarded by mu.
+	inherited map[string]time.Time
+	// removing holds a channel for each inherited marker path that a sweep
+	// reserved for removal, closed when the removal ends. Guarded by mu.
+	removing map[string]chan struct{}
+	entries  map[string]*readEntry
+	expired  map[string]time.Time
 	// pending tracks queued, active and failed removals independently of
 	// expired. After the read entry is gone, each sweep retries failed
 	// removals. Guarded by mu.
@@ -199,11 +221,12 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	if err := mkdirPrivateAll(idDir); err != nil {
 		return nil, fmt.Errorf("guest: create read marker directory: %w", pathFree(err))
 	}
-	pruneReadIDMarkers(idDir, now(), logger)
 	return &readManager{
 		stop:        make(chan struct{}),
 		dir:         dir,
 		idDir:       idDir,
+		inherited:   inheritReadIDMarkers(idDir, now(), logger),
+		removing:    map[string]chan struct{}{},
 		entries:     map[string]*readEntry{},
 		expired:     map[string]time.Time{},
 		pending:     map[string]*readRemoval{},
@@ -229,16 +252,17 @@ const readIDDirName = "read-ids"
 // bytes of the older one, which the agent cannot detect. A marker without an
 // in-memory entry therefore means "the snapshot was lost": begin fails the call
 // instead of snapshotting again. The marker name is a hash of the read_id, so
-// it needs no escaping. Its modification time is the last call end.
+// it needs no escaping.
 func (m *readManager) readIDMarker(readID string) string {
 	sum := sha256.Sum256([]byte(readID))
 	return filepath.Join(m.idDir, hex.EncodeToString(sum[:]))
 }
 
 // Marker states. The first byte of a marker file records whether a call for
-// the read_id was open when the marker was last written. A marker that the
-// previous helper version wrote is empty and counts as idle: that version only
-// recorded the end of the last call in the modification time.
+// the read_id was open when the marker was last written, and the modification
+// time records when that was. A start reads neither (see inheritReadIDMarkers).
+// The helper still writes both, because an earlier helper version on the same
+// state directory decides from them which markers it removes.
 const (
 	markerStateActive byte = 'a'
 	markerStateIdle   byte = 'i'
@@ -343,7 +367,9 @@ func (m *readManager) markerOpsClosed() bool {
 // settleMarkerRemoval finishes the marker removal that expiry queued for
 // readID before the marker lookup, so that a read_id which expired and was
 // forgotten starts a fresh snapshot instead of failing with aborted because
-// the marker worker is behind. It runs in the preparation worker, off the call
+// the marker worker is behind. It also waits for a sweep that removes the
+// inherited marker of readID, so that no call finds a marker that is about to
+// disappear: the call would fail with aborted and then lose its marker. It runs in the preparation worker, off the call
 // path, and ends early with unavailable when the manager closes.
 func (m *readManager) settleMarkerRemoval(readID string) error {
 	m.mu.Lock()
@@ -357,13 +383,17 @@ func (m *readManager) settleMarkerRemoval(readID string) error {
 		delete(m.markerQueue, readID)
 	}
 	running := m.markerBusy[readID]
+	removing := m.removing[m.readIDMarker(readID)]
 	m.mu.Unlock()
 	if queued {
 		m.deleteReadIDMarker(readID)
 	}
-	if running != nil {
+	for _, done := range [...]chan struct{}{running, removing} {
+		if done == nil {
+			continue
+		}
 		select {
-		case <-running:
+		case <-done:
 		case <-m.stop:
 			return errReadsClosed()
 		}
@@ -502,76 +532,79 @@ func (m *readManager) runMarkerWorker() {
 	}
 }
 
-// pruneReadIDMarkers decides the fate of each marker of an earlier helper at
-// start.
-//
-// A marker that no call touched for the retention time is removed: the device
-// agent no longer resumes such a read_id, so its snapshot would have expired
-// even without a restart.
-//
-// A marker that was active when it was last written belongs to a read whose
-// call was open when the helper stopped. A call can stay open for much longer
-// than the retention time, so the age of that marker proves nothing. Removing
-// it would let a retry of the read_id snapshot the file again and return bytes
-// of a newer version after bytes of the older one. The interrupted call ends
-// at this start, so the marker becomes idle with the start time as its last
-// call end, and it expires one retention time later like any completed read.
-// During that time a retry of the read_id fails with aborted. A marker of the
-// previous helper version is empty and counts as idle.
-func pruneReadIDMarkers(dir string, now time.Time, logger *slog.Logger) {
+// inheritReadIDMarkers returns the markers of earlier helper processes, each
+// with now as the time from which its retention counts. A start removes none of
+// them, whatever its state and modification time say. The device agent expires
+// a read on its own elapsed time, in a periodic sweep, so it can still resume a
+// read whose marker looks old here: the guest wall clock can be ahead of the
+// agent's elapsed time, an open call leaves the marker untouched, and the update
+// for a reopened read can still be queued when a helper stops. The files are not
+// read, so a read fault cannot make a marker look expired. The sweep removes a
+// marker after inheritedMarkerRetention (see dueInheritedLocked). A helper that
+// restarts again starts that time again.
+func inheritReadIDMarkers(dir string, now time.Time, logger *slog.Logger) map[string]time.Time {
+	inherited := map[string]time.Time{}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		// ReadDir returns the entries that it read before the error. A marker
+		// that is not listed stays until a later start lists it.
 		logger.Warn("list read markers failed", "error", sanitizedError(err))
-		return
 	}
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		if readMarkerState(path) == markerStateActive {
-			if err := settleInterruptedMarker(path, now); err != nil {
-				logger.Warn("settle read marker of an interrupted read failed", "error", sanitizedError(err))
-			}
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil || now.Sub(info.ModTime()) < OperationRetention {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			logger.Warn("remove old read marker failed", "error", sanitizedError(err))
-		}
+		inherited[filepath.Join(dir, entry.Name())] = now
 	}
+	return inherited
 }
 
-// readMarkerState returns the state byte of the marker at path, or zero when
-// the marker is empty (the previous helper version) or cannot be read.
-func readMarkerState(path string) byte {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0
+// dueInheritedLocked takes the inherited markers whose retention has passed at
+// now out of m.inherited and returns their paths. A marker of a read_id with an
+// entry stays: a call for it is checking the marker. It reserves each returned
+// path in m.removing, so that a call that starts later waits for the removal
+// (see settleMarkerRemoval). The caller holds m.mu, and passes every returned
+// path to removeInheritedMarker without it. A removal that fails is left to the
+// next start.
+func (m *readManager) dueInheritedLocked(now time.Time) []string {
+	if len(m.inherited) == 0 {
+		return nil
 	}
-	defer f.Close()
-	var b [1]byte
-	if n, _ := f.Read(b[:]); n == 1 {
-		return b[0]
+	held := make(map[string]bool, len(m.entries))
+	for id := range m.entries {
+		held[m.readIDMarker(id)] = true
 	}
-	return 0
+	var due []string
+	for path, since := range m.inherited {
+		if !held[path] && now.Sub(since) >= inheritedMarkerRetention {
+			due = append(due, path)
+			delete(m.inherited, path)
+			m.removing[path] = make(chan struct{})
+		}
+	}
+	return due
 }
 
-// settleInterruptedMarker records the end of an interrupted call in the marker
-// at path: it becomes idle with now as its last call end.
-func settleInterruptedMarker(path string, now time.Time) error {
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
+// removeInheritedMarker removes one expired inherited marker and ends its
+// reservation. It starts no call after close, because a replacement helper can
+// own the state directory. It performs file system calls: never call it with
+// m.mu held.
+func (m *readManager) removeInheritedMarker(path string) {
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		close(m.removing[path])
+		delete(m.removing, path)
+	}()
+	release, ok := m.admitMarkerOp()
+	if !ok {
+		return
 	}
-	_, err = f.WriteAt([]byte{markerStateIdle}, 0)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
+	defer release()
+	remove := m.removeMarker
+	if remove == nil {
+		remove = os.Remove
 	}
-	if err != nil {
-		return err
+	if err := remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.logger.Warn("remove old read marker failed", "error", sanitizedError(err))
 	}
-	return os.Chtimes(path, now, now)
 }
 
 // begin registers one call for readID. The first call starts a worker to
@@ -608,7 +641,8 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 			select {
 			case <-e.ready:
 				// A call is open again: record it, so that a restart during the
-				// call keeps the marker whatever its age (see pruneReadIDMarkers).
+				// call leaves it active for an earlier helper version (see the
+				// marker states).
 				// The marker worker applies it; begin never waits for it.
 				m.queueMarkerLocked(readID, markerUpdate{at: m.now(), active: true})
 			default:
@@ -686,6 +720,10 @@ func (m *readManager) end(readID string, e *readEntry) {
 	defer m.mu.Unlock()
 	e.open--
 	e.lastEnd = m.now()
+	// The device agent counts its retention from this call end too.
+	if marker := m.readIDMarker(readID); !m.inherited[marker].IsZero() {
+		m.inherited[marker] = e.lastEnd
+	}
 	if e.err == nil {
 		select {
 		case <-e.ready:
@@ -1020,6 +1058,7 @@ func (m *readManager) sweep(now time.Time) {
 		}
 	}
 	removals := maps.Clone(m.pending)
+	due := m.dueInheritedLocked(now)
 	m.mu.Unlock()
 	for _, id := range expired {
 		m.logger.Info("read expired", "read_id", id)
@@ -1027,6 +1066,9 @@ func (m *readManager) sweep(now time.Time) {
 		// that a shutdown handoff while snapshot I/O blocks never leaves the
 		// marker of an expired read behind for the replacement helper.
 		m.removeMarkerNow(id)
+	}
+	for _, path := range due {
+		m.removeInheritedMarker(path)
 	}
 
 	m.mu.Lock()
