@@ -142,18 +142,70 @@ func TestPollTokenDialTimeoutIntervalIsKeptForLaterPolls(t *testing.T) {
 }
 
 func TestPollTokenDialTimeoutExpiryDuringBackoffSendsNoRequest(t *testing.T) {
-	srv := tokenServer(t, "")
-	rec := &dialRecorder{failures: 10, err: dialTimeout()}
-	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
-	// The first dial happens after 400 ms; the doubled interval puts the next
-	// one at 1200 ms, past the code lifetime of 1 second.
-	_, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 1}, 400*time.Millisecond)
-	if !errors.Is(err, ErrExpired) {
-		t.Fatalf("got %v", err)
-	}
-	if n := len(rec.dials()); n != 1 {
-		t.Fatalf("%d dials, want 1", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		type attempt struct {
+			method string
+			path   string
+			active bool
+			at     time.Duration
+		}
+		start := time.Now()
+		var attempts []attempt
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts = append(attempts, attempt{
+				method: req.Method,
+				path:   req.URL.Path,
+				active: req.Context() != nil && req.Context().Err() == nil,
+				at:     time.Since(start),
+			})
+			return nil, dialTimeout()
+		})
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{Transport: transport}}
+		const base = 400 * time.Millisecond
+		type result struct {
+			tok *Token
+			err error
+			at  time.Duration
+		}
+		done := make(chan result, 1)
+		go func() {
+			tok, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 1}, base)
+			done <- result{tok: tok, err: err, at: time.Since(start)}
+		}()
+
+		// The first poll happens after the base interval. The retry interval
+		// then doubles to 800 ms, which would put the next poll at 1200 ms,
+		// after the one-second grant expires. Stop just before the expiry:
+		// polling is still waiting and has made one request.
+		time.Sleep(time.Second - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case r := <-done:
+			t.Fatalf("polling returned at %v, before the grant expired at %v: %v", r.at, time.Second, r.err)
+		default:
+		}
+		if len(attempts) != 1 {
+			t.Fatalf("%d token requests before expiry, want 1: %+v", len(attempts), attempts)
+		}
+		if got := attempts[0]; got.method != http.MethodPost || got.path != "/oidc/token" || !got.active || got.at != base {
+			t.Fatalf("attempt = %+v, want an active POST /oidc/token at %v", got, base)
+		}
+
+		// The grant expires one second after the start, during the backoff.
+		r := <-done
+		if r.tok != nil || !errors.Is(r.err, ErrExpired) {
+			t.Fatalf("got token %v and error %v, want no token and ErrExpired", r.tok, r.err)
+		}
+		if r.at != time.Second {
+			t.Fatalf("polling returned at %v, want exactly %v", r.at, time.Second)
+		}
+		// Let any later timer fire: no retry may follow the expiry.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(attempts) != 1 {
+			t.Fatalf("%d token requests after expiry, want 1: %+v", len(attempts), attempts)
+		}
+	})
 }
 
 func TestPollTokenDialTimeoutCallerCancelDuringBackoffReturnsCallerError(t *testing.T) {
