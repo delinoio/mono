@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -402,7 +403,7 @@ func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
 		t.Fatalf("OpenWithDirect error = %v, want a direct ping error", err)
 	}
 
-	observer, err := pgx.Connect(ctx, dbtest.URL(t))
+	observer, err := dbfixture.Connect(ctx, dbtest.URL(t))
 	if err != nil {
 		t.Fatalf("connect observer: %v", err)
 	}
