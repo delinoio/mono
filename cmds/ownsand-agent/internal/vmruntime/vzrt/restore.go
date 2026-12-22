@@ -43,10 +43,16 @@ func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady 
 }
 
 // syncRestoreClock returns the create context error when it ends during the
-// clock RPC. A clock failure alone does not invalidate a memory restore.
+// clock RPC. A clock failure alone does not invalidate a memory restore. The
+// call's own timeout is a clock failure also when setClock then succeeds.
 func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string, setClock func(context.Context, time.Time) error) error {
 	clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	clockErr := setClock(clockCtx, time.Now())
+	// Read the deadline outcome before cancel, so that it shows whether the
+	// timeout ended before setClock returned.
+	if deadlineErr := clockCtx.Err(); clockErr == nil && errors.Is(deadlineErr, context.DeadlineExceeded) {
+		clockErr = deadlineErr
+	}
 	cancel()
 	if err := ctx.Err(); err != nil {
 		return err
