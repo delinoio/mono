@@ -346,28 +346,35 @@ const expectationFailedResponse = "HTTP/1.1 417 Expectation Failed\r\nConnection
 
 func TestClaimRejection(t *testing.T) {
 	const badRequest = "GET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+	const badRequestHTTP10 = "GET /bad HTTP/1.0\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	for _, tc := range []struct {
-		name   string
-		setup  func(o *connObserver)
-		write  string
-		wantOK bool
+		name  string
+		setup func(o *connObserver)
+		// request is the request the observer sees. The zero value means badRequest.
+		request string
+		write   string
+		wantOK  bool
 	}{
-		{"417 for the oldest pending rejected request", func(*connObserver) {}, expectationFailedResponse, true},
-		{"417 answering an HTTP/1.0 request", func(*connObserver) {}, strings.Replace(expectationFailedResponse, "HTTP/1.1", "HTTP/1.0", 1), true},
-		{"417 of another protocol version", func(*connObserver) {}, strings.Replace(expectationFailedResponse, "HTTP/1.1", "HTTP/2.0", 1), false},
-		{"short write", func(*connObserver) {}, "HTTP/1.", false},
-		{"handler still running", func(o *connObserver) { o.responding = true }, expectationFailedResponse, false},
-		{"other status", func(*connObserver) {}, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", false},
-		{"body continuation", func(*connObserver) {}, "xxHTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", false},
-		{"417 answering an HTTP/1.0 request without Connection close", func(*connObserver) {}, "HTTP/1.0 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", true},
-		{"417 without Connection close", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", false},
-		{"Connection close only in the body", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 20\r\n\r\n\r\nConnection: close\r\n", false},
-		{"Connection close is the first header", func(*connObserver) {}, "HTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", true},
-		{"already claimed", func(o *connObserver) { o.rejected = true }, expectationFailedResponse, false},
+		{"417 for the oldest pending rejected request", func(*connObserver) {}, "", expectationFailedResponse, true},
+		{"417 answering an HTTP/1.0 request", func(*connObserver) {}, badRequestHTTP10, strings.Replace(expectationFailedResponse, "HTTP/1.1", "HTTP/1.0", 1), true},
+		{"417 of another protocol version", func(*connObserver) {}, "", strings.Replace(expectationFailedResponse, "HTTP/1.1", "HTTP/2.0", 1), false},
+		{"short write", func(*connObserver) {}, "", "HTTP/1.", false},
+		{"handler still running", func(o *connObserver) { o.responding = true }, "", expectationFailedResponse, false},
+		{"other status", func(*connObserver) {}, "", "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", false},
+		{"body continuation", func(*connObserver) {}, "", "xxHTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", false},
+		{"417 answering an HTTP/1.0 request without Connection close", func(*connObserver) {}, badRequestHTTP10, "HTTP/1.0 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", true},
+		{"417 without Connection close", func(*connObserver) {}, "", "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n", false},
+		{"Connection close only in the body", func(*connObserver) {}, "", "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 20\r\n\r\n\r\nConnection: close\r\n", false},
+		{"Connection close is the first header", func(*connObserver) {}, "", "HTTP/1.1 417 Expectation Failed\r\nConnection: close\r\n\r\n", true},
+		{"already claimed", func(o *connObserver) { o.rejected = true }, "", expectationFailedResponse, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.feed([]byte(badRequest))
+			request := tc.request
+			if request == "" {
+				request = badRequest
+			}
+			o.feed([]byte(request))
 			tc.setup(o)
 			_, _, ok := o.claimRejection([]byte(tc.write))
 			if ok != tc.wantOK {
