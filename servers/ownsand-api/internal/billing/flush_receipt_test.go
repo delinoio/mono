@@ -923,10 +923,21 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	}
 }
 
-// TestFlushLogsAStaleBatchRetry: a retry of a batch that is older than the
-// receipt retention runs without the protection of a receipt that the janitor
-// may have deleted, and is logged.
-func TestFlushLogsAStaleBatchRetry(t *testing.T) {
+// purgeReceipts deletes every flush receipt, as the janitor does after the
+// receipt retention.
+func (f *proxiedFixture) purgeReceipts(t *testing.T) {
+	t.Helper()
+	if _, err := f.db.Pool.Exec(f.ctx, "DELETE FROM usage_flush_receipts"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFlushRetiresAnExpiredBatchWithoutCountingItTwice: the first attempt
+// commits but its response is lost, the janitor purges the receipt, and the
+// retry comes after the receipt retention. The retry must not add the batch
+// a second time; it retires the batch with an error log, and later batches
+// still flush.
+func TestFlushRetiresAnExpiredBatchWithoutCountingItTwice(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
 	m := f.meteringViaProxy()
@@ -936,11 +947,62 @@ func TestFlushLogsAStaleBatchRetry(t *testing.T) {
 	if err := m.Flush(ctx); err == nil {
 		t.Fatal("flush succeeded although its commit response was lost")
 	}
+	if got := f.counter(t, org1, classA, t0); got != 3 {
+		t.Fatalf("counter after the lost response = %d, want 3 (the commit succeeded)", got)
+	}
 	f.clock.Advance(billing.FlushReceiptRetention + time.Hour)
+	f.purgeReceipts(t)
+	m.Add(org1, classB, f.clock.Now(), 5)
 	if err := m.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.logText(), "billing_usage_flush_batch_stale") {
-		t.Fatal("the stale batch retry was not logged")
+	if got := f.counter(t, org1, classA, t0); got != 3 {
+		t.Fatalf("counter after the expired retry = %d, want 3 (no duplicate)", got)
+	}
+	if m.Pending() != 0 {
+		t.Fatalf("pending after the retirement = %d, want 0", m.Pending())
+	}
+	logs := f.logText()
+	if !strings.Contains(logs, "billing_usage_flush_batch_expired") {
+		t.Fatalf("the expired batch was not logged: %s", logs)
+	}
+	if strings.Contains(logs, "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the expired batch was applied instead of retired")
+	}
+	// The batch behind the expired one is written.
+	if got := f.counter(t, org1, classB, billing.WindowStart(f.clock.Now())); got != 5 {
+		t.Fatalf("counter of the later batch = %d, want 5", got)
+	}
+	// Only the later batch left a receipt: the expired one was never written.
+	if n := f.receipts(t); n != 1 {
+		t.Fatalf("receipts = %d, want 1", n)
+	}
+}
+
+// TestFlushRetriesAYoungBatchWithinRetention: a retry within the receipt
+// retention stays idempotent through the receipt of the first attempt.
+func TestFlushRetriesAYoungBatchWithinRetention(t *testing.T) {
+	t.Parallel()
+	f := newProxiedFixture(t, t0.Add(time.Minute))
+	m := f.meteringViaProxy()
+	ctx := f.ctx
+	m.Add(org1, classA, t0.Add(time.Minute), 3)
+	f.proxy.loseNext(1)
+	if err := m.Flush(ctx); err == nil {
+		t.Fatal("flush succeeded although its commit response was lost")
+	}
+	f.clock.Advance(billing.FlushBatchMaxAge - time.Minute)
+	if err := m.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.counter(t, org1, classA, t0); got != 3 {
+		t.Fatalf("counter after the retry = %d, want 3", got)
+	}
+	logs := f.logText()
+	if !strings.Contains(logs, "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the retry within the retention did not find the receipt")
+	}
+	if strings.Contains(logs, "billing_usage_flush_batch_expired") {
+		t.Fatal("a batch within the retention was retired")
 	}
 }
