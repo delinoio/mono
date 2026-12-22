@@ -14,11 +14,15 @@
 package sandruntest
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -351,6 +355,34 @@ func page[T any](items []T, size int32, token string) ([]T, string, error) {
 	next := ""
 	if end < len(items) {
 		next = strconv.Itoa(end)
+	}
+	return items[start:end], next, nil
+}
+
+// pageByID returns one page of items in ascending ID order. Its opaque token
+// names the last returned ID, so a deletion between two calls does not shift
+// the items that follow. The next token is empty when no items remain. It
+// sorts items in place.
+func pageByID[T any](items []T, id func(T) string, size int32, token string) ([]T, string, error) {
+	limit, err := listPageSize(size)
+	if err != nil {
+		return nil, "", err
+	}
+	after := ""
+	if token != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
+		last, parseErr := uuidv7.Parse(string(raw))
+		if decodeErr != nil || parseErr != nil {
+			return nil, "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
+		}
+		after = last.String()
+	}
+	slices.SortFunc(items, func(a, b T) int { return cmp.Compare(id(a), id(b)) })
+	start := sort.Search(len(items), func(i int) bool { return id(items[i]) > after })
+	end := min(start+limit, len(items))
+	next := ""
+	if end < len(items) {
+		next = base64.RawURLEncoding.EncodeToString([]byte(id(items[end-1])))
 	}
 	return items[start:end], next, nil
 }

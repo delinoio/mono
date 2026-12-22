@@ -99,7 +99,7 @@ func (d *devSessionService) ListDevSessionProfiles(_ context.Context, req *conne
 			})
 		}
 	}
-	items, next, err := page(mine, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	items, next, err := pageByID(mine, (*sandrunv1.DevSessionProfile).GetRunnerProfileId, req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
