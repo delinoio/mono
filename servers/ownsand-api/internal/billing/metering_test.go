@@ -1627,7 +1627,26 @@ func TestRunSealsAndReportsOnTheLeaseHolderOnly(t *testing.T) {
 	timing := billing.Timing{Flush: 10 * time.Millisecond, Tick: 10 * time.Millisecond, Report: time.Hour, BackoffMin: 10 * time.Millisecond, BackoffMax: time.Second}
 	var held sync.Mutex
 	isHeld := false
+	// The metering pool counts the completed outbox metrics queries. Each tick
+	// ends with that query, and without the lease nothing else runs it.
+	var ticks atomic.Int64
+	cfg := f.db.Pool.Config()
+	cfg.ConnConfig.Tracer = &tracelog.TraceLog{
+		LogLevel: tracelog.LogLevelInfo,
+		Logger: tracelog.LoggerFunc(func(_ context.Context, level tracelog.LogLevel, msg string, data map[string]any) {
+			sql, _ := data["sql"].(string)
+			if msg == "Query" && level == tracelog.LogLevelInfo && strings.Contains(sql, "array_agg(DISTINCT meter)") {
+				ticks.Add(1)
+			}
+		}),
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
 	m := f.metering(client, func(o *billing.Options) {
+		o.DB = &db.DB{Pool: pool}
 		o.Timing = &timing
 		o.Held = func() bool { held.Lock(); defer held.Unlock(); return isHeld }
 	})
@@ -1636,9 +1655,13 @@ func TestRunSealsAndReportsOnTheLeaseHolderOnly(t *testing.T) {
 	go func() { m.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 	m.Add(org1, classA, t0.Add(time.Minute), 2)
-	f.clock.Set(t0.Add(7 * time.Minute))
 	eventually(t, "counts flushed", func() bool { return f.counter(t, org1, classA, t0) == 2 })
-	time.Sleep(50 * time.Millisecond)
+	// The window can be sealed only from here on. A tick that is in progress
+	// may have started earlier, so wait for a second completion: that tick
+	// started after the flush and the clock change.
+	f.clock.Set(t0.Add(7 * time.Minute))
+	completed := ticks.Load()
+	eventually(t, "tick without the lease completed", func() bool { return ticks.Load() >= completed+2 })
 	if _, ok := f.outbox(t, org1, classA, t0); ok {
 		t.Fatal("an instance without the lease sealed")
 	}
