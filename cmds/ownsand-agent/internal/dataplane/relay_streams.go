@@ -198,6 +198,11 @@ func (r *relay) request(c *rconn, f *ownsandv1.DataFrame) {
 		return
 	}
 	go func() {
+		if done := r.requestDone; done != nil {
+			// Runs last, after finishStream, so a joiner observes the end of
+			// the worker's whole tail and not only the dispatcher's return.
+			defer done()
+		}
 		out := r.d.opts.Dispatcher.Handle(st.ctx, ops.Request{
 			Frame:     f,
 			SandboxID: g.sandboxID,

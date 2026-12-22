@@ -775,6 +775,7 @@ func TestDiskPreparationCancellation(t *testing.T) {
 		windows  = ownsandv1.GuestOs_GUEST_OS_WINDOWS
 		copyDisk = "copy disk"
 		growDisk = "grow disk"
+		typeDisk = "Windows type check"
 		copyMeta = "copy metadata"
 	)
 	for _, tc := range []struct {
@@ -788,7 +789,8 @@ func TestDiskPreparationCancellation(t *testing.T) {
 		{"Linux growth in progress", linux, []string{copyDisk, growDisk}, false},
 		{"Windows copy interrupted", windows, []string{copyDisk}, true},
 		{"Windows copy finishes as cancellation arrives", windows, []string{copyDisk}, false},
-		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, growDisk}, false},
+		{"Windows type check in progress", windows, []string{copyDisk, copyMeta, typeDisk}, false},
+		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, typeDisk, growDisk}, false},
 		{"Windows metadata copy interrupted", windows, []string{copyDisk, copyMeta}, true},
 		{"Windows metadata finishes as cancellation arrives", windows, []string{copyDisk, copyMeta}, false},
 	} {
@@ -857,6 +859,10 @@ func TestDiskPreparationCancellation(t *testing.T) {
 					return grow(path, size)
 				},
 				growVHDX: grow,
+				vhdxSubtype: func(string) (uint32, error) {
+					record(typeDisk)
+					return uint32(vhdProviderSubtypeDynamic), nil
+				},
 				grantVM: func(string, string) error {
 					t.Fatal("attempted to grant disk access after cancellation")
 					return nil

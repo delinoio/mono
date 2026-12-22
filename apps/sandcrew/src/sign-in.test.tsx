@@ -43,11 +43,15 @@ let signOutAttempts: string[];
 let failSignOut: boolean;
 let holdSignOut: Promise<void> | undefined;
 let holdSignIn: Promise<void> | undefined;
+let holdAuthentication: Promise<void> | undefined;
 let signInError: Error | undefined;
 let failToken: boolean;
 
 class FakeLogtoClient {
-  isAuthenticated = async () => authenticated;
+  isAuthenticated = async () => {
+    await holdAuthentication;
+    return authenticated;
+  };
   getIdTokenClaims = async () => ({ sub: MOCK_USER });
   getAccessToken = async () => {
     if (failToken) throw new Error("Token request failed");
@@ -173,6 +177,7 @@ beforeEach(() => {
   failSignOut = false;
   holdSignOut = undefined;
   holdSignIn = undefined;
+  holdAuthentication = undefined;
   signInError = undefined;
   failToken = false;
 });
@@ -616,3 +621,91 @@ test("does not run two sign-outs at once", async () => {
   expect(signOutAttempts).toHaveLength(1);
   expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull();
 });
+
+/** Keeps the SDK restoring the session until the returned function runs. */
+function holdRestore(): () => void {
+  let release: () => void = () => {};
+  holdAuthentication = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
+function expectRestoringStatus() {
+  expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Sign in with Delino" }),
+  ).toBeNull();
+}
+
+test.each(["/", CHAT])(
+  "shows a loading status while restoring a signed-out session (%s)",
+  async (path) => {
+    const releaseSignIn = holdNextSignIn();
+    const release = holdRestore();
+    open(path);
+    await act(async () => {});
+    expectRestoringStatus();
+    expect(signInCalls).toBe(0);
+
+    await act(async () => {
+      release();
+    });
+    await screen.findByRole("status", { name: "Signing in" });
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(signInCalls).toBe(1);
+
+    await act(async () => {
+      releaseSignIn();
+    });
+    await screen.findByRole("button", { name: "Sign in with Delino" });
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+  },
+);
+
+test.each([
+  ["the organization picker", "/"],
+  ["a session link", CHAT],
+])(
+  "shows a loading status while restoring a signed-in session on %s",
+  async (_, path) => {
+    authenticated = true;
+    const release = holdRestore();
+    open(path);
+    await act(async () => {});
+    expectRestoringStatus();
+
+    await act(async () => {
+      release();
+    });
+    if (path === CHAT) {
+      await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    } else {
+      await screen.findByRole("heading", { name: "Organizations" });
+    }
+    expect(window.location.pathname).toBe(path);
+    expect(signInCalls).toBe(0);
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
+
+test(
+  "keeps the signing-in status on the callback while the session is restored",
+  async () => {
+    await beginSignIn(CHAT);
+    const release = holdRestore();
+    open(CALLBACK);
+    await act(async () => {});
+    expect(screen.getByRole("status", { name: "Signing in" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+
+    authenticated = true;
+    await act(async () => {
+      release();
+    });
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(callbackCalls).toBe(1);
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);

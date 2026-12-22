@@ -76,8 +76,12 @@ type WorkServiceClient interface {
 	GetCapacity(context.Context, *connect.Request[v1.GetCapacityRequest]) (*connect.Response[v1.GetCapacityResponse], error)
 	// Stream request and runner changes of the organization for live views.
 	// The stream first sends every non-terminal request and runner, then
-	// `snapshot_complete`, then changes. It sends a keepalive at least every 30
-	// seconds and ends before 14 minutes; the client reconnects.
+	// `snapshot_complete`, then changes. While the stream sends no other event,
+	// it sends a keepalive at least every 30 seconds, also while the first
+	// snapshot read is still in progress. Request, runner and
+	// `snapshot_complete` events restart this interval, so a stream that keeps
+	// receiving events can go without a keepalive. It ends before 14 minutes;
+	// the client reconnects.
 	WatchQueue(context.Context, *connect.Request[v1.WatchQueueRequest]) (*connect.ServerStreamForClient[v1.WatchQueueResponse], error)
 }
 
@@ -215,8 +219,12 @@ type WorkServiceHandler interface {
 	GetCapacity(context.Context, *connect.Request[v1.GetCapacityRequest]) (*connect.Response[v1.GetCapacityResponse], error)
 	// Stream request and runner changes of the organization for live views.
 	// The stream first sends every non-terminal request and runner, then
-	// `snapshot_complete`, then changes. It sends a keepalive at least every 30
-	// seconds and ends before 14 minutes; the client reconnects.
+	// `snapshot_complete`, then changes. While the stream sends no other event,
+	// it sends a keepalive at least every 30 seconds, also while the first
+	// snapshot read is still in progress. Request, runner and
+	// `snapshot_complete` events restart this interval, so a stream that keeps
+	// receiving events can go without a keepalive. It ends before 14 minutes;
+	// the client reconnects.
 	WatchQueue(context.Context, *connect.Request[v1.WatchQueueRequest], *connect.ServerStream[v1.WatchQueueResponse]) error
 }
 

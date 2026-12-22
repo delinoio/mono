@@ -192,6 +192,81 @@ func TestCursorWaitsAndKeepalive(t *testing.T) {
 	}
 }
 
+// The timer and the change signal of a cursor can both be ready when Next
+// resumes, and no test can force which one select picks. These cases call the
+// timer branch directly, with the event already in the log.
+func TestCursorExpiredKeepalivePrefersReadyEvent(t *testing.T) {
+	// idle returns a log and a cursor that read the started event and found
+	// nothing else.
+	idle := func(t *testing.T) (*Log, *Cursor) {
+		t.Helper()
+		l := New("e", 8)
+		l.Start(time.Now())
+		c := l.Cursor(0, 0)
+		if ev, err := c.Next(t.Context(), 0); err != nil || ev.GetStarted() == nil {
+			t.Fatalf("started: %v %v", ev, err)
+		}
+		if ev, _ := c.TryNext(); ev != nil {
+			t.Fatalf("event of an idle log: %v", ev)
+		}
+		return l, c
+	}
+	expire := func(t *testing.T, c *Cursor) *ownsandv1.ExecEvent {
+		t.Helper()
+		ev, err := c.expire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+
+	t.Run("output", func(t *testing.T) {
+		l, c := idle(t)
+		l.WriteStdout([]byte("abc"))
+		if ev := expire(t, c); string(ev.GetStdout().GetData()) != "abc" {
+			t.Fatalf("expired with ready stdout: %v", ev)
+		}
+		if ev := expire(t, c); ev.GetKeepalive() == nil {
+			t.Fatalf("expired after the output: %v", ev)
+		}
+	})
+	t.Run("truncation", func(t *testing.T) {
+		l, c := idle(t)
+		l.WriteStdout([]byte("0123456789"))
+		if ev := expire(t, c); ev.GetOutputTruncated().GetStdoutOffset() != 2 {
+			t.Fatalf("expired with a ready gap: %v", ev)
+		}
+	})
+	t.Run("final", func(t *testing.T) {
+		l, c := idle(t)
+		l.Finish(exited(3), time.Now())
+		if ev := expire(t, c); ev.GetExited().GetExitCode() != 3 || !c.Done() {
+			t.Fatalf("expired with a ready final event: %v", ev)
+		}
+		if ev, err := c.Next(t.Context(), time.Nanosecond); ev != nil || !errors.Is(err, io.EOF) {
+			t.Fatalf("after the final event: %v %v", ev, err)
+		}
+	})
+	t.Run("idle", func(t *testing.T) {
+		_, c := idle(t)
+		if ev := expire(t, c); ev.GetKeepalive() == nil {
+			t.Fatalf("expired while idle: %v", ev)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		l, c := idle(t)
+		l.WriteStdout([]byte("abc"))
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if ev, err := c.expire(ctx); ev != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("expired and canceled: %v %v", ev, err)
+		}
+		if stdout, _ := c.Offsets(); stdout != 0 {
+			t.Fatalf("stdout offset %d after cancellation", stdout)
+		}
+	})
+}
+
 func TestApplyDeduplicatesAndFillsGaps(t *testing.T) {
 	l := New("e", 64)
 	now := time.Now()

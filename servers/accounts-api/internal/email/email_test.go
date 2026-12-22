@@ -9,12 +9,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -512,8 +514,9 @@ func TestResendErrorKind(t *testing.T) {
 		timeout time.Duration
 		// send builds the send context and returns a cleanup.
 		ctx func() (context.Context, func())
-		// closeServer closes the server before the send.
-		closeServer bool
+		// refuseDial fails the connect in the client transport, so the case
+		// never depends on a local port staying unused.
+		refuseDial bool
 		// cancelInFlight cancels the send after the HTTP handler starts.
 		cancelInFlight bool
 		// observeBodyRead requires that the client received the bodyStatus response and
@@ -645,12 +648,9 @@ func TestResendErrorKind(t *testing.T) {
 			},
 		},
 		{
-			name: "connection refused",
-			want: "network",
-			handler: func(chan struct{}) http.HandlerFunc {
-				return respond(http.StatusOK, `{"id":"e1"}`, nil)
-			},
-			closeServer: true,
+			name:       "connection refused",
+			want:       "network",
+			refuseDial: true,
 		},
 		{
 			name:     "rate limited",
@@ -696,16 +696,13 @@ func TestResendErrorKind(t *testing.T) {
 					signalEntry()
 					<-block
 				}
-			} else {
+			} else if tc.handler != nil {
 				handler = tc.handler(block)
 			}
 			// close(block) is deferred after srv.Close, so it runs first.
 			srv := httptest.NewServer(handler)
 			defer srv.Close()
 			defer close(block)
-			if tc.closeServer {
-				srv.Close()
-			}
 			var logs bytes.Buffer
 			cfg := email.ResendConfig{APIKey: "k", From: "billing@delino.io", BaseURL: srv.URL, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
 			var recorder *bodyReadRecorder
@@ -715,6 +712,16 @@ func TestResendErrorKind(t *testing.T) {
 					recorder = &bodyReadRecorder{base: http.DefaultTransport}
 					cfg.Client.Transport = recorder
 				}
+			}
+			var dialed atomic.Bool
+			if tc.refuseDial {
+				cfg.BaseURL = "http://resend.invalid"
+				cfg.Client = &http.Client{Transport: &http.Transport{
+					DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+						dialed.Store(true)
+						return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+					},
+				}}
 			}
 			sender, err := email.NewResend(cfg)
 			if err != nil {
@@ -764,6 +771,9 @@ func TestResendErrorKind(t *testing.T) {
 				if status != wantStatus || !readEntered || readErr == nil {
 					t.Fatalf("response status = %d, body read entered = %t, body read error = %v; want a %d response and a body read aborted by the client timeout", status, readEntered, readErr, wantStatus)
 				}
+			}
+			if tc.refuseDial && !dialed.Load() {
+				t.Fatal("the send did not reach the injected dial failure")
 			}
 			if err == nil || errors.Is(err, email.ErrAcceptanceUnknown) == tc.rejected || strings.Contains(err.Error(), recipient) {
 				t.Fatalf("Send() error = %v", err)

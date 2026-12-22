@@ -84,9 +84,22 @@ func (h *harness) call(name string, args map[string]any, out any) (string, bool)
 
 func (h *harness) callContext(ctx context.Context, name string, args map[string]any, out any) (string, bool) {
 	h.t.Helper()
+	return h.callContextT(h.t, ctx, name, args, out)
+}
+
+// callT is call, but it reports failures on t instead of the test that created
+// the harness. A subtest passes its own t so that a failed call ends only that
+// subtest. The session and its cleanup stay with the harness's test.
+func (h *harness) callT(t *testing.T, name string, args map[string]any, out any) (string, bool) {
+	t.Helper()
+	return h.callContextT(t, context.Background(), name, args, out)
+}
+
+func (h *harness) callContextT(t *testing.T, ctx context.Context, name string, args map[string]any, out any) (string, bool) {
+	t.Helper()
 	res, err := h.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
-		h.t.Fatalf("%s: %v", name, err)
+		t.Fatalf("%s: %v", name, err)
 	}
 	var text strings.Builder
 	for _, c := range res.Content {
@@ -98,7 +111,7 @@ func (h *harness) callContext(ctx context.Context, name string, args map[string]
 		reflect.ValueOf(out).Elem().SetZero()
 		b, _ := json.Marshal(res.StructuredContent)
 		if err := json.Unmarshal(b, out); err != nil {
-			h.t.Fatalf("%s: decode %s: %v", name, b, err)
+			t.Fatalf("%s: decode %s: %v", name, b, err)
 		}
 	}
 	return text.String(), res.IsError

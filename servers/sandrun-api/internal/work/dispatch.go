@@ -229,7 +229,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 		return err
 	}
 	uncovered := e.uncovered(queued, runners)
-	reclaimed := false
+	reclaim := reclaimNone
 requests:
 	for _, req := range uncovered {
 		if ctx.Err() != nil {
@@ -271,8 +271,8 @@ requests:
 			// The next pass reloads the link, profiles and queue.
 			return nil
 		}
-		if res == createUnavailable && !reclaimed {
-			reclaimed = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, p.ID)
+		if res == createUnavailable && reclaim == reclaimNone {
+			reclaim = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, p.ID)
 		}
 		if res == createStalled {
 			// OwnSand did not answer in time: end this organization's pass,
@@ -1185,6 +1185,21 @@ func (e *Engine) requeueTx(ctx context.Context, tx pgx.Tx, requestID string) err
 	return nil
 }
 
+// reclaimResult is what a reclamation attempt leaves for the rest of its
+// pass.
+type reclaimResult int
+
+const (
+	// reclaimNone: no warm runner was deleted; a later rejected request of
+	// the pass may try again.
+	reclaimNone reclaimResult = iota
+	// reclaimDone: the pass deleted its one warm runner.
+	reclaimDone
+	// reclaimDeferred: the deletion order could not be established, so the
+	// pass deletes no warm runner.
+	reclaimDeferred
+)
+
 // reclaimWarmForDemand reclaims a warm runner after OwnSand had no capacity
 // for req, but only while req still needs capacity. The pass read its queue
 // and runner snapshot before the create call, which can take up to
@@ -1194,20 +1209,20 @@ func (e *Engine) requeueTx(ctx context.Context, tx pgx.Tx, requestID string) err
 // uncovered requests. The candidates still come from the pass's snapshot;
 // the reclaim rechecks each one under locks. If a read fails, it reclaims
 // nothing; a later pass repeats the attempt.
-func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, profileID string) bool {
+func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, profileID string) reclaimResult {
 	current, err := e.queue(ctx, orgID)
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "queue_read_failed"), slog.Any("error", err))
-		return false
+		return reclaimNone
 	}
 	open, err := e.openRunners(ctx, orgID)
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "runner_read_failed"), slog.Any("error", err))
-		return false
+		return reclaimNone
 	}
 	if !slices.ContainsFunc(e.uncovered(current, open), func(r *Request) bool { return r.ID == req.ID }) {
 		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
-		return false
+		return reclaimNone
 	}
 	return e.reclaimWarm(ctx, queued, runners, profileID)
 }
@@ -1215,34 +1230,49 @@ func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Re
 // reclaimWarm deletes one warm runner of another profile after OwnSand had
 // no capacity: the one of the lowest priority profile first, then the
 // oldest. The warm runners of a runner pool of a WarmReclaimer kind count
-// too (see warmPoolRunners). It reports whether it deleted one.
-func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*Runner, profileID string) bool {
+// too (see warmPoolRunners). A deleted profile's runner goes first. When the
+// priority of a candidate cannot be read for another reason, the order is
+// unknown and no runner is deleted.
+func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*Runner, profileID string) reclaimResult {
 	type candidate struct {
 		r    *Runner
 		prio sandrunv1.Priority
 	}
 	var cands []candidate
 	prios := map[string]sandrunv1.Priority{}
-	priority := func(r *Runner) sandrunv1.Priority {
+	priority := func(r *Runner) (sandrunv1.Priority, error) {
 		if prio, ok := prios[r.ProfileID]; ok {
-			return prio
+			return prio, nil
 		}
-		prio := sandrunv1.Priority_PRIORITY_LOW + 1 // a deleted profile goes first
-		if p, err := e.profiles.Get(ctx, e.svc.DB.Pool, r.OrganizationID, r.ProfileID); err == nil {
+		var prio sandrunv1.Priority
+		p, err := e.profiles.Get(ctx, e.svc.DB.Pool, r.OrganizationID, r.ProfileID)
+		switch {
+		case err == nil:
 			prio = p.Priority
+		case isCode(err, connect.CodeNotFound):
+			prio = sandrunv1.Priority_PRIORITY_LOW + 1 // a deleted profile goes first
+		default:
+			return 0, err
 		}
 		prios[r.ProfileID] = prio
-		return prio
+		return prio, nil
 	}
+	var warm []*Runner
 	for _, r := range runners {
-		if r.ProfileID != profileID && r.State == runWarm && r.RequestID == "" {
-			cands = append(cands, candidate{r, priority(r)})
+		if r.State == runWarm && r.RequestID == "" {
+			warm = append(warm, r)
 		}
 	}
-	for _, r := range e.warmPoolRunners(queued, runners) {
-		if r.ProfileID != profileID {
-			cands = append(cands, candidate{r, priority(r)})
+	for _, r := range append(warm, e.warmPoolRunners(queued, runners)...) {
+		if r.ProfileID == profileID {
+			continue
 		}
+		prio, err := priority(r)
+		if err != nil {
+			e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("runner_id", r.ID), slog.String("profile_id", r.ProfileID), slog.String("reason", "priority_read_failed"), slog.Any("error", err))
+			return reclaimDeferred
+		}
+		cands = append(cands, candidate{r, prio})
 	}
 	// Priority values grow from HIGH (1) to LOW (3): the larger value is the
 	// lower priority. Equal priorities go oldest first.
@@ -1269,12 +1299,12 @@ func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*
 			}
 		} else if _, err := e.deleteRunner(ctx, best.OrganizationID, best.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED, 0); err != nil {
 			e.svc.Logger.WarnContext(ctx, "warm_reclaim_failed", slog.String("runner_id", best.ID), slog.Any("error", err))
-			return false
+			return reclaimNone
 		}
 		best.State = runDeleting
-		return true
+		return reclaimDone
 	}
-	return false
+	return reclaimNone
 }
 
 // warmPoolRunners returns the warm runners of the runner pools of the

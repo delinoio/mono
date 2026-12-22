@@ -318,17 +318,93 @@ func TestFakeAgentLateResultOfClosedStreamIsDropped(t *testing.T) {
 	// the stream preserves the order of its envelopes.
 	a.answerOn(a.channel(), commandAnswer("fresh"), a.commandHook())
 	a.Heartbeat(99)
+	if err := checkOnlyFreshResult(h.tryNext); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkOnlyFreshResult reads envelopes from next until the heartbeat with
+// sequence 99, and requires that the heartbeat arrives on stream 2 after
+// exactly one command result, with the ID "fresh", on stream 2. Every command
+// result counts, also one with an empty ID. The caller reports the error as a
+// test failure.
+func checkOnlyFreshResult(next func() (streamEnvelope, bool)) error {
+	fresh := 0
 	for {
-		got := h.next()
-		if id := got.env.GetCommandResult().GetCommandId(); id != "" {
-			if id != "fresh" || got.stream != 2 {
-				t.Fatalf("command result %q on stream %d, want only %q on stream 2", id, got.stream, "fresh")
+		got, ok := next()
+		if !ok {
+			return fmt.Errorf("timed out waiting for heartbeat 99 with %d %q results", fresh, "fresh")
+		}
+		if result := got.env.GetCommandResult(); result != nil {
+			if id := result.GetCommandId(); id != "fresh" || got.stream != 2 {
+				return fmt.Errorf("command result %q on stream %d, want only %q on stream 2", id, got.stream, "fresh")
+			}
+			fresh++
+			if fresh > 1 {
+				return fmt.Errorf("command result %q delivered more than once", "fresh")
 			}
 			continue
 		}
 		if got.env.GetHeartbeat().GetSequence() == 99 {
-			break
+			if got.stream != 2 {
+				return fmt.Errorf("heartbeat 99 on stream %d, want stream 2", got.stream)
+			}
+			if fresh != 1 {
+				return fmt.Errorf("heartbeat 99 arrived after %d %q results, want one", fresh, "fresh")
+			}
+			return nil
 		}
+	}
+}
+
+// Each invalid sequence of envelopes fails the replacement result assertion.
+func TestFakeAgentFreshResultCheckRejectsInvalidSequences(t *testing.T) {
+	t.Parallel()
+
+	result := func(stream int, id string) streamEnvelope {
+		return streamEnvelope{stream: stream, env: &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{
+			CommandResult: &ownsandv1.AgentCommandResult{CommandId: id},
+		}}}
+	}
+	marker := func(stream int) streamEnvelope {
+		return streamEnvelope{stream: stream, env: &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{
+			Heartbeat: &ownsandv1.Heartbeat{Sequence: 99},
+		}}}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		envelopes []streamEnvelope
+		want      string // empty for a valid sequence
+	}{
+		{"one fresh result", []streamEnvelope{result(2, "fresh"), marker(2)}, ""},
+		{"heartbeat alone", []streamEnvelope{marker(2)}, "after 0"},
+		{"duplicate result", []streamEnvelope{result(2, "fresh"), result(2, "fresh"), marker(2)}, "more than once"},
+		{"empty ID", []streamEnvelope{result(2, ""), result(2, "fresh"), marker(2)}, `result "" on stream 2`},
+		{"other ID", []streamEnvelope{result(2, "late"), result(2, "fresh"), marker(2)}, `result "late" on stream 2`},
+		{"result on stream 1", []streamEnvelope{result(1, "fresh"), marker(2)}, `result "fresh" on stream 1`},
+		{"heartbeat on stream 1", []streamEnvelope{result(2, "fresh"), marker(1)}, "heartbeat 99 on stream 1"},
+		{"no heartbeat", []streamEnvelope{result(2, "fresh")}, "timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			queue := tc.envelopes
+			err := checkOnlyFreshResult(func() (streamEnvelope, bool) {
+				if len(queue) == 0 {
+					return streamEnvelope{}, false
+				}
+				got := queue[0]
+				queue = queue[1:]
+				return got, true
+			})
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("error = %v, want nil", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 }
 

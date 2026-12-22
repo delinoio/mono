@@ -12613,7 +12613,7 @@ describe("confirmation dialog requests", () => {
         await act(async () => calls[0].settle());
         await waitFor(() => expect(onListRefresh).toHaveBeenCalled());
         expect(window.location.pathname).toBe("/");
-        if (method === "RemoveMember") expect(reset).not.toHaveBeenCalled();
+        if (method === "RemoveMember") expect(reset).toHaveBeenCalledTimes(3);
       } finally {
         await act(async () => releaseList());
       }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -214,6 +215,37 @@ type relayGate struct {
 	// claimed is set by the handler, which then owns the call, or by the
 	// release of a call whose handler never ran.
 	claimed atomic.Bool
+	// cancelMu guards cancelErr.
+	cancelMu sync.Mutex
+	// cancelErr is the context error that the release of the gate decided for
+	// the call (context.Canceled or context.DeadlineExceeded), or nil while no
+	// release has decided. The release stores it before it claims the gate, so
+	// a handler that loses the claim to the release reads it under cancelMu
+	// and returns the status that the release logs.
+	cancelErr error
+}
+
+// decideCancellation records the context error that the release of the gate
+// logs for the call, and returns it. It evaluates the RPC context and the
+// call deadline once, so that the response and the log record cannot differ
+// when the deadline passes while the release closes the stream.
+func (g *relayGate) decideCancellation(ctx context.Context, now time.Time) error {
+	err := ctx.Err()
+	if !now.Before(g.deadline) {
+		err = context.DeadlineExceeded
+	}
+	g.cancelMu.Lock()
+	g.cancelErr = err
+	g.cancelMu.Unlock()
+	return err
+}
+
+// decidedCancellation returns the context error that decideCancellation
+// stored, or nil if the release has not decided.
+func (g *relayGate) decidedCancellation() error {
+	g.cancelMu.Lock()
+	defer g.cancelMu.Unlock()
+	return g.cancelErr
 }
 
 type (
@@ -322,18 +354,21 @@ func (p *DataPlane) responseWriteDeadline(streamType connect.StreamType, started
 // went away or the body did not decode. The agent sees a stream close and no
 // request payload.
 func (p *DataPlane) releaseGate(ctx context.Context, g *relayGate, procedure string, info *rpcInfo, logs *logInterceptor, start time.Time) {
+	// Connect does not pass body read or decode errors to the gate. Decide
+	// the RPC context error unless the upload deadline has expired, and store
+	// it before the claim: a handler that loses the claim to this release
+	// sees the claim only after the store, and returns the same status that
+	// this release logs, even if the deadline passes while the stream closes.
+	err := g.decideCancellation(ctx, time.Now())
 	if g.claimed.Swap(true) {
 		return
+	}
+	if hook := p.duringRelayGateRelease.Load(); hook != nil {
+		(*hook)(g)
 	}
 	// The RPC has ended, so its response writer must not be used any more
 	// (net/http reuses it); the read deadline ends with the request.
 	g.call.stream.Close(true)
-	// Connect does not pass body read or decode errors to the gate. Record
-	// the RPC context error unless the upload deadline has expired.
-	err := ctx.Err()
-	if !time.Now().Before(g.deadline) {
-		err = context.DeadlineExceeded
-	}
 	ctx = context.WithoutCancel(ctx)
 	p.logCall(ctx, g.call, err)
 	info.mu.Lock()
@@ -453,16 +488,25 @@ func admissionContextError(ctx context.Context) error {
 // The release of the gate (releaseGate) claims it when the RPC context ends
 // before the handler runs; it closes the stream, without a request frame,
 // and logs the call with the context error, or deadline_exceeded once the
-// call deadline passed. The handler returns the same status, so that the
-// response and the RPC log record agree. A claim that fails while the
-// context is live is a second claim by the handler, which is a bug: it
-// returns internal.
+// call deadline passed. The release decides that error once, before it
+// claims the gate, and the handler returns the stored decision, so that the
+// response and the RPC log record agree even if the call deadline passes
+// while the release closes the stream. A claim that fails while no release
+// decided and the context is live is a second claim by the handler, which is
+// a bug: it returns internal. A second claim after the context ended, before
+// its release decided, evaluates the context and the deadline itself.
 func lostGateError(ctx context.Context, g *relayGate) error {
-	cerr := ctx.Err()
+	cerr := g.decidedCancellation()
 	if cerr == nil {
-		return connect.NewError(connect.CodeInternal, errors.New("the relay call is already taken"))
+		cerr = ctx.Err()
+		if cerr == nil {
+			return connect.NewError(connect.CodeInternal, errors.New("the relay call is already taken"))
+		}
+		if !time.Now().Before(g.deadline) {
+			cerr = context.DeadlineExceeded
+		}
 	}
-	if !time.Now().Before(g.deadline) || errors.Is(cerr, context.DeadlineExceeded) {
+	if errors.Is(cerr, context.DeadlineExceeded) {
 		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request deadline passed before the relay handler took the call"))
 	}
 	return connect.NewError(connect.CodeCanceled, errors.New("the request was canceled before the relay handler took the call"))
@@ -633,6 +677,15 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 		// Replacement can occur after Next, during a send or credit return.
 		if c.stream.Replaced() {
 			err = c.responseError(ctx, err)
+		}
+		if rotated && err == nil {
+			// The caller can still leave before the meter counts the call,
+			// so the meter interceptor takes the final result and writes the
+			// relay_rpc record with it.
+			if rotation := relayRotationFrom(ctx); rotation != nil {
+				rotation.logCall = func(err error) { p.logCall(ctx, c, err) }
+				return
+			}
 		}
 		p.logCall(ctx, c, err)
 	}()
