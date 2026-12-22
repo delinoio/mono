@@ -803,6 +803,136 @@ func TestRunnerProfileLinuxWorkspaceParentLimit(t *testing.T) {
 	assertStoredPath("/home/dev/work")
 }
 
+// macOSSyncWorkspacePath returns `/System/Volumes/Data/private/tmp` followed
+// by four 228-byte ASCII parents and the leaf. A 10-byte leaf makes a path of
+// 959 UTF-8 bytes, the macOS workspace limit.
+func macOSSyncWorkspacePath(leaf string) string {
+	path := "/System/Volumes/Data/private/tmp"
+	for _, c := range "abcd" {
+		path += "/" + strings.Repeat(string(c), 228)
+	}
+	return path + "/" + leaf
+}
+
+// TestRunnerProfileMacOSWorkspacePathLimit: the macOS guest looks a path up
+// in a buffer of 1,024 bytes that includes the NUL, and sync appends up to 64
+// bytes of sibling suffix to the workspace path, so create and update return
+// invalid_argument for workspace_path above 959 UTF-8 bytes and name the limit.
+// Linux keeps 1,024 bytes, and an admin can replace a saved over-limit macOS
+// path in one update.
+func TestRunnerProfileMacOSWorkspacePathLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	macDev := func(name, path string) *sandrunv1.RunnerProfile {
+		profile := linuxDevProfile()
+		profile.Name, profile.WorkspacePath = name, path
+		profile.GuestOs = sandrunv1.GuestOs_GUEST_OS_MACOS
+		profile.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_MACOS}
+		return profile
+	}
+	create := func(profile *sandrunv1.RunnerProfile) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: w.org.ID, Profile: profile,
+		}))
+	}
+	wantLimitError := func(what string, err error) {
+		t.Helper()
+		wantCode(t, what, err, connect.CodeInvalidArgument)
+		if !strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "959 UTF-8 bytes") {
+			t.Fatalf("%s error does not name the workspace_path limit: %v", what, err)
+		}
+	}
+
+	leaf959 := strings.Repeat("l", 10)
+	for _, leaf := range []string{strings.Repeat("l", 11), strings.Repeat("l", 9) + "é"} {
+		path := macOSSyncWorkspacePath(leaf)
+		if len(path) != 960 {
+			t.Fatalf("fixture has %d bytes, want 960", len(path))
+		}
+		_, err := create(macDev("mac-dev", path))
+		wantLimitError("create with 960 bytes", err)
+	}
+	if len(macOSSyncWorkspacePath(leaf959)) != 959 {
+		t.Fatal("fixture is not 959 bytes")
+	}
+	// Creating a profile with the same name confirms the rejected creates did not save one.
+	created, err := create(macDev("mac-dev", macOSSyncWorkspacePath(leaf959)))
+	if err != nil {
+		t.Fatalf("create with 959 bytes: %v", err)
+	}
+	id := created.Msg.GetProfile().GetRunnerProfileId()
+
+	update := func(id, path string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+			Profile:    &sandrunv1.RunnerProfile{WorkspacePath: path},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"workspace_path"}},
+		}))
+	}
+	assertStoredPath := func(id, want string) {
+		t.Helper()
+		got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path := got.Msg.GetProfile().GetWorkspacePath(); path != want {
+			t.Fatalf("stored workspace path = %q, want %q", path, want)
+		}
+	}
+	assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+
+	for _, leaf := range []string{strings.Repeat("l", 11), strings.Repeat("l", 9) + "é"} {
+		_, err = update(id, macOSSyncWorkspacePath(leaf))
+		wantLimitError("update with 960 bytes", err)
+		assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+	}
+
+	// Simulate a profile saved with the 1,008 byte workspace that the
+	// 1,024 byte total limit accepted before the macOS limit existed.
+	seeded := "/" + strings.Repeat("a", 249) + "/" + strings.Repeat("b", 249) + "/" + strings.Repeat("c", 249) + "/" + strings.Repeat("d", 249) + "/project"
+	if len(seeded) != 1008 {
+		t.Fatalf("seeded fixture has %d bytes, want 1008", len(seeded))
+	}
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET workspace_path = $2 WHERE runner_profile_id = $1", id, seeded); err != nil {
+		t.Fatal(err)
+	}
+	// The saved profile stays visible.
+	assertStoredPath(id, seeded)
+	// One update replaces the over-limit path.
+	repaired, err := update(id, macOSSyncWorkspacePath(leaf959))
+	if err != nil || repaired.Msg.GetProfile().GetWorkspacePath() != macOSSyncWorkspacePath(leaf959) {
+		t.Fatalf("repair workspace path: %v (%v)", repaired, err)
+	}
+	assertStoredPath(id, macOSSyncWorkspacePath(leaf959))
+
+	// Linux keeps the 1,024 byte total limit: 1,024 bytes pass, 1,025 do not.
+	linux1024 := linuxDevProfile()
+	linux1024.Name, linux1024.WorkspacePath = "linux-1024", macOSSyncWorkspacePath(strings.Repeat("l", 75))
+	if len(linux1024.WorkspacePath) != 1024 {
+		t.Fatalf("Linux fixture has %d bytes, want 1024", len(linux1024.WorkspacePath))
+	}
+	linuxCreated, err := create(linux1024)
+	if err != nil {
+		t.Fatalf("Linux create with 1024 bytes: %v", err)
+	}
+	linuxID := linuxCreated.Msg.GetProfile().GetRunnerProfileId()
+	assertStoredPath(linuxID, linux1024.WorkspacePath)
+	_, err = update(linuxID, macOSSyncWorkspacePath(strings.Repeat("l", 76)))
+	wantCode(t, "Linux update with 1025 bytes", err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "invalid workspace_path") {
+		t.Fatalf("Linux update error does not name workspace_path: %v", err)
+	}
+	assertStoredPath(linuxID, linux1024.WorkspacePath)
+	linux1025 := linuxDevProfile()
+	linux1025.Name, linux1025.WorkspacePath = "linux-1025", macOSSyncWorkspacePath(strings.Repeat("l", 76))
+	_, err = create(linux1025)
+	wantCode(t, "Linux create with 1025 bytes", err, connect.CodeInvalidArgument)
+}
+
 // Two updates of different masked fields of one profile that overlap both
 // stay applied.
 func TestRunnerProfileConcurrentUpdates(t *testing.T) {
