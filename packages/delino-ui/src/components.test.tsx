@@ -3060,6 +3060,11 @@ describe("Select", () => {
         return <SelectOption value="a">{label}</SelectOption>;
       }
 
+      // Ignores the options it receives and renders one for another value.
+      function OtherRow(_: { children?: React.ReactNode }) {
+        return <SelectOption value="b">Other row</SelectOption>;
+      }
+
       async function closeList(trigger: HTMLElement) {
         await act(async () => {
           fireEvent.keyDown(document.activeElement as Element, {
@@ -3197,6 +3202,179 @@ describe("Select", () => {
 
         rerender(picker(true));
         expect(trigger.textContent).toBe("Input label");
+      });
+
+      function hiddenValue(container: HTMLElement) {
+        return container.querySelector<HTMLInputElement>("input[name='choice']")
+          ?.value;
+      }
+
+      test.each([
+        {
+          wrapper: "renders nothing",
+          children: (
+            <Section active={false}>
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Section>
+          ),
+          rows: [],
+        },
+        {
+          wrapper: "renders only an unmatched row",
+          children: (
+            <OtherRow>
+              <SelectOption value="a">Discarded label</SelectOption>
+            </OtherRow>
+          ),
+          rows: ["Other row"],
+        },
+      ])(
+        "shows the value after mount when the wrapper $wrapper",
+        async ({ children, rows }) => {
+          const onValueChange = rs.fn();
+          const { container } = render(
+            <Select
+              label="Choice"
+              name="choice"
+              value="a"
+              onValueChange={onValueChange}
+            >
+              {children}
+            </Select>,
+          );
+          const trigger = screen.getByRole("combobox", { name: "Choice" });
+          expect(trigger.textContent).toBe("a");
+
+          await act(async () => {
+            fireEvent.click(trigger);
+          });
+          expect(trigger.getAttribute("aria-expanded")).toBe("true");
+          const options = screen.queryAllByRole("option");
+          expect(options.map((option) => option.textContent)).toEqual(rows);
+          expect(
+            options.filter(
+              (option) => option.getAttribute("aria-selected") === "true",
+            ),
+          ).toEqual([]);
+          expect(trigger.textContent).toBe("a");
+
+          await closeList(trigger);
+          expect(trigger.textContent).toBe("a");
+          expect(hiddenValue(container)).toBe("a");
+          expect(onValueChange).not.toHaveBeenCalled();
+        },
+      );
+
+      test("follows a rendered replacement that appears and disappears while closed", () => {
+        const onValueChange = rs.fn();
+        function picker(replaced: boolean) {
+          return (
+            <Select
+              label="Choice"
+              name="choice"
+              value="a"
+              onValueChange={onValueChange}
+            >
+              <Section active={false}>
+                <SelectOption value="a">Discarded label</SelectOption>
+              </Section>
+              <Section active={replaced}>
+                <SelectOption value="a">Replacement label</SelectOption>
+              </Section>
+            </Select>
+          );
+        }
+        const { container, rerender } = render(picker(false));
+        const trigger = screen.getByRole("combobox", { name: "Choice" });
+        expect(trigger.textContent).toBe("a");
+
+        rerender(picker(true));
+        expect(trigger.textContent).toBe("Replacement label");
+
+        rerender(picker(false));
+        expect(trigger.textContent).toBe("a");
+        expect(trigger.getAttribute("aria-expanded")).toBe("false");
+        expect(hiddenValue(container)).toBe("a");
+        expect(onValueChange).not.toHaveBeenCalled();
+      });
+
+      test("keeps the label of the items list for a dropped input option", () => {
+        render(
+          <>
+            <Select
+              label="Listed"
+              value="a"
+              items={[
+                {
+                  type: "group",
+                  items: [{ value: "a", label: "Items label" }],
+                },
+              ]}
+            >
+              <Section active={false}>
+                <SelectOption value="a">Discarded label</SelectOption>
+              </Section>
+            </Select>
+            <Select
+              label="Unlisted"
+              value="a"
+              items={[{ value: "b", label: "Other" }]}
+            >
+              <Section active={false}>
+                <SelectOption value="a">Discarded label</SelectOption>
+              </Section>
+            </Select>
+          </>,
+        );
+        expect(
+          screen.getByRole("combobox", { name: "Listed" }).textContent,
+        ).toBe("Items label");
+        expect(
+          screen.getByRole("combobox", { name: "Unlisted" }).textContent,
+        ).toBe("a");
+      });
+
+      test("keeps the input label in server markup until the hydrated copy mounts", async () => {
+        const element = (
+          <>
+            <Select label="Choice" value="a">
+              <Section active={false}>
+                <SelectOption value="a">Input label</SelectOption>
+              </Section>
+            </Select>
+            <Select
+              label="Resolved"
+              value="a"
+              itemToLabel={(value) => `Resolved ${value}`}
+            >
+              <Section active={false}>
+                <SelectOption value="a">Input label</SelectOption>
+              </Section>
+            </Select>
+          </>
+        );
+        const container = document.createElement("div");
+        container.innerHTML = renderToString(element);
+        document.body.append(container);
+        const serverLabels = [
+          ...container.querySelectorAll(".dui-select-value"),
+        ].map((node) => node.textContent);
+        expect(serverLabels).toEqual(["Input label", "Resolved a"]);
+
+        const errors = rs.spyOn(console, "error");
+        try {
+          render(element, { container, hydrate: true });
+          await act(async () => {});
+          expect(errors).not.toHaveBeenCalled();
+        } finally {
+          errors.mockRestore();
+        }
+        expect(
+          screen.getByRole("combobox", { name: "Choice" }).textContent,
+        ).toBe("a");
+        expect(
+          screen.getByRole("combobox", { name: "Resolved" }).textContent,
+        ).toBe("Resolved a");
       });
 
       test("follows a label change of a wrapped option while the list is closed", () => {

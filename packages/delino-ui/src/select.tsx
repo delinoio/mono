@@ -139,6 +139,14 @@ export function Select({
                               inferred={optionTriggerText(inferred)}
                               sdkLabel={state.label}
                               listedOptions={listedOptions}
+                              inItems={
+                                rootProps.items != null &&
+                                itemsListValue(
+                                  rootProps.items,
+                                  state.value,
+                                  rootProps.itemToValue,
+                                )
+                              }
                               open={trigger.open}
                             />
                           );
@@ -485,6 +493,30 @@ function optionTriggerText(
   return label === "" && option.label != null ? undefined : label;
 }
 
+/**
+ * Whether the `items` list has an entry for the value, compared by the item
+ * identity that the UI SDK uses to label it.
+ */
+function itemsListValue(
+  items: NonNullable<SingleSelectProps["items"]>,
+  value: string,
+  itemToValue: ((value: string) => string) | undefined,
+): boolean {
+  const identity = (itemValue: string) => itemToValue?.(itemValue) ?? itemValue;
+  const key = identity(value);
+  return items.some((entry) => {
+    if (typeof entry === "string") {
+      return identity(entry) === key;
+    }
+    if (!("type" in entry)) {
+      return identity(entry.value) === key;
+    }
+    return (
+      entry.type === "group" && itemsListValue(entry.items, value, itemToValue)
+    );
+  });
+}
+
 type OptionReporter = (
   id: string,
   value: string,
@@ -573,6 +605,7 @@ function RenderedOptionLabel({
   sdkLabel,
   listedOptions,
   open,
+  inItems,
 }: {
   options: React.ReactNode;
   value: string;
@@ -581,12 +614,22 @@ function RenderedOptionLabel({
   sdkLabel: React.ReactNode;
   listedOptions: OptionReports;
   open: boolean;
+  /** Whether the `items` list labels the value. */
+  inItems: boolean;
 }) {
   const [host, setHost] = React.useState<HTMLElement | null>(null);
   const [copiedOptions] = React.useState(createOptionReports);
+  // True once the copy has mounted and its options have reported.
+  const [scanned, setScanned] = React.useState(false);
   React.useLayoutEffect(() => {
     setHost(document.createElement("div"));
   }, []);
+  // The layout effects of the portal run before this one in the same commit.
+  React.useLayoutEffect(() => {
+    if (host) {
+      setScanned(true);
+    }
+  }, [host]);
   React.useSyncExternalStore(
     copiedOptions.subscribe,
     copiedOptions.version,
@@ -604,9 +647,18 @@ function RenderedOptionLabel({
     (open ? listedOptions.find(value, matches) : undefined) ??
     copiedOptions.find(value, matches);
 
+  let label: React.ReactNode;
+  if (rendered) {
+    label = rendered.text ?? sdkLabel;
+  } else if (!scanned) {
+    label = inferred ?? sdkLabel;
+  } else {
+    label = inItems ? sdkLabel : value;
+  }
+
   return (
     <>
-      {rendered ? (rendered.text ?? sdkLabel) : (inferred ?? sdkLabel)}
+      {label}
       {host
         ? createPortal(
             <RenderedOptionContext.Provider value={copiedOptions.report}>
