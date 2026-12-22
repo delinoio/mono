@@ -173,11 +173,13 @@ message LedgerEntry {
   // Balance after this entry. Negative while the billing account has debt.
   int64 balance_after_usd_micros = 5;
   google.protobuf.Timestamp create_time = 6;
-  // Paddle transaction of a purchase or a refund. Empty for USAGE and
-  // EXPIRY.
+  // Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
+  // the original purchase transaction whose chargeback was reversed. Empty
+  // for USAGE and EXPIRY.
   string paddle_transaction_id = 7;
-  // Credit grant that a purchase entry created, or that an EXPIRY or REFUND
-  // entry reduced. Empty for USAGE.
+  // Credit grant that a purchase entry created, that an EXPIRY or REFUND
+  // entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+  // Empty for USAGE.
   string credit_grant_id = 8;
   // USAGE only: stable lowercase identifier of the reporting service, for
   // example `ownsand`. Empty for other kinds.

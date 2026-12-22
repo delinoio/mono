@@ -193,11 +193,13 @@ type LedgerEntry struct {
 	// Balance after this entry. Negative while the billing account has debt.
 	BalanceAfterUsdMicros int64                  `protobuf:"varint,5,opt,name=balance_after_usd_micros,json=balanceAfterUsdMicros,proto3" json:"balance_after_usd_micros,omitempty"`
 	CreateTime            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	// Paddle transaction of a purchase or a refund. Empty for USAGE and
-	// EXPIRY.
+	// Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
+	// the original purchase transaction whose chargeback was reversed. Empty
+	// for USAGE and EXPIRY.
 	PaddleTransactionId string `protobuf:"bytes,7,opt,name=paddle_transaction_id,json=paddleTransactionId,proto3" json:"paddle_transaction_id,omitempty"`
-	// Credit grant that a purchase entry created, or that an EXPIRY or REFUND
-	// entry reduced. Empty for USAGE.
+	// Credit grant that a purchase entry created, that an EXPIRY or REFUND
+	// entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+	// Empty for USAGE.
 	CreditGrantId string `protobuf:"bytes,8,opt,name=credit_grant_id,json=creditGrantId,proto3" json:"credit_grant_id,omitempty"`
 	// USAGE only: stable lowercase identifier of the reporting service, for
 	// example `ownsand`. Empty for other kinds.
