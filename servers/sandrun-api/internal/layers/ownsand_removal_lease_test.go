@@ -342,20 +342,21 @@ func TestOwnSandRemovalTeardownCheckSurvivesDetachedContext(t *testing.T) {
 
 	// Hold the link row so the next renewal blocks until its step timeout.
 	// The claim in the database stays valid, and plain reads still see it.
-	lock, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = lock.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := lock.Exec(ctx, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID); err != nil {
-		t.Fatal(err)
-	}
+	// The holder and the reader run outside the application pool, so the
+	// renewal keeps a connection even when the pool has only one.
+	reader, closeReader := openLockFixtureConn(t, ctx, w.env, "reader")
+	defer closeReader()
+	holder := holdTxOutsidePool(t, w.env, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID)
+	waitForLockWaiter(t, w.env, lockWait{
+		blockerPID: holder.pid,
+		query:      "SELECT removal_expires_at FROM ownsand_links WHERE ownsand_link_id = $1 AND removal_token = $2 FOR UPDATE",
+	})
 	select {
 	case <-guarded.Done():
 	case <-ctx.Done():
 		t.Fatalf("renewal did not cancel the guarded context: %v", ctx.Err())
 	}
-	if gotToken, expiry := w.lease(t); gotToken != token || !expiry.After(time.Now()) {
+	if gotToken, expiry := w.leaseFrom(t, ctx, reader); gotToken != token || !expiry.After(time.Now()) {
 		t.Fatalf("test setup: the stored claim must stay valid, token %q (want %q), expiry %v", gotToken, token, expiry)
 	}
 	if err := api.CheckTeardown(detached); err == nil {
@@ -691,9 +692,15 @@ func (w *removalLeaseWorld) replica(t *testing.T, out *layers.Layers, reclaimLeg
 
 func (w *removalLeaseWorld) lease(t *testing.T) (string, time.Time) {
 	t.Helper()
+	return w.leaseFrom(t, t.Context(), w.env.DB.Pool)
+}
+
+// leaseFrom reads the stored removal claim through db.
+func (w *removalLeaseWorld) leaseFrom(t *testing.T, ctx context.Context, db lockWaitQuerier) (string, time.Time) {
+	t.Helper()
 	var token string
 	var expiry time.Time
-	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT removal_token::text, removal_expires_at
+	if err := db.QueryRow(ctx, `SELECT removal_token::text, removal_expires_at
 		FROM ownsand_links WHERE organization_id = $1 AND removing`, w.org.ID).Scan(&token, &expiry); err != nil {
 		t.Fatal(err)
 	}
