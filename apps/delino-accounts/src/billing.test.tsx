@@ -1797,10 +1797,10 @@ describe("members", () => {
     await openTab("Members");
     const list = await screen.findByRole("list", { name: "Members" });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows[0]!.textContent).toContain("Olivia Owner");
-    expect(within(rows[0]!).queryByRole("button")).toBeNull();
+    expect(rows[1]!.textContent).toContain("Olivia Owner");
+    expect(within(rows[1]!).queryByRole("button")).toBeNull();
     expect(
-      within(rows[1]!).getByRole("button", { name: "Make owner" }),
+      within(rows[0]!).getByRole("button", { name: "Make owner" }),
     ).toBeTruthy();
     expect(
       within(rows[2]!).getByRole("button", { name: "Remove" }),
@@ -3090,8 +3090,8 @@ describe("paged lists", () => {
         const list = await screen.findByRole("list", { name: "Members" });
         await settle(100);
         expect(rowTitles(list)).toEqual([
-          "Olivia Owner (you)",
           "Adam Admin",
+          "Olivia Owner (you)",
           "Vera Viewer",
           ...Array.from(
             { length: 198 },

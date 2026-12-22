@@ -22,6 +22,7 @@ import {
   checkoutTransactionId,
   createFakeApi,
   OUTSIDER,
+  OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
 import { walkPages } from "./testing/walk-pages.ts";
@@ -627,6 +628,51 @@ describe("fake billing history pagination", () => {
       usage.listUsageSummary({ ...request, pageToken: first.nextPageToken }),
     );
     expect(denied.code).toBe(Code.NotFound);
+  });
+});
+
+describe("fake member list order", () => {
+  /** Walks ListMembers one row per page and returns the user IDs in order. */
+  async function memberIds(api: ReturnType<typeof createFakeApi>) {
+    const billing = createClient(BillingAccountService, api.transport);
+    const ids: string[] = [];
+    let pageToken = "";
+    do {
+      const page = await billing.listMembers({
+        billingAccountId: ACCOUNT_ID,
+        pageSize: 1,
+        pageToken,
+      });
+      ids.push(...page.members.map((row) => row.userId));
+      pageToken = page.nextPageToken;
+    } while (pageToken !== "" && ids.length < 10);
+    return ids;
+  }
+
+  test("ListMembers orders members with the same join time by user ID", async () => {
+    expect(await memberIds(createFakeApi())).toEqual([ADMIN, OWNER, VIEWER]);
+  });
+
+  test("ListMembers orders by join time before user ID without reordering the stored rows", async () => {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    const [template] = account.members;
+    const older = timestampFromDate(new Date("2026-10-15T00:00:00Z"));
+    const newer = timestampFromDate(new Date("2026-11-01T00:00:00Z"));
+    account.members = [
+      { ...template, userId: "user-c", createTime: { ...newer, nanos: 1 } },
+      { ...template, userId: OWNER, createTime: newer },
+      { ...template, userId: "user-z", createTime: older },
+      { ...template, userId: "user-b", createTime: newer },
+    ];
+
+    expect(await memberIds(api)).toEqual(["user-z", "user-b", OWNER, "user-c"]);
+    expect(account.members.map((row) => row.userId)).toEqual([
+      "user-c",
+      OWNER,
+      "user-z",
+      "user-b",
+    ]);
   });
 });
 

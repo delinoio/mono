@@ -362,6 +362,18 @@ function compareAccountsForList(left: FakeAccount, right: FakeAccount): number {
   return left.id < right.id ? -1 : 1;
 }
 
+/** Orders members like `ListMembers`: join time, then user ID, ascending. */
+function compareMembersForList(
+  left: Init<BillingAccountMember>,
+  right: Init<BillingAccountMember>,
+): number {
+  // The ascending order is the descending tuple order with the sides swapped.
+  return compareTupleKeys(
+    { createTime: right.createTime, id: right.userId },
+    { createTime: left.createTime, id: left.userId },
+  );
+}
+
 /** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
 enum TupleCursorMethod {
   ListInvitations = "ListInvitations",
@@ -903,7 +915,9 @@ export function createFakeApi({
         record("ListMembers", req);
         await awaitDeferredCall(api, "ListMembers");
         const { page, nextPageToken } = paginate(
-          load(req.billingAccountId).account.members,
+          load(req.billingAccountId).account.members.toSorted(
+            compareMembersForList,
+          ),
           req,
         );
         return { members: page, nextPageToken };
@@ -1216,7 +1230,7 @@ export function addBillingAccounts(api: FakeApi, count: number) {
   }
 }
 
-/** Adds viewers named `Member 0001` and so on to the account. */
+/** Adds viewers named `Member 0001` and so on, who join after the seed time. */
 export function addMembers(account: FakeAccount, count: number) {
   for (let n = 1; n <= count; n++) {
     account.members.push({
@@ -1224,7 +1238,8 @@ export function addMembers(account: FakeAccount, count: number) {
       userId: `user-${numbered(n)}`,
       role: BillingAccountRole.VIEWER,
       displayName: `Member ${numbered(n)}`,
-      createTime: ts(),
+      // Added members join after the seeded ones, so they are listed last.
+      createTime: ts(new Date(T0.getTime() + 1)),
     });
   }
 }
