@@ -1807,6 +1807,12 @@ describe("cached lists after a mutation that changes another service", () => {
   test("a sandbox that is still deleting invalidates the device queries once its state settles", async () => {
     const mock = createMockTransport();
     let polls = 0;
+    // Holds every read after the DELETING one, so that the settled state
+    // reaches the page only when the test releases it.
+    let releaseSettled = () => {};
+    const settledGate = new Promise<void>((resolve) => {
+      releaseSettled = resolve;
+    });
     const transport: Transport = {
       ...mock,
       async unary(method, ...rest) {
@@ -1815,13 +1821,11 @@ describe("cached lists after a mutation that changes another service", () => {
         // control plane does when the agent has not finished. The response
         // is a copy, so the mock's own state stays DELETED.
         const { sandbox } = response.message as { sandbox?: Sandbox };
-        if (
-          (method.name === "DeleteSandbox" ||
-            (method.name === "GetSandbox" && polls++ === 1)) &&
-          sandbox
-        ) {
+        const poll = method.name === "GetSandbox" ? polls++ : undefined;
+        if ((method.name === "DeleteSandbox" || poll === 1) && sandbox) {
           sandbox.state = SandboxState.DELETING;
         }
+        if (poll !== undefined && poll > 1) await settledGate;
         return response;
       },
     };
@@ -1833,17 +1837,36 @@ describe("cached lists after a mutation that changes another service", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     });
     const dialog = await screen.findByRole("alertdialog");
+    // The device is loaded, so a later GetDevice call is a refresh.
+    await screen.findByRole(
+      "link",
+      { name: "build-box-1" },
+      { timeout: 5_000 },
+    );
+    const beforeDelete = calls.GetDevice ?? 0;
     await act(async () => {
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Delete sandbox" }),
       );
     });
-    await settle(100);
+    // The refresh that the successful deletion starts.
+    await waitFor(
+      () => {
+        expect(calls.GetDevice).toBeGreaterThan(beforeDelete);
+        expect(screen.getByText("Deleting")).toBeTruthy();
+      },
+      { timeout: 5_000 },
+    );
     const afterDelete = calls.GetDevice ?? 0;
-    // The page polls every 3 s while the sandbox is DELETING.
-    await settle(3_500);
-    expect(calls.GetDevice).toBeGreaterThan(afterDelete);
-  }, 15_000);
+    await act(async () => {
+      releaseSettled();
+    });
+    // The page polls every 3 s while the sandbox is DELETING, and the settled
+    // poll must refresh the device again.
+    await waitFor(() => expect(calls.GetDevice).toBeGreaterThan(afterDelete), {
+      timeout: 10_000,
+    });
+  }, 30_000);
 
   test("pause, resume and snapshot do not refetch the device queries", async () => {
     const { calls } = renderCounting(
