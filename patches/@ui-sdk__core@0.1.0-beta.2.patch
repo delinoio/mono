@@ -89,12 +89,13 @@ diff --git a/dist/components/radio/radio-api.js b/dist/components/radio/radio-ap
 index 953cda6467abdfbd54fb958309570509db1440be..8f8fc0209389d41454e7d01e3709575db1c46fa4 100644
 --- a/dist/components/radio/radio-api.js
 +++ b/dist/components/radio/radio-api.js
-@@ -157,7 +157,9 @@ function radioGroupApiBody(context, slots = { group: "group", item: "root" }) {
+@@ -157,7 +157,10 @@ function radioGroupApiBody(context, slots = { group: "group", item: "root" }) {
          }
          if (event.key === "Enter") {
            event.preventDefault();
 -          if (!event.repeat) {
 +          // A disabled group or item keeps focus when it becomes disabled while focused. It must not submit the form.
++          // Remove this guard when the SDK stops implicit submission from a disabled radio group or item.
 +          const disabled = isDisabled(store.get()) || el.hasAttribute("data-disabled") || el.getAttribute("aria-disabled") === "true" || el.matches(":disabled");
 +          if (!event.repeat && !disabled) {
              submitImplicitly(api.form());
