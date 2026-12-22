@@ -442,6 +442,9 @@ type drainingExec struct {
 	proc   *proc
 	leader int
 	child  int
+	// pids owns the teardown that kills the descendant. Set childExited once
+	// the descendant is confirmed stopped.
+	pids *execGroupPIDFile
 }
 
 func startDrainingExec(t *testing.T, ctx context.Context, s *Server, client sandrunv1connect.DevSessionServiceClient, ds *sandrunv1.DevSession, execID string) drainingExec {
@@ -471,7 +474,7 @@ func startDrainingExec(t *testing.T, ctx context.Context, s *Server, client sand
 	if final != nil || !execTestProcessRunning(child) {
 		t.Fatalf("exec %s is not draining: final = %v, descendant %d running = %t", execID, final, child, execTestProcessRunning(child))
 	}
-	return drainingExec{stream: stream, proc: p, leader: leader, child: child}
+	return drainingExec{stream: stream, proc: p, leader: leader, child: child, pids: pids}
 }
 
 func TestDeleteDuringExecOutputDrain(t *testing.T) {
@@ -502,6 +505,12 @@ func TestDeleteDuringExecOutputDrain(t *testing.T) {
 			// descendant is gone and the result is final without any wait.
 			if execTestProcessRunning(victim.child) {
 				t.Errorf("descendant %d was still running when the %s delete returned", victim.child, scope)
+			} else {
+				victim.pids.childExited = true
+				victim.pids.killChild(func(pid int, sig syscall.Signal) error {
+					t.Errorf("cleanup tried to send %v to PID %d after the %s delete stopped it", sig, pid, scope)
+					return nil
+				})
 			}
 			victim.proc.mu.Lock()
 			final := victim.proc.final
