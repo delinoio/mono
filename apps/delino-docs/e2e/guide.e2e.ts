@@ -2022,15 +2022,18 @@ describe("brand colors", () => {
           throw new Error(`Unsupported color space in ${color}`);
         }
         const scale = color.startsWith("color(") ? 255 : 1;
-        const channels = (color.match(/\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(
+        // Keep the sign of every component: CSS allows negative components,
+        // and dropping the minus would measure a different color.
+        const channels = (color.match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? []).map(
           Number,
         );
-        return {
-          r: channels[0]! * scale,
-          g: channels[1]! * scale,
-          b: channels[2]! * scale,
-          a: channels[3] ?? 1,
-        };
+        const [r, g, b] = channels.slice(0, 3).map((value) => value * scale);
+        // The contrast math covers only the sRGB gamut and does no gamut
+        // mapping, so an out-of-gamut color fails instead of being guessed.
+        if ([r, g, b].some((value) => value! < 0 || value! > 255)) {
+          throw new Error(`Unsupported out-of-gamut color ${color}`);
+        }
+        return { r: r!, g: g!, b: b!, a: channels[3] ?? 1 };
       };
       const resolve = (name: string): Rgba => {
         if (
@@ -2842,6 +2845,63 @@ describe("brand colors", () => {
       await rejects(browser.evaluate(readBrandContrast(), true), diagnostic);
     });
   }
+
+  describe("color component parser", () => {
+    const readColor = (browser: WebFixtures["browser"], color: string) =>
+      browser.evaluate((color) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        return kit.parse(color);
+      }, color);
+
+    test("keeps the sign of components and rejects out-of-gamut colors", async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(installColorKit());
+
+      for (const color of ["rgb(0, 204, 0)", "color(srgb 0 0.8 0)"]) {
+        expect(await readColor(browser, color)).toEqual({
+          r: 0,
+          g: 204,
+          b: 0,
+          a: 1,
+        });
+      }
+      for (const color of [
+        "rgba(0, 204, 0, 0.5)",
+        "color(srgb 0 8e-1 0 / 0.5)",
+      ]) {
+        expect(await readColor(browser, color)).toEqual({
+          r: 0,
+          g: 204,
+          b: 0,
+          a: 0.5,
+        });
+      }
+      // None of these may be measured as the in-gamut color without the sign.
+      for (const color of [
+        "color(srgb 0 -0.8 0)",
+        "color(srgb 0 -8e-1 0 / 0.5)",
+        "rgb(0, -204, 0)",
+        "color(srgb 1.2 0 0)",
+      ]) {
+        await rejects(
+          readColor(browser, color),
+          /Unsupported out-of-gamut color/,
+        );
+      }
+      await rejects(
+        browser.evaluate(() => {
+          const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+          return kit.stops(
+            "linear-gradient(color(srgb 0 -0.8 0), rgb(18, 18, 18))",
+          );
+        }),
+        /Unsupported out-of-gamut color/,
+      );
+    });
+  });
 
   describe("gradient stop reader", () => {
     const mixed =
