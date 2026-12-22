@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { workflowJob } from "./workflow-job.mjs";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -28,11 +29,9 @@ test("deploy-static-sites budgets a serial Pages wait per workspace target", () 
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
   ).replaceAll("\r\n", "\n");
-  const job = workflow.match(
-    new RegExp(`^ {2}${JOB}:\\n((?:(?: {4}.*)?\\n)*)`, "m"),
-  );
+  const job = workflowJob(workflow, JOB);
   assert.ok(job, `deploy.yml has no ${JOB} job`);
-  const limit = Number(job[1].match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]);
+  const limit = Number(job.match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]);
   assert.ok(Number.isInteger(limit), `${JOB} has no numeric timeout-minutes`);
 
   const provider = readFileSync(

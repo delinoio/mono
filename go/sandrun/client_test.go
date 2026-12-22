@@ -219,16 +219,23 @@ func TestIssuedPersonalAPIKey(t *testing.T) {
 }
 
 func TestPagination(t *testing.T) {
-	c, srv, _ := newTestClient(t, "")
+	c, srv, first := newTestClient(t, "")
+	wantIDs := []string{first}
 	for i := range 119 {
-		srv.AddOrganization(fmt.Sprintf("org-%d", i))
+		wantIDs = append(wantIDs, srv.AddOrganization(fmt.Sprintf("org-%d", i)).GetOrganizationId())
 	}
+	// The server lists organizations in ascending ID order.
+	slices.Sort(wantIDs)
 	orgs, err := Collect(c.AllOrganizations(context.Background(), &sandrunv1.ListOrganizationsRequest{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(orgs) != 120 {
-		t.Fatalf("got %d organizations, want 120", len(orgs))
+	var gotIDs []string
+	for _, org := range orgs {
+		gotIDs = append(gotIDs, org.GetOrganizationId())
+	}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("organization IDs = %q, want %q", gotIDs, wantIDs)
 	}
 	if n := srv.Calls("/delino.sandrun.v1.OrganizationService/ListOrganizations"); n != 3 {
 		t.Fatalf("ListOrganizations calls = %d, want 3", n)
@@ -369,13 +376,23 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 	const pageSize = 10
 	for _, tc := range []struct {
 		name       string
+		startToken string
 		nextTokens map[string]string
 		wantTokens []string
 		wantIDs    []string
 		wantError  string
 	}{
 		{
+			name:       "continuation repeats after an empty starting token",
+			startToken: "",
+			nextTokens: map[string]string{"": "later", "later": "later"},
+			wantTokens: []string{"", "later"},
+			wantIDs:    []string{"org-0", "org-2"},
+			wantError:  loopError,
+		},
+		{
 			name:       "starting token repeats immediately",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "resume"},
 			wantTokens: []string{"resume"},
 			wantIDs:    []string{"org-1"},
@@ -383,6 +400,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		},
 		{
 			name:       "cycle returns to starting token",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "later", "later": "resume"},
 			wantTokens: []string{"resume", "later"},
 			wantIDs:    []string{"org-1", "org-2"},
@@ -390,6 +408,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		},
 		{
 			name:       "distinct continuation ends with empty token",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "later", "later": ""},
 			wantTokens: []string{"resume", "later"},
 			wantIDs:    []string{"org-1", "org-2"},
@@ -398,7 +417,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			var tokens []string
-			ids := map[string]string{"resume": "org-1", "later": "org-2"}
+			ids := map[string]string{"": "org-0", "resume": "org-1", "later": "org-2"}
 			handler := connect.NewUnaryHandler(sandrunv1connect.OrganizationServiceListOrganizationsProcedure,
 				func(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
 					token := req.Msg.GetPageToken()
@@ -431,33 +450,37 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			req := &sandrunv1.ListOrganizationsRequest{PageToken: "resume", PageSize: pageSize}
+			req := &sandrunv1.ListOrganizationsRequest{PageToken: tc.startToken, PageSize: pageSize}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			orgs, err := Collect(client.AllOrganizations(ctx, req))
-			var gotIDs []string
-			for _, org := range orgs {
+			// Range over the whole sequence, not Collect, to count every yielded error.
+			var gotIDs, gotErrors []string
+			for org, err := range client.AllOrganizations(ctx, req) {
+				if err != nil {
+					gotErrors = append(gotErrors, err.Error())
+					continue
+				}
 				gotIDs = append(gotIDs, org.GetOrganizationId())
 			}
 			mu.Lock()
 			gotTokens := slices.Clone(tokens)
 			mu.Unlock()
-			t.Logf("requested tokens = %q, collected organization IDs = %q, error = %v", gotTokens, gotIDs, err)
+			t.Logf("requested tokens = %q, collected organization IDs = %q, errors = %q", gotTokens, gotIDs, gotErrors)
 			if !slices.Equal(gotTokens, tc.wantTokens) {
 				t.Errorf("requested tokens = %q, want %q", gotTokens, tc.wantTokens)
 			}
 			if !slices.Equal(gotIDs, tc.wantIDs) {
 				t.Errorf("collected organization IDs = %q, want %q", gotIDs, tc.wantIDs)
 			}
-			var gotError string
-			if err != nil {
-				gotError = err.Error()
+			var wantErrors []string
+			if tc.wantError != "" {
+				wantErrors = []string{tc.wantError}
 			}
-			if gotError != tc.wantError {
-				t.Errorf("Collect error = %q, want %q", gotError, tc.wantError)
+			if !slices.Equal(gotErrors, wantErrors) {
+				t.Errorf("iteration errors = %q, want %q", gotErrors, wantErrors)
 			}
-			if req.GetPageToken() != "resume" {
-				t.Errorf("caller request token = %q, want resume", req.GetPageToken())
+			if req.GetPageToken() != tc.startToken {
+				t.Errorf("caller request token = %q, want %q", req.GetPageToken(), tc.startToken)
 			}
 			if req.GetPageSize() != pageSize {
 				t.Errorf("caller request page size = %d, want %d", req.GetPageSize(), pageSize)
@@ -473,6 +496,14 @@ func TestWatchQueueReconnects(t *testing.T) {
 	srv.WatchEventLimit = 2 // the request and the snapshot end
 
 	t.Run("clean_end", func(t *testing.T) {
+		// This subtest changes the queue rows, so it has its own server.
+		c, srv, org := newTestClient(t, "")
+		addRequest := func(id string) {
+			srv.AddRequest(&sandrunv1.Request{RequestId: id, OrganizationId: org, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED})
+		}
+		addRequest("r1")
+		srv.WatchEventLimit = 2 // the one open request and the snapshot end
+
 		ctx, cancel := context.WithTimeout(t.Context(), timeout)
 		defer cancel()
 		stop := errors.New("stop after clean ends")
@@ -481,11 +512,29 @@ func TestWatchQueueReconnects(t *testing.T) {
 			QueueEventRequest, QueueEventSnapshotComplete, QueueEventGap,
 			QueueEventRequest, QueueEventSnapshotComplete,
 		}
+		calls := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure)
 		var kinds []QueueEventKind
+		var ids []string
 		err := c.WatchQueue(ctx, org, func(ev QueueEvent) error {
 			kinds = append(kinds, ev.Kind)
-			if ev.Kind == QueueEventGap && ev.Err != nil {
-				t.Errorf("gap after a normal end has error %v", ev.Err)
+			switch ev.Kind {
+			case QueueEventRequest:
+				ids = append(ids, ev.Request.GetRequestId())
+			case QueueEventGap:
+				if ev.Err != nil {
+					t.Errorf("gap after a normal end has error %v", ev.Err)
+				}
+				// Each stream delivered its snapshot, so the backoff resets
+				// and every delay is the initial one with jitter.
+				if initial := c.timing.backoffMin; ev.RetryIn < initial-initial/5 || ev.RetryIn > initial {
+					t.Errorf("gap RetryIn = %v, want [%v, %v]", ev.RetryIn, initial-initial/5, initial)
+				}
+				// Replace the open request, so that the next snapshot differs.
+				last := ids[len(ids)-1]
+				if _, err := c.Work().CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{OrganizationId: org, RequestId: last})); err != nil {
+					return fmt.Errorf("cancel request %q: %w", last, err)
+				}
+				addRequest(fmt.Sprintf("r%d", len(ids)+1))
 			}
 			if len(kinds) == len(want) {
 				return stop
@@ -497,6 +546,12 @@ func TestWatchQueueReconnects(t *testing.T) {
 		}
 		if !slices.Equal(kinds, want) {
 			t.Fatalf("events = %v, want %v", kinds, want)
+		}
+		if wantIDs := []string{"r1", "r2", "r3"}; !slices.Equal(ids, wantIDs) {
+			t.Errorf("request IDs = %v, want %v", ids, wantIDs)
+		}
+		if got := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure) - calls; got != 3 {
+			t.Errorf("WatchQueue RPCs = %d, want 3", got)
 		}
 	})
 
