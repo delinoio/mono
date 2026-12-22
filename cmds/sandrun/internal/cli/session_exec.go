@@ -30,7 +30,7 @@ func (a *app) sessionExec(ctx context.Context, name string, args []string) error
 		rest = append(rest[:1:1], rest[2:]...)
 	}
 	if len(rest) < 2 {
-		return usageErr("usage: %s", commandUsage(name, nil))
+		return usageErr("usage: %s", commandUsage(name))
 	}
 	env := map[string]string{}
 	for _, kv := range envs {
@@ -60,7 +60,7 @@ func (a *app) sessionAttach(ctx context.Context, name string, args []string) err
 	fs := a.newFlags(name)
 	so := fs.Int64("stdout-offset", 0, "next stdout byte offset")
 	se := fs.Int64("stderr-offset", 0, "next stderr byte offset")
-	rest, err := a.positional(fs, args, "session-id", "exec-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
