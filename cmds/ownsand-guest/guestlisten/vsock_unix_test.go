@@ -6,6 +6,7 @@ package guestlisten
 
 import (
 	"errors"
+	"os"
 	"syscall"
 	"testing"
 
@@ -181,5 +182,157 @@ func TestSocketCloexec(t *testing.T) {
 	}
 	if flags&unix.FD_CLOEXEC == 0 {
 		t.Fatal("listener socket is not close-on-exec")
+	}
+}
+
+// fakeRawConn is a syscall.RawConn whose Read runs the callback with a fixed
+// descriptor and calls it again after each false return, as the runtime does
+// after a readiness wait. When readErr is set, Read returns it after the first
+// false return instead of calling the callback again.
+type fakeRawConn struct {
+	callbacks int
+	readErr   error
+}
+
+func (f *fakeRawConn) Control(func(uintptr)) error    { return errors.New("unused") }
+func (f *fakeRawConn) Write(func(uintptr) bool) error { return errors.New("unused") }
+func (f *fakeRawConn) Read(fn func(uintptr) bool) error {
+	for {
+		f.callbacks++
+		if fn(0) {
+			return nil
+		}
+		if f.readErr != nil {
+			return f.readErr
+		}
+	}
+}
+
+type acceptResult struct {
+	fd   int
+	peer unix.Sockaddr
+	err  error
+}
+
+// stubAccept makes acceptNonblock return results in order and reports the
+// number of calls through the returned counter.
+func stubAccept(t *testing.T, results ...acceptResult) *int {
+	t.Helper()
+	orig := acceptNonblock
+	t.Cleanup(func() { acceptNonblock = orig })
+	calls := 0
+	acceptNonblock = func(int) (int, unix.Sockaddr, error) {
+		if calls >= len(results) {
+			t.Fatalf("acceptNonblock called %d times, want at most %d", calls+1, len(results))
+		}
+		r := results[calls]
+		calls++
+		return r.fd, r.peer, r.err
+	}
+	return &calls
+}
+
+func newFakeListener(raw *fakeRawConn) *vsockListener {
+	return &vsockListener{raw: raw, addr: &VsockAddr{CID: unix.VMADDR_CID_ANY, Port: 5000}}
+}
+
+func TestAcceptRetriesTransientErrorsWithoutReadinessWait(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		errs []error
+	}{
+		{name: "EINTR then ECONNABORTED", errs: []error{unix.EINTR, unix.ECONNABORTED}},
+		{name: "ECONNABORTED then EINTR", errs: []error{unix.ECONNABORTED, unix.EINTR}},
+		{name: "wrapped transient errors", errs: []error{
+			&os.SyscallError{Syscall: "accept", Err: unix.EINTR},
+			&os.SyscallError{Syscall: "accept", Err: unix.ECONNABORTED},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var results []acceptResult
+			for _, err := range tt.errs {
+				results = append(results, acceptResult{fd: -1, err: err})
+			}
+			results = append(results, acceptResult{fd: openDevNull(t), peer: &unix.SockaddrVM{CID: 2, Port: 5000}})
+			calls := stubAccept(t, results...)
+			raw := &fakeRawConn{}
+			conn, err := newFakeListener(raw).Accept()
+			if err != nil {
+				t.Fatalf("Accept: %v", err)
+			}
+			defer conn.Close()
+			if got := conn.RemoteAddr().String(); got != "2:5000" {
+				t.Errorf("RemoteAddr = %q, want %q", got, "2:5000")
+			}
+			if *calls != 3 {
+				t.Errorf("accept calls = %d, want 3", *calls)
+			}
+			if raw.callbacks != 1 {
+				t.Errorf("callback invocations = %d, want 1", raw.callbacks)
+			}
+		})
+	}
+}
+
+func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) {
+	for _, transient := range []error{unix.ECONNABORTED, unix.EINTR} {
+		t.Run(transient.Error(), func(t *testing.T) {
+			calls := stubAccept(t,
+				acceptResult{fd: -1, err: transient},
+				acceptResult{fd: -1, err: unix.EAGAIN},
+				acceptResult{fd: openDevNull(t), peer: &unix.SockaddrVM{CID: 3, Port: 7}},
+			)
+			raw := &fakeRawConn{}
+			conn, err := newFakeListener(raw).Accept()
+			if err != nil {
+				t.Fatalf("Accept: %v", err)
+			}
+			defer conn.Close()
+			if got := conn.RemoteAddr().String(); got != "3:7" {
+				t.Errorf("RemoteAddr = %q, want %q", got, "3:7")
+			}
+			if *calls != 3 {
+				t.Errorf("accept calls = %d, want 3", *calls)
+			}
+			if raw.callbacks != 2 {
+				t.Errorf("callback invocations = %d, want 2", raw.callbacks)
+			}
+		})
+	}
+}
+
+func TestAcceptReturnsTerminalErrorsWithoutRetry(t *testing.T) {
+	for _, terminal := range []error{unix.EINVAL, unix.EMFILE, unix.ENFILE, unix.EBADF} {
+		t.Run(terminal.Error(), func(t *testing.T) {
+			calls := stubAccept(t, acceptResult{fd: -1, err: terminal})
+			raw := &fakeRawConn{}
+			conn, err := newFakeListener(raw).Accept()
+			if conn != nil {
+				conn.Close()
+				t.Fatal("Accept returned a connection with a terminal error")
+			}
+			if !errors.Is(err, terminal) {
+				t.Fatalf("Accept error = %v, want %v", err, terminal)
+			}
+			if *calls != 1 || raw.callbacks != 1 {
+				t.Errorf("accept calls = %d, callbacks = %d; want 1, 1", *calls, raw.callbacks)
+			}
+		})
+	}
+}
+
+func TestAcceptReturnsRawReadError(t *testing.T) {
+	calls := stubAccept(t, acceptResult{fd: -1, err: unix.EAGAIN})
+	raw := &fakeRawConn{readErr: os.ErrClosed}
+	conn, err := newFakeListener(raw).Accept()
+	if conn != nil {
+		conn.Close()
+		t.Fatal("Accept returned a connection after a raw read error")
+	}
+	if !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Accept error = %v, want %v", err, os.ErrClosed)
+	}
+	if *calls != 1 {
+		t.Errorf("accept calls = %d, want 1", *calls)
 	}
 }
