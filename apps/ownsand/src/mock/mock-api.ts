@@ -1143,12 +1143,12 @@ const BILLING_ACCOUNT_PAGE_KEY = new RegExp(
 );
 
 /**
- * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device ID: an empty
- * or malformed value is an InvalidArgument error, never a not-found result. A
- * valid ID in either hex case that names no device stays the caller's
- * not-found or empty-result case.
+ * Mirrors `validate.UUIDv7` in `go/ownsand/validate`: an empty or malformed
+ * value is an InvalidArgument error, never a not-found result. A valid ID in
+ * either hex case that names no record stays the caller's not-found or
+ * empty-result case.
  */
-function requireDeviceId(value: string, field: string): void {
+function requireUuidV7(value: string, field: string): void {
   if (value === "") {
     throw new ConnectError(
       `invalid ${field}: is required`,
@@ -1856,6 +1856,7 @@ function createMockTransportFor(
       revokeInvitation(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.invitationId, "invitation_id");
         // Invitation IDs are stored in canonical lowercase; like the server,
         // match a caller's spelling case-insensitively.
         const invitationId = req.invitationId.toLowerCase();
@@ -2042,6 +2043,7 @@ function createMockTransportFor(
       revokeEnrollmentToken(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.enrollmentTokenId, "enrollment_token_id");
         // Enrollment token IDs are stored in canonical lowercase; like the
         // server, match a caller's spelling case-insensitively.
         const enrollmentTokenId = req.enrollmentTokenId.toLowerCase();
@@ -2084,20 +2086,20 @@ function createMockTransportFor(
       },
       getDevice(req) {
         const { org } = membership(req.organizationId);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         return { device: findDevice(org, req.deviceId) };
       },
       updateDeviceLimits(req) {
         // Legacy RPC: a missing value reads as zero.
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         return { device: applyDeviceLimits(org, req.deviceId, req.limits) };
       },
       replaceDeviceLimits(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         const l = req.limits;
         // Explicit zero counts as present. Check capacities before overcommit.
         const missing =
@@ -2145,7 +2147,7 @@ function createMockTransportFor(
       removeDevice(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         const previous = findDevice(org, req.deviceId);
         const device = create(DeviceSchema, {
           deviceId: previous.deviceId,
@@ -2276,6 +2278,7 @@ function createMockTransportFor(
       revokeApiKey(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.apiKeyId, "api_key_id");
         // API key IDs are stored in canonical lowercase; like the server,
         // match a caller's spelling case-insensitively.
         const apiKeyId = req.apiKeyId.toLowerCase();
@@ -2333,7 +2336,7 @@ function createMockTransportFor(
         // any state change, so a rejected request leaves no allocation and the
         // same idempotency key stays usable.
         if (req.placement?.deviceId !== undefined) {
-          requireDeviceId(req.placement.deviceId, "placement.device_id");
+          requireUuidV7(req.placement.deviceId, "placement.device_id");
         }
         // Like the real API, reject labels that break the label rules before the
         // replay lookup and any state change, so a rejected request leaves no
@@ -2434,7 +2437,7 @@ function createMockTransportFor(
           );
         }
         if (req.deviceId !== undefined) {
-          requireDeviceId(req.deviceId, "device_id");
+          requireUuidV7(req.deviceId, "device_id");
         }
         const projected = org.sandboxes.map((s) => shownSandbox(org, s));
         const ended = (s: Sandbox) =>
@@ -2567,7 +2570,7 @@ function createMockTransportFor(
         // Stored IDs are canonical lowercase; match filters case-insensitively.
         const sandboxFilter = req.sandboxId?.toLowerCase();
         if (req.deviceId !== undefined) {
-          requireDeviceId(req.deviceId, "device_id");
+          requireUuidV7(req.deviceId, "device_id");
         }
         const deviceFilter = req.deviceId?.toLowerCase();
         const filtered = org.snapshots
