@@ -188,7 +188,13 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 		}
 		return nil, sessionResult{Session: sessionOf(res.Msg.GetDevSession())}, nil
 	}
-	d, err := c.WaitDevSession(wctx, sandrun.WaitDevSessionParams{OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID})
+	// Only the wait's own deadline is rounded up: the server then cannot end a
+	// lookup before it, so every earlier server timeout is an unrelated error.
+	effective, _ := wctx.Deadline()
+	d, err := c.WaitDevSession(wctx, sandrun.WaitDevSessionParams{
+		OrganizationID: s.cfg.OrganizationID, DevSessionID: in.SessionID,
+		RoundUpTimeout: effective.Equal(deadline),
+	})
 	if err != nil && (d == nil || !waitDeadlineReached(wctx, deadline, err)) {
 		return nil, sessionResult{}, toolError(err)
 	}
@@ -197,31 +203,28 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 
 // waitDeadlineReached reports whether err is the end of the wait_session wait
 // at its own deadline, so that the last observed state is a valid result.
-// It accepts three forms of that deadline:
+// It accepts two forms of that deadline:
 //   - the local timer ran, and the wait deadline (not an earlier caller
 //     deadline) caused it;
 //   - the lookup saw the deadline pass before the local timer ran, so
 //     WaitDevSession returned context.DeadlineExceeded while ctx.Err() is
-//     still nil;
-//   - the peer ended the lookup with deadline_exceeded within
-//     peerDeadlineSlack of the deadline, because Connect rounds the
-//     remaining time down to whole milliseconds.
+//     still nil.
 //
-// An earlier effective deadline, such as the caller's, and any other error
-// are not the wait's own deadline.
+// An earlier effective deadline, such as the caller's, and any other error,
+// including a deadline_exceeded error of the server, are not the wait's own
+// deadline. The positive wait advertises its timeout rounded up, so a server
+// cannot end a lookup because of that deadline before it passes.
 func waitDeadlineReached(ctx context.Context, deadline time.Time, err error) bool {
-	if !errors.Is(err, context.DeadlineExceeded) && connect.CodeOf(err) != connect.CodeDeadlineExceeded {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx) == errWaitSessionTimeout
 	}
-	// The peer uses the effective deadline. An earlier caller deadline can
-	// fall within the same rounding window as the wait deadline.
 	if effective, ok := ctx.Deadline(); ok && effective.Before(deadline) {
 		return false
 	}
-	return time.Until(deadline) <= peerDeadlineSlack
+	return !time.Now().Before(deadline)
 }
 
 // clientBeforeDeadline lets the caller leave while a local credential read is blocked.
