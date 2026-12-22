@@ -254,7 +254,7 @@ func newHTTPClient(base *http.Client, origin *url.URL) *http.Client {
 		rt = t
 	}
 	hc := &http.Client{
-		Transport: rt,
+		Transport: roundUpTimeoutTransport{next: rt},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

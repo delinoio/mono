@@ -423,9 +423,9 @@ func TestWaitSessionRejectsLookupHandledAtDeadline(t *testing.T) {
 }
 
 // TestWaitSessionPeerDeadlineKeepsLastState covers the end of a positive
-// wait_session wait when the peer, not the local timer, reports the deadline.
-// Connect advertises the remaining time as whole milliseconds, rounded down,
-// so the peer's deadline can come up to peerDeadlineSlack before the tool's.
+// wait_session wait against a peer that enforces the advertised timeout or
+// reports its own deadline. The positive wait advertises the remaining time
+// rounded up, so the tool deadline always ends before the peer's timeout.
 func TestWaitSessionPeerDeadlineKeepsLastState(t *testing.T) {
 	t.Parallel()
 	const (
@@ -437,20 +437,26 @@ func TestWaitSessionPeerDeadlineKeepsLastState(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		callerLimit time.Duration // zero means no caller deadline
+		cancelAfter time.Duration // zero means no caller cancellation
+		noState     bool          // lookup 1 omits the dev session
+		wantHeader  string        // timeout of lookup 2, checked when set
 		lookup2     func(r *http.Request) (*http.Response, error)
 		wantState   string // empty means an error is expected
 		wantCode    connect.Code
 	}{
 		{
-			name: "peer deadline within the rounding slack",
-			lookup2: func(r *http.Request) (*http.Response, error) {
-				if got := r.Header.Get("Connect-Timeout-Ms"); got != "500" {
-					t.Errorf("Connect-Timeout-Ms = %q, want 500", got)
-				}
+			name:       "peer enforces the advertised timeout",
+			wantHeader: "501",
+			lookup2:    enforceAdvertisedTimeout,
+			wantState:  "queued",
+		},
+		{
+			name: "unrelated peer deadline in the final millisecond",
+			lookup2: func(*http.Request) (*http.Response, error) {
 				time.Sleep(500 * time.Millisecond)
 				return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
 			},
-			wantState: "queued",
+			wantCode: connect.CodeDeadlineExceeded,
 		},
 		{
 			name: "ordinary local deadline",
@@ -477,14 +483,24 @@ func TestWaitSessionPeerDeadlineKeepsLastState(t *testing.T) {
 			wantCode: connect.CodeInternal,
 		},
 		{
-			// The caller's deadline is 0.5 ms before the tool deadline, so the peer
-			// reports it inside the same rounding window.
-			name:        "earlier caller deadline within the rounding slack",
-			callerLimit: toolCap - 500*time.Microsecond,
-			lookup2: func(*http.Request) (*http.Response, error) {
-				time.Sleep(500*time.Millisecond - 500*time.Microsecond)
-				return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
-			},
+			// The caller's deadline is 0.2 ms before the tool deadline, so the
+			// wait does not own it and does not round the timeout up.
+			name:        "earlier caller deadline within one millisecond",
+			callerLimit: toolCap - 200*time.Microsecond,
+			wantHeader:  "500",
+			lookup2:     enforceAdvertisedTimeout,
+			wantCode:    connect.CodeDeadlineExceeded,
+		},
+		{
+			name:        "caller cancellation",
+			cancelAfter: pollInterval + 100*time.Millisecond,
+			lookup2:     enforceAdvertisedTimeout,
+			wantCode:    connect.CodeCanceled,
+		},
+		{
+			name:     "expiry without an observed state",
+			noState:  true,
+			lookup2:  enforceAdvertisedTimeout,
 			wantCode: connect.CodeDeadlineExceeded,
 		},
 	} {
@@ -496,15 +512,27 @@ func TestWaitSessionPeerDeadlineKeepsLastState(t *testing.T) {
 					ctx, cancel = context.WithTimeout(ctx, tc.callerLimit)
 					defer cancel()
 				}
+				if tc.cancelAfter > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithCancel(ctx)
+					defer cancel()
+					defer time.AfterFunc(tc.cancelAfter, cancel).Stop()
+				}
 				start := time.Now()
 				calls := 0
 				c := waitSessionTestClient(t, func(r *http.Request) (*http.Response, error) {
 					calls++
 					if calls == 1 {
+						if tc.noState {
+							return waitSessionEmptyResponse()
+						}
 						return waitSessionResponse("test", sandrunv1.RequestState_REQUEST_STATE_QUEUED)
 					}
 					if got := time.Since(start); got != pollInterval {
 						t.Errorf("lookup %d started at %v, want %v", calls, got, pollInterval)
+					}
+					if got := r.Header.Get("Connect-Timeout-Ms"); tc.wantHeader != "" && got != tc.wantHeader {
+						t.Errorf("Connect-Timeout-Ms = %q, want %q", got, tc.wantHeader)
 					}
 					return tc.lookup2(r)
 				})
@@ -560,8 +588,15 @@ func TestWaitDeadlineReached(t *testing.T) {
 			ctx: func(t *testing.T, deadline time.Time) context.Context {
 				return lateClockContext{Context: t.Context(), deadline: deadline}
 			},
-			err:  peerTimeout,
-			want: true,
+			err: peerTimeout,
+		},
+		{
+			name:     "other deadline error before the local deadline",
+			deadline: time.Now().Add(time.Minute),
+			ctx: func(t *testing.T, deadline time.Time) context.Context {
+				return lateClockContext{Context: t.Context(), deadline: deadline}
+			},
+			err: context.DeadlineExceeded,
 		},
 		{
 			name:     "peer deadline well before the local deadline",
@@ -609,6 +644,21 @@ func waitSessionErrorResponse(code connect.Code) (*http.Response, error) {
 	}, nil
 }
 
+// enforceAdvertisedTimeout answers like a peer that ends the call when the
+// Connect-Timeout-Ms of the request passes.
+func enforceAdvertisedTimeout(r *http.Request) (*http.Response, error) {
+	ms, err := strconv.ParseInt(r.Header.Get("Connect-Timeout-Ms"), 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-time.After(time.Duration(ms) * time.Millisecond):
+		return waitSessionErrorResponse(connect.CodeDeadlineExceeded)
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
 // closeHookBody runs onClose when the response body closes.
 type closeHookBody struct {
 	io.ReadCloser
@@ -631,7 +681,15 @@ func waitSessionTestClient(t *testing.T, transport toolDeadlineTransport) *sandr
 }
 
 func waitSessionResponse(id string, state sandrunv1.RequestState) (*http.Response, error) {
-	body, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{DevSession: &sandrunv1.DevSession{DevSessionId: id, State: state}})
+	return waitSessionMessage(&sandrunv1.GetDevSessionResponse{DevSession: &sandrunv1.DevSession{DevSessionId: id, State: state}})
+}
+
+func waitSessionEmptyResponse() (*http.Response, error) {
+	return waitSessionMessage(&sandrunv1.GetDevSessionResponse{})
+}
+
+func waitSessionMessage(msg *sandrunv1.GetDevSessionResponse) (*http.Response, error) {
+	body, err := proto.Marshal(msg)
 	if err != nil {
 		return nil, err
 	}
