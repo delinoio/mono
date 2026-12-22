@@ -5,6 +5,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,13 +100,29 @@ const fixtureRequestTimeout = 10 * time.Second
 
 var fixtureClient = &http.Client{Timeout: fixtureRequestTimeout}
 
+// fixtureLimits bounds the waits of the request-log fixture.
+type fixtureLimits struct {
+	request time.Duration // one GET, from the dial to the end of the body read
+	log     time.Duration // the wait for the request logger after the client is done
+	stop    time.Duration // the wait for the handler to return at teardown
+}
+
+var defaultFixtureLimits = fixtureLimits{request: fixtureRequestTimeout, log: 10 * time.Second, stop: 10 * time.Second}
+
+// fixtureReporter is the part of *testing.T that the request-log fixture reports
+// its own failures through, so that a test can record them.
+type fixtureReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
 // failOnTimeout fails the test when err is the fixture deadline. The tests that
 // expect an aborted connection accept any client or body read error, so without
 // this check a response that is only left incomplete would satisfy them.
-func failOnTimeout(t *testing.T, err error) {
-	t.Helper()
+func failOnTimeout(report fixtureReporter, timeout time.Duration, err error) {
+	report.Helper()
 	if isTimeout(err) {
-		t.Errorf("the response did not complete within %v: %v", fixtureRequestTimeout, err)
+		report.Errorf("the response did not complete within %v: %v", timeout, err)
 	}
 }
 
@@ -152,24 +171,16 @@ func TestFixtureRequestDeadlineCoversHeadersAndBody(t *testing.T) {
 // server and returns the client-observed status and the logged status.
 func serveWithHandler(t *testing.T, handler http.HandlerFunc) (clientStatus int, loggedStatus float64, record map[string]any) {
 	t.Helper()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	ts := httptest.NewServer(logRequests(logger, handler))
-	defer ts.Close()
-
-	resp, err := fixtureClient.Get(ts.URL + "/probe")
-	if err != nil {
-		t.Fatalf("request: %v", err)
+	clientErr, clientStatus, records := serveRequest(t, handler)
+	if clientErr != nil {
+		t.Fatalf("request: %v", clientErr)
 	}
-	resp.Body.Close()
-	// Close waits for in-flight handlers, so the log record is complete.
-	ts.Close()
-
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("decode log record: %v (logs %q)", err, logs.String())
+	if len(records) != 1 {
+		t.Fatalf("got %d log records, want exactly 1: %v", len(records), records)
 	}
+	record = records[0]
 	status, _ := record["status"].(float64)
-	return resp.StatusCode, status, record
+	return clientStatus, status, record
 }
 
 func TestRequestLogRecordsFirstCommittedStatus(t *testing.T) {
@@ -271,60 +282,239 @@ func TestStatusRecorderInvalidStatusCodes(t *testing.T) {
 	}
 }
 
-// startLoggedServer starts a real HTTP server that serves handler behind the
-// request logger and writes the logs to the returned buffer. The returned
-// channel is closed once the logger has finished its request, which is after
-// its deferred record is written even when the handler panics (the outer defer
-// runs after the logger's own, while the panic unwinds). net/http's own panic
-// trace is discarded to keep test output quiet.
+// startLoggedServer starts a real HTTP server that serves one request with
+// handler behind the request logger and writes the logs to the returned buffer.
+// The returned channel is closed once the logger has finished its request, which
+// is after its deferred record is written even when the handler panics (the outer
+// defer runs after the logger's own, while the panic unwinds). net/http's own
+// panic trace is discarded to keep test output quiet.
 //
 // Tests must wait on the channel before they read the buffer. httptest.Server's
 // Close waits only for connections that are still tracked, and a hijacked
 // connection leaves that set at once, so Close does not order the deferred log
 // write before the read of the shared buffer for a hijacking handler.
-func startLoggedServer(handler http.HandlerFunc) (ts *httptest.Server, logs *bytes.Buffer, logged <-chan struct{}) {
+//
+// stop cancels the context of the request and closes the server. It waits at
+// most stopTimeout for the handler to return, also for a hijacked connection,
+// and reports through report when it does not. Only the first call has an
+// effect, and calls must not be concurrent. Defer it instead of ts.Close, which
+// waits for the handler without a bound.
+func startLoggedServer(report fixtureReporter, stopTimeout time.Duration, handler http.HandlerFunc) (ts *httptest.Server, logs *bytes.Buffer, logged <-chan struct{}, stop func()) {
 	logs = &bytes.Buffer{}
+	entered := make(chan struct{})
 	done := make(chan struct{})
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	logging := logRequests(logger, handler)
 	ts = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
 		defer close(done)
 		logging.ServeHTTP(w, r)
 	}))
 	ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+	// A closed client connection does not cancel the context of a hijacked
+	// request, so teardown cancels the base context of every request.
+	base, cancel := context.WithCancel(context.Background())
+	ts.Config.BaseContext = func(net.Listener) context.Context { return base }
 	ts.Start()
-	return ts, logs, done
+	// A flag instead of sync.Once keeps standard library frames out of the
+	// location of the report.
+	stopped := false
+	stop = func() {
+		report.Helper()
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			ts.Close()
+			select {
+			case <-entered:
+				<-done
+			default:
+			}
+		}()
+		select {
+		case <-returned:
+		case <-time.After(stopTimeout):
+			report.Errorf("request-log fixture: the handler did not return within %v after teardown canceled its context", stopTimeout)
+		}
+	}
+	return ts, logs, done, stop
 }
 
-// waitLogged blocks until the request logger has written its record, then
-// closes the server, which waits for the remaining non-hijacked connections.
-func waitLogged(t *testing.T, ts *httptest.Server, logged <-chan struct{}) {
-	t.Helper()
+// waitLogged waits at most timeout for the request logger to write its record,
+// then stops the fixture server. When the logger does not finish, it reports the
+// failure and returns false; the log buffer must not be read then.
+func waitLogged(report fixtureReporter, timeout time.Duration, logged <-chan struct{}, stop func()) bool {
+	report.Helper()
 	select {
 	case <-logged:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the request logger did not finish the request")
+	case <-time.After(timeout):
+		report.Errorf("request-log fixture: the request logger did not finish the request within %v", timeout)
+		return false
 	}
-	ts.Close()
+	stop()
+	return true
+}
+
+// loggedExchange is what one GET against a request-log fixture server observed.
+type loggedExchange struct {
+	clientErr    error
+	clientStatus int
+	bodyErr      error
+	clientBody   int64
+	records      []map[string]any
+}
+
+// exchangeLogged sends one GET to handler behind the request logger on a real
+// HTTP server and, with readBody, reads the response body. Every wait is bounded
+// by limits and its failure goes to report. ok is false, and records are not
+// decoded, when the request logger did not finish.
+func exchangeLogged(t *testing.T, report fixtureReporter, limits fixtureLimits, readBody bool, handler http.HandlerFunc) (exchange loggedExchange, ok bool) {
+	t.Helper()
+	ts, logs, logged, stop := startLoggedServer(report, limits.stop, handler)
+	defer stop()
+
+	client := &http.Client{Timeout: limits.request}
+	resp, err := client.Get(ts.URL + "/probe")
+	failOnTimeout(report, limits.request, err)
+	exchange.clientErr = err
+	if err == nil {
+		exchange.clientStatus = resp.StatusCode
+		if readBody {
+			exchange.clientBody, exchange.bodyErr = io.Copy(io.Discard, resp.Body)
+			failOnTimeout(report, limits.request, exchange.bodyErr)
+		}
+		resp.Body.Close()
+	}
+	if !waitLogged(report, limits.log, logged, stop) {
+		return exchange, false
+	}
+	exchange.records = decodeRecords(t, logs)
+	return exchange, true
 }
 
 // serveRequest sends one GET to handler behind the request logger on a real
 // HTTP server and returns the client error (nil when a response arrived), the
-// client-observed status (0 on error) and the decoded log records. net/http's
-// own panic trace is discarded to keep test output quiet.
+// client-observed status (0 on error) and the decoded log records.
 func serveRequest(t *testing.T, handler http.HandlerFunc) (clientErr error, clientStatus int, records []map[string]any) {
 	t.Helper()
-	ts, logs, logged := startLoggedServer(handler)
-	defer ts.Close()
-
-	resp, err := fixtureClient.Get(ts.URL + "/probe")
-	failOnTimeout(t, err)
-	if err == nil {
-		clientStatus = resp.StatusCode
-		resp.Body.Close()
+	exchange, ok := exchangeLogged(t, t, defaultFixtureLimits, false, handler)
+	if !ok {
+		t.FailNow()
 	}
-	waitLogged(t, ts, logged)
-	return err, clientStatus, decodeRecords(t, logs)
+	return exchange.clientErr, exchange.clientStatus, exchange.records
+}
+
+// recordingReporter records the fixture failures instead of failing a test.
+type recordingReporter struct{ failures []string }
+
+func (*recordingReporter) Helper() {}
+
+func (r *recordingReporter) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+// TestRequestLogFixtureBoundsStalledHandlers pins that a handler that stalls
+// before the response headers or after a flush makes the fixture report a
+// failure and return, that teardown cancels the handler context, and that a
+// handler that still does not return is reported.
+func TestRequestLogFixtureBoundsStalledHandlers(t *testing.T) {
+	const (
+		requestLimit = 500 * time.Millisecond
+		short        = 100 * time.Millisecond
+		// long is a limit that a case expects not to reach.
+		long = 10 * time.Second
+
+		requestFailure = "the response did not complete within"
+		logFailure     = "the request logger did not finish the request"
+		stopFailure    = "the handler did not return within"
+	)
+	// Each of these runs before the stall and returns what the handler runs
+	// when it ends.
+	noResponse := func(http.ResponseWriter) func() { return func() {} }
+	flush := func(w http.ResponseWriter) func() {
+		flushOrPanic(w)
+		return func() {}
+	}
+	hijack := func(w http.ResponseWriter) func() {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		return func() { _ = conn.Close() }
+	}
+	for _, tc := range []struct {
+		name          string
+		respond       func(http.ResponseWriter) (end func())
+		ignoresCancel bool
+		logLimit      time.Duration
+		stopLimit     time.Duration
+		want          []string
+	}{
+		{"before headers", noResponse, false, long, long, []string{requestFailure}},
+		{"after flush", flush, false, long, long, []string{requestFailure}},
+		{"before headers, ignores cancellation", noResponse, true, short, short, []string{requestFailure, logFailure, stopFailure}},
+		{"after flush, ignores cancellation", flush, true, short, short, []string{requestFailure, logFailure, stopFailure}},
+		// Only teardown ends the context of a hijacked request.
+		{"hijacked, canceled by teardown", hijack, false, short, long, []string{requestFailure, logFailure}},
+		// The server no longer tracks a hijacked connection.
+		{"hijacked, ignores cancellation", hijack, true, short, short, []string{requestFailure, logFailure, stopFailure}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			exited := make(chan struct{})
+			t.Cleanup(func() {
+				close(release)
+				select {
+				case <-exited:
+				case <-time.After(long):
+					t.Errorf("the handler did not end within %v after its release", long)
+				}
+			})
+			handler := func(w http.ResponseWriter, r *http.Request) {
+				defer close(exited)
+				end := tc.respond(w)
+				defer end()
+				canceled := r.Context().Done()
+				if tc.ignoresCancel {
+					canceled = nil
+				}
+				select {
+				case <-canceled:
+				case <-release:
+				}
+			}
+
+			report := &recordingReporter{}
+			limits := fixtureLimits{request: requestLimit, log: tc.logLimit, stop: tc.stopLimit}
+			returned := make(chan struct{})
+			go func() {
+				defer close(returned)
+				exchangeLogged(t, report, limits, true, handler)
+			}()
+			select {
+			case <-returned:
+			case <-time.After(long):
+				t.Fatalf("the fixture did not return within %v", long)
+			}
+
+			matches := func(failure, want string) bool { return strings.Contains(failure, want) }
+			if !slices.EqualFunc(report.failures, tc.want, matches) {
+				t.Errorf("failures = %q, want one containing each of %q", report.failures, tc.want)
+			}
+			if !slices.Contains(tc.want, stopFailure) {
+				select {
+				case <-exited:
+				default:
+					t.Error("teardown returned while the handler was still running")
+				}
+			}
+		})
+	}
 }
 
 // TestRequestLogDurationIsMeasured checks that duration_ms of the http_request
@@ -478,19 +668,11 @@ func flushOrPanic(w http.ResponseWriter) {
 // clientBody is the number of body bytes the client read before the read ended.
 func serveCommittedRequest(t *testing.T, handler http.HandlerFunc) (clientErr error, clientStatus int, bodyErr error, clientBody int64, records []map[string]any) {
 	t.Helper()
-	ts, logs, logged := startLoggedServer(handler)
-	defer ts.Close()
-
-	resp, err := fixtureClient.Get(ts.URL + "/probe")
-	failOnTimeout(t, err)
-	if err == nil {
-		clientStatus = resp.StatusCode
-		clientBody, bodyErr = io.Copy(io.Discard, resp.Body)
-		failOnTimeout(t, bodyErr)
-		resp.Body.Close()
+	exchange, ok := exchangeLogged(t, t, defaultFixtureLimits, true, handler)
+	if !ok {
+		t.FailNow()
 	}
-	waitLogged(t, ts, logged)
-	return err, clientStatus, bodyErr, clientBody, decodeRecords(t, logs)
+	return exchange.clientErr, exchange.clientStatus, exchange.bodyErr, exchange.clientBody, exchange.records
 }
 
 // hijackingHandler returns a handler that takes over the connection, writes
