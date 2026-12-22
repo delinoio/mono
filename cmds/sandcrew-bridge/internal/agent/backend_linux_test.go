@@ -75,8 +75,8 @@ func TestLinuxObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, b, _ := startLinuxBackend(t, tc.script)
-			exit, retained := b.observe()
-			if !retained {
+			exit, observed, err := b.observe()
+			if observed != observationRetained || err != nil {
 				t.Fatal("observe did not retain the exited leader")
 			}
 			if exit != tc.want {
@@ -108,8 +108,8 @@ func TestLinuxOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, retained := b.observe(); !retained {
-		t.Fatal("observe did not retain the exited leader")
+	if _, observed, err := b.observe(); observed != observationRetained {
+		t.Fatalf("observe did not retain the exited leader: %d, %v", observed, err)
 	}
 	if !b.othersAlive() {
 		t.Fatal("othersAlive() = false with a live tool in the group")

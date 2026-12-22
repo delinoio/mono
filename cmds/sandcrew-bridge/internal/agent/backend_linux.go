@@ -7,6 +7,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -36,7 +37,7 @@ const (
 	cldDumped = 3
 )
 
-func (b linuxBackend) observe() (Exit, bool) {
+func (b linuxBackend) observe() (Exit, observation, error) {
 	var info unix.Siginfo
 	for {
 		err := unix.Waitid(unix.P_PID, b.pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
@@ -46,12 +47,11 @@ func (b linuxBackend) observe() (Exit, bool) {
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
-		// The leader cannot be observed (ECHILD). Reap it with the
-		// command so that its resources are released; nothing is left
-		// to retain.
-		return reapExit(b.cmd), false
+		// The leader cannot be observed (ECHILD: something else reaped
+		// it).
+		return Exit{}, observationLost, fmt.Errorf("waitid: %w", err)
 	}
-	return exitOfSiginfo(&info), true
+	return exitOfSiginfo(&info), observationRetained, nil
 }
 
 // exitOfSiginfo reads the exit state of a SIGCHLD-style siginfo. x/sys leaves
