@@ -286,9 +286,34 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 
 	// Keep the old idle timer unfired. Only the production lease callback can
 	// wake the reporter because A has sealed nothing.
+	//
+	// The table lock holds the control event cursor read of the callback. The
+	// report pass does not read that table, so it must finish while the read
+	// waits: the callback wakes the reporter before the read, not after it.
+	cursorLock := beginFixtureLock(t, f.db.Pool)
+	if _, err := cursorLock.Exec(ctx, "LOCK TABLE control_events IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan struct{})
+	a.Lease.OnAcquire = func(ctx context.Context) {
+		defer close(acquired)
+		onAcquire(ctx)
+	}
 	release = takeLease(a)
 	if d := timer.NextReset(t); d != timing.Report {
 		t.Fatalf("reset after reacquisition = %s, want %s", d, timing.Report)
+	}
+	select {
+	case <-acquired:
+		t.Fatal("the lease callback returned before the reporter pass was observed, so the cursor read did not wait during the pass")
+	default:
+	}
+	waitForFixtureLockWaiter(t, f.db.Pool, "a control event cursor read that the table lock holds",
+		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND relation = 'control_events'::regclass)`)
+	if err := cursorLock.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if requests, reports := accounts.count(); requests != 1 || reports != 1 {
 		t.Fatalf("requests = %d, reports = %d after reacquisition, want 1 and 1", requests, reports)
@@ -298,6 +323,7 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 	}
 	release()
 	stopReporter()
+	a.Lease.OnAcquire = onAcquire
 
 	// Queue an acquisition wake while A's reporter is stopped. Release the
 	// lease before starting the reporter so it consumes the wake as a nonholder.
