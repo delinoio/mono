@@ -3,6 +3,7 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
+  createConnectQueryKey,
   createQueryOptions,
   useMutation,
   useTransport,
@@ -93,14 +94,31 @@ export function MembersPage() {
     // it can return the list from before the change, and invalidation would
     // reuse that fetch. A removal and a demotion also add audit events, so
     // the cached Audit pages of this organization are stale.
+    const invitationQueryKey = invitationListQueryKey(
+      transport,
+      organizationId,
+    );
     await queryClient.cancelQueries({
-      queryKey: invitationListQueryKey(transport, organizationId),
+      queryKey: invitationQueryKey,
       exact: true,
       fetchStatus: "fetching",
       predicate: (query) => query.state.data === undefined,
     });
     await Promise.all([
-      invalidateServices(queryClient, MemberService, OrganizationService),
+      // Refresh only this invitation list. The write can finish after the user
+      // opened another organization, and a service-wide invalidation would
+      // cancel and restart the invitation read in progress there.
+      queryClient.invalidateQueries({
+        queryKey: invitationQueryKey,
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: MemberService.method.listMembers,
+          cardinality: undefined,
+        }),
+      }),
+      invalidateServices(queryClient, OrganizationService),
       invalidateAuditEvents(queryClient, transport, organizationId),
     ]);
   };
