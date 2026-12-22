@@ -30,16 +30,20 @@ func TestServerExitLogs(t *testing.T) {
 	const (
 		invalidDatabase = "parse database url: invalid connection string"
 		invalidLogLevel = "LOG_LEVEL must be one of debug, info, warn, error"
+		invalidKeys     = "SANDRUN_SECRET_KEYS: secrets: entry 1: the key must be 32 bytes in base64"
 	)
 	for _, tc := range []struct {
 		name    string
 		export  bool
 		clean   bool
 		level   string
+		keys    string // SANDRUN_SECRET_KEYS; a valid key when empty
 		wantErr string
 	}{
 		{name: "database failure with OTLP", export: true, level: "info", wantErr: invalidDatabase},
 		{name: "configuration failure before telemetry", export: true, level: "invalid", wantErr: invalidLogLevel},
+		// The exact error proves that the log holds no field of the entry.
+		{name: "invalid secret keys", export: true, level: "info", keys: "placeholder-id:placeholder-material", wantErr: invalidKeys},
 		{name: "database failure without OTLP", level: "info", wantErr: invalidDatabase},
 		{name: "clean shutdown", export: true, clean: true, level: "info"},
 	} {
@@ -85,6 +89,10 @@ func TestServerExitLogs(t *testing.T) {
 			collector := httptest.NewServer(mux)
 			defer collector.Close()
 
+			keys := tc.keys
+			if keys == "" {
+				keys = "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+			}
 			env := []string{
 				"SANDRUN_TEST_EXIT_PROCESS=1",
 				"ADDR=127.0.0.1:0",
@@ -92,7 +100,7 @@ func TestServerExitLogs(t *testing.T) {
 				"RUN_MIGRATIONS=false",
 				"LOG_LEVEL=" + tc.level,
 				"LOGTO_ISSUER=https://example.invalid/oidc",
-				"SANDRUN_SECRET_KEYS=k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+				"SANDRUN_SECRET_KEYS=" + keys,
 			}
 			if tc.export {
 				env = append(env, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="+collector.URL+"/v1/logs")
@@ -124,7 +132,7 @@ func TestServerExitLogs(t *testing.T) {
 				t.Errorf("stdout server_exited = %+v, want one ERROR with %q", exitLogs, tc.wantErr)
 			}
 
-			if !tc.export || tc.level == "invalid" {
+			if !tc.export || tc.level == "invalid" || tc.keys != "" {
 				if requests != 0 {
 					t.Errorf("OTLP log requests = %d, want 0", requests)
 				}

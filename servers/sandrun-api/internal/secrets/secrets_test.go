@@ -201,6 +201,35 @@ func TestParseKeysBase64Padding(t *testing.T) {
 	}
 }
 
+func TestParseKeysErrorsOmitEntryFields(t *testing.T) {
+	t.Parallel()
+
+	const id, material = "placeholder-id", "placeholder-material"
+	valid := base64.StdEncoding.EncodeToString(make([]byte, KeySize))
+	short := base64.StdEncoding.EncodeToString(make([]byte, KeySize-1))
+	for _, tc := range []struct{ name, value, want string }{
+		{"no separator", "a:" + valid + "," + material, "secrets: entry 2 must have the form <key ID>:<base64 key>"},
+		{"not base64", id + ":" + material, "secrets: entry 1: the key must be 32 bytes in base64"},
+		{"wrong size", "a:" + valid + "," + id + ":" + short, "secrets: entry 2: the key must be 32 bytes in base64"},
+		{"swapped fields", valid + ":" + material, "secrets: entry 1: the key must be 32 bytes in base64"},
+		{"invalid ID", material + " " + id + ":" + valid, "secrets: entry 1: secrets: a key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+		{"repeated ID", id + ":" + valid + ",," + id + ":" + valid, "secrets: entry 3 repeats the key ID of entry 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseKeys(tc.value)
+			if err == nil {
+				t.Fatal("ParseKeys succeeded")
+			}
+			// The exact message proves that no field of the entry is in it.
+			if err.Error() != tc.want {
+				t.Errorf("error = %q, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestEnvelope(t *testing.T) {
 	k, _ := GenerateKey("k1")
 	ring, _ := NewKeyring(k)
