@@ -43,6 +43,17 @@ func peImage(machine, characteristics uint16, withOptionalHeader bool) []byte {
 	return b
 }
 
+// pe32Image returns peImage with a consistent 224-byte PE32 optional header
+// (magic 0x10b) instead of the PE32+ one.
+func pe32Image(machine, characteristics uint16) []byte {
+	b := peImage(machine, characteristics, true)
+	clear(b[0x58:])
+	binary.LittleEndian.PutUint16(b[0x54:], 224) // SizeOfOptionalHeader
+	binary.LittleEndian.PutUint16(b[0x58:], 0x10b)
+	binary.LittleEndian.PutUint32(b[0x58+92:], 16) // NumberOfRvaAndSizes
+	return b
+}
+
 // peObject returns a COFF object file image: the file header starts at offset
 // 0 (there is no MZ stub and no PE signature) and there is no optional header.
 func peObject(machine uint16) []byte {
@@ -171,6 +182,7 @@ func TestCheckWindowsAMD64FileType(t *testing.T) {
 		{name: "amd64 object file without MZ header", content: peObject(machineAMD64), wantErr: "not an executable image"},
 		{name: "amd64 dll", content: peImage(machineAMD64, executable|dll, true), wantErr: "is a DLL"},
 		{name: "arm64 executable", content: peImage(machineARM64, executable, true), wantErr: "not an amd64 executable"},
+		{name: "amd64 executable with PE32 optional header", content: pe32Image(machineAMD64, executable), wantErr: "has a PE32 optional header"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
