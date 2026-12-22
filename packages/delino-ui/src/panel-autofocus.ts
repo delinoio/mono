@@ -132,7 +132,29 @@ const tabbableSelector = [
   "[tabindex]",
 ].join(",");
 
-const editingHostSelector = "[contenteditable]:not([contenteditable='false'])";
+enum EditableState {
+  Editable,
+  NotEditable,
+  Inherit,
+}
+
+/**
+ * The state that the element's own `contenteditable` attribute sets. A missing
+ * or invalid keyword inherits the parent state, so it does not create an
+ * editing host by itself. Keywords are ASCII case-insensitive.
+ */
+function getEditableState(element: Element) {
+  switch (element.getAttribute("contenteditable")?.toLowerCase()) {
+    case "":
+    case "true":
+    case "plaintext-only":
+      return EditableState.Editable;
+    case "false":
+      return EditableState.NotEditable;
+    default:
+      return EditableState.Inherit;
+  }
+}
 
 /**
  * Report whether the element takes part in sequential focus. DOM `tabIndex` is
@@ -150,13 +172,16 @@ function isSequentiallyFocusable(element: HTMLElement) {
   ) {
     return false;
   }
-  if (!element.matches(editingHostSelector)) {
+  if (getEditableState(element) !== EditableState.Editable) {
     return false;
   }
-  // The nearest ancestor with the attribute decides: a `false` one makes this
-  // element its own editing host again.
-  const ancestor = element.parentElement?.closest("[contenteditable]");
-  return !ancestor || ancestor.matches("[contenteditable='false']");
+  // The nearest ancestor with a valid keyword decides: a `false` one makes
+  // this element its own editing host again.
+  let ancestor = element.parentElement;
+  while (ancestor && getEditableState(ancestor) === EditableState.Inherit) {
+    ancestor = ancestor.parentElement;
+  }
+  return !ancestor || getEditableState(ancestor) === EditableState.NotEditable;
 }
 
 /**
