@@ -839,38 +839,106 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	}
 }
 
-// TestObservedConnStalledReadFailsWithTimeout checks that a read on an observed
-// connection whose peer sends nothing fails with a bounded timeout error and
-// that the connection is closed afterwards.
-func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
+// stalledReadWatchdog bounds a fixture read that the code under test must end
+// with a deadline. It does not rely on that deadline: if the read is still
+// blocked after the bound, the fixture closes the connection itself to end it.
+const stalledReadWatchdog = 5 * time.Second
+
+// stalledRead is the outcome of readWithWatchdog.
+type stalledRead struct {
+	n        int
+	err      error
+	elapsed  time.Duration
+	watchdog bool // the read was still blocked when the watchdog bound passed
+}
+
+// readWithWatchdog sets a read deadline on conn and reads one byte while the
+// peer sends nothing. The read runs in its own goroutine so that the caller
+// does not depend on conn to honor the deadline. When the read is still blocked
+// after bound, the watchdog closes conn to end the read and reports it in the
+// result. The function returns only after the read goroutine has finished.
+func readWithWatchdog(conn net.Conn, deadline, bound time.Duration) (result stalledRead, setErr error) {
+	if setErr = conn.SetReadDeadline(time.Now().Add(deadline)); setErr != nil {
+		return result, setErr
+	}
+	type outcome struct {
+		n   int
+		err error
+	}
+	start := time.Now()
+	done := make(chan outcome, 1)
+	go func() {
+		n, err := conn.Read(make([]byte, 1))
+		done <- outcome{n: n, err: err}
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	var got outcome
+	select {
+	case got = <-done:
+	case <-timer.C:
+		result.watchdog = true
+		// Closing the connection unblocks a read that ignored the deadline.
+		_ = conn.Close()
+		got = <-done
+	}
+	result.n, result.err, result.elapsed = got.n, got.err, time.Since(start)
+	return result, nil
+}
+
+// deadlineIgnoringConn accepts a read deadline but never applies it, like a
+// wrapper that fails to forward SetReadDeadline and SetDeadline.
+type deadlineIgnoringConn struct {
+	net.Conn
+}
+
+func (deadlineIgnoringConn) SetReadDeadline(time.Time) error { return nil }
+func (deadlineIgnoringConn) SetDeadline(time.Time) error     { return nil }
+
+// acceptObservedPair returns an accepted observed connection and its dialed
+// peer. Both are closed when the test ends.
+func acceptObservedPair(t *testing.T) (conn, client net.Conn) {
+	t.Helper()
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { _ = listener.Close() })
 	observed := ObserveListener(listener, logger)
 
 	handoff := startAcceptHandoff(t, observed.Accept)
-	client, err := net.Dial("tcp", listener.Addr().String())
+	client, err = net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer client.Close()
-	conn := handoff.receive(t)
+	t.Cleanup(func() { _ = client.Close() })
+	conn = handoff.receive(t)
 	t.Cleanup(func() { _ = conn.Close() })
+	return conn, client
+}
 
-	if err := conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+// TestObservedConnStalledReadFailsWithTimeout checks that a read on an observed
+// connection whose peer sends nothing fails with a bounded timeout error and
+// that the connection is closed afterwards. The fixture bounds the read with
+// its own watchdog, so a wrapper that drops the deadline fails the test at the
+// watchdog bound and not at the package timeout.
+func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
+	conn, client := acceptObservedPair(t)
+
+	got, err := readWithWatchdog(conn, 50*time.Millisecond, stalledReadWatchdog)
+	if err != nil {
 		t.Fatalf("set read deadline: %v", err)
 	}
-	start := time.Now()
-	n, err := conn.Read(make([]byte, 1))
-	var netErr net.Error
-	if n != 0 || !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Fatalf("stalled read = %d, %v; want a timeout error", n, err)
+	if got.watchdog {
+		t.Fatalf("stalled read was still blocked after %v: the observed connection did not apply the read deadline (read = %d, %v)", stalledReadWatchdog, got.n, got.err)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Errorf("stalled read took %v, want it bounded by the deadline", elapsed)
+	var netErr net.Error
+	if got.n != 0 || !errors.As(got.err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("stalled read = %d, %v; want a timeout error", got.n, got.err)
+	}
+	if got.elapsed > 2*time.Second {
+		t.Errorf("stalled read took %v, want it bounded by the deadline", got.elapsed)
 	}
 
 	if err := conn.Close(); err != nil {
@@ -882,6 +950,32 @@ func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
 	}
 	if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
 		t.Errorf("client read after close = %d, %v; want EOF", n, err)
+	}
+}
+
+// TestObservedConnStalledReadWatchdogBoundsDroppedDeadline is the negative
+// control for the stalled-read fixture. A wrapper that accepts a read deadline
+// without applying it must make the fixture report the stall at the watchdog
+// bound instead of blocking until the package timeout.
+func TestObservedConnStalledReadWatchdogBoundsDroppedDeadline(t *testing.T) {
+	conn, _ := acceptObservedPair(t)
+	const bound = 200 * time.Millisecond
+
+	got, err := readWithWatchdog(deadlineIgnoringConn{Conn: conn}, 10*time.Millisecond, bound)
+	if err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	if !got.watchdog {
+		t.Fatalf("read = %d, %v after %v; want the watchdog to end a read whose deadline was dropped", got.n, got.err, got.elapsed)
+	}
+	if got.n != 0 || got.err == nil {
+		t.Errorf("read ended by the watchdog = %d, %v; want 0 bytes and an error", got.n, got.err)
+	}
+	if got.elapsed < bound {
+		t.Errorf("read ended after %v, before the watchdog bound %v", got.elapsed, bound)
+	}
+	if got.elapsed > 5*time.Second {
+		t.Errorf("read ended after %v, want it bounded near the watchdog bound %v", got.elapsed, bound)
 	}
 }
 
