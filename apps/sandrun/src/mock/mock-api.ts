@@ -2441,6 +2441,9 @@ export function createMockTransport(
           );
         if (input === undefined)
           throw new ConnectError("profile is required", Code.InvalidArgument);
+        // Mirrors applyUpdate of sandrun-api: the guest OS that the update
+        // would leave is checked before the mask is applied.
+        checkGuestOs(paths.includes("guest_os") ? input.guestOs : p.guestOs);
         if (
           paths.includes("workload_kind") ||
           paths.includes("agent_integration_id")
@@ -3197,6 +3200,17 @@ export const WINDOWS_PROFILE_MESSAGE =
   "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
 
 /**
+ * Mirrors Rules.CheckGuestOS of sandrun-api, which runs before every other
+ * field check. OwnSand Windows guests require NONE networking and SandRun
+ * requires OUTBOUND, so a Windows profile can never start. Remove this check
+ * when sandrun-api accepts WINDOWS profiles again.
+ */
+function checkGuestOs(guestOs: GuestOs): void {
+  if (guestOs === GuestOs.WINDOWS)
+    throw new ConnectError(WINDOWS_PROFILE_MESSAGE, Code.InvalidArgument);
+}
+
+/**
  * The guest OSes that an AGENT_SESSION profile of a vendor may use. It mirrors
  * Rules.AgentGuestOSes of sandrun-api; the OpenAI Codex list is the verified
  * list that the forms read too.
@@ -3247,6 +3261,7 @@ function validateProfile(
     return duration.seconds * 1_000n + BigInt(duration.nanos / 1_000_000);
   }
 
+  checkGuestOs(p.guestOs);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.name) || p.name.length > 40)
     fail("name must be lowercase kebab-case with 1 to 40 characters");
   if (p.workloadKind === WorkloadKind.UNSPECIFIED)
@@ -3276,10 +3291,6 @@ function validateProfile(
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
   if (GuestOsSchema.value[p.guestOs] === undefined)
     fail("invalid guest_os: must be LINUX, MACOS or WINDOWS");
-  // Mirrors the API: OwnSand Windows guests require NONE networking and
-  // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
-  // this check when sandrun-api accepts WINDOWS profiles again.
-  if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
   let vendor: AgentVendor | undefined;
   if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
     // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS

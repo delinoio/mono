@@ -2866,6 +2866,111 @@ async function snapshotProfiles(
   };
 }
 
+const windowsProfileRejection = {
+  code: Code.InvalidArgument,
+  rawMessage: WINDOWS_PROFILE_MESSAGE,
+};
+
+test.each([
+  { label: "an invalid name", override: { name: "Bad Name" } },
+  {
+    label: "an unspecified workload kind",
+    override: { workloadKind: WorkloadKind.UNSPECIFIED },
+  },
+  {
+    label: "a DEV_SESSION without a workspace path",
+    override: { workloadKind: WorkloadKind.DEV_SESSION },
+  },
+  {
+    label: "an agent integration on a GITHUB_JOB",
+    override: { agentIntegrationId: MOCK_IDS.claudeIntegration },
+  },
+])(
+  "reports the Windows rejection before $label on create",
+  async ({ override }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          workloadKind: WorkloadKind.GITHUB_JOB,
+          guestOs: GuestOs.WINDOWS,
+          source: { case: "baseImage", value: GuestOs.WINDOWS },
+          ...override,
+        },
+      }),
+    ).rejects.toMatchObject(windowsProfileRejection);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+  },
+);
+
+test.each([
+  { paths: ["name"], profile: { name: "Bad Name" } },
+  {
+    paths: ["workload_kind"],
+    profile: { workloadKind: WorkloadKind.GITHUB_JOB },
+  },
+  { paths: ["not_a_field"], profile: {} },
+  { paths: ["base_image"], profile: {} },
+])(
+  "reports the Windows rejection before the error of mask $paths on a legacy profile",
+  async ({ paths, profile }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+
+    await expect(
+      profiles.updateRunnerProfile({
+        organizationId: MOCK_IDS.acme,
+        runnerProfileId: MOCK_IDS.devProfile,
+        profile,
+        updateMask: { paths },
+      }),
+    ).rejects.toMatchObject(windowsProfileRejection);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+  },
+);
+
+test("reports the Windows rejection before a name error on an update into Windows", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const before = await snapshotProfiles(transport);
+
+  await expect(
+    profiles.updateRunnerProfile({
+      ...linuxProfile,
+      profile: { name: "Bad Name", guestOs: GuestOs.WINDOWS },
+      updateMask: { paths: ["name", "guest_os"] },
+    }),
+  ).rejects.toMatchObject(windowsProfileRejection);
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
+
+test("keeps the name error for a LINUX profile", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const before = await snapshotProfiles(transport);
+
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        workloadKind: WorkloadKind.GITHUB_JOB,
+        name: "Bad Name",
+      },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "name must be lowercase kebab-case with 1 to 40 characters",
+  });
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
+
 test.each([
   {
     label: "workload kind 999",
