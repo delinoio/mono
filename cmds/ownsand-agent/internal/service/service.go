@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -280,8 +281,10 @@ const (
 // is \0 by default; the printed command uses an explicit one-character
 // separator that no entry contains, so that a value such as `D:\0data`
 // is not split at its `\0`. The characters are quoted in the printed
-// command, so command-shell metacharacters are safe.
-const windowsSeparators = "#~|@$*?;:!^&<>{}[]()'`"
+// command, so command-shell metacharacters are safe. `!` is not a candidate,
+// because Command Prompt with delayed expansion reads it also inside double
+// quotes.
+const windowsSeparators = "#~|@$*?;:^&<>{}[]()'`"
 
 // WindowsCommand returns the sc.exe command that registers the Windows
 // service, for operators who do not use `service install`.
@@ -303,19 +306,27 @@ func WindowsRecoveryCommands() []string {
 
 // WindowsEnvironmentCommand returns the reg.exe command that sets the
 // Environment value of the service to the NAME=value entries, or an empty
-// string when env is empty. It errors when the entries hold a percent sign
-// that the command shell can expand (see windowsPercentError) and when every
-// candidate separator occurs in an entry.
+// string when env is empty. It errors when the command shell would not pass the
+// entries to reg.exe unchanged (see windowsControlError, windowsQuoteError,
+// windowsPercentError and windowsExclamationError) and when no candidate
+// separator is free.
 func WindowsEnvironmentCommand(env []string) (string, error) {
 	if len(env) == 0 {
 		return "", nil
 	}
-	if err := windowsPercentError(env); err != nil {
-		return "", err
+	for _, check := range []func([]string) error{windowsControlError, windowsQuoteError, windowsPercentError, windowsExclamationError} {
+		if err := check(env); err != nil {
+			return "", err
+		}
 	}
 	joined := strings.Join(env, "")
 	sep := ""
 	for _, c := range windowsSeparators {
+		// Delayed expansion removes `^` from text that also holds `!`, so `^`
+		// cannot separate entries that hold one.
+		if c == '^' && strings.Contains(joined, "!") {
+			continue
+		}
 		if !strings.ContainsRune(joined, c) {
 			sep = string(c)
 			break
@@ -326,6 +337,61 @@ func WindowsEnvironmentCommand(env []string) (string, error) {
 	}
 	return fmt.Sprintf(`reg.exe add "HKLM\%s" /v %s /t REG_MULTI_SZ /s "%s" /d %s /f`,
 		WindowsServiceRegistryKey, WindowsEnvironmentValue, sep, windowsQuote(strings.Join(env, sep))), nil
+}
+
+// windowsEntryNames returns the variable names of the NAME=value entries that
+// match, for errors that must not carry values.
+func windowsEntryNames(env []string, match func(string) bool) []string {
+	var names []string
+	for _, entry := range env {
+		if match(entry) {
+			name, _, _ := strings.Cut(entry, "=")
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// windowsControlError rejects entries with a control character. A line break
+// ends the typed or pasted command, Ctrl+Z ends the input line, and an
+// interactive console reads characters such as tab (file name completion) as
+// editing keys, so the value cannot reach reg.exe unchanged.
+func windowsControlError(env []string) error {
+	names := windowsEntryNames(env, func(entry string) bool { return strings.IndexFunc(entry, unicode.IsControl) >= 0 })
+	if len(names) == 0 {
+		return nil
+	}
+	return fmt.Errorf("control characters in the environment (%s) cannot be typed into Command Prompt as part of the printed reg.exe command", strings.Join(names, ", "))
+}
+
+// windowsQuoteError rejects entries with a double quote. windowsQuote escapes
+// a quote as \" for reg.exe, but Command Prompt does not know that escape: the
+// quote ends or starts its own quoted text, so a following `&`, `|`, `<`, `>`
+// or `^` is read by the shell and the value is cut or changed.
+func windowsQuoteError(env []string) error {
+	names := windowsEntryNames(env, func(entry string) bool { return strings.Contains(entry, `"`) })
+	if len(names) == 0 {
+		return nil
+	}
+	return fmt.Errorf("double quotes in the environment (%s) would change how Command Prompt reads the printed reg.exe command", strings.Join(names, ", "))
+}
+
+// windowsExclamationError rejects entries that Command Prompt with delayed
+// expansion (cmd /v:on, or the DelayedExpansion registry setting) would change,
+// also inside double quotes. Whether the operator's prompt has it enabled is
+// unknown when the command is rendered. Two exclamation marks can delimit a
+// variable name, also across entries, and when the data holds any exclamation
+// mark the shell reads each `^` as an escape and removes it. A single `!`
+// without a `^` stays literal. The error names the variables that hold one of
+// these characters and never their values.
+func windowsExclamationError(env []string) error {
+	joined := strings.Join(env, "")
+	marks := strings.Count(joined, "!")
+	if marks == 0 || marks == 1 && !strings.Contains(joined, "^") {
+		return nil
+	}
+	names := windowsEntryNames(env, func(entry string) bool { return strings.ContainsAny(entry, "!^") })
+	return fmt.Errorf("exclamation marks in the environment (%s) would change the printed reg.exe command in a Command Prompt with delayed expansion", strings.Join(names, ", "))
 }
 
 // windowsPercentError rejects entries that the printed reg.exe command cannot
@@ -376,8 +442,9 @@ func windowsPathPercentError(role, path string) error {
 
 // windowsQuote quotes s as one command-line argument for the C runtime
 // parser that reg.exe uses: it doubles backslashes before a quote or the
-// closing quote and escapes quotes. It does not protect a percent sign from
-// the command shell; WindowsEnvironmentCommand rejects those values first.
+// closing quote and escapes quotes. It does not protect the text from the
+// command shell; WindowsEnvironmentCommand rejects the values that the shell
+// would change first.
 func windowsQuote(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -402,9 +469,8 @@ func windowsQuote(s string) string {
 // WindowsDefinition returns the printed Windows service definition: the
 // sc.exe create command, the two sc.exe failure-action commands and, when env
 // is not empty, the reg.exe command that sets the service environment. When
-// the environment cannot be encoded for reg.exe (a free separator is missing
-// or a value holds percent signs that the shell expands), it returns an error and no
-// partial definition, so that a caller never prints registration commands
+// the environment cannot be encoded for reg.exe (see
+// WindowsEnvironmentCommand), it returns an error and no partial definition, so that a caller never prints registration commands
 // that would create a service without its environment. The same holds when
 // the source or launcher path holds percent signs that the shell expands (see
 // windowsPathPercentError), because the printed command would then run or

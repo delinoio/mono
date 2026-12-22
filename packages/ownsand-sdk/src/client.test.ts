@@ -817,7 +817,15 @@ describe("credentials", () => {
       });
 
       test(`keeps a unary error and raises no unhandled rejection for ${name}`, async () => {
-        const h = setup({ logger: logger as (r: LogRecord) => void });
+        const records: LogRecord[] = [];
+        const h = setup({
+          // Return the logger's own result, so that the SDK handles its
+          // rejection.
+          logger: ((r: LogRecord) => {
+            records.push(r);
+            return logger(r);
+          }) as (r: LogRecord) => void,
+        });
         h.api.unary(SandboxService, "GetSandbox", () => {
           throw new ConnectError("plain failure", Code.Internal);
         });
@@ -829,6 +837,10 @@ describe("credentials", () => {
           expect(error.code).toBe(Code.Internal);
         });
         expect(unhandled).toEqual([]);
+        const rpc = "delino.ownsand.v1.SandboxService/GetSandbox";
+        expect(
+          records.filter((r) => r.event === LogEvent.Rpc && r.rpc === rpc),
+        ).toEqual([expect.objectContaining({ code: "Internal" })]);
       });
 
       test(`keeps a stream result and raises no unhandled rejection for ${name}`, async () => {

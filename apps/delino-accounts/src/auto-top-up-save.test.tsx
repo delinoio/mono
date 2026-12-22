@@ -23,7 +23,7 @@ import {
   createFakeApi,
   type FakeApi,
 } from "./testing/fake-api.ts";
-import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 async function click(element: Element) {
@@ -82,6 +82,7 @@ function updates(api: FakeApi) {
 }
 
 let successToasts: ReturnType<typeof rs.spyOn>;
+const deferrals = createDeferralRegistry();
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -89,8 +90,11 @@ beforeEach(() => {
   successToasts = rs.spyOn(toast, "success");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A failed assertion can leave a fake call held.
+  deferrals.releaseAll();
+  await settle();
   successToasts.mockRestore();
 });
 
@@ -124,8 +128,8 @@ describe("automatic top-up save", () => {
     const cap = screen.getByRole("textbox", {
       name: "Monthly cap (USD)",
     }) as HTMLInputElement;
-    const mutation = deferNextCall(api, "UpdateAutoTopUpSettings");
-    const confirmation = deferNextCall(api, "GetAutoTopUpSettings");
+    const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
+    const confirmation = deferrals.deferNextCall(api, "GetAutoTopUpSettings");
     const readsBeforeSave = api.calls.filter(
       (call) => call.method === "GetAutoTopUpSettings",
     ).length;
@@ -165,6 +169,9 @@ describe("automatic top-up save", () => {
     expect(save.disabled).toBe(true);
     expect(successToasts).not.toHaveBeenCalled();
     await type(amount, "80");
+    // Leave the switch different from the saved value that the read confirms.
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
 
     await act(async () => confirmation.release());
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -174,13 +181,14 @@ describe("automatic top-up save", () => {
       "80",
       "250",
     ]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(updates(api)).toHaveLength(1);
     await click(save);
     expect(updates(api)).toHaveLength(2);
     expect(updates(api)[1]).toEqual(
       expect.objectContaining({
         settings: expect.objectContaining({
-          enabled: true,
+          enabled: false,
           thresholdUsdMicros: 15_000_000n,
           amountUsdMicros: 80_000_000n,
           monthlyCapUsdMicros: 250_000_000n,
@@ -194,7 +202,7 @@ describe("automatic top-up save", () => {
     const api = savedApi();
     const { amount, save } = await renderSettings(api);
     const toggle = screen.getByRole("switch", { name: "Automatic top-up" });
-    const mutation = deferNextCall(api, "UpdateAutoTopUpSettings");
+    const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
     await type(amount, "50");
     await click(save);
     await click(toggle);
@@ -216,7 +224,7 @@ describe("automatic top-up save", () => {
   test("a rejected save keeps the newer draft available for retry", async () => {
     const api = savedApi();
     const { amount, save } = await renderSettings(api);
-    const mutation = deferNextCall(api, "UpdateAutoTopUpSettings");
+    const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
     await type(amount, "60");
     await click(save);
     await type(amount, "75");

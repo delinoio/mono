@@ -376,6 +376,19 @@ func TestSendContextDoneWhileWaitingForSendTurnWritesNothing(t *testing.T) {
 	}
 }
 
+// doneObservedCtx calls observe when a caller asks for Done. The peer send
+// does that only when it starts to wait, so a test learns that the send
+// reached the wait for a held send turn.
+type doneObservedCtx struct {
+	context.Context
+	observe func()
+}
+
+func (c doneObservedCtx) Done() <-chan struct{} {
+	c.observe()
+	return c.Context.Done()
+}
+
 func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -398,10 +411,26 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			s.c.timing.writeAttemptDeadline = 200 * time.Millisecond
+			// The attempt deadline is a manual expiry: the test ends the
+			// attempt after it observed the send at its gate, so neither a
+			// slow start nor message preparation consumes the deadline.
+			expiries := make(chan context.CancelCauseFunc, 1)
+			waitingForTurn := make(chan struct{})
+			signalWaitingForTurn := sync.OnceFunc(func() { close(waitingForTurn) })
+			s.c.timing.attemptContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+				actx, cancelCause := context.WithCancelCause(parent)
+				expiries <- cancelCause
+				cancelAttempt := func() { cancelCause(context.Canceled) }
+				if tc.fragment == 0 {
+					return doneObservedCtx{Context: actx, observe: signalWaitingForTurn}, cancelAttempt
+				}
+				return actx, cancelAttempt
+			}
 			var waiting <-chan struct{}
+			phase := "the send waiting on a full buffer"
 			if tc.fragment == 0 {
 				sess.sendTurn <- struct{}{}
+				waiting, phase = waitingForTurn, "the send waiting for the send turn"
 			} else {
 				waiting = holdSendAt(sess, tc.fragment)
 			}
@@ -422,10 +451,10 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 				_, err := fw.op.p2pAttempt(ctx, sess, req)
 				done <- err
 			}()
-			var workerDone <-chan error = done
-			if waiting != nil {
-				workerDone = requireReady(t, setupCtx, "the send waiting on a full buffer", closed(waiting), done)
-			}
+			workerDone := requireReady(t, setupCtx, phase, closed(waiting), done)
+			// The attempt context exists: the worker passed it to the send.
+			expireAttempt := <-expiries
+			expireAttempt(errAttemptDeadline)
 			err = requireWorker(t, setupCtx, "with the send still blocked", workerDone)
 			if tc.fragment == 0 {
 				sess.releaseSendTurn()
@@ -451,12 +480,13 @@ func TestWriteAttemptDeadlineDuringPeerSend(t *testing.T) {
 				if sess.isDone() {
 					t.Fatal("the deadline ended the session before any fragment was sent")
 				}
-				if waiting != nil {
+				if tc.fragment > 0 {
 					holdSendAt(sess, 1<<62)
 				}
 			}
 
-			s.c.timing.writeAttemptDeadline = testTiming().writeAttemptDeadline
+			// The follow-up write uses the production attempt context again.
+			s.c.timing.attemptContext = nil
 			want := []byte("after the deadline")
 			if err := s.WriteFileBytes(setupCtx, "/after", want, WriteOptions{}); err != nil {
 				t.Fatalf("write after the deadline: %v", err)
