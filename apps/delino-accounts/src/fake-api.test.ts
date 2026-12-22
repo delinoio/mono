@@ -6,7 +6,10 @@ import {
   BillingAccountRole,
   BillingAccountService,
 } from "@delino/accounts-protos/v1/billing_account_pb";
-import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
+import {
+  CreditService,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingUsageService,
   Meter,
@@ -637,8 +640,54 @@ describe("fake subscription checkout", () => {
   function twoAccounts() {
     const api = createFakeApi();
     addBillingAccounts(api, 1);
+    for (const account of api.accounts.values()) {
+      account.subscription = {
+        status: SubscriptionStatus.NONE,
+        cancelAtPeriodEnd: false,
+      };
+    }
     return { api, credit: createClient(CreditService, api.transport) };
   }
+
+  test.each([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE])(
+    "StartSubscription rejects subscription status %s and keeps it",
+    async (status) => {
+      const { api, credit } = twoAccounts();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      account.subscription = {
+        status,
+        cancelAtPeriodEnd: true,
+        periodEnd: new Date("2026-12-01T00:00:00Z"),
+      };
+      const before = structuredClone(account.subscription);
+
+      const denied = await rejection(
+        credit.startSubscription({ billingAccountId: ACCOUNT_ID }),
+      );
+
+      expect(denied.code).toBe(Code.AlreadyExists);
+      expect(account.subscription).toEqual(before);
+    },
+  );
+
+  test.each([
+    SubscriptionStatus.NONE,
+    SubscriptionStatus.CANCELED,
+    SubscriptionStatus.PENDING,
+  ])("StartSubscription opens checkout from status %s", async (status) => {
+    const { api, credit } = twoAccounts();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.subscription = { status, cancelAtPeriodEnd: false };
+
+    const response = await credit.startSubscription({
+      billingAccountId: ACCOUNT_ID,
+    });
+
+    expect(response.paddleTransactionId).toBe(
+      checkoutTransactionId(ACCOUNT_ID),
+    );
+    expect(account.subscription.status).toBe(SubscriptionStatus.PENDING);
+  });
 
   test("StartSubscription returns a distinct stable transaction ID for each account", async () => {
     const { api, credit } = twoAccounts();

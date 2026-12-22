@@ -1054,6 +1054,16 @@ export function createFakeApi({
         record("StartSubscription", req);
         await awaitDeferredCall(api, "StartSubscription");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // Mirror accounts-api: an existing subscription cannot be restarted.
+        if (
+          account.subscription.status === SubscriptionStatus.ACTIVE ||
+          account.subscription.status === SubscriptionStatus.PAST_DUE
+        ) {
+          throw new ConnectError(
+            "the billing account already has a subscription",
+            Code.AlreadyExists,
+          );
+        }
         account.subscription = {
           status: SubscriptionStatus.PENDING,
           cancelAtPeriodEnd: false,
