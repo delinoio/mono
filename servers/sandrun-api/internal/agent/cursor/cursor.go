@@ -405,7 +405,7 @@ func failMessage(req *work.Request) string {
 // Release gives up a claim:
 //
 //   - A request that SandRun gave up before a worker took it (no start time,
-//     not canceled by the source) ends the user's waiting turn with `fail`
+//     not COMPLETED, not canceled by the source) ends the user's waiting turn with `fail`
 //     and a message. When Cursor answers that no turn waits or that the
 //     worker is connected, SandRun releases the claim instead.
 //   - Otherwise SandRun releases the claim, which returns a waiting follow-up
@@ -420,7 +420,11 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	}
 	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	path := "/v0/private-workers/claims/" + url.PathEscape(cl.VendorRequestID)
-	if req.StartTime == nil && req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
+	// A request that ended COMPLETED ran its worker to a zero exit, even when
+	// SandRun never recorded RUNNING (start_time stays empty then), so it counts
+	// as served work.
+	served := req.StartTime != nil || req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED
+	if !served && req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE {
 		err := c.Do(ctx, "fail_claim", http.MethodPost, path+"/fail", nil, map[string]string{"message": failMessage(req)}, nil)
 		switch st := vendorhttp.Status(err); {
 		case err == nil, st == http.StatusNotFound:
