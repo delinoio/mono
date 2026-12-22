@@ -1942,40 +1942,145 @@ func (s *holdFileReadSink) Send(ctx context.Context, _ *ownsandv1.DataFrame) err
 	}
 }
 
+// heldRead is a read handler that runs while its sink holds the stream open.
+// Every wait on it is bounded, so that a handler that ignores cancellation
+// fails its test instead of stalling it until the package timeout.
+type heldRead struct {
+	sink   *holdFileReadSink
+	cancel context.CancelFunc
+	done   chan struct{}
+	// out is valid only after done is closed.
+	out ops.Outcome
+}
+
+// startHeldRead runs handle and waits up to bound for its first response. It
+// returns a non-nil heldRead even on failure, so that the caller can stop it.
+func startHeldRead(handle func(context.Context, *holdFileReadSink) ops.Outcome, bound time.Duration) (*heldRead, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	h := &heldRead{
+		sink:   &holdFileReadSink{started: make(chan struct{}), release: make(chan struct{})},
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(h.done)
+		h.out = handle(ctx, h.sink)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-h.sink.started:
+		// The request ran far enough for the guest to send a response.
+		return h, nil
+	case <-h.done:
+		return h, fmt.Errorf("read ended before the first response: %+v", h.out)
+	case <-timer.C:
+		return h, fmt.Errorf("no first read response within %v", bound)
+	}
+}
+
+// join waits up to bound for the handler to return.
+func (h *heldRead) join(bound time.Duration) bool {
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-h.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// release lets the held stream continue and waits for the read to finish.
+func (h *heldRead) release(bound time.Duration) error {
+	close(h.sink.release)
+	if !h.join(bound) {
+		return fmt.Errorf("released read did not return within %v", bound)
+	}
+	if !h.out.Finished {
+		return fmt.Errorf("released read did not finish: %+v", h.out)
+	}
+	return nil
+}
+
+// stop cancels the read and waits for the handler to return.
+func (h *heldRead) stop(bound time.Duration) error {
+	h.cancel()
+	if !h.join(bound) {
+		return fmt.Errorf("canceled read did not return within %v", bound)
+	}
+	return nil
+}
+
 // holdFileRead waits for the first response and holds the stream open until
 // the returned function releases it and waits for completion.
 func (e *env) holdFileRead(req *ownsandv1.ReadFileRequest) func() {
 	e.t.Helper()
-	s := &holdFileReadSink{started: make(chan struct{}), release: make(chan struct{})}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	done := make(chan struct{})
-	var out ops.Outcome
-	go func() {
-		defer close(done)
-		out = e.d.Handle(ctx, ops.Request{
+	h, err := startHeldRead(func(ctx context.Context, s *holdFileReadSink) ops.Outcome {
+		return e.d.Handle(ctx, ops.Request{
 			Frame: datapath.MustNewFrame(7, req.GetSandboxId(), req), SandboxID: req.GetSandboxId(),
 		}, s)
-	}()
+	}, waitBound)
 	e.t.Cleanup(func() {
-		cancel()
-		<-done
+		if err := h.stop(waitBound); err != nil {
+			e.t.Error(err)
+		}
 	})
-	select {
-	case <-s.started:
-		// The request ran far enough for the guest to send a response.
-	case <-done:
-		e.t.Fatalf("read ended before the first response: %+v", out)
-	case <-ctx.Done():
-		e.t.Fatal("timed out waiting for the first read response")
+	if err != nil {
+		e.t.Fatal(err)
 	}
 	return func() {
 		e.t.Helper()
-		close(s.release)
-		<-done
-		if !out.Finished {
-			e.t.Fatalf("released read did not finish: %+v", out)
+		if err := h.release(waitBound); err != nil {
+			e.t.Fatal(err)
 		}
 	}
+}
+
+// The controls below use handlers that ignore cancellation.
+func TestHeldReadJoinsAreBounded(t *testing.T) {
+	const stallBound = 50 * time.Millisecond
+	expect := func(t *testing.T, err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %v, want %q", err, want)
+		}
+	}
+	// unstall lets the stalled handler return before the subtest ends.
+	unstall := func(t *testing.T, h *heldRead, stalled chan struct{}) {
+		close(stalled)
+		if !h.join(waitBound) {
+			t.Errorf("handler did not return within %v", waitBound)
+		}
+		h.cancel()
+	}
+
+	t.Run("before-first-response", func(t *testing.T) {
+		stalled := make(chan struct{})
+		h, err := startHeldRead(func(context.Context, *holdFileReadSink) ops.Outcome {
+			<-stalled
+			return ops.Outcome{}
+		}, stallBound)
+		defer unstall(t, h, stalled)
+		expect(t, err, "no first read response")
+		expect(t, h.stop(stallBound), "canceled read did not return")
+	})
+
+	t.Run("after-release", func(t *testing.T) {
+		stalled := make(chan struct{})
+		h, err := startHeldRead(func(_ context.Context, s *holdFileReadSink) ops.Outcome {
+			// The send ignores cancellation, so only release ends it.
+			_ = s.Send(context.Background(), nil)
+			<-stalled
+			return ops.Outcome{Finished: true}
+		}, waitBound)
+		defer unstall(t, h, stalled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, h.release(stallBound), "released read did not return")
+		expect(t, h.stop(stallBound), "canceled read did not return")
+	})
 }
 
 func TestFileOpHeldLimitRejectsWhenAllOpen(t *testing.T) {
