@@ -456,12 +456,17 @@ type acceptHandoff struct {
 }
 
 // startAcceptHandoff runs accept in a worker goroutine and registers cleanup
-// that ends the handoff and waits for the worker. Cleanup runs after the
-// deferred listener close of the test, so a blocked accept has returned by then.
-// Cleanups run last-in first-out, so a test that gates accept registers the
-// release of the gate with t.Cleanup right after this call; the release then
-// runs before the join even when setup fails.
-func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error)) *acceptHandoff {
+// that ends the handoff and waits for the worker. A blocked accept returns only
+// after its listener closes, so the cleanup closes listener (when not nil)
+// before it joins the worker. Closing it again later is harmless. The close
+// does not depend on where the test registered its own listener cleanup:
+// cleanups run last-in first-out, so a listener cleanup registered before this
+// call would run after the join, and a failed dial or a timed-out handoff would
+// then hang until the package timeout.
+// A test that gates accept registers the release of the gate with t.Cleanup
+// right after this call; the release then runs before the join even when setup
+// fails.
+func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error), listener io.Closer) *acceptHandoff {
 	t.Helper()
 	h := &acceptHandoff{
 		conns: make(chan net.Conn),
@@ -482,7 +487,12 @@ func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error)) *acceptHa
 			_ = conn.Close()
 		}
 	}()
-	t.Cleanup(h.stop)
+	t.Cleanup(func() {
+		if listener != nil {
+			_ = listener.Close()
+		}
+		h.stop()
+	})
 	return h
 }
 
@@ -506,7 +516,7 @@ func (h *acceptHandoff) stop() {
 // timeout only signals the end of the handoff and does not wait for the worker,
 // so it returns its diagnostic even while accept is still blocked. The worker
 // closes a connection that arrives late, and the cleanup of startAcceptHandoff
-// joins the worker.
+// closes the listener and joins the worker.
 func (h *acceptHandoff) receiveWithin(timeout time.Duration) (net.Conn, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -554,7 +564,7 @@ func TestAcceptHandoff(t *testing.T) {
 			conn, err := ln.Accept()
 			close(acceptedByWorker)
 			return conn, err
-		})
+		}, ln)
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
@@ -592,7 +602,7 @@ func TestAcceptHandoff(t *testing.T) {
 	t.Run("keeps the accepted socket for the receiver", func(t *testing.T) {
 		t.Parallel()
 		ln := listen(t)
-		h := startAcceptHandoff(t, ln.Accept)
+		h := startAcceptHandoff(t, ln.Accept, ln)
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
@@ -617,10 +627,40 @@ func TestAcceptHandoff(t *testing.T) {
 		}
 	})
 
+	t.Run("closes the listener before it joins a blocked accept", func(t *testing.T) {
+		t.Parallel()
+		// The inner test registers its listener cleanup before the handoff, like
+		// a fixture whose setup then fails, and ends with accept still blocked
+		// because no client dials. The listener closes only if the handoff
+		// cleanup closes it before the join; otherwise the inner test never
+		// finishes. The watchdog closes the listener on that failure so that
+		// this test reports it instead of waiting for the package timeout.
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			t.Run("fixture", func(t *testing.T) {
+				t.Cleanup(func() { _ = ln.Close() })
+				startAcceptHandoff(t, ln.Accept, ln)
+			})
+		}()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			_ = ln.Close()
+			<-finished
+			t.Fatal("the handoff cleanup joined the blocked accept before it closed the listener")
+		}
+	})
+
 	t.Run("reports an accept failure", func(t *testing.T) {
 		t.Parallel()
 		wantErr := errors.New("accept failed")
-		h := startAcceptHandoff(t, func() (net.Conn, error) { return nil, wantErr })
+		h := startAcceptHandoff(t, func() (net.Conn, error) { return nil, wantErr }, nil)
 		conn, err := h.receiveWithin(5 * time.Second)
 		if conn != nil || !errors.Is(err, wantErr) {
 			t.Fatalf("receive = %v, %v; want the accept error", conn, err)
@@ -633,8 +673,8 @@ func TestAcceptHandoff(t *testing.T) {
 		// The gate holds accept until the test releases it. The cleanup is
 		// registered right after the worker starts, so a failed setup step
 		// releases the gate before the cleanup of startAcceptHandoff joins the
-		// worker. It also closes the listener, which listen would close only
-		// after that join, so an accept that no client reaches returns too.
+		// worker. That cleanup closes the listener first, so an accept that no
+		// client reaches returns too.
 		gate := make(chan struct{})
 		release := sync.OnceFunc(func() { close(gate) })
 		var serverSide net.Conn
@@ -643,11 +683,8 @@ func TestAcceptHandoff(t *testing.T) {
 			conn, err := ln.Accept()
 			serverSide = conn
 			return conn, err
-		})
-		t.Cleanup(func() {
-			release()
-			_ = ln.Close()
-		})
+		}, ln)
+		t.Cleanup(release)
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
@@ -762,7 +799,7 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	defer listener.Close()
 	observed := ObserveListener(listener, logger)
 
-	handoff := startAcceptHandoff(t, observed.Accept)
+	handoff := startAcceptHandoff(t, observed.Accept, listener)
 	client, err := net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -907,7 +944,7 @@ func acceptObservedPair(t *testing.T) (conn, client net.Conn) {
 	t.Cleanup(func() { _ = listener.Close() })
 	observed := ObserveListener(listener, logger)
 
-	handoff := startAcceptHandoff(t, observed.Accept)
+	handoff := startAcceptHandoff(t, observed.Accept, listener)
 	client, err = net.Dial("tcp", listener.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -1890,7 +1927,7 @@ func TestBoundedConnCloseWrite(t *testing.T) {
 			t.Fatalf("listen: %v", err)
 		}
 		defer ln.Close()
-		handoff := startAcceptHandoff(t, ln.Accept)
+		handoff := startAcceptHandoff(t, ln.Accept, ln)
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
