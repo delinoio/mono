@@ -75,7 +75,7 @@ At widths up to 768 CSS pixels, the Guide sidebar is a drawer. Tab reaches its l
 
 ### Appearance control
 
-The desktop navbar and both compact navigation panels use the same native appearance button. Tab reaches the button and shows a focus outline. Enter, Space or a pointer changes the theme. The button uses the current language's `theme.themeText` and reports a pressed state in dark mode. Remove the custom button when Rspress provides a named native toggle with a pressed state.
+The desktop navbar and both compact navigation panels use the same native appearance button. Tab reaches the button and shows a focus outline. Enter, Space or a pointer changes the theme. The button uses the current language's `theme.themeText` and reports a pressed state in dark mode. The pressed state follows the Rspress active theme. When the browser rejects the write of the appearance storage key, the toggle keeps its selection in memory for the open page, so the pressed state, the document theme and the next action stay in agreement; a reload reads the stored value again, or the default theme. The toggle drops the kept selection at the first change of the Rspress theme, which follows a successful write, a stored value from another tab, or the system preference. The Rspress theme is then the source again, also when it later returns to the value that the selection replaced. All three controls share this state. Remove the custom button when Rspress provides a named native toggle with a pressed state.
 
 ### Brand colors
 
