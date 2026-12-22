@@ -331,8 +331,11 @@ export class FakeApi {
           { status: 200, headers: { "content-type": "application/proto" } },
         );
       } catch (error) {
-        if (signal.aborted && error === signal.reason) {
-          throw error;
+        // The abort is authoritative over any handler outcome. A handler that
+        // aborts and then throws synchronously rejects before the abort
+        // promise can win the race, so do not map its error to a response.
+        if (signal.aborted) {
+          throw signal.reason;
         }
         if (error instanceof LostResponse) {
           throw new TypeError("fetch failed: connection reset");
