@@ -244,8 +244,10 @@ func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (ui
 	if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
 		c.mu.Lock()
 		d.cur = nil
+		closed, expired := c.closed, d.curExpired
 		c.mu.Unlock()
-		return 0, os.NewSyscallError("wsaio", err)
+		// A cancellation can interrupt the submission call itself.
+		return 0, hvIOError(err, closed, expired)
 	}
 	// A Close or a deadline that ran before the operation was issued found
 	// nothing to cancel. Check again now that the operation is issued; one of
@@ -262,21 +264,31 @@ func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (ui
 	closed, expired := c.closed, d.curExpired
 	c.mu.Unlock()
 	if err != nil {
-		// A canceled operation completes with ERROR_OPERATION_ABORTED, but a
-		// Hyper-V socket completes it with ERROR_CONNECTION_ABORTED and stays
-		// usable. Either one means a timeout or a closed connection only when
-		// this hvConn canceled the operation.
-		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) || errors.Is(err, windows.ERROR_CONNECTION_ABORTED) {
-			switch {
-			case closed:
-				return 0, net.ErrClosed
-			case expired:
-				return 0, os.ErrDeadlineExceeded
-			}
-		}
-		return 0, os.NewSyscallError("wsaio", err)
+		return 0, hvIOError(err, closed, expired)
 	}
 	return n, nil
+}
+
+// hvIOError returns the error of a failed overlapped operation. closed and
+// expired tell whether this hvConn canceled it for Close or for its deadline.
+//
+// A canceled operation usually fails with ERROR_OPERATION_ABORTED. A Hyper-V
+// socket instead completes a canceled pending receive with
+// ERROR_CONNECTION_ABORTED, and fails a WSASend canceled while it still runs
+// with WSAEINTR; the socket stays usable. Without this hvConn's own
+// cancellation, each code is an ordinary error.
+func hvIOError(err error, closed, expired bool) error {
+	if errors.Is(err, windows.ERROR_OPERATION_ABORTED) ||
+		errors.Is(err, windows.ERROR_CONNECTION_ABORTED) ||
+		errors.Is(err, windows.WSAEINTR) {
+		switch {
+		case closed:
+			return net.ErrClosed
+		case expired:
+			return os.ErrDeadlineExceeded
+		}
+	}
+	return os.NewSyscallError("wsaio", err)
 }
 
 func (c *hvConn) wrap(op string, err error) error {

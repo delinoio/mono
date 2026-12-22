@@ -167,9 +167,31 @@ func TestHvConnKeepsTheTimeoutOfACanceledReadAfterADeadlineChange(t *testing.T) 
 	}
 }
 
+func TestHvConnClassifiesAnErrorOnlyAsItsOwnCancellation(t *testing.T) {
+	t.Parallel()
+	for _, code := range []error{windows.ERROR_OPERATION_ABORTED, windows.ERROR_CONNECTION_ABORTED, windows.WSAEINTR} {
+		c, _ := newTestHvConn(t)
+		// Without a cancellation the code stays an ordinary error.
+		_, err := c.do(&c.write, func(*windows.Overlapped) error { return code })
+		if !errors.Is(err, code) || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("%v without a cancellation: error = %v", code, err)
+		}
+		// The deadline expires while the submission call runs.
+		_, err = c.do(&c.write, func(*windows.Overlapped) error {
+			if err := c.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
+				t.Error(err)
+			}
+			return code
+		})
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("%v after the deadline: error = %v, want a deadline error", code, err)
+		}
+	}
+}
+
 // A Hyper-V socket reports a canceled operation differently from the TCP socket
 // of the other tests, so this test uses a loopback Hyper-V connection.
-func TestHvConnClassifiesCanceledReadsOfAHyperVSocket(t *testing.T) {
+func TestHvConnClassifiesCanceledOperationsOfAHyperVSocket(t *testing.T) {
 	t.Parallel()
 	serviceID, err := guid.NewV4()
 	if err != nil {
@@ -219,6 +241,20 @@ func TestHvConnClassifiesCanceledReadsOfAHyperVSocket(t *testing.T) {
 	}
 	if _, err := io.ReadFull(conn, buf[:4]); err != nil || string(buf[:4]) != "next" {
 		t.Fatalf("next read = %q, %v", buf[:4], err)
+	}
+
+	// The peer reads nothing more, so a later send stays pending until the
+	// deadline cancels it.
+	if err := conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	var writeErr error
+	for i := 0; i < 64 && writeErr == nil; i++ {
+		_, writeErr = conn.Write(chunk)
+	}
+	if !errors.Is(writeErr, os.ErrDeadlineExceeded) {
+		t.Fatalf("write at the deadline: error = %v, want a deadline error", writeErr)
 	}
 
 	result := make(chan error, 1)
