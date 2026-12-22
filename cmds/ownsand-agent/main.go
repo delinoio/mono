@@ -706,7 +706,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "version":
+	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "service migrate", "service prepare", "version":
 		return true
 	}
 	return false
