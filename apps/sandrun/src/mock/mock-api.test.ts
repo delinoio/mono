@@ -3499,6 +3499,13 @@ test("keeps a legacy Windows profile visible, repairable and deletable", async (
     updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
   });
   expect(repaired.profile?.guestOs).toBe(GuestOs.MACOS);
+  // Read the stored row: the update response alone does not prove the repair
+  // was saved.
+  expect((await profiles.getRunnerProfile(legacy)).profile).toMatchObject({
+    guestOs: GuestOs.MACOS,
+    workspacePath: "/work",
+    source: { case: "baseImage", value: GuestOs.MACOS },
+  });
 
   await profiles.deleteRunnerProfile(legacy);
   await expect(profiles.getRunnerProfile(legacy)).rejects.toMatchObject({
@@ -4951,17 +4958,20 @@ test("GitHub unlink ends only the installation's active requests in the queue", 
     expect(await getRequest(MOCK_IDS.endedJob)).toEqual(endedBefore);
     expect(await getRequest(unrelatedJob)).toEqual(initial.get(unrelatedJob));
 
+    // A later action marks the end of the unlink's updates, so that a trailing
+    // request update cannot go unread. The busy runner's request is already
+    // terminal, so deleting the runner publishes only a runner event.
+    await work.deleteRunner({ ...org, runnerId: MOCK_IDS.busyRunner });
     const updates: Request[] = [];
-    for (;;) {
+    const runnerIds: string[] = [];
+    while (!runnerIds.includes(MOCK_IDS.busyRunner)) {
       const { done, value } = await live.next();
       if (done) throw new Error("Expected queue updates after GitHub unlink");
-      if (
-        value.event.case === "runner" &&
-        value.event.value.runnerId === MOCK_IDS.warmRunner
-      )
-        break;
       if (value.event.case === "request") updates.push(value.event.value);
+      if (value.event.case === "runner")
+        runnerIds.push(value.event.value.runnerId);
     }
+    expect(runnerIds).toEqual([MOCK_IDS.warmRunner, MOCK_IDS.busyRunner]);
     expect(updates).toHaveLength(ended.size);
     for (const update of updates) {
       expect(update).toEqual(ended.get(update.requestId));
