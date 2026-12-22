@@ -221,16 +221,27 @@ function MediumNav({ label }: { label: string }) {
           openAtTouchStart.current =
             event.pointerType === "touch" ? open : null;
         }}
+        // A canceled touch produces no click to consume the stored state, so
+        // drop it here; otherwise a later keyboard click would apply it.
+        onPointerCancel={() => {
+          openAtTouchStart.current = null;
+        }}
         onClick={(event) => {
           const wasOpenAtTouchStart = openAtTouchStart.current;
           openAtTouchStart.current = null;
+          // Keyboard activation (detail 0) never follows a touch tap, so it
+          // ignores any stored touch state and toggles.
+          if (event.detail === 0) {
+            setOpen(!open);
+            return;
+          }
           if (wasOpenAtTouchStart !== null) {
             // A touch tap toggles from the state the tap started in.
             setOpen(!wasOpenAtTouchStart);
             return;
           }
-          // A mouse click can follow hover opening. Keyboard activation toggles.
-          setOpen(event.detail === 0 ? !open : true);
+          // A mouse click can follow hover opening, so it keeps the popup open.
+          setOpen(true);
         }}
       >
         <SvgWrapper aria-hidden="true" icon={IconSmallMenu} />
