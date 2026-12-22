@@ -212,6 +212,10 @@ func TestExportRetryFailsWithoutAvailableCopy(t *testing.T) {
 	if got := connect.CodeOf(exportErr(t, f)); got != connect.CodeFailedPrecondition {
 		t.Fatalf("code without a holder = %v, want failed precondition", got)
 	}
+	// A command that the rejected retry queued can still be in flight when
+	// the RPC returns, so wait for the fake to receive everything queued
+	// before the history is read.
+	syncAgentChannel(f.agentB, 1)
 	if got := exportCommandIDs(f.agentB); len(got) != 0 {
 		t.Fatalf("export commands on B = %v, want none", got)
 	}
