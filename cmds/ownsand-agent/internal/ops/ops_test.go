@@ -1011,27 +1011,71 @@ func awaitOutcome(done <-chan ops.Outcome, bound time.Duration) (ops.Outcome, bo
 	}
 }
 
-func TestWaitHelpersAreBounded(t *testing.T) {
-	const bound = 50 * time.Millisecond
+// checkRequestedTimeout runs a wait whose condition or outcome never arrives
+// and reports a failure unless it gives up after exactly bound. It must run in a
+// synctest bubble. A watchdog calls release when the wait is still blocked at
+// twice the bound, so a helper without a timeout fails its own test instead of
+// running into the cutoff of the test binary. release must make wait return.
+func checkRequestedTimeout(t *testing.T, bound time.Duration, wait func() bool, release func()) {
+	t.Helper()
+	type result struct {
+		succeeded bool
+		elapsed   time.Duration
+	}
+	finished := make(chan result, 1)
 	begin := time.Now()
-	if waitUntil(bound, func() bool { return false }) {
-		t.Fatal("waitUntil reported a condition that never holds")
+	go func() {
+		succeeded := wait()
+		finished <- result{succeeded: succeeded, elapsed: time.Since(begin)}
+	}()
+	watchdog := time.NewTimer(2 * bound)
+	defer watchdog.Stop()
+	select {
+	case got := <-finished:
+		if got.succeeded || got.elapsed != bound {
+			t.Fatalf("succeeded=%v after %v, want a timeout after exactly %v", got.succeeded, got.elapsed, bound)
+		}
+	case <-watchdog.C:
+		release()
+		<-finished
+		t.Fatalf("no timeout within %v for a %v bound", 2*bound, bound)
 	}
-	if _, ok := awaitOutcome(make(chan ops.Outcome), bound); ok {
-		t.Fatal("awaitOutcome reported an outcome that never came")
-	}
-	if elapsed := time.Since(begin); elapsed > 5*time.Second {
-		t.Fatalf("the bounded waits took %v", elapsed)
-	}
-	calls := 0
-	if !waitUntil(bound, func() bool { calls++; return calls == 3 }) {
-		t.Fatal("waitUntil missed a condition that holds")
-	}
-	done := make(chan ops.Outcome, 1)
-	done <- ops.Outcome{Finished: true}
-	if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
-		t.Fatalf("awaitOutcome: %+v %v", out, ok)
-	}
+}
+
+func TestWaitHelpersAreBounded(t *testing.T) {
+	t.Parallel()
+	const bound = 50 * time.Millisecond
+	// The cases run in virtual time, so each helper's requested duration is
+	// checked exactly and on its own.
+	t.Run("waitUntil times out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var released atomic.Bool
+			checkRequestedTimeout(t, bound,
+				func() bool { return waitUntil(bound, released.Load) },
+				func() { released.Store(true) })
+		})
+	})
+	t.Run("awaitOutcome times out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan ops.Outcome, 1)
+			checkRequestedTimeout(t, bound,
+				func() bool { _, ok := awaitOutcome(done, bound); return ok },
+				func() { done <- ops.Outcome{} })
+		})
+	})
+	t.Run("success", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			if !waitUntil(bound, func() bool { calls++; return calls == 3 }) {
+				t.Fatal("waitUntil missed a condition that holds")
+			}
+			done := make(chan ops.Outcome, 1)
+			done <- ops.Outcome{Finished: true}
+			if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
+				t.Fatalf("awaitOutcome: %+v %v", out, ok)
+			}
+		})
+	})
 }
 
 func TestWaitUntilRejectsLateSuccess(t *testing.T) {
