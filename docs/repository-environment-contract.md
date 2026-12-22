@@ -109,7 +109,12 @@ On Windows, the Accounts, OwnSand and SandRun API development launchers wait for
 
 ### Frontend development URLs
 
-The purpose is that developers open each app by a name and never need to remember its port. The `dev` script of `@apps/delino-accounts`, `@apps/ownsand`, `@apps/sandrun`, `@apps/sandcrew`, `@apps/delino-docs` and `@apps/delino-site` is `portless run --prefix=`, which runs [portless](https://github.com/vercel-labs/portless); each app pins the devDependency `portless` `0.18.1`. portless starts the app's `dev:app` script, which holds the real development server command, on a free loopback port from 4000 to 4999. It passes that port in `PORT`, sets `HOST=127.0.0.1` and `PORTLESS_URL`, and serves the app through a local reverse proxy at a stable name:
+The purpose is that developers open each app by a name and never need to remember its port. The `dev` script of each `@apps/` package in the table below runs [portless](https://github.com/vercel-labs/portless), and each of these apps pins the devDependency `portless` `0.18.1`. The script has one of two forms:
+
+- `@apps/delino-docs` and `@apps/delino-site`: `portless run --prefix=`.
+- The consoles `@apps/delino-accounts`, `@apps/ownsand`, `@apps/sandrun` and `@apps/sandcrew`: `node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- node node_modules/portless/dist/cli.js run --prefix=`, where `<folder>` is the app's directory, for example `/apps/ownsand`. The launcher injects the app's configuration and then runs the portless CLI of the app. Keep the launcher in these four scripts (see [Local development injection](#local-development-injection)).
+
+In both forms, portless starts the app's `dev:app` script, which holds the real development server command, on a free loopback port from 4000 to 4999. It passes that port in `PORT`, sets `HOST=127.0.0.1` and `PORTLESS_URL`, and serves the app through a local reverse proxy at a stable name:
 
 | App                       | portless name     | URL with the default proxy          | `dev:app` and `PORTLESS=0` |
 | ------------------------- | ----------------- | ----------------------------------- | -------------------------- |
