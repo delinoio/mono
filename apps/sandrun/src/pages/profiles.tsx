@@ -74,6 +74,7 @@ import {
   runnerProfilesQueryKey,
   useRunnerProfiles,
 } from "../runner-profiles.ts";
+import { useOpenerFocus } from "../use-opener-focus.ts";
 import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 
 const ALL_WORKLOADS = "all";
@@ -188,6 +189,11 @@ export function ProfilesPage() {
   if (deleting !== undefined && !deleteOpen) {
     setDeleting(undefined);
   }
+  const setFormOpener = useOpenerFocus(editOpen);
+  const openForm = (target: RunnerProfile | "new", opener: HTMLElement) => {
+    setFormOpener(opener);
+    setEditing(target);
+  };
   const canSubmitProfile = (profile: RunnerProfile) =>
     canManageProfile(
       profile,
@@ -205,7 +211,7 @@ export function ProfilesPage() {
         description={t("profiles.description", { label: "runs-on" })}
         action={
           admin ? (
-            <Button onClick={() => setEditing("new")}>
+            <Button onClick={(event) => openForm("new", event.currentTarget)}>
               {t("profiles.create")}
             </Button>
           ) : undefined
@@ -373,7 +379,9 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Secondary}
                               size={ButtonSize.Small}
-                              onClick={() => setEditing(p)}
+                              onClick={(event) =>
+                                openForm(p, event.currentTarget)
+                              }
                             >
                               {t("profiles.edit")}
                             </Button>

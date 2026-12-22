@@ -96,6 +96,7 @@ import {
 import { externalNavigation } from "../navigation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
+import { useOpenerFocus } from "../use-opener-focus.ts";
 
 enum IntegrationTab {
   All = "all",
@@ -1335,6 +1336,11 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   if (deleting !== undefined && !deleteOpen) {
     setDeleting(undefined);
   }
+  const setFormOpener = useOpenerFocus(editOpen);
+  const openForm = (target: AgentIntegration | "new", opener: HTMLElement) => {
+    setFormOpener(opener);
+    setEditing(target);
+  };
   // Submit handlers read the query cache, not the render closure, so a refresh
   // that lands before React re-renders still stops a stale mutation.
   const canSubmitExisting = (integration: AgentIntegration) => {
@@ -1356,7 +1362,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
         {admin ? (
           <Button
             variant={ButtonVariant.Secondary}
-            onClick={() => setEditing("new")}
+            onClick={(event) => openForm("new", event.currentTarget)}
           >
             {t("integrations.agent.create")}
           </Button>
@@ -1433,7 +1439,9 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                             <Button
                               variant={ButtonVariant.Secondary}
                               size={ButtonSize.Small}
-                              onClick={() => setEditing(i)}
+                              onClick={(event) =>
+                                openForm(i, event.currentTarget)
+                              }
                             >
                               {t("profiles.edit")}
                             </Button>
