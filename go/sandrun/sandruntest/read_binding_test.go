@@ -288,9 +288,9 @@ func TestFakeReadBinding(t *testing.T) {
 		// Stage both handlers at the initial snapshot miss, before either binds,
 		// so the post-read recheck decides the winner. Deleting the recheck then
 		// binds the ID twice and the fixture fails.
-		var staged sync.WaitGroup
-		staged.Add(len(sessions))
-		release := make(chan struct{})
+		stagingCtx, stopStaging := context.WithTimeout(t.Context(), timeout)
+		defer stopStaging()
+		gate := newStagingGate(stagingCtx, len(sessions))
 		var missCount atomic.Int32
 		s.guest.mu.Lock()
 		s.guest.afterSnapshotMiss = func(missID string) {
@@ -298,11 +298,7 @@ func TestFakeReadBinding(t *testing.T) {
 				return
 			}
 			missCount.Add(1)
-			staged.Done()
-			select {
-			case <-release:
-			case <-time.After(timeout):
-			}
+			gate.arrive()
 		}
 		s.guest.mu.Unlock()
 		t.Cleanup(func() {
@@ -310,15 +306,6 @@ func TestFakeReadBinding(t *testing.T) {
 			s.guest.afterSnapshotMiss = nil
 			s.guest.mu.Unlock()
 		})
-		go func() {
-			bothStaged := make(chan struct{})
-			go func() { staged.Wait(); close(bothStaged) }()
-			select {
-			case <-bothStaged:
-			case <-time.After(timeout):
-			}
-			close(release)
-		}()
 		for i, session := range sessions {
 			requests.Go(func() {
 				<-start
@@ -327,6 +314,10 @@ func TestFakeReadBinding(t *testing.T) {
 		}
 		close(start)
 		requests.Wait()
+		// A read that failed before the hook leaves the gate waiting. Settle and
+		// join it so that no waiter outlives this subtest.
+		stopStaging()
+		gate.join()
 		if got := missCount.Load(); got != int32(len(sessions)) {
 			t.Fatalf("%d reads reached the initial snapshot miss, want %d", got, len(sessions))
 		}
@@ -374,6 +365,103 @@ func TestFakeReadBinding(t *testing.T) {
 			checkNegative(t, "018f0000-0000-7000-8000-000000000005", "missing.txt")
 		})
 	})
+}
+
+// stagingGate holds staged reads until all of them arrive or its context ends.
+// The context bounds the wait, so a read that never arrives cannot strand the
+// others or the gate's own goroutine.
+type stagingGate struct {
+	arrived chan struct{}
+	release chan struct{}
+	// complete is written before release is closed and read only after it.
+	complete bool
+}
+
+func newStagingGate(ctx context.Context, want int) *stagingGate {
+	g := &stagingGate{arrived: make(chan struct{}, want), release: make(chan struct{})}
+	go func() {
+		defer close(g.release)
+		for range want {
+			select {
+			case <-g.arrived:
+			case <-ctx.Done():
+				return
+			}
+		}
+		g.complete = true
+	}()
+	return g
+}
+
+// arrive records one staged read and blocks until the gate settles.
+func (g *stagingGate) arrive() {
+	select {
+	case g.arrived <- struct{}{}:
+	default:
+	}
+	<-g.release
+}
+
+// join waits for the gate to settle and reports whether every read arrived.
+func (g *stagingGate) join() bool {
+	<-g.release
+	return g.complete
+}
+
+func TestFakeReadBindingStagingGate(t *testing.T) {
+	t.Parallel()
+	const bound = 5 * time.Second
+	for _, tc := range []struct {
+		name string
+		// staged says for each fake read whether it reaches the staging hook
+		// or returns before it.
+		staged [2]bool
+		// timeout ends the gate's own context. Zero means that only the
+		// cancellation below can end it.
+		timeout time.Duration
+		cancel  bool
+		want    bool
+	}{
+		{name: "both reads stage", staged: [2]bool{true, true}, want: true},
+		{name: "read returns early, timeout", staged: [2]bool{true, false}, timeout: 50 * time.Millisecond},
+		{name: "read returns early, cancellation", staged: [2]bool{true, false}, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.timeout > 0 {
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, tc.timeout)
+				defer stop()
+			}
+			gate := newStagingGate(ctx, len(tc.staged))
+			var reads sync.WaitGroup
+			for _, staged := range tc.staged {
+				reads.Go(func() {
+					if staged {
+						gate.arrive()
+					}
+				})
+			}
+			if tc.cancel {
+				cancel()
+			}
+			done := make(chan bool, 1)
+			go func() {
+				reads.Wait()
+				done <- gate.join()
+			}()
+			select {
+			case got := <-done:
+				if got != tc.want {
+					t.Fatalf("gate reported %v, want %v", got, tc.want)
+				}
+			case <-time.After(bound):
+				t.Fatal("the fixture waiters did not exit")
+			}
+		})
+	}
 }
 
 func TestFakeReadStreamChunkLimit(t *testing.T) {
