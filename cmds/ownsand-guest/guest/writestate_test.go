@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -117,6 +118,47 @@ func writePartialTo(t *testing.T, h *harness, target string) *ownsandv1.WriteFil
 		t.Fatal(errd)
 	}
 	return req
+}
+
+// A power loss can persist the rename of a record refresh before the content of
+// the new file. The fixture applies that outcome to every unsynced replacement;
+// the record must still let the restarted helper remove the staging file.
+func TestWriteRecordRefreshSurvivesPowerLoss(t *testing.T) { //nolint:paralleltest // Replaces writeStateFile.
+	// Not parallel: every write of this package saves its records through
+	// writeStateFile.
+	original := writeStateFile
+	t.Cleanup(func() { writeStateFile = original })
+	writeStateFile = func(path string, data []byte, opts atomicfile.Options) error {
+		if err := original(path, data, opts); err != nil {
+			return err
+		}
+		if !opts.Sync {
+			return os.Truncate(path, 0)
+		}
+		return nil
+	}
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	tmp := tempPath(target, req.GetWriteId())
+	h.clock.Advance(time.Minute)
+	chunk := proto.Clone(req).(*ownsandv1.WriteFileRequest)
+	chunk.Offset = int64(len(req.GetData()))
+	if _, errd := h.write(chunk); errd != nil {
+		t.Fatal(errd)
+	}
+
+	h2 := restart(t, h, nil)
+	if got := recordFiles(t, h2); len(got) != 1 {
+		t.Fatalf("records after restart: %v", got)
+	}
+	h2.clock.Advance(16 * time.Minute)
+	h2.srv.Sweep()
+	if exists(t, tmp) {
+		t.Fatal("staging file kept after expiry")
+	}
+	if got := recordFiles(t, h2); len(got) != 0 {
+		t.Fatalf("record kept after cleanup: %v", got)
+	}
 }
 
 func TestWriteRecoveryExpiresStagingFileAfterRestart(t *testing.T) {

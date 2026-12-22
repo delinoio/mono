@@ -4848,6 +4848,35 @@ const hasPgrep = spawnSync("sh", ["-c", "command -v pgrep"]).status === 0;
 const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 const isProxyLoad = (call) => call.startsWith("docker exec -i ");
+
+// Asserts that every `docker stop`, `docker rm` and `docker kill` call in a
+// fake Docker trace targets only the replacement container that the trace
+// started with `docker run ... --name <replacement>`, and that none of them
+// mentions a predecessor. Options such as `--time 60` or `--force` may precede
+// the container name, so the check looks at every argument, not the prefix.
+function assertOnlyReplacementCleanup(calls, predecessors) {
+  const label = calls.join("\n");
+  const runs = calls.filter((call) => call.startsWith("docker run "));
+  assert.equal(runs.length, 1, label);
+  const replacement = runs[0].match(/--name (api-\S+)/)?.[1];
+  assert.ok(replacement, label);
+  const removals = calls.filter((call) =>
+    /^docker (stop|rm|kill)\b/.test(call),
+  );
+  assert.ok(removals.length > 0, label);
+  for (const call of removals) {
+    const words = call.split(/\s+/);
+    for (const predecessor of predecessors) {
+      assert.ok(!words.includes(predecessor), `${call}\n${label}`);
+    }
+    assert.ok(words.includes(replacement), `${call}\n${label}`);
+    assert.ok(
+      words.every((word) => word === replacement || !word.startsWith("api-")),
+      `${call}\n${label}`,
+    );
+  }
+}
+
 const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
 const skipVps =
   skip ||
@@ -7981,18 +8010,37 @@ test(
     assert.equal(result.read("state/api.current"), `${olderImage}\n`);
     assert.equal(result.read("state/api.previous"), `${oldestImage}\n`);
     // The replacement is discarded and the predecessor is neither stopped nor removed.
-    assert.ok(!calls.some((call) => call.startsWith("docker stop old1")));
-    assert.ok(!calls.some((call) => call === "docker rm old1"));
-    assert.ok(
-      calls.some(
-        (call) =>
-          call.startsWith("docker rm --force") ||
-          call.startsWith("docker stop api-"),
-      ),
-      calls.join("\n"),
-    );
+    assertOnlyReplacementCleanup(calls, ["old1"]);
   },
 );
+
+test("final health check cleanup assertion rejects a predecessor stop or removal", () => {
+  const run = "docker run --detach --name api-123 image";
+  const cleanup = "docker rm --force api-123";
+  assertOnlyReplacementCleanup([run, cleanup], ["old1"]);
+  assertOnlyReplacementCleanup(
+    [run, "docker stop --time 60 api-123", cleanup],
+    ["old1"],
+  );
+  for (const extra of [
+    "docker stop old1",
+    "docker stop --time 60 old1",
+    "docker rm old1",
+    "docker rm --force old1",
+    "docker kill old1",
+    "docker rm --force api-123 old1",
+  ]) {
+    assert.throws(
+      () => assertOnlyReplacementCleanup([run, cleanup, extra], ["old1"]),
+      assert.AssertionError,
+      extra,
+    );
+  }
+  assert.throws(
+    () => assertOnlyReplacementCleanup([run], ["old1"]),
+    assert.AssertionError,
+  );
+});
 
 test(
   "vps deploy fails before it starts a container when the container list cannot be read",

@@ -395,10 +395,24 @@ func TestCredentialPrecedenceAndErrors(t *testing.T) {
 	if r.code != ExitError || !strings.Contains(r.stderr, "not_found") {
 		t.Fatalf("server error = %d %s", r.code, r.stderr)
 	}
-	// A network error exits 1.
-	f.env[EnvAPIURL] = "http://127.0.0.1:1"
-	if r := f.run("", "org", "list"); r.code != ExitError {
-		t.Fatalf("network error = %d %s", r.code, r.stderr)
+	// A transport error exits 1 and reports its cause. The injected transport
+	// fails the request deterministically, so no network connection is made.
+	const transportMessage = "injected transport failure"
+	var listOrganizationsRequests int
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/ListOrganizations") {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			return nil, errors.New("unexpected request " + r.URL.Path)
+		}
+		listOrganizationsRequests++
+		return nil, errors.New(transportMessage)
+	})}
+	r = f.run("", "org", "list")
+	if r.code != ExitError || !strings.Contains(r.stderr, transportMessage) || r.stdout != "" {
+		t.Fatalf("transport error = %d stdout=%q stderr=%q", r.code, r.stdout, r.stderr)
+	}
+	if listOrganizationsRequests != 1 {
+		t.Fatalf("ListOrganizations requests = %d, want 1", listOrganizationsRequests)
 	}
 }
 

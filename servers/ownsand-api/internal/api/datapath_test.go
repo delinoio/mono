@@ -1055,9 +1055,10 @@ func TestRelayConnectionRules(t *testing.T) {
 // stream buffer exceeds the HTTP/2 and socket buffers on the path, so the
 // agent stays within its credit window while the handler blocks. The stdout
 // is incompressible, so the replies keep their size when the caller accepts
-// gzip. The returned observer reports whether the handler send is blocked;
-// call requireBlocked before any assertion that depends on it.
-func stalledExecCaller(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, r *testenv.FakeRelay, afterFill func(s *testenv.RelayStream)) (*connect.ServerStreamForClient[ownsandv1.ExecResponse], *blockedSendObserver) {
+// gzip. The returned call owns the request deadline and cleanup, and its
+// observer reports whether the handler send is blocked; call requireBlocked
+// before any assertion that depends on it.
+func stalledExecCaller(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, r *testenv.FakeRelay, afterFill func(s *testenv.RelayStream)) *stalledCall {
 	t.Helper()
 	req := newExec(org.ID, sandboxID)
 	grant, err := authorizeExec(t, org.OwnerClient, req)
@@ -1073,11 +1074,7 @@ func stalledExecCaller(t *testing.T, env *testenv.Env, org *testenv.Org, sandbox
 		afterFill(s)
 	})
 	server, observer := observedExecServer(t, env)
-	es, err := execClient(server, testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Exec(context.Background(), connect.NewRequest(req))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return es, observer
+	return startStalledCall(t, server, observer, testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId()), req, stalledCallBudget)
 }
 
 // stalledCallerOptions configures an environment for the stalled caller
@@ -1105,19 +1102,19 @@ func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	// caller reads nothing loses its connection, and the call ends with
 	// unavailable.
 	r := agent.ConnectRelay(serveExec)
-	es, observer := stalledExecCaller(t, env, org, sandboxID, r, func(s *testenv.RelayStream) {
+	call := stalledExecCaller(t, env, org, sandboxID, r, func(s *testenv.RelayStream) {
 		for i := 0; i < 20; i++ {
 			s.Send(&ownsandv1.RequestAccepted{})
 		}
 	})
 	// The queue limit only applies while the handler is blocked in its send.
-	observer.requireBlocked(t)
+	call.observer.requireBlocked(t)
 	select {
 	case <-r.Closed():
 	case <-time.After(10 * time.Second):
 		t.Fatal("a connection that queued frames without credit stayed open")
 	}
-	if _, err := collectExec(t, es); testenv.Code(err) != connect.CodeUnavailable {
+	if _, err := call.collect(t); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("call on the closed connection: %v, want unavailable", err)
 	}
 
@@ -1126,12 +1123,12 @@ func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	r2 := agent.ConnectRelay(serveExec)
 	stop := keepAlive(r2)
 	defer stop()
-	es, observer = stalledExecCaller(t, env, org, sandboxID, r2, func(s *testenv.RelayStream) {
+	call = stalledExecCaller(t, env, org, sandboxID, r2, func(s *testenv.RelayStream) {
 		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
 	})
 	// The handler is blocked while the caller reads nothing.
-	observer.requireBlocked(t)
-	events, err := collectExec(t, es)
+	call.observer.requireBlocked(t)
+	events, err := call.collect(t)
 	if err != nil {
 		t.Fatalf("compliant exchange: %v", err)
 	}
@@ -1153,7 +1150,7 @@ func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	es, err = env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Relay.Exec(context.Background(), connect.NewRequest(req))
+	es, err := env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Relay.Exec(context.Background(), connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -96,6 +96,12 @@ func TestReadMarkersArePrunedAtStartAfterRetention(t *testing.T) {
 	req := readReq(t, src)
 	requireReadPayload(t, first, req, "version-a")
 	first.waitReadCallsEnded(req.GetReadId())
+	// The end of the last call only queues the idle marker update, and a
+	// shutdown that wins the race drops it. A marker that is still active at
+	// the next start counts as an interrupted read and is retained, so the
+	// restart must see the idle marker on disk.
+	waitMarkerQuiet(t, first.srv.reads)
+	requireMarkerState(t, first.srv.reads, req.GetReadId(), markerStateIdle)
 	if err := first.srv.Close(); err != nil {
 		t.Fatal(err)
 	}

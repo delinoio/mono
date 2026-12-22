@@ -574,7 +574,9 @@ func (n *newConnections) drain() {
 // request yet, waits for the open requests for at most shutdownGrace (an open
 // stream still sends its final message), closes the remaining connections
 // and then returns nil. When the listener fails with an error other than a
-// shutdown, Run closes all connections at once and returns that error.
+// shutdown, Run returns that error. It closes all connections at once, unless
+// ctx has also ended: then it first gives the open requests the same
+// shutdownGrace.
 func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
@@ -596,16 +598,24 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	// requests ended, so Run waits for this channel before it returns.
 	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
-			defer cancel()
-			fresh.drain()
-			if err := srv.Shutdown(shutdownCtx); err != nil {
-				srv.Close()
-			}
-			close(shutdownDone)
 		case <-done:
+		}
+		// done alone means that the listener failed. Check ctx again: both
+		// channels can be ready, and then the drain still applies.
+		if ctx.Err() == nil {
+			// Serve does not close the established connections when the
+			// listener fails. Close them so that no connection outlives Run.
+			srv.Close()
+			return
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		fresh.drain()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			srv.Close()
 		}
 	}()
 	// The listener address is not logged: for a unix listener it is the
@@ -613,17 +623,10 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	s.logger.Info("guest helper serving", "network", l.Addr().Network())
 	err := srv.Serve(pathFreeListener{Listener: l})
 	close(done)
+	<-shutdownDone
 	if errors.Is(err, http.ErrServerClosed) {
-		// Only the shutdown goroutine closes the server, so it closes
-		// shutdownDone.
-		<-shutdownDone
 		return nil
 	}
-	// Serve does not close the established connections when the listener
-	// fails, and the shutdown goroutine exits on done without closing them.
-	// Close them here so that no request outlives Run and keeps using the
-	// server state after the caller released it.
-	srv.Close()
 	return fmt.Errorf("guest: serve: %w", withoutNetworkAddress(err))
 }
 

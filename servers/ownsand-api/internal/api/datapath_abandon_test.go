@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -423,6 +424,55 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 			requireAbandonedSessionRevoked(t, env, agent, sessionID)
 			requireRevocationCount(t, env, agent, org, sandboxID, handlers, sessionID, 1)
 		})
+	}
+}
+
+// An agent channel that closes after OpenSession accepted the answer's
+// timing, but before the final decision, fails the call with unavailable. The
+// channel closes before the hub unregisters it, so only the final decision can
+// notice the closure; the session is forgotten and no success is logged.
+func TestOpenSessionChannelClosedBeforeFinalDecision(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	conn := env.App.Service.Hub.Get(agent.Device.ID)
+	if conn == nil {
+		t.Fatal("the agent has no live channel")
+	}
+	var hooked atomic.Int32
+	env.App.Plane.SetAfterSignalingDecision(func(answered, timely bool) {
+		if !answered || !timely {
+			return
+		}
+		// Close the channel without unregistering it: the earlier checks
+		// have passed, and the close listeners have not run yet.
+		hooked.Add(1)
+		conn.Close(hub.ErrChannelClosed)
+	})
+	t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
+	handlers := watchOpenSessionCompletions(env)
+
+	resp, err := org.OwnerClient.DataPath.OpenSession(context.Background(), openSessionRequest(org.ID, sandboxID))
+	if resp != nil || testenv.Code(err) != connect.CodeUnavailable {
+		t.Fatalf("OpenSession returned a response: %t, error: %v, want unavailable", resp != nil, err)
+	}
+	if !strings.Contains(err.Error(), "the agent channel closed") {
+		t.Fatalf("OpenSession error = %v, want the closed channel message", err)
+	}
+	if n := hooked.Load(); n != 1 {
+		t.Fatalf("the decision hook closed the channel %d times, want 1", n)
+	}
+	offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
+	handlers.wait(t, offer.GetSessionId())
+	if n := env.App.Plane.OpenSessionCount(); n != 0 {
+		t.Fatalf("tracked sessions = %d, want 0", n)
+	}
+	if strings.Contains(env.Logs.String(), "data_path_session_opened") {
+		t.Fatal("OpenSession logged a successful open for a closed channel")
+	}
+	// The agent ends its sessions with the channel, so no revocation is owed.
+	if n := env.App.Plane.PendingRevocations(); n != 0 {
+		t.Fatalf("pending revocations = %d, want 0", n)
 	}
 }
 
