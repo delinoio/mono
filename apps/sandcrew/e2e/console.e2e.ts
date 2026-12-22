@@ -830,7 +830,7 @@ describe("session list", () => {
     await expect(list).toContainText("Fix the flaky upload test");
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
-    await expect(list).toContainText("unless it resumes");
+    await expect(list).toContainText("unless the session resumes");
   });
 
   for (const scenario of ["first load", "cold filter"] as const) {
@@ -2200,7 +2200,7 @@ describe("chat view", () => {
       `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
     );
     const banner = screen.getByRole("status", "Session state");
-    await expect(banner).toContainText("Deleted on");
+    await expect(banner).toContainText("The sandbox is deleted on");
     await banner.getByRole("button", "Resume again").tap();
 
     await expect(banner).toBeHidden();
