@@ -25,6 +25,58 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
+// leaseStatusCall is how the first held status handler of the lease row ended.
+type leaseStatusCall struct {
+	err error
+	at  time.Time
+}
+
+// errLeaseFixtureReleased is the end of a held handler that fixture cleanup
+// released. It is never a cancellation by the lease.
+var errLeaseFixtureReleased = errors.New("fixture released the held status handler")
+
+// checkLeaseCancellation reports why end does not show that the shutdown of
+// the lease canceled the in-flight status RPC. The handler error alone cannot
+// establish the cause: the RPC deadline of the client also resets the stream
+// and ends the handler context. So the call must end after the shutdown
+// request and before that deadline.
+func checkLeaseCancellation(end leaseStatusCall, shutdown, clientDeadline time.Time) error {
+	switch {
+	case end.at.Before(shutdown):
+		return fmt.Errorf("the status handler ended %v before the shutdown request: a completion that was buffered earlier is not a cancellation by the lease", shutdown.Sub(end.at))
+	case !errors.Is(end.err, context.Canceled):
+		return fmt.Errorf("the status handler ended with %v, want context.Canceled", end.err)
+	case !end.at.Before(clientDeadline):
+		return fmt.Errorf("the status handler ended %v after the client deadline: the deadline, not the shutdown, ended the call", end.at.Sub(clientDeadline))
+	}
+	return nil
+}
+
+func TestCheckLeaseCancellation(t *testing.T) {
+	t.Parallel()
+	shutdown := time.Unix(1000, 0)
+	deadline := shutdown.Add(20 * time.Second)
+	for _, tc := range []struct {
+		name    string
+		end     leaseStatusCall
+		wantErr bool
+	}{
+		{name: "canceled by the shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(time.Millisecond)}},
+		{name: "already completed before shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(-time.Millisecond)}, wantErr: true},
+		{name: "canceled at the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline}, wantErr: true},
+		{name: "canceled after the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline.Add(time.Millisecond)}, wantErr: true},
+		{name: "deadline exceeded after shutdown", end: leaseStatusCall{err: context.DeadlineExceeded, at: shutdown.Add(time.Second)}, wantErr: true},
+		{name: "released by fixture cleanup", end: leaseStatusCall{err: errLeaseFixtureReleased, at: shutdown.Add(time.Second)}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := checkLeaseCancellation(tc.end, shutdown, deadline); (err != nil) != tc.wantErr {
+				t.Fatalf("checkLeaseCancellation() = %v, want error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 	t.Parallel()
 	timing := testenv.FastWorkTiming()
@@ -45,9 +97,38 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			fake := ownsandfake.New()
 			var statusCalls, creates atomic.Int32
 			canceled := make(chan struct{}, 1)
+			// The lease row follows the first status call: the handler reports its
+			// entry and its end, and the SDK adapter reports its client deadline.
+			firstEntered := make(chan struct{})
+			firstEnd := make(chan leaseStatusCall, 1)
+			firstDeadline := make(chan time.Time, 1)
+			release := make(chan struct{})
+			rowTiming := timing
+			if tc.cancelLease {
+				// The status call must not reach its own deadline while the test
+				// waits for the shutdown to cancel it. The startup budget stays at
+				// StartTimeout.
+				rowTiming.CreateTimeout = 30 * time.Second
+			}
 			handler := connect.NewUnaryHandler(ownsandv1connect.SandboxServiceGetSandboxProcedure,
 				func(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
-					statusCalls.Add(1)
+					call := statusCalls.Add(1)
+					if tc.cancelLease {
+						if call == 1 {
+							close(firstEntered)
+						}
+						var err error
+						select {
+						case <-ctx.Done():
+							err = ctx.Err()
+						case <-release:
+							err = errLeaseFixtureReleased
+						}
+						if call == 1 {
+							firstEnd <- leaseStatusCall{err: err, at: time.Now()}
+						}
+						return nil, err
+					}
 					if tc.holdStatus {
 						<-ctx.Done()
 						// Non-blocking: the poller can issue several status RPCs and the test
@@ -77,8 +158,18 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			server.Start()
 			t.Cleanup(server.Close)
 
-			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL}}
-			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL},
+				onStatus: func(ctx context.Context) {
+					deadline, _ := ctx.Deadline()
+					select {
+					case firstDeadline <- deadline:
+					default:
+					}
+				}}
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &rowTiming})
+			// Registered after the world, so it runs before the shutdown of the
+			// world: a held handler cannot keep a failed row waiting.
+			t.Cleanup(func() { close(release) })
 			fake.SetCreateHook(func(context.Context) error {
 				// Prevent replacement sandboxes while checking the first attempt.
 				if creates.Add(1) > 1 {
@@ -92,11 +183,51 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 			session := w.createSession(t, w.env.User(w.org.Member), profileID)
 			requestID := session.GetDevSessionId()
 
-			if tc.holdStatus {
-				eventually(t, "status RPC reached the h2c endpoint", func() bool { return statusCalls.Load() > 0 })
-				if tc.cancelLease {
-					w.env.StopBackground()
+			switch {
+			case tc.cancelLease:
+				select {
+				case <-firstEntered:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the first status RPC did not reach the h2c endpoint")
 				}
+				var clientDeadline time.Time
+				select {
+				case clientDeadline = <-firstDeadline:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the SDK adapter did not report the deadline of the first status call")
+				}
+				if clientDeadline.IsZero() {
+					t.Fatal("the first status call has no client deadline")
+				}
+				select {
+				case end := <-firstEnd:
+					t.Fatalf("the first status handler ended with %v before the shutdown", end.err)
+				default:
+				}
+				if left := time.Until(clientDeadline); left <= 5*time.Second {
+					t.Fatalf("the client deadline of the first status call has %v left, want more than the 5s observation window", left)
+				}
+				shutdown := time.Now()
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					w.env.StopBackground()
+				}()
+				select {
+				case end := <-firstEnd:
+					if err := checkLeaseCancellation(end, shutdown, clientDeadline); err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the OwnSand endpoint did not observe cancellation of the first status RPC within 5s of the shutdown request")
+				}
+				select {
+				case <-stopped:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the shutdown of the lease did not finish")
+				}
+			case tc.holdStatus:
+				eventually(t, "status RPC reached the h2c endpoint", func() bool { return statusCalls.Load() > 0 })
 				select {
 				case <-canceled:
 				case <-time.After(5 * time.Second):
@@ -332,6 +463,14 @@ func (p startFailureProbe) read(t *testing.T) (attempts int64, shortest time.Dur
 func TestRunnerTransitionWriteRetry(t *testing.T) {
 	t.Parallel()
 	const poll = 2 * time.Second
+	// slowReject is how long each rejected transition takes. The driver must
+	// arm its wait after the transaction fails, so this delay cannot shorten
+	// or lengthen the wait that the driver requests.
+	const slowReject = 750 * time.Millisecond
+	// settle is how long a freshly armed timer must stay unread by the driver
+	// before the test treats the driver as parked on it. The driver reads a
+	// pending wake in the same instant, so the window is a bound, not a pace.
+	const settle = 500 * time.Millisecond
 	const creating = sandrunv1.RunnerState_RUNNER_STATE_CREATING
 	const preparing = sandrunv1.RunnerState_RUNNER_STATE_PREPARING
 	const warm = sandrunv1.RunnerState_RUNNER_STATE_WARM
@@ -348,15 +487,12 @@ func TestRunnerTransitionWriteRetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fake := ownsandfake.New()
-			calls := make(chan time.Time, 16)
+			timers := newHeldTimers()
 			var statusCalls atomic.Int32
 			handler := connect.NewUnaryHandler(ownsandv1connect.SandboxServiceGetSandboxProcedure,
 				func(ctx context.Context, req *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
 					statusCalls.Add(1)
-					select {
-					case calls <- time.Now():
-					default:
-					}
+					timers.status()
 					client, err := fake.New(req.Msg.GetOrganizationId(), ownsandKey('a'))
 					if err != nil {
 						return nil, err
@@ -376,72 +512,143 @@ func TestRunnerTransitionWriteRetry(t *testing.T) {
 			timing := testenv.FastWorkTiming()
 			timing.SandboxPoll = poll
 			provider := statusPollFactory{Fake: fake, sdk: ownsandclient.SDKFactory{BaseURL: server.URL}}
-			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing, WaitTimerFactory: timers.factory()})
+			// Registered after the world, so it runs before the shutdown of the
+			// world: a failed assertion cannot leave the driver on a held timer.
+			t.Cleanup(timers.releaseAll)
 			ctx := t.Context()
 			pool := w.env.DB.Pool
 			const failure = "injected runner transition write failure"
 			_, err := pool.Exec(ctx, fmt.Sprintf(`
 				CREATE FUNCTION reject_runner_transition() RETURNS trigger LANGUAGE plpgsql AS $$
 				BEGIN
+					PERFORM pg_sleep(%f);
 					RAISE EXCEPTION '%s';
 				END;
 				$$;
 				CREATE TRIGGER reject_runner_transition BEFORE UPDATE OF state ON runners
 				FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
-				EXECUTE FUNCTION reject_runner_transition();`, failure, tc.from, tc.to))
+				EXECUTE FUNCTION reject_runner_transition();`, slowReject.Seconds(), failure, tc.from, tc.to))
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			nextCall := func() time.Time {
+			// park reads events until the driver waits on a timer that it armed
+			// after a rejected transition and that nothing ended. The driver may
+			// consume one queued wake first (the sandbox ID write queues it), which
+			// ends its timer before the test delivers it; a second wake, or any
+			// timer that is not exactly one poll interval, is a failure. It returns
+			// the held timer and the number of status steps that it saw.
+			armed, wakes := 0, 0
+			park := func() (*heldTimer, int) {
 				t.Helper()
-				select {
-				case at := <-calls:
-					return at
-				case <-time.After(5 * time.Second):
-					t.Fatal("timed out waiting for GetSandbox")
-					return time.Time{}
+				steps := 0
+				for {
+					ev := timers.mustNext(t, "the driver to park on a timer")
+					switch ev.kind {
+					case waitStatus:
+						steps++
+					case waitStopped:
+						if !ev.timer.isDelivered() {
+							t.Fatalf("a wait ended without a delivered timer and without a wake the test sent (%d queued wakes consumed)", wakes)
+						}
+					case waitArmed:
+						armed++
+						if ev.timer.duration != poll {
+							t.Fatalf("the driver armed a wait of %v after a rejected transition, want exactly %v", ev.timer.duration, poll)
+						}
+						after, ok := timers.next(settle)
+						if !ok {
+							return ev.timer, steps
+						}
+						if after.kind != waitStopped || after.timer != ev.timer || ev.timer.isDelivered() {
+							t.Fatalf("after the timer was armed the driver continued with %v", after)
+						}
+						wakes++
+						if wakes > 1 {
+							t.Fatalf("the driver continued without a delivered timer %d times, want at most the one queued wake", wakes)
+						}
+					}
 				}
 			}
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
-			if tc.from == preparing {
-				nextCall() // The status RPC for the preceding CREATING step.
+
+			first, steps := park()
+			if steps == 0 {
+				t.Fatal("the driver armed a wait without a status step")
 			}
-			nextCall() // The initial sandbox ID write can leave a wake queued.
-			previous, last := nextCall(), nextCall()
-			if elapsed := last.Sub(previous); elapsed < poll {
-				t.Fatalf("status RPC arrived after %v, want at least %v between retry RPCs", elapsed, poll)
-			}
-			eventually(t, "the third transition failure", func() bool {
-				return strings.Count(w.env.Logs.String(), failure) >= 3
-			})
 			var runnerID string
 			if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE runner_profile_id = $1", profileID).Scan(&runnerID); err != nil {
 				t.Fatal(err)
 			}
-			if got := w.runner(t, runnerID).GetState(); got != tc.from {
-				t.Fatalf("state after failed transition = %s, want %s", got, tc.from)
+			checkRejected := func() {
+				t.Helper()
+				if got := w.runner(t, runnerID).GetState(); got != tc.from {
+					t.Fatalf("state after failed transition = %s, want %s", got, tc.from)
+				}
+				if got := strings.Count(w.env.Logs.String(), failure); got < armed {
+					t.Fatalf("%d timers were armed after %d rejected transitions, want a rejection before each wait", armed, got)
+				}
 			}
+			checkRejected()
 
 			if tc.cancel {
 				before := statusCalls.Load()
-				w.env.StopBackground()
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					w.env.StopBackground()
+				}()
+				select {
+				case <-stopped:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the shutdown of the lease did not end the driver that waits on a held timer")
+				}
 				if got := statusCalls.Load(); got != before {
 					t.Fatalf("status RPCs after cancellation = %d, want %d", got, before)
+				}
+				for _, ev := range timers.unread() {
+					if ev.kind == waitStatus || ev.kind == waitArmed {
+						t.Fatalf("cancellation of a parked driver was followed by %v", ev)
+					}
+				}
+				if first.isDelivered() {
+					t.Fatal("the test delivered the timer that cancellation had to end")
 				}
 				return
 			}
 
+			// Delivering the held timer must drive the retry: a status step enters
+			// and the rejected transition arms a wait of one poll interval again.
+			first.deliver()
+			second, steps := park()
+			if steps == 0 {
+				t.Fatal("delivering the timer did not start a status step")
+			}
+			checkRejected()
+
+			// A wake must continue the driver without the timer.
 			if _, err := pool.Exec(ctx, "DROP TRIGGER reject_runner_transition ON runners"); err != nil {
 				t.Fatal(err)
 			}
-			w.l.Engine.RunnerChanged(runnerID)
-			retry := nextCall()
-			if elapsed := retry.Sub(last); elapsed >= poll {
-				t.Fatalf("runner wake took %v after the last status RPC, want less than %v", elapsed, poll)
+			if pending := timers.unread(); len(pending) != 0 {
+				t.Fatalf("the parked driver produced %v before the wake", pending)
 			}
-			if elapsed := nextCall().Sub(retry); elapsed >= poll {
-				t.Fatalf("driver continued after %v on success, want less than %v", elapsed, poll)
+			w.l.Engine.RunnerChanged(runnerID)
+			ev := timers.mustNext(t, "the wait to end after the wake")
+			if ev.kind != waitStopped || ev.timer != second {
+				t.Fatalf("the first event after the wake is %v, want the end of the held wait", ev)
+			}
+			if second.isDelivered() {
+				t.Fatal("the test delivered the timer that the wake had to replace")
+			}
+			if ev := timers.mustNext(t, "a status step after the wake"); ev.kind != waitStatus {
+				t.Fatalf("the first step after the wake is %v, want a status step", ev)
+			}
+			// The write succeeds, so the driver continues at once: another
+			// status step must enter before the driver arms a new timer.
+			if ev := timers.mustNext(t, "a status step after the successful write"); ev.kind != waitStatus {
+				t.Fatalf("after the successful write the driver continued with %v, want a status step before any timer", ev)
 			}
 			eventually(t, "runner to reach WARM", func() bool {
 				return w.runner(t, runnerID).GetState() == warm
@@ -453,6 +660,9 @@ func TestRunnerTransitionWriteRetry(t *testing.T) {
 type statusPollFactory struct {
 	*ownsandfake.Fake
 	sdk ownsandclient.SDKFactory
+	// onStatus, when set, sees the context of every status call before the SDK
+	// sends it.
+	onStatus func(ctx context.Context)
 }
 
 func (f statusPollFactory) New(orgID, key string) (ownsandclient.Client, error) {
@@ -464,14 +674,18 @@ func (f statusPollFactory) New(orgID, key string) (ownsandclient.Client, error) 
 	if err != nil {
 		return nil, err
 	}
-	return statusPollClient{Client: fakeClient, sdk: sdkClient}, nil
+	return statusPollClient{Client: fakeClient, sdk: sdkClient, onStatus: f.onStatus}, nil
 }
 
 type statusPollClient struct {
 	ownsandclient.Client
-	sdk ownsandclient.Client
+	sdk      ownsandclient.Client
+	onStatus func(ctx context.Context)
 }
 
 func (c statusPollClient) GetSandbox(ctx context.Context, id string) (*ownsandv1.Sandbox, error) {
+	if c.onStatus != nil {
+		c.onStatus(ctx)
+	}
 	return c.sdk.GetSandbox(ctx, id)
 }
