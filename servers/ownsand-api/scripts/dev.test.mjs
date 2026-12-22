@@ -435,13 +435,20 @@ if (probeDir) {
   );
 }
 
-test("the synchronous inspection still reports live, gone and zombie processes", () => {
-  const gone = spawnSync(process.execPath, ["-e", ""]).pid;
-  assert.deepEqual(runningPids([]), []);
-  assert.deepEqual(runningPids([process.pid]), [process.pid]);
-  assert.deepEqual(runningPids([gone]), []);
-  assert.deepEqual(runningPids([gone, process.pid]), [process.pid]);
-});
+// Windows is skipped because `runningPids` needs a POSIX `ps` with `-o`: Windows
+// has no `ps`, and the one that Git for Windows adds rejects that option. Remove
+// the skip when the inspection no longer depends on POSIX `ps`.
+test(
+  "the synchronous inspection still reports live, gone and zombie processes",
+  { skip },
+  () => {
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.deepEqual(runningPids([]), []);
+    assert.deepEqual(runningPids([process.pid]), [process.pid]);
+    assert.deepEqual(runningPids([gone]), []);
+    assert.deepEqual(runningPids([gone, process.pid]), [process.pid]);
+  },
+);
 
 // PATH-shadowed `ps` programs for the inspection tests. Each test gets its own
 // directory; the programs start no process that outlives the test, except the
