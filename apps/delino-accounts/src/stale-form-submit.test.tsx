@@ -17,7 +17,7 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { toast } from "delino-ui/toast";
 import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
-import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 /**
@@ -180,6 +180,7 @@ const FORMS: FormUnderTest[] = [
  * `toast.success` instead of the toast text in the page.
  */
 let successToasts: ReturnType<typeof rs.spyOn>;
+const deferrals = createDeferralRegistry();
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -187,8 +188,11 @@ beforeEach(() => {
   successToasts = rs.spyOn(toast, "success");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A failed assertion can leave a fake call held.
+  deferrals.releaseAll();
+  await settle();
   successToasts.mockRestore();
 });
 
@@ -223,7 +227,7 @@ describe.each(FORMS)("$name dialog", (form) => {
 
   test("a success after the dialog was dismissed keeps the reopened draft and refreshes the data", async () => {
     const api = await setUp();
-    const held = deferNextCall(api, form.method);
+    const held = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
     expect(calls(api, form.method)).toHaveLength(1);
@@ -257,8 +261,8 @@ describe.each(FORMS)("$name dialog", (form) => {
 
   test("a success after the dialog was dismissed leaves a second pending submission pending", async () => {
     const api = await setUp();
-    const first = deferNextCall(api, form.method);
-    const second = deferNextCall(api, form.method);
+    const first = deferrals.deferNextCall(api, form.method);
+    const second = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
     await pressEscape();
@@ -284,7 +288,7 @@ describe.each(FORMS)("$name dialog", (form) => {
 
   test("a success of the current opening closes the dialog and runs its effects", async () => {
     const api = await setUp();
-    const held = deferNextCall(api, form.method);
+    const held = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
     expect(form.submitButton().disabled).toBe(true);
@@ -311,7 +315,7 @@ describe.each(FORMS)("$name dialog", (form) => {
 
   test("a failure of the current opening stays visible and a retry can succeed", async () => {
     const api = await setUp();
-    const held = deferNextCall(api, form.method);
+    const held = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
     held.fail(new ConnectError("Paddle is unavailable", Code.Unavailable));
@@ -336,7 +340,7 @@ describe("top-up dialog idempotency", () => {
   test("reopens a pending top-up without submitting and replays its original request after an ambiguous result", async () => {
     const api = createFakeApi();
     await form.render(api);
-    const held = deferNextCall(api, form.method);
+    const held = deferrals.deferNextCall(api, form.method);
     await click(form.openButton());
     await type(form.field(), form.firstDraft);
     await click(form.submitButton());
