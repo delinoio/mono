@@ -24,6 +24,12 @@ var cleanupHost = netpolicy.CleanupHost
 // enrollment lock wait that expires.
 var resetState = resetLocalState
 
+// stopForReset verifies and stops the Firecracker VMs of the reset; tests
+// replace it to control the process source (boot ID) of the launch record
+// check, so that a fixture does not depend on the procfs of the host that
+// runs it.
+var stopForReset = fcrt.StopForReset
+
 // resetStopError marks a reset that kept the local data because it could not
 // verify or stop a Firecracker VM. The VM may still use its tap device and
 // the nftables rules, so the host network clean-up must not run.
@@ -63,7 +69,7 @@ func resetLocalState(cfg config.Config) error {
 	}
 	return store.ResetDirBeforeWipe(root, func() error {
 		logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-		if err := fcrt.StopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
+		if err := stopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
 			return &resetStopError{err: err}
 		}
 		return nil
