@@ -6,6 +6,7 @@ import {
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import {
+  afterAll,
   afterEach,
   beforeEach,
   describe,
@@ -487,14 +488,10 @@ describe("query client teardown", () => {
   const defaultGcTimeMs = 5 * 60 * 1000;
 
   /**
-   * Ends a fixture with one read in flight, lets the read settle, and returns
-   * the queries that the cache holds and the gc timers that are still pending.
-   * A timer that the read schedules while it settles after the teardown stays
-   * pending, so the result shows it however soon it was scheduled.
+   * Starts a tracked client with one read in flight, and records the gc
+   * timers that are scheduled from now on.
    */
-  async function settleHeldReadAfterTeardown(
-    endFixture: (teardown: () => Promise<void>) => Promise<void>,
-  ) {
+  function holdRead() {
     const queryClient = trackQueryClient(new QueryClient());
     let releaseRead: (value: string) => void = () => {};
     const heldRead = new Promise<string>((resolve) => {
@@ -509,56 +506,97 @@ describe("query client teardown", () => {
         return delay === defaultGcTimeMs && !cleared.has(id) ? [id] : [];
       });
     };
-    let leftoverTimers: unknown[] = [];
-    try {
-      const read = queryClient
-        .fetchQuery({
-          queryKey: ["held-read"],
-          queryFn: () => heldRead,
-        })
-        .catch(() => undefined);
-      expect(queryClient.isFetching()).toBe(1);
-
-      await endFixture(clearQueryClients);
-      releaseRead("settled");
-      await read;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      leftoverTimers = pendingGcTimers();
-      return {
-        cachedQueries: queryClient.getQueryCache().getAll().length,
-        pendingGcTimers: leftoverTimers.length,
-      };
-    } finally {
-      setTimer.mockRestore();
-      clearTimer.mockRestore();
-      // Do not leave a 5 minute timer behind when the teardown is broken.
-      for (const id of leftoverTimers) {
-        clearTimeout(id as ReturnType<typeof setTimeout>);
-      }
-    }
+    const read = queryClient
+      .fetchQuery({ queryKey: ["held-read"], queryFn: () => heldRead })
+      .catch(() => undefined);
+    return {
+      queryClient,
+      /**
+       * Lets the read settle, and returns what the cache and the timers still
+       * hold. A timer that the read schedules while it settles after the
+       * teardown stays pending, so the result shows it however soon it was
+       * scheduled.
+       */
+      async settleAndInspect() {
+        releaseRead("settled");
+        await read;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return {
+          cachedQueries: queryClient.getQueryCache().getAll().length,
+          pendingGcTimers: pendingGcTimers().length,
+        };
+      },
+      /** Restores the timers and drops what a broken teardown left. */
+      dispose() {
+        // Do not leave a 5 minute timer behind.
+        for (const id of pendingGcTimers()) {
+          clearTimeout(id as ReturnType<typeof setTimeout>);
+        }
+        setTimer.mockRestore();
+        clearTimer.mockRestore();
+        queryClient.clear();
+      },
+    };
   }
 
   test("leaves no gc timer after a held read settles when the fixture ends normally", async () => {
-    const result = await settleHeldReadAfterTeardown(async (teardown) => {
-      await teardown();
-    });
+    const held = holdRead();
+    try {
+      expect(held.queryClient.isFetching()).toBe(1);
 
-    expect(result).toEqual({ cachedQueries: 0, pendingGcTimers: 0 });
+      await clearQueryClients();
+
+      expect(await held.settleAndInspect()).toEqual({
+        cachedQueries: 0,
+        pendingGcTimers: 0,
+      });
+    } finally {
+      held.dispose();
+    }
   });
 
-  test("leaves no gc timer after a held read settles when the fixture ends on an assertion failure", async () => {
-    const result = await settleHeldReadAfterTeardown(async (teardown) => {
+  describe("after a fixture fails with a read in flight", () => {
+    // These two tests run in this order. The first fails on purpose and leaves
+    // its read to the file's `afterEach` hook. The second inspects what that
+    // hook left and never runs the teardown itself, so it fails when the hook
+    // no longer clears the tracked clients.
+    let failedFixture: ReturnType<typeof holdRead> | undefined;
+    let intentionalFailure: unknown;
+
+    afterAll(() => failedFixture?.dispose());
+
+    test.fails("fails an assertion before it releases the read", () => {
+      failedFixture = holdRead();
+      const { queryClient } = failedFixture;
+      expect(queryClient.isFetching()).toBe(1);
+      // Delay the cancellation, so that a hook that does not await the
+      // teardown still holds the entry when the next test starts.
+      const cancel = queryClient.cancelQueries.bind(queryClient);
+      rs.spyOn(queryClient, "cancelQueries").mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await cancel();
+      });
       try {
         expect("held read still pending").toBe("held read settled");
-      } catch {
-        // The assertion failed. The `afterEach` hook still runs the teardown.
-      } finally {
-        await teardown();
+      } catch (error) {
+        // `test.fails` passes on any error, so keep this one for the check.
+        intentionalFailure = error;
+        throw error;
       }
     });
 
-    expect(result).toEqual({ cachedQueries: 0, pendingGcTimers: 0 });
+    test("leaves no cache entry or gc timer once the afterEach hook has run", async () => {
+      expect(String(intentionalFailure)).toContain("held read settled");
+      // The hook completed the teardown before this test started.
+      expect(failedFixture!.queryClient.getQueryCache().getAll()).toHaveLength(
+        0,
+      );
+
+      expect(await failedFixture!.settleAndInspect()).toEqual({
+        cachedQueries: 0,
+        pendingGcTimers: 0,
+      });
+    });
   });
 });
 
