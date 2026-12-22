@@ -68,6 +68,10 @@ const DefaultHttpProxyPort = 80;
 // recorded `proxy.port`, when no port is requested.
 const FallbackProxyPort = 1355;
 const ProbeTimeoutMs = 1000;
+// `netstat` reads the whole TCP table, which takes longer on a busy machine
+// than a loopback probe. A lookup that fails rejects the proxy.
+const NetstatTimeoutMs = 5000;
+const NetstatMaxBytes = 16 * 1024 * 1024;
 const execFileAsync = promisify(execFile);
 
 const PreflightEvent = Object.freeze({
@@ -78,6 +82,7 @@ const PreflightEvent = Object.freeze({
   StateMismatch: "portless_proxy_state_mismatch",
   Outdated: "portless_proxy_outdated",
   StopFailed: "portless_proxy_stop_failed",
+  ListenerLookupFailed: "portless_proxy_listener_lookup_failed",
 });
 
 const repositoryRoot = resolve(
@@ -373,15 +378,53 @@ async function proxyStartTime(pid) {
   return status.startsWith("Z") ? null : start.join(" ") || null;
 }
 
-async function matchesRecordedProxy(readState, port, pid, signal) {
-  if (pid === null) return false;
-  const start = readState("proxy.start");
-  const liveStart = await proxyStartTime(pid);
-  if (signal?.aborted || liveStart === null) return false;
-  if (start) return start === liveStart;
+// Whether `netstat` shows that `pid` owns the listener that takes the
+// connections to 127.0.0.1 on `port`.
+async function ownsWindowsListener(port, pid) {
+  let output;
+  try {
+    // An absolute path, because Windows also searches the current directory
+    // for a bare command name.
+    ({ stdout: output } = await execFileAsync(
+      join(process.env.SystemRoot || "C:\\Windows", "System32", "netstat.exe"),
+      ["-ano", "-p", "tcp"],
+      {
+        encoding: "utf8",
+        maxBuffer: NetstatMaxBytes,
+        shell: false,
+        timeout: NetstatTimeoutMs,
+        windowsHide: true,
+      },
+    ));
+  } catch (error) {
+    log({
+      event: PreflightEvent.ListenerLookupFailed,
+      port,
+      reason: error.message,
+    });
+    return false;
+  }
+  // The columns are protocol, local address, foreign address, state and PID.
+  // A listening row has the foreign address 0.0.0.0:0. A localized Windows
+  // translates the state, so it is not compared.
+  const listeners = output
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([protocol, , foreign]) => {
+      return protocol === "TCP" && foreign === "0.0.0.0:0";
+    });
+  // A socket on 127.0.0.1 takes the connections ahead of one on 0.0.0.0.
+  for (const address of [`${DefaultProxyAddress}:${port}`, `0.0.0.0:${port}`]) {
+    const owners = listeners.filter(([, local]) => local === address);
+    if (owners.length > 0) {
+      return owners.every((columns) => columns.at(-1) === String(pid));
+    }
+  }
+  return false;
+}
 
-  // Older same-state proxies have no process start time record. Check the
-  // listening PID when visible, or verify HTTPS with only this state's CA.
+async function ownsListener(port, pid) {
+  if (process.platform === "win32") return ownsWindowsListener(port, pid);
   const listeners = await readProbeCommand("lsof", [
     "-nP",
     "-a",
@@ -391,15 +434,30 @@ async function matchesRecordedProxy(readState, port, pid, signal) {
     "-sTCP:LISTEN",
     "-Fn",
   ]);
-  if (signal?.aborted) return false;
-  if (
+  return (
     listeners !== null &&
     listeners
       .split(/\r?\n/)
       .some((line) => line === `n127.0.0.1:${port}` || line === `n*:${port}`)
-  ) {
-    return true;
+  );
+}
+
+async function matchesRecordedProxy(readState, port, pid, signal) {
+  if (pid === null) return false;
+  // Portless records no process start time on Windows.
+  if (process.platform !== "win32") {
+    const start = readState("proxy.start");
+    const liveStart = await proxyStartTime(pid);
+    if (signal?.aborted || liveStart === null) return false;
+    if (start) return start === liveStart;
   }
+
+  // Windows proxies and older same-state proxies have no process start time
+  // record. Check the listening PID when visible, or verify HTTPS with only
+  // this state's CA.
+  const listening = await ownsListener(port, pid);
+  if (signal?.aborted) return false;
+  if (listening) return true;
   const ca = readState("ca.pem");
   return Boolean(
     ca && (await probePortless(port, signal, ca).catch(() => false)),
@@ -407,7 +465,6 @@ async function matchesRecordedProxy(readState, port, pid, signal) {
 }
 
 function recordedProxyPid(stateDir, readState) {
-  if (process.platform === "win32") return null;
   try {
     const raw = readState
       ? readState("proxy.pid")
@@ -422,7 +479,8 @@ function recordedProxyPid(stateDir, readState) {
 
 // Returns the recorded proxy's version, when its command identifies Portless.
 async function findRunningProxy(pid) {
-  if (pid === null) return null;
+  // Windows has no `ps` that reads a process command this way.
+  if (pid === null || process.platform === "win32") return null;
   const command = await readProbeCommand("ps", [
     "-o",
     "command=",
@@ -537,9 +595,9 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
     // A Portless that answers at the recorded port leaves the state alone
     // only when this state owns it. A stale record can point at a port that
     // an unrelated Portless now serves, and that instance must not block a
-    // free requested port. Windows has no process lookup, so an answering
-    // proxy stays unverifiable and keeps blocking. The start time also
-    // protects a temporarily silent proxy.
+    // free requested port. This path does not check the owner on Windows, so
+    // an answering proxy keeps blocking there. The start time also protects a
+    // temporarily silent proxy.
     const responding = await probePortless(recordedPort, signal);
     if (signal?.aborted) return null;
     const owned =
@@ -565,9 +623,10 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
   }
 
   if (!answering) return { pid: null };
+  // A requested port does not check the owner on Windows.
   const matches =
     recordedPort === guardPort &&
-    (process.platform === "win32" ||
+    ((process.platform === "win32" && requestedPort !== null) ||
       (await matchesRecordedProxy(readState, guardPort, pid, signal)));
   if (signal?.aborted) return null;
   if (matches) return { pid };
@@ -628,9 +687,7 @@ async function checkCustomStateProxy(stateDir, modeDefaultPort, signal) {
     if (listener === ListenerKind.Portless) {
       const recorded = parsePort(readState("proxy.port")) === port;
       const matches =
-        recorded &&
-        (process.platform === "win32" ||
-          (await matchesRecordedProxy(readState, port, pid, signal)));
+        recorded && (await matchesRecordedProxy(readState, port, pid, signal));
       if (signal?.aborted) return null;
       if (matches) return { pid };
       log({
@@ -698,9 +755,7 @@ export async function startPortlessProxy({ signal } = {}) {
   // Remove the state guard once the pinned CLI verifies listener ownership.
   const guardPort =
     requestedPort ??
-    (!stateOverride && process.platform !== "win32" && defaultHttpsMode()
-      ? DefaultProxyPort
-      : null);
+    (!stateOverride && defaultHttpsMode() ? DefaultProxyPort : null);
   // With a requested port, Portless 0.18.1 treats any listening socket on that
   // port as an existing proxy, so Turbo would start behind an unrelated
   // server. Reject a listener that does not answer as Portless before the
