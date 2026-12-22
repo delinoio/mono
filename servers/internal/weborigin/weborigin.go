@@ -26,7 +26,8 @@ import (
 // An IPv6 host in brackets is serialized in compressed form in lower case, so
 // [0:0:0:0:0:0:0:1] and [::1] both become [::1] and [::ffff:192.0.2.1] becomes
 // [::ffff:c000:201]; a bracketed host that is not an IPv6 address, and an
-// address with a zone, are rejected. A host whose last label is a number follows the WHATWG URL host parser, so an
+// address with a zone, are rejected. An IPv6 address without brackets is
+// rejected, also when u.Port splits its last group off as a port. A host whose last label is a number follows the WHATWG URL host parser, so an
 // IPv4 spelling such as 127.1, 0x7f.1, 2130706433 or 0177.0.0.1 is stored as
 // 127.0.0.1, as a browser sends it. Such a host that is not an IPv4 address (for
 // example 1.2.3.4.5, 256.1.1.1 or example.1) is rejected, as browsers reject it.
@@ -42,8 +43,11 @@ func Canonical(u *url.URL) (string, bool) {
 		return "", false
 	}
 	host = strings.ToLower(host)
-	if strings.HasPrefix(u.Host, "[") || strings.Contains(host, ":") {
-		// url.URL.Hostname drops the brackets, so u.Host tells an IPv6 literal from an IPv4 host.
+	if strings.HasPrefix(u.Host, "[") {
+		// url.URL.Hostname drops the brackets, so u.Host tells whether the host is an IPv6
+		// literal. A colon in a host without brackets is a forbidden domain code point below.
+		// Do not rely on url.Parse to reject it: GODEBUG=urlstrictcolons=0 and a url.URL that
+		// is built by hand both let it through.
 		addr, ok := serializeIPv6(host)
 		if !ok {
 			return "", false
