@@ -44,6 +44,94 @@ func windowsCapabilities(state string, detail string) vmruntime.Capabilities {
 	return caps
 }
 
+// withoutHCS turns a sample into the one of the Hyper-V runtime after a failed
+// HCS check: no guest OS or base image, but the image check and the Deferred
+// entry stay.
+func withoutHCS(caps vmruntime.Capabilities) vmruntime.Capabilities {
+	caps.GuestOSes, caps.BaseImages = nil, nil
+	caps.Checks[0] = &ownsandv1.HypervisorCheck{CheckId: "hyper-v", Passed: false, Detail: "not reachable"}
+	return caps
+}
+
+// TestHeartbeatRetainsWindowsImageWhenHCSFailsWhileDeferred checks that a
+// deferred probe with a failed HCS check reports the failure and keeps the last
+// Windows image and check, also after the HCS recovers while the probe defers.
+func TestHeartbeatRetainsWindowsImageWhenHCSFailsWhileDeferred(t *testing.T) {
+	t.Parallel()
+	const free = 10 << 30
+	var published atomic.Pointer[vmruntime.Capabilities]
+	publish := func(sample vmruntime.Capabilities) { published.Store(&sample) }
+	publish(windowsCapabilities("present", "generation-1"))
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+	a := newAgent(t, cp, st, id, func(opts *Options) {
+		opts.FreeDisk = func() (int64, error) { return free, nil }
+		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
+			// Copy the slices: retainDeferred replaces entries in place.
+			caps := *published.Load()
+			caps.Checks = slices.Clone(caps.Checks)
+			caps.BaseImages = slices.Clone(caps.BaseImages)
+			return caps
+		}}
+	})
+	t.Cleanup(a.shutdown)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &conn{queue: make(chan *ownsandv1.AgentEnvelope, sendQueue), done: make(chan struct{}), acked: time.Now()}
+		a.conn = c
+		initial, _ := a.sampleCapabilities(ctx)
+		a.setCapabilities(ctx, c, initial.GetCapabilities())
+		go a.heartbeats(ctx, c, cancel, time.Now(), initial)
+
+		tick := func() *ownsandv1.CapabilityReport {
+			t.Helper()
+			time.Sleep(a.opts.HeartbeatInterval)
+			synctest.Wait()
+			if e := <-c.queue; e.GetHeartbeat() == nil {
+				t.Fatalf("expected a heartbeat, got %v", e)
+			}
+			select {
+			case e := <-c.queue:
+				return e.GetCapabilityReport()
+			default:
+				return nil
+			}
+		}
+		requireWindows := func(report *ownsandv1.CapabilityReport, hcs bool) {
+			t.Helper()
+			if report == nil {
+				t.Fatal("no capability report")
+			}
+			caps := report.GetCapabilities()
+			if !slices.Contains(caps.GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+				t.Errorf("report omits BASE_IMAGE_WINDOWS: %v", caps.GetBuiltBaseImages())
+			}
+			if got := slices.Contains(caps.GetGuestOses(), ownsandv1.GuestOs_GUEST_OS_WINDOWS); got != hcs {
+				t.Errorf("report guest OSes = %v, want Windows listed: %v", caps.GetGuestOses(), hcs)
+			}
+			checks := caps.GetHypervisorChecks()
+			if checks[0].GetPassed() != hcs {
+				t.Errorf("HCS check = %v, want passed %v", checks[0], hcs)
+			}
+			if checks[1].GetDetail() != "generation-1" || !checks[1].GetPassed() {
+				t.Errorf("Windows image check = %v, want the last passing check", checks[1])
+			}
+		}
+
+		publish(withoutHCS(windowsCapabilities("deferred", "deferred placeholder")))
+		requireWindows(tick(), false)
+		publish(windowsCapabilities("deferred", "deferred placeholder"))
+		requireWindows(tick(), true)
+		publish(windowsCapabilities("absent", "not built"))
+		report := tick()
+		if report == nil || slices.Contains(report.GetCapabilities().GetBuiltBaseImages(), ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Errorf("a confirmed missing image was not reported as missing: %v", report)
+		}
+	})
+}
+
 // probeState is the state and detail that a heartbeat fixture publishes to its
 // runtime probe. The probe builds a new capability sample from it on every
 // call, because retainDeferred replaces the entries of the Checks slice in
@@ -188,8 +276,11 @@ func TestInitialReportsWaitForAuthoritativeWindowsResult(t *testing.T) {
 	st, id := enrollDevice(t, cp)
 	h := startWith(t, cp, st, id, func(opts *Options) {
 		opts.Runtime = capabilityRuntime{Runtime: opts.Runtime, probe: func(context.Context) vmruntime.Capabilities {
-			if probes.Add(1) <= 2 {
+			switch probes.Add(1) {
+			case 1:
 				return windowsCapabilities("deferred", "deferred placeholder")
+			case 2:
+				return withoutHCS(windowsCapabilities("deferred", "deferred placeholder"))
 			}
 			return windowsCapabilities("present", "generation-2")
 		}}
