@@ -46,7 +46,10 @@ import {
   VIEWER,
 } from "./testing/fake-api.ts";
 import { holdFirstBillingAccountRead } from "./testing/first-billing-account-read.ts";
-import { deferNextCall } from "./testing/form-submit-deferral.ts";
+import {
+  deferNextCall,
+  deferNextReply,
+} from "./testing/form-submit-deferral.ts";
 import { HEAVY_LIST_WAIT_MS, listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
 
@@ -490,9 +493,16 @@ describe("billing accounts", () => {
   test("waits for the post-save read even if a pre-save read returns first", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
-    const preSaveRead = deferNextCall(api, "GetBillingAccount");
+    const preSaveRead = deferNextReply<{ billingAccount: { name: string } }>(
+      api,
+      "GetBillingAccount",
+    );
     await refocus();
     expect(calls(api, "GetBillingAccount")).toHaveLength(2);
+    // The held reply was built before the save, so it carries the old name.
+    expect((await preSaveRead.captured).billingAccount.name).toBe(
+      "Acme Robotics",
+    );
 
     const postSaveRead = deferNextCall(api, "GetBillingAccount");
     try {
