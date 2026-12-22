@@ -238,8 +238,9 @@ export async function patchedCefCli() {
   // The cancellation path awaits the build; avoid an unhandled rejection
   // while it is still being stopped.
   building.catch(() => {});
-  // Keep the build directory when a canceled subprocess group could not be
-  // verified as ended, because a surviving process may still write into it.
+  // Keep the build directory when a canceled subprocess group (on Windows,
+  // process tree) could not be verified as ended, because a surviving process
+  // may still write into it.
   let retainWorkDir = false;
   try {
     const result = await Promise.race([building, cancellation]);
@@ -251,8 +252,12 @@ export async function patchedCefCli() {
     await building.catch(() => {});
     if (verified.includes(false)) {
       retainWorkDir = true;
+      const unverified =
+        process.platform === "win32"
+          ? "ended, because taskkill did not succeed"
+          : "ended after SIGKILL";
       console.error(
-        `Could not verify that the Tauri CLI build processes ended after SIGKILL. Kept the build directory ${workDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI build processes ${unverified}. Kept the build directory ${workDir}; remove it after the processes have ended.`,
       );
     }
     throw new CliBuildCancelled(signal);

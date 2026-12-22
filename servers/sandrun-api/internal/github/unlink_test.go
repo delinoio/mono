@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/ownsand"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -743,6 +745,11 @@ func TestUnlinkSettlesPendingDeletingRegistration(t *testing.T) {
 	}
 	if _, ok := w.gh.RunnerByName(registered.Name); !ok {
 		t.Fatal("unlink lost the GitHub registration of the DELETING runner")
+	}
+	if !slices.ContainsFunc(w.os.Sandboxes(w.osOrg), func(sb *ownsandv1.Sandbox) bool {
+		return sb.GetSandboxId() == second.GetOwnsandSandboxId() && !ownsand.IsTerminal(sb.GetState())
+	}) {
+		t.Fatal("unlink did not keep the sandbox of the DELETING runner")
 	}
 	var removed bool
 	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT registration_removed FROM github_runners WHERE runner_id = $1", second.GetRunnerId()).Scan(&removed); err != nil || removed {

@@ -692,6 +692,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 24,
       effectiveVcpuLimitCount: 24n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 10,
         vcpuTotalCount: 10n,
@@ -725,6 +726,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 0,
       effectiveVcpuLimitCount: 0n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 2,
         vcpuTotalCount: 2n,
@@ -1711,6 +1713,8 @@ function createMockTransportFor(
     const effective = effectiveVcpuLimit(l.vcpuCount, p);
     device.effectiveVcpuLimitCount = BigInt(effective);
     device.effectiveVcpuLimit = Math.min(effective, MAX_INT32);
+    // Like the server: every save increments the ordering token of the limits.
+    device.limitsRevision = (device.limitsRevision ?? 0n) + 1n;
     return device;
   };
   // Snapshot IDs are stored in canonical lowercase; like the server, match a
@@ -2168,6 +2172,8 @@ function createMockTransportFor(
           createTime: previous.createTime,
           state: DeviceState.REMOVED,
           limits: { vcpuOvercommitPercent: 100 },
+          // Like the server, the scrub keeps the revision of the row.
+          limitsRevision: previous.limitsRevision,
           allocation: { vcpuTotalCount: 0n },
         });
         org.devices[org.devices.indexOf(previous)] = device;

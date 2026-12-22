@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -2300,6 +2301,113 @@ test("process group stop does not escalate for a group that is already gone", as
   assert.deepEqual(state.signals, ["SIGTERM"]);
 });
 
+test("Windows tree stop is verified only when taskkill succeeds", async () => {
+  for (const [error, verified] of [
+    [null, true],
+    [Object.assign(new Error("not found"), { code: 128 }), false],
+    [Object.assign(new Error("access denied"), { code: 255 }), false],
+    [
+      Object.assign(new Error("spawn taskkill ENOENT"), { code: "ENOENT" }),
+      false,
+    ],
+  ]) {
+    const calls = [];
+    const operations = {
+      platform: () => "win32",
+      execFile: (file, args, options, callback) => {
+        calls.push([file, ...args]);
+        callback(error);
+      },
+    };
+    assert.equal(await stopProcessGroup(4242, "SIGINT", operations), verified);
+    assert.deepEqual(calls, [["taskkill", "/PID", "4242", "/T", "/F"]]);
+  }
+});
+
+// Run the wrapper as win32 on every host. The CLI starts a hook that stays
+// active. The preload interrupts the wrapper once the hook runs, and replaces
+// taskkill with a stand-in that ends only the direct CLI child.
+function cancelWindowsBuild(t, env) {
+  const { root, invoke } = fixture(t, "win32", {
+    preloads: ["windows-cancel.cjs"],
+  });
+  const hookPid = join(root, "hook.pid");
+  t.after(() => {
+    if (!existsSync(hookPid)) return;
+    try {
+      process.kill(Number(readFileSync(hookPid, "utf8")), "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  });
+  writeFileSync(
+    stockCliPath(root),
+    `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const hook = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+  // Windows cannot remove a directory that is the cwd of a live process.
+  cwd: require("node:path").dirname(process.execPath),
+  detached: true,
+  stdio: "ignore",
+});
+hook.unref();
+writeFileSync(${JSON.stringify(hookPid)}, String(hook.pid));
+setInterval(() => {}, 1000);
+`,
+  );
+  writeFileSync(
+    join(root, "windows-cancel.cjs"),
+    `const childProcess = require("node:child_process");
+const { existsSync } = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const execFile = childProcess.execFile;
+childProcess.execFile = (file, args, options, callback) => {
+  if (file !== "taskkill") return execFile(file, args, options, callback);
+  process.kill(Number(args[1]));
+  const error = process.env.DELIDEV_TEST_TASKKILL_FAILS
+    ? Object.assign(new Error("taskkill failed"), { code: 128 })
+    : null;
+  setImmediate(callback, error);
+};
+syncBuiltinESMExports();
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(hookPid)})) return;
+  clearInterval(timer);
+  process.emit("SIGINT", "SIGINT");
+}, 20);
+`,
+  );
+  const result = invoke(
+    ["build", "--config", embedCef, "--bundles", "msi"],
+    env,
+  );
+  const targetDir = join(root, "src-tauri", "target");
+  const retained = readdirSync(targetDir).map((name) => join(targetDir, name));
+  // Signal 0 throws when the hook no longer runs.
+  process.kill(Number(readFileSync(hookPid, "utf8")), 0);
+  return { result, retained };
+}
+
+test("keeps Windows notice staging when taskkill fails", (t) => {
+  const { result, retained } = cancelWindowsBuild(t, {
+    DELIDEV_TEST_TASKKILL_FAILS: "1",
+  });
+  assert.equal(result.status, 130, result.stderr);
+  assert.equal(retained.length, 1);
+  assert.ok(existsSync(join(retained[0], "delidev-cef-notices.cmd")));
+  assert.match(
+    result.stderr,
+    /Could not verify that the Tauri CLI process tree ended.*Kept the staging directory/,
+  );
+});
+
+test("removes Windows notice staging after taskkill succeeds", (t) => {
+  const { result, retained } = cancelWindowsBuild(t, {});
+  assert.equal(result.status, 130, result.stderr);
+  assert.deepEqual(retained, []);
+  assert.doesNotMatch(result.stderr, /Could not verify/);
+});
+
 // Install the real Linux CLI builder with offline crates and stub Rust tools.
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
@@ -2693,6 +2801,81 @@ test(
     );
   },
 );
+
+// The preload interrupts the wrapper once Cargo runs, and replaces taskkill
+// with a stand-in. A failing stand-in ends only Cargo and leaves its child.
+for (const fails of [true, false]) {
+  test(
+    `${fails ? "keeps" : "removes"} the Windows CLI build directory when taskkill ${fails ? "fails" : "succeeds"}`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const { root, invoke, env, cacheEntries, pidFile } = coldCacheFixture(
+        t,
+        "win32",
+      );
+      t.after(() => {
+        for (const pid of recordedPids(pidFile)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch (error) {
+            if (error.code !== "ESRCH") throw error;
+          }
+        }
+      });
+      appendFileSync(
+        join(root, "fetch-stub.cjs"),
+        `
+{
+const childProcess = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const execFile = childProcess.execFile;
+childProcess.execFile = (file, args, options, callback) => {
+  if (file !== "taskkill") return execFile(file, args, options, callback);
+  const pids = JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
+  process.kill(pids.cargoPid, "SIGKILL");
+  if (!${fails}) process.kill(pids.childPid, "SIGKILL");
+  const error = ${fails} ? new Error("taskkill failed") : null;
+  setImmediate(callback, error);
+};
+syncBuiltinESMExports();
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(pidFile)})) return;
+  try {
+    JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
+  } catch {
+    return;
+  }
+  clearInterval(timer);
+  process.emit("SIGINT", "SIGINT");
+}, 20);
+}
+`,
+      );
+      const result = invoke(["build", "--bundles", "msi"], env("block"));
+      assert.equal(result.status, 130, result.stderr);
+      const entries = cacheEntries().map((entry) =>
+        entry.replaceAll("\\", "/"),
+      );
+      assert.equal(
+        entries.filter((entry) => /\/build-[^/]+$/.test(entry)).length,
+        fails ? 1 : 0,
+      );
+      assert.equal(
+        entries.some((entry) => /[0-9a-f]{16}\/cargo-tauri\.exe$/.test(entry)),
+        false,
+      );
+      if (fails) {
+        assert.match(
+          result.stderr,
+          /build processes ended, because taskkill did not succeed\. Kept the build directory/,
+        );
+      } else {
+        assert.doesNotMatch(result.stderr, /Could not verify/);
+      }
+    },
+  );
+}
 
 function mobileIconFixture(t) {
   const context = fixture(t);

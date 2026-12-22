@@ -5,6 +5,7 @@ package hcsrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -16,24 +17,25 @@ import (
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
+	"github.com/Microsoft/go-winio/pkg/guid"
 	"golang.org/x/sys/windows"
 )
 
-// This file owns the connect of a Hyper-V socket (AF_HYPERV), for the
-// network tunnel. winio.Dial cannot be used there: its overlapped ConnectEx
-// waits for the native completion without a deadline or a way to cancel, and
-// it keeps its socket private until the connect completes. A connect to a
-// guest that does not answer would then outlive the caller's context and a
-// VM exit. dialHvsock keeps the socket handle, so a canceled context runs
-// CancelIoEx on the pending ConnectEx and the socket is closed before dialHvsock
-// returns.
+// This file owns the connect of a Hyper-V socket (AF_HYPERV), for the guest
+// helper connection and the network tunnel. winio.Dial cannot be used for
+// them: its overlapped ConnectEx waits for the native completion without a
+// deadline or a way to cancel, and it keeps its socket private until the
+// connect completes. A connect to a guest that does not answer would then
+// outlive the caller's context and a VM exit. dialHvsock keeps the socket
+// handle, so a canceled context runs CancelIoEx on the pending ConnectEx and
+// the socket is closed before dialHvsock returns.
 //
 // The connected socket is served by hvConn, a minimal net.Conn over overlapped
 // WSARecv and WSASend, because go-winio cannot adopt a connected socket.
 //
-// Workaround scope: this replaces winio.Dial only for the tunnel dial (see
-// vm.dialPort). Remove it when go-winio exposes a cancelable Hyper-V dial, or
-// an adoptable socket handle, and use that instead.
+// Workaround scope: this replaces winio.Dial for the Hyper-V socket dials of
+// the agent (see dialGuestPort). Remove it when go-winio exposes a cancelable
+// Hyper-V dial, or an adoptable socket handle, and use that instead.
 
 const (
 	afHyperV      = 34 // AF_HYPERV
@@ -53,11 +55,67 @@ var procBind = windows.NewLazySystemDLL("ws2_32.dll").NewProc("bind")
 // hvsockDialer connects to a Hyper-V socket address.
 type hvsockDialer func(ctx context.Context, addr *winio.HvsockAddr) (net.Conn, error)
 
-// winioDial is the hvsockDialer of the guest control connection.
-func winioDial(ctx context.Context, addr *winio.HvsockAddr) (net.Conn, error) {
-	conn, err := winio.Dial(ctx, addr)
+// guestEnds are the terminal conditions of a VM that end its guest dials. A
+// nil channel never closes.
+type guestEnds struct {
+	// exited is closed when the VM exits.
+	exited    <-chan struct{}
+	exitedErr error
+	// stopped is closed when the owner of the VM releases it.
+	stopped    <-chan struct{}
+	stoppedErr error
+}
+
+// err returns the error of a closed condition, or nil. It checks stopped first:
+// a release also ends the VM, so both can be closed after it.
+func (e guestEnds) err() error {
+	select {
+	case <-e.stopped:
+		return e.stoppedErr
+	default:
+	}
+	select {
+	case <-e.exited:
+		return e.exitedErr
+	default:
+	}
+	return nil
+}
+
+// dialGuestPort connects to a vsock port of the VM runtimeID through a Hyper-V
+// socket, which dial opens; a nil dial is dialHvsock. It returns when the
+// connect completes, ctx ends, the dial timeout passes or one of ends closes.
+// A connection that completes after one of these ended the dial, or whose
+// result arrives when one of ends is already closed, is closed, not returned.
+func dialGuestPort(ctx context.Context, runtimeID guid.GUID, port uint32, dial hvsockDialer, ends guestEnds) (net.Conn, error) {
+	if dial == nil {
+		dial = dialHvsock
+	}
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	go func() {
+		select {
+		case <-ends.exited:
+			cancel()
+		case <-ends.stopped:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	conn, err := dial(ctx, &winio.HvsockAddr{VMID: runtimeID, ServiceID: winio.VsockServiceID(port)})
+	// The goroutine above cancels ctx only after it observes a closed channel,
+	// so ctx can still be active here when the VM already ended.
+	ended := ends.err()
+	if err == nil {
+		if err = ctx.Err(); err != nil || ended != nil {
+			conn.Close()
+		}
+	}
+	if ended != nil {
+		return nil, ended
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("hcsrt: connect to guest port %d: %w", port, err)
 	}
 	return conn, nil
 }
@@ -394,7 +452,7 @@ func (c *hvConn) CloseRead() error { return c.shutdown(windows.SHUT_RD) }
 // CloseWrite disables sending on the socket.
 func (c *hvConn) CloseWrite() error { return c.shutdown(windows.SHUT_WR) }
 
-// LocalAddr returns an empty address: the tunnel does not use it.
+// LocalAddr returns an empty address: the agent does not use it.
 func (c *hvConn) LocalAddr() net.Addr { return &winio.HvsockAddr{} }
 
 // RemoteAddr returns the address that was dialed.

@@ -2458,6 +2458,20 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 	}
 }
 
+// pendingWriteRecorder counts the attempts to write the pending update list,
+// which a later removal of the list would hide from a check of the final state.
+type pendingWriteRecorder struct {
+	sandrunv1connect.DevSessionServiceClient
+	attempts int
+}
+
+func (r *pendingWriteRecorder) WriteDevSessionFile(ctx context.Context, req *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
+	if strings.HasSuffix(req.Msg.GetPath(), pendingUpdatesSuffix) {
+		r.attempts++
+	}
+	return r.DevSessionServiceClient.WriteDevSessionFile(ctx, req)
+}
+
 func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
@@ -2482,9 +2496,14 @@ func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
 	if err := os.WriteFile(ws+pendingUpdatesSuffix, list, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	recorder := &pendingWriteRecorder{DevSessionServiceClient: c.devSessions}
+	c.devSessions = recorder
 	res, err := c.sync(t.Context(), params, 512)
 	if err != nil || res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
 		t.Fatalf("sync with exact-size pending list = %+v, %v", res, err)
+	}
+	if recorder.attempts != 0 {
+		t.Fatalf("pending list write attempts = %d, want 0", recorder.attempts)
 	}
 	checkPendingUpdates(t, ws)
 }

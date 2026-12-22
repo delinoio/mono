@@ -51,7 +51,7 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 			enrollProcessRuntimeAgent(t, bin, cp, env)
 			// Register before the agent and guest cleanups so that it runs
 			// after they have stopped the processes.
-			socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t)
+			socketDirCleanup := registerProcessRuntimeSocketDirCleanup(t, stateDir)
 			agent := startProcessRuntimeAgent(t, bin, env)
 			agent.waitForReport(t, cp, 0)
 			id, _ := uuidv7.NewString()

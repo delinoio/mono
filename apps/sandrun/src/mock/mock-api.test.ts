@@ -2754,6 +2754,16 @@ const templateSource = {
   value: "0193a000-0000-7000-8000-0000000000ca",
 } as const;
 
+/** `/System/Volumes/Data/private/tmp`, four 228-byte parents and the leaf. */
+function macosSyncWorkspacePath(leaf: string): string {
+  return (
+    "/System/Volumes/Data/private/tmp" +
+    ["a", "b", "c", "d"].map((c) => "/" + c.repeat(228)).join("") +
+    "/" +
+    leaf
+  );
+}
+
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
@@ -2791,6 +2801,29 @@ test.each([
     valid: "/work",
     next: "/next",
     invalid: `/home/${"a".repeat(250)}`,
+  },
+  // The macOS guest looks a path up in 1,024 bytes including the NUL, and sync
+  // adds up to 64 bytes, so a macOS workspace has at most 959 UTF-8 bytes. The
+  // leaf of the 959-byte path has 10 bytes; nine ASCII bytes and "é" make 960
+  // bytes but only 959 UTF-16 code units.
+  {
+    guestOs: GuestOs.MACOS,
+    valid: macosSyncWorkspacePath("l".repeat(10)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(11)),
+  },
+  {
+    guestOs: GuestOs.MACOS,
+    valid: macosSyncWorkspacePath("l".repeat(10)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(9) + "é"),
+  },
+  // Linux keeps 1,024 bytes.
+  {
+    guestOs: GuestOs.LINUX,
+    valid: macosSyncWorkspacePath("l".repeat(75)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(76)),
   },
 ])(
   "rejects workspace $invalid on create and update for guest OS $guestOs",
@@ -2860,6 +2893,65 @@ test.each([
     );
   },
 );
+
+test("names the 959 byte limit of a macOS workspace and repairs a saved over-limit path in one update", async () => {
+  // A 1,008 byte workspace passed the 1,024 byte limit that applied before the
+  // macOS limit existed. Keep it as the saved path of the seeded profile.
+  const saved = `/${["a", "b", "c", "d"].map((c) => c.repeat(249)).join("/")}/project`;
+  expect(new TextEncoder().encode(saved)).toHaveLength(1008);
+  const transport = createMockTransport({ acmeDevWorkspacePath: saved });
+  const profiles = createClient(RunnerProfileService, transport);
+  const saved959 = macosSyncWorkspacePath("l".repeat(10));
+  const input = {
+    ...validProfileInput,
+    workloadKind: WorkloadKind.DEV_SESSION,
+    guestOs: GuestOs.MACOS,
+    source: { case: "baseImage", value: GuestOs.MACOS } as const,
+  };
+
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: { ...input, workspacePath: saved },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: expect.stringMatching(
+      /^invalid workspace_path: .* 959 UTF-8 bytes in total on MACOS$/,
+    ),
+  });
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...input,
+        workspacePath: macosSyncWorkspacePath("l".repeat(9) + "é"),
+      },
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  // The saved profile stays visible, and one update replaces its path.
+  const legacy = {
+    organizationId: MOCK_IDS.acme,
+    runnerProfileId: MOCK_IDS.devProfile,
+  };
+  expect((await profiles.getRunnerProfile(legacy)).profile?.workspacePath).toBe(
+    saved,
+  );
+  const repaired = await profiles.updateRunnerProfile({
+    ...legacy,
+    profile: {
+      guestOs: GuestOs.MACOS,
+      workspacePath: saved959,
+      source: { case: "baseImage", value: GuestOs.MACOS },
+    },
+    updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
+  });
+  expect(repaired.profile?.workspacePath).toBe(saved959);
+  expect((await profiles.getRunnerProfile(legacy)).profile?.workspacePath).toBe(
+    saved959,
+  );
+});
 
 const windowsSources = [
   ["base image", { case: "baseImage", value: GuestOs.WINDOWS }],
@@ -3499,6 +3591,13 @@ test("keeps a legacy Windows profile visible, repairable and deletable", async (
     updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
   });
   expect(repaired.profile?.guestOs).toBe(GuestOs.MACOS);
+  // Read the stored row: the update response alone does not prove the repair
+  // was saved.
+  expect((await profiles.getRunnerProfile(legacy)).profile).toMatchObject({
+    guestOs: GuestOs.MACOS,
+    workspacePath: "/work",
+    source: { case: "baseImage", value: GuestOs.MACOS },
+  });
 
   await profiles.deleteRunnerProfile(legacy);
   await expect(profiles.getRunnerProfile(legacy)).rejects.toMatchObject({
@@ -4951,17 +5050,20 @@ test("GitHub unlink ends only the installation's active requests in the queue", 
     expect(await getRequest(MOCK_IDS.endedJob)).toEqual(endedBefore);
     expect(await getRequest(unrelatedJob)).toEqual(initial.get(unrelatedJob));
 
+    // A later action marks the end of the unlink's updates, so that a trailing
+    // request update cannot go unread. The busy runner's request is already
+    // terminal, so deleting the runner publishes only a runner event.
+    await work.deleteRunner({ ...org, runnerId: MOCK_IDS.busyRunner });
     const updates: Request[] = [];
-    for (;;) {
+    const runnerIds: string[] = [];
+    while (!runnerIds.includes(MOCK_IDS.busyRunner)) {
       const { done, value } = await live.next();
       if (done) throw new Error("Expected queue updates after GitHub unlink");
-      if (
-        value.event.case === "runner" &&
-        value.event.value.runnerId === MOCK_IDS.warmRunner
-      )
-        break;
       if (value.event.case === "request") updates.push(value.event.value);
+      if (value.event.case === "runner")
+        runnerIds.push(value.event.value.runnerId);
     }
+    expect(runnerIds).toEqual([MOCK_IDS.warmRunner, MOCK_IDS.busyRunner]);
     expect(updates).toHaveLength(ended.size);
     for (const update of updates) {
       expect(update).toEqual(ended.get(update.requestId));

@@ -13,7 +13,8 @@ import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
   Accordion,
   AccordionHeadingLevel,
@@ -299,6 +300,150 @@ describe("Accordion", () => {
     expect(shipping.getAttribute("aria-expanded")).toBe("false");
     expect(onValueChange).toHaveBeenCalledTimes(1);
     expect(onValueChange.mock.calls[0]?.[0]).toEqual(["returns"]);
+  });
+
+  /** What one trigger and its panel report in the page. */
+  type TriggerLink = {
+    controls: string | null;
+    expanded: string | null;
+    panelId: string | null;
+    labelledBy: string | null;
+  };
+
+  /**
+   * Reads, for each trigger, its `aria-controls` and `aria-expanded` values and
+   * the ID and `aria-labelledby` value of the panel that names it as its label.
+   */
+  function readLinks(container: Element) {
+    const links: Record<string, TriggerLink> = {};
+    for (const trigger of container.querySelectorAll("button")) {
+      const panel = container.querySelector(
+        `[aria-labelledby="${trigger.id}"]`,
+      );
+      links[trigger.textContent ?? ""] = {
+        controls: trigger.getAttribute("aria-controls"),
+        expanded: trigger.getAttribute("aria-expanded"),
+        panelId: panel?.getAttribute("id") ?? null,
+        labelledBy: panel?.getAttribute("aria-labelledby") ?? null,
+      };
+    }
+    return links;
+  }
+
+  /** Renders the server markup into a container and hydrates it. */
+  async function hydrateServerMarkup(
+    props: React.ComponentProps<typeof Accordion>,
+  ) {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = renderToString(<TwoItems {...props} />);
+    const before = readLinks(container);
+    const onRecoverableError = rs.fn();
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => {
+      root = hydrateRoot(container, <TwoItems {...props} />, {
+        onRecoverableError,
+      });
+    });
+    return {
+      container,
+      before,
+      onRecoverableError,
+      unmount: () => {
+        act(() => root.unmount());
+        container.remove();
+      },
+    };
+  }
+
+  const serverLinkCases: Array<
+    [
+      string,
+      React.ComponentProps<typeof Accordion>,
+      { shipping: boolean; returns: boolean },
+    ]
+  > = [
+    [
+      "an open item",
+      { defaultValue: ["shipping"] },
+      { shipping: true, returns: false },
+    ],
+    ["keepMounted", { keepMounted: true }, { shipping: true, returns: true }],
+    [
+      "hiddenUntilFound",
+      { hiddenUntilFound: true },
+      { shipping: true, returns: true },
+    ],
+  ];
+
+  describe.each(serverLinkCases)(
+    "server markup with %s",
+    (_name, props, present) => {
+      test("links each trigger to its present panel", () => {
+        const container = document.createElement("div");
+        container.innerHTML = renderToString(<TwoItems {...props} />);
+        const links = readLinks(container);
+
+        for (const [title, hasPanel] of Object.entries({
+          Shipping: present.shipping,
+          Returns: present.returns,
+        })) {
+          const link = links[title];
+          if (hasPanel) {
+            expect(link?.panelId).toBeTruthy();
+            expect(link?.controls).toBe(link?.panelId);
+          } else {
+            expect(link?.panelId).toBeNull();
+            expect(link?.controls).toBeNull();
+          }
+        }
+      });
+
+      test("keeps the links and the expanded state through hydration", async () => {
+        const hydrated = await hydrateServerMarkup(props);
+        try {
+          expect(hydrated.onRecoverableError).not.toHaveBeenCalled();
+          expect(readLinks(hydrated.container)).toEqual(hydrated.before);
+        } finally {
+          hydrated.unmount();
+        }
+      });
+    },
+  );
+
+  test("follows the panel after hydration when nothing is kept mounted", async () => {
+    const hydrated = await hydrateServerMarkup({});
+    try {
+      expect(hydrated.onRecoverableError).not.toHaveBeenCalled();
+      for (const link of Object.values(hydrated.before)) {
+        expect(link.panelId).toBeNull();
+        expect(link.controls).toBeNull();
+      }
+
+      const shipping = hydrated.container.querySelector("button");
+      expect(shipping?.textContent).toBe("Shipping");
+      await act(async () => {
+        fireEvent.click(shipping!);
+      });
+      const opened = readLinks(hydrated.container).Shipping;
+      expect(opened?.expanded).toBe("true");
+      expect(opened?.panelId).toBeTruthy();
+      expect(opened?.controls).toBe(opened?.panelId);
+      expect(readLinks(hydrated.container).Returns?.controls).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(shipping!);
+      });
+      // The panel stays until its exit ends, then the reference goes with it.
+      await waitFor(() => {
+        const closed = readLinks(hydrated.container).Shipping;
+        expect(closed?.panelId).toBeNull();
+        expect(closed?.controls).toBeNull();
+      });
+      expect(shipping?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      hydrated.unmount();
+    }
   });
 });
 
