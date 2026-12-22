@@ -57,7 +57,9 @@ import {
 } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -94,6 +96,7 @@ import {
   writeSelectedOrganization,
 } from "./storage.ts";
 import { STREAM_IDLE_TIMEOUT_MS, usePageVisible } from "./streams.ts";
+import { QueryClientTracker } from "./testing/query-client-teardown.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -118,13 +121,20 @@ function auth(signedIn = true): Auth {
   };
 }
 
+const queryClients = new QueryClientTracker();
+
+/** The client of the latest `renderConsole`, for the teardown test. */
+let renderedClient: QueryClient | undefined;
+
 function testQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  return queryClients.track(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    }),
+  );
 }
 
 /**
@@ -208,12 +218,13 @@ function renderConsole(
   const transport =
     options.transport ??
     createMockTransport({ agentStepMs: 5, ...options.mock });
+  renderedClient = queryClients.track(options.queryClient ?? testQueryClient());
   render(
     <AuthContextProvider value={auth(options.signedIn)}>
       <Console
         config={config}
         transport={transport}
-        queryClient={options.queryClient ?? testQueryClient()}
+        queryClient={renderedClient}
       />
     </AuthContextProvider>,
   );
@@ -252,6 +263,12 @@ function storedText(): string {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
+});
+
+afterEach(async () => {
+  // Unmount first, so that no observer starts a fetch or a GC timer again.
+  cleanup();
+  await queryClients.dispose();
 });
 
 /** A ListOrganizations response with the given rows and continuation token. */
@@ -437,12 +454,14 @@ describe("organization route with a cached membership list", () => {
         )) as never;
       },
     };
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, staleTime: 60_000 },
-        mutations: { retry: false },
-      },
-    });
+    const queryClient = queryClients.track(
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: 60_000 },
+          mutations: { retry: false },
+        },
+      }),
+    );
     queryClient.setQueryData(
       allPagesKey(OrganizationService.method.listOrganizations, {}, transport),
       [
@@ -6771,5 +6790,57 @@ describe("notification click routing in the router", () => {
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
     expect(events).toEqual([{ ready: true }, { committed: true }]);
+  });
+});
+
+// The two tests run in order: the second one reads what the `afterEach` hook
+// did after the first one.
+describe("console fixture teardown", () => {
+  /** The delay of a cache GC timer with React Query's default `gcTime`. */
+  const GC_DELAY_MS = 5 * 60 * 1_000;
+
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const pendingGcTimers = new Set<unknown>();
+  const clients: QueryClient[] = [];
+
+  beforeAll(() => {
+    globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+      const id = realSetTimeout(handler, delay);
+      if (delay === GC_DELAY_MS) pendingGcTimers.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      pendingGcTimers.delete(id);
+      realClearTimeout(id);
+    }) as typeof clearTimeout;
+  });
+
+  afterAll(() => {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  });
+
+  test("loads queries with a default and a supplied client", async () => {
+    for (const queryClient of [undefined, testQueryClient()]) {
+      renderConsole(`/orgs/${ACME}/sessions`, { queryClient });
+      await screen.findByRole("list", { name: "Sessions" });
+      clients.push(renderedClient!);
+      cleanup();
+    }
+    expect(clients[0]).not.toBe(clients[1]);
+    for (const client of clients) {
+      expect(client.getQueryCache().getAll().length).toBeGreaterThan(0);
+    }
+    expect(pendingGcTimers.size).toBeGreaterThan(0);
+  });
+
+  test("retains no cache entries or GC timers after teardown", () => {
+    expect(clients).toHaveLength(2);
+    for (const client of clients) {
+      expect(client.getQueryCache().getAll()).toHaveLength(0);
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+    }
+    expect(pendingGcTimers.size).toBe(0);
   });
 });
