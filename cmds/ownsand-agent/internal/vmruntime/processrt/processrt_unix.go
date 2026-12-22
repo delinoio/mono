@@ -66,6 +66,12 @@ func signalGroupID(pgid int, sig syscall.Signal) error {
 // descendantGroups returns the distinct process groups of the processes
 // below rootPID in the parent-process tree, without the group of rootPID,
 // the agent's own group and the groups 0 and 1. The result is sorted.
+//
+// When a process in a discovered group is unreadable, its stop cannot be
+// confirmed, so the error is not nil. The groups that the walk found are
+// still returned with that error, so that a cleanup can signal them. A caller
+// that must not act on an unconfirmed inventory (a pause) ignores the groups
+// whenever the error is not nil. An unreadable helper PID returns no groups.
 func descendantGroups(ctx context.Context, rootPID int, list func(context.Context) ([]process, error)) ([]int, error) {
 	if list == nil {
 		list = listProcesses
@@ -92,15 +98,16 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	for _, g := range groups {
 		tracked[g] = true
 	}
+	var errs []error
 	for _, p := range procs {
 		if !p.unreadable {
 			continue
 		}
 		if err := confirmUnreadable(p, tracked); err != nil {
-			return nil, err
+			errs = append(errs, err)
 		}
 	}
-	return groups, nil
+	return groups, errors.Join(errs...)
 }
 
 // getProcessGroup looks up the process group of a PID. Tests replace it to

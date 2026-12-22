@@ -764,6 +764,9 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 		// process now.
 		return nil, nil
 	}
+	// A pause or resume must not act on an inventory with an unconfirmed
+	// member, so the groups that come with an error are dropped here. Only the
+	// supervisor cleanup (killWorkers) signals them.
 	groups, err := descendantGroups(ctx, v.helper.pid, v.listProcesses)
 	if err != nil {
 		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
