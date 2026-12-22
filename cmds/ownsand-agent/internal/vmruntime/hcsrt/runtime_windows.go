@@ -435,6 +435,17 @@ func removeAll(dir string) error {
 	}
 }
 
+// removeVMFiles removes a VM directory after its VM stopped and its console
+// copy ended. Only after the removal succeeded does it release the cap-event
+// entry of console.log: a directory that stays keeps its log and its entry.
+func removeVMFiles(dir string) error {
+	if err := removeAll(dir); err != nil {
+		return err
+	}
+	vmruntime.ForgetCappedLog(filepath.Join(dir, consoleFile))
+	return nil
+}
+
 // resetRemoveAllFunc removes the VM directory in resetVMDir. It is a variable
 // only so that a test can observe the first removal attempt and check that the
 // stop of a leftover compute system finished before it, without a Hyper-V
@@ -566,7 +577,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 			delete(r.vms, spec.SandboxID)
 		}
 		r.mu.Unlock()
-		if err := removeAll(spec.Dir); err != nil {
+		if err := removeVMFiles(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
 		return nil
@@ -1358,7 +1369,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		}
 	}
 	if r.opts.VMsDir != "" {
-		return removeAll(r.vmDir(sandboxID))
+		return removeVMFiles(r.vmDir(sandboxID))
 	}
 	return nil
 }
