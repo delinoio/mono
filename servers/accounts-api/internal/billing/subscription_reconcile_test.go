@@ -11,12 +11,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Values of the cancellation reconcile tests. The budget is virtual: stepClock
-// moves a fixed step on every reading, so a budget of 25 seconds with a step of
+// moves a fixed step on every reading, so a budget of 35 seconds with a step of
 // 10 seconds allows exactly two attempts in a pass, whatever the speed of the
-// machine. Only the lock waits of the contended rows use real time.
+// machine: the pass reads the clock at its start, before each candidate-list
+// query and before each candidate. A wrapped scan adds one reading, so a pass
+// that wraps can attempt one candidate less. Only the lock waits of the
+// contended rows use real time.
 //
 // The row timeout is real time and also applies to a healthy row, which runs
 // a transaction of several queries. On a loaded runner, 100 ms was too short
@@ -25,7 +29,7 @@ import (
 // timeout is a real slow wait: 1 second is far above the time of a healthy
 // row and keeps the tests with up to four contended rows short.
 const (
-	cancelTestBudget     = 25 * time.Second
+	cancelTestBudget     = 35 * time.Second
 	cancelTestStep       = 10 * time.Second
 	cancelTestRowTimeout = time.Second
 )
@@ -366,5 +370,188 @@ func TestReconcileCancellationsStopsWithTheWorker(t *testing.T) {
 	}
 	if !f.cancellationPending("sub_c1") {
 		t.Fatal("the cancellation was consumed although its attempt was stopped")
+	}
+}
+
+// lockPendingCancellations holds the table of the saved cancellations on its
+// own connection, like a slow migration or maintenance statement, so a
+// candidate-list query waits until release.
+func (f *fixture) lockPendingCancellations() (holderPID int32, release func()) {
+	f.t.Helper()
+	conn, err := pgx.ConnectConfig(ctx(), f.db.Pool.Config().ConnConfig.Copy())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { _ = conn.Close(ctx()) })
+	f.t.Cleanup(release)
+	if _, err := conn.Exec(ctx(), `BEGIN; LOCK TABLE pending_subscription_cancellations IN ACCESS EXCLUSIVE MODE`); err != nil {
+		f.t.Fatal(err)
+	}
+	return int32(conn.PgConn().PID()), release
+}
+
+// A candidate-list query that waits past the budget ends the reconciliation
+// while the pass context is live: the later tasks of the same RunOnce run,
+// and a later pass scans again.
+func TestRunOnceBoundsAHeldCancellationScanByTheBudget(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	logs := f.captureLogs()
+	f.s.subscriptionCancellationBudget = 500 * time.Millisecond
+	acct := f.pendingCancellation("sub_a1")
+	_, release := f.lockPendingCancellations()
+	f.queueNotice(f.account())
+
+	// The deadline of a worker pass only ends a scan that the budget does not
+	// bound. A shorter deadline would leave no time to deliver notifications.
+	passCtx, cancel := context.WithTimeout(ctx(), workerRunTimeout)
+	defer cancel()
+	f.s.RunOnce(passCtx)
+
+	if err := passCtx.Err(); err != nil {
+		t.Fatalf("the pass context ended: %v", err)
+	}
+	if len(f.email.Messages()) == 0 {
+		t.Fatal("a task after the cancellation reconcile did not run")
+	}
+	if got := logs.String(); !strings.Contains(got, "billing_subscription_cancellation_budget_spent") ||
+		strings.Contains(got, "billing_worker_task_failed") {
+		t.Fatalf("logs = %s, want a spent budget and no failed task", got)
+	}
+	if f.s.subscriptionCancellationCursor != nil {
+		t.Fatalf("cursor = %q after a scan without a result, want none", f.cursor())
+	}
+
+	release()
+	f.wantCanceled(acct, false)
+	f.s.subscriptionCancellationBudget = time.Hour
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCanceled(acct, true)
+}
+
+// A wrapped scan that waits past the budget ends the pass with the failures of
+// the attempts before it, and keeps the cursor of the last attempt.
+func TestReconcileCancellationsBoundsAHeldWrappedScanByTheBudget(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	logs := f.captureLogs()
+	f.s.subscriptionCancellationBudget = 3 * time.Second
+	f.s.subscriptionCancellationTimeout = cancelTestRowTimeout
+	earlier := f.pendingCancellation("sub_a1")
+	failing := f.pendingCancellation("sub_c3")
+	releaseRow := f.lockSubscriptions("sub_c3")
+	cursor := "sub_b2"
+	f.s.subscriptionCancellationCursor = &cursor
+
+	// Lock the table at the first clock reading after the attempt of sub_c3,
+	// which comes before the wrapped scan.
+	var releaseTable func()
+	f.s.elapsed = func() time.Time {
+		if releaseTable == nil && f.cursor() == "sub_c3" {
+			_, releaseTable = f.lockPendingCancellations()
+		}
+		return time.Now()
+	}
+
+	passCtx, cancel := context.WithTimeout(ctx(), 30*time.Second)
+	defer cancel()
+	err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
+	if err == nil || !strings.Contains(err.Error(), "1 pending subscription cancellations failed") ||
+		!strings.Contains(err.Error(), "sub_c3") {
+		t.Fatalf("pass error = %v, want the failed row and its count", err)
+	}
+	if ctxErr := passCtx.Err(); ctxErr != nil {
+		t.Fatalf("the pass context ended: %v", ctxErr)
+	}
+	if got := logs.String(); !strings.Contains(got, "billing_subscription_cancellation_budget_spent") {
+		t.Fatalf("logs = %s, want a spent budget", got)
+	}
+	if got := f.cursor(); got != "sub_c3" {
+		t.Fatalf("cursor = %q, want sub_c3", got)
+	}
+
+	releaseTable()
+	releaseRow()
+	f.wantCanceled(earlier, false)
+	f.s.subscriptionCancellationBudget = time.Hour
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCanceled(earlier, true)
+	f.wantCanceled(failing, true)
+}
+
+// The budget also bounds the wait for a pooled connection of the scan.
+func TestReconcileCancellationsBoundsTheScanConnectionWaitByTheBudget(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	logs := f.captureLogs()
+	f.s.subscriptionCancellationBudget = 500 * time.Millisecond
+	acct := f.pendingCancellation("sub_a1")
+	var held []*pgxpool.Conn
+	release := func() {
+		for _, conn := range held {
+			conn.Release()
+		}
+		held = nil
+	}
+	t.Cleanup(release)
+	for range f.db.Pool.Config().MaxConns {
+		conn, err := f.db.Pool.Acquire(ctx())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+
+	passCtx, cancel := context.WithTimeout(ctx(), 30*time.Second)
+	defer cancel()
+	if err := f.s.reconcilePendingSubscriptionCancellations(passCtx); err != nil {
+		t.Fatalf("pass error = %v, want none", err)
+	}
+	if err := passCtx.Err(); err != nil {
+		t.Fatalf("the pass context ended: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "billing_subscription_cancellation_budget_spent") {
+		t.Fatalf("logs = %s, want a spent budget", got)
+	}
+
+	release()
+	f.s.subscriptionCancellationBudget = time.Hour
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCanceled(acct, true)
+}
+
+// A worker stop during a candidate-list query returns the context error, not a
+// spent budget.
+func TestReconcileCancellationsStopsAHeldScanWithTheWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	logs := f.captureLogs()
+	f.pendingCancellation("sub_a1")
+	holderPID, release := f.lockPendingCancellations()
+	passCtx, cancel := context.WithCancel(ctx())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.reconcilePendingSubscriptionCancellations(passCtx) }()
+	f.waitForAccountLockWait(holderPID)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pass error = %v, want context.Canceled", err)
+		}
+	case <-time.After(subscriptionCancellationTimeout):
+		release()
+		<-done
+		t.Fatal("the pass did not stop after the worker stopped")
+	}
+	if got := logs.String(); strings.Contains(got, "billing_subscription_cancellation_budget_spent") {
+		t.Fatalf("logs = %s, want no spent budget", got)
 	}
 }

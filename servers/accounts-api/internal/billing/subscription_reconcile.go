@@ -16,9 +16,10 @@ const (
 	subscriptionCancellationBatch   = 100
 	subscriptionCancellationTimeout = 5 * time.Second
 	// subscriptionCancellationBudget bounds the time that one worker pass
-	// starts new cancellation attempts. A started attempt can end after the
-	// budget, by at most subscriptionCancellationTimeout. The budget leaves
-	// most of workerRunTimeout to the later tasks of the pass.
+	// lists candidates and starts new cancellation attempts. A started attempt
+	// can end after the budget, by at most subscriptionCancellationTimeout.
+	// The budget leaves most of workerRunTimeout to the later tasks of the
+	// pass.
 	subscriptionCancellationBudget = 20 * time.Second
 	// subscriptionCancellationPassShare caps the budget of a pass whose
 	// context has a deadline at this part of the time that remains.
@@ -29,7 +30,8 @@ const (
 // that did not consume the early cancellation. The original event has already
 // been acknowledged, so repair does not depend on redelivery.
 //
-// A pass starts new attempts only while its budget lasts, so a prefix of
+// A pass starts candidate-list queries and new attempts only while its budget
+// lasts, and each query ends with the budget, so a slow scan or a prefix of
 // candidates that are slow to lock cannot use the whole pass of the worker.
 // The service keeps the ID of the last attempted candidate. The next pass
 // continues after it and wraps to the start of the table, so every pass tries
@@ -51,6 +53,12 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 
 	var firstErr error
 	attempted, failed := 0, 0
+	budgetSpent := func(spent time.Duration) error {
+		s.logger.WarnContext(ctx, "billing_subscription_cancellation_budget_spent",
+			slog.Int64("elapsed_ms", spent.Milliseconds()), slog.Int64("budget_ms", budget.Milliseconds()),
+			slog.Int("attempted", attempted), slog.Int("failed", failed))
+		return s.cancellationPassError(firstErr, failed)
+	}
 	// The first scan continues after the cursor; the second wraps to the
 	// candidates up to the cursor, which the previous pass tried first.
 	for _, wrap := range []bool{false, true} {
@@ -62,8 +70,24 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 			after = *startCursor
 		}
 		for {
-			ids, err := s.pendingSubscriptionCancellations(ctx, after, wrap, startCursor)
+			if err := ctx.Err(); err != nil {
+				return errors.Join(firstErr, err)
+			}
+			spent := s.elapsed().Sub(started)
+			if spent >= budget {
+				return budgetSpent(spent)
+			}
+			// The query gets the rest of the budget for the connection, the
+			// statement and the rows.
+			scanCtx, cancel := context.WithTimeoutCause(ctx, budget-spent, errSubscriptionCancellationBudgetSpent)
+			ids, err := s.pendingSubscriptionCancellations(scanCtx, after, wrap, startCursor)
+			scanCause := context.Cause(scanCtx)
+			cancel()
 			if err != nil {
+				if ctx.Err() == nil && scanCause == errSubscriptionCancellationBudgetSpent &&
+					errors.Is(err, context.DeadlineExceeded) {
+					return budgetSpent(s.elapsed().Sub(started))
+				}
 				return errors.Join(firstErr, err)
 			}
 			for _, id := range ids {
@@ -71,10 +95,7 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 					return err
 				}
 				if spent := s.elapsed().Sub(started); spent >= budget {
-					s.logger.WarnContext(ctx, "billing_subscription_cancellation_budget_spent",
-						slog.Int64("elapsed_ms", spent.Milliseconds()), slog.Int64("budget_ms", budget.Milliseconds()),
-						slog.Int("attempted", attempted), slog.Int("failed", failed))
-					return s.cancellationPassError(firstErr, failed)
+					return budgetSpent(spent)
 				}
 				attempted++
 				err := s.reconcileBoundSubscriptionCancellation(ctx, id)
@@ -100,6 +121,8 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 	}
 	return s.cancellationPassError(firstErr, failed)
 }
+
+var errSubscriptionCancellationBudgetSpent = errors.New("subscription cancellation budget spent")
 
 func (s *Service) cancellationPassError(firstErr error, failed int) error {
 	if firstErr == nil {
