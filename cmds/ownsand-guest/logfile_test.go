@@ -447,6 +447,67 @@ func TestOpenLogFileKeepsTheFailedRotationWarningOnItsOwnLine(t *testing.T) {
 	}
 }
 
+// shortWriter appends to data. A positive or zero entry of limits makes the
+// matching write commit at most that many bytes and report a short write; a
+// negative entry and every write after the list commit all bytes.
+type shortWriter struct {
+	data   []byte
+	limits []int
+}
+
+func (w *shortWriter) Write(p []byte) (int, error) {
+	limit := -1
+	if len(w.limits) > 0 {
+		limit, w.limits = w.limits[0], w.limits[1:]
+	}
+	if limit < 0 || limit >= len(p) {
+		w.data = append(w.data, p...)
+		return len(p), nil
+	}
+	w.data = append(w.data, p[:limit]...)
+	return limit, io.ErrShortWrite
+}
+
+func TestTailTerminatingWriterSeparatesTheRecordAfterAShortWrite(t *testing.T) {
+	const first, second = "{\"a\":1}\n", "{\"b\":2}\n"
+	for _, tc := range []struct {
+		name    string
+		tail    string // unterminated bytes that the file holds at open
+		limit   int    // bytes that the first underlying write commits
+		wantN   int
+		wantErr error
+		want    string
+	}{
+		{name: "clean file, prefix", limit: 3, wantN: 3, wantErr: io.ErrShortWrite, want: first[:3] + "\n" + second},
+		{name: "clean file, all but the newline", limit: len(first) - 1, wantN: len(first) - 1, wantErr: io.ErrShortWrite, want: first[:len(first)-1] + "\n" + second},
+		{name: "clean file, nothing", limit: 0, wantN: 0, wantErr: io.ErrShortWrite, want: second},
+		{name: "clean file, whole record", limit: -1, wantN: len(first), want: first + second},
+		{name: "tail, separator and prefix", tail: "cut", limit: 4, wantN: 3, wantErr: io.ErrShortWrite, want: "cut\n" + first[:3] + "\n" + second},
+		{name: "tail, separator only", tail: "cut", limit: 1, wantN: 0, wantErr: io.ErrShortWrite, want: "cut\n" + second},
+		{name: "tail, nothing", tail: "cut", limit: 0, wantN: 0, wantErr: io.ErrShortWrite, want: "cut\n" + second},
+		{name: "tail, whole record", tail: "cut", limit: -1, wantN: len(first), want: "cut\n" + first + second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			under := &shortWriter{data: []byte(tc.tail), limits: []int{tc.limit}}
+			w := &tailTerminatingWriter{w: under, pending: tc.tail != ""}
+			n, err := w.Write([]byte(first))
+			if n != tc.wantN || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("first write = %d, %v; want %d, %v", n, err, tc.wantN, tc.wantErr)
+			}
+			// An empty write commits nothing and keeps the state.
+			if n, err := w.Write(nil); n != 0 || err != nil {
+				t.Fatalf("empty write = %d, %v", n, err)
+			}
+			if n, err := w.Write([]byte(second)); n != len(second) || err != nil {
+				t.Fatalf("second write = %d, %v; want %d, nil", n, err, len(second))
+			}
+			if got := string(under.data); got != tc.want {
+				t.Fatalf("data %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOpenLogFileReportsAnUnopenableLog(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
