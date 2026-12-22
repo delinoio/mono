@@ -34,7 +34,10 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 		{"delete_organization", deleteSandRunOrg},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newRemovalLeaseWorld(t, 2*time.Second, false)
+			// The lease must outlast any setup or scheduling delay, so that the
+			// competing call always observes a live claim. The test expires
+			// it explicitly afterwards.
+			w := newRemovalLeaseWorld(t, time.Minute, false)
 			var replicaLayers layers.Layers
 			replica := w.replica(t, &replicaLayers, false)
 			ctx := t.Context()
@@ -42,13 +45,13 @@ func TestOwnSandRemovalLeaseRecovery(t *testing.T) {
 			if err != nil || !claim.HasLink() {
 				t.Fatalf("claim the link without starting cleanup: %v", err)
 			}
-			token, firstExpiry := w.lease(t)
+			token, _ := w.lease(t)
 			wantCode(t, "competing teardown before expiry", tc.call(ctx, replica, w.org), connect.CodeFailedPrecondition)
 			w.checkFence(t, &replicaLayers)
 			if w.fake.Calls("DeleteSandbox") != 0 {
 				t.Fatal("competing RPC started sandbox cleanup")
 			}
-			w.waitUntilExpired(t, firstExpiry)
+			w.expireLease(t, token)
 			w.checkFence(t, &replicaLayers)
 			w.fake.SetDeleteHook(func(ctx context.Context) error {
 				if err := w.checkCleanupCredential(ctx, token); err != nil {
@@ -716,6 +719,21 @@ func (w *removalLeaseWorld) waitUntilExpired(t *testing.T, expiry time.Time) {
 		}
 		return elapsed
 	})
+}
+
+// expireLease moves the stored expiry of the claim that token owns into the
+// database's past, so that expiry does not depend on elapsed test time.
+func (w *removalLeaseWorld) expireLease(t *testing.T, token string) {
+	t.Helper()
+	tag, err := w.env.DB.Pool.Exec(t.Context(), `UPDATE ownsand_links
+		SET removal_expires_at = clock_timestamp() - interval '1 second'
+		WHERE organization_id = $1 AND removing AND removal_token = $2`, w.org.ID, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("expired %d removal leases, want 1", tag.RowsAffected())
+	}
 }
 
 func (w *removalLeaseWorld) checkFence(t *testing.T, replica *layers.Layers) {
