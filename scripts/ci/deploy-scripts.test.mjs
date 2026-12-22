@@ -6136,6 +6136,21 @@ function assertSandrunPendingRejected(result, diagnostic, probe) {
     ),
     result.calls.join("\n"),
   );
+  // The exact replacement that was created is stopped and removed after the
+  // rejecting probe, so no unused container stays behind.
+  const creates = result.calls.filter((call) =>
+    call.startsWith("docker create "),
+  );
+  assert.equal(creates.length, 1, result.calls.join("\n"));
+  const replacement = creates[0].match(/--name (sandrun-api-\S+)/)?.[1];
+  assert.ok(replacement, creates[0]);
+  const probed = result.calls.findIndex((call) =>
+    call.endsWith(`ownsand-rollback ${probe}`),
+  );
+  const stopped = result.calls.indexOf(`docker stop --time 80 ${replacement}`);
+  const removed = result.calls.indexOf(`docker rm ${replacement}`);
+  assert.ok(stopped > probed, result.calls.join("\n"));
+  assert.ok(removed > stopped, result.calls.join("\n"));
   assert.ok(
     !result.calls.some(
       (call) =>
