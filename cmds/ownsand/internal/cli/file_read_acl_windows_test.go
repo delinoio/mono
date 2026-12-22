@@ -328,22 +328,48 @@ func TestDownloadReplacementKeepsWindowsACL(t *testing.T) { //nolint:paralleltes
 	}
 }
 
+// The injected failures of TestDownloadReplacementACLFailureKeepsDestination.
+// Each one is a distinct value, so that the test can tell the injected failure
+// from any earlier failure of the staging steps.
+var (
+	errForcedACLRead   = errors.New("forced read failure")
+	errForcedACLCreate = errors.New("forced create failure")
+	errForcedACLApply  = errors.New("forced apply failure")
+)
+
 func TestDownloadReplacementACLFailureKeepsDestination(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
-	for name, fail := range map[string]func(){
-		"read": func() {
-			getDownloadSecurity = func(string, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
-				return nil, errors.New("forced read failure")
-			}
+	// Each case replaces one security call, counts its calls, and names the
+	// error that openDownloadTarget must return.
+	for name, tc := range map[string]struct {
+		inject func(calls *int)
+		want   error
+	}{
+		"read": {
+			inject: func(calls *int) {
+				getDownloadSecurity = func(string, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+					*calls++
+					return nil, errForcedACLRead
+				}
+			},
+			want: errForcedACLRead,
 		},
-		"create": func() {
-			createDownloadStaging = func(*uint16, uint32, uint32, *windows.SecurityAttributes, uint32, uint32, windows.Handle) (windows.Handle, error) {
-				return windows.InvalidHandle, errors.New("forced create failure")
-			}
+		"create": {
+			inject: func(calls *int) {
+				createDownloadStaging = func(*uint16, uint32, uint32, *windows.SecurityAttributes, uint32, uint32, windows.Handle) (windows.Handle, error) {
+					*calls++
+					return windows.InvalidHandle, errForcedACLCreate
+				}
+			},
+			want: errForcedACLCreate,
 		},
-		"apply": func() {
-			setDownloadSecurity = func(windows.Handle, windows.SECURITY_INFORMATION, *windows.SECURITY_DESCRIPTOR) error {
-				return errors.New("forced apply failure")
-			}
+		"apply": {
+			inject: func(calls *int) {
+				setDownloadSecurity = func(windows.Handle, windows.SECURITY_INFORMATION, *windows.SECURITY_DESCRIPTOR) error {
+					*calls++
+					return errForcedACLApply
+				}
+			},
+			want: errForcedACLApply,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -357,10 +383,20 @@ func TestDownloadReplacementACLFailureKeepsDestination(t *testing.T) { //nolint:
 			restrictFile(t, dest)
 			want := daclSDDL(t, dest)
 
-			fail()
-			if d, err := openDownloadTarget(context.Background(), dest); err == nil {
+			var calls int
+			tc.inject(&calls)
+			d, err := openDownloadTarget(context.Background(), dest)
+			if err == nil {
 				_ = d.finish(errors.New("cleanup"))
 				t.Fatal("openDownloadTarget succeeded, want the forced failure")
+			}
+			// Any other error means that an earlier step failed and that the
+			// selected security call never decided the result.
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("openDownloadTarget error = %v, want it to wrap %v", err, tc.want)
+			}
+			if calls == 0 {
+				t.Fatal("the injected security call did not run")
 			}
 			if b, _ := os.ReadFile(dest); string(b) != "old" {
 				t.Fatalf("destination = %q, want old", b)
