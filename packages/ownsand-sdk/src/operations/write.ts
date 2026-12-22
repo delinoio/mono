@@ -23,7 +23,11 @@ import {
 import { type OperationContext, Timing } from "../relay/context.ts";
 import { GrantKeeper, RelayCallKind } from "../relay/grant.ts";
 import { RecoveryWindow } from "../relay/recovery.ts";
-import { linkedController, relayCallWithDeadline } from "../relay/stream.ts";
+import {
+  linkedController,
+  relayCallWithDeadline,
+  writeAttemptWithDeadline,
+} from "../relay/stream.ts";
 import { abortable, RecoveryDeadlineError, recoverOrThrow } from "./common.ts";
 
 /** Contents that `writeFile` accepts. */
@@ -369,7 +373,15 @@ async function sendChunk(
       peerClose.throwIfAborted();
       throwIfWindowUsedUp();
       try {
-        const response = await session.writeFile(request, attemptSignal);
+        // The deadline covers the send and the wait for the result. The
+        // session drops a late result of an expired attempt, so the retry can
+        // only be completed by its own acknowledgement.
+        const response = await writeAttemptWithDeadline(
+          ctx,
+          attemptSignal,
+          Timing.writeAttemptDeadlineMs,
+          (deadlineSignal) => session.writeFile(request, deadlineSignal),
+        );
         return { response, peerClose };
       } catch (error) {
         failure = error;
