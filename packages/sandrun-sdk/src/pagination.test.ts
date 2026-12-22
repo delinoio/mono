@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
@@ -8,6 +8,7 @@ import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   DevSessionService,
   type ListDevSessionsRequest,
+  ListDevSessionsRequestSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
@@ -21,9 +22,13 @@ import {
   type ListRequestsRequest,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { SandRunClient } from "./client.ts";
+import {
+  createSandRunIterators,
+  createSandRunServices,
+  SandRunClient,
+} from "./client.ts";
 import { SandRunError } from "./errors.ts";
-import { collect } from "./pagination.ts";
+import { collect, paginate } from "./pagination.ts";
 import { FAKE_ORIGIN, fakeServer } from "./testing/fake-server.ts";
 
 const ORG = "0193a000-0000-7000-8000-000000000001";
@@ -197,6 +202,95 @@ describe("pagination", () => {
       { case: "ownerUserId", value: "user-1" },
     ]);
     expect(request.owner.case).toBe("ownedByCaller");
+  });
+
+  test("gives each page callback its own copy of the nested filters", async () => {
+    const controller = new AbortController();
+    const request = {
+      organizationId: ORG,
+      owner: { case: "ownerUserId" as const, value: "user-1" },
+      states: [RequestState.RUNNING],
+    };
+    const seen: unknown[] = [];
+    const items = await collect(
+      paginate(
+        ListDevSessionsRequestSchema,
+        async (page, options) => {
+          const owner = page.owner as typeof request.owner;
+          const states = page.states as RequestState[];
+          seen.push({
+            pageToken: page.pageToken,
+            owner: owner.value,
+            states: [...states],
+            signal: options?.signal,
+          });
+          owner.value = "user-2";
+          states.push(RequestState.QUEUED);
+          return {
+            items: [page.pageToken],
+            nextPageToken: page.pageToken === "" ? "p2" : "",
+          };
+        },
+        request,
+        (response) => response.items,
+        { signal: controller.signal },
+      ),
+    );
+
+    const filters = {
+      owner: "user-1",
+      states: [RequestState.RUNNING],
+      signal: controller.signal,
+    };
+    expect(items).toEqual(["", "p2"]);
+    expect(seen).toEqual([
+      { pageToken: "", ...filters },
+      { pageToken: "p2", ...filters },
+    ]);
+    expect(request.owner.value).toBe("user-1");
+    expect(request.states).toEqual([RequestState.RUNNING]);
+  });
+
+  test("keeps the filters when a client interceptor writes to a page request", async () => {
+    const seen: { pageToken: string; states: RequestState[] }[] = [];
+    const transport = createRouterTransport(
+      (router) => {
+        router.service(WorkService, {
+          listRequests: (req) => {
+            seen.push({ pageToken: req.pageToken, states: [...req.states] });
+            return { nextPageToken: req.pageToken === "" ? "p2" : "" };
+          },
+        });
+      },
+      {
+        transport: {
+          interceptors: [
+            (next) => async (req) => {
+              const response = await next(req);
+              (req.message as ListRequestsRequest).states.push(
+                RequestState.QUEUED,
+              );
+              return response;
+            },
+          ],
+        },
+      },
+    );
+    const states = [RequestState.RUNNING];
+
+    await collect(
+      createSandRunIterators(createSandRunServices(transport)).requests({
+        organizationId: ORG,
+        pageSize: 1,
+        states,
+      }),
+    );
+
+    expect(seen).toEqual([
+      { pageToken: "", states: [RequestState.RUNNING] },
+      { pageToken: "p2", states: [RequestState.RUNNING] },
+    ]);
+    expect(states).toEqual([RequestState.RUNNING]);
   });
 
   test("honors an inherited page size getter on every page and for the unary call", async () => {
