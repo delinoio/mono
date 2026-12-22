@@ -43,7 +43,7 @@ func newFakeBuildSteps(t *testing.T, rootErr, buildErr error) *fakeBuildSteps {
 			}
 			return "/fake/root", nil
 		},
-		build: func(root, _ string) error {
+		build: func(root, _ string, _ buildBudget) error {
 			f.builds++
 			if root != "/fake/root" {
 				t.Errorf("build root = %q, want /fake/root", root)
@@ -74,7 +74,7 @@ func TestBinaryBuilderReportsModuleRootFailureOnEveryCall(t *testing.T) {
 	f := newFakeBuildSteps(t, errors.New("go env GOMOD: simulated"), nil)
 	builder := newBinaryBuilder(f.steps)
 	for i := range 2 {
-		dir, err := builder()
+		dir, err := builder(time.Time{})
 		if err == nil || !strings.Contains(err.Error(), "go env GOMOD: simulated") {
 			t.Fatalf("call %d: err = %v, want it to contain the module root failure", i, err)
 		}
@@ -95,7 +95,7 @@ func TestBinaryBuilderReportsBuildFailureOnEveryCall(t *testing.T) {
 	f := newFakeBuildSteps(t, nil, errors.New("go build: simulated"))
 	builder := newBinaryBuilder(f.steps)
 	for i := range 2 {
-		dir, err := builder()
+		dir, err := builder(time.Time{})
 		if err == nil || !strings.Contains(err.Error(), "go build: simulated") {
 			t.Fatalf("call %d: err = %v, want the build failure", i, err)
 		}
@@ -115,11 +115,11 @@ func TestBinaryBuilderBuildsOnce(t *testing.T) {
 	t.Parallel()
 	f := newFakeBuildSteps(t, nil, nil)
 	builder := newBinaryBuilder(f.steps)
-	first, err := builder()
+	first, err := builder(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := builder()
+	second, err := builder(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,14 +366,15 @@ func TestRunBuildCommandReportsFailureWithoutTimeout(t *testing.T) {
 func TestBinaryBuilderReleasesEveryCallerAfterStalledBuild(t *testing.T) {
 	t.Parallel()
 	f := newFakeBuildSteps(t, nil, nil)
+	f.steps.budget = stalledBuildBudget
 	bin, args := helperArgs()
 	var builds atomic.Int32
-	f.steps.build = func(_, dir string) error {
+	f.steps.build = func(_, dir string, budget buildBudget) error {
 		builds.Add(1)
 		if err := os.WriteFile(filepath.Join(dir, "partial"), []byte("x"), 0o600); err != nil {
 			t.Error(err)
 		}
-		return runBuildCommand(stalledBuildBudget, dir, stalledBuildEnv(helperBlock), bin, args...)
+		return runBuildCommand(budget, dir, stalledBuildEnv(helperBlock), bin, args...)
 	}
 	builder := newBinaryBuilder(f.steps)
 	const callers = 8
@@ -385,7 +386,7 @@ func TestBinaryBuilderReleasesEveryCallerAfterStalledBuild(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dirs[i], errs[i] = builder()
+			dirs[i], errs[i] = builder(time.Time{})
 		}()
 	}
 	go func() {
@@ -410,6 +411,345 @@ func TestBinaryBuilderReleasesEveryCallerAfterStalledBuild(t *testing.T) {
 	}
 	if n := builds.Load(); n != 1 {
 		t.Errorf("build ran %d times, want 1", n)
+	}
+	if left := f.remaining(t); len(left) != 0 {
+		t.Errorf("temporary directories remain: %v", left)
+	}
+}
+
+// holdListener accepts the connection that a helper dials after it wrote its
+// output, which signals that the output is in the pipes. The test closes the
+// connection when it ends, so a helper that holds it does not outlive the test.
+func holdListener(t *testing.T) (addr string, ready <-chan net.Conn) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	conns := make(chan net.Conn, 1)
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conns <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		select {
+		case conn := <-conns:
+			conn.Close()
+		default:
+		}
+	})
+	return listener.Addr().String(), conns
+}
+
+// discoveryResult is the result of a module root lookup that runs in a
+// goroutine.
+type discoveryResult struct {
+	root string
+	err  error
+}
+
+func waitDiscoveryResult(t *testing.T, done <-chan discoveryResult) discoveryResult {
+	t.Helper()
+	select {
+	case res := <-done:
+		return res
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("the module root lookup did not end within %s of a %s budget", stalledBuildSlack, stalledBuildBudget.timeout)
+		return discoveryResult{}
+	}
+}
+
+func TestFindModuleRootResolvesModuleDirectory(t *testing.T) {
+	t.Parallel()
+	root, err := findModuleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("module root %q has no go.mod: %v", root, err)
+	}
+}
+
+func TestFindModuleRootUsesBoundedBudget(t *testing.T) {
+	t.Parallel()
+	if moduleDiscoveryBudget.timeout != 2*time.Minute || moduleDiscoveryBudget.waitDelay != 10*time.Second {
+		t.Fatalf("moduleDiscoveryBudget = %+v, want a two-minute timeout and a ten-second drain", moduleDiscoveryBudget)
+	}
+}
+
+func TestDiscoverModuleRootReportsNonzeroExit(t *testing.T) {
+	t.Parallel()
+	bin, args := helperArgs()
+	budget := buildBudget{timeout: stalledBuildSlack, waitDelay: time.Second}
+	_, err := discoverModuleRoot(budget, stalledBuildEnv(helperFail), bin, args...)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "go env GOMOD: ") || !strings.Contains(err.Error(), "err-final") {
+		t.Fatalf("err = %v, want a plain go env GOMOD failure with the stderr text", err)
+	}
+}
+
+func TestDiscoverModuleRootKillsStalledCommand(t *testing.T) {
+	t.Parallel()
+	// The timeout fires only after the helper reports that its output is in the
+	// pipes, so the error must keep its stderr; see
+	// TestRunBuildCommandKillsStalledCommand.
+	addr, ready := holdListener(t)
+	bin, args := helperArgs()
+	env := stalledBuildEnv(helperBlock, envHelperOutputHoldAddr+"="+addr)
+	ctx := newFiredDeadline()
+	done := make(chan discoveryResult, 1)
+	go func() {
+		root, err := discoverModuleRootContext(ctx, stalledBuildBudget, env, bin, args...)
+		done <- discoveryResult{root, err}
+	}()
+	select {
+	case <-ready:
+	case res := <-done:
+		t.Fatalf("the command ended before it wrote its output: %v", res.err)
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("the command did not report its output within %s", stalledBuildSlack)
+	}
+	close(ctx.fired)
+	res := waitDiscoveryResult(t, done)
+	if res.root != "" {
+		t.Errorf("root = %q, want empty on failure", res.root)
+	}
+	if !errors.Is(res.err, context.DeadlineExceeded) || !strings.HasPrefix(res.err.Error(), "go env GOMOD: ") || !strings.Contains(res.err.Error(), "timed out after") {
+		t.Fatalf("err = %v, want a go env GOMOD timeout error that wraps context.DeadlineExceeded", res.err)
+	}
+	if !strings.Contains(res.err.Error(), "err-final") {
+		t.Errorf("err = %v, want it to keep the stderr of the command", res.err)
+	}
+}
+
+func TestDiscoverModuleRootBoundsDescendantThatHoldsOutput(t *testing.T) {
+	t.Parallel()
+	// The helper starts a descendant that keeps the inherited output pipes open
+	// until the test closes its connection, so only the drain allowance ends
+	// the wait.
+	addr, _ := holdListener(t)
+	bin, args := helperArgs()
+	env := stalledBuildEnv(helperSpawn, envHelperOutputHoldAddr+"="+addr)
+	done := make(chan discoveryResult, 1)
+	go func() {
+		root, err := discoverModuleRoot(stalledBuildBudget, env, bin, args...)
+		done <- discoveryResult{root, err}
+	}()
+	res := waitDiscoveryResult(t, done)
+	if !errors.Is(res.err, context.DeadlineExceeded) || !strings.HasPrefix(res.err.Error(), "go env GOMOD: ") {
+		t.Fatalf("err = %v, want a go env GOMOD error that wraps context.DeadlineExceeded", res.err)
+	}
+}
+
+func TestBinaryBuilderReleasesEveryCallerAfterStalledDiscovery(t *testing.T) {
+	t.Parallel()
+	f := newFakeBuildSteps(t, nil, nil)
+	bin, args := helperArgs()
+	var lookups atomic.Int32
+	f.steps.moduleRoot = func() (string, error) {
+		lookups.Add(1)
+		return discoverModuleRoot(stalledBuildBudget, stalledBuildEnv(helperBlock), bin, args...)
+	}
+	builder := newBinaryBuilder(f.steps)
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make([]error, callers)
+	dirs := make([]string, callers)
+	released := make(chan struct{})
+	for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dirs[i], errs[i] = builder(time.Time{})
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("callers still blocked %s after a lookup with a %s budget", stalledBuildSlack, stalledBuildBudget.timeout)
+	}
+	for i := range callers {
+		if !errors.Is(errs[i], context.DeadlineExceeded) || !strings.HasPrefix(errs[i].Error(), "go env GOMOD: ") {
+			t.Errorf("caller %d: err = %v, want the shared go env GOMOD timeout error", i, errs[i])
+		}
+		if dirs[i] != "" {
+			t.Errorf("caller %d: dir = %q, want empty on failure", i, dirs[i])
+		}
+		if errs[i] != errs[0] {
+			t.Errorf("caller %d: error differs from the first caller's error", i)
+		}
+	}
+	if n := lookups.Load(); n != 1 {
+		t.Errorf("module root lookup ran %d times, want 1", n)
+	}
+	if f.builds != 0 {
+		t.Errorf("go build ran %d times after the lookup timed out, want 0", f.builds)
+	}
+	if len(f.createdDir) != 1 {
+		t.Errorf("created %d scratch directories, want 1", len(f.createdDir))
+	}
+	if left := f.remaining(t); len(left) != 0 {
+		t.Errorf("temporary directories remain: %v", left)
+	}
+}
+
+func TestFitBuildBudget(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	base := buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+	tests := []struct {
+		name      string
+		deadline  time.Time
+		wantTime  time.Duration
+		wantError bool
+	}{
+		// Go's default package alarm of ten minutes leaves 9m40s for the command.
+		{name: "default package alarm", deadline: now.Add(10 * time.Minute), wantTime: 9*time.Minute + 40*time.Second},
+		{name: "shorter timeout", deadline: now.Add(time.Minute), wantTime: 40 * time.Second},
+		{name: "smallest budget", deadline: now.Add(20*time.Second + time.Millisecond), wantTime: time.Millisecond},
+		{name: "longer timeout keeps the cap", deadline: now.Add(time.Hour), wantTime: 15 * time.Minute},
+		{name: "exactly the cap", deadline: now.Add(15*time.Minute + 20*time.Second), wantTime: 15 * time.Minute},
+		{name: "only drain and reserve remain", deadline: now.Add(20 * time.Second), wantError: true},
+		{name: "less than drain and reserve", deadline: now.Add(5 * time.Second), wantError: true},
+		{name: "deadline passed", deadline: now.Add(-time.Second), wantError: true},
+		{name: "disabled package alarm", deadline: time.Time{}, wantTime: 15 * time.Minute},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := fitBuildBudget(base, tc.deadline, now)
+			if tc.wantError {
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "go build: ") {
+					t.Fatalf("err = %v, want a go build error that wraps context.DeadlineExceeded", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.timeout != tc.wantTime || got.waitDelay != base.waitDelay {
+				t.Errorf("budget = %+v, want timeout %s and waitDelay %s", got, tc.wantTime, base.waitDelay)
+			}
+		})
+	}
+}
+
+func TestGoBuildStepsUseFifteenMinuteBudget(t *testing.T) {
+	t.Parallel()
+	want := buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+	if goBuildSteps.budget != want {
+		t.Fatalf("goBuildSteps.budget = %+v, want %+v", goBuildSteps.budget, want)
+	}
+}
+
+func TestBinaryBuilderPassesFittedBudgetToBuild(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := newFakeBuildSteps(t, nil, nil)
+	f.steps.now = func() time.Time { return now }
+	f.steps.budget = buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+	var got buildBudget
+	f.steps.build = func(_, _ string, budget buildBudget) error {
+		f.builds++
+		got = budget
+		return nil
+	}
+	builder := newBinaryBuilder(f.steps)
+	if _, err := builder(now.Add(10 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if want := 9*time.Minute + 40*time.Second; got.timeout != want || got.waitDelay != 10*time.Second {
+		t.Errorf("build budget = %+v, want timeout %s and waitDelay 10s", got, want)
+	}
+	// The first caller's deadline decides: a later caller gets the same result.
+	if _, err := builder(now.Add(time.Second)); err != nil {
+		t.Fatalf("a later caller with a shorter deadline got %v, want the cached result", err)
+	}
+	if f.builds != 1 {
+		t.Errorf("build ran %d times, want 1", f.builds)
+	}
+}
+
+func TestBinaryBuilderSkipsBuildWhenDeadlineIsExhausted(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := newFakeBuildSteps(t, nil, nil)
+	f.steps.now = func() time.Time { return now }
+	f.steps.budget = buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+	builder := newBinaryBuilder(f.steps)
+	const callers = 4
+	var wg sync.WaitGroup
+	errs := make([]error, callers)
+	dirs := make([]string, callers)
+	for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dirs[i], errs[i] = builder(now.Add(15 * time.Second))
+		}()
+	}
+	wg.Wait()
+	for i := range callers {
+		if !errors.Is(errs[i], context.DeadlineExceeded) || !strings.Contains(errs[i].Error(), "go build: ") {
+			t.Errorf("caller %d: err = %v, want a go build error that wraps context.DeadlineExceeded", i, errs[i])
+		}
+		if dirs[i] != "" {
+			t.Errorf("caller %d: dir = %q, want empty on failure", i, dirs[i])
+		}
+		if errs[i] != errs[0] {
+			t.Errorf("caller %d: error differs from the first caller's error", i)
+		}
+	}
+	if f.builds != 0 {
+		t.Errorf("build ran %d times without time left, want 0", f.builds)
+	}
+	if f.rootCalls != 1 || len(f.createdDir) != 1 {
+		t.Errorf("root lookups = %d, directories = %d; want 1 each", f.rootCalls, len(f.createdDir))
+	}
+	if left := f.remaining(t); len(left) != 0 {
+		t.Errorf("temporary directories remain: %v", left)
+	}
+}
+
+func TestBinaryBuilderEndsStalledBuildWithinRemainingBudget(t *testing.T) {
+	t.Parallel()
+	// The fixed clock leaves the build the stalled budget: the remaining time
+	// minus the drain allowance and the cleanup reserve.
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := newFakeBuildSteps(t, nil, nil)
+	f.steps.now = func() time.Time { return now }
+	f.steps.budget = buildBudget{timeout: 15 * time.Minute, waitDelay: stalledBuildBudget.waitDelay}
+	deadline := now.Add(buildCleanupReserve + stalledBuildBudget.waitDelay + stalledBuildBudget.timeout)
+	bin, args := helperArgs()
+	var got buildBudget
+	f.steps.build = func(_, dir string, budget buildBudget) error {
+		f.builds++
+		got = budget
+		if err := os.WriteFile(filepath.Join(dir, "partial"), []byte("x"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return runBuildCommand(budget, dir, stalledBuildEnv(helperBlock), bin, args...)
+	}
+	builder := newBinaryBuilder(f.steps)
+	for i := range 2 {
+		dir, err := builder(deadline)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after "+stalledBuildBudget.timeout.String()) {
+			t.Fatalf("call %d: err = %v, want a timeout after the remaining budget", i, err)
+		}
+		if dir != "" {
+			t.Errorf("call %d: dir = %q, want empty on failure", i, dir)
+		}
+	}
+	if got != stalledBuildBudget {
+		t.Errorf("build budget = %+v, want %+v", got, stalledBuildBudget)
+	}
+	if f.builds != 1 {
+		t.Errorf("build ran %d times, want 1", f.builds)
 	}
 	if left := f.remaining(t); len(left) != 0 {
 		t.Errorf("temporary directories remain: %v", left)
