@@ -66,6 +66,12 @@ func signalGroupID(pgid int, sig syscall.Signal) error {
 // descendantGroups returns the distinct process groups of the processes
 // below rootPID in the parent-process tree, without the group of rootPID,
 // the agent's own group and the groups 0 and 1. The result is sorted.
+//
+// When a process in a discovered group is unreadable, its stop cannot be
+// confirmed, so the error is not nil. The groups that the walk found are
+// still returned with that error, so that a cleanup can signal them. A caller
+// that must not act on an unconfirmed inventory (a pause) ignores the groups
+// whenever the error is not nil. An unreadable helper PID returns no groups.
 func descendantGroups(ctx context.Context, rootPID int, list func(context.Context) ([]process, error)) ([]int, error) {
 	if list == nil {
 		list = listProcesses
@@ -85,7 +91,53 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	if pgid, err := syscall.Getpgid(os.Getpid()); err == nil {
 		exclude[pgid] = true
 	}
-	return groupsBelow(procs, rootPID, exclude), nil
+	groups := groupsBelow(procs, rootPID, exclude)
+	// groupsBelow ignores unreadable entries, because their parent is
+	// unknown. One of them can still be a live member of a discovered group.
+	tracked := make(map[int]bool, len(groups))
+	for _, g := range groups {
+		tracked[g] = true
+	}
+	var errs []error
+	for _, p := range procs {
+		if !p.unreadable {
+			continue
+		}
+		if err := confirmUnreadable(p, tracked); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return groups, errors.Join(errs...)
+}
+
+// getProcessGroup looks up the process group of a PID. Tests replace it to
+// simulate lookup failures that a real process cannot produce on demand.
+var getProcessGroup = syscall.Getpgid
+
+// confirmUnreadable classifies one process that the listing could not read.
+// It returns nil when the process can be skipped and an error when the stop
+// of a tracked worker cannot be confirmed. The process group of the entry
+// decides:
+//   - A process that no longer exists (ESRCH) vanished and is skipped.
+//   - Another lookup error is returned, because membership is unknown.
+//   - A process in a tracked group is a live worker without readable
+//     details, so its stop cannot be confirmed and the result is an error.
+//   - A process in another group is unrelated and is skipped.
+//
+// descendantGroups (enumeration) and pendingWorker (both confirmation scans)
+// share it, so every scan applies the same rule.
+func confirmUnreadable(p process, groups map[int]bool) error {
+	pgid, err := getProcessGroup(p.pid)
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get process group of unreadable PID %d: %w", p.pid, err)
+	}
+	if groups[pgid] {
+		return fmt.Errorf("process details of worker PID %d in group %d are unreadable", p.pid, pgid)
+	}
+	return nil
 }
 
 // pendingWorker returns the first worker whose stop still needs confirmation.
@@ -114,15 +166,8 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		if p.unreadable {
 			// The listing could not read this process. It matters only when
 			// it belongs to a tracked worker group.
-			pgid, err := syscall.Getpgid(p.pid)
-			if errors.Is(err, syscall.ESRCH) {
-				continue
-			}
-			if err != nil {
-				return p, fmt.Errorf("get process group of unreadable PID %d: %w", p.pid, err)
-			}
-			if groups[pgid] {
-				return p, fmt.Errorf("process details of worker PID %d in group %d are unreadable", p.pid, pgid)
+			if err := confirmUnreadable(p, groups); err != nil {
+				return p, err
 			}
 			continue
 		}
@@ -165,6 +210,14 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		return process{}, err
 	}
 	for _, p := range procs {
+		if p.unreadable {
+			// A worker that became unreadable after the first listing is
+			// still unconfirmed. Classify it as the first scan does.
+			if err := confirmUnreadable(p, groups); err != nil {
+				return p, err
+			}
+			continue
+		}
 		if !groups[p.pgid] || confirmed[p.pid] == p.pgid {
 			continue
 		}
@@ -307,9 +360,10 @@ func psStoppedResult(out []byte, err, ctxErr error) (bool, error) {
 	return stateIsStopped(stat[0]), nil
 }
 
-// stillInGroup verifies membership after the process listing.
+// stillInGroup verifies membership after the process listing, through
+// getProcessGroup.
 func (p process) stillInGroup() (bool, error) {
-	pgid, err := syscall.Getpgid(p.pid)
+	pgid, err := getProcessGroup(p.pid)
 	if errors.Is(err, syscall.ESRCH) {
 		return false, nil
 	}

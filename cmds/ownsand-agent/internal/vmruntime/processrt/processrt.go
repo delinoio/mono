@@ -754,6 +754,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	}
 	if err == nil {
 		groups, err = r.execGroups(ctx, v)
+		if err != nil {
+			// Pause must not act on an inventory with an unconfirmed member.
+			groups = nil
+		}
 	}
 	if err == nil {
 		err = r.signalGroups(v, groups, sigStop)
@@ -855,6 +859,8 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	}
 	groups, err := r.execGroups(ctx, v)
 	if err != nil {
+		// Resume must not act on an inventory with an unconfirmed member, so
+		// it drops the groups that come with the error.
 		return err
 	}
 	err = r.signalGroups(v, groups, sigCont)
@@ -898,12 +904,15 @@ func (v *vm) confirmRollbackStopped(ctx context.Context, groups []int) error {
 
 // signalDescendants sends sig to the process group of every process below
 // the helper, except the helper's own group.
+//
+// execGroups returns the groups it discovered together with an error when a
+// member of one of them is unreadable. Signal those groups anyway and report
+// the error afterwards: Delete keeps the helper alive after an error, but the
+// workers that it found must not outlive a failed attempt, like the supervisor
+// cleanup (killWorkers) does.
 func (r *Runtime) signalDescendants(ctx context.Context, v *vm, sig syscall.Signal) error {
 	groups, err := r.execGroups(ctx, v)
-	if err != nil {
-		return err
-	}
-	return r.signalGroups(v, groups, sig)
+	return errors.Join(err, r.signalGroups(v, groups, sig))
 }
 
 // execGroups returns the process groups of the processes below the helper,
@@ -912,6 +921,10 @@ func (r *Runtime) signalDescendants(ctx context.Context, v *vm, sig syscall.Sign
 // fork that the init process adopted) is not found. The supervisor still kills
 // such a worker when the helper ends, unless it started a new session; see the
 // process runtime entry in docs/cmds-ownsand-agent-foundation.md.
+//
+// When a process in a discovered group is unreadable, it returns the groups
+// that it found together with the error; see descendantGroups. It returns no
+// groups with an unconfirmed helper exit.
 func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 	if v.helper.pid == 0 {
 		return nil, nil
@@ -926,9 +939,14 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 		// process now, and its descendants are not the workers.
 		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, errHelperExitUnconfirmed)
 	}
+	// The groups that the walk found come back with the error when a member
+	// of a discovered group is unreadable. A caller that must not act on an
+	// inventory with an unconfirmed member (Pause, Resume) drops them whenever
+	// the error is not nil. A cleanup (signalDescendants for Delete, and the
+	// supervisor's killWorkers) signals them, or the workers stay orphaned.
 	groups, err := descendantGroups(ctx, v.helper.pid, v.listProcesses)
 	if err != nil {
-		return nil, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
+		return groups, fmt.Errorf("processrt: list exec process groups of sandbox %s: %w", v.id, err)
 	}
 	return groups, nil
 }

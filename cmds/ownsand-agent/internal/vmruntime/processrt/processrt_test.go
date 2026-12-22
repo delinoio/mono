@@ -1713,6 +1713,59 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 	}
 }
 
+// TestDeleteKillsWorkersWithUnreadableGroupMember checks that a Delete whose
+// listing has an unreadable live member in a discovered worker group still
+// kills the discovered groups before it reports the error. The helper stays
+// stopped and tracked, and a retry with a readable listing completes.
+func TestDeleteKillsWorkersWithUnreadableGroupMember(t *testing.T) {
+	rt := newRuntime(t)
+	v := createSandbox(t, rt)
+	shell, sleeper := startWorker(t, v)
+	h, err := rt.lookup(v.SandboxID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	helperPID := h.helper.pid
+
+	// The sleep process is a live member of the shell's group, but its
+	// listing entry is unreadable.
+	h.listProcesses = func(ctx context.Context) ([]process, error) {
+		procs, err := listProcesses(ctx)
+		if err != nil {
+			return nil, err
+		}
+		kept := procs[:0]
+		for _, p := range procs {
+			if p.pid != sleeper {
+				kept = append(kept, p)
+			}
+		}
+		return append(kept, process{pid: sleeper, ppid: -1, pgid: -1, unreadable: true}), nil
+	}
+	err = rt.Delete(context.Background(), v.SandboxID())
+	h.listProcesses = nil
+	if err == nil {
+		t.Fatal("Delete succeeded although a tracked worker is unreadable; want the confirmation error")
+	}
+	for _, pid := range []int{shell, sleeper} {
+		waitState(t, "worker after the failed Delete", pid, "")
+	}
+	if _, err := rt.lookup(v.SandboxID()); err != nil {
+		t.Fatalf("sandbox after the failed Delete: %v; want it tracked", err)
+	}
+	if h.hasExited() {
+		t.Fatal("the helper died although Delete reported an error")
+	}
+
+	if err := rt.Delete(context.Background(), v.SandboxID()); err != nil {
+		t.Fatalf("retried Delete: %v", err)
+	}
+	waitState(t, "helper after the retried Delete", helperPID, "")
+	if _, err := rt.lookup(v.SandboxID()); err == nil {
+		t.Error("sandbox is still tracked after the retried Delete")
+	}
+}
+
 // silentHelperScript is a test-owned stand-in for the guest binary. It records
 // its PID in the file that $SILENT_HELPER_PID_FILE names and then waits
 // without ever listening on the socket, so the runtime's readiness wait runs

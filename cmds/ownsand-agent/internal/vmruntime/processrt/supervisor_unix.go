@@ -417,11 +417,16 @@ func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 	if stopped, err := pollProcessStopped(ctx, pid, nil, c.observeStopped); !stopped {
 		return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
 	}
+	// descendantGroups returns the groups it found together with an error
+	// when a member of a discovered group is unreadable. Kill those groups
+	// anyway: the helper dies right after this step, and an unsignaled worker
+	// would be orphaned with no retry.
 	groups, err := descendantGroups(ctx, pid, c.list)
+	killErr := signalExecGroups(groups, sigKill)
 	if err != nil {
-		return fmt.Errorf("list guest exec process groups: %w", err)
+		err = fmt.Errorf("list guest exec process groups: %w", err)
 	}
-	return signalExecGroups(groups, sigKill)
+	return errors.Join(err, killErr)
 }
 
 // killSession kills every process that is still in the session of the helper:
