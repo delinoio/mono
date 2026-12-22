@@ -1536,6 +1536,123 @@ test("continues the dev session list after deleting a listed session, including 
   ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
+test("paginates runner profiles in profile ID order with a terminal empty page", async () => {
+  const profiles = createClient(RunnerProfileService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, pageSize: 1 };
+  const first = await profiles.listRunnerProfiles(request);
+  expect(first.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.linuxProfile,
+  ]);
+  expect(first.nextPageToken).toBe(MOCK_IDS.linuxProfile);
+  const second = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.codexProfile,
+  ]);
+  const third = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(third.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.devProfile,
+  ]);
+  // A full last page is followed by an empty terminal page.
+  expect(third.nextPageToken).toBe(MOCK_IDS.devProfile);
+  expect(
+    await profiles.listRunnerProfiles({
+      ...request,
+      pageToken: third.nextPageToken,
+    }),
+  ).toMatchObject({ profiles: [], nextPageToken: "" });
+  const short = await profiles.listRunnerProfiles({ ...request, pageSize: 4 });
+  expect(short.profiles).toHaveLength(3);
+  expect(short.nextPageToken).toBe("");
+  for (const pageToken of ["1", "not-a-token"]) {
+    await expect(
+      profiles.listRunnerProfiles({ ...request, pageToken }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+});
+
+test.each([
+  ["without a filter", WorkloadKind.UNSPECIFIED],
+  ["with a workload filter", WorkloadKind.GITHUB_JOB],
+] as const)(
+  "continues the runner profile list after deleting a listed profile %s",
+  async (_name, workloadKind) => {
+    const organizationId = MOCK_IDS.acme;
+    const profiles = createClient(
+      RunnerProfileService,
+      createMockTransport({ runnerProfileCount: 8 }),
+    );
+    const request = { organizationId, workloadKind, pageSize: 2 };
+    const ids = async (pageToken: string, pageSize = 2) =>
+      (
+        await profiles.listRunnerProfiles({ ...request, pageSize, pageToken })
+      ).profiles.map((p) => p.runnerProfileId);
+    const all = (
+      await profiles.listRunnerProfiles({ ...request, pageSize: 200 })
+    ).profiles.map((p) => p.runnerProfileId);
+    expect(all).toHaveLength(workloadKind === WorkloadKind.UNSPECIFIED ? 8 : 6);
+
+    const first = await profiles.listRunnerProfiles(request);
+    expect(first.profiles.map((p) => p.runnerProfileId)).toEqual(
+      all.slice(0, 2),
+    );
+    expect(first.nextPageToken).toBe(all[1]);
+
+    // Deleting the cursor row keeps the ascending ID boundary; an offset page
+    // token would skip all[2] here.
+    await profiles.deleteRunnerProfile({
+      organizationId,
+      runnerProfileId: all[1]!,
+    });
+    const second = await profiles.listRunnerProfiles({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(second.profiles.map((p) => p.runnerProfileId)).toEqual(
+      all.slice(2, 4),
+    );
+
+    // Deleting an earlier row that is not the cursor must not skip all[4].
+    await profiles.deleteRunnerProfile({
+      organizationId,
+      runnerProfileId: all[2]!,
+    });
+    expect(await ids(second.nextPageToken)).toEqual(all.slice(4, 6));
+    expect(await ids(second.nextPageToken, 1)).toEqual([all[4]]);
+  },
+);
+
+test("pages 201 runner profiles at the console page size after deleting the cursor row", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const profiles = createClient(
+    RunnerProfileService,
+    createMockTransport({ runnerProfileCount: 201 }),
+  );
+  const request = { organizationId, pageSize: 200 };
+  const first = await profiles.listRunnerProfiles(request);
+  expect(first.profiles).toHaveLength(200);
+  expect(first.nextPageToken).toBe(first.profiles[199]!.runnerProfileId);
+  expect(first.profiles[0]!.runnerProfileId).toBe(MOCK_IDS.linuxProfile);
+
+  await profiles.deleteRunnerProfile({
+    organizationId,
+    runnerProfileId: first.nextPageToken,
+  });
+  const second = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.lastProfile,
+  ]);
+  expect(second.nextPageToken).toBe("");
+});
+
 test("paginates filtered requests in queue order before ended requests", async () => {
   const work = createClient(WorkService, createMockTransport());
   const request = {
