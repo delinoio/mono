@@ -136,6 +136,8 @@ func (p *programs) all() [][]string {
 }
 
 type ghWorld struct {
+	// stopReconciler stops the reconciler that unlinkWorld runs.
+	stopReconciler    func()
 	manualRedelivery  bool
 	labelClaimTimeout time.Duration
 	surplusAckTimeout time.Duration

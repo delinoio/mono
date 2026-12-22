@@ -152,6 +152,9 @@ func TestUnlinkKeepsPendingDeletingRemovalAfterCallerEnds(t *testing.T) {
 	t.Parallel()
 	ender := &unlinkCallerEnder{}
 	w, installationID, first, second := unlinkWorld(t, false, testenv.WithQueryTracer(t, ender))
+	// The reconciler would otherwise finish the deletion, and remove the
+	// registration, before unlink settles it.
+	w.stopReconciler()
 	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runners SET state = $1, end_reason = $2 WHERE runner_id = $3",
 		int16(sandrunv1.RunnerState_RUNNER_STATE_DELETING), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER), second.GetRunnerId()); err != nil {
 		t.Fatal(err)

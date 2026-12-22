@@ -548,10 +548,11 @@ func unlinkWorld(t *testing.T, queuedJobs bool, options ...testenv.Option) (*ghW
 		defer close(done)
 		_ = w.l.Engine.RunReconciler(ctx)
 	}()
-	t.Cleanup(func() {
+	w.stopReconciler = sync.OnceFunc(func() {
 		cancel()
 		<-done
 	})
+	t.Cleanup(w.stopReconciler)
 	inst := w.link(t, 501, "acme")
 	if queuedJobs {
 		w.createProfile(t, ghProfile("linux", 0))
