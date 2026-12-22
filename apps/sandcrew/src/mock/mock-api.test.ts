@@ -549,7 +549,7 @@ test("keeps session list continuations stable when sessions are deleted", async 
   }
 });
 
-test("shortens paused-session deadlines in reads and watches after a retention update", async () => {
+test("shortens or keeps paused-session deadlines in reads and watches after a retention update", async () => {
   const controller = new AbortController();
   rs.useFakeTimers();
   try {
@@ -646,6 +646,25 @@ test("shortens paused-session deadlines in reads and watches after a retention u
     });
     await expect(deadlineInDetail()).resolves.toEqual(deadline);
     await expect(deadlineInList()).resolves.toEqual(deadline);
+
+    // A session that first pauses under unlimited gets no deletion time.
+    const { session: created } = await sessions.createSession({
+      organizationId,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check continuation",
+    });
+    if (!created) throw new Error("Expected a created session");
+    // Past the turn of the new session and the default pause delay.
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    const { session: paused } = await sessions.getSession({
+      organizationId,
+      sessionId: created.sessionId,
+    });
+    expect(paused?.state).toBe(SessionState.PAUSED);
+    expect(paused?.pausedAt).toBeDefined();
+    expect(paused?.scheduledDeletionTime).toBeUndefined();
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
   } finally {
     controller.abort();
     rs.useRealTimers();
