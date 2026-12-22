@@ -195,13 +195,16 @@ func TestResolveBuildResourcesAtTheServerCoreMinimum(t *testing.T) {
 }
 
 func TestRandomPassword(t *testing.T) {
+	// The documented length, written here so that a change of passwordLength
+	// fails this test.
+	const wantLength = 24
 	seen := map[string]bool{}
 	for range 50 {
 		p, err := randomPassword()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(p) != passwordLength || seen[p] {
+		if len(p) != wantLength || seen[p] {
 			t.Fatalf("password length %d or repeated", len(p))
 		}
 		seen[p] = true
@@ -245,6 +248,7 @@ func TestUnattendXML(t *testing.T) {
 				} `xml:"OOBE"`
 				AdminPassword string `xml:"UserAccounts>AdministratorPassword>Value"`
 				LocalAccount  string `xml:"UserAccounts>LocalAccounts>LocalAccount>Name"`
+				LocalPassword string `xml:"UserAccounts>LocalAccounts>LocalAccount>Password>Value"`
 			} `xml:"component"`
 		} `xml:"settings"`
 	}
@@ -271,7 +275,7 @@ func TestUnattendXML(t *testing.T) {
 				if !c.OOBE.HideEULAPage || !c.OOBE.HideOnlineAccountScreens || c.OOBE.ProtectYourPC != 3 {
 					t.Errorf("OOBE settings %+v", c.OOBE)
 				}
-				if c.AdminPassword != password || c.LocalAccount != guestLocalAccount {
+				if c.AdminPassword != password || c.LocalPassword != password || c.LocalAccount != guestLocalAccount {
 					t.Error("accounts are not set")
 				}
 			case s.Pass == "oobeSystem" && c.Name == "Microsoft-Windows-International-Core" && c.UILanguage != "en-US":
@@ -354,7 +358,9 @@ func TestBuildLogsHoldNoPassword(t *testing.T) {
 	if !bytes.Equal(installed, guest) {
 		t.Error("guest helper copy differs from the source")
 	}
-	license, err := os.ReadFile(filepath.Join(root, hcsrt.WindowsGuestLicense[len(`C:\`):]))
+	// The documented destination, written here so that a change of the
+	// installer path fails this test.
+	license, err := os.ReadFile(filepath.Join(root, `Program Files\OwnSand\ownsand-guest-LICENSE.txt`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,6 +475,10 @@ func TestSetupCompleteCmd(t *testing.T) {
 	}
 	if !strings.Contains(s, "\r\n") {
 		t.Error("SetupComplete.cmd needs CRLF line ends")
+	}
+	// The build waits for the script to disappear, so it must remove itself last.
+	if !strings.HasSuffix(s, "\r\n"+`del /f /q "%~f0"`+"\r\n") {
+		t.Errorf("SetupComplete.cmd does not end with its self-removal:\n%s", s)
 	}
 }
 
