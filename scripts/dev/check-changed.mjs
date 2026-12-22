@@ -16,11 +16,13 @@
 // Differences from CI, by design: Go vet, lint and tests run only for the
 // changed Go packages when every changed Go input is a `.go` file of a package
 // that still exists, and the e2e suites run only with `--e2e`. CI still runs
-// the whole Go module and the selected e2e suites.
+// the whole Go module and the selected e2e suites. A changed Go package that
+// has no file in the build of this host (for example a Windows-only package on
+// Linux) is skipped; CI covers it on the hosts that build it.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   isE2eInput,
@@ -137,6 +139,56 @@ export function changedGoPackages(paths, hasGoFiles) {
   return [...directories]
     .sort()
     .map((directory) => (directory === "." ? "." : `./${directory}`));
+}
+
+// The output lines of `go list -e`, or `null` when the go command fails.
+function goList(root, template, patterns, env) {
+  const result = spawnSync("go", ["list", "-e", "-f", template, ...patterns], {
+    cwd: root,
+    encoding: "utf8",
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : null;
+}
+
+// Prints a package whose Go files are all excluded from the build of this host
+// (GOOS, GOARCH, cgo and build tags). A file that cannot be parsed is in
+// InvalidGoFiles, so a broken package stays selected and fails in the Go steps.
+const excludedPackage =
+  "{{if and .IgnoredGoFiles (not .GoFiles) (not .CgoFiles) (not .TestGoFiles) (not .XTestGoFiles) (not .InvalidGoFiles)}}{{.ImportPath}}\t{{.Dir}}{{end}}";
+
+const packageImports = ["Imports", "TestImports", "XTestImports"]
+  .map((field) => `{{range .${field}}}{{println .}}{{end}}`)
+  .join("");
+
+// Splits the changed package patterns into the ones that this host can load
+// and the skipped ones. An explicit argument for a package without a file in
+// the build of this host (a Windows-only package on Linux) fails `go vet`,
+// golangci-lint and `go test`. A package of this host that imports such a
+// package no longer builds, for example after the change removed the last file
+// for this host, and only the whole module reports that. When the go command
+// fails, every pattern stays selected, so the Go steps report the failure.
+export function hostGoPackages(root, patterns, env = process.env) {
+  const all = { packages: patterns, skipped: [] };
+  if (patterns.length === 0 || patterns.includes("./...")) return all;
+  const excluded = goList(root, excludedPackage, patterns, env);
+  if (!excluded?.length) return all;
+  const imports = goList(root, packageImports, ["./..."], env);
+  if (!imports) return all;
+  const imported = new Set(imports);
+  const skipped = [];
+  for (const line of excluded) {
+    const [importPath, directory] = line.split("\t");
+    if (imported.has(importPath)) return { packages: ["./..."], skipped: [] };
+    const path = relative(root, directory).split(sep).join("/");
+    skipped.push(path ? `./${path}` : ".");
+  }
+  return {
+    packages: patterns.filter((pattern) => !skipped.includes(pattern)),
+    skipped,
+  };
 }
 
 // A path inside one workspace package directory.
@@ -342,11 +394,12 @@ export function main(argv, { stdout = process.stdout } = {}) {
     git(root, ["ls-tree", "--name-only", head, `${directory}/`])
       .split("\n")
       .some((name) => name.endsWith(".go"));
+  const goPackages = hostGoPackages(root, changedGoPackages(paths, hasGoFiles));
   const steps = selectSteps(selection, {
     base,
     head,
     paths,
-    goPackages: changedGoPackages(paths, hasGoFiles),
+    goPackages: goPackages.packages,
     goFiles: snapshotGoFiles(root, head),
     e2e: values.e2e ?? false,
     allowUntested: values["allow-untested"] ?? false,
@@ -354,6 +407,11 @@ export function main(argv, { stdout = process.stdout } = {}) {
   stdout.write(
     `${JSON.stringify({ event: "check_changed_plan", base, head, changed: paths.length, selection, steps: steps.map((s) => s.step) })}\n`,
   );
+  if (goPackages.skipped.length > 0) {
+    stdout.write(
+      `check_changed_note reason=no-go-files-for-host skipped=${goPackages.skipped.join(",")}; CI checks them on the hosts that build them\n`,
+    );
+  }
   if (selection.e2e && !values.e2e) {
     stdout.write(
       "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",

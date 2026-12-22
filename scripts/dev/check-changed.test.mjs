@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
 import {
   changedGoPackages,
   changedPaths,
+  hostGoPackages,
   selectSteps,
   snapshotCommit,
   snapshotGoFiles,
@@ -175,6 +182,57 @@ test("other Go inputs and deleted packages select the whole module", () => {
     ),
     ["./..."],
   );
+});
+
+// A module with a package for every host, one with only a test file, one for
+// Windows and one that cannot be parsed. `GOOS=linux` excludes the `_windows`
+// files on every host that runs the test.
+function goModule(t) {
+  const root = realpathSync.native(
+    mkdtempSync(join(tmpdir(), "check-changed-go-")),
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, content) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  };
+  write("go.mod", "module example.com/m\n\ngo 1.21\n");
+  write("portable/portable.go", "package portable\n");
+  write("tests/only_test.go", "package tests\n");
+  write("win/acl_windows.go", "package win\n");
+  write("win/acl_windows_test.go", "package win\n");
+  write("broken/broken.go", "package\n");
+  const env = { ...process.env, GOOS: "linux", GOWORK: "off", GOFLAGS: "" };
+  return { root, write, env };
+}
+
+test("packages without a Go file for this host are skipped", (t) => {
+  const { root, env } = goModule(t);
+  const patterns = ["./broken", "./portable", "./tests", "./win"];
+  assert.deepEqual(hostGoPackages(root, patterns, env), {
+    packages: ["./broken", "./portable", "./tests"],
+    skipped: ["./win"],
+  });
+  assert.deepEqual(hostGoPackages(root, ["./win"], env), {
+    packages: [],
+    skipped: ["./win"],
+  });
+  assert.deepEqual(
+    hostGoPackages(root, patterns, { ...env, GOOS: "windows" }),
+    { packages: patterns, skipped: [] },
+  );
+});
+
+test("an excluded package that this host imports selects the module", (t) => {
+  const { root, write, env } = goModule(t);
+  write(
+    "portable/portable_test.go",
+    'package portable\n\nimport _ "example.com/m/win"\n',
+  );
+  assert.deepEqual(hostGoPackages(root, ["./win"], env), {
+    packages: ["./..."],
+    skipped: [],
+  });
 });
 
 test("Gateway schema edits also test the console and the embedded build", () => {
