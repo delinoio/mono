@@ -631,10 +631,13 @@ func TestDevinCrossIntegrationRenewalWithOneConnectionPool(t *testing.T) {
 	if got, want := fake.ClaimTokens(sid), []string{devinAPIToken, devinAPIToken}; !slices.Equal(got, want) {
 		t.Fatalf("claim tokens = %v, want %v: the renewal must use the original integration's credential, not the watcher's", got, want)
 	}
-	// The watcher integration observed the demand with its own token.
-	if !slices.Contains(fake.WatchTokens(), devinWatcherAPIToken) {
-		t.Fatalf("watch tokens = %v, want one with the watcher's token", fake.WatchTokens())
-	}
+	// The watcher integration observed the demand with its own token. The
+	// watcher renews the claim from its initial listing and only then sends its
+	// first watch request, so the renewal wait above does not cover the request.
+	// The wait is bounded like the one above.
+	eventually(t, "the watch request with the watcher's token", func() bool {
+		return slices.Contains(fake.WatchTokens(), devinWatcherAPIToken)
+	})
 	t.Log("A replica with a one-connection pool renewed a claim of another integration without a second pool connection.")
 }
 
