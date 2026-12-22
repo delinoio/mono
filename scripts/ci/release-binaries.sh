@@ -489,9 +489,19 @@ take() {
   cp -- "$source" "$target"
 }
 
+# Validates every package of the plan before it writes any of them, so a bad
+# input of a later package leaves the output of an earlier one unchanged.
 assemble() {
   local artifacts="$1" assets="$2"
   require_binaries
+  assemble_pass check "$artifacts" "$assets"
+  assemble_pass write "$artifacts" "$assets"
+}
+
+# Checks each planned package. The write pass then copies its files and writes
+# its SHA256SUMS; the check pass changes no output file.
+assemble_pass() {
+  local pass="$1" artifacts="$2" assets="$3"
   local name version dir binary platform asset file entry output inventory status
   local -a executables licenses inventory_dirs notices
   local -A expected_artifacts expected_output
@@ -550,7 +560,7 @@ assemble() {
     # Every planned artifact directory and its parent must be a real,
     # readable directory: a symlink or an unreadable directory would hide or
     # redirect the files that become release assets. Check and inventory the
-    # artifacts before the output receives any file.
+    # artifacts before any output receives a file.
     local -A seen_dirs=()
     for file in "${inventory_dirs[@]}"; do
       [[ -n "${seen_dirs[$file]:-}" ]] && continue
@@ -583,7 +593,7 @@ assemble() {
     rm -f -- "$inventory"
 
     # The inventory rejects extra entries only. Check that every planned
-    # input is a regular file before the output receives any file, so a
+    # input is a regular file before any output receives a file, so a
     # missing or linked executable, notice or license file leaves a fresh
     # output absent and an existing output unchanged.
     for file in "${executables[@]}"; do
@@ -595,6 +605,8 @@ assemble() {
     for file in "${licenses[@]}"; do
       require_regular_file "$repo_root/$file"
     done
+
+    [[ "$pass" == write ]] || continue
 
     mkdir -p -- "$output"
     for file in "${executables[@]}"; do
