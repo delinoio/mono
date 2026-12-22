@@ -114,7 +114,7 @@ The bridge keeps its files in `<workspace>/.sandcrew/`, where `<workspace>` is t
 
 ### Protocol versions
 
-- The first event of every bridge process is `hello` with `protocol_version`. The [protos contract](protos-sandcrew-api-contract.md#protocol-versions) owns the major and minor rules.
+- The first logged event of every bridge process is `hello` with `protocol_version`. If its initial append fails, the reader can receive the stdout-only `EVENT_LOG_WRITE_FAILED` diagnostic instead ([protos contract](protos-sandcrew-api-contract.md#bridge-schema)). The [protos contract](protos-sandcrew-api-contract.md#protocol-versions) owns the major and minor rules.
 - SandCrew never replaces the bridge or the agent of an existing session. A session keeps the bridge and the pinned agent components of its start for its whole life, also across pauses.
 
 ### Credential updates
