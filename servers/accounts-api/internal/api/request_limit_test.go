@@ -6,14 +6,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -89,12 +92,32 @@ func post(t *testing.T, env *testenv.Env, procedure, contentType, encoding strin
 	return postTo(t, env.URL, procedure, contentType, encoding, body, contentLength)
 }
 
+// postDeadline bounds one raw POST from the request to the end of the response
+// body. It is far above the time a healthy fixture server needs and far under
+// the package watchdog, so a stalled request fails its own subtest instead.
+const postDeadline = 30 * time.Second
+
 // postTo is post against the server at baseURL.
 func postTo(t *testing.T, baseURL, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, baseURL+procedure, io.NopCloser(bytes.NewReader(body)))
+	status, data, err := postWithin(t.Context(), postDeadline, baseURL, procedure, contentType, encoding, body, contentLength)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return status, data
+}
+
+// postWithin sends one raw POST and returns the HTTP status and the response
+// body. A context derived from parent with the given deadline stays live
+// through the response body read and the body close. A deadline that expires
+// before the response headers arrive and one that expires while the body is
+// read return distinct errors, so that a failure names the stalled stage.
+func postWithin(parent context.Context, deadline time.Duration, baseURL, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string, error) {
+	reqCtx, cancel := context.WithTimeout(parent, deadline)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+procedure, io.NopCloser(bytes.NewReader(body)))
+	if err != nil {
+		return 0, "", fmt.Errorf("build POST %s: %w", procedure, err)
 	}
 	req.ContentLength = contentLength
 	req.Header.Set("Content-Type", contentType)
@@ -104,14 +127,120 @@ func postTo(t *testing.T, baseURL, procedure, contentType, encoding string, body
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("POST %s: %v", procedure, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, "", fmt.Errorf("POST %s: request did not return response headers within %s: %w", procedure, deadline, err)
+		}
+		return 0, "", fmt.Errorf("POST %s: %w", procedure, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("read response of %s: %v", procedure, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, "", fmt.Errorf("POST %s: response body read did not finish within %s (read %d bytes): %w", procedure, deadline, len(data), err)
+		}
+		return 0, "", fmt.Errorf("read response of %s: %w", procedure, err)
 	}
-	return resp.StatusCode, string(data)
+	return resp.StatusCode, string(data), nil
+}
+
+// TestPostWithinTimeoutStages checks that a raw POST that stalls before the
+// response headers, or after a partial response body, fails within the
+// deadline with a diagnostic for its own stage. The synthetic handlers do not
+// watch the request context, so each has an independent release channel that
+// the test closes to let the handler return and the server close.
+func TestPostWithinTimeoutStages(t *testing.T) {
+	t.Parallel()
+	const fixtureDeadline = 200 * time.Millisecond
+	// A handler that never returns without a release would hold the test open
+	// until the package watchdog, so the whole subtest is bounded as well.
+	const releaseBound = 10 * time.Second
+	for _, tc := range []struct {
+		name    string
+		handler func(w http.ResponseWriter, release <-chan struct{})
+		want    string
+		notWant string
+	}{
+		{
+			name: "stall before response headers",
+			handler: func(_ http.ResponseWriter, release <-chan struct{}) {
+				<-release
+			},
+			want:    "request did not return response headers within",
+			notWant: "response body read did not finish within",
+		},
+		{
+			name: "stall after a partial response body",
+			handler: func(w http.ResponseWriter, release <-chan struct{}) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("partial"))
+				w.(http.Flusher).Flush()
+				<-release
+			},
+			want:    "response body read did not finish within",
+			notWant: "request did not return response headers within",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			release := make(chan struct{})
+			handlerDone := make(chan struct{})
+			var consumed atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(handlerDone)
+				// Consume the request first, so that the stall is in the
+				// response and not in the request upload.
+				if _, err := io.Copy(io.Discard, r.Body); err == nil {
+					consumed.Store(true)
+				}
+				tc.handler(w, release)
+			}))
+			// Cleanups run last in, first out: the release runs before the
+			// server close, which waits for active handlers.
+			t.Cleanup(srv.Close)
+			var releaseOnce sync.Once
+			releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(releaseHandler)
+			releaseTimer := time.AfterFunc(releaseBound, releaseHandler)
+			t.Cleanup(func() { releaseTimer.Stop() })
+
+			start := time.Now()
+			status, body, err := postWithin(t.Context(), fixtureDeadline, srv.URL, "/stall", "application/proto", "", []byte("request"), 7)
+			elapsed := time.Since(start)
+			if err == nil {
+				t.Fatalf("stalled POST returned status %d body %q, want a deadline error", status, body)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to contain %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), tc.notWant) {
+				t.Errorf("error = %q, want it not to contain %q", err, tc.notWant)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("error = %v, want it to wrap context.DeadlineExceeded", err)
+			}
+			if elapsed < fixtureDeadline || elapsed > releaseBound/2 {
+				t.Errorf("stalled POST took %s, want about the %s fixture deadline", elapsed, fixtureDeadline)
+			}
+			if !consumed.Load() {
+				t.Error("the handler did not consume the request before it stalled")
+			}
+
+			// The handler ignores request cancellation: it returns only after
+			// the independent release, so cleanup is reachable.
+			select {
+			case <-handlerDone:
+				t.Error("the handler returned before its release")
+			default:
+			}
+			releaseHandler()
+			select {
+			case <-handlerDone:
+			case <-time.After(releaseBound):
+				t.Fatal("the handler did not return after its release")
+			}
+		})
+	}
 }
 
 func wantResourceExhausted(t *testing.T, label string, status int, body string) {
