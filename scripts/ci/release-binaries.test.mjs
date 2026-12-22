@@ -3157,6 +3157,92 @@ test("publish-binaries checks the signed manifest before it changes a release", 
   );
 });
 
+// The value of a step's `if:` key, or undefined when the step has none. Block
+// scalars and continuation lines are joined, so no part of it can hide.
+function stepCondition(step) {
+  const match = step.match(
+    /(?:^|\n {8})(?:if|"if"|'if'):(.*(?:\n(?: {10}.*| *$))*)/,
+  );
+  if (!match) return undefined;
+  const lines = match[1].split("\n").map((line) => line.trim());
+  if (/^[>|][-+]?\d*(?: +#.*)?$/.test(lines[0])) lines.shift();
+  else lines[0] = lines[0].replace(/(?:^| )#.*$/, "");
+  const value = lines.join(" ").trim();
+  return value.match(/^(["'])(.*)\1$/)?.[2].replaceAll("''", "'") ?? value;
+}
+
+// Whether a step with this condition is skipped after an earlier step failed.
+// GitHub adds `success() &&` to a condition that calls no status check
+// function. With such a call, only a conjunction that requires success (or
+// both `!failure()` and `!cancelled()`) keeps that prerequisite.
+function requiresSuccess(condition) {
+  if (condition === undefined) return true;
+  let expression = condition.match(/^\$\{\{((?:(?!\}\}).)*)\}\}$/)?.[1];
+  // Text around `${{ }}` makes the condition a non-empty, truthy string.
+  if (expression === undefined && condition.includes("${{")) return false;
+  expression = (expression ?? condition).trim();
+  if (!/\b(success|failure|always|cancelled)\s*\(/i.test(expression))
+    return true;
+
+  // Split at the top-level `&&` operators, outside strings and parentheses.
+  const terms = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i < expression.length; i += 1) {
+    const char = expression[i];
+    if (char === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    if (depth !== 0) continue;
+    if (expression.startsWith("||", i)) return false;
+    if (expression.startsWith("&&", i)) {
+      terms.push(expression.slice(start, i));
+      start = i + 2;
+      i += 1;
+    }
+  }
+  terms.push(expression.slice(start));
+  const required = new Set(
+    terms.map((term) => term.replace(/\s/g, "").toLowerCase()),
+  );
+  return (
+    required.has("success()") ||
+    (required.has("!failure()") && required.has("!cancelled()"))
+  );
+}
+
+test("requiresSuccess rejects conditions that run after a failed step", () => {
+  const step = (condition) => `name: Upload\n        ${condition}`;
+  for (const condition of [
+    "env:\n          A: b",
+    "if: success()",
+    "if: ${{ success() }}",
+    "if: steps.manifests.outputs.has_manifests == 'true'",
+    "if: \"success() && github.ref == 'refs/heads/main'\"",
+    "if: ${{ !cancelled() && !failure() }}",
+    "if: >-\n          success()\n          && (runner.os == 'Linux' || runner.os == 'macOS')",
+  ]) {
+    assert.ok(requiresSuccess(stepCondition(step(condition))), condition);
+  }
+  for (const condition of [
+    "if: always()",
+    "if: ${{ failure() }}",
+    "if: ${{ !cancelled() }}",
+    "if: ${{ !failure() }}",
+    "if: success() || failure()",
+    "if: success() && runner.os == 'Linux' || Always()",
+    "if: steps.manifests.outputs.has_manifests == 'true' && !cancelled()",
+    "if: ${{ success() }} && true",
+    "if: >-\n          success()\n          || failure()",
+    "if:\n          always()",
+  ]) {
+    assert.ok(!requiresSuccess(stepCondition(step(condition))), condition);
+    assert.ok(!requiresSuccess(stepCondition(condition)), condition);
+  }
+});
+
 test("publish-binaries stores the signed manifests before the first R2 upload", () => {
   const steps = publishSteps();
   const index = (needle) => steps.findIndex((step) => step.includes(needle));
@@ -3166,6 +3252,8 @@ test("publish-binaries stores the signed manifests before the first R2 upload", 
   const upload = index("release-binaries.sh upload-manifests");
   assert.ok(sign >= 0 && sign < saveAt);
   assert.ok(saveAt < upload);
+  // A failed save must also keep the upload itself from running.
+  assert.ok(requiresSuccess(stepCondition(steps[upload])));
   assert.match(save, /^ {10}path: \$\{\{ runner\.temp \}\}\/manifests$/m);
   // Only `upload-manifests` writes to the bucket.
   assert.equal(
