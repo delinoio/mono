@@ -3076,6 +3076,7 @@ describe("PasswordInput", () => {
     await act(async () => {});
 
     const description = container.querySelector(".dui-text-field-description");
+    expect(description?.id).toBeTruthy();
     expect(
       container.querySelector("input")?.getAttribute("aria-describedby"),
     ).toBe(description?.id);
