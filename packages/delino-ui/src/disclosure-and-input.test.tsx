@@ -10,7 +10,6 @@ import {
   within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
-import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
 import { hydrateRoot } from "react-dom/client";
@@ -74,13 +73,16 @@ import {
   declaresAny,
   effectiveFlexShrink,
   effectiveValue,
+  parseDeclarations,
 } from "./declaration-source.ts";
 import {
+  beforeAfterSelectors,
   block,
   css,
   effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
+  topLevelPreludes,
 } from "./stylesheet-source.ts";
 import { Toggle, ToggleGroup } from "./toggle.tsx";
 
@@ -722,6 +724,20 @@ describe("Drawer", () => {
   );
 
   describe("backdrop container", () => {
+    // The fixtures append their portal hosts to the body by hand, outside the
+    // render container that `cleanup` removes.
+    const hosts: HTMLElement[] = [];
+
+    function removeHosts() {
+      // Unmount first, so that the portals leave their hosts before removal.
+      cleanup();
+      for (const host of hosts.splice(0)) {
+        host.remove();
+      }
+    }
+
+    afterEach(removeHosts);
+
     type Placement = { root?: boolean; content?: boolean };
 
     async function openDrawer(
@@ -731,6 +747,7 @@ describe("Drawer", () => {
       const rootTarget = document.createElement("div");
       const contentHost = document.createElement("div");
       document.body.append(rootTarget, contentHost);
+      hosts.push(rootTarget, contentHost);
       const contentTarget = contentHost.attachShadow({ mode: "open" });
       render(
         <Drawer modal={modal} container={root ? rootTarget : undefined}>
@@ -752,6 +769,13 @@ describe("Drawer", () => {
 
     const BACKDROP = ".dui-drawer-backdrop";
     const SHEET = "[role='dialog']";
+
+    test("removes the fixture hosts at teardown", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({ content: true });
+      removeHosts();
+      expect(rootTarget.isConnected).toBe(false);
+      expect(contentTarget.host.isConnected).toBe(false);
+    });
 
     test("places the backdrop and sheet in the content container", async () => {
       const { rootTarget, contentTarget } = await openDrawer({ content: true });
@@ -812,22 +836,43 @@ describe("Drawer", () => {
     // happy-dom computes neither layout nor the cascade, so the scrollable
     // overflow is checked on the stylesheet text. A real-browser measurement
     // belongs to the pull request validation record.
-    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-
-    test("has no pseudo-element that adds scrollable overflow", () => {
-      expect(css).not.toMatch(/\.dui-drawer-content[^{]*::(?:after|before)/);
-    });
-
-    test.each([
+    const sides = [
       ["bottom", "0 96px 0 0"],
       ["top", "0 -96px 0 0"],
       ["left", "-96px 0 0 0"],
       ["right", "96px 0 0 0"],
-    ])("paints the %s gap with a surface-colored shadow", (side, offset) => {
-      const rule = new RegExp(
-        `\\.dui-drawer-content\\[data-side="${side}"\\]\\s*\\{[^}]*box-shadow:\\s*${offset.replace(/-/g, "\\-")} var\\(--dui-color-surface\\);`,
+    ];
+
+    function expectGapShadow(source: string, side: string, offset: string) {
+      const rule = findRuleBlock(
+        source,
+        `.dui-drawer-content[data-side="${side}"]`,
       );
-      expect(css).toMatch(rule);
+      expect(rule).not.toBeNull();
+      expect(effectiveValue(rule ?? "", "box-shadow")).toBe(
+        `${offset} var(--dui-color-surface)`,
+      );
+    }
+
+    test("has no pseudo-element that adds scrollable overflow", () => {
+      expect(beforeAfterSelectors(css, "dui-drawer-content")).toEqual([]);
+    });
+
+    test.each(sides)(
+      "paints the %s gap with a surface-colored shadow",
+      (side, offset) => {
+        expectGapShadow(css, side, offset);
+      },
+    );
+
+    test.each([
+      ["a commented shadow", "/* SHADOW */"],
+      ["a later override", "SHADOW box-shadow: none;"],
+      ["an earlier important override", "box-shadow: none !important; SHADOW"],
+    ])("rejects %s", (_name, body) => {
+      const shadow = "box-shadow: 0 96px 0 0 var(--dui-color-surface);";
+      const source = `.dui-drawer-content[data-side="bottom"] { ${body.replace("SHADOW", shadow)} }`;
+      expect(() => expectGapShadow(source, "bottom", "0 96px 0 0")).toThrow();
     });
   });
 });
@@ -2547,7 +2592,12 @@ describe("NumberInput", () => {
     expect(draftRef.current?.isInvalid()).toBe(true);
     await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
     expect(input.value).toBe("7");
+    // Still focused, so the explicit blur below runs the blur handler.
+    expect(document.activeElement).toBe(input);
+    const onBlur = rs.fn();
+    input.addEventListener("blur", onBlur);
     await act(async () => input.blur());
+    expect(onBlur).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("7");
 
     for (const value of ["5", ""]) {
@@ -3000,11 +3050,27 @@ describe("PasswordInput", () => {
   // happy-dom computes no layout, so this checks the stylesheet source. The row
   // is a flex box that mirrors in right-to-left text, so its padding must be
   // logical: 14px on the input side and 4px on the toggle side.
+  // Every padding declaration of the rule, so a competing one fails.
+  function expectLogicalPadding(rule: string) {
+    expect(
+      parseDeclarations(rule)
+        .filter(({ property }) => PADDING_PARTS.test(property))
+        .map(({ property, value }) => `${property}: ${value}`)
+        .sort(),
+    ).toEqual(["padding-block: 0", "padding-inline: 14px 4px"]);
+  }
+
   test("pads the row with logical properties", () => {
-    const rule = block(".dui-password-input");
-    expect(rule).toContain("padding-inline: 14px 4px");
-    expect(rule).toContain("padding-block: 0");
-    expect(rule).not.toMatch(/(^|[\s;])padding:/);
+    expectLogicalPadding(block(".dui-password-input"));
+    expectLogicalPadding("padding-block : 0; padding-inline :14px 4px;");
+  });
+
+  test.each([
+    "padding-block: 0; padding-inline: 14px 4px; padding : 0 4px 0 14px;",
+    "padding-block: 0 8px; padding-inline: 14px 4px;",
+    "padding-block: 0; --padding-inline: 14px 4px;",
+  ])("rejects the padding rule %j", (rule) => {
+    expect(() => expectLogicalPadding(rule)).toThrow();
   });
 
   test.each(["help", "a b"])(
@@ -3059,6 +3125,7 @@ describe("PasswordInput", () => {
     await act(async () => {});
 
     const description = container.querySelector(".dui-text-field-description");
+    expect(description?.id).toBeTruthy();
     expect(
       container.querySelector("input")?.getAttribute("aria-describedby"),
     ).toBe(description?.id);
@@ -3104,14 +3171,19 @@ describe("PasswordInput", () => {
       fireEvent.click(toggle);
     });
     expect(input?.getAttribute("type")).toBe("text");
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(toggle.getAttribute("aria-label")).toBe("Show password");
+    // Queried again by computed name, which must not change with the state.
+    const shown = screen.getByRole("button", { name: "Show password" });
+    expect(shown.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => {
-      fireEvent.click(toggle);
+      fireEvent.click(shown);
     });
     expect(input?.getAttribute("type")).toBe("password");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: "Show password" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 
   test("names the input with the label", () => {
@@ -3297,11 +3369,20 @@ describe("SegmentedControl", () => {
 // stylesheet text of the single forced-colors block. The block comes after
 // the component rules, because it has the same specificity and wins by order.
 describe("Forced colors", () => {
-  test("keeps one forced-colors block after the component rules", () => {
+  function expectForcedColorsLast(source: string) {
+    const layer = findAtRuleBlock(source, "@layer delino-ui");
+    expect(layer).not.toBeNull();
+    expect(topLevelPreludes(layer ?? "").at(-1)).toBe(forcedColorsMedia);
+  }
+
+  test("keeps one forced-colors block at the end of the layer", () => {
     expect(css.split(forcedColorsMedia)).toHaveLength(2);
-    expect(css.indexOf(forcedColorsMedia)).toBeGreaterThan(
-      css.indexOf(".dui-pagination-link[data-current] {"),
-    );
+    expectForcedColorsLast(css);
+  });
+
+  test("rejects a component rule after the forced-colors block", () => {
+    const source = `@layer delino-ui { ${forcedColorsMedia} { .a { top: 0; } } .dui-switch[data-checked] { top: 0; } }`;
+    expect(() => expectForcedColorsLast(source)).toThrow();
   });
 
   test("draws the selected tab with Highlight and hides the idle ones", () => {
@@ -3336,10 +3417,12 @@ describe("Forced colors", () => {
     );
     expect(track).toContain("box-sizing: border-box;");
     expect(track).toContain("border: 1px solid CanvasText;");
+    // A direct child, so no further media condition restricts the fill.
     expect(
       findRuleBlock(
         forced,
         ".dui-progress-indicator, .dui-slider-indicator, .dui-radio-indicator",
+        { directChild: true },
       ),
     ).toContain("background: Highlight;");
     // The default tracks draw the token border; forced colors swap it.
@@ -3381,6 +3464,22 @@ describe("Forced colors", () => {
     );
   });
 
+  // Any border declaration other than a reset would widen the control.
+  function expectNoVisibleBorder(rule: string) {
+    expect(
+      parseDeclarations(rule).filter(
+        ({ property, value }) =>
+          BORDER_PARTS.test(property) && !/^(?:0|none)$/.test(value),
+      ),
+    ).toEqual([]);
+  }
+
+  test("rejects a visible border in an active-state rule", () => {
+    expect(() =>
+      expectNoVisibleBorder("border: 2px solid CanvasText;"),
+    ).toThrow();
+  });
+
   test("fills the pressed Toggle and the current page without a border", () => {
     const forced = forcedColorsStyles();
     const filled = findRuleBlock(
@@ -3390,6 +3489,7 @@ describe("Forced colors", () => {
     expect(filled).toContain("forced-color-adjust: none;");
     expect(filled).toContain("background: Highlight;");
     expect(filled).toContain("color: HighlightText;");
+    expectNoVisibleBorder(filled ?? "");
     expect(findRuleBlock(forced, ".dui-toggle[data-pressed]")).toContain(
       "box-shadow: none;",
     );

@@ -2,10 +2,12 @@
 import { describe, expect, test } from "@rstest/core";
 
 import {
+  beforeAfterSelectors,
   block,
   effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
+  topLevelPreludes,
 } from "./stylesheet-source.ts";
 
 describe("stylesheet source helper", () => {
@@ -171,6 +173,44 @@ describe("stylesheet source helper", () => {
     const source = '.a::after { content: "/*"; }\n.b { top: 1px; } /* x */';
     expect(findRuleBlock(source, ".a::after")).toBe('content: "/*";');
     expect(findRuleBlock(source, ".b")).toBe("top: 1px;");
+  });
+
+  test("limits a direct-child lookup to the top level of the source", () => {
+    const gated = "@media (min-width: 768px) { .a { top: 1px; } }";
+    expect(findRuleBlock(gated, ".a")).toBe("top: 1px;");
+    expect(findRuleBlock(gated, ".a", { directChild: true })).toBeNull();
+    expect(
+      findRuleBlock(`${gated}\n.a { top: 2px; }`, ".a", { directChild: true }),
+    ).toBe("top: 2px;");
+  });
+
+  test("lists the top-level preludes without their children", () => {
+    const source =
+      "/* .c {} */ .a { top: 0; }\n@media print { .b { top: 0; } }";
+    expect(topLevelPreludes(source)).toEqual([".a", "@media print"]);
+  });
+
+  test.each([
+    ".x::after { top: 0; }",
+    ".x:before { top: 0; }",
+    '.x[data-side="top"]::before { top: 0; }',
+    "@media print { .other, .x:after { top: 0; } }",
+    "@layer ui { @media print { .parent > .x.y::AFTER { top: 0; } } }",
+    ".x:is(.a, .b)::after { top: 0; }",
+    ".x/**/::after { top: 0; }",
+  ])("finds a ::before or ::after on the class in %j", (source) => {
+    expect(beforeAfterSelectors(source, "x")).toHaveLength(1);
+  });
+
+  test.each([
+    "/* .x::after */ .y { top: 0; }",
+    ".x, .other:after { top: 0; }",
+    ".x .other::before { top: 0; }",
+    ".x-title::after { top: 0; }",
+    '.x[data-label=":after"] { top: 0; }',
+    ".y { content: '.x::after'; }",
+  ])("ignores %j", (source) => {
+    expect(beforeAfterSelectors(source, "x")).toEqual([]);
   });
 
   test("block() reads the packaged stylesheet by complete selector", () => {
