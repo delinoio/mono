@@ -17,10 +17,15 @@ import (
 // snapshotDiskFixture returns a Linux create fixture whose snapshot holds a
 // fixed VHD with a virtual capacity of 1 MiB (which needs 1 GiB) and counts
 // the disk copies. A 1 MiB image keeps the test from allocating GiB-scale
-// files on a volume without sparse files.
+// files on a volume without sparse files. The fixture models a first create of
+// the sandbox, so it removes the VM directory that newCloseFixture prepares
+// for the tests of a VM that already exists.
 func snapshotDiskFixture(t *testing.T, id string, requestedGiB int64) (*closeFixture, *int) {
 	t.Helper()
 	f := newCloseFixture(t, id)
+	if err := os.RemoveAll(f.dir); err != nil {
+		t.Fatal(err)
+	}
 	snapshotDir := t.TempDir()
 	writeTestFixedVHD(t, filepath.Join(snapshotDir, snapDisk), 1<<20)
 	f.spec.Snapshot = &vmruntime.SnapshotSource{SnapshotID: "snap", Dir: snapshotDir,
