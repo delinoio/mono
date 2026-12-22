@@ -47,10 +47,7 @@ func TestWorkflowJobDecidesFromLockedInstallationState(t *testing.T) {
 				t.Fatal(err)
 			}
 			observer := newGitHubLockObserver(t, ctx, w)
-			tx, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := beginGitHubTestBarrier(t, ctx, w, "organization barrier")
 			defer rollbackGitHubTestBarrier(t, tx)
 			// The organization lock stands in for a verified unsuspend that has
 			// not committed: installationEvent takes it before the row update.
@@ -66,6 +63,7 @@ func TestWorkflowJobDecidesFromLockedInstallationState(t *testing.T) {
 			// that ignores from the unlocked snapshot never waits and fails here.
 			waitForInstallationTestBlock(t, ctx, observer, tx.Conn().PgConn().PID(), "queued delivery at the organization lock")
 
+			var err error
 			if tc.commitState == 0 {
 				_, err = tx.Exec(ctx, "DELETE FROM github_installations WHERE github_installation_id = 501")
 			} else {

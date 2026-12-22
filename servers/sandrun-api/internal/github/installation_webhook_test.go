@@ -405,10 +405,7 @@ func TestInstallationWebhookRechecksLockedLink(t *testing.T) {
 			defer cancel()
 			observer := newGitHubLockObserver(t, ctx, w)
 			pool := w.env.DB.Pool
-			tx, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := beginGitHubTestBarrier(t, ctx, w, "organization barrier")
 			defer rollbackGitHubTestBarrier(t, tx)
 			if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
 				t.Fatal(err)
@@ -426,6 +423,7 @@ func TestInstallationWebhookRechecksLockedLink(t *testing.T) {
 			waitForInstallationTestBlock(t, ctx, observer, tx.Conn().PgConn().PID(), "webhook at the organization lock")
 
 			wantState := active
+			var err error
 			switch name {
 			case "removed":
 				_, err = tx.Exec(ctx, "DELETE FROM github_installations WHERE github_installation_id = 501")
@@ -480,11 +478,7 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	observer := newGitHubLockObserver(t, ctx, w)
-	pool := w.env.DB.Pool
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tx := beginGitHubTestBarrier(t, ctx, w, "organization barrier")
 	defer rollbackGitHubTestBarrier(t, tx)
 	if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
 		t.Fatal(err)
@@ -498,7 +492,7 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 	pid, _ := waitForInstallationTestBlock(t, ctx, observer, tx.Conn().PgConn().PID(), "webhook at the organization lock")
 	cancelCtx, cancelQuery := context.WithTimeout(ctx, 5*time.Second)
 	var canceled bool
-	err = observer.QueryRow(cancelCtx, "SELECT pg_cancel_backend($1)", pid).Scan(&canceled)
+	err := observer.QueryRow(cancelCtx, "SELECT pg_cancel_backend($1)", pid).Scan(&canceled)
 	cancelQuery()
 	if err != nil || !canceled {
 		t.Fatalf("cancel database wait: canceled %v, error %v", canceled, err)
