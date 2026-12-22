@@ -280,6 +280,11 @@ describe("capacity after changing the OwnSand link", () => {
       });
       const overview = screen.getByRole("link", "Overview", { exact: true });
       const runners = screen.getByRole("link", "Runners", { exact: true });
+      const acmeLinkId = () =>
+        browser.evaluate(
+          () => window.sandrunOwnSandCapacityFixture!.acmeLinkId() ?? null,
+        );
+      expect(await acmeLinkId()).toBe(MOCK_IDS.ownsandAcmeLink);
 
       await integrations.tap();
       await screen.getByRole("button", "Remove link").tap();
@@ -290,6 +295,7 @@ describe("capacity after changing the OwnSand link", () => {
       await confirm.getByRole("button", "Remove link").tap();
       await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
       await waitForDialogExit(browser);
+      expect(await acmeLinkId()).toBeNull();
       await overview.tap();
       await expect(pool.getByText("OwnSand link required")).toBeVisible();
 
@@ -301,6 +307,9 @@ describe("capacity after changing the OwnSand link", () => {
       await link.getByRole("button", "Link", { exact: true }).tap();
       await expect(link).toBeHidden();
       await waitForDialogExit(browser);
+      const replacementLinkId = await acmeLinkId();
+      expect(isUuidV7(replacementLinkId!)).toBe(true);
+      expect(replacementLinkId).not.toBe(MOCK_IDS.ownsandAcmeLink);
 
       await overview.tap();
       await expect(
@@ -418,6 +427,12 @@ describe("capacity after changing the OwnSand link", () => {
     await replace.getByRole("button", "Replace key").tap();
     await expect(replace).toBeHidden();
     await waitForDialogExit(browser);
+    // Replacing the key updates the existing link, so its ID does not change.
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandCapacityFixture!.acmeLinkId() ?? null,
+      ),
+    ).toBe(MOCK_IDS.ownsandAcmeLink);
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByRole("link", "Go to integrations")).toBeVisible();
     await expect(pool.getByRole("button", "Try again")).toHaveCount(0);
