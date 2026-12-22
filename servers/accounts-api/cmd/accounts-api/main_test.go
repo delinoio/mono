@@ -299,11 +299,17 @@ type response struct {
 // cause also arrives on requestErr, so a caller waiting for the handler to start
 // can stop early. Both channels are buffered, so the goroutine never blocks.
 func getWithEarlyError(addr string) (responded <-chan response, requestErr <-chan error) {
+	return getWithEarlyErrorClient(http.DefaultClient, addr)
+}
+
+// getWithEarlyErrorClient is getWithEarlyError with a per-call client, so a test
+// can inject a transport failure without touching http.DefaultClient.
+func getWithEarlyErrorClient(client *http.Client, addr string) (responded <-chan response, requestErr <-chan error) {
 	resultCh := make(chan response, 1)
 	errCh := make(chan error, 1)
 	go func() {
 		result := response{}
-		resp, err := http.Get("http://" + addr + "/")
+		resp, err := client.Get("http://" + addr + "/")
 		if err != nil {
 			result.err = err
 		} else {
@@ -380,22 +386,41 @@ func TestAwaitHandlerStartedTimesOut(t *testing.T) {
 	}
 }
 
-// A request to an address with no listener never reaches a handler. The wait
-// must surface the client error within the bound instead of hanging.
-func TestAwaitHandlerStartedReportsFailedRequestToClosedListener(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
+// roundTripperFunc adapts a function to http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
 
-	_, requestErr := getWithEarlyError(addr)
-	err = awaitHandlerStarted(make(chan struct{}), requestErr, make(chan error), handlerStartTimeout)
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A request that is refused never reaches a handler. The wait must surface the
+// client error within the bound instead of hanging. The refusal is injected
+// through the client's transport, so the test does not depend on an address
+// that it no longer owns and that the operating system can hand out again.
+func TestAwaitHandlerStartedReportsFailedRequestToClosedListener(t *testing.T) {
+	const addr = "127.0.0.1:12345"
+	refusal := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", tcpRefusalCode())}
+	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, refusal
+	})}
+	started := make(chan struct{})
+	done := make(chan error)
+
+	_, requestErr := getWithEarlyErrorClient(client, addr)
+	err := awaitHandlerStarted(started, requestErr, done, handlerStartTimeout)
 	if err == nil || !strings.Contains(err.Error(), "request failed before the handler started") {
 		t.Fatalf("awaitHandlerStarted = %v, want a request-failure diagnostic", err)
+	}
+	if !errors.Is(err, refusal) {
+		t.Fatalf("awaitHandlerStarted = %v, want it to wrap the injected refusal %v", err, refusal)
+	}
+	select {
+	case <-started:
+		t.Fatal("handler-start channel was signaled for a refused request")
+	default:
+	}
+	select {
+	case serveErr := <-done:
+		t.Fatalf("serve-result channel was signaled with %v for a refused request", serveErr)
+	default:
 	}
 }
 
