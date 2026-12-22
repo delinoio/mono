@@ -294,8 +294,9 @@ func markerStateOf(active bool) byte {
 // state (active says that a call is open) and sets the modification time to at.
 // The state is one byte written in place without a truncate, so that a crash
 // never leaves a torn state, and an update never recreates a removed marker. A
-// marker that this call created is complete only when the create, the state
-// write, the close and the time update all succeeded: on a failure after the
+// marker that this call created gets mode 0600 regardless of the umask. It is
+// complete only when the create, the mode change, the state write, the close
+// and the time update all succeeded: on a failure after the
 // file exists, the call removes the file it created, so that no marker outlives
 // a preparation that published nothing (a retry of the read_id would otherwise
 // fail with aborted although no snapshot was ever served). A marker that
@@ -331,7 +332,14 @@ func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, act
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteAt([]byte{markerStateOf(active)}, 0)
+	if created {
+		// The umask applied to the create mode. Without owner write access the
+		// helper could not reopen the marker to record the end of the call.
+		err = repairPrivateFile(f)
+	}
+	if err == nil {
+		_, err = f.WriteAt([]byte{markerStateOf(active)}, 0)
+	}
 	if closeErr := closeMarker(f); err == nil {
 		err = closeErr
 	}
