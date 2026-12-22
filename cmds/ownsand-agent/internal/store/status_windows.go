@@ -28,11 +28,20 @@ const (
 )
 
 func writeStatusFile(ctx context.Context, path string, data []byte) error {
+	return writeStatusFileObserved(ctx, path, data, statusWait, nil)
+}
+
+// writeStatusFileObserved is writeStatusFile with a test seam: observeMove,
+// when set, receives the result of every attempt to move the new report over
+// the old one, on the goroutine of the writer, so a test can cancel the writer
+// after a replacement fails. wait bounds the publication. Production passes
+// statusWait and nil.
+func writeStatusFileObserved(ctx context.Context, path string, data []byte, wait time.Duration, observeMove func(error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return atomicfile.WriteFile(path, data, atomicfile.Options{Perm: 0o600, Sync: true, Replace: func(src, dst string) error {
-		ctx, cancel := context.WithTimeout(ctx, statusWait)
+		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		lock, err := openStatusLock(ctx, dst, windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
 		if err != nil {
@@ -54,10 +63,14 @@ func writeStatusFile(ctx context.Context, path string, data []byte) error {
 		// The temporary file is complete and synced. Never take the old
 		// destination away before publishing the new one.
 		return retryStatus(ctx, atomicfile.IsTransientReplaceError, func() error {
-			if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-				return &os.LinkError{Op: "MoveFileEx", Old: src, New: dst, Err: err}
+			err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+			if err != nil {
+				err = &os.LinkError{Op: "MoveFileEx", Old: src, New: dst, Err: err}
 			}
-			return nil
+			if observeMove != nil {
+				observeMove(err)
+			}
+			return err
 		})
 	}})
 }
