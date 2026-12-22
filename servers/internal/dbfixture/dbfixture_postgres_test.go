@@ -36,6 +36,18 @@ func dropLeakedDatabase(t *testing.T, conn *pgx.Conn, name string) {
 	}
 }
 
+// waitsForSession reports whether a session is queued for an advisory lock that
+// the session with the backend pid blocks. Only a cleanup of the same database
+// asks for that creator's lock, so other tests cannot satisfy it.
+func waitsForSession(ctx context.Context, t *testing.T, conn *pgx.Conn, pid uint32) bool {
+	t.Helper()
+	var waiting bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND $1::int = ANY(pg_blocking_pids(pid)))", int32(pid)).Scan(&waiting); err != nil {
+		t.Fatalf("check for a waiting session: %v", err)
+	}
+	return waiting
+}
+
 // TestPostgresLeakGuardDropsLeftoverDatabase proves that the leak guard drops
 // a database that the normal cleanup left behind, using a session that is
 // still open.
@@ -126,10 +138,17 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 		})
 	}()
 
-	select {
-	case <-done:
-		t.Fatal("cleanup finished while the creator session was still open")
-	case <-time.After(500 * time.Millisecond):
+	// Release the creator only after the server shows the cleanup session in
+	// the lock queue: a cleanup that starts late proves nothing.
+	creatorPID := creator.PgConn().PID()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for !waitsForSession(ctx, t, observer, creatorPID) {
+		select {
+		case <-done:
+			t.Fatalf("cleanup finished without waiting for the creator session: %q", reporter.messages)
+		case <-poll.C:
+		}
 	}
 
 	// The create commits after the cleanup started waiting.
@@ -139,10 +158,14 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 	if !databaseExists(t, observer, name) {
 		t.Fatal("database is missing after the create")
 	}
+	// The cleanup must still wait now that the database exists.
+	if !waitsForSession(ctx, t, observer, creatorPID) {
+		t.Fatal("cleanup stopped waiting before the creator session ended")
+	}
 	select {
 	case <-done:
 		t.Fatal("cleanup finished before the creator session ended")
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 
 	creatorOpen = false
