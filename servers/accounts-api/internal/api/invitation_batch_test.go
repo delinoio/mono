@@ -79,7 +79,6 @@ func TestRunFixtureBatchCancelsStalledCalls(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(releaseHandler)
 	stalled := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		select {
@@ -88,7 +87,10 @@ func TestRunFixtureBatchCancelsStalledCalls(t *testing.T) {
 		case <-release:
 		}
 	}))
+	// Cleanups run in reverse order: registering the release after the server
+	// makes it run first, so Close never waits for a handler that nothing frees.
 	t.Cleanup(stalled.Close)
+	t.Cleanup(releaseHandler)
 
 	servers := []*httptest.Server{normal, stalled}
 	var workersReturned atomic.Int32
