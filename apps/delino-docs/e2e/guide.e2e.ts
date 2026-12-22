@@ -1220,6 +1220,45 @@ describe("small navigation screen links", () => {
   });
 });
 
+// Returns the alpha channel of a computed CSS color. Browsers serialize computed
+// colors as `rgb(r, g, b)`, `rgba(r, g, b, a)`, or the modern space-separated
+// forms such as `rgb(r g b / a)` and `color(srgb r g b / a)`. A color without
+// an alpha component is fully opaque; an unparseable color throws so the test
+// cannot pass on a format it does not understand.
+function computedColorAlpha(color: string): number {
+  const normalized = color.trim().toLowerCase();
+  if (normalized === "transparent") {
+    return 0;
+  }
+  const match = /^(?:rgba?|color)\((.*)\)$/.exec(normalized);
+  if (!match) {
+    throw new Error(`Unrecognized computed color: ${color}`);
+  }
+  const body = match[1];
+  const slash = body.indexOf("/");
+  let alphaText: string | undefined;
+  if (slash >= 0) {
+    alphaText = body.slice(slash + 1).trim();
+  } else if (body.includes(",")) {
+    const parts = body.split(",").map((part) => part.trim());
+    alphaText = parts.length === 4 ? parts[3] : undefined;
+  }
+  if (alphaText === undefined) {
+    return 1;
+  }
+  const alpha = alphaText.endsWith("%")
+    ? parseFloat(alphaText) / 100
+    : parseFloat(alphaText);
+  if (Number.isNaN(alpha)) {
+    throw new Error(`Unrecognized computed color alpha: ${color}`);
+  }
+  return alpha;
+}
+
+function expectVisibleOutlineColor(color: string) {
+  expect(computedColorAlpha(color)).toBeGreaterThan(0);
+}
+
 describe("compact navigation focus", () => {
   const smallTrigger = ".rp-nav-hamburger__sm";
   const mediumTrigger = ".rp-nav-hamburger__md";
@@ -1234,6 +1273,7 @@ describe("compact navigation focus", () => {
       style: style.outlineStyle,
       width: parseFloat(style.outlineWidth),
       offset: parseFloat(style.outlineOffset),
+      color: style.outlineColor,
     };
   }
 
@@ -1288,6 +1328,7 @@ describe("compact navigation focus", () => {
         expect(outline.style).toBe("solid");
         expect(outline.width).toBeGreaterThanOrEqual(2);
         expect(outline.offset).toBeGreaterThan(0);
+        expectVisibleOutlineColor(outline.color);
 
         await browser.keyboard.press("Enter");
         await expect(panel).toBeVisible();
@@ -1300,6 +1341,45 @@ describe("compact navigation focus", () => {
       });
     }
   }
+
+  // Negative control: the color assertion must reject a transparent outline
+  // that still reports a solid style and a nonzero width.
+  test("rejects a transparent keyboard focus outline", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 768, height: 800 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        ".rp-nav-hamburger__sm:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const trigger = browser.locator(smallTrigger);
+    await expect(trigger).toBeVisible();
+    for (let step = 0; step < 8; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          (selector) => document.activeElement?.matches(selector) ?? false,
+          smallTrigger,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    const outline = await browser.evaluate(readOutline, smallTrigger);
+    expect(outline.style).toBe("solid");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(outline.color)).toBe(0);
+    throws(() => expectVisibleOutlineColor(outline.color));
+  });
 
   for (const width of [768, 769]) {
     test(`activates the appearance and language controls at ${width}px`, async ({
@@ -1659,6 +1739,16 @@ async function emulatePreference(
     .toBe(colorScheme);
 }
 
+// The outline of the focused control. The browser runs this in the page.
+function readFocusedOutline() {
+  const style = getComputedStyle(document.activeElement!);
+  return {
+    style: style.outlineStyle,
+    width: parseFloat(style.outlineWidth),
+    color: style.outlineColor,
+  };
+}
+
 describe("appearance switch", () => {
   const widths = [
     { width: 375, menu: ".rp-nav-hamburger__sm" },
@@ -1741,6 +1831,47 @@ describe("appearance switch", () => {
     });
   }
 
+  // Negative control: the color assertion must reject a transparent outline
+  // on the appearance toggle too.
+  test("rejects a transparent appearance focus outline", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        "button.rp-switch-appearance:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const toggle = screen.getByRole("button", "Theme", { exact: true });
+    await expect(toggle).toBeVisible();
+    for (let step = 0; step < 12; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches("button.rp-switch-appearance") ??
+            false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(toggle).toBeFocused();
+
+    const outline = await browser.evaluate(readFocusedOutline);
+    expect(outline.style).toBe("solid");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(outline.color)).toBe(0);
+    throws(() => expectVisibleOutlineColor(outline.color));
+  });
+
   test("follows the appearance that another tab selects", async ({
     app,
     browser,
@@ -1822,14 +1953,10 @@ describe("appearance switch", () => {
 
         const startsDark = colorScheme === "dark";
         await expectAppearance(startsDark);
-        expect(
-          await browser.evaluate(() => {
-            const button = document.activeElement;
-            if (!button) return false;
-            const { outlineStyle, outlineWidth } = getComputedStyle(button);
-            return outlineStyle === "solid" && parseFloat(outlineWidth) >= 2;
-          }),
-        ).toBe(true);
+        const outline = await browser.evaluate(readFocusedOutline);
+        expect(outline.style).toBe("solid");
+        expect(outline.width).toBeGreaterThanOrEqual(2);
+        expectVisibleOutlineColor(outline.color);
 
         await browser.keyboard.press("Enter");
         await expectAppearance(!startsDark);
@@ -1906,6 +2033,9 @@ describe("medium popup in short viewports", () => {
     await browser.setViewport({ width: 800, height });
     await browser.mouse.move(10, 200);
     for (const selector of [".rp-nav-hamburger__md", languages]) {
+      // Wait for the control before the first Tab: the page can still be
+      // rendering after `app.open`, and the popup opens on the first pass.
+      await expect(browser.locator(selector)).toBeVisible();
       for (let step = 0; step < 10; step++) {
         await browser.keyboard.press("Tab");
         if (
@@ -1955,6 +2085,38 @@ describe("medium popup in short viewports", () => {
     };
   };
 
+  // Sends wheel input at the center of the popup and returns the page scroll
+  // position from before the input.
+  async function wheelOverPopup(browser: WebFixtures["browser"]) {
+    const pointer = await browser.evaluate((selector) => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        scrollY: window.scrollY,
+      };
+    }, popup);
+    await browser.mouse.move(pointer.x, pointer.y);
+    await browser.mouse.wheel(0, 400);
+    return pointer.scrollY;
+  }
+
+  const readScroll = (selectors: { popup: string; choices: string }) => {
+    const box = document.querySelector(selectors.popup) as HTMLElement;
+    const links = document.querySelectorAll(selectors.choices);
+    const last = links[links.length - 1] as HTMLElement;
+    const popupRect = box.getBoundingClientRect();
+    const lastRect = last.getBoundingClientRect();
+    return {
+      popupScrolled: box.scrollTop > 0,
+      lastVisible:
+        lastRect.top >= popupRect.top &&
+        lastRect.bottom <= popupRect.bottom + 0.5 &&
+        lastRect.bottom <= window.innerHeight,
+      scrollY: window.scrollY,
+    };
+  };
+
   test("keeps every language choice reachable at 800x300", async ({
     app,
     browser,
@@ -1968,11 +2130,17 @@ describe("medium popup in short viewports", () => {
     expect(before.scrollable).toBe(true);
     expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
 
-    await browser.evaluate((selector) => {
-      const box = document.querySelector(selector) as HTMLElement;
-      box.scrollTop = box.scrollHeight;
-      return null;
-    }, popup);
+    // The last locale starts below the fold of the popup.
+    expect(before.lastVisible).toBe(false);
+
+    // Scroll with real wheel input over the popup, as a visitor would. A
+    // programmatic scrollTop assignment also works when the popup has
+    // `overflow-y: hidden`, so it cannot prove that the popup scrolls.
+    const scrollY = await wheelOverPopup(browser);
+    await expect
+      .poll(() => browser.evaluate(readScroll, { popup, choices }))
+      .toEqual({ popupScrolled: true, lastVisible: true, scrollY });
+
     const after = await browser.evaluate(measure, { popup, choices });
     expect(after.lastLang).toBe("pt-BR");
     expect(after.lastVisible).toBe(true);
@@ -1980,6 +2148,38 @@ describe("medium popup in short viewports", () => {
 
     await browser.locator(`${choices}[hreflang="pt-BR"]`).click();
     await expect(browser.locator("html")).toHaveAttribute("lang", "pt-BR");
+  });
+
+  // Negative control: wheel input must not move a popup that hides its
+  // overflow, although a script can still scroll it.
+  test("does not scroll a hidden-overflow popup with wheel input", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await openLanguages(browser, 300);
+    await browser.evaluate((selector) => {
+      const box = document.querySelector<HTMLElement>(selector)!;
+      box.style.setProperty("overflow-y", "hidden", "important");
+      return null;
+    }, popup);
+
+    await wheelOverPopup(browser);
+    // Wheel scrolling is asynchronous. Give it time to apply before the read.
+    await browser.evaluate(
+      () => new Promise<null>((resolve) => setTimeout(resolve, 500, null)),
+    );
+    const wheeled = await browser.evaluate(readScroll, { popup, choices });
+    expect(wheeled.popupScrolled).toBe(false);
+    expect(wheeled.lastVisible).toBe(false);
+
+    await browser.evaluate((selector) => {
+      const box = document.querySelector(selector) as HTMLElement;
+      box.scrollTop = box.scrollHeight;
+      return null;
+    }, popup);
+    const scripted = await browser.evaluate(readScroll, { popup, choices });
+    expect(scripted.lastVisible).toBe(true);
   });
 
   test("keeps focus and Escape working in a short medium popup", async ({
@@ -2027,15 +2227,18 @@ describe("brand colors", () => {
           throw new Error(`Unsupported color space in ${color}`);
         }
         const scale = color.startsWith("color(") ? 255 : 1;
-        const channels = (color.match(/\d*\.?\d+(?:e-?\d+)?/gi) ?? []).map(
+        // Keep the sign of every component: CSS allows negative components,
+        // and dropping the minus would measure a different color.
+        const channels = (color.match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi) ?? []).map(
           Number,
         );
-        return {
-          r: channels[0]! * scale,
-          g: channels[1]! * scale,
-          b: channels[2]! * scale,
-          a: channels[3] ?? 1,
-        };
+        const [r, g, b] = channels.slice(0, 3).map((value) => value * scale);
+        // The contrast math covers only the sRGB gamut and does no gamut
+        // mapping, so an out-of-gamut color fails instead of being guessed.
+        if ([r, g, b].some((value) => value! < 0 || value! > 255)) {
+          throw new Error(`Unsupported out-of-gamut color ${color}`);
+        }
+        return { r: r!, g: g!, b: b!, a: channels[3] ?? 1 };
       };
       const resolve = (name: string): Rgba => {
         if (
@@ -2467,6 +2670,10 @@ describe("brand colors", () => {
       ...state,
       label: [label.r, label.g, label.b, label.a].join(","),
       buttonStopAlphas: stops.map((stop) => stop.a),
+      buttonInteriorLowest: await readHeroButtonInterior(
+        fixtures,
+        state.effectiveOpacity,
+      ),
       buttonLabelLowest:
         buttonLabelLowest ??
         (await readHeroBackdrop(
@@ -2483,6 +2690,147 @@ describe("brand colors", () => {
           label,
         )),
     };
+  };
+
+  // Samples the colors that the browser actually paints across the hero
+  // button, label hidden, and returns the lowest contrast of the label color
+  // against them. The stop list cannot see colors between stops: their
+  // positions and the interpolation space (for example `in hsl longer hue`)
+  // decide what is painted there.
+  const readHeroButtonInterior = async (
+    { app, browser }: WebFixtures,
+    effectiveOpacity: number,
+  ) => {
+    const { originalStyles, ...sample } = await browser.evaluate(
+      async ({ selector }) => {
+        await document.fonts.ready;
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) {
+          throw new Error("The hero button is missing");
+        }
+        const style = getComputedStyle(element);
+        // Read the label color before the label is hidden: `style` is live.
+        const label = style.color;
+        const rect = element.getBoundingClientRect();
+        // Rounded corners paint the page behind the button. Stay inside them.
+        const radius = Math.min(
+          parseFloat(style.borderTopLeftRadius) || 0,
+          rect.width / 2,
+          rect.height / 2,
+        );
+        const inset = Math.ceil(radius * 0.35) + 1;
+        const hiddenStyles = {
+          color: "transparent",
+          "-webkit-text-fill-color": "transparent",
+          "text-shadow": "none",
+        };
+        const originalStyles = Object.entries(hiddenStyles).map(
+          ([property, value]) => {
+            const original = element.style.getPropertyValue(property);
+            const priority = element.style.getPropertyPriority(property);
+            element.style.setProperty(property, value, "important");
+            return { property, original, priority };
+          },
+        );
+        return {
+          area: {
+            left: rect.left + inset,
+            top: rect.top + inset,
+            right: rect.right - inset,
+            bottom: rect.bottom - inset,
+          },
+          label,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          originalStyles,
+        };
+      },
+      { selector: heroButtonSelector },
+    );
+
+    let screenshot: string;
+    try {
+      screenshot = await app.screenshot("hero-button-interior");
+    } finally {
+      await browser.evaluate(
+        ({ selector, originalStyles }) => {
+          const element = document.querySelector<HTMLElement>(selector);
+          if (!element) {
+            throw new Error("Cannot restore the hero button");
+          }
+          for (const { property, original, priority } of originalStyles) {
+            element.style.setProperty(property, original, priority);
+          }
+          return true;
+        },
+        { selector: heroButtonSelector, originalStyles },
+      );
+    }
+
+    const png = await readFile(screenshot, "base64");
+    return browser.evaluate(
+      async ({ png, area, label, width, height, effectiveOpacity }) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          throw new Error("Cannot sample the hero button: no canvas");
+        }
+        context.drawImage(image, 0, 0);
+        const scaleX = canvas.width / width;
+        const scaleY = canvas.height / height;
+        const left = Math.max(0, Math.ceil(area.left * scaleX));
+        const top = Math.max(0, Math.ceil(area.top * scaleY));
+        const right = Math.min(canvas.width, Math.floor(area.right * scaleX));
+        const bottom = Math.min(
+          canvas.height,
+          Math.floor(area.bottom * scaleY),
+        );
+        if (right <= left || bottom <= top) {
+          throw new Error("The hero button interior is not in the screenshot");
+        }
+        const { data } = context.getImageData(
+          left,
+          top,
+          right - left,
+          bottom - top,
+        );
+        // The label fades with the button and with every ancestor.
+        const parsed = kit.parse(label);
+        const text = { ...parsed, a: parsed.a * effectiveOpacity };
+        let lowest = Infinity;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] !== 255) {
+            throw new Error("A hero button pixel is translucent");
+          }
+          const paint = { r: data[i]!, g: data[i + 1]!, b: data[i + 2]!, a: 1 };
+          lowest = Math.min(lowest, kit.ratio(kit.over(text, paint), paint));
+        }
+        return lowest;
+      },
+      { png, ...sample, effectiveOpacity },
+    );
+  };
+
+  // The stops alone can pass while a color between them fails, so the painted
+  // interior must pass too.
+  const expectReadableHeroButton = (
+    state: { buttonLabelLowest: number; buttonInteriorLowest: number },
+    phase: string,
+  ) => {
+    expect(
+      state.buttonLabelLowest,
+      `Hero button gradient stop contrast (${phase})`,
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      state.buttonInteriorLowest,
+      `Hero button interior contrast (${phase})`,
+    ).toBeGreaterThanOrEqual(4.5);
   };
 
   const expectOpaqueHeroButtonStops = (alphas: number[], phase: string) => {
@@ -2848,6 +3196,63 @@ describe("brand colors", () => {
     });
   }
 
+  describe("color component parser", () => {
+    const readColor = (browser: WebFixtures["browser"], color: string) =>
+      browser.evaluate((color) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        return kit.parse(color);
+      }, color);
+
+    test("keeps the sign of components and rejects out-of-gamut colors", async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(installColorKit());
+
+      for (const color of ["rgb(0, 204, 0)", "color(srgb 0 0.8 0)"]) {
+        expect(await readColor(browser, color)).toEqual({
+          r: 0,
+          g: 204,
+          b: 0,
+          a: 1,
+        });
+      }
+      for (const color of [
+        "rgba(0, 204, 0, 0.5)",
+        "color(srgb 0 8e-1 0 / 0.5)",
+      ]) {
+        expect(await readColor(browser, color)).toEqual({
+          r: 0,
+          g: 204,
+          b: 0,
+          a: 0.5,
+        });
+      }
+      // None of these may be measured as the in-gamut color without the sign.
+      for (const color of [
+        "color(srgb 0 -0.8 0)",
+        "color(srgb 0 -8e-1 0 / 0.5)",
+        "rgb(0, -204, 0)",
+        "color(srgb 1.2 0 0)",
+      ]) {
+        await rejects(
+          readColor(browser, color),
+          /Unsupported out-of-gamut color/,
+        );
+      }
+      await rejects(
+        browser.evaluate(() => {
+          const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+          return kit.stops(
+            "linear-gradient(color(srgb 0 -0.8 0), rgb(18, 18, 18))",
+          );
+        }),
+        /Unsupported out-of-gamut color/,
+      );
+    });
+  });
+
   describe("gradient stop reader", () => {
     const mixed =
       "linear-gradient(rgb(44, 71, 216), oklab(1 0 0) 50%, rgb(91, 104, 230))";
@@ -3089,7 +3494,7 @@ describe("brand colors", () => {
       expect(hero.label).toBe("255,255,255,1");
       expect(hero.effectiveOpacity).toBe(1);
       expectOpaqueHeroButtonStops(hero.buttonStopAlphas, "rest");
-      expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
+      expectReadableHeroButton(hero, "rest");
     });
 
     test(`keeps the hero button opaque through hover in ${mode} mode`, async ({
@@ -3142,11 +3547,76 @@ describe("brand colors", () => {
           `Hero button effective opacity (${phase})`,
         ).toBe(1);
         expectOpaqueHeroButtonStops(state.buttonStopAlphas, phase);
-        expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
+        expectReadableHeroButton(state, phase);
         expect(state.buttonTransition).toBe("box-shadow");
       }
       expect(hovered.buttonShadow).not.toBe(rest.buttonShadow);
       expect(left.buttonShadow).toBe(rest.buttonShadow);
+    });
+
+    test(`measures hero button colors between gradient stops in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      // The development server renders the home page on the client.
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      await setBrandMode(browser, mode === "dark");
+      const action = screen.getByRole("link", "Get started");
+      await expect(action).toBeVisible();
+      const readHero = () => readHeroButtonContrast({ app, browser });
+      // Both gradients share opaque endpoints that pass 4.5:1 against the
+      // white label. Their stops are not central, so a center-only sample
+      // sees the solid end color.
+      const endpoints = "rgb(204, 0, 0) 10%, rgb(0, 0, 204) 30%";
+      const setGradient = (interpolation: string) =>
+        browser.evaluate(
+          ({ selector, image }) => {
+            const id = "hero-button-interior-fixture";
+            let style = document.getElementById(id);
+            if (!style) {
+              style = document.createElement("style");
+              style.id = id;
+              document.head.append(style);
+            }
+            style.textContent = `${selector} { background-image: ${image} !important; }`;
+            return getComputedStyle(document.querySelector(selector)!)
+              .backgroundImage;
+          },
+          {
+            selector: heroButtonSelector,
+            image: `linear-gradient(to right ${interpolation}, ${endpoints})`,
+          },
+        );
+
+      for (const phase of ["rest", "hover"] as const) {
+        const hovered = phase === "hover";
+        if (hovered) {
+          await action.hover();
+        }
+
+        // The browser must have applied the fixture, not the stock gradient.
+        const hslImage = await setGradient("in hsl longer hue");
+        expect(hslImage, phase).toContain("linear-gradient");
+        expect(hslImage, phase).toContain("rgb(204, 0, 0) 10%");
+        const hsl = await readHero();
+        expect(hsl.buttonHovered).toBe(hovered);
+        // Endpoint-only measurement passes, but the green interior fails.
+        expect(hsl.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+        expect(hsl.buttonInteriorLowest, phase).toBeLessThan(4.5);
+        throws(
+          () => expectReadableHeroButton(hsl, phase),
+          /Hero button interior contrast/,
+        );
+
+        const srgbImage = await setGradient("in srgb");
+        expect(srgbImage, phase).toContain("rgb(204, 0, 0) 10%");
+        expect(srgbImage, phase).not.toBe(hslImage);
+        const srgb = await readHero();
+        expectReadableHeroButton(srgb, phase);
+      }
     });
 
     test(`detects a faded ancestor of the hero button in ${mode} mode`, async ({
