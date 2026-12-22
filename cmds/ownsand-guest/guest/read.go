@@ -31,13 +31,20 @@ const (
 	ExpiredMemory = 30 * time.Minute
 )
 
+// agentCallLimit is the longest that the device agent holds one read call: the
+// absolute lifetime of a peer-to-peer session of the data path contract. The
+// stream deadline of a relay grant is shorter.
+const agentCallLimit = time.Hour
+
 // inheritedMarkerRetention is how long a helper keeps a read_id marker that it
 // found at start, counted from the start or from the last end of a call for
-// that read_id, on the helper's own elapsed time. The device agent keeps a
-// read record for OperationRetention after its last call ended and removes it
-// in a periodic sweep, so the helper doubles that time: the extra time covers
-// the sweep and an interrupted call that the agent releases after the start.
-const inheritedMarkerRetention = 2 * OperationRetention
+// that read_id, on the helper's own elapsed time. A call that the start of the
+// helper interrupted can stay open on the device agent, without any call to
+// this helper, until the agent ends its stream (at most agentCallLimit later).
+// The agent then keeps the read record for OperationRetention and removes it in
+// a periodic sweep, so the helper adds that time twice: the extra time covers
+// the sweep.
+const inheritedMarkerRetention = agentCallLimit + 2*OperationRetention
 
 // snapshotCopyChunk is how many bytes one copy step moves before the worker
 // checks whether the manager was closed. The step is a LimitedReader copy, so

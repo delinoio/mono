@@ -307,6 +307,27 @@ func TestReadInheritedMarkerRetentionRestartsAtCallEnd(t *testing.T) {
 	requireMarker(t, second, "retried", false)
 }
 
+// The agent can hold an interrupted read call open until the end of its stream
+// while no call reaches the replacement, and resume the read_id after that. The
+// marker must still be there.
+func TestReadInheritedMarkerOutlastsAnAgentHeldCall(t *testing.T) {
+	t.Parallel()
+	r := newRestartableReads(t)
+	src := filepath.Join(t.TempDir(), "data")
+	writeVersion(t, src, "version-a")
+	first := r.start()
+	beginReady(t, first, "held", src)
+	first.close(readCloseGrace)
+
+	writeVersion(t, src, "version-b")
+	second := r.start()
+	// The agent releases the call at its stream limit, keeps the record for
+	// OperationRetention, and the caller resumes just before that ends.
+	r.sweepAfter(second, agentCallLimit+OperationRetention)
+	requireMarker(t, second, "held", true)
+	requireResumeAborted(t, second, "held", src)
+}
+
 // Markers of the previous helper version are empty. They are supported like the
 // others: kept at start and removed after the inherited retention.
 func TestReadEmptyMarkerOfThePreviousVersionExpiresAfterStart(t *testing.T) {
