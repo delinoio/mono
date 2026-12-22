@@ -14,6 +14,22 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
+// observeLocalWipe returns a host clean-up observation that records, at the
+// moment of the clean-up call, whether the local data of the reset is already
+// gone: the marker, the VM directory (which holds the launch record) and its
+// launch record. The clean-up must run after the local reset.
+func observeLocalWipe(t *testing.T, dir, record string) func() {
+	t.Helper()
+	return func() {
+		t.Helper()
+		for _, path := range []string{filepath.Join(dir, "marker"), filepath.Join(dir, store.VMsDir), record} {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("host cleanup ran before the local reset removed %s: %v", path, err)
+			}
+		}
+	}
+}
+
 func TestResetPreservesStateWhenLaunchRecordCannotBeVerified(t *testing.T) {
 	dir := enrolledStateDir(t)
 	t.Setenv(config.EnvRuntime, "firecracker")
@@ -81,8 +97,8 @@ func writeStaleLaunchRecord(t *testing.T, dir, id string) string {
 func TestResetRunsHostCleanupAfterVerifiedStop(t *testing.T) {
 	dir := enrolledStateDir(t)
 	t.Setenv(config.EnvRuntime, "firecracker")
-	calls := stubCleanupHost(t, nil)
-	writeStaleLaunchRecord(t, dir, "sb1")
+	record := writeStaleLaunchRecord(t, dir, "sb1")
+	calls := stubCleanupHostObserving(t, nil, observeLocalWipe(t, dir, record))
 
 	var out, errb bytes.Buffer
 	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitOK {
@@ -102,8 +118,8 @@ func TestResetRunsHostCleanupAfterVerifiedStop(t *testing.T) {
 func TestResetHostFailureAfterVerifiedStopStillDeletesLocalData(t *testing.T) {
 	dir := enrolledStateDir(t)
 	t.Setenv(config.EnvRuntime, "firecracker")
-	calls := stubCleanupHost(t, errors.New("nft: operation not permitted"))
-	writeStaleLaunchRecord(t, dir, "sb1")
+	record := writeStaleLaunchRecord(t, dir, "sb1")
+	calls := stubCleanupHostObserving(t, errors.New("nft: operation not permitted"), observeLocalWipe(t, dir, record))
 
 	var out, errb bytes.Buffer
 	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
