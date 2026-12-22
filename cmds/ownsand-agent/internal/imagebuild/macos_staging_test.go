@@ -240,6 +240,11 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 			if _, err := os.Stat(build); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staging stat error = %v, want os.ErrNotExist", err)
 			}
+			// Cleanup is limited to staging: the sibling image stays unchanged.
+			sibling := filepath.Join(build+"-other", images.MacOSDisk)
+			if got, err := os.ReadFile(sibling); err != nil || string(got) != "preserve" {
+				t.Fatalf("sibling disk = %q, %v", got, err)
+			}
 		})
 	}
 }

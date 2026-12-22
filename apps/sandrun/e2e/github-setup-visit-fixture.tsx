@@ -23,6 +23,16 @@ import { MockAuthProvider } from "../src/auth.tsx";
 import { AuthMode } from "../src/config.ts";
 import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 
+/**
+ * The shared all-pages organizations entry that `useOrganizations` reads, as
+ * the tests need to see it. `organizations` is null while the entry has no data.
+ */
+type OrganizationsCacheState = {
+  status: string | null;
+  fetchStatus: string | null;
+  organizations: { organizationId: string; callerRole: Role }[] | null;
+};
+
 declare global {
   interface Window {
     githubSetupVisit: {
@@ -35,6 +45,7 @@ declare global {
       listCalls: number;
       showOnlyOrganizations: (ids: string[]) => void;
       refreshOrganizations: () => Promise<void>;
+      organizationsCacheState: () => OrganizationsCacheState;
       holdOrganizationList: () => void;
       releaseOrganizationList: (fail: boolean) => void;
     };
@@ -90,6 +101,28 @@ const fixture = {
         cardinality: undefined,
       }),
     });
+  },
+  organizationsCacheState(): OrganizationsCacheState {
+    // Use the exact key of `useOrganizations`, including the transport scope.
+    const state = queryClient.getQueryState<
+      { organizationId: string; callerRole: Role }[]
+    >([
+      ...createConnectQueryKey({
+        schema: OrganizationService.method.listOrganizations,
+        cardinality: "finite",
+        transport,
+      }),
+      "all-pages",
+    ]);
+    return {
+      status: state?.status ?? null,
+      fetchStatus: state?.fetchStatus ?? null,
+      organizations:
+        state?.data?.map(({ organizationId, callerRole }) => ({
+          organizationId,
+          callerRole,
+        })) ?? null,
+    };
   },
   holdOrganizationList() {
     organizationListGate = new Promise<boolean>((resolve) => {

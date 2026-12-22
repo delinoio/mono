@@ -493,8 +493,10 @@ func operatorMessage(req *work.Request) string {
 // ended; other failures do not hold the release.
 // The release returns the session to the queue at once. Devin documents no
 // release status codes: a 2xx and a 404 count as done, other 4xx answers
-// except 429 also count as done (the claim is not SandRun's), and 429 and
-// 5xx keep the claim for a retry.
+// except 429 also count as done (the claim is not SandRun's), and 429, 5xx
+// and an unresolved 3xx keep the claim for a retry. A redirect that would
+// change the release POST to another method is not followed, so it is an
+// unresolved 3xx.
 func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *agent.Claim, req *work.Request) (bool, error) {
 	c, err := v.api(ctx, in)
 	if err != nil {
@@ -560,6 +562,9 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 			v.log.WarnContext(ctx, "devin_operator_message_mark_failed", slog.String("request_id", req.ID), slog.Any("error", err))
 		}
 	}
+	// Only a success of the release POST confirms the release, so a redirect
+	// must not turn it into a GET.
+	c.KeepRedirectMethod = true
 	err = c.Do(ctx, "release", http.MethodPost, base+"/release", nil, map[string]string{"acceptor_id": cl.WorkerID}, nil)
 	st := vendorhttp.Status(err)
 	switch {

@@ -23,6 +23,9 @@ const (
 	binaryBuildTimeout = 10 * time.Minute
 	// Enrollment only talks to the in-process fake control plane.
 	binaryEnrollTimeout = time.Minute
+	// binaryEnrollCleanupAllowance is the part of the test deadline that stays
+	// free for the test cleanups when enrollment fails.
+	binaryEnrollCleanupAllowance = 10 * time.Second
 	// binarySetupWaitDelay bounds how long Wait keeps draining the output pipe
 	// after the child exits or is killed by the deadline. Without it, a
 	// grandchild that inherited the pipe keeps the test blocked.
@@ -130,11 +133,7 @@ func TestRunBinarySetupCommand(t *testing.T) {
 		out, err := runBinarySetupCommand(t.Context(), "build ownsand-guest", bound, waitDelay, setupHelperEnv(setupHelperOrphan), nil, os.Args[0], helper...)
 		elapsed := time.Since(start)
 		// Stop the grandchild before any assertion can end the test.
-		if _, pid, ok := strings.Cut(strings.TrimSpace(string(out)), "grandchild pid "); ok {
-			if n, convErr := strconv.Atoi(strings.Fields(pid)[0]); convErr == nil {
-				t.Cleanup(func() { _ = syscall.Kill(n, syscall.SIGKILL) })
-			}
-		}
+		killSetupGrandchild(t, string(out))
 		if !errors.Is(err, exec.ErrWaitDelay) || !strings.HasPrefix(err.Error(), "build ownsand-guest: output pipe stayed open "+waitDelay.String()) {
 			t.Fatalf("error %v, want a WaitDelay error naming the stage\n%s", err, out)
 		}
@@ -142,4 +141,58 @@ func TestRunBinarySetupCommand(t *testing.T) {
 			t.Fatalf("returned after %s, want between %s and %s", elapsed, waitDelay, bound)
 		}
 	})
+
+	t.Run("stalled enrollment names the stage", func(t *testing.T) {
+		start := time.Now()
+		err := runBinaryEnrollment(t.Context(), timeout, waitDelay, setupHelperEnv(setupHelperStall), "http://127.0.0.1:0", append([]string{os.Args[0]}, helper...)...)
+		elapsed := time.Since(start)
+		if err == nil || !strings.HasPrefix(err.Error(), "enroll: did not finish within "+timeout.String()) {
+			t.Fatalf("error %v, want a deadline error naming the enrollment stage", err)
+		}
+		if elapsed < timeout || elapsed > bound {
+			t.Fatalf("returned after %s, want between %s and %s", elapsed, timeout, bound)
+		}
+	})
+
+	t.Run("inherited output pipe cannot hold enrollment", func(t *testing.T) {
+		start := time.Now()
+		err := runBinaryEnrollment(t.Context(), bound, waitDelay, setupHelperEnv(setupHelperOrphan), "http://127.0.0.1:0", append([]string{os.Args[0]}, helper...)...)
+		elapsed := time.Since(start)
+		// The error carries the captured output, so it holds the grandchild PID.
+		if err != nil {
+			killSetupGrandchild(t, err.Error())
+		}
+		if !errors.Is(err, exec.ErrWaitDelay) || !strings.HasPrefix(err.Error(), "enroll: output pipe stayed open "+waitDelay.String()) {
+			t.Fatalf("error %v, want a WaitDelay error naming the enrollment stage", err)
+		}
+		if elapsed < waitDelay || elapsed > bound {
+			t.Fatalf("returned after %s, want between %s and %s", elapsed, waitDelay, bound)
+		}
+	})
+}
+
+// killSetupGrandchild stops the grandchild that the orphan helper reported.
+func killSetupGrandchild(t *testing.T, output string) {
+	t.Helper()
+	if _, pid, ok := strings.Cut(output, "grandchild pid "); ok {
+		if n, err := strconv.Atoi(strings.Fields(pid)[0]); err == nil {
+			t.Cleanup(func() { _ = syscall.Kill(n, syscall.SIGKILL) })
+		}
+	}
+}
+
+func TestBinaryEnrollBudget(t *testing.T) {
+	if got := binaryEnrollBudget(time.Time{}, false); got != binaryEnrollTimeout {
+		t.Errorf("without a deadline: %s, want %s", got, binaryEnrollTimeout)
+	}
+	if got := binaryEnrollBudget(time.Now().Add(time.Hour), true); got != binaryEnrollTimeout {
+		t.Errorf("distant deadline: %s, want %s", got, binaryEnrollTimeout)
+	}
+	reserved := binaryEnrollCleanupAllowance + binarySetupWaitDelay
+	if got := binaryEnrollBudget(time.Now().Add(reserved+20*time.Second), true); got <= 0 || got > 20*time.Second {
+		t.Errorf("near deadline: %s, want at most 20s and more than 0", got)
+	}
+	if got := binaryEnrollBudget(time.Now().Add(reserved/2), true); got != 0 {
+		t.Errorf("deadline inside the reserve: %s, want 0", got)
+	}
 }

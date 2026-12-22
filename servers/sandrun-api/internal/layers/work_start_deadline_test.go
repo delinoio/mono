@@ -3,9 +3,7 @@
 package layers_test
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -152,109 +151,182 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 // TestStartTimeoutWriteRetry checks that a rejected start-timeout transaction
 // leaves the runner in CREATING and the driver waits one poll interval before
 // the retry instead of spinning, without a status RPC after the deadline.
+//
+// The cadence is measured inside the database, from the end of one rejected
+// attempt to the start of the next, so neither the time at which the test
+// observes the retry nor the duration of the rejected write can change it. See
+// startFailureProbe.
 func TestStartTimeoutWriteRetry(t *testing.T) {
 	t.Parallel()
-	const poll = 2 * time.Second
-	fake := ownsandfake.New()
-	timing := testenv.FastWorkTiming()
-	timing.SandboxPoll = poll
-	w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, WorkTiming: &timing})
-	var creates atomic.Int32
-	fake.SetCreateHook(func(context.Context) error {
-		// Prevent replacement sandboxes once the first attempt fails.
-		if creates.Add(1) > 1 {
-			return connect.NewWireError(connect.CodeUnavailable, errors.New("fixture allows one sandbox"))
-		}
-		w.env.Clock.Advance(timing.StartTimeout)
-		return nil
-	})
-	ctx := t.Context()
-	pool := w.env.DB.Pool
-	const failure = "injected start failure write rejection"
-	_, err := pool.Exec(ctx, fmt.Sprintf(`
+	const poll = time.Second
+	for _, tc := range []struct {
+		name string
+		// driverPoll is the interval that the driver waits between attempts.
+		driverPoll time.Duration
+		// failureDelay is how long each rejected write takes.
+		failureDelay time.Duration
+		// observeDelay is how long the test waits after it sees the first retry
+		// before it reads the measurement. A slow observer sees later rejections.
+		observeDelay time.Duration
+		// wantShort marks a mutation check: the driver waits less than poll,
+		// so the measurement must report a violation.
+		wantShort bool
+	}{
+		{name: "configured interval", driverPoll: poll, failureDelay: poll / 4},
+		{name: "configured interval observed after another rejection", driverPoll: poll, failureDelay: poll / 4, observeDelay: 3 * poll / 2},
+		// The second rejected write alone takes longer than poll. A measurement
+		// that includes it, like the gap between two failure log lines, would
+		// accept this wait.
+		{name: "shortened interval with a slow rejected write", driverPoll: poll / 2, failureDelay: 3 * poll / 2, wantShort: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			timing := testenv.FastWorkTiming()
+			timing.SandboxPoll = tc.driverPoll
+			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake, WorkTiming: &timing})
+			var creates atomic.Int32
+			fake.SetCreateHook(func(context.Context) error {
+				// Prevent replacement sandboxes once the first attempt fails.
+				if creates.Add(1) > 1 {
+					return connect.NewWireError(connect.CodeUnavailable, errors.New("fixture allows one sandbox"))
+				}
+				w.env.Clock.Advance(timing.StartTimeout)
+				return nil
+			})
+			ctx := t.Context()
+			pool := w.env.DB.Pool
+			const failure = "injected start failure write rejection"
+			probe := installStartFailureProbe(t, pool, failure, tc.failureDelay)
+
+			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+			session := w.createSession(t, w.env.User(w.org.Member), profileID)
+			requestID := session.GetDevSessionId()
+			eventually(t, "the first rejected timeout write", func() bool {
+				return strings.Contains(w.env.Logs.String(), failure)
+			})
+			var runnerID string
+			if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
+				t.Fatalf("state after rejected timeout write = %s, want CREATING", got)
+			}
+			eventually(t, "the retried timeout write", func() bool {
+				attempts, _, _ := probe.read(t)
+				return attempts >= 2
+			})
+			time.Sleep(tc.observeDelay)
+			_, shortest, ok := probe.read(t)
+			if !ok {
+				t.Fatal("the probe recorded a retry without a gap")
+			}
+			err := checkRetryWait(shortest, poll)
+			if tc.wantShort && err == nil {
+				t.Fatalf("a driver that waits %v between attempts passed the %v cadence check (shortest gap %v)", tc.driverPoll, poll, shortest)
+			}
+			if !tc.wantShort && err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := pool.Exec(ctx, "DROP TRIGGER reject_start_failure ON runners"); err != nil {
+				t.Fatal(err)
+			}
+			w.l.Engine.RunnerChanged(runnerID)
+			eventually(t, "runner failed with START_FAILED", func() bool {
+				r := w.runner(t, runnerID)
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+					r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
+			})
+			eventually(t, "sandbox deleted", func() bool { return fake.Active(w.osOrg) == 0 })
+			w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_QUEUED)
+			if got := fake.Calls("GetSandbox"); got != 0 {
+				t.Fatalf("expired runner issued %d GetSandbox calls, want 0", got)
+			}
+		})
+	}
+}
+
+// checkRetryWait reports whether the shortest observed wait between a rejected
+// start-failure write and the next attempt reaches the configured interval.
+func checkRetryWait(shortest, want time.Duration) error {
+	if shortest < want {
+		return fmt.Errorf("the driver retried the rejected timeout write %v after the previous attempt ended, want at least the %v poll interval", shortest, want)
+	}
+	return nil
+}
+
+// startFailureProbe reads what the trigger of installStartFailureProbe
+// recorded about the attempts that it rejected.
+type startFailureProbe struct {
+	pool *pgxpool.Pool
+}
+
+// installStartFailureProbe rejects every start-failure write of a runner
+// (CREATING to FAILED) after it waits delay, and records the cadence of the
+// attempts in the database.
+//
+// A rejected transaction rolls back, so a table cannot hold the attempt times,
+// and the driver logs only after the transaction returns. A sequence is not
+// transactional, so its value survives the rollback. The trigger keeps three:
+//   - start_failure_attempts counts the attempts when they start;
+//   - start_failure_last_end holds when the latest attempt ended (as
+//     microseconds since the Unix epoch, taken from the database clock);
+//   - start_failure_shortest_gap holds the smallest time from the end of one
+//     attempt to the start of the next, which is the wait of the driver.
+//
+// The database computes the gap, so the test goroutine can read it at any time
+// and the delay of the rejected write does not enter the measurement.
+func installStartFailureProbe(t *testing.T, pool *pgxpool.Pool, failure string, delay time.Duration) startFailureProbe {
+	t.Helper()
+	const micros = "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+	_, err := pool.Exec(t.Context(), fmt.Sprintf(`
+		CREATE SEQUENCE start_failure_attempts;
+		CREATE SEQUENCE start_failure_last_end MINVALUE 0 START 0;
+		CREATE SEQUENCE start_failure_shortest_gap MINVALUE 0 START 0;
 		CREATE FUNCTION reject_start_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE
+			began bigint := %[1]s;
+			previous_end bigint;
+			has_previous boolean;
+			shortest bigint;
+			has_shortest boolean;
 		BEGIN
-			RAISE EXCEPTION '%s';
+			SELECT last_value, is_called INTO previous_end, has_previous FROM start_failure_last_end;
+			IF has_previous THEN
+				SELECT last_value, is_called INTO shortest, has_shortest FROM start_failure_shortest_gap;
+				IF NOT has_shortest OR began - previous_end < shortest THEN
+					PERFORM setval('start_failure_shortest_gap', began - previous_end);
+				END IF;
+			END IF;
+			PERFORM nextval('start_failure_attempts');
+			PERFORM pg_sleep(%[2]f);
+			PERFORM setval('start_failure_last_end', %[1]s);
+			RAISE EXCEPTION '%[3]s';
 		END;
 		$$;
 		CREATE TRIGGER reject_start_failure BEFORE UPDATE OF state ON runners
-		FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
-		EXECUTE FUNCTION reject_start_failure();`, failure,
+		FOR EACH ROW WHEN (OLD.state = %[4]d AND NEW.state = %[5]d)
+		EXECUTE FUNCTION reject_start_failure();`, micros, delay.Seconds(), failure,
 		sandrunv1.RunnerState_RUNNER_STATE_CREATING, sandrunv1.RunnerState_RUNNER_STATE_FAILED))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
-	session := w.createSession(t, w.env.User(w.org.Member), profileID)
-	requestID := session.GetDevSessionId()
-	eventually(t, "the first rejected timeout write", func() bool {
-		return strings.Contains(w.env.Logs.String(), failure)
-	})
-	// A driver that retried at once would log many rejections in this window.
-	time.Sleep(poll / 2)
-	if got := strings.Count(w.env.Logs.String(), "runner_start_failure_update_failed"); got != 1 {
-		t.Fatalf("rejected timeout writes within %v = %d, want 1 before the poll interval elapses", poll/2, got)
-	}
-	var runnerID string
-	if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
-		t.Fatal(err)
-	}
-	if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
-		t.Fatalf("state after rejected timeout write = %s, want CREATING", got)
-	}
-	// The window above only proves the absence of a second rejection until
-	// poll/2. Anchor the retry to the first rejection: the driver must wait the
-	// whole poll interval before it tries the write again. The rejected
-	// transaction rolls back, so the trigger cannot record the attempt time;
-	// the driver's structured log line carries it instead.
-	eventually(t, "the retried timeout write", func() bool {
-		return len(startFailureRejections(t, w.env.Logs.String())) >= 2
-	})
-	rejections := startFailureRejections(t, w.env.Logs.String())
-	if gap := rejections[1].Sub(rejections[0]); gap < poll {
-		t.Fatalf("consecutive rejected timeout writes were %v apart, want at least the %v poll interval", gap, poll)
-	}
-
-	if _, err := pool.Exec(ctx, "DROP TRIGGER reject_start_failure ON runners"); err != nil {
-		t.Fatal(err)
-	}
-	w.l.Engine.RunnerChanged(runnerID)
-	eventually(t, "runner failed with START_FAILED", func() bool {
-		r := w.runner(t, runnerID)
-		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
-			r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
-	})
-	eventually(t, "sandbox deleted", func() bool { return fake.Active(w.osOrg) == 0 })
-	w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_QUEUED)
-	if got := fake.Calls("GetSandbox"); got != 0 {
-		t.Fatalf("expired runner issued %d GetSandbox calls, want 0", got)
-	}
+	return startFailureProbe{pool: pool}
 }
 
-// startFailureRejections returns the log time of each rejected start-failure
-// write, in log order.
-func startFailureRejections(t *testing.T, logs string) []time.Time {
+// read returns the number of attempts that started and the smallest gap from
+// the end of an attempt to the start of the next. ok is false until a second
+// attempt started.
+func (p startFailureProbe) read(t *testing.T) (attempts int64, shortest time.Duration, ok bool) {
 	t.Helper()
-	var times []time.Time
-	scanner := bufio.NewScanner(strings.NewReader(logs))
-	scanner.Buffer(nil, 1<<20)
-	for scanner.Scan() {
-		var line struct {
-			Time time.Time `json:"time"`
-			Msg  string    `json:"msg"`
-		}
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
-			t.Fatalf("decode log line %q: %v", scanner.Text(), err)
-		}
-		if line.Msg == "runner_start_failure_update_failed" {
-			times = append(times, line.Time)
-		}
-	}
-	if err := scanner.Err(); err != nil {
+	var gap int64
+	if err := p.pool.QueryRow(t.Context(), `
+		SELECT (SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM start_failure_attempts),
+			(SELECT last_value FROM start_failure_shortest_gap), (SELECT is_called FROM start_failure_shortest_gap)`).Scan(&attempts, &gap, &ok); err != nil {
 		t.Fatal(err)
 	}
-	return times
+	return attempts, time.Duration(gap) * time.Microsecond, ok
 }
 
 func TestRunnerTransitionWriteRetry(t *testing.T) {

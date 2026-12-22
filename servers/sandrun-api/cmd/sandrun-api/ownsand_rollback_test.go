@@ -169,24 +169,64 @@ func TestOwnSandRollbackReturnsWhileStartupPreconnectStalls(t *testing.T) {
 
 // TestRollbackAndServerDeriveTheSameDatabaseTarget checks that the helper and
 // the server read the same primary and direct URLs for the same environment.
+// Each case lists the database name that pgx must derive, so a fixture that
+// both entry points reject or misread cannot pass on agreement alone. The
+// direct URL is the primary URL with application_name=direct added to its
+// query: "?" for a URL without a query, "&" for one with a query, and the ASCII
+// padding stays outside the whole URL.
 func TestRollbackAndServerDeriveTheSameDatabaseTarget(t *testing.T) {
 	t.Parallel()
 
+	const (
+		directApplicationName = "direct"
+		nbsp                  = "\u00a0"
+		ideographicSpace      = "\u3000"
+	)
 	secretKeys := "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32))
-	for _, tc := range []struct{ name, value string }{
-		{"plain", "postgres://sandrun@db.example/sandrun"},
-		{"ASCII padding", " \t\r\n\v\fpostgres://sandrun@db.example/sandrun \n"},
-		{"percent-encoded space", "postgres://sandrun@db.example/sandrun%20"},
-		{"raw trailing non-breaking space", "postgres://sandrun@db.example/?dbname=sandrun "},
-		{"percent-encoded trailing non-breaking space", "postgres://sandrun@db.example/?dbname=sandrun%C2%A0"},
-		{"trailing ideographic space", "postgres://sandrun@db.example/?dbname=sandrun　"},
+	for _, tc := range []struct{ name, value, directValue, wantDatabase string }{
+		{
+			"plain",
+			"postgres://sandrun@db.example/sandrun",
+			"postgres://sandrun@db.example/sandrun?application_name=direct",
+			"sandrun",
+		},
+		{
+			"ASCII padding",
+			" \t\r\n\v\fpostgres://sandrun@db.example/sandrun \n",
+			" \t\r\n\v\fpostgres://sandrun@db.example/sandrun?application_name=direct \n",
+			"sandrun",
+		},
+		{
+			"percent-encoded space",
+			"postgres://sandrun@db.example/sandrun%20",
+			"postgres://sandrun@db.example/sandrun%20?application_name=direct",
+			"sandrun ",
+		},
+		{
+			"raw trailing non-breaking space",
+			"postgres://sandrun@db.example/?dbname=sandrun" + nbsp,
+			"postgres://sandrun@db.example/?dbname=sandrun" + nbsp + "&application_name=direct",
+			"sandrun" + nbsp,
+		},
+		{
+			"percent-encoded trailing non-breaking space",
+			"postgres://sandrun@db.example/?dbname=sandrun%C2%A0",
+			"postgres://sandrun@db.example/?dbname=sandrun%C2%A0&application_name=direct",
+			"sandrun" + nbsp,
+		},
+		{
+			"trailing ideographic space",
+			"postgres://sandrun@db.example/?dbname=sandrun" + ideographicSpace,
+			"postgres://sandrun@db.example/?dbname=sandrun" + ideographicSpace + "&application_name=direct",
+			"sandrun" + ideographicSpace,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			env := map[string]string{
 				config.EnvDatabaseURL:       tc.value,
-				config.EnvDirectDatabaseURL: tc.value + "&application_name=direct",
+				config.EnvDirectDatabaseURL: tc.directValue,
 				config.EnvLogtoIssuer:       "https://tenant.logto.app/oidc",
 				config.EnvSecretKeys:        secretKeys,
 			}
@@ -203,18 +243,37 @@ func TestRollbackAndServerDeriveTheSameDatabaseTarget(t *testing.T) {
 				t.Fatalf("rollback = %q and %q, server = %q and %q",
 					databaseURL, directURL, cfg.DatabaseURL, cfg.DirectDatabaseURL)
 			}
-			for _, pair := range [][2]string{{databaseURL, cfg.DatabaseURL}, {directURL, cfg.DirectDatabaseURL}} {
-				rollbackCfg, rollbackErr := pgxpool.ParseConfig(pair[0])
-				serverCfg, serverErr := pgxpool.ParseConfig(pair[1])
-				if (rollbackErr == nil) != (serverErr == nil) {
-					t.Fatalf("rollback parse error %v, server parse error %v", rollbackErr, serverErr)
+			for _, target := range []struct {
+				name                 string
+				rollback, server     string
+				wantApplicationName  string
+				checkApplicationName bool
+			}{
+				{"primary", databaseURL, cfg.DatabaseURL, "", false},
+				{"direct", directURL, cfg.DirectDatabaseURL, directApplicationName, true},
+			} {
+				rollbackCfg, rollbackErr := pgxpool.ParseConfig(target.rollback)
+				if rollbackErr != nil {
+					t.Fatalf("%s: rollback URL does not parse: %v", target.name, rollbackErr)
 				}
-				if rollbackErr == nil && rollbackCfg.ConnConfig.ConnString() != serverCfg.ConnConfig.ConnString() {
-					t.Fatalf("rollback target differs from server target")
+				serverCfg, serverErr := pgxpool.ParseConfig(target.server)
+				if serverErr != nil {
+					t.Fatalf("%s: server URL does not parse: %v", target.name, serverErr)
 				}
-				if rollbackErr == nil && rollbackCfg.ConnConfig.Database != serverCfg.ConnConfig.Database {
-					t.Fatalf("rollback database %q, server database %q",
-						rollbackCfg.ConnConfig.Database, serverCfg.ConnConfig.Database)
+				if rollbackCfg.ConnConfig.ConnString() != serverCfg.ConnConfig.ConnString() {
+					t.Fatalf("%s: rollback target differs from server target", target.name)
+				}
+				for entry, parsed := range map[string]*pgxpool.Config{"rollback": rollbackCfg, "server": serverCfg} {
+					if got := parsed.ConnConfig.Database; got != tc.wantDatabase {
+						t.Fatalf("%s: %s database = %q, want %q", target.name, entry, got, tc.wantDatabase)
+					}
+					if !target.checkApplicationName {
+						continue
+					}
+					if got := parsed.ConnConfig.RuntimeParams["application_name"]; got != target.wantApplicationName {
+						t.Fatalf("%s: %s application_name = %q, want %q",
+							target.name, entry, got, target.wantApplicationName)
+					}
 				}
 			}
 		})

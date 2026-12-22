@@ -5,6 +5,9 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,21 +16,36 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
+// registrationMarkerTimeout bounds the transaction that records a confirmed
+// registration removal, from the GitHub answer through its COMMIT.
+const registrationMarkerTimeout = 10 * time.Second
+
+// unlinkRetirement is the outcome of retireUnlinkRunners, valid also when it
+// fails.
+type unlinkRetirement struct {
+	// retired lists the runners that moved to DELETING.
+	retired []string
+	// skip lists the runners whose removal GitHub refused.
+	skip map[string]bool
+	// released is true when a removal marker of an idle runner committed, so
+	// dispatch no longer counts that runner as capacity.
+	released bool
+}
+
 // retireUnlinkRunners runs while lockTx holds the installation lock. The
 // lock spans all retirements and the final unlink so JIT starts and webhooks
 // cannot publish new registrations or bind jobs between commits.
-func (l *Layer) retireUnlinkRunners(ctx context.Context, lockTx pgx.Tx, inst *Installation) ([]string, map[string]bool, error) {
+func (l *Layer) retireUnlinkRunners(ctx context.Context, lockTx pgx.Tx, inst *Installation) (out unlinkRetirement, _ error) {
 	idle, err := l.idleRunners(ctx, lockTx, inst.OrganizationID, inst.PoolKey())
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	pending, err := l.pendingDeletingRegistrations(ctx, lockTx, inst)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	var conn *pgx.Conn
-	var retired []string
-	skip := map[string]bool{}
+	out.skip = map[string]bool{}
 	connect := func() error {
 		if conn != nil {
 			return nil
@@ -51,35 +69,36 @@ func (l *Layer) retireUnlinkRunners(ctx context.Context, lockTx pgx.Tx, inst *In
 	// unlink while GitHub cannot confirm them.
 	for _, p := range pending {
 		if err := connect(); err != nil {
-			return retired, nil, err
+			return out, err
 		}
 		if err := l.settleDeletingRegistration(ctx, conn, inst, p.runnerID, p.githubRunnerID); err != nil {
-			return retired, nil, err
+			return out, err
 		}
 	}
 	for _, r := range idle {
 		reg, err := l.registration(ctx, lockTx, r.ID)
 		if err != nil {
-			return retired, nil, err
+			return out, err
 		}
 		if reg == nil || reg.githubRunnerID == 0 {
 			continue
 		}
 		if err := connect(); err != nil {
-			return retired, nil, err
+			return out, err
 		}
-		committed, refused, err := l.retireUnlinkRunner(ctx, conn, inst, r.ID, reg)
+		step, err := l.retireUnlinkRunner(ctx, conn, inst, r.ID, reg)
+		out.released = out.released || step.released
 		if err != nil {
-			return retired, nil, err
+			return out, err
 		}
-		if refused {
-			skip[r.ID] = true
+		if step.refused {
+			out.skip[r.ID] = true
 		}
-		if committed {
-			retired = append(retired, r.ID)
+		if step.retired {
+			out.retired = append(out.retired, r.ID)
 		}
 	}
-	return retired, skip, nil
+	return out, nil
 }
 
 // pendingRegistration is a known GitHub registration of a DELETING runner
@@ -114,7 +133,7 @@ func (l *Layer) pendingDeletingRegistrations(ctx context.Context, q db.Querier, 
 // runner took a job: the runner keeps its deletion and unlink continues. Any
 // other GitHub failure returns unavailable so the link and the retry stay.
 func (l *Layer) settleDeletingRegistration(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, githubRunnerID int64) error {
-	return db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+	_, _, err := l.commitUnlinkRemoval(ctx, conn, inst, runnerID, func(tx pgx.Tx) (*registration, error) {
 		var current registration
 		err := tx.QueryRow(ctx, `
 			SELECT g.github_installation_id, g.github_runner_id, g.registration_removed
@@ -125,58 +144,87 @@ func (l *Layer) settleDeletingRegistration(ctx context.Context, conn *pgx.Conn, 
 			Scan(&current.githubInstallationID, &current.githubRunnerID, &current.removed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The runner finished deletion or changed its registration.
-			return nil
+			return nil, nil
 		}
 		if err != nil {
+			return nil, err
+		}
+		if current.githubInstallationID != inst.GitHubID {
+			return nil, nil
+		}
+		return &current, nil
+	})
+	return err
+}
+
+// commitUnlinkRemoval removes one registration in one transaction on conn.
+// lock locks the runner and returns its registration, or nil when there is
+// nothing to remove. It reports whether GitHub refused the removal and whether
+// a removal marker committed.
+//
+// lock and the GitHub DELETE run under ctx, so a refused or unconfirmed DELETE
+// keeps the caller's cancellation and records no marker. After GitHub accepted
+// the DELETE, the marker write and the COMMIT ignore the end of ctx and run
+// under registrationMarkerTimeout: the registration is gone, so a lost marker
+// would keep the runner counted as capacity until another unlink.
+func (l *Layer) commitUnlinkRemoval(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, lock func(pgx.Tx) (*registration, error)) (refused, committed bool, err error) {
+	endCtx, cancel := ctx, context.CancelFunc(func() {})
+	defer func() { cancel() }()
+	confirmed := false
+	err = db.InTxEndingUnder(ctx, func() context.Context { return endCtx }, conn.Begin, func(tx pgx.Tx) error {
+		reg, err := lock(tx)
+		if err != nil || reg == nil || reg.removed {
 			return err
 		}
-		if current.removed || current.githubInstallationID != inst.GitHubID {
-			return nil
-		}
-		if _, err := l.removeKnownRegistration(ctx, tx, inst, runnerID, &current); err != nil {
+		refused, err = l.deleteRegistration(ctx, inst, runnerID, reg, registrationRemovalTimeout)
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if pe := new(providerRemovalError); errors.As(err, &pe) {
-				return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
-			}
-			return err
+			return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
 		}
-		return nil
+		if refused {
+			return nil
+		}
+		confirmed = true
+		endCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), registrationMarkerTimeout)
+		// A marker write failure is a database error: the caller applies the
+		// standard database error classification.
+		return l.markRegistrationRemoved(endCtx, tx, inst, runnerID, reg)
 	})
+	if confirmed && err != nil {
+		l.svc.Logger.WarnContext(ctx, "github_runner_removal_record_failed", slog.String("organization_id", inst.OrganizationID),
+			slog.String("runner_id", runnerID), slog.Any("error", err))
+		// The expiry of registrationMarkerTimeout is a database failure, not
+		// the deadline of a caller that is still waiting.
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("record GitHub runner removal: %v", err)
+		}
+	}
+	return refused, confirmed && err == nil, err
+}
+
+// unlinkStep is the outcome of retireUnlinkRunner, valid also when it fails.
+type unlinkStep struct {
+	retired, refused, released bool
 }
 
 // retireUnlinkRunner retires one idle runner in two commits on conn. The first
 // commits the removal marker right after GitHub accepted the registration
-// DELETE, so dispatch stops counting the runner as capacity even if the second
-// commit fails. The second moves the runner to DELETING.
-func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, expected *registration) (retired, refused bool, err error) {
+// DELETE, even when ctx ends, so dispatch stops counting the runner as capacity
+// even if the second commit fails. The second moves the runner to DELETING.
+func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, expected *registration) (out unlinkStep, err error) {
 	found := false
-	err = db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
+	out.refused, out.released, err = l.commitUnlinkRemoval(ctx, conn, inst, runnerID, func(tx pgx.Tx) (*registration, error) {
 		current, ok, err := lockUnlinkRunner(ctx, tx, inst, runnerID, expected)
 		if err != nil || !ok {
-			return err
+			return nil, err
 		}
 		found = true
-		if current.removed {
-			return nil
-		}
-		refused, err = l.removeKnownRegistration(ctx, tx, inst, runnerID, current)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if pe := new(providerRemovalError); errors.As(err, &pe) {
-				return api.ErrUnavailable("GitHub runner registration could not be removed; try again")
-			}
-			// A marker write failure is a database error: the caller applies
-			// the standard database error classification.
-			return err
-		}
-		return nil
+		return current, nil
 	})
-	if err != nil || !found || refused {
-		return false, refused, err
+	if err != nil || !found || out.refused {
+		return out, err
 	}
 	err = db.InTxWithContexts(ctx, ctx, conn.Begin, func(tx pgx.Tx) error {
 		_, ok, err := lockUnlinkRunner(ctx, tx, inst, runnerID, expected)
@@ -187,10 +235,11 @@ func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *In
 		if err == nil && r == nil {
 			return errors.New("idle GitHub runner changed during unlink retirement")
 		}
-		retired = r != nil
+		out.retired = r != nil
 		return err
 	})
-	return err == nil && retired, false, err
+	out.retired = err == nil && out.retired
+	return out, err
 }
 
 // lockUnlinkRunner locks an idle runner and its registration and reports

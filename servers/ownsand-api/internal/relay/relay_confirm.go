@@ -202,6 +202,9 @@ func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) 
 			w.done <- result
 		}
 		if beginAcceptance {
+			if c.beforeAcceptanceBegin != nil {
+				c.beforeAcceptanceBegin()
+			}
 			c.mu.Lock()
 			w.stream.applyPendingAcceptance()
 			c.mu.Unlock()

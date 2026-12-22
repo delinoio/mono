@@ -14,6 +14,7 @@ Checks enforce the repository rules that a program can decide. Before you finish
 ## Local development
 
 - Always use the repository's `dev` scripts to start apps and services locally. Run `pnpm dev` for the workspace or the documented development task for a single app or service. For Gateway alone, run `pnpm exec turbo run dev:gateway`.
+- `e2e mcp` sessions are an exception: they start an app from its e2e config. See the [MCP server rules](docs/repository-e2e-contract.md#mcp-server).
 - Let the script select the development URL and port. Do not bypass it by running a binary directly or copying a port from installation instructions.
 
 ## Code

@@ -50,3 +50,10 @@ body {
   align-items: center;
   gap: 8px;
 }
+
+/* A full row of the wrapping header, below the language menu. */
+.language-error {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: end;
+}

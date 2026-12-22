@@ -755,7 +755,9 @@ export const AgentIntegrationService: GenService<{
   },
   /**
    * Delete an integration. Fails with `failed_precondition` while a runner
-   * profile names it or while SandRun holds a vendor claim of it.
+   * profile names it, while SandRun holds a vendor claim of it, or while a
+   * claim reservation for it is pending, including before the vendor accepts
+   * the claim.
    *
    * @generated from rpc delino.sandrun.v1.AgentIntegrationService.DeleteAgentIntegration
    */

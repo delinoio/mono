@@ -166,7 +166,14 @@ func initSyncSourceRepo(t *testing.T, dir, marker string) {
 	if err := os.WriteFile(filepath.Join(dir, marker), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "--template=", "--object-format=sha1"}, {"add", "--", marker}} {
+	// Git still reads the default user ignore file ($XDG_CONFIG_HOME/git/ignore or
+	// ~/.config/git/ignore) when GIT_CONFIG_GLOBAL is disabled, so point the
+	// repository at the null device to keep staging independent of the developer's patterns.
+	for _, args := range [][]string{
+		{"init", "-q", "--template=", "--object-format=sha1"},
+		{"config", "core.excludesFile", os.DevNull},
+		{"add", "--", marker},
+	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {

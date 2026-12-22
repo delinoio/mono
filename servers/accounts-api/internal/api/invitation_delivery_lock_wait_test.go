@@ -4,8 +4,11 @@ package api_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,7 +40,7 @@ func TestInvitationDeliveryFailureCompensationAfterLockWait(t *testing.T) {
 			var accountID string
 			holderErr := make(chan error, 2)
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				holdAccountLockThenAdvance(env, accountID, tc.advance, holderErr)
+				holdAccountLockThenAdvance(env, accountID, tc.advance, lockObservationTimeout, holderErr)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = w.Write([]byte(`{"name":"validation_error","message":"rejected"}`))
@@ -87,17 +90,27 @@ func TestInvitationDeliveryFailureCompensationAfterLockWait(t *testing.T) {
 // connection, outside the application pool, so the compensation can still get
 // a pooled connection and wait on the row lock when the pool has one
 // connection. The connection is closed on every path.
-func holdAccountLockThenAdvance(env *testenv.Env, accountID string, advance time.Duration, result chan<- error) {
+//
+// The lock query runs inside the caller's HTTP handler, so it has its own
+// deadline, acquireTimeout. When another session holds the row past that
+// deadline, the query fails with an "acquire account lock" error on result and
+// the handler returns, so httptest.Server.Close does not wait on it. The commit
+// has a separate deadline, so a stalled commit cannot keep the dedicated
+// connection open: release runs after it and closes the connection.
+func holdAccountLockThenAdvance(env *testenv.Env, accountID string, advance, acquireTimeout time.Duration,
+	result chan<- error) {
 	tx, release, err := openDedicatedHolder(env)
 	if err != nil {
 		result <- err
 		return
 	}
+	acquireCtx, cancelAcquire := context.WithTimeout(context.Background(), acquireTimeout)
+	defer cancelAcquire()
 	var holderPID, locked int
-	if err := tx.QueryRow(context.Background(), `SELECT pg_backend_pid(), 1 FROM billing_accounts
+	if err := tx.QueryRow(acquireCtx, `SELECT pg_backend_pid(), 1 FROM billing_accounts
 		WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&holderPID, &locked); err != nil {
 		release()
-		result <- err
+		result <- fmt.Errorf("acquire account lock: %w", err)
 		return
 	}
 	go func() {
@@ -112,6 +125,62 @@ func holdAccountLockThenAdvance(env *testenv.Env, accountID string, advance time
 			return
 		}
 		env.Clock.Advance(advance)
-		result <- tx.Commit(context.Background())
+		commitCtx, cancelCommit := context.WithTimeout(context.Background(), lockObservationTimeout)
+		defer cancelCommit()
+		if err := tx.Commit(commitCtx); err != nil {
+			result <- fmt.Errorf("commit account lock holder: %w", err)
+			return
+		}
+		result <- nil
 	}()
+}
+
+// A stalled lock query in the provider fixture returns an acquisition-deadline
+// error and lets the provider close while another session still holds the
+// account row.
+func TestInvitationProviderFixtureBoundsLockAcquisition(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+
+	// A separate session holds the account row for the whole test.
+	blocker := beginDedicatedHolder(t, env)
+	blockerCtx, cancel := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancel()
+	var locked int
+	if err := blocker.QueryRow(blockerCtx, `SELECT 1 FROM billing_accounts
+		WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&locked); err != nil {
+		t.Fatalf("hold the account row: %v", err)
+	}
+
+	holderErr := make(chan error, 2)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		holdAccountLockThenAdvance(env, accountID, 0, time.Second, holderErr)
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}))
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		resp, err := http.Get(provider.URL)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		provider.Close()
+	}()
+
+	select {
+	case <-closed:
+	case <-time.After(lockObservationTimeout):
+		t.Fatal("the provider did not close while the account row was still held")
+	}
+	select {
+	case err := <-holderErr:
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "acquire account lock") {
+			t.Fatalf("lock holder error = %v, want an acquisition deadline error", err)
+		}
+		t.Log(err)
+	default:
+		t.Fatal("the lock holder reported no result before the provider closed")
+	}
 }

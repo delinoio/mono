@@ -824,6 +824,14 @@
     padding: 0;
   }
 
+  /* Even at zero size, a flex item adds the parent's gap. Take the box out of
+     the vertical root's flex flow, so it adds none before or after the selected
+     panel. It stays rendered, and reveal returns it to the flow. */
+  .dui-tabs[data-orientation="vertical"]
+    > .dui-tabs-panel[hidden="until-found"] {
+    position: absolute;
+  }
+
   /* Tooltip */
   .dui-tooltip {
     box-sizing: border-box;

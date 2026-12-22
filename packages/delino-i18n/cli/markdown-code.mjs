@@ -251,12 +251,6 @@ function fenceMarker(content) {
   if (marker[0] !== "`" || !info.includes("`")) return marker;
 }
 
-// Blocks that the scan tracks only to find where they end. They are never
-// yielded, because their text is neither code nor a paragraph. An HTML comment
-// block is yielded with its range, because its text is not Markdown either: the
-// link scan must skip it.
-const IGNORED_BLOCKS = new Set(["rawHtml"]);
-
 function* markdownBlocks(text, bodyStart) {
   const containers = [];
   let emptyItemDepth;
@@ -317,7 +311,13 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (sameContainer && block?.kind === "rawHtml") {
-      if (block.end ? block.end.test(content) : blank) block = undefined;
+      // Without an end pattern, a blank line closes the block and stays out of
+      // its range.
+      if (block.endPattern || !blank) block.end = end;
+      if (block.endPattern ? block.endPattern.test(content) : blank) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
     if (
@@ -368,10 +368,13 @@ function* markdownBlocks(text, bodyStart) {
       // container markers. Keep its original container for the next line.
       block.end = end;
       if (definitionLine.test(content)) block.definitions.push(start);
+      // The table scan needs to know these lines.
+      if (!sameContainer) block.lazyLines.add(start);
+      if (indented) block.indentedLines.add(start);
       continue;
     }
 
-    if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
+    if (block) yield block;
     block = undefined;
     containers.length = depth;
 
@@ -400,7 +403,11 @@ function* markdownBlocks(text, bodyStart) {
     }
     const html = htmlBlockStart(content, false);
     if (html) {
-      if (!html.end?.test(content)) block = { kind: "rawHtml", end: html.end };
+      block = { kind: "rawHtml", endPattern: html.end, start, end };
+      if (html.end?.test(content)) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
     const marker = fenceMarker(content);
@@ -418,9 +425,11 @@ function* markdownBlocks(text, bodyStart) {
       start,
       end,
       definitions: definitionLine.test(content) ? [start] : [],
+      lazyLines: new Set(),
+      indentedLines: new Set(),
     };
   }
-  if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
+  if (block) yield block;
 }
 
 // An inline HTML open or closing tag as CommonMark defines it. Attribute
@@ -548,12 +557,16 @@ function scanInlineCode(text, start, end, ranges) {
 }
 
 // GFM tables. A table is a paragraph's header row, a delimiter row with the
-// same number of cells and the rows after them. A table can interrupt a
-// paragraph, and its rows run to the end of the block. A code span never spans
-// two cells or two rows, so the inline scan runs once per cell. The cells of a
-// row split at each `|` that no odd run of backslashes escapes, also inside
-// backticks; the outer pipes of a row are optional and their lines can start
-// with block quote markers or a list item marker.
+// same number of cells and the rows after them. The delimiter row needs a `|`
+// or a `:`, so a one-column table can have no pipe in its header row, its
+// delimiter row (`:---`) or both. A table can interrupt a paragraph. A line
+// indented by four or more columns is no header row, a lazy or indented line is
+// no delimiter row, and the rows run to the next such line or to the end of the
+// block. A code span never spans two cells or two rows, so the inline scan runs
+// once per cell. The cells of a row split at each `|` that no odd run of
+// backslashes escapes, also inside backticks; the outer pipes of a row are
+// optional and their lines can start with block quote markers or a list item
+// marker.
 const tableLinePrefix =
   /(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* */uy;
 
@@ -584,7 +597,8 @@ function tableCells(text, lineStart, lineEnd) {
 }
 
 function isDelimiterRow(text, line, headerCellCount) {
-  if (!text.slice(line.start, line.end).includes("|")) return false;
+  // Without a `|` or a `:` the line is a Setext underline or a thematic break.
+  if (!/[|:]/u.test(text.slice(line.start, line.end))) return false;
   const cells = tableCells(text, line.start, line.end);
   return (
     cells.length === headerCellCount &&
@@ -595,8 +609,11 @@ function isDelimiterRow(text, line, headerCellCount) {
 }
 
 // Scans the inline content of a paragraph or heading for code spans. The
-// lines before a table form an ordinary paragraph.
-function scanBlockCode(text, start, end, ranges) {
+// lines before a table form an ordinary paragraph, and so do the lines after
+// its last row. `block` holds the offsets of the lazy and indented lines.
+function scanBlockCode(text, start, end, ranges, block) {
+  const lazy = (line) => block.lazyLines?.has(line.start);
+  const indented = (line) => block.indentedLines?.has(line.start);
   const lines = [];
   for (const { 0: line, index } of text
     .slice(start, end)
@@ -604,7 +621,9 @@ function scanBlockCode(text, start, end, ranges) {
     lines.push({ start: start + index, end: start + index + line.length });
   for (let index = 0; index + 1 < lines.length; index++) {
     if (
-      !text.slice(lines[index].start, lines[index].end).includes("|") ||
+      indented(lines[index]) ||
+      lazy(lines[index + 1]) ||
+      indented(lines[index + 1]) ||
       !isDelimiterRow(
         text,
         lines[index + 1],
@@ -613,10 +632,15 @@ function scanBlockCode(text, start, end, ranges) {
     )
       continue;
     if (index > 0) scanInlineCode(text, start, lines[index - 1].end, ranges);
+    let rest = index + 2;
+    while (rest < lines.length && !lazy(lines[rest]) && !indented(lines[rest]))
+      rest++;
     // The delimiter row holds no backtick; the rows after it do.
-    for (const row of [lines[index], ...lines.slice(index + 2)])
+    for (const row of [lines[index], ...lines.slice(index + 2, rest)])
       for (const cell of tableCells(text, row.start, row.end))
         scanInlineCode(text, cell.start, cell.end, ranges);
+    if (rest < lines.length)
+      scanBlockCode(text, lines[rest].start, end, ranges, block);
     return;
   }
   scanInlineCode(text, start, end, ranges);
@@ -767,32 +791,47 @@ function headingIds(text, start, end, code, codeIndex) {
   return ids;
 }
 
-// Appends the inline HTML comments of a paragraph or heading. A comment that
-// starts inside a code span of the same block is code text, not a comment.
-function scanInlineComments(text, start, end, code, codeIndex, comments) {
-  let cursor = start;
-  for (const match of text.slice(start, end).matchAll(/<!--/gu)) {
-    const position = start + match.index;
-    if (position < cursor) continue;
-    if (
-      code
-        .slice(codeIndex)
-        .some((range) => range.start <= position && position < range.end)
-    )
+// Appends the inline HTML comments of a paragraph or heading. A `<!--` inside a
+// code span or an inline HTML tag (for example in a quoted attribute value) of
+// the same block, or after a backslash escape, is text of that construct and
+// starts no comment.
+function scanInlineComments(text, start, end, code, codeIndex, rawHtml) {
+  let position = start;
+  while (position < end) {
+    const span = code[codeIndex];
+    if (span && span.start <= position) {
+      position = Math.max(position, span.end);
+      codeIndex++;
       continue;
+    }
+    if (text[position] === "\\") {
+      position += 2;
+      continue;
+    }
+    if (text[position] !== "<") {
+      position++;
+      continue;
+    }
     HTML_COMMENT.lastIndex = position;
+    HTML_TAG.lastIndex = position;
     const comment = HTML_COMMENT.exec(text);
-    if (!comment || position + comment[0].length > end) continue;
-    cursor = position + comment[0].length;
-    comments.push({ start: position, end: cursor });
+    const match = comment ?? HTML_TAG.exec(text);
+    if (!match || position + match[0].length > end) {
+      position++;
+      continue;
+    }
+    if (comment)
+      rawHtml.push({ start: position, end: position + match[0].length });
+    position += match[0].length;
   }
 }
 
-// `comments` holds the ranges of the HTML comments, as blocks and inline. Their
-// text is not Markdown, so link scanning and route localization skip it.
+// `rawHtml` holds, in document order, the ranges of the HTML blocks (comment
+// blocks included) and of the inline HTML comments. Their text is not Markdown,
+// so link scanning and route localization skip it.
 export function scanMarkdown(text, bodyStart = 0) {
   const code = [];
-  const comments = [];
+  const rawHtml = [];
   const headings = [];
   // Offsets of the lines that continue a paragraph. A link reference
   // definition cannot interrupt a paragraph, so such a line is never one.
@@ -820,8 +859,8 @@ export function scanMarkdown(text, bodyStart = 0) {
       code.push({ start: block.start, end: block.end, block: true });
       continue;
     }
-    if (block.kind === "comment") {
-      comments.push({ start: block.start, end: block.end });
+    if (block.kind === "comment" || block.kind === "rawHtml") {
+      rawHtml.push({ start: block.start, end: block.end });
       continue;
     }
     for (const lineBreak of text
@@ -842,9 +881,8 @@ export function scanMarkdown(text, bodyStart = 0) {
       block.definitions ?? [],
     );
     const codeIndex = code.length;
-    // A setext heading is never a table: its underline has no pipe.
-    scanBlockCode(text, inlineStart, block.end, code);
-    scanInlineComments(text, inlineStart, block.end, code, codeIndex, comments);
+    scanBlockCode(text, inlineStart, block.end, code, block);
+    scanInlineComments(text, inlineStart, block.end, code, codeIndex, rawHtml);
     if (block.level) {
       headings.push({
         level: block.level,
@@ -852,5 +890,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, comments, headings, continuations, blocks, definitionStarts };
+  return { code, rawHtml, headings, continuations, blocks, definitionStarts };
 }

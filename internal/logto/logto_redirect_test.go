@@ -123,33 +123,9 @@ func TestLogtoRedirectsStayOnTenantOrigin(t *testing.T) {
 			})
 
 			t.Run("cancellation", func(t *testing.T) {
-				atDestination := make(chan struct{})
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != "/same" {
-						http.Redirect(w, r, "/same", http.StatusTemporaryRedirect)
-						return
-					}
-					io.Copy(io.Discard, r.Body)
-					close(atDestination)
-					<-r.Context().Done()
-				}))
-				defer server.Close()
-				cfg := Config{Endpoint: server.URL, AppID: "test-app", HTTPClient: client.http}
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				result := make(chan error, 1)
-				go func() {
-					_, err := cfg.Refresh(ctx, "placeholder")
-					result <- err
-				}()
-				select {
-				case <-atDestination:
-					cancel()
-				case err := <-result:
-					t.Fatalf("request ended before the second hop: %v", err)
-				}
-				if err := <-result; !errors.Is(err, context.Canceled) {
-					t.Fatalf("got %v, want context canceled", err)
+				fixture := newRedirectCancellationFixture(t, client.http, redirectStallNone, redirectFixtureDeadline)
+				if err := fixture.run(); err != nil {
+					t.Fatal(err)
 				}
 			})
 		})

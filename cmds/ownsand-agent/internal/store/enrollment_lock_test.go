@@ -217,6 +217,10 @@ func TestEnrollmentLockExcludesOtherStores(t *testing.T) {
 	other := openStore(t, t.TempDir())
 
 	unlock := lockEnrollment(t, first)
+	// Release the holder on a fatal assertion too: on Windows an open lock
+	// handle blocks the removal of the temporary directory. unlock is
+	// idempotent, so the explicit releases below stay valid.
+	defer unlock()
 	requireBusy(t, second)
 	// An unrelated state directory is not affected.
 	lockEnrollment(t, other)()

@@ -10,30 +10,52 @@ import (
 	"time"
 )
 
+// observation is how groupBackend.observe ended, and so what is left of the
+// ownership of the process group.
+type observation int
+
+const (
+	// observationRetained: the leader exited and is not reaped. The operating
+	// system still reserves its PID and process group ID, so a group probe or
+	// signal cannot reach an unrelated group that reuses the number. The
+	// leader is then released only by release.
+	observationRetained observation = iota + 1
+	// observationReaped: observe reaped the leader, and the platform still
+	// admits group operations after that (see the backend). release is not
+	// called.
+	observationReaped
+	// observationLost: observe cannot observe the leader and did not reap it
+	// itself. Nothing proves that the group ID is still reserved, so
+	// execProcess revokes every group operation and then calls reapLost.
+	observationLost
+)
+
 // groupBackend is the platform part of the agent process lifecycle. execProcess
 // owns every call, so a backend never sees two calls that overlap in a way its
 // contract forbids.
 type groupBackend interface {
-	// observe blocks until the leader of the process group has exited and
-	// returns how it ended. When retained is true, the exited leader is not
-	// reaped: the operating system still reserves its PID and process group
-	// ID, so a group probe or signal cannot reach an unrelated group that
-	// reuses the number. The leader is then released only by release. When
-	// retained is false, observe already reaped the leader and release is
-	// a no-op.
-	observe() (exit Exit, retained bool)
+	// observe blocks until the leader of the process group has exited, or
+	// until it cannot be observed. It returns how the leader ended and what
+	// it left of the leader identity. The Exit is zero and err names the
+	// cause only for observationLost.
+	observe() (exit Exit, observed observation, err error)
 	// othersAlive reports whether a process of the group other than the
 	// leader still runs. The retained, exited leader does not count. A
 	// backend that cannot tell answers true. It is never called after
-	// release.
+	// release or a lost observation.
 	othersAlive() bool
 	// signal sends sig to the process group, or to the leader only where
-	// the platform has no process group signals. It is never called after
-	// release.
+	// the platform has no process group signals. execProcess never calls it
+	// after release or a lost observation.
 	signal(sig syscall.Signal) error
 	// release reaps the retained leader. execProcess calls it once, after
 	// the last probe and signal.
 	release()
+	// reapLost ends a leader that still runs, if the backend can prove that
+	// it is still an unreaped child, reaps it and returns how it ended.
+	// execProcess calls it once, only after observationLost and after it
+	// revoked group operations.
+	reapLost() Exit
 }
 
 // reapExit reaps the leader with Cmd.Wait and returns how it ended.
@@ -64,11 +86,12 @@ const reapWait = waitDelay + time.Second
 type execProcess struct {
 	backend groupBackend
 
-	exited chan struct{} // closed when the leader exit is observed
-	exit   Exit          // valid after exited is closed
+	exited  chan struct{} // closed when the leader exit is observed
+	exit    Exit          // valid after exited is closed
+	lossErr error         // valid after exited is closed
 
 	mu       sync.Mutex // serializes group operations with the release
-	released bool       // true once the leader identity is released
+	released bool       // true once group operations are revoked for good
 
 	cleanupOnce sync.Once
 	cleaned     chan struct{} // closed when the last group operation is done
@@ -104,21 +127,38 @@ func (p *execProcess) Kill() <-chan struct{} {
 	return p.stopped
 }
 
+// observationLoss returns why the exit of the leader could not be observed,
+// or nil. It is valid after Wait returned.
+func (p *execProcess) observationLoss() error { return p.lossErr }
+
 func (p *execProcess) run() {
-	exit, retained := p.backend.observe()
+	exit, observed, err := p.backend.observe()
+	if observed == observationLost {
+		// Revoke before the reap: a stop that is already active must not
+		// reach a group ID that the reap frees or that is already free.
+		p.revoke()
+		p.lossErr = err
+		exit = p.backend.reapLost()
+	}
 	p.exit = exit
 	close(p.exited)
 	// A leader that exits on its own needs the same cleanup as an explicit
 	// stop; the agent calls Kill right after Wait, which then joins this one.
 	p.startCleanup()
 	<-p.cleaned
-	p.mu.Lock()
-	p.released = true
-	p.mu.Unlock()
-	if retained {
+	p.revoke()
+	if observed == observationRetained {
 		p.backend.release()
 	}
 	close(p.reaped)
+}
+
+// revoke ends the admission of group operations. It returns after an operation
+// that was already admitted ended.
+func (p *execProcess) revoke() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.released = true
 }
 
 func (p *execProcess) startCleanup() {
@@ -173,8 +213,8 @@ func (p *execProcess) cleanup() {
 	}
 }
 
-// signal and othersAlive admit a group operation only while the leader
-// identity is not released.
+// signal and othersAlive admit a group operation only while the group is not
+// revoked.
 func (p *execProcess) signal(sig syscall.Signal) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

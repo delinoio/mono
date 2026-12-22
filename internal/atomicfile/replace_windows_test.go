@@ -193,3 +193,44 @@ func TestWriteFileReportsTemporaryFileHeldWithoutDeleteSharing(t *testing.T) {
 		t.Fatalf("destination = %q, want old", got)
 	}
 }
+
+// The default rename and the removal both fail while another handle holds the
+// temporary file without FILE_SHARE_DELETE. The *os.LinkError of the rename
+// names the temporary file, and the returned message must not.
+func TestWriteFileOmitsTemporaryPathWhenRenameAndRemovalFail(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var src string
+	var held windows.Handle
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, BeforeWrite: func(f *os.File) error {
+		src = f.Name()
+		held = openHeld(t, src)
+		return nil
+	}})
+	if held == 0 {
+		t.Fatal("the BeforeWrite hook did not run")
+	}
+	if closeErr := windows.CloseHandle(held); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	var linkErr *os.LinkError
+	if !errors.As(err, &linkErr) || linkErr.Old != src {
+		t.Fatalf("error = %v, want the *os.LinkError of the rename of %s", err, src)
+	}
+	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("error = %v, want a sharing violation", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "temporary file was not removed") {
+		t.Fatalf("message = %q, want the failed removal", msg)
+	}
+	if strings.Contains(msg, filepath.Base(src)) {
+		t.Fatalf("message = %q exposes the temporary path", msg)
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("destination = %q, want old", got)
+	}
+}

@@ -403,8 +403,14 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Bearer returns clients that send token as the bearer credential (empty:
 // no credential).
-func (e *Env) Bearer(token string) *Clients {
-	hc := &http.Client{Transport: bearerTransport{token: token, next: e.Server.Client().Transport}}
+func (e *Env) Bearer(token string) *Clients { return e.BearerWithTimeout(token, 0) }
+
+// BearerWithTimeout is Bearer with a request timeout on the HTTP client (zero:
+// none). The timeout ends a stalled request without a deadline on the request
+// context, so the caller keeps control of the Connect-Timeout-Ms header that a
+// context deadline would set.
+func (e *Env) BearerWithTimeout(token string, timeout time.Duration) *Clients {
+	hc := &http.Client{Transport: bearerTransport{token: token, next: e.Server.Client().Transport}, Timeout: timeout}
 	url := e.Server.URL
 	return &Clients{
 		Organization: sandrunv1connect.NewOrganizationServiceClient(hc, url),

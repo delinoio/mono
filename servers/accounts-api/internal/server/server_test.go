@@ -89,6 +89,65 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 	}
 }
 
+// fixtureRequestTimeout bounds one request of a fixture client against a
+// loopback server, from the dial to the end of the body read. http.DefaultClient
+// has no deadline, so a response that is never completed would stall a test
+// before it reaches waitLogged and its teardown.
+const fixtureRequestTimeout = 10 * time.Second
+
+var fixtureClient = &http.Client{Timeout: fixtureRequestTimeout}
+
+// failOnTimeout fails the test when err is the fixture deadline. The tests that
+// expect an aborted connection accept any client or body read error, so without
+// this check a response that is only left incomplete would satisfy them.
+func failOnTimeout(t *testing.T, err error) {
+	t.Helper()
+	if isTimeout(err) {
+		t.Errorf("the response did not complete within %v: %v", fixtureRequestTimeout, err)
+	}
+}
+
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// TestFixtureRequestDeadlineCoversHeadersAndBody pins that the deadline of an
+// http.Client ends both a request without response headers and a body read that
+// never completes, and that failOnTimeout can tell either from an abort.
+func TestFixtureRequestDeadlineCoversHeadersAndBody(t *testing.T) {
+	if fixtureClient.Timeout <= 0 {
+		t.Fatalf("fixtureClient.Timeout = %v, want a positive deadline", fixtureClient.Timeout)
+	}
+	for _, tc := range []struct {
+		name  string
+		flush bool
+	}{
+		{"no response headers", false},
+		{"incomplete body", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.flush {
+					flushOrPanic(w)
+				}
+				<-r.Context().Done()
+			}))
+			defer ts.Close()
+
+			client := &http.Client{Timeout: 100 * time.Millisecond}
+			resp, err := client.Get(ts.URL)
+			if err == nil {
+				_, err = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+			if !isTimeout(err) {
+				t.Errorf("error = %v, want a timeout", err)
+			}
+		})
+	}
+}
+
 // serveWithHandler runs handler behind the request logger on a real HTTP
 // server and returns the client-observed status and the logged status.
 func serveWithHandler(t *testing.T, handler http.HandlerFunc) (clientStatus int, loggedStatus float64, record map[string]any) {
@@ -98,7 +157,7 @@ func serveWithHandler(t *testing.T, handler http.HandlerFunc) (clientStatus int,
 	ts := httptest.NewServer(logRequests(logger, handler))
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/probe")
+	resp, err := fixtureClient.Get(ts.URL + "/probe")
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -258,7 +317,8 @@ func serveRequest(t *testing.T, handler http.HandlerFunc) (clientErr error, clie
 	ts, logs, logged := startLoggedServer(handler)
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/probe")
+	resp, err := fixtureClient.Get(ts.URL + "/probe")
+	failOnTimeout(t, err)
 	if err == nil {
 		clientStatus = resp.StatusCode
 		resp.Body.Close()
@@ -421,14 +481,85 @@ func serveCommittedRequest(t *testing.T, handler http.HandlerFunc) (clientErr er
 	ts, logs, logged := startLoggedServer(handler)
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/probe")
+	resp, err := fixtureClient.Get(ts.URL + "/probe")
+	failOnTimeout(t, err)
 	if err == nil {
 		clientStatus = resp.StatusCode
 		clientBody, bodyErr = io.Copy(io.Discard, resp.Body)
+		failOnTimeout(t, bodyErr)
 		resp.Body.Close()
 	}
 	waitLogged(t, ts, logged)
 	return err, clientStatus, bodyErr, clientBody, decodeRecords(t, logs)
+}
+
+// hijackingHandler returns a handler that takes over the connection, writes
+// response as raw bytes when it is not empty, and then returns or panics. The
+// handler owns the hijacked connection, which neither net/http nor the test
+// server closes, so it defers the close to cover every return and panic.
+func hijackingHandler(response string, panics bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if response != "" {
+			if _, err := io.WriteString(conn, response); err != nil {
+				panic(err)
+			}
+		}
+		if panics {
+			panic("boom")
+		}
+	}
+}
+
+// failingConn is a connection whose writes fail with writeErr. It counts the
+// calls to Close and implements no other method of net.Conn.
+type failingConn struct {
+	net.Conn
+	writeErr error
+	closes   int
+}
+
+func (c *failingConn) Write([]byte) (int, error) { return 0, c.writeErr }
+
+func (c *failingConn) Close() error {
+	c.closes++
+	return nil
+}
+
+// hijackableWriter is a response writer that hands conn to a handler that
+// hijacks it.
+type hijackableWriter struct {
+	plainWriter
+	conn net.Conn
+}
+
+func (w hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return w.conn, nil, nil
+}
+
+// TestHijackingHandlerClosesConnAfterFailedWrite checks that the request-log
+// fixture closes its hijacked connection when the raw response write fails.
+func TestHijackingHandlerClosesConnAfterFailedWrite(t *testing.T) {
+	writeErr := errors.New("write failed")
+	conn := &failingConn{writeErr: writeErr}
+	handler := hijackingHandler("HTTP/1.1 200 OK\r\n\r\n", false)
+
+	recovered := func() (recovered any) {
+		defer func() { recovered = recover() }()
+		handler(hijackableWriter{conn: conn}, httptest.NewRequest(http.MethodGet, "/probe", nil))
+		return nil
+	}()
+
+	if err, ok := recovered.(error); !ok || !errors.Is(err, writeErr) {
+		t.Errorf("recovered = %v, want the panic to carry %v", recovered, writeErr)
+	}
+	if conn.closes != 1 {
+		t.Errorf("Close calls = %d, want 1", conn.closes)
+	}
 }
 
 // TestRequestLogRecordsFlushedAndHijackedStatus checks that a response
@@ -524,21 +655,7 @@ func TestRequestLogRecordsFlushedAndHijackedStatus(t *testing.T) {
 		{"hijack, no response, then return", "", false, 0, http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clientErr, clientStatus, records := serveRequest(t, func(w http.ResponseWriter, _ *http.Request) {
-				conn, _, err := http.NewResponseController(w).Hijack()
-				if err != nil {
-					panic(err)
-				}
-				if tc.response != "" {
-					if _, err := io.WriteString(conn, tc.response); err != nil {
-						panic(err)
-					}
-				}
-				_ = conn.Close()
-				if tc.panics {
-					panic("boom")
-				}
-			})
+			clientErr, clientStatus, records := serveRequest(t, hijackingHandler(tc.response, tc.panics))
 			if tc.wantClient == 0 && clientErr == nil {
 				t.Errorf("client status = %d, want a transport error from the closed connection", clientStatus)
 			}
@@ -706,7 +823,7 @@ func TestRequestLogBytesForHead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new request: %v", err)
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := fixtureClient.Do(req)
 			if err != nil {
 				t.Fatalf("do request: %v", err)
 			}

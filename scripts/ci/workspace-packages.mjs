@@ -118,8 +118,16 @@ export function entitlementsPath(dir, raw) {
 }
 
 // Walk each path component so we can record links to directories and retain
-// missing destinations. Deployment validation checks the final file.
-function* releaseFileInputs(repoRoot, declaredPath, { followLeafSymlink }) {
+// missing destinations. Deployment validation checks the final file. When the
+// walk reaches a missing directory and a later `..` component would leave it,
+// the destination no longer lists that directory, so the directory is added to
+// `directories`: a deletion of its last tracked file lists only the file, which
+// the destination cannot match exactly.
+function* releaseFileInputs(
+  repoRoot,
+  declaredPath,
+  { followLeafSymlink, directories },
+) {
   yield declaredPath;
   let parent = ".";
   let remaining = declaredPath.split("/");
@@ -145,6 +153,7 @@ function* releaseFileInputs(repoRoot, declaredPath, { followLeafSymlink }) {
       if (!stat?.isDirectory() || remaining.length === 0) yield path;
       if (!stat) {
         // Removing a tracked target can also remove its empty parent.
+        if (remaining.includes("..")) directories?.add(path);
         const destination = posix.join(path, ...remaining);
         if (destination !== ".." && !destination.startsWith("../")) {
           yield destination;
@@ -181,14 +190,17 @@ function* releaseFileInputs(repoRoot, declaredPath, { followLeafSymlink }) {
 // workflow ships these files, so a change to one of them must run the deploy
 // checks. An invalid declaration contributes no path here; the deploy planner
 // rejects it, and a change to its manifest selects those checks already.
-function declaredReleasePaths(repoRoot, { dir, manifest }) {
+function declaredReleasePaths(repoRoot, { dir, manifest }, directories) {
   const deploy = manifest?.deploy;
   if (deploy?.target !== "github-release") return [];
   const paths = [];
   const entitlements = entitlementsPath(dir, deploy.entitlements);
   if (entitlements !== undefined) {
     paths.push(
-      ...releaseFileInputs(repoRoot, entitlements, { followLeafSymlink: true }),
+      ...releaseFileInputs(repoRoot, entitlements, {
+        followLeafSymlink: true,
+        directories,
+      }),
     );
   }
   if (Array.isArray(deploy.licenseFiles)) {
@@ -196,7 +208,10 @@ function declaredReleasePaths(repoRoot, { dir, manifest }) {
       const path = relativePath(file);
       if (path !== undefined) {
         paths.push(
-          ...releaseFileInputs(repoRoot, path, { followLeafSymlink: false }),
+          ...releaseFileInputs(repoRoot, path, {
+            followLeafSymlink: false,
+            directories,
+          }),
         );
       }
     }
@@ -204,19 +219,36 @@ function declaredReleasePaths(repoRoot, { dir, manifest }) {
   return paths;
 }
 
+function declaredReleasePackages(repoRoot) {
+  try {
+    return readWorkspacePackages(repoRoot, { skipUnreadableManifests: true });
+  } catch {
+    return [];
+  }
+}
+
 // The set of release file paths that the `github-release` packages of the
 // checkout at `repoRoot` declare. A manifest that cannot be read selects the
 // fixtures through its own path, so an unreadable one declares nothing here.
 export function declaredReleaseInputs(repoRoot) {
-  let packages;
-  try {
-    packages = readWorkspacePackages(repoRoot, {
-      skipUnreadableManifests: true,
-    });
-  } catch {
-    return new Set();
-  }
   return new Set(
-    packages.flatMap((pkg) => declaredReleasePaths(repoRoot, pkg)),
+    declaredReleasePackages(repoRoot).flatMap((pkg) =>
+      declaredReleasePaths(repoRoot, pkg),
+    ),
   );
+}
+
+// The missing directories that a declared release file path needs to resolve a
+// later `..` component. A symlink such as `tmp-dir/../real.plist` stops
+// resolving when the last tracked file of `tmp-dir` is deleted and the
+// checkout omits the directory, but the diff lists only that file. A changed
+// path that equals one of these directories or lies under it on a slash
+// boundary therefore depends on the release file; the exact paths of
+// `declaredReleaseInputs` stay exact.
+export function declaredReleaseDirectories(repoRoot) {
+  const directories = new Set();
+  for (const pkg of declaredReleasePackages(repoRoot)) {
+    declaredReleasePaths(repoRoot, pkg, directories);
+  }
+  return directories;
 }

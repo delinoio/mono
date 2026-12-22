@@ -85,10 +85,18 @@ func restrictStateDir(parent int, name, path string) error {
 	return nil
 }
 
+// prepareResetDir validates the state root before reset locks or deletes it.
+// resolveStateDir resolves symbolic links in the parent path but keeps the
+// final component, and Open rejects a symbolic link there. Lstat does not
+// follow the final link, so reset rejects the same root instead of wiping the
+// link target. A missing root still reports os.ErrNotExist.
 func prepareResetDir(dir string) (func(), error) {
-	info, err := os.Stat(dir)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: stat state directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("store: state directory %q is a symbolic link", dir)
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("store: state directory %q is not a directory", dir)

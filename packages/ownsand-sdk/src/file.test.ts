@@ -27,6 +27,7 @@ import {
   Sleep,
   Trickle,
 } from "./testing/fake-api.ts";
+import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
   expectTransportInterruption,
@@ -1415,6 +1416,107 @@ describe("file write", () => {
     });
   });
 
+  describe("non-byte chunks of a readable stream source", () => {
+    function acknowledging(h: ReturnType<typeof setup>) {
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: req.writeId,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+    }
+
+    // The source stays open, so a rejected write must cancel it.
+    function openStream(chunks: unknown[]) {
+      const state = { cancelled: 0 };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk as Uint8Array);
+        },
+        cancel() {
+          state.cancelled += 1;
+        },
+      });
+      return { stream, state };
+    }
+
+    test.each([
+      ["a number", 7],
+      ["an ArrayBuffer", Uint8Array.of(1, 2, 3, 4, 5).buffer],
+      ["a string", "abc"],
+      ["a Uint16Array", new Uint16Array([1, 2, 3])],
+      ["null", null],
+    ])("rejects %s without sending a request", async (_name, chunk) => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([Uint8Array.of(1, 2, 3), chunk]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toThrow(
+        new TypeError(
+          "writeFile: every chunk of a readable stream source must be a Uint8Array",
+        ),
+      );
+      expect(h.api.calls).toHaveLength(0);
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test("sends no finish request after an acknowledged chunk", async () => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([
+        new Uint8Array(MAX_FILE_CHUNK_SIZE),
+        Uint8Array.of(1),
+        7,
+      ]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toBeInstanceOf(TypeError);
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.data).toHaveLength(MAX_FILE_CHUNK_SIZE);
+      expect(writes[0]?.finish).toBeUndefined();
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test.each([
+      ["an empty stream", [], []],
+      [
+        "empty and foreign-realm chunks",
+        [
+          new Uint8Array(0),
+          runInNewContext("Uint8Array.from([1, 2])") as Uint8Array,
+          runInNewContext("new Uint8Array(0)") as Uint8Array,
+          Uint8Array.of(3),
+        ],
+        [1, 2, 3],
+      ],
+    ])("uploads every byte of %s", async (_name, chunks, bytes) => {
+      const h = setup();
+      acknowledging(h);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+      const result = await h.clock.run(
+        h.client.sandbox(SANDBOX).writeFile("/f", stream),
+      );
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes.flatMap((write) => [...write.data])).toEqual(bytes);
+      expect(result.sizeBytes).toBe(BigInt(bytes.length));
+      expect(writes.at(-1)?.finish?.sizeBytes).toBe(BigInt(bytes.length));
+    });
+  });
+
   describe("write_id allocation while the source is slow", () => {
     // The agent admits an operation ID only while its UUID v7 timestamp is at
     // most 15 minutes old, so a write_id that is allocated before a slow
@@ -1643,10 +1745,13 @@ describe("file write", () => {
         () => "resolved",
         (error) => error,
       );
-      await pullEntered.promise;
-      expect(stream.locked).toBe(true);
-      controller.abort(REASON);
-      expect(await outcome).toBe(REASON);
+      try {
+        await awaitFirstPull(h.clock, pullEntered.promise, outcome);
+        expect(stream.locked).toBe(true);
+      } finally {
+        controller.abort(REASON);
+      }
+      expect(await h.clock.run(outcome, 0)).toBe(REASON);
       expect(stream.locked).toBe(false);
       expect(cancelled).toBe(REASON);
       expect(h.api.callsOf("WriteFile")).toHaveLength(0);
@@ -1852,8 +1957,18 @@ describe("file write", () => {
     expect(writes[writes.length - 1].finish.mode).toBe(want);
   });
 
-  test.each(["\\file.txt", "\\x", "\\", "\\?x"])(
-    "rejects root-relative Windows path %j without echoing it",
+  test.each([
+    "\\file.txt",
+    "\\x",
+    "\\",
+    "\\?x",
+    "\\??\\",
+    "\\??\\file.txt",
+    "\\??\\C:",
+    "\\??\\UNC\\server\\file.txt",
+    "\\??\\unc/server/file.txt",
+  ])(
+    "rejects a Windows path without a root, %j, without echoing it",
     async (path) => {
       const h = setup();
       const err = await h.client
@@ -1881,9 +1996,13 @@ describe("file write", () => {
     "\\\\server\\share",
     "\\/server/share",
     "\\??\\C:\\x",
+    "\\??\\C:\\",
+    "\\??\\C:/x",
+    "\\??\\UNC\\server\\share\\x",
+    "\\??\\unc/server/share/",
+    "\\??\\UNCx\\x",
     "\\\\?\\C:\\x",
     "\\\\",
-    "\\??\\",
     "//x",
   ])("accepts absolute guest path %j", (path) => {
     expect(() => validateGuestPath("path", path)).not.toThrow();

@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -128,6 +129,86 @@ func TestFailedPendingClearIsReconciledBeforeSettle(t *testing.T) {
 			}
 			if agent.PendingUpdate != nil {
 				t.Fatalf("pending update record remains after restart: %+v", *agent.PendingUpdate)
+			}
+		})
+	}
+}
+
+// TestRejectedPinKeepsQueuedUpdate covers a same-version pin that cannot clear
+// an owed PendingUpdate record while a later update is queued. The rejected pin
+// must leave the queued artifact, status and command order usable.
+func TestRejectedPinKeepsQueuedUpdate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		recover bool
+	}{
+		{"queued update installs after the refused pin", false},
+		{"successful pin removes the queue", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRelease(t, nil)
+			busy := &atomic.Bool{}
+			u, inst, _ := newUpdater(t, r, "1.0.0", busy)
+			busy.Store(true)
+			if err := update(u, "1.1.0", false); err != nil {
+				t.Fatalf("queue update: %v", err)
+			}
+			breaker := &storeBreakingInstaller{t: t, st: u.opts.Store, failErr: errors.New("injected installer failure")}
+			u.opts.Installer = breaker
+			busy.Store(false)
+			if installed, err := u.TryInstall(); installed || err == nil {
+				t.Fatalf("TryInstall = %v, %v; want an installer error", installed, err)
+			}
+
+			// A later update queues while the device is busy, then storage
+			// breaks again before the pin arrives.
+			breaker.restore()
+			u.opts.Installer = inst
+			busy.Store(true)
+			if err := update(u, "1.1.0", false); err != nil {
+				t.Fatalf("queue later update: %v", err)
+			}
+			artifact, applied := u.artifact, u.applied
+			_ = breaker.Install("")
+
+			if err := update(u, "1.0.0", false); err == nil {
+				t.Fatal("pin succeeded while the pending record remained")
+			}
+			if state, target := u.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE || target != "1.1.0" {
+				t.Fatalf("after the refused pin: state %v, target %q; want PENDING_IDLE, 1.1.0", state, target)
+			}
+			if u.artifact != artifact || u.applied != applied {
+				t.Fatalf("after the refused pin: artifact %q, order %d; want %q, %d", u.artifact, u.applied, artifact, applied)
+			}
+			if _, err := os.Stat(artifact); err != nil {
+				t.Fatalf("queued artifact: %v", err)
+			}
+			breaker.restore()
+
+			if tc.recover {
+				if err := update(u, "1.0.0", false); err != nil {
+					t.Fatalf("pin after storage recovered: %v", err)
+				}
+				if state, target := u.State(); state != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE || target != "" {
+					t.Fatalf("after the pin: state %v, target %q; want UP_TO_DATE with no target", state, target)
+				}
+				agent, err := u.opts.Store.LoadAgent()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if agent.PendingUpdate != nil {
+					t.Fatalf("pending update record remains after the pin: %+v", *agent.PendingUpdate)
+				}
+				if _, err := os.Stat(artifact); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("queued artifact after the pin: %v; want removed", err)
+				}
+			}
+			busy.Store(false)
+			installed, err := u.TryInstall()
+			if err != nil || installed == tc.recover {
+				t.Fatalf("TryInstall = %v, %v; want installed %v", installed, err, !tc.recover)
 			}
 		})
 	}

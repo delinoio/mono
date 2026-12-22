@@ -138,6 +138,15 @@ func TestCleanupSetupFilesIgnoresDeleteExitCode(t *testing.T) {
 		if err := cleanupSetupFiles(t.Context(), discardLogger(), g.run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll); err != nil {
 			t.Fatal(err)
 		}
+		// Each delete is followed by an absence probe of the same file.
+		want := []string{
+			"probe " + cleanupScript,
+			"probe " + cleanupAnswer1, "delete " + cleanupAnswer1, "probe " + cleanupAnswer1,
+			"probe " + cleanupAnswer2, "delete " + cleanupAnswer2, "probe " + cleanupAnswer2,
+		}
+		if strings.Join(g.calls, "\n") != strings.Join(want, "\n") {
+			t.Errorf("calls = %q, want %q", g.calls, want)
+		}
 	})
 }
 

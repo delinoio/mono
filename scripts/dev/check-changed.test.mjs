@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
 import {
   changedGoPackages,
   changedPaths,
+  checkGoFormat,
+  hostGoPackages,
   selectSteps,
   snapshotCommit,
   snapshotGoFiles,
+  spawnArguments,
   Step,
   workspaceFilter,
 } from "./check-changed.mjs";
@@ -177,6 +186,57 @@ test("other Go inputs and deleted packages select the whole module", () => {
   );
 });
 
+// A module with a package for every host, one with only a test file, one for
+// Windows and one that cannot be parsed. `GOOS=linux` excludes the `_windows`
+// files on every host that runs the test.
+function goModule(t) {
+  const root = realpathSync.native(
+    mkdtempSync(join(tmpdir(), "check-changed-go-")),
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, content) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  };
+  write("go.mod", "module example.com/m\n\ngo 1.21\n");
+  write("portable/portable.go", "package portable\n");
+  write("tests/only_test.go", "package tests\n");
+  write("win/acl_windows.go", "package win\n");
+  write("win/acl_windows_test.go", "package win\n");
+  write("broken/broken.go", "package\n");
+  const env = { ...process.env, GOOS: "linux", GOWORK: "off", GOFLAGS: "" };
+  return { root, write, env };
+}
+
+test("packages without a Go file for this host are skipped", (t) => {
+  const { root, env } = goModule(t);
+  const patterns = ["./broken", "./portable", "./tests", "./win"];
+  assert.deepEqual(hostGoPackages(root, patterns, env), {
+    packages: ["./broken", "./portable", "./tests"],
+    skipped: ["./win"],
+  });
+  assert.deepEqual(hostGoPackages(root, ["./win"], env), {
+    packages: [],
+    skipped: ["./win"],
+  });
+  assert.deepEqual(
+    hostGoPackages(root, patterns, { ...env, GOOS: "windows" }),
+    { packages: patterns, skipped: [] },
+  );
+});
+
+test("an excluded package that this host imports selects the module", (t) => {
+  const { root, write, env } = goModule(t);
+  write(
+    "portable/portable_test.go",
+    'package portable\n\nimport _ "example.com/m/win"\n',
+  );
+  assert.deepEqual(hostGoPackages(root, ["./win"], env), {
+    packages: ["./..."],
+    skipped: [],
+  });
+});
+
 test("Gateway schema edits also test the console and the embedded build", () => {
   assert.deepEqual(
     workspaceFilter(["oss/gateway/proto/v1/management.proto"], "b"),
@@ -221,14 +281,128 @@ test("shared workspace inputs run the tasks of every package", () => {
   }
 });
 
-test("the Go format check reads the snapshot file list on standard input", () => {
-  const step = selectSteps(
-    { ...none, go: true },
-    { base: "b", paths: [], goPackages: [], goFiles: ["a.go", "b/c.go"] },
-  ).find((s) => s.step === Step.GoFormat);
-  assert.equal(step.input, "a.go\0b/c.go");
-  assert.ok(!step.command.join(" ").includes("ls-files"));
+test("pnpm steps start through cmd.exe only on Windows", () => {
+  const command = ["pnpm", "exec", "turbo", "run", "--filter=...[0a1b]"];
+  assert.deepEqual(spawnArguments(command, "win32"), [
+    "pnpm exec turbo run --filter=...[0a1b]",
+    [],
+    { shell: true },
+  ]);
+  assert.deepEqual(spawnArguments(command, "linux"), [
+    "pnpm",
+    command.slice(1),
+    {},
+  ]);
+  assert.deepEqual(spawnArguments(["go", "vet", "./..."], "win32"), [
+    "go",
+    ["vet", "./..."],
+    {},
+  ]);
+  for (const unsafe of ["a b", "a&b", "%PATH%", "a^b", 'a"b', ""]) {
+    assert.throws(() => spawnArguments(["pnpm", unsafe], "win32"), /cmd\.exe/);
+  }
 });
+
+test(
+  "a pnpm.cmd shim starts and returns its exit status",
+  { skip: process.platform !== "win32" && "Windows command shims only" },
+  (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "check-changed-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(join(directory, "pnpm.cmd"), "@exit /b 3\r\n");
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => name.toUpperCase() !== "PATH",
+      ),
+    );
+    env.PATH = directory;
+    const [file, args, options] = spawnArguments(["pnpm", "format:check"]);
+    const result = spawnSync(file, args, { ...options, cwd: directory, env });
+    assert.equal(result.status, 3);
+  },
+);
+
+// A repository with an isolated Git configuration.
+function fixtureRepository(t) {
+  const root = mkdtempSync(join(tmpdir(), "check-changed-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The isolation removes every GIT_* variable, so set the identity after it.
+  const env = {
+    ...isolateGitEnvironment({ ...process.env }),
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const run = (args) =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  run(["init", "-q"]);
+  return { root, env, run };
+}
+
+const skipWithoutGofmt =
+  spawnSync("gofmt", ["-h"]).error !== undefined && "gofmt is not on PATH";
+
+function goFormatResult(root, env) {
+  let output = "";
+  const formatted = checkGoFormat(root, snapshotCommit(root, env), {
+    env,
+    stdout: { write: (text) => (output += text) },
+  });
+  return { formatted, output };
+}
+
+test(
+  "the Go format check reads the snapshot, not CRLF working tree files",
+  { skip: skipWithoutGofmt },
+  (t) => {
+    const { root, env, run } = fixtureRepository(t);
+    run(["config", "core.autocrlf", "true"]);
+    const formatted = "package a\r\n\r\nfunc A() {}\r\n";
+    writeFileSync(join(root, "gone.go"), formatted);
+    writeFileSync(join(root, "a.go"), formatted);
+    run(["add", "-A"]);
+    run(["commit", "-qm", "init"]);
+    rmSync(join(root, "gone.go"));
+    mkdirSync(join(root, "b"));
+    writeFileSync(join(root, "b", "new.go"), formatted);
+    assert.deepEqual(goFormatResult(root, env), {
+      formatted: true,
+      output: "",
+    });
+    // An untracked unformatted file fails the check and is named.
+    writeFileSync(join(root, "b", "bad.go"), "package b\r\nfunc  B() {}\r\n");
+    assert.deepEqual(goFormatResult(root, env), {
+      formatted: false,
+      output: "b/bad.go\n",
+    });
+  },
+);
+
+test(
+  "the Go format check covers paths beyond one Windows command line",
+  { skip: skipWithoutGofmt },
+  (t) => {
+    const { root, env, run } = fixtureRepository(t);
+    writeFileSync(join(root, "README.md"), "a\n");
+    run(["add", "-A"]);
+    run(["commit", "-qm", "init"]);
+    const directory = "d".repeat(100);
+    mkdirSync(join(root, directory));
+    const names = Array.from(
+      { length: 400 },
+      (_, index) => `${directory}/f${String(index).padStart(3, "0")}.go`,
+    );
+    assert.ok(names.join(" ").length > 32767);
+    for (const name of names) writeFileSync(join(root, name), "package d\n");
+    const last = names.at(-1);
+    writeFileSync(join(root, last), "package d\nfunc  F() {}\n");
+    assert.deepEqual(goFormatResult(root, env), {
+      formatted: false,
+      output: `${last}\n`,
+    });
+  },
+);
 
 test("the snapshot commit includes uncommitted and untracked files", (t) => {
   const root = mkdtempSync(join(tmpdir(), "check-changed-"));
@@ -265,7 +439,10 @@ test("the snapshot commit includes uncommitted and untracked files", (t) => {
     "new.txt",
   ]);
   // gofmt gets the untracked Go file and not the unstaged deletion.
-  assert.deepEqual(snapshotGoFiles(root, head, env), ["b/new.go"]);
+  assert.deepEqual(
+    snapshotGoFiles(root, head, env).map(({ path }) => path),
+    ["b/new.go"],
+  );
   // The real index stays untouched: nothing is staged and new.txt stays untracked.
   assert.equal(run(["diff", "--cached", "--name-only"]), "");
   assert.equal(

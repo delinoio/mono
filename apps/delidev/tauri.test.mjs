@@ -53,6 +53,7 @@ function fixture(
     "tauri.mjs",
     "cef-notices.mjs",
     "mobile-icons.mjs",
+    "notice-destinations.mjs",
     "process-group.mjs",
   ])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
@@ -175,6 +176,7 @@ if (launcher && existsSync(launcher)) {
     launcher: readFileSync(launcher, "utf8"),
     pathHead: process.env.PATH.split(require("node:path").delimiter)[0],
     callerHook: process.env.DELIDEV_CEF_CALLER_HOOK,
+    callerResources: process.env.DELIDEV_CEF_CALLER_RESOURCES,
   };
 }
 console.log(JSON.stringify(result));
@@ -782,6 +784,195 @@ test("keeps caller Windows resource maps and rejects resource lists", (t) => {
   assert.doesNotMatch(list.stdout, /"cli"/);
 });
 
+test("clears inherited Windows resources for an empty resource list", (t) => {
+  const notices = ["licenses/cef/CREDITS.html", "licenses/cef/LICENSE.txt"];
+  const bundleSettings = { active: true, targets: "all" };
+  const inherited = { "old.txt": "old.txt" };
+  for (const source of ["base", "platform"]) {
+    const { root, run } = fixture(t, "win32");
+    const configDir = join(root, "src-tauri");
+    const base = {
+      bundle: {
+        ...bundleSettings,
+        ...(source === "base" && { resources: inherited }),
+      },
+    };
+    const platform =
+      source === "platform" ? { bundle: { resources: inherited } } : {};
+    writeFileSync(join(configDir, "tauri.conf.json"), JSON.stringify(base));
+    writeFileSync(
+      join(configDir, "tauri.windows.conf.json"),
+      JSON.stringify(platform),
+    );
+    const platformConfig = mergeFixtureConfig(base, platform, true);
+    const effectiveResources = (args) => {
+      const overrides = args.reduce(
+        (merged, arg, index) =>
+          arg === "--config"
+            ? mergeFixtureConfig(merged, JSON.parse(args[index + 1]), false)
+            : merged,
+        {},
+      );
+      return mergeFixtureConfig(platformConfig, overrides, true).bundle
+        .resources;
+    };
+
+    for (const format of ["msi", "nsis"]) {
+      const bundle = ["bundle", "--bundles", format];
+      const cleared = run(...bundle, "--config", '{"bundle":{"resources":[]}}');
+      assert.deepEqual(
+        Object.values(effectiveResources(cleared.args)).sort(),
+        notices,
+        `${source} ${format}`,
+      );
+      // Without a clear, inherited map entries stay beside the notices.
+      const kept = effectiveResources(run(...bundle).args);
+      assert.equal(kept["old.txt"], "old.txt", `${source} ${format}`);
+      assert.deepEqual(
+        Object.values(kept).sort(),
+        [...notices, "old.txt"].sort(),
+      );
+    }
+  }
+});
+
+// Write files relative to src-tauri, where the bundler resolves sources.
+function writeResources(root, ...files) {
+  for (const file of files) {
+    const path = join(root, "src-tauri", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, file);
+  }
+}
+
+function resourceConfig(resources) {
+  return JSON.stringify({ bundle: { resources } });
+}
+
+test("rejects Windows resources that conflict with a CEF notice", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeResources(
+    root,
+    "my.txt",
+    "flat/license.TXT",
+    "tree/cef/CREDITS.html",
+    "cef-file/cef",
+    "dot-dir/.hidden/CREDITS.html",
+  );
+  const license = "licenses/cef/LICENSE.txt";
+  const credits = "licenses/cef/CREDITS.html";
+  for (const [resources, destination] of [
+    [{ "my.txt": license }, license],
+    [{ "my.txt": credits }, credits],
+    [{ "my.txt": "Licenses\\CEF\\license.TXT" }, license],
+    [{ "my.txt": "./licenses//cef/./CREDITS.html. " }, credits],
+    // A file in place of a parent directory, or content below a notice.
+    [{ "my.txt": "licenses/cef" }, license],
+    [{ "my.txt": "licenses/cef/" }, license],
+    [{ "my.txt": "licenses" }, license],
+    [{ "my.txt": `${license}/extra.txt` }, license],
+    // A source that does not exist yet still has a conflicting target.
+    [{ "missing.txt": license }, license],
+    // Directory and glob sources put their files below the target.
+    [{ flat: "licenses/cef/" }, license],
+    [{ tree: "licenses" }, credits],
+    [{ "flat/*": "licenses/cef/" }, license],
+    [{ "tree/**/*": "licenses/cef" }, credits],
+    [{ "cef-file/*": "licenses" }, license],
+    // Like the bundler, wildcards match names that start with a dot.
+    [{ "dot-dir/**/*": "licenses/cef" }, credits],
+    [{ "dot-dir/*/*": "licenses/cef" }, credits],
+    [{ "flat/?icense.[!a]*": "licenses/cef" }, license],
+  ]) {
+    for (const format of ["msi", "nsis"]) {
+      const result = invoke([
+        "bundle",
+        "--config",
+        resourceConfig(resources),
+        "--bundles",
+        format,
+      ]);
+      const label = `${format} ${JSON.stringify(resources)}`;
+      assert.equal(result.status, 1, label);
+      assert.ok(
+        result.stderr.includes(`CEF notice destination ${destination};`),
+        `${label}: ${result.stderr}`,
+      );
+      assert.doesNotMatch(result.stdout, /"cli"/);
+      assert.equal(existsSync(join(root, "src-tauri", "target")), false);
+    }
+  }
+});
+
+test("rejects a conflicting Windows resource from a platform file", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeFileSync(
+    join(root, "src-tauri", "tauri.windows.conf.json"),
+    resourceConfig({ "my.txt": "licenses/cef/CREDITS.html" }),
+  );
+  const result = invoke(["build", "--bundles", "nsis"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  assert.doesNotMatch(result.stdout, /"cli"/);
+});
+
+test(
+  "rejects a Windows resource glob that reaches a notice through a link",
+  unixOnly,
+  (t) => {
+    const { root, invoke } = fixture(t, "win32");
+    writeResources(root, "outside/inner/CREDITS.html", "linked/other.txt");
+    const source = join(root, "src-tauri", "linked");
+    symlinkSync(join(root, "src-tauri", "outside"), join(source, "link"));
+    // A link cycle must not make the check run without end.
+    symlinkSync(source, join(source, "cycle"));
+    const result = invoke([
+      "bundle",
+      "--config",
+      resourceConfig({ "linked/**/*": "licenses/cef" }),
+      "--bundles",
+      "nsis",
+    ]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  },
+);
+
+test("accepts Windows resources beside the CEF notices", (t) => {
+  const { root, run } = fixture(t, "win32");
+  writeResources(root, "my.txt", "flat/other.txt", "tree/cef/other.txt");
+  const resources = {
+    "my.txt": "licenses/cef/OTHER.txt",
+    "flat/other.txt": "",
+    "flat/*": "licenses/cef/",
+    "flat/": "licenses",
+    tree: "licenses",
+    "tree/**/*": "",
+    "missing/": "licenses",
+    "absent.txt": "licenses-extra/cef/LICENSE.txt",
+    "up.txt": "../licenses/cef/LICENSE.txt",
+    "root.txt": "/licenses/cef/LICENSE.txt",
+  };
+  for (const format of ["msi", "nsis"]) {
+    const result = run(
+      "bundle",
+      "--config",
+      resourceConfig(resources),
+      "--bundles",
+      format,
+    );
+    assert.deepEqual(Object.values(lastConfig(result).bundle.resources), [
+      "licenses/cef/LICENSE.txt",
+      "licenses/cef/CREDITS.html",
+    ]);
+    assert.deepEqual(
+      JSON.parse(result.windows.callerResources),
+      resources,
+      format,
+    );
+  }
+});
+
 // Run the notice helper the way the Windows launcher does.
 function runWindowsHelper(root, noticeDir, env) {
   return spawnSync(process.execPath, [join(root, "cef-notices.mjs")], {
@@ -791,6 +982,7 @@ function runWindowsHelper(root, noticeDir, env) {
       ...process.env,
       CEF_PATH: undefined,
       DELIDEV_CEF_CALLER_HOOK: undefined,
+      DELIDEV_CEF_CALLER_RESOURCES: undefined,
       DELIDEV_CEF_NOTICE_DIR: noticeDir,
       TAURI_ENV_TARGET_TRIPLE: windowsTriple,
       ...env,
@@ -933,6 +1125,9 @@ if (mode === "marker") {
   fs.writeFileSync("called", fs.realpathSync(process.cwd()));
 } else if (mode === "ran") {
   fs.writeFileSync("ran", "");
+} else if (mode === "generate") {
+  fs.mkdirSync("src-tauri/generated/cef", { recursive: true });
+  fs.writeFileSync("src-tauri/generated/cef/LICENSE.txt", "");
 } else {
   process.exit(Number(code));
 }
@@ -949,6 +1144,20 @@ if (mode === "marker") {
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(readFileSync(join(root, "called"), "utf8"), realpathSync(root));
   assert.equal(hook("exit", "7").status, 7);
+
+  // A source that the hook fills is checked after the hook.
+  const resources = {
+    DELIDEV_CEF_CALLER_RESOURCES: '{"generated":"licenses"}',
+  };
+  const before = runWindowsHelper(root, noticeDir, { ...env, ...resources });
+  assert.equal(before.status, 0, before.stderr);
+  Object.assign(env, resources);
+  const generated = hook("generate");
+  assert.equal(generated.status, 1);
+  assert.match(
+    generated.stderr,
+    /"generated": "licenses" conflicts with the CEF notice destination licenses\/cef\/LICENSE\.txt/,
+  );
 
   // The caller's hook does not run when staging fails.
   rmSync(join(distribution, "CREDITS.html"));
@@ -1314,6 +1523,7 @@ console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
 
 const READINESS_TIMEOUT_MS = 3000;
 const CLEANUP_TIMEOUT_MS = 2000;
+const PS_PROBE_TIMEOUT_MS = 2000;
 
 // Reject when the next fixture line does not arrive before the deadline, so a
 // held hook fails the test instead of hanging it until the test timeout.
@@ -1358,9 +1568,12 @@ function isAliveProcfs(pid, read = readFileSync) {
 // `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
 // It prints nothing and exits 1 for an absent one. The runner is a parameter
 // so tests can feed outcomes that a real host cannot produce on demand.
-function isAlivePs(pid, run = spawnSync) {
+// spawnSync also blocks the test timeout, so the probe needs its own.
+function isAlivePs(pid, run = spawnSync, timeout = PS_PROBE_TIMEOUT_MS) {
   const result = run("ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
+    timeout,
+    killSignal: "SIGKILL",
   });
   if (result.error) throw result.error;
   const state = String(result.stdout ?? "").trim();
@@ -1859,6 +2072,22 @@ test("ps liveness probe throws when the probe cannot answer", () => {
 });
 
 test(
+  "ps liveness probe fails within its timeout when ps stalls",
+  { ...unixOnly, timeout: 10000 },
+  () => {
+    // Replace ps with a real process that never answers, under the options
+    // that the probe passes.
+    const stalled = (_command, _args, options) =>
+      spawnSync(
+        process.execPath,
+        ["-e", "setInterval(() => {}, 1000)"],
+        options,
+      );
+    assert.throws(() => isAlivePs(1, stalled, 200), /ETIMEDOUT/);
+  },
+);
+
+test(
   "ps liveness probe sees a real process until it exits",
   { ...unixOnly, timeout: 10000 },
   async () => {
@@ -1883,8 +2112,9 @@ test(
 );
 
 // Simulate a process group for stopProcessGroup. The clock only advances
-// through delay(), so the one-second escalation and the bounded verification
-// phase run instantly. `diesOn` lists the signals that end the group.
+// through delay() and through a ps probe that times out, so the one-second
+// escalation and the bounded verification phase run instantly. `diesOn` lists
+// the signals that end the group.
 function groupDoubles({
   diesOn = ["SIGKILL"],
   diesAfterMs,
@@ -1894,7 +2124,13 @@ function groupDoubles({
   presence = "readable",
 } = {}) {
   const group = 4242;
-  const state = { time: 0, alive: true, signals: [] };
+  const state = {
+    time: 0,
+    alive: true,
+    signals: [],
+    killedAt: undefined,
+    psTimeouts: [],
+  };
   const end = () => {
     state.alive = false;
   };
@@ -1914,9 +2150,13 @@ function groupDoubles({
       if (pid === "1") return "1 (init) S 0 1 1 0";
       return `${pid} (node) ${live() ? "S" : "Z"} 1 ${group} ${group} 0`;
     },
-    psTable: () => {
+    psTable: (timeout) => {
+      state.psTimeouts.push(timeout);
       if (ps === "unavailable") throw new Error("ENOENT: ps");
       if (ps === "timeout") {
+        // Like execFileSync, block for the whole timeout. A caller that gives
+        // none gets the two-second maximum, so the clock stays a number.
+        state.time += timeout ?? 2000;
         throw Object.assign(new Error("spawnSync ps ETIMEDOUT"), {
           code: "ETIMEDOUT",
         });
@@ -1929,7 +2169,10 @@ function groupDoubles({
         if (presence === "forbidden") {
           throw Object.assign(new Error("EPERM"), { code: "EPERM" });
         }
-      } else state.signals.push(signal);
+      } else {
+        state.signals.push(signal);
+        if (signal === "SIGKILL") state.killedAt ??= state.time;
+      }
       if (!state.alive || (signal === 0 && !live())) {
         throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
       }
@@ -1982,8 +2225,8 @@ for (const [name, doubles] of [
     const { group, state, operations } = groupDoubles(doubles);
     assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
     assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
-    assert.ok(state.time >= 1000, `escalated after ${state.time} ms`);
-    assert.ok(state.time < 1100, `escalated after ${state.time} ms`);
+    assert.ok(state.killedAt >= 1000, `escalated after ${state.killedAt} ms`);
+    assert.ok(state.killedAt < 1100, `escalated after ${state.killedAt} ms`);
   });
 }
 
@@ -1998,6 +2241,36 @@ test("process group stop reports an unverified group after the bounded phase", a
   assert.equal(await stopProcessGroup(group, "SIGINT", operations), false);
   assert.deepEqual(state.signals, ["SIGINT", "SIGKILL"]);
   assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+});
+
+test("process group stop stays bounded when every ps probe stalls", async () => {
+  const { group, state, operations } = groupDoubles({
+    platform: "darwin",
+    ps: "timeout",
+    presence: "forbidden",
+  });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(state.killedAt, 1000);
+  assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+});
+
+test("process group stop gives ps only timeouts that Node accepts", async () => {
+  const { group, state, operations } = groupDoubles({
+    platform: "darwin",
+    diesOn: [],
+  });
+  // A real clock is fractional. execFileSync rejects a fractional timeout and
+  // treats 0 as no timeout.
+  operations.delay = async (milliseconds) => {
+    state.time += milliseconds + 0.3;
+  };
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.ok(state.psTimeouts.length > 0);
+  for (const timeout of state.psTimeouts) {
+    assert.ok(Number.isInteger(timeout), `timeout ${timeout}`);
+    assert.ok(timeout >= 1 && timeout <= 2000, `timeout ${timeout}`);
+  }
 });
 
 test("process group stop reports a group that survives SIGKILL", async () => {
@@ -2478,6 +2751,45 @@ test("keeps the icons of an existing mobile host unless a refresh is requested",
   );
   assert.equal(existsSync(join(root, "src-tauri", "gen", "android")), true);
 });
+
+for (const [platform, relative] of [
+  ["android", join("android", "mipmap-xhdpi", "ic_launcher.png")],
+  ["ios", join("ios", "AppIcon-60x60@3x.png")],
+]) {
+  test(`retries a failed ${platform} icon refresh on the next plain init`, (t) => {
+    const { invoke, root, icons, res, appiconset } = mobileIconFixture(t);
+    const marker = join(
+      root,
+      "src-tauri",
+      "gen",
+      `.delidev-pending-icons-${platform}`,
+    );
+    const installed =
+      platform === "ios"
+        ? join(appiconset, "AppIcon-60x60@3x.png")
+        : join(res, "mipmap-xhdpi", "ic_launcher.png");
+    const tracked = join(icons, relative);
+    const original = readFileSync(tracked);
+    assert.equal(invoke([platform, "init"]).status, 0);
+    assert.equal(existsSync(marker), false);
+    writeFileSync(installed, "custom");
+
+    rmSync(tracked);
+    const failed = invoke([platform, "init"], {
+      DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+    });
+    assert.equal(failed.status, 1);
+    assert.ok(failed.stderr.includes(tracked), failed.stderr);
+    assert.equal(existsSync(marker), true);
+
+    writeFileSync(tracked, original);
+    const retried = invoke([platform, "init"]);
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.match(retried.stderr, /Applied/);
+    assert.equal(readFileSync(installed, "utf8"), original.toString("utf8"));
+    assert.equal(existsSync(marker), false);
+  });
+}
 
 test("initializes only the requested platform's host", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);

@@ -13,12 +13,12 @@ func socketCloexec() (int, error) {
 	}, setCloseOnExec)
 }
 
-// acceptNonblock accepts a connection. macOS has no accept4, so the
+// acceptNonblockOS accepts a connection. macOS has no accept4, so the
 // connection is marked close-on-exec under syscall.ForkLock right after the
 // accept (see createCloexec) and made non-blocking after the lock is
 // released. The listener must be non-blocking, because the lock is held for
 // reading during the accept.
-func acceptNonblock(fd int) (int, unix.Sockaddr, error) {
+func acceptNonblockOS(fd int) (int, unix.Sockaddr, error) {
 	var sa unix.Sockaddr
 	nfd, err := createCloexec(func() (int, error) {
 		nfd, peer, err := unix.Accept(fd)

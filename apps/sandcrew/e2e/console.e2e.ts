@@ -303,6 +303,8 @@ describe("organization picker", () => {
 
     await expect(screen.getByRole("link", /Acme Robotics/)).toBeVisible();
     await expect(screen.getByRole("link", /Northwind Labs/)).toBeVisible();
+    // Globex is the third row, delivered by the second continuation page.
+    await expect(screen.getByRole("link", /Globex/)).toBeVisible();
     await app.screenshot("paginated-organizations");
     const sandRunLink = screen.getByRole("link", "SandRun console", {
       exact: true,

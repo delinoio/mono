@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -306,6 +307,70 @@ func TestSessionStreamLimit(t *testing.T) {
 	requireStreamNeverDispatched(t, disp, 3)
 }
 
+// sendTouchesInRejectionStage is the number of outbound writes in the
+// rejection stage of TestSessionStreamLimitKeepsIdleRule: the rejection frame
+// and the reply to the probe frame of requireStreamRejectedOnce.
+const sendTouchesInRejectionStage = 2
+
+// waitSendTouches waits under one deadline for one notification per outbound
+// write of the rejection stage, in the order of the writes. When the deadline
+// expires, the error names the write whose activity update did not arrive.
+func waitSendTouches(touched <-chan struct{}, timeout time.Duration) error {
+	writes := [sendTouchesInRejectionStage]string{"rejection", "probe reply"}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, write := range writes {
+		select {
+		case <-touched:
+		case <-deadline.C:
+			return fmt.Errorf("the %s send never recorded its activity", write)
+		}
+	}
+	return nil
+}
+
+// Fixture control: the caller can read the probe reply while the activity
+// update of that send is still pending. The wait must stay pending after the
+// rejection notification and finish after the probe notification.
+func TestWaitSendTouchesWaitsForBothUpdates(t *testing.T) {
+	t.Parallel()
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
+	done := make(chan error, 1)
+	go func() { done <- waitSendTouches(touched, 10*time.Second) }()
+
+	touched <- struct{}{}
+	select {
+	case err := <-done:
+		t.Fatalf("the wait ended after the rejection notification alone: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	touched <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the wait failed after both notifications: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait stayed pending after the probe notification")
+	}
+}
+
+// The error names the probe reply update when only the rejection arrived, and
+// the rejection update when nothing arrived.
+func TestWaitSendTouchesNamesMissingUpdate(t *testing.T) {
+	t.Parallel()
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
+	err := waitSendTouches(touched, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "rejection send") {
+		t.Fatalf("error %v, want one naming the rejection send", err)
+	}
+	touched <- struct{}{}
+	err = waitSendTouches(touched, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "probe reply send") {
+		t.Fatalf("error %v, want one naming the probe reply send", err)
+	}
+}
+
 // A rejected stream holds no slot, so it does not keep the session out of the
 // idle rule.
 func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
@@ -314,10 +379,14 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
 	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
-	// The rejection frame reaches the peer before the send path records its
-	// activity, so wait for that update; otherwise it can land after the
-	// backdate below and make the session look recently active.
-	touched := make(chan struct{}, 1)
+	// A frame reaches the peer before the send path records its activity, so
+	// wait for that update; otherwise it can land after the backdate below and
+	// make the session look recently active. This stage has two outbound
+	// writes: the rejection and the reply to the probe that
+	// requireStreamRejectedOnce sends. The caller can read the probe reply
+	// before its activity update runs, so the hook channel has one slot for
+	// each write and the wait covers both.
+	touched := make(chan struct{}, sendTouchesInRejectionStage)
 	s.mu.Lock()
 	s.sendTouchHook = func() {
 		select {
@@ -329,10 +398,8 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	requireStreamRejectedOnce(t, c, 2, w.sandbox)
 	requireStreamNeverDispatched(t, disp, 2)
-	select {
-	case <-touched:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the rejection send never recorded its activity")
+	if err := waitSendTouches(touched, 10*time.Second); err != nil {
+		t.Fatal(err)
 	}
 
 	// The admitted request keeps the quiet session open.
@@ -577,6 +644,167 @@ func TestRequireReturnsWithinPassesReturningAction(t *testing.T) {
 	}
 }
 
+// pendingOfferJoinTimeout bounds how long a fixture cleanup waits for a
+// pending offer worker after it opened the constructor gate.
+const pendingOfferJoinTimeout = 10 * time.Second
+
+// pendingOfferFixture owns the gated peer construction of a pending offer. It
+// is the result path of the constructor: the constructor runs on the offer
+// worker, which can outlive the test body, so it reports through reportf and
+// never through the testing.T of the subtest. The cleanup of the test calls
+// finish, on the test goroutine, to read the reports.
+type pendingOfferFixture struct {
+	releaseGate func()
+	timeout     time.Duration
+
+	mu      sync.Mutex
+	done    <-chan struct{}
+	reports []string
+}
+
+// newPendingOfferFixture returns a fixture whose releaseGate is idempotent and
+// runs open once.
+func newPendingOfferFixture(timeout time.Duration, open func()) *pendingOfferFixture {
+	return &pendingOfferFixture{releaseGate: sync.OnceFunc(open), timeout: timeout}
+}
+
+// attach records the completion signal of the pending offer worker. A fixture
+// without a signal has no worker to join.
+func (f *pendingOfferFixture) attach(done <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.done = done
+}
+
+// reportf records a failure. It is safe to call from the offer worker at any
+// time, including after the subtest has ended.
+func (f *pendingOfferFixture) reportf(format string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reports = append(f.reports, fmt.Sprintf(format, args...))
+}
+
+// finish opens the constructor gate, waits up to the timeout for the offer
+// worker to finish, runs teardown and returns the recorded failures. It waits
+// for the completion signal and not for a reader of the answer, so it joins the
+// worker whether or not the test consumed the answer. A worker that misses the
+// deadline adds a report and teardown still runs, so that a stuck worker cannot
+// leak the data plane and the world.
+func (f *pendingOfferFixture) finish(teardown func()) []string {
+	f.releaseGate()
+	f.mu.Lock()
+	done := f.done
+	f.mu.Unlock()
+	if done != nil {
+		timer := time.NewTimer(f.timeout)
+		select {
+		case <-done:
+		case <-timer.C:
+			f.reportf("pending offer did not finish within %s after the constructor gate opened", f.timeout)
+		}
+		timer.Stop()
+	}
+	teardown()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.reports...)
+}
+
+// TestPendingOfferFixtureFinishOrder proves the cleanup order of the fixture:
+// the gate opens, the offer worker finishes, and only then does teardown run.
+// It also proves that the join does not depend on the test reading the answer
+// and that a worker that misses the deadline is reported without a testing.T.
+func TestPendingOfferFixtureFinishOrder(t *testing.T) {
+	t.Parallel()
+	type events struct {
+		mu   sync.Mutex
+		list []string
+	}
+	record := func(e *events, name string) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.list = append(e.list, name)
+	}
+	// run starts a worker that waits for the gate, like the gated constructor,
+	// reports a constructor error, and then completes.
+	run := func(t *testing.T, timeout time.Duration, stuck bool) (*pendingOfferFixture, *events, chan string) {
+		e := &events{}
+		gate := make(chan struct{})
+		f := newPendingOfferFixture(timeout, func() {
+			record(e, "gate opened")
+			close(gate)
+		})
+		hold := make(chan struct{})
+		if stuck {
+			t.Cleanup(func() { close(hold) })
+		}
+		answers := make(chan string, 1)
+		done := make(chan struct{})
+		f.attach(done)
+		go func() {
+			defer close(done)
+			<-gate
+			if stuck {
+				<-hold
+			}
+			f.reportf("constructor error")
+			record(e, "offer returned")
+			answers <- "answer"
+		}()
+		return f, e, answers
+	}
+	teardownAfterJoin := func(e *events) func() { return func() { record(e, "teardown") } }
+	wantOrder := []string{"gate opened", "offer returned", "teardown"}
+	for _, tt := range []struct {
+		name    string
+		consume bool
+	}{{"results unread", false}, {"results consumed", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, e, answers := run(t, time.Minute, false)
+			if tt.consume {
+				f.releaseGate()
+				if got := <-answers; got != "answer" {
+					t.Fatalf("answer %q", got)
+				}
+			}
+			reports := f.finish(teardownAfterJoin(e))
+			if got := strings.Join(e.list, ","); got != strings.Join(wantOrder, ",") {
+				t.Errorf("cleanup order %q, want %q", got, strings.Join(wantOrder, ","))
+			}
+			if len(reports) != 1 || reports[0] != "constructor error" {
+				t.Errorf("reports %q, want only the constructor error", reports)
+			}
+			if tt.consume {
+				return
+			}
+			select {
+			case <-answers:
+			default:
+				t.Error("the worker answer is missing: the cleanup did not join the worker")
+			}
+		})
+	}
+	t.Run("missed deadline", func(t *testing.T) {
+		t.Parallel()
+		f, e, _ := run(t, 50*time.Millisecond, true)
+		start := time.Now()
+		reports := f.finish(teardownAfterJoin(e))
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("finish took %s, want it bound by the timeout", elapsed)
+		}
+		e.mu.Lock()
+		got := strings.Join(e.list, ",")
+		e.mu.Unlock()
+		if want := "gate opened,teardown"; got != want {
+			t.Errorf("cleanup order %q, want %q", got, want)
+		}
+		if len(reports) != 1 || !strings.Contains(reports[0], "did not finish within 50ms") {
+			t.Errorf("reports %q, want the missed deadline", reports)
+		}
+	})
+}
+
 func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 	t.Parallel()
 	revoke := func(dp *DataPlane, ch *fakeChannel, id string) {
@@ -599,11 +827,19 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 				Dispatcher: w.d, Sandboxes: w.m, Logger: logger(), SessionLimits: SessionLimits{MaxSessions: 1},
 				IncludeLoopback: true, InterfaceFilter: loopbackOnly,
 			})
-			t.Cleanup(dp.Close)
 			started := make(chan struct{})
 			release := make(chan struct{})
-			releaseConstructor := sync.OnceFunc(func() { close(release) })
-			t.Cleanup(releaseConstructor)
+			// The constructor runs on the offer worker, which can outlive an
+			// assertion that aborts the subtest. The cleanup opens the gate,
+			// joins the worker and only then closes the data plane. The world
+			// registered its own cleanup first, so it is torn down after that.
+			fixture := newPendingOfferFixture(pendingOfferJoinTimeout, func() { close(release) })
+			releaseConstructor := fixture.releaseGate
+			t.Cleanup(func() {
+				for _, report := range fixture.finish(dp.Close) {
+					t.Error(report)
+				}
+			})
 			constructed := make(chan *webrtc.PeerConnection, 1)
 			var calls atomic.Int32
 			failConstruction := tt.cancel == nil
@@ -622,11 +858,11 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 					// Start gathering so that closing the canceled peer has
 					// transports to stop and takes long enough to observe.
 					if _, err := pc.CreateDataChannel(DataChannelLabel, nil); err != nil {
-						t.Errorf("create data channel: %v", err)
+						fixture.reportf("create data channel: %v", err)
 					} else if offer, err := pc.CreateOffer(nil); err != nil {
-						t.Errorf("create offer: %v", err)
+						fixture.reportf("create offer: %v", err)
 					} else if err := pc.SetLocalDescription(offer); err != nil {
-						t.Errorf("set local description: %v", err)
+						fixture.reportf("set local description: %v", err)
 					}
 				}
 				constructed <- pc
@@ -635,7 +871,8 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 
 			ch := newChannel(1)
 			dp.ChannelOpened(ch)
-			_, id, answers := w.startOffer(t, dp, ch)
+			_, id, answers, offerDone := w.startOfferWithCompletion(t, dp, ch)
+			fixture.attach(offerDone)
 			select {
 			case <-started:
 			case <-time.After(3 * time.Second):

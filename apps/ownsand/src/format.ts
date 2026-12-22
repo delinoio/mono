@@ -263,49 +263,61 @@ export function deviceAllocatedVcpu(device: {
 
 /**
  * Formats a memory size in MiB for `lang`, without group separators. The
- * IEC unit symbols are the same in every language.
+ * IEC unit symbols are the same in every language. A bigint stays exact
+ * through unit selection and rounding.
  */
 export function formatMib(
   mib: bigint | number,
   lang: string = SOURCE_LANG,
 ): string {
-  const n = Number(mib);
   const plain = { grouping: false };
-  if (n >= 1024 && n % 1024 === 0)
-    return `${formatNumber(n / 1024, lang, plain)} GiB`;
-  if (n >= 1024)
-    return `${formatNumber(n / 1024, lang, { ...plain, fractionDigits: 1 })} GiB`;
-  return `${formatNumber(n, lang, plain)} MiB`;
+  if (mib < 1024) return `${formatNumber(mib, lang, plain)} MiB`;
+  if (typeof mib === "number") {
+    const fractionDigits = mib % 1024 === 0 ? undefined : 1;
+    return `${formatNumber(mib / 1024, lang, { ...plain, fractionDigits })} GiB`;
+  }
+  if (mib % 1024n === 0n)
+    return `${formatNumber(mib / 1024n, lang, plain)} GiB`;
+  const gib = decimalLiteral(scaledDecimal(mib, 1024n, 1));
+  return `${formatNumber(gib, lang, { ...plain, fractionDigits: 1 })} GiB`;
 }
+
+const SIZE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
 
 /**
  * Formats a byte count with one decimal in the largest binary unit that
  * keeps the shown number below 1024. A value that rounds to 1024.0 at one
  * decimal (for example, 1,048,575 bytes) moves to the next unit, so the
- * text never starts with "1024.0" below 1 TiB.
+ * text never starts with "1024.0" below 1 TiB. A bigint stays exact through
+ * unit selection and rounding.
  */
 export function formatBytes(
   bytes: bigint | number,
   lang: string = SOURCE_LANG,
 ): string {
-  const n = Number(bytes);
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let value = n;
-  let unit = 0;
   // Bytes show as an integer, so they promote at exactly 1024. The other
   // units show one decimal, so they promote when that decimal text reaches
   // 1024.0.
-  const reachesNextUnit = (v: number, u: number): boolean =>
-    u === 0 ? v >= 1024 : Number(v.toFixed(1)) >= 1024;
-  while (unit < units.length - 1 && reachesNextUnit(value, unit)) {
-    value /= 1024;
-    unit++;
+  const reachesNextUnit = (u: number): boolean => {
+    if (u === 0) return bytes >= 1024;
+    if (typeof bytes === "number")
+      return Number((bytes / 1024 ** u).toFixed(1)) >= 1024;
+    return divideRoundHalfAway(bytes * 10n, 1024n ** BigInt(u)) >= 10_240n;
+  };
+  let unit = 0;
+  while (unit < SIZE_UNITS.length - 1 && reachesNextUnit(unit)) unit++;
+  let value: number | bigint | Intl.StringNumericLiteral = bytes;
+  if (unit > 0) {
+    value =
+      typeof bytes === "number"
+        ? bytes / 1024 ** unit
+        : decimalLiteral(scaledDecimal(bytes, 1024n ** BigInt(unit), 1));
   }
   const shown = formatNumber(value, lang, {
     grouping: false,
     fractionDigits: unit === 0 ? undefined : 1,
   });
-  return `${shown} ${units[unit]}`;
+  return `${shown} ${SIZE_UNITS[unit]}`;
 }
 
 /**

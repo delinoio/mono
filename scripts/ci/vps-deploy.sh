@@ -16,7 +16,9 @@
 #
 # with the image (first line) and the env snapshot (second line, when there
 # is one) of the previous deployment (`/srv/delino/state/<service>.previous`)
-# and the other values from the `deploy` field of the server's package.json.
+# and the other values from the `deploy` field of the server's package.json
+# at the revision that built that image, not at the current checkout (see
+# docs/repository-workflow-contract.md).
 #
 # Env snapshots: the configuration of every deployment from the workflow is an
 # env snapshot, `env/<service>/<hex>.env`, named after the SHA-256 digest
@@ -1723,17 +1725,21 @@ write_route() {
     backup="$site.previous.$deployment_id"
     if ! cp "$site" "$backup"; then
       echo "::error::could not back up the route file $site to $backup." >&2
+      # A failed copy can leave a partial file. The route is unchanged.
+      rm -f -- "$backup"
       return 1
     fi
   fi
   if ! printf '%s\n' "$route" > "$pending"; then
     echo "::error::could not write the new route to $pending." >&2
-    rm -f "$pending"
+    # The route is unchanged, so this attempt needs no backup.
+    rm -f -- "$pending" ${backup:+"$backup"}
     return 1
   fi
   if ! mv -fT -- "$pending" "$site"; then
     echo "::error::could not install the new route as $site." >&2
-    rm -f "$pending"
+    # The route is unchanged, so this attempt needs no backup.
+    rm -f -- "$pending" ${backup:+"$backup"}
     return 1
   fi
   local candidate http_status active snapshot etag outgoing_dial etag_pattern='^"/config/ [0-9a-f]+"$'

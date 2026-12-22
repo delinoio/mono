@@ -16,6 +16,8 @@ interface FakeOptions {
   focusFails?: boolean;
   /** The tab closes after it answered ready: it never acknowledges a commit. */
   dropsCommit?: boolean;
+  /** Replaces the outcome of `focus()`, to hold or reject it from the test. */
+  focusResult?: () => Promise<unknown>;
 }
 
 /**
@@ -51,6 +53,7 @@ function fakeClient(
       calls.focused += 1;
       calls.log.push(`focus:${url}`);
       if (options.focusFails) throw new Error("focus denied");
+      await options.focusResult?.();
     },
     postMessage: (message, transfer) => {
       calls.messages.push(message);
@@ -270,6 +273,63 @@ describe("openNotifiedChat with a tab that closes or stalls", () => {
     expect(Date.now() - started).toBeLessThan(300);
     expect(healthy.calls.commits).toBe(1);
     expect(silent.calls.commits).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it("tries the earlier responder first after a focus rejection", async () => {
+    let rejectFocus: (error: Error) => void = () => {};
+    const first = fakeClient(`${origin}/first`, "hold", {
+      focusResult: () =>
+        new Promise((_, reject) => {
+          rejectFocus = reject;
+        }),
+    });
+    const later = fakeClient(`${origin}/later`, "hold");
+    const earlier = fakeClient(`${origin}/earlier`, "hold");
+    // The enumeration order differs from the reply order.
+    const { clients, opened } = fakeClients([
+      first.client,
+      later.client,
+      earlier.client,
+    ]);
+    const done = openNotifiedChat(clients, origin, chatA, 500);
+    for (const tab of [first, earlier, later]) {
+      await settle();
+      tab.release();
+    }
+    await settle();
+    rejectFocus(new Error("focus denied"));
+    await done;
+    await settle();
+    expect(earlier.calls.focused).toBe(1);
+    expect(earlier.calls.commits).toBe(1);
+    expect(later.calls.focused).toBe(0);
+    expect(later.calls.commits).toBe(0);
+    expect(first.calls.focused).toBe(1);
+    expect(first.calls.commits).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it("tries the earlier responder first after a missing commit acknowledgement", async () => {
+    const first = fakeClient(`${origin}/first`, "hold", { dropsCommit: true });
+    const later = fakeClient(`${origin}/later`, "hold");
+    const earlier = fakeClient(`${origin}/earlier`, "hold");
+    const { clients, opened } = fakeClients([
+      first.client,
+      later.client,
+      earlier.client,
+    ]);
+    const done = openNotifiedChat(clients, origin, chatA, 500);
+    for (const tab of [first, earlier, later]) {
+      await settle();
+      tab.release();
+    }
+    await done;
+    await settle();
+    expect(first.calls.commits).toBe(1);
+    expect(earlier.calls.commits).toBe(1);
+    expect(later.calls.focused).toBe(0);
+    expect(later.calls.commits).toBe(0);
     expect(opened).toEqual([]);
   });
 

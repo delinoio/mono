@@ -184,6 +184,47 @@ func TestMemberAcceptFIFOEndsOnCancel(t *testing.T) {
 	}
 }
 
+func TestMemberAcceptFIFODeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withWriter bool
+		wantStderr string
+	}{
+		{name: "no writer", wantStderr: "error: open the secret file: context deadline exceeded\n"},
+		{name: "idle writer", withWriter: true, wantStderr: "error: read the invitation secret: context deadline exceeded\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunner(t)
+			fifo := makeFIFO(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			done := make(chan result, 1)
+			go func() {
+				done <- r.runCtx(ctx, "--no-color", "member", "accept", "--secret-file", fifo)
+			}()
+			if tc.withWriter {
+				writer := openTestFIFOWriter(t, fifo)
+				defer writer.Close()
+			} else {
+				// Let the abandoned blocking open return a descriptor.
+				defer releaseAbandonedFIFOOpen(t, fifo)
+			}
+			var res result
+			select {
+			case res = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("member accept did not end after its deadline")
+			}
+			if want := (result{code: ExitError, stderr: tc.wantStderr}); res != want {
+				t.Fatalf("member accept after the deadline = %+v, want %+v", res, want)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("API received calls after the deadline: %v", calls)
+			}
+		})
+	}
+}
+
 func TestMemberAcceptFIFOReadsFirstLine(t *testing.T) {
 	for _, tc := range []struct {
 		name string

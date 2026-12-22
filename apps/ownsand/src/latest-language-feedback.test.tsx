@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import type { Transport } from "@connectrpc/connect";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { toast } from "delino-ui/toast";
+import koreanMessages from "../i18n/messages/ko.json";
+import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
+import {
+  createMockTransport,
+  MOCK_IDS,
+  MockBillingState,
+} from "./mock/mock-api.ts";
+import {
+  TEST_SETUP_MS,
+  holdingTransport,
+  onFixtureTeardown,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
+
+// Feedback that follows an awaited request uses the language that is active
+// when the request completes, not the language of the click or submit.
+
+const STORAGE_KEY = "delino.language";
+const WAIT = { timeout: 10_000 };
+const ACCOUNT_NAME = "Acme Robotics billing";
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  toast.dismiss();
+  window.localStorage.removeItem(STORAGE_KEY);
+  document.documentElement.lang = "en";
+});
+
+function ChangeLanguage() {
+  const { setLanguage } = useI18n();
+  return (
+    <button type="button" onClick={() => setLanguage("ko")}>
+      Switch to Korean
+    </button>
+  );
+}
+
+/** Renders the console at `path` in English with a Korean switch button. */
+async function renderTranslatable(path: string, transport: Transport) {
+  const initial = await loadInitialLanguage(["en"]);
+  renderConsole(path, {
+    transport,
+    wrap: (console) => (
+      <I18nProvider initial={initial}>
+        <ChangeLanguage />
+        {console}
+      </I18nProvider>
+    ),
+  });
+}
+
+/** Switches to Korean and waits until the page renders Korean text. */
+async function switchToKorean(visible: string) {
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to Korean", hidden: true }),
+    );
+  });
+  await screen.findAllByText(visible, {}, WAIT);
+}
+
+/** Releases the held request and lets the refresh that follows it finish. */
+async function release(call: { settle(error?: Error): void }) {
+  await act(async () => {
+    call.settle();
+  });
+  await settle(100);
+}
+
+describe("billing link success toast language", () => {
+  async function submitLink(language: "en" | "ko") {
+    const { transport, calls, releaseAll } = holdingTransport(
+      ["LinkBillingAccount"],
+      () => true,
+      createMockTransport({
+        billing: { [MOCK_IDS.acme]: MockBillingState.BlockedUnlinked },
+      }),
+    );
+    onFixtureTeardown(releaseAll);
+    let statusReads = 0;
+    const counting: Transport = {
+      ...transport,
+      unary(method, ...rest) {
+        if (method.name === "GetBillingStatus") statusReads += 1;
+        return transport.unary(method, ...rest);
+      },
+    };
+    await renderTranslatable(
+      `/orgs/${MOCK_IDS.acme}/settings?tab=billing`,
+      counting,
+    );
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole(
+          "button",
+          { name: "Link a billing account" },
+          WAIT,
+        ),
+      );
+    });
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Link a billing account" },
+      WAIT,
+    );
+    const [first] = await within(dialog).findAllByRole("radio", {}, WAIT);
+    await act(async () => {
+      fireEvent.click(first!);
+    });
+    await settle();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Link" }));
+    });
+    await waitFor(() => expect(calls.LinkBillingAccount).toHaveLength(1), WAIT);
+    if (language === "ko") {
+      // Dismissal leaves the request running.
+      await act(async () => {
+        fireEvent.keyDown(dialog, { key: "Escape" });
+      });
+      await waitFor(
+        () => expect(screen.queryByRole("dialog")).toBeNull(),
+        WAIT,
+      );
+      await switchToKorean(koreanMessages["billingBanner.linkAccount"]);
+    }
+    return {
+      call: calls.LinkBillingAccount![0]!,
+      statusReads: () => statusReads,
+    };
+  }
+
+  test(
+    "uses Korean when the language changes after the dialog is dismissed",
+    async () => {
+      const { call, statusReads } = await submitLink("ko");
+      const before = statusReads();
+      await release(call);
+
+      const message = koreanMessages["billing.linkDialog.linked"].replace(
+        "{name}",
+        ACCOUNT_NAME,
+      );
+      expect(await screen.findAllByText(message, {}, WAIT)).toHaveLength(1);
+      expect(screen.queryByText(`${ACCOUNT_NAME} is linked.`)).toBeNull();
+      // The billing data is refreshed although the dialog was dismissed.
+      await waitFor(() => expect(statusReads()).toBeGreaterThan(before), WAIT);
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps English when the language does not change",
+    async () => {
+      const { call } = await submitLink("en");
+      await release(call);
+
+      expect(
+        await screen.findAllByText(`${ACCOUNT_NAME} is linked.`, {}, WAIT),
+      ).toHaveLength(1);
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("sandbox action toast language", () => {
+  test(
+    "Take snapshot uses Korean when the language changes during the request",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "CreateSnapshot",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(
+        `/orgs/${MOCK_IDS.acme}/sandboxes/${MOCK_IDS.runningSandbox}`,
+        transport,
+      );
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Take snapshot" }, WAIT),
+        );
+      });
+      await waitFor(() => expect(calls.CreateSnapshot).toHaveLength(1), WAIT);
+      await switchToKorean(koreanMessages["sandbox.takeSnapshot"]);
+      await release(calls.CreateSnapshot![0]!);
+
+      expect(
+        await screen.findAllByText(
+          koreanMessages["sandbox.snapshotStarted"],
+          {},
+          WAIT,
+        ),
+      ).toHaveLength(1);
+      expect(screen.queryByText("The snapshot is being created.")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "Pause keeps the confirmed result and uses Korean when the language changes during the request",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "PauseSandbox",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(
+        `/orgs/${MOCK_IDS.acme}/sandboxes/${MOCK_IDS.runningSandbox}`,
+        transport,
+      );
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Pause" }, WAIT),
+        );
+      });
+      await waitFor(() => expect(calls.PauseSandbox).toHaveLength(1), WAIT);
+      await switchToKorean(koreanMessages["sandbox.takeSnapshot"]);
+      await release(calls.PauseSandbox![0]!);
+
+      expect(
+        await screen.findAllByText(koreanMessages["sandbox.paused"], {}, WAIT),
+      ).toHaveLength(1);
+      expect(screen.queryByText("The sandbox is paused.")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});

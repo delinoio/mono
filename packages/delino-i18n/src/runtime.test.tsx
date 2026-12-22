@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
 import {
   interpolate,
+  hasOwnKey,
   type LocaleRegistry,
   matchLanguage,
   Translator,
@@ -48,6 +49,20 @@ describe("matchLanguage", () => {
     expect(matchLanguage(registry, ["zh-CN"])).toBe("zh-Hans");
     expect(matchLanguage(registry, ["pt-PT"])).toBe("pt-BR");
     expect(matchLanguage(registry, ["fr-CA", "ko"])).toBe("fr");
+  });
+
+  it("returns the registered spelling of an exact match before the first same-script fallback", () => {
+    const ordered: LocaleRegistry = {
+      sourceLang: "en",
+      locales: [
+        { lang: "en", label: "English" },
+        { lang: "pt-BR", label: "Português (Brasil)" },
+        { lang: "pt-PT", label: "Português (Portugal)" },
+      ],
+    };
+    // `pt-BR` comes first and shares the language and script of `pt-PT`, so
+    // only the case-insensitive exact lookup can select `pt-PT`.
+    expect(matchLanguage(ordered, ["PT-pt"])).toBe("pt-PT");
   });
 
   it("does not match another script and falls back to the source", () => {
@@ -97,6 +112,67 @@ describe("Translator", () => {
       key: "constructor",
       lang: "ko",
     });
+  });
+
+  it("ignores inherited selected-catalog keys and uses the own source entry", () => {
+    using logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    const inherited = Object.create({ greeting: "inherited {name}" }) as Record<
+      string,
+      string
+    >;
+    const translator = new Translator("ko", inherited, source);
+    expect(translator.t("greeting", { name: "Ada" })).toBe("Hello Ada");
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("uses an own selected-catalog key before the source entry", () => {
+    const translator = new Translator<Key>("ko", korean, source);
+    expect(translator.t("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
+  });
+
+  it("reads null-prototype catalogs and placeholder values", () => {
+    const messages = Object.assign(Object.create(null), {
+      greeting: "안녕 {name}",
+    }) as Record<string, string>;
+    const values = Object.assign(Object.create(null), {
+      name: "Ada",
+    }) as Record<string, string>;
+    const translator = new Translator<Key>("ko", messages, source);
+    expect(translator.t("greeting", values)).toBe("안녕 Ada");
+    expect(translator.t("termsLink")).toBe("terms");
+  });
+
+  it("keeps an inherited placeholder value visible", () => {
+    const values = Object.create({ missing: "inherited" }) as Record<
+      string,
+      string
+    >;
+    values.name = "Ada";
+    expect(interpolate("{name} {missing}", values)).toBe("Ada {missing}");
+  });
+
+  it("works when Object.hasOwn is missing, as on iOS 15.0 to 15.3", () => {
+    const original = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+    delete (Object as { hasOwn?: unknown }).hasOwn;
+    try {
+      expect(Object.hasOwn).toBeUndefined();
+      const inherited = Object.create({ greeting: "inherited" }) as Record<
+        string,
+        string
+      >;
+      const fallback = new Translator("ko", inherited, source);
+      expect(fallback.t("greeting", { name: "Ada" })).toBe("Hello Ada");
+      const translator = new Translator<Key>("ko", korean, source);
+      expect(translator.t("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
+      expect(translator.plural("items", 3)).toBe("항목 3개");
+      expect(interpolate("{name} {missing}", { name: "Ada" })).toBe(
+        "Ada {missing}",
+      );
+      expect(hasOwnKey(Object.create(null), "x")).toBe(false);
+    } finally {
+      if (original) Object.defineProperty(Object, "hasOwn", original);
+    }
+    expect(typeof Object.hasOwn).toBe("function");
   });
 
   it("selects plural categories and falls back to other", () => {
@@ -273,6 +349,39 @@ describe("createI18n", () => {
     release?.();
     await unchanged;
     expect(persisted).toEqual(["ko"]);
+  });
+
+  it("renders the provider tree when Object.hasOwn is missing", async () => {
+    const { i18n } = setup();
+    function Probe() {
+      const api = i18n.useI18n();
+      return (
+        <p>
+          {api.t("greeting", { name: "Ada" })} {api.plural("items", 2)}{" "}
+          {api.rich("terms", { other: "unused" } as never)}
+        </p>
+      );
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const original = Object.getOwnPropertyDescriptor(Object, "hasOwn");
+    delete (Object as { hasOwn?: unknown }).hasOwn;
+    try {
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      // A missing placeholder value stays visible, as with `Object.hasOwn`.
+      expect(container.textContent).toBe(
+        "Hello Ada 2 items Read the {link} first.",
+      );
+    } finally {
+      if (original) Object.defineProperty(Object, "hasOwn", original);
+    }
   });
 
   it("renders, switches and keeps the language", async () => {
@@ -1059,6 +1168,98 @@ describe("createI18n", () => {
     await tabB.unmount();
   });
 
+  it("lets a shared store select the latest language of equal generations", async () => {
+    // The store reads the selection when it writes, like the IndexedDB
+    // preference of an app inside its transaction.
+    const worker = { lang: "", generation: -1 };
+    const held: Array<() => void> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => (lang === "ko" ? korean : { greeting: "Bonjour" }),
+      persistEffectiveLanguage: (_lang, _generation, latestSelection) =>
+        new Promise<void>((resolve) => {
+          held.push(() => {
+            const selection = latestSelection();
+            if (selection.generation >= worker.generation)
+              Object.assign(worker, selection);
+            resolve();
+          });
+        }),
+    });
+    // Two providers stand for two tabs that share `localStorage`.
+    const tabs: Array<ReturnType<typeof i18n.useI18n>> = [];
+    function Probe({ index }: { index: number }) {
+      tabs[index] = i18n.useI18n();
+      return null;
+    }
+    const roots = [0, 1].map(() => createRoot(document.createElement("div")));
+    await act(async () => {
+      roots.forEach((root, index) =>
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe index={index} />
+          </i18n.I18nProvider>,
+        ),
+      );
+    });
+
+    // Both tabs read the stored generation before either of them writes, in
+    // the same millisecond.
+    using _now = rs.spyOn(Date, "now").mockReturnValue(1000);
+    const getItem = localStorage.getItem.bind(localStorage);
+    using _getItem = rs
+      .spyOn(localStorage, "getItem")
+      .mockImplementation((key) =>
+        key === "test.language.generation" && held.length < 2
+          ? null
+          : getItem(key),
+      );
+
+    const writes: Array<Promise<void>> = [];
+    for (const [index, lang] of ["ko", "fr"].entries()) {
+      await act(async () => {
+        writes.push(tabs[index]!.setLanguage(lang));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(held).toHaveLength(2);
+    expect(localStorage.getItem("test.language.generation")).toBe("1000");
+
+    // The store receives French, then the earlier Korean write.
+    await act(async () => {
+      held[1]!();
+      await writes[1];
+    });
+    await act(async () => {
+      held[0]!();
+      await writes[0];
+    });
+    expect(worker).toEqual({ lang: "fr", generation: 1000 });
+    for (const root of roots) await act(async () => root.unmount());
+  });
+
+  it("reports a selection that another tab stores after the call", async () => {
+    const reads: Array<() => unknown> = [];
+    const { loadInitialLanguage } = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (_lang, _generation, latestSelection) => {
+        reads.push(latestSelection);
+      },
+    });
+
+    await loadInitialLanguage(["ko"]);
+    // Without a stored selection, the start keeps its own values.
+    expect(reads[0]!()).toEqual({ lang: "ko", generation: 0 });
+    localStorage.setItem("test.language.generation", "5");
+    localStorage.setItem("test.language", "fr");
+    expect(reads[0]!()).toEqual({ lang: "fr", generation: 5 });
+  });
+
   it("persists the generation observed before the catalog loads", async () => {
     const persisted: Array<[string, number]> = [];
     let release: (() => void) | undefined;
@@ -1120,8 +1321,11 @@ describe("createI18n", () => {
       source,
       storageKey: "test.language",
       load: async () => korean,
-      persistEffectiveLanguage: async (lang, generation) => {
+      persistEffectiveLanguage: async (lang, generation, latestSelection) => {
         persisted.push([lang, generation]);
+        // The stored value of an earlier visit does not replace a selection
+        // that this page could not keep.
+        expect(latestSelection()).toEqual({ lang, generation });
       },
     });
     let api: ReturnType<typeof i18n.useI18n> | undefined;
@@ -1139,6 +1343,7 @@ describe("createI18n", () => {
         </i18n.I18nProvider>,
       );
     });
+    localStorage.setItem("test.language", "fr");
     using setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });

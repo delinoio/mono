@@ -36,11 +36,8 @@ func startDarwinBackend(t *testing.T, script string) (*exec.Cmd, darwinBackend, 
 	writer.Close()
 	b := newBackend(cmd).(darwinBackend)
 	t.Cleanup(func() {
-		_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
+		stopFixtureGroup(cmd, procgroup.Signal, cmd.Wait)
 		reader.Close()
-		if cmd.ProcessState == nil {
-			_ = cmd.Wait()
-		}
 	})
 	return cmd, b, reader
 }
@@ -67,8 +64,8 @@ func TestDarwinObserveKeepsTheLeaderAndMatchesTheReapedStatus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, b, _ := startDarwinBackend(t, tc.script)
-			exit, retained := b.observe()
-			if !retained {
+			exit, observed, err := b.observe()
+			if observed != observationRetained || err != nil {
 				t.Fatal("observe did not retain the exited leader")
 			}
 			if exit != tc.want {
@@ -97,8 +94,8 @@ func TestDarwinOthersAliveDoesNotCountTheRetainedLeader(t *testing.T) {
 	if _, err := strconv.Atoi(strings.TrimSpace(line)); err != nil {
 		t.Fatal(err)
 	}
-	if _, retained := b.observe(); !retained {
-		t.Fatal("observe did not retain the exited leader")
+	if _, observed, err := b.observe(); observed != observationRetained {
+		t.Fatalf("observe did not retain the exited leader: %d, %v", observed, err)
 	}
 	if !b.othersAlive() {
 		t.Fatal("othersAlive() = false with a live tool in the group")

@@ -1,5 +1,6 @@
 {
   "app.language": "Idioma",
+  "app.languageFailed": "No se pudo cargar el idioma. Inténtalo de nuevo.",
   "appInfo.loading": "Cargando los detalles de la aplicación…",
   "appInfo.browser": "La aplicación se está ejecutando en un navegador. Iníciala con Tauri para ver el entorno de ejecución.",
   "appInfo.failed": "No se pudieron cargar los detalles de la aplicación: {message}",

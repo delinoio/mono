@@ -326,6 +326,15 @@ func TestLegacyUpdateDeviceLimitsKeepsImplicitPresence(t *testing.T) {
 		}
 		return resp.Msg.GetDevice(), nil
 	}
+	// The response alone can echo a value that was never stored, so read the
+	// device back after each write.
+	assertStored := func(step string, want *ownsandv1.DeviceLimits) {
+		t.Helper()
+		got, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+		if problem := readbackLimitsProblem(got, err, want); problem != "" {
+			t.Fatalf("%s: %s", step, problem)
+		}
+	}
 	if _, err := legacy(&ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150}); err != nil {
 		t.Fatal(err)
 	}
@@ -334,11 +343,13 @@ func TestLegacyUpdateDeviceLimitsKeepsImplicitPresence(t *testing.T) {
 	if err != nil || d.GetLimits().GetVcpuCount() != 0 || d.GetLimits().GetMemoryMib() != 8192 {
 		t.Fatalf("zero vcpu: %v, %v", d, err)
 	}
+	assertStored("zero vcpu", &ownsandv1.DeviceLimits{VcpuCount: 0, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150})
 	// An omitted value is stored as zero: the legacy default.
 	d, err = legacy(&ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, VcpuOvercommitPercent: 100})
 	if err != nil || d.GetLimits().GetDiskGib() != 0 {
 		t.Fatalf("omitted disk: %v, %v", d, err)
 	}
+	assertStored("omitted disk", &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 0, VcpuOvercommitPercent: 100})
 	if _, err := legacy(nil); testenv.Code(err) != connect.CodeInvalidArgument {
 		t.Fatalf("nil limits: %v", err)
 	}

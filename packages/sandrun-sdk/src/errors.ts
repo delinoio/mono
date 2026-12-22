@@ -56,6 +56,22 @@ export function connectCodeOf(error: unknown): Code | undefined {
   return undefined;
 }
 
+/** Marks a `cause` whose getter threw, so callers can tell it from an absent cause. */
+const UNREADABLE_CAUSE = Symbol("unreadable error cause");
+
+/**
+ * Reads the optional diagnostic `cause` of an error once. A throwing getter
+ * must not replace the stream error that the retry policy classifies, so it
+ * yields `UNREADABLE_CAUSE` instead of an exception.
+ */
+function readCause(error: Error): unknown {
+  try {
+    return error.cause;
+  } catch {
+    return UNREADABLE_CAUSE;
+  }
+}
+
 const redactedWireErrors = new WeakSet<ConnectError>();
 
 function isServerStreamError(error: ConnectError): boolean {
@@ -85,8 +101,13 @@ export function isRetryableStreamError(error: unknown): boolean {
       // returned no token. A new stream fails in the same way.
       return false;
     }
+    // An unreadable cause counts as "no config cause" and "no transport
+    // cause": the code of the status still decides.
+    const cause = readCause(error);
     if (
-      (error.cause !== undefined && !(error.cause instanceof ConnectError)) ||
+      (cause !== undefined &&
+        cause !== UNREADABLE_CAUSE &&
+        !(cause instanceof ConnectError)) ||
       error.rawMessage.startsWith(
         "protocol error: missing EndStreamResponse",
       ) ||
@@ -109,9 +130,12 @@ export function isRetryableStreamError(error: unknown): boolean {
   }
 }
 
-/** Reports whether a `SandRunConfigError` is in the `cause` chain of an error. */
+/**
+ * Reports whether a `SandRunConfigError` is in the `cause` chain of an error.
+ * An unreadable link ends the search without a match.
+ */
 function hasConfigErrorCause(error: Error): boolean {
-  let current: unknown = error.cause;
+  let current: unknown = readCause(error);
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {
     if (current instanceof SandRunConfigError) {
       return true;
@@ -119,7 +143,7 @@ function hasConfigErrorCause(error: Error): boolean {
     if (!(current instanceof Error)) {
       return false;
     }
-    current = current.cause;
+    current = readCause(current);
   }
   return false;
 }

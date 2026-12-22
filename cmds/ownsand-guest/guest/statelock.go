@@ -81,19 +81,29 @@ func lockStateDir(dir string) (*stateLock, error) {
 // leaves existing directories, so it repeats the flush on every start; the
 // cost is one directory sync per path component.
 //
-// An ancestor that the helper may not open is skipped: the helper did not
-// create it, because it could not have created a child inside it. Windows and
+// An ancestor that the helper may not open cannot be flushed through its own
+// descriptor, and syncUnopenableDirectory decides what that means. Windows and
 // file systems without directory flush make syncRecordDirectory a no-op.
 func syncStateDirChain(dir string) error {
+	// opened is the nearest directory below current that was flushed through
+	// its own descriptor, and child is the chain component inside current.
+	opened, child := "", ""
 	for current := dir; ; {
-		if err := syncRecordDirectory(current); err != nil && (current == dir || !errors.Is(err, fs.ErrPermission)) {
+		switch err := syncRecordDirectory(current); {
+		case err == nil:
+			opened = current
+		case current == dir || !errors.Is(err, fs.ErrPermission):
 			return err
+		default:
+			if err := syncUnopenableDirectory(current, child, opened, err); err != nil {
+				return err
+			}
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
 			return nil
 		}
-		current = parent
+		child, current = current, parent
 	}
 }
 

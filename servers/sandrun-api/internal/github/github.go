@@ -404,6 +404,18 @@ const registrationRemovalTimeout = 30 * time.Second
 
 // removeKnownRegistrationWithin is removeKnownRegistration with the deadline of the provider call.
 func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
+	refused, err := l.deleteRegistration(ctx, inst, runnerID, reg, timeout)
+	if err != nil || refused {
+		return refused, err
+	}
+	return false, l.markRegistrationRemoved(ctx, q, inst, runnerID, reg)
+}
+
+// deleteRegistration makes the GitHub DELETE of a registration. A nil error
+// with refused=false confirms the removal; the caller then records it with
+// markRegistrationRemoved. A GitHub failure is wrapped in
+// *providerRemovalError.
+func (l *Layer) deleteRegistration(ctx context.Context, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
 	deleteCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := l.deleteRunnerByID(deleteCtx, inst, reg.githubRunnerID)
@@ -415,11 +427,17 @@ func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier,
 	if err != nil {
 		return false, &providerRemovalError{err: err}
 	}
+	return false, nil
+}
+
+// markRegistrationRemoved records a confirmed removal of the given
+// registration.
+func (l *Layer) markRegistrationRemoved(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration) error {
 	if _, err := q.Exec(ctx, "UPDATE github_runners SET registration_removed = true WHERE runner_id = $1 AND github_runner_id = $2", runnerID, reg.githubRunnerID); err != nil {
 		l.svc.Logger.WarnContext(ctx, "github_registration_update_failed", slog.String("runner_id", runnerID), slog.Any("error", err))
-		return false, err
+		return err
 	}
 	l.svc.Logger.InfoContext(ctx, "github_runner_removed", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 		slog.Int64("github_runner_id", reg.githubRunnerID))
-	return false, nil
+	return nil
 }

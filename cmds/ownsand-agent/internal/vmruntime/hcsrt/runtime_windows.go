@@ -71,6 +71,9 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// openConsoleLogFn replaces the open of console.log in tests, so they can
+	// supply a destination whose write stalls. It is nil in production.
+	openConsoleLogFn func(v *vm) (*vmruntime.CappedLog, error)
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
@@ -199,12 +202,18 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	// An unsupported host architecture never advertises a Windows guest or
-	// image, so the image directory is not probed.
-	winArch := windowsGuestHostArchSupported()
-	win := windowsImageState{state: images.ProbeAbsent, detail: windowsGuestArchDetail()}
+	// An unsupported or unknown host architecture never advertises a Windows
+	// guest or image, so the image directory is not probed.
+	hostErr := checkWindowsGuestHost()
+	winArch := hostErr == nil
+	win := windowsImageState{state: images.ProbeAbsent}
 	if winArch {
 		win = r.windowsImageCheck(ctx)
+	} else {
+		if !errors.Is(hostErr, vmruntime.ErrUnsupported) {
+			slog.Warn("check the Windows guest host failed", "error", hostErr)
+		}
+		win.detail = fmt.Sprintf("no Windows guest or Windows base image is offered: %v", hostErr)
 	}
 	winImage := win.state == images.ProbePresent
 	check(checkWindowsImage, winImage, win.detail)
@@ -220,12 +229,14 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		if winImage {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
 		}
-		if win.state == images.ProbeDeferred {
-			// Not a missing image: the caller keeps its last sample.
-			caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
-				BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
-			})
-		}
+	}
+	if win.state == images.ProbeDeferred {
+		// Not a missing image: the caller keeps its last sample. This does not
+		// depend on the HCS check: without the marker, a failed check would
+		// turn the unsampled image into a missing one.
+		caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
+			BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
+		})
 	}
 	return caps
 }
@@ -247,6 +258,7 @@ type vm struct {
 	stopMu      sync.Mutex
 	consoleDone chan struct{}
 	mu          sync.Mutex
+	consoleLog  *vmruntime.CappedLog // of the console worker; guarded by mu
 	sys         *system
 	watchDone   <-chan struct{}
 	net         *netstack.Network
@@ -296,7 +308,8 @@ func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 // dialPort connects to a vsock port of the guest through a Hyper-V socket,
 // which dial opens. It returns when the connect completes, ctx ends, the dial
 // timeout passes or the VM exits. A connection that completes after one of
-// these ended the dial is closed, not returned.
+// these ended the dial, or whose result arrives when the VM exit is already
+// known, is closed, not returned.
 func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
@@ -308,18 +321,23 @@ func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.
 		}
 	}()
 	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	// The goroutine above cancels ctx only after it observes the VM exit, so
+	// ctx can still be active here when the VM already exited.
+	exited := false
+	select {
+	case <-v.exited:
+		exited = true
+	default:
+	}
 	if err == nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if err = ctx.Err(); err != nil || exited {
 			conn.Close()
-			conn, err = nil, ctxErr
 		}
 	}
+	if exited {
+		return nil, errors.New("hcsrt: the VM stopped")
+	}
 	if err != nil {
-		select {
-		case <-v.exited:
-			return nil, errors.New("hcsrt: the VM stopped")
-		default:
-		}
 		return nil, fmt.Errorf("hcsrt: connect to guest port %d: %w", port, err)
 	}
 	return conn, nil
@@ -765,12 +783,21 @@ func (r *Runtime) copyConsole(v *vm) {
 	// The guest controls this output, so it goes through the capped writer:
 	// the file keeps the first 1 MiB over all pipe re-dials, and io.Copy
 	// keeps draining the pipe after the cap so the guest never blocks.
-	out, err := vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+	openLog := r.openConsoleLogFn
+	if openLog == nil {
+		openLog = func(v *vm) (*vmruntime.CappedLog, error) {
+			return vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+		}
+	}
+	out, err := openLog(v)
 	if err != nil {
 		r.logger.Warn("open console log failed", "sandbox_id", v.id, "error", err)
 		return
 	}
 	defer out.Close()
+	v.mu.Lock()
+	v.consoleLog = out
+	v.mu.Unlock()
 	dial := r.dialConsole
 	if dial == nil {
 		dial = func() (net.Conn, error) {
@@ -779,6 +806,35 @@ func (r *Runtime) copyConsole(v *vm) {
 		}
 	}
 	copyConsoleLoop(dial, out, v.stopping, v.exited)
+}
+
+// consoleDrainTimeout is how long a stop waits, after the compute system
+// ended, for the console worker to write the buffered output and end before it
+// closes the log under the worker. It is longer than the dial timeout of the
+// console pipe, which the stop signal does not interrupt.
+const consoleDrainTimeout = 2 * time.Second
+
+// endConsole waits for the console worker of a VM whose compute system ended.
+// The stop signal closes the console pipe but cannot end a write to
+// console.log that is stalled, so a worker that does not end in time gets its
+// log closed, which cancels the write and releases the file handle.
+func (r *Runtime) endConsole(v *vm, done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	case <-time.After(consoleDrainTimeout):
+	}
+	v.mu.Lock()
+	out := v.consoleLog
+	v.mu.Unlock()
+	if out == nil {
+		return
+	}
+	r.logger.Warn("console worker did not end after the VM stopped; closing the console log",
+		"sandbox_id", v.id, "waited_ms", consoleDrainTimeout.Milliseconds())
+	if err := out.Close(); err != nil {
+		r.logger.Warn("close console log failed", "sandbox_id", v.id, "error", err)
+	}
 }
 
 // waitGuest waits until the guest helper answers CheckReady, at most
@@ -1275,6 +1331,10 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	if stack != nil {
 		stack.Close()
+	}
+	// An unconfirmed stop leaves the log to the worker: the VM may still run.
+	if stopErr == nil && consoleDone != nil {
+		r.endConsole(v, consoleDone)
 	}
 	for _, ch := range []chan struct{}{netDone, consoleDone} {
 		if ch == nil {

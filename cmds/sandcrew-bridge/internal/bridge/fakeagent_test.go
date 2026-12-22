@@ -5,6 +5,7 @@ package bridge
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -24,6 +25,8 @@ import (
 //     turn with end_turn.
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
+//   - "block until two cancels": ends the turn with cancelled after two
+//     session/cancel notifications for this prompt.
 //   - "wait": ends the turn with end_turn after release is closed.
 //   - "null result", "missing stop reason", "null stop reason", "empty stop reason", and
 //     "valid stop reason": answer with the corresponding prompt result.
@@ -37,13 +40,18 @@ import (
 //     0xC0000005, which a Windows agent reports as 3221225477.
 //   - anything else: answers with one agent message.
 //
+// A session/prompt request whose params do not decode, or that has no prompt
+// block, gets an invalid params error instead of a turn.
+//
 // windowsAccessViolationExitCode is the exit code of a Windows process that
 // ends with STATUS_ACCESS_VIOLATION (0xC0000005). os.ProcessState.ExitCode
 // returns it unsigned on a 64-bit Windows host.
 const windowsAccessViolationExitCode = 0xC0000005
 
+const blockUntilTwoCancelsPrompt = "block until two cancels"
+
 type fakeAgent struct {
-	t *testing.T
+	t testing.TB
 
 	toClient   *io.PipeWriter
 	fromClient *io.PipeReader
@@ -68,8 +76,11 @@ type fakeAgent struct {
 	nextID            int
 	responses         map[string]chan json.RawMessage
 	// activeCancel is closed by session/cancel and belongs to the latest
-	// session/prompt; it is nil once a cancel consumed it.
+	// session/prompt; it is nil once enough cancels consumed it.
 	activeCancel chan struct{}
+	// cancelsLeft is the number of session/cancel notifications that the
+	// latest session/prompt still needs before activeCancel closes.
+	cancelsLeft  int
 	release      chan struct{}
 	exited       chan struct{}
 	scannerDone  chan struct{}
@@ -84,7 +95,8 @@ type fakeAgent struct {
 	booleanMode bool
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
-	// holdMethod is observed on methodHeld without sending a reply.
+	// holdMethod is observed on methodHeld without sending a reply. The test
+	// fails if the agent receives it again.
 	holdMethod string
 	// exitOnMethod ends the process, with exit code 9 and no reply, when the
 	// agent receives this method.
@@ -112,7 +124,7 @@ type fakeAgent struct {
 	sessionConfigOptions []map[string]any
 }
 
-func newFakeAgent(t *testing.T) *fakeAgent {
+func newFakeAgent(t testing.TB) *fakeAgent {
 	clientOut, toClient := io.Pipe()
 	fromClient, clientIn := io.Pipe()
 	f := &fakeAgent{
@@ -130,7 +142,11 @@ func newFakeAgent(t *testing.T) *fakeAgent {
 		scannerDone: make(chan struct{}),
 	}
 	// The bridge can fail before it takes ownership of the fake process.
-	t.Cleanup(func() { f.exit(-1, "terminated") })
+	// The wait for serve keeps its assertions inside the test.
+	t.Cleanup(func() {
+		f.exit(-1, "terminated")
+		<-f.scannerDone
+	})
 	go f.serve()
 	return f
 }
@@ -225,6 +241,7 @@ func (f *fakeAgent) serve() {
 	defer close(f.scannerDone)
 	scanner := bufio.NewScanner(f.fromClient)
 	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	held := false
 	for scanner.Scan() {
 		var m rpc
 		if err := json.Unmarshal(scanner.Bytes(), &m); err != nil {
@@ -254,19 +271,38 @@ func (f *fakeAgent) serve() {
 		f.methods = append(f.methods, m.Method)
 		// Scope cancellation to the prompt in scan order, because handlers run
 		// in their own goroutines: session/prompt installs a fresh channel,
-		// and session/cancel closes it once and ignores a repeated cancel.
+		// and session/cancel closes it once, after the number of cancels that
+		// the prompt needs, and ignores a later cancel.
 		var promptCancel chan struct{}
 		switch m.Method {
 		case "session/prompt":
 			promptCancel = make(chan struct{})
 			f.activeCancel = promptCancel
+			f.cancelsLeft = 1
+			if promptText(m.Params) == blockUntilTwoCancelsPrompt {
+				f.cancelsLeft = 2
+			}
 		case "session/cancel":
 			if f.activeCancel != nil {
-				close(f.activeCancel)
-				f.activeCancel = nil
+				f.cancelsLeft--
+				if f.cancelsLeft == 0 {
+					close(f.activeCancel)
+					f.activeCancel = nil
+				}
 			}
 		}
 		f.mu.Unlock()
+		if m.Method == f.holdMethod {
+			// Only this goroutine signals, so a repeat cannot close
+			// methodHeld twice.
+			if held {
+				f.t.Errorf("fake agent: repeated held request %q", m.Method)
+			} else {
+				held = true
+				close(f.methodHeld)
+			}
+			continue
+		}
 		go f.handle(m, promptCancel)
 	}
 }
@@ -325,10 +361,6 @@ func (f *fakeAgent) modeState() map[string]any {
 }
 
 func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
-	if m.Method == f.holdMethod {
-		close(f.methodHeld)
-		return
-	}
 	if f.exitOnMethod != "" && m.Method == f.exitOnMethod {
 		f.exit(9, "")
 		return
@@ -444,16 +476,39 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 	case "session/cancel":
 		// Handled in the scan loop.
 	case "session/prompt":
-		var params struct {
-			Prompt []struct {
-				Text string `json:"text"`
-			} `json:"prompt"`
+		text, err := firstPromptText(m.Params)
+		if err != nil {
+			f.replyError(m.ID, -32602, "fake agent: "+err.Error())
+			return
 		}
-		_ = json.Unmarshal(m.Params, &params)
-		f.prompt(m.ID, params.Prompt[0].Text, promptCancel)
+		f.prompt(m.ID, text, promptCancel)
 	default:
 		f.replyError(m.ID, -32601, "method not found")
 	}
+}
+
+// promptText returns the first text block of session/prompt params, or an empty
+// string when the params have none.
+func promptText(raw json.RawMessage) string {
+	text, _ := firstPromptText(raw)
+	return text
+}
+
+// firstPromptText returns the first text block of session/prompt params. It
+// reports params that do not decode and a prompt with no block.
+func firstPromptText(raw json.RawMessage) (string, error) {
+	var params struct {
+		Prompt []struct {
+			Text string `json:"text"`
+		} `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", fmt.Errorf("malformed session/prompt params: %w", err)
+	}
+	if len(params.Prompt) == 0 {
+		return "", errors.New("session/prompt has no prompt block")
+	}
+	return params.Prompt[0].Text, nil
 }
 
 func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan struct{}) {
@@ -556,7 +611,7 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 			reason = "cancelled"
 		}
 		f.reply(id, map[string]any{"stopReason": reason})
-	case "block":
+	case "block", blockUntilTwoCancelsPrompt:
 		select {
 		case <-cancelled:
 			f.reply(id, map[string]any{"stopReason": "cancelled"})
@@ -600,6 +655,63 @@ func (f *fakeAgent) requestErrors() []int {
 	return slices.Clone(f.requestErrorCodes)
 }
 
+// errorRecorder collects the assertions of a fake agent so that a test can
+// inspect them without failing.
+type errorRecorder struct {
+	testing.TB
+	errors chan string
+}
+
+func (r errorRecorder) Errorf(format string, args ...any) {
+	r.errors <- fmt.Sprintf(format, args...)
+}
+
+func TestFakeAgentReportsRepeatedHeldRequest(t *testing.T) {
+	t.Parallel()
+
+	recorder := errorRecorder{TB: t, errors: make(chan string, 2)}
+	f := newFakeAgent(recorder)
+	f.holdMethod = "initialize"
+	f.methodHeld = make(chan struct{})
+	send := func(id int, method string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(f.Stdin(), `{"jsonrpc":"2.0","id":%d,"method":%q}`+"\n", id, method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(1, "initialize")
+	select {
+	case <-f.methodHeld:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held request did not signal")
+	}
+	if len(recorder.errors) != 0 {
+		t.Fatalf("a single held request reported %q", <-recorder.errors)
+	}
+	send(2, "initialize")
+	// The first reply on the wire belongs to the request that is not held.
+	send(3, "authenticate")
+	lines := bufio.NewScanner(f.Stdout())
+	if !lines.Scan() {
+		t.Fatalf("no reply: %v", lines.Err())
+	}
+	var reply rpc
+	if err := json.Unmarshal(lines.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if string(reply.ID) != "3" {
+		t.Fatalf("first reply answers request %s, want 3", reply.ID)
+	}
+	select {
+	case got := <-recorder.errors:
+		if want := `fake agent: repeated held request "initialize"`; got != want {
+			t.Fatalf("assertion %q, want %q", got, want)
+		}
+	default:
+		t.Fatal("the repeated held request reported no assertion")
+	}
+}
+
 func (f *fakeAgent) waitCancelled(t *testing.T) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -613,5 +725,63 @@ func (f *fakeAgent) waitCancelled(t *testing.T) {
 			t.Fatal("the agent received no session/cancel")
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+func TestFakeAgentRejectsPromptWithoutFirstBlock(t *testing.T) {
+	t.Parallel()
+	f := newFakeAgent(t)
+	// A reply that never arrives ends the fake process, which fails the read.
+	watchdog := time.AfterFunc(5*time.Second, func() { f.exit(-1, "terminated") })
+	defer watchdog.Stop()
+
+	replies := bufio.NewScanner(f.Stdout())
+	send := func(request string) {
+		t.Helper()
+		if _, err := io.WriteString(f.Stdin(), request+"\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+	}
+	receive := func() rpc {
+		t.Helper()
+		if !replies.Scan() {
+			t.Fatalf("no reply from the fake agent: %v", replies.Err())
+		}
+		var m rpc
+		if err := json.Unmarshal(replies.Bytes(), &m); err != nil {
+			t.Fatalf("decode reply %q: %v", replies.Text(), err)
+		}
+		return m
+	}
+
+	for _, tc := range []struct {
+		params, message string
+	}{
+		{``, "malformed session/prompt params"},
+		{`,"params":"not an object"`, "malformed session/prompt params"},
+		{`,"params":{"prompt":"not a list"}`, "malformed session/prompt params"},
+		{`,"params":{}`, "session/prompt has no prompt block"},
+		{`,"params":{"prompt":[]}`, "session/prompt has no prompt block"},
+	} {
+		send(`{"jsonrpc":"2.0","id":1,"method":"session/prompt"` + tc.params + `}`)
+		var rpcErr struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		reply := receive()
+		if err := json.Unmarshal(reply.Error, &rpcErr); err != nil {
+			t.Fatalf("params %q: reply has no error: %v", tc.params, err)
+		}
+		if rpcErr.Code != -32602 || !strings.Contains(rpcErr.Message, tc.message) {
+			t.Errorf("params %q: error = %d %q, want -32602 containing %q", tc.params, rpcErr.Code, rpcErr.Message, tc.message)
+		}
+	}
+
+	send(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"hi"}]}}`)
+	if update := receive(); update.Method != "session/update" || !strings.Contains(string(update.Params), "echo: hi") {
+		t.Errorf("update = %q %s, want the echo of the prompt", update.Method, update.Params)
+	}
+	if reply := receive(); !strings.Contains(string(reply.Result), `"end_turn"`) {
+		t.Errorf("result = %s, error = %s, want the end_turn stop reason", reply.Result, reply.Error)
 	}
 }

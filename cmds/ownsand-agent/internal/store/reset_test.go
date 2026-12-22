@@ -137,6 +137,10 @@ func TestFinishConfirmedRemovalWaitsForEnrollmentLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Release the holder on a fatal assertion too: on Windows an open lock
+	// handle blocks the removal of the temporary directory. unlock is
+	// idempotent, so the explicit release below stays valid.
+	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if finished, err := st.FinishConfirmedRemoval(ctx); !errors.Is(err, ErrEnrollmentBusy) || finished {

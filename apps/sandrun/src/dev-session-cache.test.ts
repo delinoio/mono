@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { createRouterTransport } from "@connectrpc/connect";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { describe, expect, test } from "@rstest/core";
 import {
   RequestEndReason,
   RequestState,
+  RunnerEndReason,
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
@@ -171,6 +172,152 @@ describe("dev session cache after a work mutation", () => {
   });
 });
 
+/** Leaves the list in the error state of a failed refresh that kept its rows. */
+async function failRefresh(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  code: Code,
+) {
+  await queryClient
+    .fetchInfiniteQuery({
+      queryKey,
+      queryFn: () => Promise.reject(new ConnectError("Fixture failure.", code)),
+      initialPageParam: "",
+      staleTime: 0,
+      retry: false,
+    })
+    .catch(() => undefined);
+}
+
+function listState(queryClient: QueryClient, queryKey: readonly unknown[]) {
+  const state = queryClient.getQueryState(queryKey);
+  return {
+    status: state?.status,
+    error: state?.error,
+    dataUpdatedAt: state?.dataUpdatedAt,
+    errorUpdatedAt: state?.errorUpdatedAt,
+    data: state?.data,
+  };
+}
+
+describe("dev session cache lists that hold no matching active row", () => {
+  const ended = {
+    devSessionId: "a",
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.CANCELED_BY_USER,
+    endedAt: timestampFromMs(1_000),
+  };
+
+  test("keeps the data, error and timestamp of an unrelated filter while the matching filter changes", async () => {
+    const queryClient = new QueryClient();
+    const matching = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+    const unrelated = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false, ownedByCaller: true },
+      page(session("b")),
+    );
+    await failRefresh(queryClient, unrelated, Code.Unavailable);
+    const before = listState(queryClient, unrelated);
+    expect(before.status).toBe("error");
+    expect(before.error).toBeInstanceOf(ConnectError);
+    // The test clock must be able to tell a rewrite from a kept timestamp.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+
+    const after = listState(queryClient, unrelated);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(after.errorUpdatedAt).toBe(before.errorUpdatedAt);
+    expect(after.data).toBe(before.data);
+    expect(read(queryClient, matching)).toEqual([
+      ["a", RequestState.CANCELED, RequestEndReason.CANCELED_BY_USER],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("keeps the data, error and timestamp of a filter whose matching row is already terminal", async () => {
+    const queryClient = new QueryClient();
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a", RequestState.EXPIRED), session("b")),
+    );
+    await failRefresh(queryClient, history, Code.PermissionDenied);
+    const before = listState(queryClient, history);
+    expect(before.status).toBe("error");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+
+    const after = listState(queryClient, history);
+    expect(after.status).toBe("error");
+    expect(after.error).toBe(before.error);
+    expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(after.data).toBe(before.data);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.EXPIRED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("leaves the error of an unrelated filter in place while a replacement read is held", async () => {
+    const queryClient = new QueryClient();
+    const unrelated = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("b")),
+    );
+    await failRefresh(queryClient, unrelated, Code.Unavailable);
+    const before = listState(queryClient, unrelated);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await endCachedDevSession(queryClient, transport, ORG, ended);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const replacement = queryClient.fetchInfiniteQuery({
+      queryKey: unrelated,
+      queryFn: async () => {
+        await gate;
+        return page(session("b"), session("c"));
+      },
+      initialPageParam: "",
+      staleTime: 0,
+      retry: false,
+    });
+
+    const held = queryClient.getQueryState(unrelated);
+    expect(held?.fetchStatus).toBe("fetching");
+    expect(held?.status).toBe("error");
+    expect(held?.error).toBe(before.error);
+    expect(held?.dataUpdatedAt).toBe(before.dataUpdatedAt);
+    expect(read(queryClient, unrelated)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+
+    release();
+    await replacement;
+    const settled = queryClient.getQueryState(unrelated);
+    expect(settled?.status).toBe("success");
+    expect(settled?.error).toBeNull();
+    expect(read(queryClient, unrelated)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+      ["c", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+});
+
 describe("dev session end of a work mutation response", () => {
   const endedAt = timestampFromMs(2_000);
 
@@ -211,17 +358,43 @@ describe("dev session end of a work mutation response", () => {
 
   test("reads the session end of a deleted dev session runner", () => {
     for (const state of [RunnerState.DELETING, RunnerState.DELETED]) {
+      for (const endReason of [
+        undefined,
+        RunnerEndReason.UNSPECIFIED,
+        RunnerEndReason.DELETED_BY_USER,
+      ]) {
+        expect(
+          deletedRunnerDevSession({
+            requestId: "a",
+            kind: WorkloadKind.DEV_SESSION,
+            state,
+            endReason,
+            endedAt,
+          }),
+        ).toEqual({
+          devSessionId: "a",
+          state: RequestState.ENDED,
+          endReason: RequestEndReason.SESSION_DELETED,
+          endedAt,
+        });
+      }
+    }
+  });
+
+  test("ends the session without inventing SESSION_DELETED when the runner ended for another reason", () => {
+    for (const state of [RunnerState.DELETING, RunnerState.DELETED]) {
       expect(
         deletedRunnerDevSession({
           requestId: "a",
           kind: WorkloadKind.DEV_SESSION,
           state,
+          endReason: RunnerEndReason.SANDBOX_ENDED,
           endedAt,
         }),
       ).toEqual({
         devSessionId: "a",
         state: RequestState.ENDED,
-        endReason: RequestEndReason.SESSION_DELETED,
+        endReason: RequestEndReason.UNSPECIFIED,
         endedAt,
       });
     }
@@ -244,4 +417,129 @@ describe("dev session end of a work mutation response", () => {
       deletedRunnerDevSession({ ...runner, kind: WorkloadKind.AGENT_SESSION }),
     ).toBeUndefined();
   });
+});
+
+describe("dev session of a runner that had already ended", () => {
+  const endedAt = timestampFromMs(3_000);
+  const TTL_EXPIRED = {
+    state: RequestState.EXPIRED,
+    endReason: RequestEndReason.SESSION_TTL_EXPIRED,
+  };
+
+  function ttlSession(id: string) {
+    return create(DevSessionSchema, { devSessionId: id, ...TTL_EXPIRED });
+  }
+
+  function deletedRunner(
+    state: RunnerState,
+    endReason: RunnerEndReason | undefined,
+  ) {
+    return deletedRunnerDevSession({
+      requestId: "a",
+      kind: WorkloadKind.DEV_SESSION,
+      state,
+      endReason,
+      endedAt,
+    });
+  }
+
+  test("shows no active state and no SESSION_DELETED while the Dev Sessions read is held or failed, then the authoritative reason", async () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b")),
+    );
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+
+    // The Runners row was stale: the delete response reports DELETED with
+    // SANDBOX_ENDED because the session had already ended on its own.
+    await endCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      deletedRunner(RunnerState.DELETED, RunnerEndReason.SANDBOX_ENDED),
+    );
+
+    expect(read(queryClient, active)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.ENDED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+
+    // A failed read keeps that result on screen.
+    await failRefresh(queryClient, history, Code.Unavailable);
+    expect(read(queryClient, history)?.[0]).toEqual([
+      "a",
+      RequestState.ENDED,
+      RequestEndReason.UNSPECIFIED,
+    ]);
+
+    // The authoritative read replaces it with the reason of the API.
+    await queryClient.fetchInfiniteQuery({
+      queryKey: history,
+      queryFn: async () => page(ttlSession("a"), session("b")),
+      initialPageParam: "",
+      staleTime: 0,
+    });
+    expect(read(queryClient, history)).toEqual([
+      ["a", TTL_EXPIRED.state, RequestEndReason.SESSION_TTL_EXPIRED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("keeps the TTL expiry of a session whose history the cache already holds", async () => {
+    const queryClient = new QueryClient();
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(ttlSession("a")),
+    );
+    const before = queryClient.getQueryData(history);
+
+    await endCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      deletedRunner(RunnerState.DELETED, RunnerEndReason.SANDBOX_ENDED),
+    );
+
+    expect(queryClient.getQueryData(history)).toBe(before);
+    expect(read(queryClient, history)).toEqual([
+      ["a", TTL_EXPIRED.state, RequestEndReason.SESSION_TTL_EXPIRED],
+    ]);
+  });
+
+  test.each([RunnerState.DELETING, RunnerState.DELETED])(
+    "marks the session of a user deletion that returns %s as SESSION_DELETED",
+    async (state) => {
+      const queryClient = new QueryClient();
+      const history = seed(
+        queryClient,
+        ORG,
+        { includeEnded: true },
+        page(session("a")),
+      );
+
+      await endCachedDevSession(
+        queryClient,
+        transport,
+        ORG,
+        deletedRunner(state, RunnerEndReason.DELETED_BY_USER),
+      );
+
+      expect(read(queryClient, history)).toEqual([
+        ["a", RequestState.ENDED, RequestEndReason.SESSION_DELETED],
+      ]);
+    },
+  );
 });

@@ -3,6 +3,7 @@
 package hcsrt
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -215,22 +216,61 @@ func TestWriteWithinTimeoutNamesAttemptAndClosesConn(t *testing.T) {
 	}
 }
 
+// readPeerWithin reads len(want) bytes from the peer of a fixture write in
+// the background and bounds the read with d. The returned channel receives nil
+// when exactly want arrived, and a named error otherwise. It is buffered, so
+// the read goroutine ends even if the caller never receives.
+func readPeerWithin(peer net.Conn, want []byte, d time.Duration) <-chan error {
+	result := make(chan error, 1)
+	if err := peer.SetReadDeadline(time.Now().Add(d)); err != nil {
+		result <- fmt.Errorf("set the peer read deadline: %w", err)
+		return result
+	}
+	go func() {
+		buf := make([]byte, len(want))
+		n, err := io.ReadFull(peer, buf)
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			result <- fmt.Errorf("peer read timed out after %s with %d of %d bytes, so the data never arrived: %w", d, n, len(want), err)
+		case err != nil:
+			result <- fmt.Errorf("peer read failed with %d of %d bytes: %w", n, len(want), err)
+		case !bytes.Equal(buf, want):
+			result <- fmt.Errorf("the peer read %q, want %q", buf, want)
+		default:
+			result <- nil
+		}
+	}()
+	return result
+}
+
 // A write that the peer reads succeeds.
 func TestWriteWithinSucceedsWhenPeerReads(t *testing.T) {
 	guest, runtimeSide := net.Pipe()
 	defer guest.Close()
 	defer runtimeSide.Close()
-	got := make(chan int, 1)
-	go func() {
-		buf := make([]byte, 16)
-		n, _ := runtimeSide.Read(buf)
-		got <- n
-	}()
+	data := []byte("data")
+	got := readPeerWithin(runtimeSide, data, consoleFixtureBound)
 
-	if err := writeWithin(guest, 1, []byte("data"), consoleFixtureBound); err != nil {
+	if err := writeWithin(guest, 1, data, consoleFixtureBound); err != nil {
 		t.Fatalf("writeWithin failed: %v", err)
 	}
-	if n := <-got; n != 4 {
-		t.Fatalf("the peer read %d bytes, want 4", n)
+	if err := <-got; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A write that reports success without sending data does not leave the peer
+// read waiting: it fails at its deadline with a named error.
+func TestReadPeerWithinFailsWhenNoDataArrives(t *testing.T) {
+	guest, runtimeSide := net.Pipe()
+	defer guest.Close()
+	defer runtimeSide.Close()
+
+	err := <-readPeerWithin(runtimeSide, []byte("data"), 20*time.Millisecond)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("readPeerWithin did not return the deadline error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "peer read timed out after 20ms with 0 of 4 bytes") {
+		t.Fatalf("the error does not name the peer read: %q", err.Error())
 	}
 }

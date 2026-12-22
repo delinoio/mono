@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -58,9 +59,10 @@ const (
 	launcherProbeWaitDelay = 200 * time.Millisecond
 	// launcherScanBudget bounds one whole recursive descendant scan, including
 	// the identity lookups. stop spends at most this long on its snapshot
-	// before the drain wait, and the kill step spends at most this long on its
-	// identity lookups, so the teardown stays within
-	// 2*launcherScanBudget + launcherDrainTimeout + launcherKillTimeout.
+	// before the drain wait, at most this long on the wait for an active scan
+	// to publish after the drain, and the kill step spends at most this long
+	// on its identity lookups, so the teardown stays within
+	// 3*launcherScanBudget + launcherDrainTimeout + launcherKillTimeout.
 	launcherScanBudget = 10 * time.Second
 	// launcherDescendantExitTimeout bounds the wait, after the teardown sent
 	// SIGKILL, for every recorded descendant to be gone. The test drops its
@@ -149,6 +151,31 @@ type launcherProc struct {
 	// errorf reports a teardown failure. It is nil for t.Errorf; a test
 	// replaces it to observe the report without failing itself.
 	errorf func(format string, args ...any)
+
+	// scanMu guards scanClosed and orders every scans.Add before the wait of
+	// closeScans. It is separate from mu, which a scan takes only to publish.
+	scanMu sync.Mutex
+	// scanClosed is set by closeScans. After it, recordDescendants starts no
+	// scan, so the recorded set can only grow from the scans that were already
+	// running.
+	scanClosed bool
+	// scans counts the running scans, from the start of the collection to the
+	// end of the publication.
+	scans sync.WaitGroup
+
+	// collect replaces the descendant collection of a scan. It is nil for the
+	// real pgrep and ps probes; a test sets it to hold a scan before it
+	// publishes.
+	collect func(ctx context.Context) []procIdentity
+	// lookup replaces the identity lookup of the kill step. It is nil for
+	// lookupProcIdentity; a test sets it to observe which identities the kill
+	// step verifies.
+	lookup func(ctx context.Context, pid int) (procIdentity, bool, error)
+	// drainTimeout overrides launcherDrainTimeout when it is positive.
+	drainTimeout time.Duration
+	// scanWaitBudget overrides launcherScanBudget as the bound of the wait for
+	// an active scan when it is positive.
+	scanWaitBudget time.Duration
 }
 
 // procIdentity names one process incarnation. A pid alone is not enough:
@@ -245,23 +272,88 @@ func descendantPIDs(ctx context.Context, pid int) []int {
 	return pids
 }
 
-// recordDescendants adds the identities of the current descendants of the
-// launcher to the recorded set. A descendant that exits before its identity is
-// read is not recorded: there is nothing left to kill.
-func (p *launcherProc) recordDescendants() {
-	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
-	defer cancel()
+// collectDescendants returns the identities of the current descendants of the
+// launcher. It is best effort, see descendantPIDs.
+func (p *launcherProc) collectDescendants(ctx context.Context) []procIdentity {
 	var ids []procIdentity
 	for _, pid := range descendantPIDs(ctx, p.cmd.Process.Pid) {
 		if id, ok, err := lookupProcIdentity(ctx, pid); err == nil && ok {
 			ids = append(ids, id)
 		}
 	}
+	return ids
+}
+
+// recordDescendants adds the identities of the current descendants of the
+// launcher to the recorded set. A descendant that exits before its identity is
+// read is not recorded: there is nothing left to kill. It reports whether a
+// scan ran; after closeScans it starts none.
+//
+// The scan collects the identities before it takes mu to publish them. The
+// scan counts in p.scans for that whole interval, so closeScans can wait for
+// a scan that has collected an identity and has not yet published it.
+func (p *launcherProc) recordDescendants() bool {
+	p.scanMu.Lock()
+	if p.scanClosed {
+		p.scanMu.Unlock()
+		return false
+	}
+	p.scans.Add(1)
+	p.scanMu.Unlock()
+	defer p.scans.Done()
+
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	defer cancel()
+	collect := p.collect
+	if collect == nil {
+		collect = p.collectDescendants
+	}
+	ids := collect(ctx)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, id := range ids {
 		p.seen[id] = struct{}{}
 	}
+	return true
+}
+
+// closeScans prevents new scans and waits for the running scans to publish, so
+// that the recorded set is final for the teardown. The wait is bounded by
+// launcherScanBudget, the budget of one scan: a scan that is stuck beyond it is
+// abandoned and the teardown continues with the identities that it has. It is
+// safe to call more than once, and it reports whether every scan finished.
+func (p *launcherProc) closeScans() bool {
+	p.scanMu.Lock()
+	p.scanClosed = true
+	p.scanMu.Unlock()
+	finished := make(chan struct{})
+	go func() {
+		p.scans.Wait()
+		close(finished)
+	}()
+	budget := launcherScanBudget
+	if p.scanWaitBudget > 0 {
+		budget = p.scanWaitBudget
+	}
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case <-finished:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// recordedSnapshot returns the recorded descendants.
+func (p *launcherProc) recordedSnapshot() []procIdentity {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	recorded := make([]procIdentity, 0, len(p.seen))
+	for id := range p.seen {
+		recorded = append(recorded, id)
+	}
+	return recorded
 }
 
 // tracked reports whether a descendant with this pid and process group was
@@ -277,12 +369,15 @@ func (p *launcherProc) tracked(pid, pgid int) bool {
 	return false
 }
 
-// trackDescendants records the descendants until the launcher is reaped.
+// trackDescendants records the descendants until the launcher is reaped or
+// stop closes the scans.
 func (p *launcherProc) trackDescendants() {
 	ticker := time.NewTicker(launcherTrackInterval)
 	defer ticker.Stop()
 	for {
-		p.recordDescendants()
+		if !p.recordDescendants() {
+			return
+		}
 		select {
 		case <-p.done:
 			return
@@ -301,7 +396,10 @@ func (p *launcherProc) trackDescendants() {
 // the teardown, for as long as it lives. WaitDelay bounds that wait: Wait
 // closes the pipes and returns launcherPipeDrainDelay after the launcher
 // exits.
-func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
+//
+// An option runs before the tracker starts, so a test can install its probe
+// replacements without a data race.
+func newLauncherProc(t *testing.T, cmd *exec.Cmd, opts ...func(*launcherProc)) *launcherProc {
 	t.Helper()
 	// Own process group, so a failure cleanup can kill the launcher group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -318,6 +416,9 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 		output: output,
 		done:   make(chan struct{}),
 		seen:   map[procIdentity]struct{}{},
+	}
+	for _, opt := range opts {
+		opt(p)
 	}
 	// Record the launcher identity before anything else can reap it. A failed
 	// read is logged and leaves the launcher group unverified.
@@ -339,33 +440,46 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 }
 
 // stop ends the launcher and everything that it started, and waits until the
-// launcher is reaped. It first forwards SIGTERM, which drains the server. If
-// the launcher is still running after launcherDrainTimeout, or when it has
-// already exited, it kills the recorded descendants and their process groups
-// that are still verified as the recorded processes, and the launcher's process
-// group while the launcher or a recorded member is verified in it, because an
-// exited launcher or build leader can leave a descendant that still holds the
-// output pipe. The final wait is bounded: a launcher that is not reaped after the
-// kills fails the test instead of hanging it. It is safe to call more than
-// once.
+// launcher is reaped. It first forwards SIGTERM, which drains the server, and
+// the tracker keeps recording during the drain. If the launcher is still
+// running after launcherDrainTimeout, or when it has already exited, it
+// prevents new scans and waits, within launcherScanBudget, for a running scan
+// to publish. It then takes the recorded set once, so that the kill step and
+// the exit verification use the same final set, and kills the recorded
+// descendants and their process groups that are still verified as the
+// recorded processes, and the launcher's process group while the launcher or a
+// recorded member is verified in it, because an exited launcher or build
+// leader can leave a descendant that still holds the output pipe. The final
+// wait is bounded: a launcher that is not reaped after the kills fails the test
+// instead of hanging it. It is safe to call more than once: after the first
+// call no scan runs, and the later calls repeat the bounded kill and
+// verification steps.
 func (p *launcherProc) stop() {
 	p.recordDescendants()
 	select {
 	case <-p.done:
 	default:
 		_ = p.cmd.Process.Signal(syscall.SIGTERM)
+		drain := launcherDrainTimeout
+		if p.drainTimeout > 0 {
+			drain = p.drainTimeout
+		}
 		select {
 		case <-p.done:
-		case <-time.After(launcherDrainTimeout):
+		case <-time.After(drain):
 		}
 	}
-	p.killTree()
+	if !p.closeScans() {
+		p.t.Logf("a descendant scan did not publish within the scan budget; the teardown continues without it")
+	}
+	recorded := p.recordedSnapshot()
+	p.killTreeOf(recorded)
 	select {
 	case <-p.done:
 	case <-time.After(launcherKillTimeout):
 		p.report("the launcher was not reaped within %s after SIGKILL:\n%s", launcherKillTimeout, p.output)
 	}
-	p.awaitDescendantExit()
+	p.awaitDescendantExit(recorded)
 }
 
 // report fails the test, or calls the replacement that a test installed.
@@ -382,13 +496,7 @@ func (p *launcherProc) report(format string, args ...any) {
 // that the database drop, which runs after stop, never races a server that is
 // still alive. A descendant that is still running at the deadline, or whose
 // liveness cannot be determined, is reported with the launcher output.
-func (p *launcherProc) awaitDescendantExit() {
-	p.mu.Lock()
-	recorded := make([]procIdentity, 0, len(p.seen))
-	for id := range p.seen {
-		recorded = append(recorded, id)
-	}
-	p.mu.Unlock()
+func (p *launcherProc) awaitDescendantExit(recorded []procIdentity) {
 	alive := p.alive
 	if alive == nil {
 		alive = identityAlive
@@ -480,12 +588,11 @@ func identityAliveWith(ctx context.Context, id procIdentity,
 // the identity probe fails, nothing is signalled for that process and the
 // failure is logged.
 func (p *launcherProc) killTree() {
-	p.mu.Lock()
-	recorded := make([]procIdentity, 0, len(p.seen))
-	for id := range p.seen {
-		recorded = append(recorded, id)
-	}
-	p.mu.Unlock()
+	p.killTreeOf(p.recordedSnapshot())
+}
+
+// killTreeOf is killTree for a recorded set that the caller took.
+func (p *launcherProc) killTreeOf(recorded []procIdentity) {
 	if p.launcher != (procIdentity{}) {
 		recorded = append(recorded, p.launcher)
 	}
@@ -493,7 +600,11 @@ func (p *launcherProc) killTree() {
 	// at most launcherScanBudget; the launcher group is still killed.
 	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
 	defer cancel()
-	lookup := func(pid int) (procIdentity, bool, error) { return lookupProcIdentity(ctx, pid) }
+	lookupFn := p.lookup
+	if lookupFn == nil {
+		lookupFn = lookupProcIdentity
+	}
+	lookup := func(pid int) (procIdentity, bool, error) { return lookupFn(ctx, pid) }
 	pids, pgids, errs := signalTargets(recorded, lookup)
 	for _, err := range errs {
 		p.t.Logf("teardown skipped a process: %v", err)
@@ -1893,4 +2004,294 @@ func TestLauncherStalledProbesAreBounded(t *testing.T) { //nolint:paralleltest /
 			t.Fatal("stop returned before the launcher was reaped")
 		}
 	})
+}
+
+// requireTeardownTools skips a teardown test when a system probe is missing.
+func requireTeardownTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"sh", "sleep", "pgrep", "ps"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on the path; skipping the teardown test", tool)
+		}
+	}
+}
+
+// heldScan is a synthetic descendant scan: the first scan reports that it has
+// collected an identity and then blocks before it publishes, until the test
+// releases it. Later scans find nothing.
+type heldScan struct {
+	id       procIdentity
+	entered  chan struct{}
+	release  chan struct{}
+	scans    atomic.Int32
+	enterOne sync.Once
+}
+
+func newHeldScan(id procIdentity) *heldScan {
+	return &heldScan{id: id, entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *heldScan) collect(context.Context) []procIdentity {
+	if h.scans.Add(1) != 1 {
+		return nil
+	}
+	h.enterOne.Do(func() { close(h.entered) })
+	<-h.release
+	return []procIdentity{h.id}
+}
+
+// releaseOnce unblocks the held scan; it is safe to call more than once.
+func (h *heldScan) releaseOnce() {
+	select {
+	case <-h.release:
+	default:
+		close(h.release)
+	}
+}
+
+// probeLog records the pids that a teardown pass verified.
+type probeLog struct {
+	mu   sync.Mutex
+	pids []int
+}
+
+func (l *probeLog) add(pid int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pids = append(l.pids, pid)
+}
+
+func (l *probeLog) saw(pid int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Contains(l.pids, pid)
+}
+
+// TestLauncherStopJoinsInFlightScanBeforeFinalCleanup holds a descendant scan
+// after it collected an identity and before it publishes the identity, and
+// starts the cleanup after the launcher has exited. A fresh scan can no longer
+// find a descendant that was reparented after the collection, so the cleanup
+// has to wait for the held scan: both the kill pass and the exit verification
+// pass must see the published identity, and neither may start before the
+// release.
+func TestLauncherStopJoinsInFlightScanBeforeFinalCleanup(t *testing.T) {
+	t.Parallel()
+	requireTeardownTools(t)
+	held := newHeldScan(procIdentity{pid: 4_000_001, pgid: 4_000_001, start: "Thu Dec  3 10:00:00 2026"})
+	t.Cleanup(held.releaseOnce)
+	var killPass, exitPass probeLog
+	p := newLauncherProc(t, exec.Command("sh", "-c", "echo done"), func(p *launcherProc) {
+		p.collect = held.collect
+		p.lookup = func(_ context.Context, pid int) (procIdentity, bool, error) {
+			killPass.add(pid)
+			return procIdentity{}, false, nil
+		}
+		p.alive = func(_ context.Context, id procIdentity) (bool, error) {
+			exitPass.add(id.pid)
+			return false, nil
+		}
+		p.errorf = func(format string, args ...any) { t.Errorf(format, args...) }
+	})
+	select {
+	case <-held.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tracker did not start its first scan")
+	}
+	// The cleanup starts after the launcher has exited and been reaped.
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fixture launcher did not exit")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		p.stop()
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("stop returned while a scan that had collected an identity was not yet published")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if killPass.saw(held.id.pid) || exitPass.saw(held.id.pid) {
+		t.Fatal("a teardown pass ran before the held scan published")
+	}
+
+	held.releaseOnce()
+	select {
+	case <-stopped:
+	case <-time.After(15 * time.Second):
+		t.Fatal("stop did not finish after the held scan was released")
+	}
+	if !killPass.saw(held.id.pid) {
+		t.Errorf("the kill pass did not verify the published identity %+v", held.id)
+	}
+	if !exitPass.saw(held.id.pid) {
+		t.Errorf("the exit verification pass did not check the published identity %+v", held.id)
+	}
+}
+
+// TestLauncherStopPreventsNewScans checks that, after stop closed the gate, the
+// tracker starts no further scan and a repeated stop is safe: it neither
+// scans nor reports a failure, and it stays prompt.
+func TestLauncherStopPreventsNewScans(t *testing.T) {
+	t.Parallel()
+	requireTeardownTools(t)
+	var scans atomic.Int32
+	var reports []string
+	p := newLauncherProc(t, exec.Command("sh", "-c", "echo done"), func(p *launcherProc) {
+		p.collect = func(context.Context) []procIdentity {
+			scans.Add(1)
+			return nil
+		}
+		p.errorf = func(format string, args ...any) { reports = append(reports, fmt.Sprintf(format, args...)) }
+	})
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fixture launcher did not exit")
+	}
+
+	p.stop()
+	afterFirst := scans.Load()
+	// More than one tracker interval: a tracker that kept running would scan.
+	time.Sleep(3 * launcherTrackInterval)
+	start := time.Now()
+	p.stop()
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the second stop took %s, want a prompt return", elapsed)
+	}
+	if got := scans.Load(); got != afterFirst {
+		t.Errorf("scans after the first stop = %d, want %d: stop must prevent new scans", got, afterFirst)
+	}
+	if p.recordDescendants() {
+		t.Error("recordDescendants started a scan after stop")
+	}
+	if len(reports) != 0 {
+		t.Errorf("reports = %q, want none from a repeated stop", reports)
+	}
+}
+
+// TestLauncherStopBoundsTheWaitForAStuckScan checks that a scan that never
+// publishes delays stop by no more than the scan wait budget, and that stop
+// still reaps the launcher.
+func TestLauncherStopBoundsTheWaitForAStuckScan(t *testing.T) {
+	t.Parallel()
+	requireTeardownTools(t)
+	held := newHeldScan(procIdentity{pid: 4_000_002, pgid: 4_000_002, start: "Thu Dec  3 10:00:01 2026"})
+	t.Cleanup(held.releaseOnce)
+	const budget = 300 * time.Millisecond
+	p := newLauncherProc(t, exec.Command("sh", "-c", "echo done"), func(p *launcherProc) {
+		p.collect = held.collect
+		p.scanWaitBudget = budget
+	})
+	select {
+	case <-held.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tracker did not start its first scan")
+	}
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fixture launcher did not exit")
+	}
+
+	start := time.Now()
+	p.stop()
+	if elapsed, limit := time.Since(start), budget+5*time.Second; elapsed > limit {
+		t.Errorf("stop took %s with a stuck scan, want at most %s", elapsed, limit)
+	}
+	select {
+	case <-p.done:
+	default:
+		t.Error("stop returned before the launcher was reaped")
+	}
+}
+
+// TestLauncherStopDrainTimeoutUsesTheFinalSet checks the graceful drain
+// timeout. The launcher ignores SIGTERM, so stop waits for the drain, then
+// joins the scan that was held during the drain, and kills the launcher with
+// the published identity in the same final set. The drain timeout is
+// shortened for the test.
+func TestLauncherStopDrainTimeoutUsesTheFinalSet(t *testing.T) {
+	t.Parallel()
+	requireTeardownTools(t)
+	held := newHeldScan(procIdentity{pid: 4_000_003, pgid: 4_000_003, start: "Thu Dec  3 10:00:02 2026"})
+	t.Cleanup(held.releaseOnce)
+	var killPass, exitPass probeLog
+	const drain = 400 * time.Millisecond
+	// The shell ignores SIGTERM and execs sleep, which inherits the ignored
+	// disposition, so only SIGKILL ends the launcher.
+	p := newLauncherProc(t, exec.Command("sh", "-c", "trap '' TERM; echo ready; exec sleep 300"), func(p *launcherProc) {
+		p.collect = held.collect
+		p.drainTimeout = drain
+		// The held identity is a fixture pid above the pid range of macOS,
+		// where ps rejects it with "process id too large" and the lookup fails
+		// instead of reporting a missing process. The fixture pid is answered
+		// as a missing process without ps; the launcher is probed for real.
+		p.lookup = func(ctx context.Context, pid int) (procIdentity, bool, error) {
+			killPass.add(pid)
+			if pid == held.id.pid {
+				return procIdentity{}, false, nil
+			}
+			return lookupProcIdentity(ctx, pid)
+		}
+		p.alive = func(ctx context.Context, id procIdentity) (bool, error) {
+			exitPass.add(id.pid)
+			if id.pid == held.id.pid {
+				return false, nil
+			}
+			return identityAlive(ctx, id)
+		}
+		p.errorf = func(format string, args ...any) { t.Errorf(format, args...) }
+	})
+	t.Cleanup(func() { p.killTree() })
+	select {
+	case <-held.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tracker did not start its first scan")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(p.output.String(), "ready") {
+		if time.Now().After(deadline) {
+			t.Fatal("the launcher did not install its SIGTERM trap")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	stopped := make(chan struct{})
+	start := time.Now()
+	go func() {
+		defer close(stopped)
+		p.stop()
+	}()
+	// Release the scan after the drain timeout has passed, while stop waits for it.
+	time.Sleep(drain + 400*time.Millisecond)
+	select {
+	case <-stopped:
+		t.Fatal("stop returned while the held scan was unpublished")
+	default:
+	}
+	held.releaseOnce()
+	select {
+	case <-stopped:
+	case <-time.After(drain + launcherKillTimeout + launcherDescendantExitTimeout + 5*time.Second):
+		t.Fatal("stop did not finish after the drain timeout")
+	}
+	if elapsed := time.Since(start); elapsed < drain {
+		t.Errorf("stop took %s, want at least the drain timeout %s", elapsed, drain)
+	}
+	select {
+	case <-p.done:
+	default:
+		t.Error("stop returned before the launcher was reaped")
+	}
+	if !killPass.saw(held.id.pid) || !exitPass.saw(held.id.pid) {
+		t.Errorf("kill pass saw %v, exit pass saw %v: both want the published identity %d",
+			killPass.pids, exitPass.pids, held.id.pid)
+	}
+	if !killPass.saw(p.launcher.pid) {
+		t.Errorf("the kill pass did not verify the launcher %d", p.launcher.pid)
+	}
 }

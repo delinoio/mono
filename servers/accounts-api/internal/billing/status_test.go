@@ -531,6 +531,8 @@ func TestSuspendDueFiltersStillSelectOnlyMatchingLinks(t *testing.T) {
 // TestSuspendDuePagesByUUIDOrderUnderNumericCollation runs the sweep on a
 // database whose default collation sorts digit runs numerically. A text
 // ORDER BY then disagrees with the uuid cursor comparison and skips accounts.
+// The account IDs are fixed, so the two orders differ at the first page
+// boundary in every run.
 func TestSuspendDuePagesByUUIDOrderUnderNumericCollation(t *testing.T) {
 	t.Parallel()
 	const accounts = 2*statusRefreshBatchSize + 50
@@ -543,7 +545,44 @@ func TestSuspendDuePagesByUUIDOrderUnderNumericCollation(t *testing.T) {
 	if !numeric {
 		t.Fatal("test database does not sort digit runs numerically")
 	}
-	_, orgs := f.dueLinks(accounts)
+	// The ordinary IDs end in decimal digits only, so both orders agree on
+	// them. boundaryID ends in "99500a...": its leading 9 makes it the highest
+	// uuid, but the numeric digit run 99500 puts its text between the 99th
+	// (99000) and the 100th (100000) ordinary ID.
+	const idPrefix = "01900000-0000-7000-8000-"
+	const boundaryID = idPrefix + "99500a000000"
+	var ids []string
+	for i := 1; i < accounts; i++ {
+		ids = append(ids, fmt.Sprintf("%s%012d", idPrefix, 1000*i))
+	}
+	ids = append(ids, boundaryID)
+	var orgs []string
+	for i, id := range ids {
+		f.accountWithID(id)
+		orgs = append(orgs, f.link(id, fmt.Sprintf("Org %d", i)))
+	}
+	// Check both orders on the stored keys, so that a fixture change cannot
+	// let a text ORDER BY return the same pages as the uuid order.
+	ordered := func(orderBy string) []string {
+		t.Helper()
+		rows, err := f.db.Pool.Query(ctx(), `SELECT billing_account_id::text FROM organization_links ORDER BY `+orderBy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	byUUID := ordered(`organization_links.billing_account_id`)
+	byText := ordered(`organization_links.billing_account_id::text`)
+	if !slices.Equal(byUUID, ids) {
+		t.Fatalf("uuid order of the fixture IDs = %v, want %v", byUUID, ids)
+	}
+	if got := byText[statusRefreshBatchSize-1]; got != boundaryID {
+		t.Fatalf("last ID of the first page in text order = %s, want %s", got, boundaryID)
+	}
 	f.clock.Advance(SuspendAfter)
 	logs := f.captureLogs()
 	if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {

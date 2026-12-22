@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -170,6 +171,10 @@ type hvDirection struct {
 	expired bool
 	// cur is the pending overlapped operation, if any.
 	cur *windows.Overlapped
+	// curExpired is set when the deadline passes while cur is pending. It
+	// belongs to that operation: a new deadline does not clear it, so the
+	// canceled operation still reports a timeout.
+	curExpired bool
 }
 
 // hvConn is a connected Hyper-V socket. Every operation is an overlapped
@@ -211,7 +216,9 @@ func (c *hvConn) closeEvents() {
 	}
 }
 
-// do runs one overlapped operation of direction d. start issues it.
+// do runs one overlapped operation of direction d. start issues it. do returns
+// only after the operation completed, so a caller that pins the buffer of the
+// operation can unpin it then.
 func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (uint32, error) {
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
@@ -220,14 +227,16 @@ func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (ui
 		c.mu.Unlock()
 		return 0, net.ErrClosed
 	}
-	if d.expired {
+	// The timer callback can run after the deadline passed, so check the clock
+	// too.
+	if d.expired || (!d.deadline.IsZero() && time.Until(d.deadline) <= 0) {
 		c.mu.Unlock()
 		return 0, os.ErrDeadlineExceeded
 	}
 	c.ops.Add(1)
 	defer c.ops.Done()
 	o := &windows.Overlapped{HEvent: d.event}
-	d.cur = o
+	d.cur, d.curExpired = o, false
 	c.mu.Unlock()
 	_ = windows.ResetEvent(d.event)
 
@@ -235,14 +244,16 @@ func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (ui
 	if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
 		c.mu.Lock()
 		d.cur = nil
+		closed, expired := c.closed, d.curExpired
 		c.mu.Unlock()
-		return 0, os.NewSyscallError("wsaio", err)
+		// A cancellation can interrupt the submission call itself.
+		return 0, hvIOError(err, closed, expired)
 	}
 	// A Close or a deadline that ran before the operation was issued found
 	// nothing to cancel. Check again now that the operation is issued; one of
 	// the two sides always sees the other.
 	c.mu.Lock()
-	if c.closed || d.expired {
+	if c.closed || d.curExpired {
 		_ = windows.CancelIoEx(c.s, o)
 	}
 	c.mu.Unlock()
@@ -250,20 +261,34 @@ func (c *hvConn) do(d *hvDirection, start func(o *windows.Overlapped) error) (ui
 	err = windows.GetOverlappedResult(c.s, o, &n, true)
 	c.mu.Lock()
 	d.cur = nil
-	closed, expired := c.closed, d.expired
+	closed, expired := c.closed, d.curExpired
 	c.mu.Unlock()
 	if err != nil {
-		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
-			switch {
-			case closed:
-				return 0, net.ErrClosed
-			case expired:
-				return 0, os.ErrDeadlineExceeded
-			}
-		}
-		return 0, os.NewSyscallError("wsaio", err)
+		return 0, hvIOError(err, closed, expired)
 	}
 	return n, nil
+}
+
+// hvIOError returns the error of a failed overlapped operation. closed and
+// expired tell whether this hvConn canceled it for Close or for its deadline.
+//
+// A canceled operation usually fails with ERROR_OPERATION_ABORTED. A Hyper-V
+// socket instead completes a canceled pending receive with
+// ERROR_CONNECTION_ABORTED, and fails a WSASend canceled while it still runs
+// with WSAEINTR; the socket stays usable. Without this hvConn's own
+// cancellation, each code is an ordinary error.
+func hvIOError(err error, closed, expired bool) error {
+	if errors.Is(err, windows.ERROR_OPERATION_ABORTED) ||
+		errors.Is(err, windows.ERROR_CONNECTION_ABORTED) ||
+		errors.Is(err, windows.WSAEINTR) {
+		switch {
+		case closed:
+			return net.ErrClosed
+		case expired:
+			return os.ErrDeadlineExceeded
+		}
+	}
+	return os.NewSyscallError("wsaio", err)
 }
 
 func (c *hvConn) wrap(op string, err error) error {
@@ -279,6 +304,11 @@ func (c *hvConn) Read(b []byte) (int, error) {
 		return 0, nil
 	}
 	b = b[:min(len(b), math.MaxInt32)]
+	// The kernel fills b after WSARecv returned, until the operation completed.
+	// Keep b alive and at its address until do returns.
+	var pinner runtime.Pinner
+	pinner.Pin(&b[0])
+	defer pinner.Unpin()
 	n, err := c.do(&c.read, func(o *windows.Overlapped) error {
 		buf := windows.WSABuf{Len: uint32(len(b)), Buf: &b[0]}
 		var recvd, flags uint32
@@ -295,6 +325,14 @@ func (c *hvConn) Read(b []byte) (int, error) {
 
 // Write writes all of b to the socket.
 func (c *hvConn) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	// The kernel reads b after WSASend returned, until the operation completed.
+	// Keep b alive and at its address until every operation on it completed.
+	var pinner runtime.Pinner
+	pinner.Pin(&b[0])
+	defer pinner.Unpin()
 	written := 0
 	for len(b) > 0 {
 		chunk := b[:min(len(b), math.MaxInt32)]
@@ -392,6 +430,7 @@ func (c *hvConn) setDeadline(d *hvDirection, t time.Time) error {
 	expire := func() {
 		d.expired = true
 		if d.cur != nil {
+			d.curExpired = true
 			_ = windows.CancelIoEx(c.s, d.cur)
 		}
 	}

@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -205,6 +206,72 @@ func TestPrintTableAlignsKeycaps(t *testing.T) {
 	}
 }
 
+// roleColumnPadding returns the number of spaces between name and the "owner"
+// role value on a rendered table row. It fails unless the row is name, at least
+// two ASCII spaces (the documented minimum column gap) and "owner", so a row
+// that lost its name or role cannot report a matching column position.
+func roleColumnPadding(line, name string) (int, error) {
+	const role = "owner"
+	const minGap = 2
+	if !strings.HasPrefix(line, name) {
+		return 0, fmt.Errorf("line %q does not start with %q", line, name)
+	}
+	rest := strings.TrimPrefix(line, name)
+	if !strings.HasSuffix(rest, role) {
+		return 0, fmt.Errorf("line %q does not end with %q after %q", line, role, name)
+	}
+	padding := strings.TrimSuffix(rest, role)
+	if strings.Trim(padding, " ") != "" {
+		return 0, fmt.Errorf("line %q is not %q, ASCII spaces and %q", line, name, role)
+	}
+	if len(padding) < minGap {
+		return 0, fmt.Errorf("line %q has %d spaces before %q, want at least %d", line, len(padding), role, minGap)
+	}
+	return len(padding), nil
+}
+
+// TestRoleColumnPaddingRejectsMalformedRows is the negative control for the
+// emoji alignment fixture: rows without the name or the role value, or with a
+// gap below the minimum, must fail instead of reporting a column position.
+func TestRoleColumnPaddingRejectsMalformedRows(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		line    string
+		org     string
+		want    int
+		wantErr bool
+	}{
+		{"emoji row with two spaces", "Acme \u00a9\ufe0f  owner", "Acme \u00a9\ufe0f", 2, false},
+		{"ASCII row with two spaces", "Acme XX  owner", "Acme XX", 2, false},
+		{"wider gap", "Acme XX     owner", "Acme XX", 5, false},
+		{"name and spaces only", "Acme XX    ", "Acme XX", 0, true},
+		{"name only", "Acme XX", "Acme XX", 0, true},
+		{"missing name", "  owner", "Acme XX", 0, true},
+		{"missing name and role", "      ", "Acme XX", 0, true},
+		{"zero spaces", "Acme \u00a9\ufe0fowner", "Acme \u00a9\ufe0f", 0, true},
+		{"one space", "Acme XX owner", "Acme XX", 0, true},
+		{"non-space padding", "Acme XX\t\towner", "Acme XX", 0, true},
+		{"non-ASCII space padding", "Acme XX\u3000\u3000owner", "Acme XX", 0, true},
+		{"other role", "Acme XX  admin", "Acme XX", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := roleColumnPadding(tc.line, tc.org)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("roleColumnPadding(%q, %q) = %d, want an error", tc.line, tc.org, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("roleColumnPadding(%q, %q) = %d, want %d", tc.line, tc.org, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPrintTableAlignsEmojiFormsLikeASCII checks that an organization name with
 // each emoji form pads the next column like an ASCII name of the same width.
 func TestPrintTableAlignsEmojiFormsLikeASCII(t *testing.T) {
@@ -232,14 +299,15 @@ func TestPrintTableAlignsEmojiFormsLikeASCII(t *testing.T) {
 			if len(lines) != 3 {
 				t.Fatalf("table = %q, want a header and two rows", buf.String())
 			}
-			padding := func(line, name string) int {
-				rest := strings.TrimSuffix(strings.TrimPrefix(line, name), "owner")
-				if strings.Trim(rest, " ") != "" {
-					t.Fatalf("line %q is not %q, spaces and \"owner\"", line, name)
-				}
-				return len(rest)
+			orgPadding, err := roleColumnPadding(lines[1], tc.org)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got, want := padding(lines[1], tc.org), padding(lines[2], tc.ascii); got != want {
+			asciiPadding, err := roleColumnPadding(lines[2], tc.ascii)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := orgPadding, asciiPadding; got != want {
 				t.Fatalf("ROLE column starts after %d spaces for %q but %d for %q in %q", got, tc.org, want, tc.ascii, buf.String())
 			}
 		})

@@ -36,7 +36,9 @@ const UNKNOWN = "enum.unknown";
 
 /**
  * Catalog keys of the enum values that the console shows, by value. Render
- * a label with `t(labels.<enum>[value])`.
+ * the label of a value from the API with
+ * `t(enumLabel(labels.<enum>, value))`. Index a map directly only with a
+ * constant of this console.
  */
 export const labels = {
   role: {
@@ -228,6 +230,19 @@ export const labels = {
   auditAction: Record<AuditAction, MessageKey>;
   auditTargetKind: Record<AuditTargetKind, MessageKey>;
 };
+
+/**
+ * The catalog key of an enum value in one of the `labels` maps. Protobuf
+ * enums are open, so a newer server can send a value that this console does
+ * not know. Such a value gets the unknown label. The caller keeps the raw
+ * value for its permission and action rules.
+ */
+export function enumLabel(
+  keys: Readonly<Record<number, MessageKey>>,
+  value: number,
+): MessageKey {
+  return keys[value] ?? UNKNOWN;
+}
 
 /** Vendor names, which stay untranslated in every language. */
 const VENDOR_NAMES = {
