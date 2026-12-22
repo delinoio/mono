@@ -83,7 +83,7 @@ func WithSessionCommitFault(t testing.TB, f *SessionCommitFault) Option {
 			return nil
 		}
 		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
-			fault := &sessionCommitFaultConn{reader: r, writer: w, commit: commit, spec: f, broken: f.FailLaterSessions && f.dropped.Load() || f.sessionsBroken.Load()}
+			fault := newSessionCommitFaultConn(r, w, commit, f)
 			return pgproto3.NewFrontend(fault, fault)
 		}
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -92,6 +92,19 @@ func WithSessionCommitFault(t testing.TB, f *SessionCommitFault) Option {
 		}
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+// newSessionCommitFaultConn wraps one dedicated session. The session starts
+// broken when an earlier session already dropped a response under
+// FailLaterSessions, or when BreakSessionsAfterStatement broke sessions.
+func newSessionCommitFaultConn(r io.Reader, w io.Writer, commit []byte, f *SessionCommitFault) *sessionCommitFaultConn {
+	return &sessionCommitFaultConn{
+		reader: r,
+		writer: w,
+		commit: commit,
+		spec:   f,
+		broken: f.FailLaterSessions && f.dropped.Load() || f.sessionsBroken.Load(),
 	}
 }
 
@@ -139,13 +152,23 @@ func (c *sessionCommitFaultConn) Read(p []byte) (int, error) {
 	if !c.dropResponse {
 		return c.reader.Read(p)
 	}
-	msg, err := pgproto3.NewFrontend(c.reader, io.Discard).Receive()
-	if err != nil {
-		return 0, err
+	// PostgreSQL can send NoticeResponse messages before the CommandComplete
+	// of the COMMIT. Skip them and evaluate the first other message. One
+	// decoder serves the whole loop, so bytes it buffered while it decoded a
+	// notice stay available for the next message.
+	frontend := pgproto3.NewFrontend(c.reader, io.Discard)
+	for {
+		msg, err := frontend.Receive()
+		if err != nil {
+			return 0, err
+		}
+		if _, ok := msg.(*pgproto3.NoticeResponse); ok {
+			continue
+		}
+		if complete, ok := msg.(*pgproto3.CommandComplete); ok && string(complete.CommandTag) == "COMMIT" {
+			c.spec.Acknowledged.Add(1)
+			c.spec.dropped.Store(true)
+		}
+		return 0, io.EOF
 	}
-	if complete, ok := msg.(*pgproto3.CommandComplete); ok && string(complete.CommandTag) == "COMMIT" {
-		c.spec.Acknowledged.Add(1)
-		c.spec.dropped.Store(true)
-	}
-	return 0, io.EOF
 }

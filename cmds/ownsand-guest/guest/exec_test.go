@@ -5,6 +5,7 @@
 package guest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -66,21 +67,78 @@ func TestExecSignal(t *testing.T) {
 	}
 }
 
+// largeOutputSize is the number of zero bytes that the large output fixture
+// writes to stdout.
+const largeOutputSize = 300000
+
+// checkZeroOutput requires stdout chunks of at most 64 KiB at contiguous
+// offsets that hold exactly size zero bytes, followed by a successful exit.
+func checkZeroOutput(evs []*ownsandv1.ExecEvent, size int) error {
+	var next int
+	for _, ev := range evs {
+		out := ev.GetStdout()
+		if out == nil {
+			continue
+		}
+		data := out.GetData()
+		if out.GetOffset() != int64(next) || len(data) > 64<<10 {
+			return fmt.Errorf("chunk offset %d size %d, want offset %d", out.GetOffset(), len(data), next)
+		}
+		if i := bytes.IndexFunc(data, func(r rune) bool { return r != 0 }); i >= 0 {
+			return fmt.Errorf("nonzero byte at offset %d", next+i)
+		}
+		next += len(data)
+	}
+	if next != size {
+		return fmt.Errorf("got %d bytes, want %d", next, size)
+	}
+	if len(evs) == 0 {
+		return errors.New("no events")
+	}
+	// The exit code accessor returns zero for a missing event or a signal, so
+	// check the event and status types too.
+	last := evs[len(evs)-1].GetExited()
+	status, ok := last.GetStatus().(*ownsandv1.ExecExited_ExitCode)
+	if !ok || status.ExitCode != 0 || last.GetTimedOut() {
+		return fmt.Errorf("terminal event %v, want exit code 0", evs[len(evs)-1])
+	}
+	return nil
+}
+
 func TestExecLargeOutputChunks(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	evs := h.runExec(execReq(t, "/bin/sh", "-c", "head -c 300000 /dev/zero"))
-	var next int64
-	for _, ev := range evs {
-		if out := ev.GetStdout(); out != nil {
-			if out.GetOffset() != next || len(out.GetData()) > 64<<10 {
-				t.Fatalf("chunk offset %d size %d, want offset %d", out.GetOffset(), len(out.GetData()), next)
-			}
-			next += int64(len(out.GetData()))
-		}
+	evs := h.runExec(execReq(t, "/bin/sh", "-c", fmt.Sprintf("head -c %d /dev/zero", largeOutputSize)))
+	if err := checkZeroOutput(evs, largeOutputSize); err != nil {
+		t.Fatal(err)
 	}
-	if next != 300000 {
-		t.Fatalf("got %d bytes", next)
+}
+
+func TestCheckZeroOutputRejects(t *testing.T) {
+	t.Parallel()
+	stdout := func(data ...byte) *ownsandv1.ExecEvent {
+		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: data}}}
+	}
+	exited := func(ex *ownsandv1.ExecExited) *ownsandv1.ExecEvent {
+		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: ex}}
+	}
+	success := exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{}})
+	failed := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{}}}
+
+	if err := checkZeroOutput([]*ownsandv1.ExecEvent{stdout(0, 0), success}, 2); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string][]*ownsandv1.ExecEvent{
+		"nonzero data":  {stdout(0, 1), success},
+		"failed event":  {stdout(0, 0), failed},
+		"nonzero exit":  {stdout(0, 0), exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 1}})},
+		"signal":        {stdout(0, 0), exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_Signal{Signal: 9}})},
+		"no exit event": {stdout(0, 0)},
+	}
+	for name, evs := range cases {
+		if checkZeroOutput(evs, 2) == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 

@@ -114,6 +114,9 @@ type Store struct {
 	dir        string
 	unresolved bool
 	mu         sync.Mutex
+	// agentWriteHook observes or fails the agent.json write of UpdateAgent. It
+	// is guarded by mu and only SetAgentWriteHookForTest assigns it.
+	agentWriteHook func(data []byte) error
 }
 
 // OpenForRead returns a store without creating the state layout. Each read
@@ -355,7 +358,16 @@ func (s *Store) UpdateAgent(fn func(*AgentState) error) (*AgentState, error) {
 	if err := fn(st); err != nil {
 		return nil, err
 	}
-	if err := s.writeJSON(s.Path(AgentFile), st); err != nil {
+	data, err := encodeJSON(st)
+	if err != nil {
+		return nil, err
+	}
+	if s.agentWriteHook != nil {
+		if err := s.agentWriteHook(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := WriteFileAtomic(s.Path(AgentFile), data, 0o600); err != nil {
 		return nil, err
 	}
 	return st, nil

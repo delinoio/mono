@@ -62,22 +62,48 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 
 // auditActions returns the actions of the organization's audit events, newest
 // first. It orders like the audit API: later create_time first, then the larger
-// audit_event_id.
+// audit_event_id. It reads under the fixture budget; a test that already has a
+// scenario deadline uses auditActionsCtx so that the read stays inside it.
 func auditActions(t *testing.T, env *testenv.Env, orgID string) []sandrunv1.AuditAction {
 	t.Helper()
 	ctx, cancel := boundedTestContext(t)
 	defer cancel()
-	rows, err := env.DB.Pool.Query(ctx, "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
+	return auditActionsCtx(t, ctx, env, orgID, "read audit actions")
+}
+
+// auditActionsCtx is auditActions under the caller's context. ctx stays active
+// through pool checkout, the query, row iteration and close, so a stalled step
+// fails when ctx ends and the test still reaches its cleanup. stage names the
+// read in the failure message and the failure keeps the underlying error.
+func auditActionsCtx(t *testing.T, ctx context.Context, env *testenv.Env, orgID, stage string) []sandrunv1.AuditAction {
+	t.Helper()
+	actions, err := readAuditActions(ctx, env.DB.Pool, orgID, stage)
 	if err != nil {
-		t.Fatalf("read audit actions: %v", err)
+		t.Fatal(err)
+	}
+	return actions
+}
+
+// auditQuerier is the part of the connection pool that readAuditActions uses.
+type auditQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// readAuditActions queries the audit actions of one organization, newest
+// first. Each error names stage and wraps the underlying error, so callers
+// can match a deadline with errors.Is.
+func readAuditActions(ctx context.Context, q auditQuerier, orgID, stage string) ([]sandrunv1.AuditAction, error) {
+	rows, err := q.Query(ctx, "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: query audit actions: %w", stage, err)
 	}
 	defer rows.Close()
 
 	actions, err := collectAuditActions(rows)
 	if err != nil {
-		t.Fatalf("read audit actions: %v", err)
+		return nil, fmt.Errorf("%s: read audit action rows: %w", stage, err)
 	}
-	return actions
+	return actions, nil
 }
 
 func collectAuditActions(rows pgx.Rows) ([]sandrunv1.AuditAction, error) {
@@ -107,6 +133,8 @@ type auditActionRows struct {
 	exhausted    bool
 	iterationErr error
 }
+
+func (r *auditActionRows) Close() {}
 
 func (r *auditActionRows) Next() bool {
 	if r.next == len(r.rows) {
@@ -157,6 +185,53 @@ func TestCollectAuditActions(t *testing.T) {
 			got, err := collectAuditActions(&auditActionRows{rows: tc.rows, iterationErr: tc.iterationErr})
 			if err != tc.wantErr || !slices.Equal(got, tc.want) {
 				t.Fatalf("collectAuditActions = %v, %v, want %v, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+// auditQuery is a fake auditQuerier: Query returns rows and err.
+type auditQuery struct {
+	rows pgx.Rows
+	err  error
+	ctx  context.Context
+}
+
+func (q *auditQuery) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	q.ctx = ctx
+	return q.rows, q.err
+}
+
+func TestReadAuditActionsNamesStageAndKeepsError(t *testing.T) {
+	t.Parallel()
+	const stage = "post-acceptance MEMBER_JOINED audit read"
+	queryErr := errors.New("audit query failed")
+	scanErr := errors.New("audit row scan failed")
+	iterationErr := errors.New("audit row iteration failed")
+	for _, tc := range []struct {
+		name    string
+		q       *auditQuery
+		wantErr error
+		wantMsg string
+	}{
+		{name: "query fails", q: &auditQuery{err: queryErr}, wantErr: queryErr, wantMsg: stage + ": query audit actions: "},
+		{name: "deadline during query", q: &auditQuery{err: context.DeadlineExceeded}, wantErr: context.DeadlineExceeded, wantMsg: stage + ": query audit actions: "},
+		{name: "scan fails", q: &auditQuery{rows: &auditActionRows{rows: []auditActionRow{{err: scanErr}}}}, wantErr: scanErr, wantMsg: stage + ": read audit action rows: "},
+		{name: "iteration fails", q: &auditQuery{rows: &auditActionRows{iterationErr: iterationErr}}, wantErr: iterationErr, wantMsg: stage + ": read audit action rows: "},
+		{name: "deadline during iteration", q: &auditQuery{rows: &auditActionRows{iterationErr: context.DeadlineExceeded}}, wantErr: context.DeadlineExceeded, wantMsg: stage + ": read audit action rows: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			got, err := readAuditActions(ctx, tc.q, "org", stage)
+			if !errors.Is(err, tc.wantErr) || got != nil {
+				t.Fatalf("readAuditActions = %v, %v, want nil and an error wrapping %v", got, err, tc.wantErr)
+			}
+			if !strings.HasPrefix(err.Error(), tc.wantMsg) {
+				t.Fatalf("error = %q, want prefix %q", err, tc.wantMsg)
+			}
+			if tc.q.ctx != ctx {
+				t.Fatal("readAuditActions did not query under the caller's context")
 			}
 		})
 	}

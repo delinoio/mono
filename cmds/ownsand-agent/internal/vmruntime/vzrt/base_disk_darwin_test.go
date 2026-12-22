@@ -108,6 +108,42 @@ func baseDiskCommand(t *testing.T, tc baseDiskCase, cpu int32, memoryMiB, diskGi
 	}
 }
 
+// copyEnlargedDisk copies src to dst and enlarges only dst to size bytes. The
+// copy falls back to a stream when src and dst are on different volumes.
+func copyEnlargedDisk(ctx context.Context, src, dst string, size int64, cloneFile func(string, string, int) error) error {
+	if err := vzrt.CopyFileWithCloneForTest(ctx, src, dst, cloneFile); err != nil {
+		return err
+	}
+	return os.Truncate(dst, size)
+}
+
+func TestCopyEnlargedDiskKeepsSource(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cloneFile func(string, string, int) error
+	}{
+		{name: "SameVolume", cloneFile: unix.Clonefile},
+		{name: "CrossVolume", cloneFile: func(string, string, int) error { return unix.EXDEV }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "copy")
+			if err := os.WriteFile(src, []byte("rootfs"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := copyEnlargedDisk(t.Context(), src, dst, 16, tc.cloneFile); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]string{src: "rootfs", dst: "rootfs" + strings.Repeat("\x00", 10)} {
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != want {
+					t.Fatalf("%s = %q, %v, want %q", filepath.Base(path), got, err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestVirtualizationRejectsUndersizedSparseBaseDisk(t *testing.T) {
 	for _, tc := range baseDiskCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,13 +246,10 @@ func TestVirtualizationBaseImageDiskCapacity(t *testing.T) {
 			}
 			if tc.guest == ownsandv1.GuestOs_GUEST_OS_LINUX && base.Size() < 2*baseDiskGiB {
 				// The default Linux rootfs is smaller than 2 GiB. Enlarge a
-				// private clone to exercise the exact-capacity boundary.
+				// private copy to exercise the exact-capacity boundary.
 				baseDisk = filepath.Join(t.TempDir(), "rootfs.ext4")
-				if err := unix.Clonefile(opts.Rootfs, baseDisk, 0); err != nil {
-					t.Fatalf("clone Linux rootfs (set TMPDIR to its APFS volume): %v", err)
-				}
-				if err := os.Truncate(baseDisk, 2*baseDiskGiB); err != nil {
-					t.Fatal(err)
+				if err := copyEnlargedDisk(t.Context(), opts.Rootfs, baseDisk, 2*baseDiskGiB, unix.Clonefile); err != nil {
+					t.Fatalf("copy Linux rootfs: %v", err)
 				}
 				opts.Rootfs = baseDisk
 				base, err = os.Stat(baseDisk)

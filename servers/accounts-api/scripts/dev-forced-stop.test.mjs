@@ -59,11 +59,18 @@ function createBudget({
   };
 }
 
-// Resolves true when binding the port fails, which means a listener holds it.
-function portInUse(port) {
-  return new Promise((resolve) => {
-    const probe = createServer();
-    probe.once("error", () => resolve(true));
+// An address-in-use error confirms that a listener holds the port. Any other
+// listen error (for example EMFILE, which can stop the probe socket from
+// opening whatever the state of the port) says nothing about the port, so it
+// rejects with the original error object instead of reading as "in use".
+// `listenerFactory` replaces net.createServer for the unit tests of the probe.
+function portInUse(port, listenerFactory = createServer) {
+  return new Promise((resolve, reject) => {
+    const probe = listenerFactory();
+    probe.once("error", (error) => {
+      if (error.code === "EADDRINUSE") resolve(true);
+      else reject(error);
+    });
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(false)));
   });
 }
@@ -1267,3 +1274,72 @@ test(
     );
   },
 );
+
+// Unit tests of the port probe with a stubbed server, so they do not depend on
+// the launcher, on POSIX or on the state of any real port. They run on every
+// platform.
+function stubListener({ listenError } = {}) {
+  const probe = new EventEmitter();
+  probe.calls = [];
+  probe.listen = (port, host, onListening) => {
+    probe.calls.push(["listen", port, host]);
+    if (listenError) queueMicrotask(() => probe.emit("error", listenError));
+    else queueMicrotask(onListening);
+  };
+  probe.close = (onClosed) => {
+    probe.calls.push(["close"]);
+    queueMicrotask(onClosed);
+  };
+  return probe;
+}
+
+test("portInUse resolves true for an address-in-use error", async () => {
+  const probe = stubListener({
+    listenError: Object.assign(new Error("in use"), { code: "EADDRINUSE" }),
+  });
+
+  assert.equal(await portInUse(4321, () => probe), true);
+  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
+});
+
+test("portInUse rejects with the original object for another listen error", async () => {
+  const error = Object.assign(new Error("too many open files"), {
+    code: "EMFILE",
+  });
+  const probe = stubListener({ listenError: error });
+
+  await assert.rejects(
+    portInUse(4321, () => probe),
+    (caught) => {
+      assert.equal(caught, error);
+      return true;
+    },
+  );
+  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
+});
+
+test("portInUse resolves false only after the close callback of a bound probe", async () => {
+  const probe = stubListener();
+  const result = portInUse(4321, () => probe);
+  const order = [];
+  probe.close = (onClosed) => {
+    order.push("close");
+    setImmediate(() => {
+      order.push("closed");
+      onClosed();
+    });
+  };
+
+  assert.equal(await result, false);
+  order.push("resolved");
+  assert.deepEqual(order, ["close", "closed", "resolved"]);
+});
+
+test("portInUse reports a free loopback port as available", async () => {
+  const holder = createServer();
+  await new Promise((resolve) => holder.listen(0, "127.0.0.1", resolve));
+  const { port } = holder.address();
+  assert.equal(await portInUse(port), true);
+  await new Promise((resolve) => holder.close(resolve));
+  assert.equal(await portInUse(port), false);
+});

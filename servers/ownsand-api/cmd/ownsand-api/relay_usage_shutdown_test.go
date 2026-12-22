@@ -387,20 +387,43 @@ var errReadinessTimeout = errors.New("timed out waiting for readiness")
 
 // pollUntilDeadline calls poll until it returns true or timeout elapses. Every
 // call gets a context bounded by the same deadline, so a stalled call is
-// cancelled when the deadline expires. A call that returns after the deadline
-// counts as a failed poll even when it returns true. The shared
+// cancelled when the deadline expires. A call that returns at or after the
+// deadline counts as a failed poll even when it returns true, and no call
+// starts once the deadline has passed or the context is done. The cutoff is
+// exclusive: a result observed exactly at the deadline is rejected. The
+// deadline is compared with the clock, not only with ctx.Err(), because the
+// context's timer can run after the deadline has elapsed (or never run, when
+// a parent advertises an earlier deadline without a timer). The shared
 // testenv.Eventually only checks its deadline between calls, so it cannot bound
 // a stalled call; this helper does not change its behavior for other callers.
 func pollUntilDeadline(parent context.Context, timeout, interval time.Duration, poll func(ctx context.Context) bool) error {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	for {
-		ok := poll(ctx)
-		if ctx.Err() != nil {
-			if parent.Err() != nil {
-				return parent.Err()
-			}
+	// The derived context always has a deadline. A parent can shorten it, so
+	// read the effective deadline once and use it for the whole loop.
+	deadline, _ := ctx.Deadline()
+	// expired reports why the poll must stop, or nil while it may continue. An
+	// observed parent error takes precedence over the fixture timeout.
+	expired := func() error {
+		if err := parent.Err(); err != nil {
+			return err
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return errReadinessTimeout
+		}
+		return nil
+	}
+	for {
+		// Check before dispatch so that an expired or cancelled context, or a
+		// retry that fires at the cutoff, starts no further call.
+		if err := expired(); err != nil {
+			return err
+		}
+		ok := poll(ctx)
+		// Check again before using the result, so that a late true is rejected
+		// even when ctx.Err() is still nil.
+		if err := expired(); err != nil {
+			return err
 		}
 		if ok {
 			return nil
@@ -463,29 +486,78 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 	return org, env.SessionCredential(dev), write, grant.Msg.GetGrantId()
 }
 
+// stalledPollWatchdog bounds a stalled fake poll independently of the deadline
+// under test. It is far longer than the timeouts the tests supply.
+const stalledPollWatchdog = 5 * time.Second
+
+// runStalledPoll gives run a fake poll that returns result only when its
+// context is done, as a stalled call does. If the context is still not done
+// after watchdog, the fake releases itself, cancels the parent that run
+// received so that no later poll starts, and reports released. A helper that
+// drops the deadline then fails its test instead of the package timeout.
+func runStalledPoll(parent context.Context, watchdog time.Duration, result bool,
+	run func(parent context.Context, poll func(ctx context.Context) bool) error,
+) (released bool, err error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	err = run(ctx, func(pollCtx context.Context) bool {
+		timer := time.NewTimer(watchdog)
+		defer timer.Stop()
+		select {
+		case <-pollCtx.Done():
+		case <-timer.C:
+			released = true
+			cancel()
+		}
+		return result
+	})
+	return released, err
+}
+
 func TestPollUntilDeadlineBoundsStalledPoll(t *testing.T) {
 	t.Parallel()
-	start := time.Now()
-	err := pollUntilDeadline(t.Context(), 50*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
-		<-ctx.Done() // A stalled call returns only when its context expires.
-		return false
-	})
+	released, err := runStalledPoll(t.Context(), stalledPollWatchdog, false,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			return pollUntilDeadline(parent, 50*time.Millisecond, time.Millisecond, poll)
+		})
+	if released {
+		t.Fatalf("stalled poll was not bounded: its context was not done after %s", stalledPollWatchdog)
+	}
 	if !errors.Is(err, errReadinessTimeout) {
 		t.Fatalf("err = %v, want errReadinessTimeout", err)
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("stalled poll was not bounded: took %s", elapsed)
 	}
 }
 
 func TestPollUntilDeadlineRejectsLateSuccess(t *testing.T) {
 	t.Parallel()
-	err := pollUntilDeadline(t.Context(), 30*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
-		<-ctx.Done()
-		return true // Completes after the deadline and must not be accepted.
-	})
+	// The fake succeeds only after its deadline, so it must not be accepted.
+	released, err := runStalledPoll(t.Context(), stalledPollWatchdog, true,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			return pollUntilDeadline(parent, 30*time.Millisecond, time.Millisecond, poll)
+		})
+	if released {
+		t.Fatalf("late poll was not bounded: its context was not done after %s", stalledPollWatchdog)
+	}
 	if !errors.Is(err, errReadinessTimeout) {
 		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+}
+
+// Failure control: a helper that gives its callback a context without a
+// deadline must be released by the watchdog and must stop polling.
+func TestPollUntilDeadlineFixtureReleasesDeadlineFreePoll(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	released, err := runStalledPoll(t.Context(), 50*time.Millisecond, false,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			for parent.Err() == nil {
+				calls++
+				poll(context.WithoutCancel(parent))
+			}
+			return parent.Err()
+		})
+	if !released || calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("released = %t, calls = %d, err = %v, want true, 1 and context.Canceled", released, calls, err)
 	}
 }
 

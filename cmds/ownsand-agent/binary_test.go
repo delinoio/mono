@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,12 +129,34 @@ func processRuntimeEnv(stateDir, guestBinary string) []string {
 
 func enrollProcessRuntimeAgent(t *testing.T, bin string, cp *testcp.Server, env []string) {
 	t.Helper()
-	enroll := exec.Command(filepath.Join(bin, "ownsand-agent"), "enroll", "--api-url", cp.URL)
-	enroll.Env = env
-	enroll.Stdin = strings.NewReader(testcp.Token)
-	if out, err := enroll.CombinedOutput(); err != nil {
-		t.Fatalf("enroll: %v\n%s", err, out)
+	deadline, ok := t.Deadline()
+	timeout := binaryEnrollBudget(deadline, ok)
+	if err := runBinaryEnrollment(t.Context(), timeout, binarySetupWaitDelay, env, cp.URL, filepath.Join(bin, "ownsand-agent")); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// binaryEnrollBudget bounds enrollment by binaryEnrollTimeout and by what the
+// test deadline leaves after the output drain and the test cleanups. A go test
+// deadline panics without the stage name, so enrollment must stop before it.
+func binaryEnrollBudget(deadline time.Time, hasDeadline bool) time.Duration {
+	if !hasDeadline {
+		return binaryEnrollTimeout
+	}
+	remaining := time.Until(deadline) - binaryEnrollCleanupAllowance - binarySetupWaitDelay
+	return max(0, min(binaryEnrollTimeout, remaining))
+}
+
+// runBinaryEnrollment is the enrollment step of the binary fixtures. command is
+// the agent binary; the tests of the step substitute a controlled subprocess.
+// The error names the stage and carries the captured output.
+func runBinaryEnrollment(ctx context.Context, timeout, waitDelay time.Duration, env []string, apiURL string, command ...string) error {
+	args := append(append([]string{}, command[1:]...), "enroll", "--api-url", apiURL)
+	out, err := runBinarySetupCommand(ctx, "enroll", timeout, waitDelay, env, strings.NewReader(testcp.Token), command[0], args...)
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
 }
 
 type processRuntimeAgent struct {

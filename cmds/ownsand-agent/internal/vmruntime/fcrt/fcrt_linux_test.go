@@ -34,10 +34,50 @@ import (
 func quiet() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 
 func TestVsockHandshake(t *testing.T) {
-	dir := t.TempDir()
-	f, _ := os.Open(dir)
+	// The directories live directly under /tmp, not t.TempDir(), so that a
+	// long TMPDIR or test name cannot shorten the normal-length control.
+	tempDir := func(t *testing.T) string {
+		t.Helper()
+		dir, err := os.MkdirTemp("/tmp", "fc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	t.Run("normal socket path", func(t *testing.T) {
+		dir := tempDir(t)
+		testVsockHandshake(t, dir, func(uintptr) string {
+			return filepath.Join(dir, vsockSocket)
+		})
+	})
+	t.Run("long socket path", func(t *testing.T) {
+		// The directory alone is within maxSocketPath, and only the joined
+		// socket path exceeds it.
+		base := tempDir(t)
+		dir := filepath.Join(base, strings.Repeat("d", maxSocketPath-len(base)-1))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		testVsockHandshake(t, dir, func(fd uintptr) string {
+			return fmt.Sprintf("/proc/self/fd/%d/%s", fd, vsockSocket)
+		})
+	})
+}
+
+// testVsockHandshake checks the address of the vsock socket in dir, and then
+// does a Dial handshake with a peer that listens on that address.
+func testVsockHandshake(t *testing.T, dir string, wantPath func(dirFD uintptr) string) {
+	t.Helper()
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer f.Close()
 	v := &vm{dir: dir, dirFile: f}
+	if got, want := v.path(vsockSocket), wantPath(f.Fd()); got != want {
+		t.Fatalf("socket path %q, want %q", got, want)
+	}
 	l, err := net.Listen("unix", v.path(vsockSocket))
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +108,6 @@ func TestVsockHandshake(t *testing.T) {
 	buf := make([]byte, 7)
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "payload" {
 		t.Fatalf("stream after handshake %q %v", buf, err)
-	}
-	if len(dir) > maxSocketPath && !strings.HasPrefix(v.path(vsockSocket), "/proc/self/fd/") {
-		t.Fatal("long socket path not shortened")
 	}
 }
 

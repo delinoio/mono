@@ -514,8 +514,12 @@ func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	g.expectGates(t, nil, 0)
 	// The device is full (two sandboxes hold its vCPUs), so the create
 	// fails, but not for billing.
-	if _, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID))); billingReasonOf(t, "CreateSandbox", err) != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED {
-		t.Fatalf("CreateSandbox after the recovery: %v", err)
+	_, err = c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	const capacityMessage = "no device can run the sandbox: running sandboxes hold the vCPU capacity"
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeUnavailable || ce.Message() != capacityMessage ||
+		billingReasonOf(t, "CreateSandbox", err) != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED {
+		t.Fatalf("CreateSandbox after the recovery = %v, want %v: %q", err, connect.CodeUnavailable, capacityMessage)
 	}
 	for _, msg := range []string{`"msg":"billing_sandbox_resumed"`, `"msg":"billing_status_changed"`, `"to_phase":"suspended"`, `"to_phase":"allowed"`} {
 		if !strings.Contains(env.Logs.String(), msg) {

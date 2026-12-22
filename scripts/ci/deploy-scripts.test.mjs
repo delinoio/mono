@@ -2916,6 +2916,51 @@ test(
   },
 );
 
+const preflightRun = "run: scripts/ci/check-pending-changesets.sh";
+
+// Asserts that the deploy job text runs the stale-plan preflight and the
+// artifact selector for `target`, and that the preflight comes first. Both
+// indices are checked for presence first, because an absent step makes
+// `indexOf` return -1 and an order comparison with -1 does not prove presence.
+function assertPreflightPrecedesSelection(deploy, target) {
+  const preflight = deploy.indexOf(preflightRun);
+  const select = deploy.indexOf(
+    `run: scripts/ci/select-deploy-artifacts.sh ${target}`,
+  );
+  assert.ok(
+    preflight >= 0,
+    `deploy-${target} has no stale-plan preflight step (${preflightRun})`,
+  );
+  assert.ok(
+    select >= 0,
+    `deploy-${target} has no artifact selection step for ${target}`,
+  );
+  assert.ok(
+    preflight < select,
+    `deploy-${target} must run the preflight before artifact selection`,
+  );
+}
+
+test("deploy.yml artifact ordering check requires both the preflight and the selector", () => {
+  const preflight = `      - ${preflightRun}\n`;
+  const selector = `      - run: scripts/ci/select-deploy-artifacts.sh servers\n`;
+  assert.doesNotThrow(() =>
+    assertPreflightPrecedesSelection(preflight + selector, "servers"),
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(selector, "servers"),
+    /deploy-servers has no stale-plan preflight step/,
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(preflight, "servers"),
+    /deploy-servers has no artifact selection step for servers/,
+  );
+  assert.throws(
+    () => assertPreflightPrecedesSelection(selector + preflight, "servers"),
+    /must run the preflight before artifact selection/,
+  );
+});
+
 test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const builds = deployJob(workflow, "build-servers");
@@ -2950,13 +2995,11 @@ test("deploy.yml connects immutable build artifacts to each consumer", () => {
     const select = deploy.indexOf(
       `run: scripts/ci/select-deploy-artifacts.sh ${target}`,
     );
+    assertPreflightPrecedesSelection(deploy, target);
     const consume = deploy.indexOf(
       "artifact-ids: ${{ steps.build-artifacts.outputs.ids }}",
     );
     const mutate = deploy.indexOf(`scripts/ci/deploy-targets.sh ${target}`);
-    assert.ok(
-      select > deploy.indexOf("run: scripts/ci/check-pending-changesets.sh"),
-    );
     assert.ok(consume > select && mutate > consume);
     assert.match(
       deploy,
