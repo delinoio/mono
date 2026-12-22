@@ -81,6 +81,22 @@ func capWarnedKey(path string) string {
 	return filepath.Clean(path)
 }
 
+// ForgetCappedLog drops the cap-event entry of the log file at path. A caller
+// uses it after the file was permanently removed (the sandbox was deleted, or
+// a failed create removed its directory) and after every writer of the file
+// was closed, so that a retired path does not keep an entry for the life of
+// the process. A writer that is closed never adds its entry again. Call it
+// only when the removal succeeded: a file that stays in place keeps its entry,
+// so a later opening of it does not log the cap event a second time. A log
+// recreated at the same path can then log its own cap event. Forgetting a path
+// without an entry does nothing, and other paths keep their entries.
+func ForgetCappedLog(path string) {
+	key := capWarnedKey(path)
+	capWarnedPaths.Lock()
+	delete(capWarnedPaths.paths, key)
+	capWarnedPaths.Unlock()
+}
+
 // CappedLog is a writer that keeps the first limit bytes that a log file
 // receives over all of its openings (a memory-state restore that falls back
 // to a cold boot starts a second Firecracker process or a second VM, and the
