@@ -235,6 +235,21 @@ export function findAtRuleBlock(source: string, atRule: string): string | null {
   );
 }
 
+/**
+ * Returns the preludes of the blocks at the top level of `source` (style rules
+ * and at-rules), in source order and without comments.
+ */
+export function topLevelPreludes(source: string): string[] {
+  const preludes: string[] = [];
+  findBlock(source, ({ prelude, depth }) => {
+    if (depth === 0) {
+      preludes.push(compact(prelude));
+    }
+    return false;
+  });
+  return preludes;
+}
+
 // Splits selector text at the characters that `separator` matches outside
 // parentheses, brackets and quoted strings.
 function splitSelector(selector: string, separator: RegExp): string[] {

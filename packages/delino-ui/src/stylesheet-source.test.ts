@@ -7,6 +7,7 @@ import {
   effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
+  topLevelPreludes,
 } from "./stylesheet-source.ts";
 
 describe("stylesheet source helper", () => {
@@ -181,6 +182,12 @@ describe("stylesheet source helper", () => {
     expect(
       findRuleBlock(`${gated}\n.a { top: 2px; }`, ".a", { directChild: true }),
     ).toBe("top: 2px;");
+  });
+
+  test("lists the top-level preludes without their children", () => {
+    const source =
+      "/* .c {} */ .a { top: 0; }\n@media print { .b { top: 0; } }";
+    expect(topLevelPreludes(source)).toEqual([".a", "@media print"]);
   });
 
   test.each([

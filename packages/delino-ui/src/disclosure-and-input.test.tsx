@@ -82,6 +82,7 @@ import {
   effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
+  topLevelPreludes,
 } from "./stylesheet-source.ts";
 import { Toggle, ToggleGroup } from "./toggle.tsx";
 
@@ -3361,11 +3362,20 @@ describe("SegmentedControl", () => {
 // stylesheet text of the single forced-colors block. The block comes after
 // the component rules, because it has the same specificity and wins by order.
 describe("Forced colors", () => {
-  test("keeps one forced-colors block after the component rules", () => {
+  function expectForcedColorsLast(source: string) {
+    const layer = findAtRuleBlock(source, "@layer delino-ui");
+    expect(layer).not.toBeNull();
+    expect(topLevelPreludes(layer ?? "").at(-1)).toBe(forcedColorsMedia);
+  }
+
+  test("keeps one forced-colors block at the end of the layer", () => {
     expect(css.split(forcedColorsMedia)).toHaveLength(2);
-    expect(css.indexOf(forcedColorsMedia)).toBeGreaterThan(
-      css.indexOf(".dui-pagination-link[data-current] {"),
-    );
+    expectForcedColorsLast(css);
+  });
+
+  test("rejects a component rule after the forced-colors block", () => {
+    const source = `@layer delino-ui { ${forcedColorsMedia} { .a { top: 0; } } .dui-switch[data-checked] { top: 0; } }`;
+    expect(() => expectForcedColorsLast(source)).toThrow();
   });
 
   test("draws the selected tab with Highlight and hides the idle ones", () => {
