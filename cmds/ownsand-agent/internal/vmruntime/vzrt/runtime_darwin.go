@@ -398,6 +398,12 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		if err := checkBaseDiskCapacity(baseDisk.Size(), diskBytes); err != nil {
 			return nil, err
 		}
+	} else if err := checkSnapshotDiskImage(filepath.Join(spec.Snapshot.Dir, snapDisk), spec.Resources.GetDiskGib()); err != nil {
+		// A legacy snapshot can hold a disk that is larger than its recorded
+		// size. Reject a smaller request before any VM, disk copy or memory
+		// restore exists.
+		logSnapshotDiskRejected(r.logger, spec, err)
+		return nil, err
 	}
 	if err := os.RemoveAll(spec.Dir); err != nil {
 		return nil, err
