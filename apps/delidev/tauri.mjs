@@ -396,8 +396,9 @@ function preserveClears(base, override, additions) {
 }
 
 // Resolves { status, terminated }. `terminated` is false when a cancellation
-// could not verify that the CLI's process group ended, so the caller must keep
-// the files that a surviving process may still use.
+// could not verify that the CLI's process group (on Windows, its process tree)
+// ended, so the caller must keep the files that a surviving process may still
+// use.
 async function runPatchedCli(cli, args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
@@ -473,8 +474,8 @@ async function runNoticeBuild(
   const stagingRoot = windows ? join(tauriSourceDir, "target") : tmpdir();
   if (windows) mkdirSync(stagingRoot, { recursive: true });
   const noticeDir = mkdtempSync(join(stagingRoot, "delidev-cef-"));
-  // Keep the staging directory when a canceled CLI group could not be verified
-  // as ended, because a surviving hook may still read it.
+  // Keep the staging directory when a canceled CLI group or tree could not be
+  // verified as ended, because a surviving hook may still read it.
   let retainNoticeDir = false;
   try {
     const build = config?.build ?? {};
@@ -610,8 +611,12 @@ async function runNoticeBuild(
     process.exitCode = outcome.status;
     if (!outcome.terminated) {
       retainNoticeDir = true;
+      const unverified =
+        process.platform === "win32"
+          ? "process tree ended, because taskkill did not succeed"
+          : "process group ended after SIGKILL";
       console.error(
-        `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI ${unverified}. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
       );
     }
   } finally {
