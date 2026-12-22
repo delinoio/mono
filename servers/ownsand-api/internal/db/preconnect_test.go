@@ -5,6 +5,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -84,6 +85,59 @@ func stalledListener(t *testing.T) (string, *atomic.Int32) {
 	return "postgres://ownsand:fixture-password@" + e.ln.Addr().String() + "/ownsand?sslmode=disable", &e.accepted
 }
 
+// stalledStartupEvidence reports why a failed startup does not show that the
+// deadline ended a stalled attempt: err is not the context deadline, or the
+// endpoint accepted fewer than want connections. It waits for the count up to
+// wait, because the accept goroutine can run after the startup returned.
+func stalledStartupEvidence(err error, accepted *atomic.Int32, want int32, wait time.Duration) error {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("error = %v, want the context deadline", err)
+	}
+	deadline := time.Now().Add(wait)
+	for accepted.Load() < want {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("accepted connections = %d, want at least %d", accepted.Load(), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
+}
+
+// A failure before the first dial must not pass as a canceled stalled startup.
+func TestStalledStartupEvidenceRejectsFailureBeforeDial(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		params  string
+		timeout time.Duration
+		// wantDeadline tells whether the failure carries the deadline, so that
+		// only the missing connection can reject it.
+		wantDeadline bool
+	}{
+		{name: "configuration failure", params: "pool_max_conns=1", timeout: time.Minute},
+		{name: "expired deadline", params: "pool_min_conns=0&pool_min_idle_conns=0", timeout: -time.Second, wantDeadline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			url, accepted := stalledListener(t)
+			url = dbtesturl.AppendParams(url, tc.params)
+			ctx, cancel := context.WithTimeout(t.Context(), tc.timeout)
+			defer cancel()
+			database, err := db.Open(ctx, url)
+			if err == nil {
+				database.Close()
+				t.Fatal("Open succeeded before it dialed")
+			}
+			if got := errors.Is(err, context.DeadlineExceeded); got != tc.wantDeadline {
+				t.Fatalf("error = %v, deadline attribution = %t, want %t", err, got, tc.wantDeadline)
+			}
+			if stalledStartupEvidence(err, accepted, 1, 100*time.Millisecond) == nil {
+				t.Fatalf("error = %v with %d accepted connections passed as a stalled startup", err, accepted.Load())
+			}
+		})
+	}
+}
+
 // A connection that is accepted but not registered yet when the endpoint
 // closes must still be closed.
 func TestStalledEndpointClosesConnectionAcceptedDuringClose(t *testing.T) {
@@ -124,13 +178,15 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 	const connectTimeout = "connect_timeout=60"
 	const bound = 10 * time.Second
 	for _, tc := range []struct {
-		name       string
-		params     string
-		preconnect bool
+		name   string
+		params string
+		// accepted is the number of connections that the startup opens: the
+		// preconnect of a positive minimum and the ping.
+		accepted int32
 	}{
-		{name: "pool_min_conns", params: "pool_min_conns=1", preconnect: true},
-		{name: "pool_min_idle_conns", params: "pool_min_idle_conns=1", preconnect: true},
-		{name: "zero minimums", params: "pool_min_conns=0&pool_min_idle_conns=0"},
+		{name: "pool_min_conns", params: "pool_min_conns=1", accepted: 2},
+		{name: "pool_min_idle_conns", params: "pool_min_idle_conns=1", accepted: 2},
+		{name: "zero minimums", params: "pool_min_conns=0&pool_min_idle_conns=0", accepted: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -149,9 +205,8 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 			if elapsed := time.Since(start); elapsed > bound {
 				t.Fatalf("Open returned after %v, want under %v", elapsed, bound)
 			}
-			if tc.preconnect && accepted.Load() < 2 {
-				// One connection is the preconnect, one is the Ping.
-				t.Errorf("accepted connections = %d, want the preconnect and the ping", accepted.Load())
+			if err := stalledStartupEvidence(err, accepted, tc.accepted, bound); err != nil {
+				t.Error(err)
 			}
 		})
 	}
@@ -176,8 +231,9 @@ func TestOpenWithDirectStalledDirectPreconnectIsCanceledPromptly(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > bound {
 		t.Fatalf("OpenWithDirect returned after %v, want under %v", elapsed, bound)
 	}
-	if accepted.Load() < 2 {
-		t.Errorf("accepted direct connections = %d, want the preconnect and the ping", accepted.Load())
+	// The direct pool opens the preconnect and the ping.
+	if err := stalledStartupEvidence(err, accepted, 2, bound); err != nil {
+		t.Errorf("direct pool: %v", err)
 	}
 }
 
