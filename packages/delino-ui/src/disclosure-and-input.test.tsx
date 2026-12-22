@@ -3337,6 +3337,24 @@ describe("Skeleton", () => {
     }
   });
 
+  test("stays out of the tab order when a caller passes tabIndex", () => {
+    // The type rejects `tabIndex`; an untyped spread still reaches the render.
+    const untypedProps: Record<string, unknown> = {
+      tabIndex: 0,
+      "data-testid": "loading",
+    };
+    const { container } = render(
+      <Skeleton width="120px" circle {...untypedProps} />,
+    );
+
+    const skeleton = container.firstElementChild as HTMLElement;
+    expect(skeleton.hasAttribute("tabindex")).toBe(false);
+    expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+    expect(skeleton.getAttribute("data-testid")).toBe("loading");
+    expect(skeleton.style.width).toBe("120px");
+    expect(skeleton.hasAttribute("data-circle")).toBe(true);
+  });
+
   test("draws a 1em circle when a circle has no dimension", () => {
     const { container } = render(<Skeleton circle />);
 
