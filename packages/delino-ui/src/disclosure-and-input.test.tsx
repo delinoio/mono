@@ -3115,14 +3115,19 @@ describe("PasswordInput", () => {
       fireEvent.click(toggle);
     });
     expect(input?.getAttribute("type")).toBe("text");
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(toggle.getAttribute("aria-label")).toBe("Show password");
+    // Queried again by computed name, which must not change with the state.
+    const shown = screen.getByRole("button", { name: "Show password" });
+    expect(shown.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => {
-      fireEvent.click(toggle);
+      fireEvent.click(shown);
     });
     expect(input?.getAttribute("type")).toBe("password");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: "Show password" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 
   test("names the input with the label", () => {
