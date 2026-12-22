@@ -90,7 +90,7 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider, useRouter } from "./router.tsx";
+import { RouterProvider, sessionPath, useRouter } from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
@@ -1237,7 +1237,9 @@ describe("session list", () => {
         token = page.nextPageToken;
       } while (token !== "");
       expect(remaining).not.toContain(firstSessionId);
-      expect(loaded).toHaveLength(remaining.length);
+      expect(loaded.map((link) => link.getAttribute("href")).sort()).toEqual(
+        remaining.map((id) => sessionPath(ACME, id)).sort(),
+      );
     } finally {
       releaseContinuation();
     }
