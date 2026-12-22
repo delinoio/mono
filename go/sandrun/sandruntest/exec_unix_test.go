@@ -12,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,15 +38,29 @@ const execGroupSetup = `sleep 30 & child=$!; printf ready; printf '%s %s\n' "$$"
 // The returned function delivers the deadline, so a test chooses the moment
 // at which the shell reached the state under test and the speed of the runner
 // cannot move the deadline ahead of it. It fails the test when the request
-// never armed a timer.
+// armed its timer more than once, and the returned function fails it when the
+// request never armed one.
 func holdExecDeadline(t *testing.T, s *Server, want time.Duration) (deliver func()) {
 	t.Helper()
+	return holdExecDeadlineWithin(t, s, want, 5*time.Second)
+}
+
+// holdExecDeadlineWithin is holdExecDeadline with an explicit limit on how
+// long deliver waits for the request to arm its timer.
+func holdExecDeadlineWithin(t testing.TB, s *Server, want, armWait time.Duration) (deliver func()) {
+	t.Helper()
+	// Only the first arm sends, so the hook never blocks exec startup.
 	armed := make(chan func(), 1)
+	var arms atomic.Int32
 	s.guest.armExecTimeout = func(_ *exec.Cmd, timeout time.Duration, fire func()) func() bool {
 		if timeout != want {
 			t.Errorf("request timeout = %s, want %s", timeout, want)
 		}
-		armed <- fire
+		if n := arms.Add(1); n == 1 {
+			armed <- fire
+		} else {
+			t.Errorf("the exec request armed its timeout %d times, want once", n)
+		}
 		return func() bool { return true }
 	}
 	return func() {
@@ -51,10 +68,87 @@ func holdExecDeadline(t *testing.T, s *Server, want time.Duration) (deliver func
 		select {
 		case fire := <-armed:
 			fire()
-		case <-time.After(5 * time.Second):
-			t.Error("the exec request did not arm its timeout")
+		case <-time.After(armWait):
+			t.Errorf("the exec request did not arm its timeout")
 		}
 	}
+}
+
+// errorRecorder collects the failures that a helper reports, so a test can
+// assert on them without failing itself.
+type errorRecorder struct {
+	testing.TB
+	mu     sync.Mutex
+	errors []string
+}
+
+func (r *errorRecorder) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *errorRecorder) reported() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.errors)
+}
+
+func TestExecDeadlineHoldArmCounts(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	for _, tc := range []struct {
+		name string
+		arms int
+		want []string
+	}{
+		{name: "one arm", arms: 1},
+		{name: "extra arm before startup returns", arms: 2, want: []string{"the exec request armed its timeout 2 times, want once"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New()
+			t.Cleanup(s.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+			recorder := &errorRecorder{TB: t}
+			deliverDeadline := holdExecDeadlineWithin(recorder, s, timeout, 5*time.Second)
+			hook := s.guest.armExecTimeout
+			s.guest.armExecTimeout = func(cmd *exec.Cmd, timeout time.Duration, fire func()) (stop func() bool) {
+				for range tc.arms {
+					stop = hook(cmd, timeout, fire)
+				}
+				return stop
+			}
+			stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
+				Command: []string{"/bin/sh", "-c", "exec sleep 30"},
+				Timeout: durationpb.New(timeout),
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deliverDeadline()
+			events := receiveExecEvents(t, stream, err)
+			if len(events) != 2 || !events[1].GetExited().GetTimedOut() {
+				t.Errorf("events = %v, want started and a timed-out exit", events)
+			}
+			s.Close()
+			if got := recorder.reported(); !slices.Equal(got, tc.want) {
+				t.Errorf("reported errors = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("missing arm", func(t *testing.T) {
+		s := New()
+		t.Cleanup(s.Close)
+		recorder := &errorRecorder{TB: t}
+		holdExecDeadlineWithin(recorder, s, timeout, 10*time.Millisecond)()
+		want := []string{"the exec request did not arm its timeout"}
+		if got := recorder.reported(); !slices.Equal(got, want) {
+			t.Errorf("reported errors = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestExecDeadlineDuringOutputDrain(t *testing.T) {
