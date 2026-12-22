@@ -1243,9 +1243,10 @@ func TestRequireMarkerAbsent(t *testing.T) {
 	if err := requireMarkerAbsent(present); err == nil {
 		t.Fatal("a present marker must fail")
 	}
-	// A path below a regular file fails with an error other than "not exist".
-	err := requireMarkerAbsent(filepath.Join(present, "below"))
-	if !errors.Is(err, syscall.ENOTDIR) {
+	// Every platform rejects a NUL byte with EINVAL. A path below a regular
+	// file is not portable: Windows reports it as "not exist".
+	err := requireMarkerAbsent(present + "\x00")
+	if !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("an inconclusive lookup must fail with its error, got %v", err)
 	}
 }
