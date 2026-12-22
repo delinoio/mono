@@ -214,3 +214,27 @@ func TestDialPortClosesAConnectionThatCompletesAfterCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestDialPortClosesAConnectionWhenTheVMAlreadyExited(t *testing.T) {
+	t.Parallel()
+	// The exit watcher of dialPort runs on its own goroutine and usually has
+	// not canceled the dial context yet when the result arrives. Repeat so
+	// that the result check meets an active context.
+	for range 100 {
+		v := newDialTestVM()
+		client, server := net.Pipe()
+		late := &closeTrackingConn{Conn: client}
+		v.tunnelDial = func(context.Context, *winio.HvsockAddr) (net.Conn, error) {
+			v.markExited()
+			return late, nil
+		}
+		conn, err := v.dialTunnel(t.Context())
+		server.Close()
+		if conn != nil || err == nil || err.Error() != "hcsrt: the VM stopped" {
+			t.Fatalf("dialTunnel = %v, %v, want the VM stopped and no connection", conn, err)
+		}
+		if !late.closed.Load() {
+			t.Fatal("dialTunnel did not close the connection")
+		}
+	}
+}
