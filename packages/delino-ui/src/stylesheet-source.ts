@@ -220,6 +220,65 @@ export function findAtRuleBlock(source: string, atRule: string): string | null {
   );
 }
 
+// Splits selector text at the characters that `separator` matches outside
+// parentheses, brackets and quoted strings.
+function splitSelector(selector: string, separator: RegExp): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index] ?? "";
+    if (char === '"' || char === "'") {
+      index += (splitStrings(selector.slice(index))[0]?.text.length ?? 1) - 1;
+    } else if (char === "(" || char === "[") {
+      depth += 1;
+    } else if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && separator.test(char)) {
+      parts.push(selector.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(selector.slice(start));
+  return parts.map((part) => part.trim()).filter((part) => part !== "");
+}
+
+/**
+ * Returns every selector of a style rule in `source`, including rules inside
+ * at-rules, that puts a `::before` or `::after` pseudo-element (in either colon
+ * spelling) on a compound selector with the class `className`. Comments are not
+ * selectors.
+ */
+export function beforeAfterSelectors(
+  source: string,
+  className: string,
+): string[] {
+  const hasClass = new RegExp(`\\.${className}(?![\\w-])`);
+  const found: string[] = [];
+  findBlock(source, ({ prelude }) => {
+    if (prelude.startsWith("@")) {
+      return false;
+    }
+    for (const selector of splitSelector(prelude, /,/)) {
+      const matches = splitSelector(selector, /[\s>+~]/).some((compound) => {
+        // Quoted attribute values are text, not class or pseudo names.
+        const names = splitStrings(compound)
+          .filter((segment) => !segment.quoted)
+          .map((segment) => segment.text)
+          .join("");
+        return (
+          hasClass.test(names) && /:(?:before|after)(?![\w-])/i.test(names)
+        );
+      });
+      if (matches) {
+        found.push(compact(selector));
+      }
+    }
+    return false;
+  });
+  return found;
+}
+
 /**
  * Returns the declarations of the first rule of `styles.css` whose complete
  * selector is exactly `selector`, collapsed to one line.

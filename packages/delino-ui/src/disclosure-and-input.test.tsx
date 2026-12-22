@@ -10,7 +10,6 @@ import {
   within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
-import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
 import { hydrateRoot } from "react-dom/client";
@@ -77,6 +76,7 @@ import {
   parseDeclarations,
 } from "./declaration-source.ts";
 import {
+  beforeAfterSelectors,
   block,
   css,
   effectiveDeclaration,
@@ -835,10 +835,8 @@ describe("Drawer", () => {
     // happy-dom computes neither layout nor the cascade, so the scrollable
     // overflow is checked on the stylesheet text. A real-browser measurement
     // belongs to the pull request validation record.
-    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-
     test("has no pseudo-element that adds scrollable overflow", () => {
-      expect(css).not.toMatch(/\.dui-drawer-content[^{]*::(?:after|before)/);
+      expect(beforeAfterSelectors(css, "dui-drawer-content")).toEqual([]);
     });
 
     test.each([
