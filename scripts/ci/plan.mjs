@@ -551,8 +551,9 @@ export function main(env = process.env, cwd) {
     }
   }
   const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD);
-  // A main push can cancel its predecessor and compare only its own
-  // changes, so validate the whole head, including all tooling and releases.
+  // A main push compares only its own changes (its predecessor may have
+  // failed or been rewritten), so validate the whole head, including all
+  // tooling and releases.
   // Formatting still checks only the resolved range, even on a pull request
   // where the job runs unconditionally.
   const mainPush = isMainPush(env);
