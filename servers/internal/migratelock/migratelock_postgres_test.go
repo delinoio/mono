@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -108,7 +107,7 @@ func tryLockFromNewSession(t *testing.T, url string) bool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	other, err := pgx.Connect(ctx, url)
+	other, err := dbfixture.Connect(ctx, url)
 	if err != nil {
 		t.Fatal("connect independent session failed")
 	}
@@ -145,7 +144,7 @@ func waitForLockRelease(budget time.Duration, probe func() bool) bool {
 func TestWaitForLockRelease(t *testing.T) {
 	t.Parallel()
 	_, _, url := newPoolDB(t)
-	holder, err := pgx.Connect(t.Context(), url)
+	holder, err := dbfixture.Connect(t.Context(), url)
 	if err != nil {
 		t.Fatal("connect holder session failed")
 	}
