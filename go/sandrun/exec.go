@@ -383,6 +383,13 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 			return nil, o.streamErr(a.eventErr, false)
 		}
 		if o.start != nil {
+			// A credential failure means that no request was sent. Report it with
+			// its original cause even if the caller context also ended during the
+			// lookup, because there is no exec to attach to.
+			var credentialErr *streamCredentialError
+			if errors.As(a.err, &credentialErr) {
+				return nil, credentialErr.err
+			}
 			// A status decoded after the caller stopped waiting is not a timely
 			// answer to the initial request. Report the caller's cancellation with
 			// the exec ID so the caller can attach, instead of the bare status.
@@ -390,10 +397,6 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 				return nil, o.streamErr(ctx.Err(), false)
 			}
 			if a.err != nil && !a.received {
-				var credentialErr *streamCredentialError
-				if errors.As(a.err, &credentialErr) {
-					return nil, credentialErr.err
-				}
 				if connect.IsWireError(a.err) && connect.CodeOf(a.err) != connect.CodeUnavailable {
 					return nil, a.err
 				}

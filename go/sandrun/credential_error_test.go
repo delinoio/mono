@@ -128,6 +128,44 @@ func TestTerminalTokenSourceFailure(t *testing.T) {
 	}
 }
 
+// A token source can fail because the caller context ended during the lookup.
+// No request was sent then, so Exec must not return an *ExecStreamError.
+func TestExecKeepsTokenSourceErrorWhenCanceledDuringLookup(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sourceErr := fmt.Errorf("refresh: %w", context.Canceled)
+	var requests atomic.Int32
+	c, err := New(Options{
+		BaseURL: "http://127.0.0.1:18400",
+		APIKey:  "test-token",
+		HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return nil, errors.New("unexpected request")
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookups := 0
+	c.credential = tokenCredential(func(context.Context) (string, error) {
+		lookups++
+		cancel()
+		return "", sourceErr
+	})
+	res, err := c.Exec(ctx, ExecParams{Command: []string{"unused"}})
+	if res != nil {
+		t.Errorf("result = %+v, want nil", res)
+	}
+	var streamErr *ExecStreamError
+	if !errors.Is(err, sourceErr) || errors.As(err, &streamErr) {
+		t.Errorf("error = %v, want the token source error without ExecStreamError", err)
+	}
+	if n := requests.Load(); lookups != 1 || n != 0 {
+		t.Errorf("token lookups = %d, requests = %d, want 1, 0", lookups, n)
+	}
+}
+
 func TestExecRejectsMalformedCredentialsBeforeSend(t *testing.T) {
 	const firstFragment, secondFragment = "fixture-credential-start", "fixture-credential-end"
 	bad := firstFragment + "\n" + secondFragment

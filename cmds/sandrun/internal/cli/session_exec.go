@@ -330,7 +330,11 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 	if err != nil {
 		var se *sandrun.ExecStreamError
 		if !errors.As(err, &se) {
-			// The server rejected the exec before it ran.
+			// The command did not start: the SDK or the server rejected it, or
+			// the credential lookup failed before the request.
+			if ctx.Err() != nil {
+				return &exitError{code: ExitInterrupted, msg: "interrupted. The command did not start: " + describeError(err)}
+			}
 			return err
 		}
 		if ctx.Err() != nil {
