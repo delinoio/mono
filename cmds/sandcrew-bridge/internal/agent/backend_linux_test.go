@@ -56,7 +56,7 @@ func procState(t *testing.T, pid int) byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _, ok := parseProcStat(data)
+	state, _, _, ok := parseProcStat(data)
 	if !ok {
 		t.Fatalf("unparsable /proc stat %q", data)
 	}
@@ -212,7 +212,13 @@ type procEntry struct {
 
 // aliveIn is a process in group pgrp with the given state letter.
 func aliveIn(pid int, state byte, pgrp int) procEntry {
-	return procEntry{pgid: pgrp, stat: statRecord(pid, state, pgrp)}
+	return startedIn(pid, state, pgrp, 100)
+}
+
+// startedIn is aliveIn for a process that started at the given time. Two
+// entries with one PID and different start times are different processes.
+func startedIn(pid int, state byte, pgrp int, start uint64) procEntry {
+	return procEntry{pgid: pgrp, stat: statRecord(pid, state, pgrp, start)}
 }
 
 // ended is a process that ends before the read of its group.
@@ -269,9 +275,11 @@ func (p *scriptedProc) scans() int {
 	return p.n
 }
 
-// statRecord builds a /proc stat record of a process in process group pgrp.
-func statRecord(pid int, state byte, pgrp int) string {
-	return strconv.Itoa(pid) + " (tool) " + string(state) + " 1 " + strconv.Itoa(pgrp) + " 1 0 0"
+// statRecord builds a /proc stat record of a process in process group pgrp,
+// up to the start time (field 22).
+func statRecord(pid int, state byte, pgrp int, start uint64) string {
+	return strconv.Itoa(pid) + " (tool) " + string(state) + " 1 " + strconv.Itoa(pgrp) +
+		strings.Repeat(" 0", 16) + " " + strconv.FormatUint(start, 10)
 }
 
 const fakeLeader = 4000
@@ -466,6 +474,60 @@ func TestLinuxOthersAliveRescansWhenAnEntryEndsInALaterScanToo(t *testing.T) {
 	}
 	if got := proc.scans(); got != 4 {
 		t.Fatalf("scans = %d, want 4", got)
+	}
+}
+
+func TestLinuxOthersAliveReadsAReusedProcessIDAgain(t *testing.T) {
+	t.Parallel()
+	// The first pass of each case sees PID 4100 as a process that cannot fork
+	// a member. A later pass finds another process with that PID.
+	for _, tc := range []struct {
+		name   string
+		passes []map[int]procEntry // the last one repeats
+	}{
+		{"outside process, then a live member", []map[int]procEntry{
+			{4100: aliveIn(4100, 'S', 1), 4300: ended()},
+			{4100: startedIn(4100, 'S', fakeLeader, 200)},
+		}},
+		{"zombie member, then a live member", []map[int]procEntry{
+			{4100: aliveIn(4100, 'Z', fakeLeader)},
+			{4100: startedIn(4100, 'S', fakeLeader, 200)},
+		}},
+		// The second zombie can have left a child that the listing of its
+		// pass missed.
+		{"zombie member, then another zombie member", []map[int]procEntry{
+			{4100: aliveIn(4100, 'Z', fakeLeader)},
+			{4100: startedIn(4100, 'Z', fakeLeader, 200)},
+			{4100: startedIn(4100, 'Z', fakeLeader, 200), 4101: aliveIn(4101, 'S', fakeLeader)},
+		}},
+		{"outside process, then a member that ends before its state read", []map[int]procEntry{
+			{4100: aliveIn(4100, 'S', 1), 4300: ended()},
+			{4100: endedMember(fakeLeader)},
+			{4101: aliveIn(4101, 'S', fakeLeader)},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proc := &scriptedProc{passes: func(n int) map[string]procEntry {
+				return table(tc.passes[min(n, len(tc.passes))-1])
+			}}
+			if !fakeBackendOf(proc).othersAlive() {
+				t.Fatal("othersAlive() = false with a live member behind a reused PID")
+			}
+			if got := proc.scans(); got != len(tc.passes) {
+				t.Fatalf("scans = %d, want %d", got, len(tc.passes))
+			}
+		})
+	}
+}
+
+func TestLinuxParseProcStatReadsTheStartTime(t *testing.T) {
+	t.Parallel()
+	// The command name holds spaces and parentheses.
+	record := "4100 (a) b (c) S 1 4000 4000 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 2654208 160 0"
+	state, pgrp, start, ok := parseProcStat([]byte(record))
+	if !ok || state != 'S' || pgrp != 4000 || start != 987654 {
+		t.Fatalf("parseProcStat() = %q, %d, %d, %t", state, pgrp, start, ok)
 	}
 }
 
