@@ -417,12 +417,30 @@ export async function* watchedRelayStream<T>(
 }
 
 /** Runs one unary relay call with the grant header and a deadline. */
-export async function relayCallWithDeadline<T>(
+export function relayCallWithDeadline<T>(
   ctx: OperationContext,
   grantId: string,
   callerSignal: AbortSignal | undefined,
   deadlineMs: number,
   call: (options: CallOptions) => Promise<T>,
+): Promise<T> {
+  return writeAttemptWithDeadline(ctx, callerSignal, deadlineMs, (signal) =>
+    call({ signal, headers: { [RELAY_GRANT_HEADER]: grantId } }),
+  );
+}
+
+/**
+ * Runs one WriteFile attempt, on either transport, with a deadline on the
+ * monotonic clock. The signal that `attempt` receives aborts with the caller
+ * signal's reason or, at the deadline, with `AttemptDeadlineError`. A response
+ * that is handled at or after the deadline is discarded, also when the timer
+ * has not run yet, and the caller's cancellation takes precedence.
+ */
+export async function writeAttemptWithDeadline<T>(
+  ctx: OperationContext,
+  callerSignal: AbortSignal | undefined,
+  deadlineMs: number,
+  attempt: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const { controller, dispose: unlink } = linkedController(callerSignal);
   const stopTimer = new AbortController();
@@ -435,10 +453,7 @@ export async function relayCallWithDeadline<T>(
   let response: T;
   try {
     try {
-      response = await call({
-        signal: controller.signal,
-        headers: { [RELAY_GRANT_HEADER]: grantId },
-      });
+      response = await attempt(controller.signal);
     } catch (error) {
       if (
         !callerSignal?.aborted &&
