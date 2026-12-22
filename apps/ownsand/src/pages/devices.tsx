@@ -355,6 +355,20 @@ export function DevicesPage() {
 }
 
 /**
+ * Whether the cached device carries limits that the server committed after
+ * the limits of the saved device, by the limits revision of the two.
+ */
+function hasNewerLimits(cached: Device | undefined, saved: Device): boolean {
+  if (
+    cached?.limitsRevision === undefined ||
+    saved.limitsRevision === undefined
+  ) {
+    return false;
+  }
+  return cached.limitsRevision > saved.limitsRevision;
+}
+
+/**
  * The unsaved edits of the device limits form. A field that is `undefined`
  * is untouched; `vcpu` is `null` when the user blanked the input.
  */
@@ -393,9 +407,19 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       // A save response can arrive after the device was removed. The cached
       // removed device is newer than that response, so keep it: replacing it
       // would enable the management actions again if the readback fails.
+      // It can also arrive after a read that observed limits that another
+      // session committed later. Arrival times cannot tell that read from a
+      // delayed read that began before this save committed, so compare the
+      // limits revision that the server assigns in the transaction of each
+      // limits change. Replacing newer limits would show them as the older
+      // ones if the readback fails, and the next save would send the older
+      // values for the fields that the user did not edit. A response or a
+      // cached device without a revision (an older server) has no order, so
+      // the confirmed device is used as before.
       if (
         device !== undefined &&
-        cached?.device?.state !== DeviceState.REMOVED
+        cached?.device?.state !== DeviceState.REMOVED &&
+        !hasNewerLimits(cached?.device, device)
       ) {
         // Use the confirmed device if the readback fails.
         queryClient.setQueryData(
