@@ -857,6 +857,7 @@ test("rejects Windows resources that conflict with a CEF notice", (t) => {
     "flat/license.TXT",
     "tree/cef/CREDITS.html",
     "cef-file/cef",
+    "dot-dir/.hidden/CREDITS.html",
   );
   const license = "licenses/cef/LICENSE.txt";
   const credits = "licenses/cef/CREDITS.html";
@@ -878,6 +879,10 @@ test("rejects Windows resources that conflict with a CEF notice", (t) => {
     [{ "flat/*": "licenses/cef/" }, license],
     [{ "tree/**/*": "licenses/cef" }, credits],
     [{ "cef-file/*": "licenses" }, license],
+    // Like the bundler, wildcards match names that start with a dot.
+    [{ "dot-dir/**/*": "licenses/cef" }, credits],
+    [{ "dot-dir/*/*": "licenses/cef" }, credits],
+    [{ "flat/?icense.[!a]*": "licenses/cef" }, license],
   ]) {
     for (const format of ["msi", "nsis"]) {
       const result = invoke([
@@ -910,6 +915,28 @@ test("rejects a conflicting Windows resource from a platform file", (t) => {
   assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
   assert.doesNotMatch(result.stdout, /"cli"/);
 });
+
+test(
+  "rejects a Windows resource glob that reaches a notice through a link",
+  unixOnly,
+  (t) => {
+    const { root, invoke } = fixture(t, "win32");
+    writeResources(root, "outside/inner/CREDITS.html", "linked/other.txt");
+    const source = join(root, "src-tauri", "linked");
+    symlinkSync(join(root, "src-tauri", "outside"), join(source, "link"));
+    // A link cycle must not make the check run without end.
+    symlinkSync(source, join(source, "cycle"));
+    const result = invoke([
+      "bundle",
+      "--config",
+      resourceConfig({ "linked/**/*": "licenses/cef" }),
+      "--bundles",
+      "nsis",
+    ]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  },
+);
 
 test("accepts Windows resources beside the CEF notices", (t) => {
   const { root, run } = fixture(t, "win32");

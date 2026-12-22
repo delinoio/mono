@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { globSync, readdirSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, join, parse, resolve } from "node:path";
 
 // The installed paths of the CEF notices in MSI and NSIS installers.
 export const WINDOWS_NOTICE_TARGETS = {
@@ -44,16 +44,83 @@ function* walkFiles(directory, prefix = "") {
   }
 }
 
+// The expression for one component of a glob pattern. As in the `glob` crate,
+// wildcards also match a leading dot, matching is case-sensitive and braces are
+// literal.
+function componentExpression(component) {
+  const source = component.replace(
+    /\*+|\?|\[!(.[^\]]*)\]|\[([^!][^\]]*)\]|[\\^$.*+?()[\]{}|/]/g,
+    (token, excluded, included) => {
+      if (token[0] === "*") return ".*";
+      if (token === "?") return ".";
+      const set = excluded ?? included;
+      if (set === undefined) return `\\${token}`;
+      // A reversed range matches nothing in the crate and is an error here.
+      const items = [...set.matchAll(/(.)-(.)|(.)/gsu)].map(
+        ([, from, to, single]) => {
+          const escape = (character) => character.replace(/[\\\]^-]/, "\\$&");
+          if (single !== undefined) return escape(single);
+          return from <= to ? `${escape(from)}-${escape(to)}` : "";
+        },
+      );
+      return `[${excluded === undefined ? "" : "^"}${items.join("")}]`;
+    },
+  );
+  return new RegExp(`^${source}$`, "su");
+}
+
+// The files that a glob source matches in the pinned bundler, which uses the
+// Rust `glob` crate. Node's `globSync` differs: it skips dot names, does not
+// follow all symbolic links to directories under `**` and expands braces.
+// Remove this when Node can match like the crate. `ancestors` stops a `**` at a
+// link cycle.
+function* globFiles(directory, [part, ...rest], ancestors = new Set()) {
+  if (part === "**") {
+    if (rest[0] === "**") return yield* globFiles(directory, rest, ancestors);
+    // A trailing `**` matches only directories, which the bundler skips.
+    if (rest.length === 0) return;
+    yield* globFiles(directory, rest);
+    const real = realpathSync(directory);
+    if (ancestors.has(real)) return;
+    const visited = new Set([...ancestors, real]);
+    for (const name of readdirSync(directory)) {
+      const path = `${directory}/${name}`;
+      if (stat(path)?.isDirectory()) {
+        yield* globFiles(path, [part, ...rest], visited);
+      }
+    }
+    return;
+  }
+  let names = [part];
+  if (/[*?[]/.test(part)) {
+    const expression = componentExpression(part);
+    names = readdirSync(directory);
+    // The crate also lets a pattern with a leading dot match these two.
+    if (part.startsWith(".")) names.push(".", "..");
+    names = names.filter((name) => expression.test(name));
+  }
+  for (const name of names) {
+    // Do not normalize: the system resolves `..` after a symbolic link.
+    const path = `${directory}/${name}`;
+    const stats = stat(path);
+    if (rest.length > 0) {
+      if (stats?.isDirectory()) yield* globFiles(path, rest);
+    } else if (stats && !stats.isDirectory()) {
+      yield path;
+    }
+  }
+}
+
 // The installed files of one `source: target` mapping, following the pinned
 // bundler: a glob puts its files directly in the target, a directory keeps its
 // structure below the target, and the target of a file names that file unless
 // it is empty. A source that does not exist yet has no files.
 function* installedFiles(source, target, baseDir) {
   if (source.includes("*")) {
-    for (const match of globSync(source, { cwd: baseDir })) {
-      if (!stat(resolve(baseDir, match))?.isDirectory()) {
-        yield [...target, ...installedComponents(basename(match))];
-      }
+    const { root } = parse(source);
+    const parts = source.slice(root.length).split(/[\\/]+/);
+    for (const file of globFiles(resolve(baseDir, root), parts)) {
+      yield [...target, ...installedComponents(basename(file))];
     }
     return;
   }
