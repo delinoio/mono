@@ -139,6 +139,78 @@ function buildCross(t, binaries, modules) {
   return { scans, notices };
 }
 
+// Splits a notice into its sections. The generator wraps the heading of each
+// license file in two 64-character `=` lines and puts a blank line before the
+// next wrapped heading, which is not part of the license text. Text before the
+// first section is the notice introduction.
+const noticeSection = /\n={64}\n(\S+ \S+: [^\n]+)\n={64}\n\n/;
+function parseNotices(text) {
+  const parts = text.split(new RegExp(noticeSection, "g"));
+  const sections = [];
+  for (let index = 1; index < parts.length; index += 2) {
+    sections.push({ heading: parts[index], body: parts[index + 1] });
+  }
+  return sections;
+}
+
+// Expected sections: one `LICENSE` file for each module, in the order of the
+// sorted module list, with the license text that `buildCross` writes for it.
+function expectedSections(modules) {
+  return modules.map((module) => ({
+    heading: `example.com/${module} v1.0.0: LICENSE`,
+    body: `${module} license\n`,
+  }));
+}
+
+function assertNotices(text, modules) {
+  assert.deepEqual(parseNotices(text), expectedSections(modules));
+}
+
+function noticeOf(sections) {
+  const bar = "=".repeat(64);
+  return (
+    "Third-party licenses of agent\n\nIntroduction.\n" +
+    sections
+      .map(({ heading, body }) => `\n${bar}\n${heading}\n${bar}\n\n${body}`)
+      .join("")
+  );
+}
+
+test("the notice comparison rejects a notice with wrong sections", () => {
+  const modules = ["common", "darwin-arm64-cgo-only", "linux-only"];
+  const good = expectedSections(modules);
+  // The parser and the expectation agree on a correct notice.
+  assertNotices(noticeOf(good), modules);
+  const withSection = (index, change) =>
+    good.map((section, i) =>
+      i === index ? { ...section, ...change } : section,
+    );
+  const swapped = good.map((section, i) => ({
+    ...section,
+    body: good[(i + 1) % good.length].body,
+  }));
+  const cases = {
+    "an empty body": withSection(1, { body: "" }),
+    "a missing body": withSection(1, { body: "\n" }),
+    "a body of another module": withSection(1, { body: "common license\n" }),
+    "swapped bodies": swapped,
+    "a missing section": good.filter((_, i) => i !== 1),
+    "an unexpected section": [
+      ...good,
+      { heading: "example.com/extra v1.0.0: LICENSE", body: "extra license\n" },
+    ],
+    "a duplicated section": [...good, good[1]],
+    "a reordered section": [good[1], good[0], good[2]],
+  };
+  for (const [name, sections] of Object.entries(cases)) {
+    assert.throws(
+      () => assertNotices(noticeOf(sections), modules),
+      assert.AssertionError,
+      name,
+    );
+  }
+});
+
 test(
   "build cross scans only the cgo platforms of a binary with cgo",
   { skip },
@@ -166,19 +238,15 @@ test(
       "./cmds/cli darwin-amd64 CGO_ENABLED=0",
       "./cmds/cli linux-arm64 CGO_ENABLED=0",
     ]);
-    // The notices keep the licenses of every platform of the binary.
+    // The notices keep the license heading and text of every platform of the
+    // binary, once for each module and in the order of the sorted module list.
     const agentNotices = notices("agent");
-    for (const module of [
+    assertNotices(agentNotices, [
       "common",
-      "linux-only",
       "darwin-arm64-cgo-only",
+      "linux-only",
       "windows-only",
-    ]) {
-      assert.match(
-        agentNotices,
-        new RegExp(`example\\.com/${module} v1\\.0\\.0: LICENSE\\n`),
-      );
-    }
+    ]);
     assert.doesNotMatch(agentNotices, /darwin-arm64-nocgo-only/);
     assert.doesNotMatch(agentNotices, /cli-linux|cli-darwin/);
     assert.equal(
@@ -186,12 +254,8 @@ test(
       1,
     );
     const cliNotices = notices("cli");
-    for (const module of ["common", "cli-linux", "cli-darwin"]) {
-      assert.match(
-        cliNotices,
-        new RegExp(`example\\.com/${module} v1\\.0\\.0: LICENSE\\n`),
-      );
-    }
+    assertNotices(cliNotices, ["cli-darwin", "cli-linux", "common"]);
+    assert.doesNotMatch(cliNotices, /agent|windows-only|nocgo-only/);
   },
 );
 
