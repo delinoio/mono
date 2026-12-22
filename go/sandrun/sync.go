@@ -304,7 +304,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if plan.empty() && !workspaceMissing && len(pending) == 0 {
 		cleanupOnError = false
 		res := plan.res
-		// Evidence of a path that the guest could not hash survives the sync,
+		// Evidence of a path that the guest could not verify survives the sync,
 		// because the guest file may still be a file of a failed sync.
 		recordCleanup := len(storedCreated) > 0 && len(created.unresolved) == 0
 		if len(created.unresolved) > 0 {
@@ -594,7 +594,7 @@ func (c *Client) keepUnresolvedRecord(ctx context.Context, s *sandrunv1.DevSessi
 			"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
 		return []string{"the guest could not rewrite the sync created-file record; the next sync reconciles it again"}
 	}
-	c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not hash",
+	c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not verify",
 		"dev_session_id", s.GetDevSessionId(), "paths", len(unresolved))
 	return nil
 }

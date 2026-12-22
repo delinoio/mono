@@ -616,9 +616,10 @@ describe("credentials", () => {
 /**
  * A response body that never produces data, like a connection that stalls
  * after the headers. It counts source cancels and exposes the source stream
- * so a test can check that the SDK released its reader.
+ * so a test can check that the SDK released its reader. The source cancel
+ * returns `cleanup`.
  */
-function stalledBody() {
+function stalledBody(cleanup?: Promise<void>) {
   const reading = Promise.withResolvers<void>();
   const state = {
     cancels: 0,
@@ -634,6 +635,7 @@ function stalledBody() {
       cancel(reason) {
         state.cancels++;
         state.cancelReason = reason;
+        return cleanup;
       },
     },
     { highWaterMark: 0 },
@@ -669,6 +671,38 @@ describe("response body abort", () => {
     expect(state.cancelReason).toBe(controller.signal.reason);
     expect(source.locked).toBe(false);
   });
+
+  test.each(["resolves", "rejects"] as const)(
+    "the guarded fetch releases the source while its cleanup that later %s is pending",
+    async (outcome) => {
+      const cleanup = Promise.withResolvers<void>();
+      const { source, state } = stalledBody(cleanup.promise);
+      const fetch = guardedFetch(FAKE_ORIGIN, async () => new Response(source));
+      const controller = new AbortController();
+      const response = await fetch(`${FAKE_ORIGIN}/x`, {
+        signal: controller.signal,
+      });
+      const settled = response.arrayBuffer().catch((e: unknown) => e);
+      await state.reading;
+      const reason = new Error("caller canceled");
+      controller.abort(reason);
+      expect(await settled).toBe(reason);
+      await nextMacrotask();
+      // The cleanup is still pending here.
+      expect(state.cancels).toBe(1);
+      expect(state.cancelReason).toBe(reason);
+      expect(source.locked).toBe(false);
+
+      // The test runner fails the run on an unhandled rejection.
+      if (outcome === "resolves") {
+        cleanup.resolve();
+      } else {
+        cleanup.reject(new Error("cleanup failed"));
+      }
+      await nextMacrotask();
+      expect(state.cancels).toBe(1);
+    },
+  );
 
   test("aborting a queue watch with a pending body read ends iteration and cancels the source", async () => {
     const { source, state } = stalledBody();

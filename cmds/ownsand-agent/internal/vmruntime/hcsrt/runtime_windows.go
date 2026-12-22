@@ -71,6 +71,9 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// openConsoleLogFn replaces the open of console.log in tests, so they can
+	// supply a destination whose write stalls. It is nil in production.
+	openConsoleLogFn func(v *vm) (*vmruntime.CappedLog, error)
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
@@ -255,6 +258,7 @@ type vm struct {
 	stopMu      sync.Mutex
 	consoleDone chan struct{}
 	mu          sync.Mutex
+	consoleLog  *vmruntime.CappedLog // of the console worker; guarded by mu
 	sys         *system
 	watchDone   <-chan struct{}
 	net         *netstack.Network
@@ -779,12 +783,21 @@ func (r *Runtime) copyConsole(v *vm) {
 	// The guest controls this output, so it goes through the capped writer:
 	// the file keeps the first 1 MiB over all pipe re-dials, and io.Copy
 	// keeps draining the pipe after the cap so the guest never blocks.
-	out, err := vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+	openLog := r.openConsoleLogFn
+	if openLog == nil {
+		openLog = func(v *vm) (*vmruntime.CappedLog, error) {
+			return vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+		}
+	}
+	out, err := openLog(v)
 	if err != nil {
 		r.logger.Warn("open console log failed", "sandbox_id", v.id, "error", err)
 		return
 	}
 	defer out.Close()
+	v.mu.Lock()
+	v.consoleLog = out
+	v.mu.Unlock()
 	dial := r.dialConsole
 	if dial == nil {
 		dial = func() (net.Conn, error) {
@@ -793,6 +806,35 @@ func (r *Runtime) copyConsole(v *vm) {
 		}
 	}
 	copyConsoleLoop(dial, out, v.stopping, v.exited)
+}
+
+// consoleDrainTimeout is how long a stop waits, after the compute system
+// ended, for the console worker to write the buffered output and end before it
+// closes the log under the worker. It is longer than the dial timeout of the
+// console pipe, which the stop signal does not interrupt.
+const consoleDrainTimeout = 2 * time.Second
+
+// endConsole waits for the console worker of a VM whose compute system ended.
+// The stop signal closes the console pipe but cannot end a write to
+// console.log that is stalled, so a worker that does not end in time gets its
+// log closed, which cancels the write and releases the file handle.
+func (r *Runtime) endConsole(v *vm, done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	case <-time.After(consoleDrainTimeout):
+	}
+	v.mu.Lock()
+	out := v.consoleLog
+	v.mu.Unlock()
+	if out == nil {
+		return
+	}
+	r.logger.Warn("console worker did not end after the VM stopped; closing the console log",
+		"sandbox_id", v.id, "waited_ms", consoleDrainTimeout.Milliseconds())
+	if err := out.Close(); err != nil {
+		r.logger.Warn("close console log failed", "sandbox_id", v.id, "error", err)
+	}
 }
 
 // waitGuest waits until the guest helper answers CheckReady, at most
@@ -1289,6 +1331,10 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	if stack != nil {
 		stack.Close()
+	}
+	// An unconfirmed stop leaves the log to the worker: the VM may still run.
+	if stopErr == nil && consoleDone != nil {
+		r.endConsole(v, consoleDone)
 	}
 	for _, ch := range []chan struct{}{netDone, consoleDone} {
 		if ch == nil {

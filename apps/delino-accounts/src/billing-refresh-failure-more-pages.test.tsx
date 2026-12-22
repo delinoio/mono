@@ -118,27 +118,35 @@ test("a failed refresh of a partially loaded list pauses the continuation until 
 
   // The retry reads page one, then resumes with the second page.
   const held = holdAfterFirstRequest();
-  api.gates.set("ListBillingAccounts", held.gate);
-  await click(within(notice).getByRole("button", { name: "Try again" }));
-  await waitFor(() =>
-    expect(pageTokens(api)).toEqual([
-      ...initialTokens,
-      "",
-      "",
-      expect.stringMatching(/./),
-    ]),
-  );
-  const retryTokens = pageTokens(api);
-  // The second page request is active: the status shows again.
-  expect((await screen.findByText(LOADING_MORE)).getAttribute("role")).toBe(
-    "status",
-  );
-  api.gates.delete("ListBillingAccounts");
-  await act(async () => {
+  try {
+    api.gates.set("ListBillingAccounts", held.gate);
+    await click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(pageTokens(api)).toEqual([
+        ...initialTokens,
+        "",
+        "",
+        expect.stringMatching(/./),
+      ]),
+    );
+    const retryTokens = pageTokens(api);
+    // The second page request is active: the status shows again.
+    expect((await screen.findByText(LOADING_MORE)).getAttribute("role")).toBe(
+      "status",
+    );
+    api.gates.delete("ListBillingAccounts");
+    await act(async () => {
+      held.release();
+    });
+    await waitFor(() => expect(rows()).toHaveLength(201));
+    expect(screen.queryByText(LOADING_MORE)).toBeNull();
+    expect(screen.queryByText(REFRESH_NOTICE)).toBeNull();
+    expect(pageTokens(api)).toEqual(retryTokens);
+  } finally {
+    // An assertion failure above must not leave the held continuation request
+    // suspended in the fake handler past the end of the test. Both calls are
+    // idempotent, so the passing path may already have run them.
+    api.gates.delete("ListBillingAccounts");
     held.release();
-  });
-  await waitFor(() => expect(rows()).toHaveLength(201));
-  expect(screen.queryByText(LOADING_MORE)).toBeNull();
-  expect(screen.queryByText(REFRESH_NOTICE)).toBeNull();
-  expect(pageTokens(api)).toEqual(retryTokens);
+  }
 });

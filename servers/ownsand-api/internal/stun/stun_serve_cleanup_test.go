@@ -305,7 +305,9 @@ func TestServeReadErrorReturnsWhileStatsSinkBlocks(t *testing.T) {
 			readErr:           sentinel,
 			fail:              make(chan struct{}),
 		}
-		h := &blockingHandler{entered: make(chan struct{}), release: make(chan struct{})}
+		h := newBlockingHandler()
+		release := sync.OnceFunc(func() { close(h.release) })
+		defer release()
 		s := New(slog.New(h), 2048, 8192)
 		s.statsJoinTimeout = time.Second
 		s.requests.Add(1)
@@ -328,7 +330,7 @@ func TestServeReadErrorReturnsWhileStatsSinkBlocks(t *testing.T) {
 		}
 		// Releasing the sink lets the abandoned stats logger exit; synctest
 		// fails the bubble if it leaks.
-		close(h.release)
+		release()
 		synctest.Wait()
 	})
 }
@@ -353,6 +355,8 @@ func TestServeAnswersNextRequestWhileSendErrorSinkBlocks(t *testing.T) {
 		pc := newFakePacketConn()
 		pc.failWrites = 1
 		h := newBlockingHandler()
+		release := sync.OnceFunc(func() { close(h.release) })
+		defer release()
 		s := New(slog.New(h), 2048, 8192)
 		s.statsJoinTimeout = time.Second
 		ctx, cancel := context.WithCancel(context.Background())
@@ -385,7 +389,7 @@ func TestServeAnswersNextRequestWhileSendErrorSinkBlocks(t *testing.T) {
 			t.Error("Serve returned without closing the PacketConn")
 		}
 		// The abandoned logger exits without a record once the sink resumes.
-		close(h.release)
+		release()
 		synctest.Wait()
 		if got := h.handledMessages(); len(got) != 1 {
 			t.Errorf("sink handled %v after release, want only the record that was in flight", got)
@@ -402,9 +406,12 @@ func TestServeBoundsSendFailureLoggingWhileSinkBlocks(t *testing.T) {
 		pc := newFakePacketConn()
 		pc.failWrites = failures
 		h := newBlockingHandler()
+		release := sync.OnceFunc(func() { close(h.release) })
+		defer release()
 		s := New(slog.New(h), 1<<20, 1<<20)
 		s.sendFailQueueSize = 2
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- s.Serve(ctx, pc) }()
 
@@ -424,7 +431,7 @@ func TestServeBoundsSendFailureLoggingWhileSinkBlocks(t *testing.T) {
 			t.Fatalf("send failed count %d, want %d", got, failures)
 		}
 
-		close(h.release)
+		release()
 		synctest.Wait()
 		// One record in flight plus a queue of two.
 		got := h.handledMessages()

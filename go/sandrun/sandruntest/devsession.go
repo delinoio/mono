@@ -142,6 +142,16 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if prof == nil {
 		return nil, notFound("runner profile")
 	}
+	// Workaround: sandrun-api cannot start Windows runners, so it rejects a
+	// saved WINDOWS profile before the per-user limit. This repeats that rule
+	// and its text (profile.Profiles.IneligibleError) because this Apache-2.0
+	// package cannot import the FSL-1.1-ALv2 server package. Remove the check
+	// when sandrun-api accepts WINDOWS runner profiles.
+	if prof.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && !s.AllowWindowsGuests {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("runner profile "+prof.GetName()+
+			" cannot start runners: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND."+
+			" Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile."))
+	}
 	if org.GetSettings().MaxDevSessionsPerUser != nil {
 		active := 0
 		for _, record := range s.sessions {

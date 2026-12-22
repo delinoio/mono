@@ -61,16 +61,18 @@ export type LedgerEntry = Message<"delino.accounts.v1.LedgerEntry"> & {
   createTime?: Timestamp | undefined;
 
   /**
-   * Paddle transaction of a purchase or a refund. Empty for USAGE and
-   * EXPIRY.
+   * Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
+   * the original purchase transaction whose chargeback was reversed. Empty
+   * for USAGE and EXPIRY.
    *
    * @generated from field: string paddle_transaction_id = 7;
    */
   paddleTransactionId: string;
 
   /**
-   * Credit grant that a purchase entry created, or that an EXPIRY or REFUND
-   * entry reduced. Empty for USAGE.
+   * Credit grant that a purchase entry created, that an EXPIRY or REFUND
+   * entry reduced, or that a CHARGEBACK_REVERSAL entry restored credit to.
+   * Empty for USAGE.
    *
    * @generated from field: string credit_grant_id = 8;
    */
@@ -276,7 +278,8 @@ export type AutoTopUpSettings = Message<"delino.accounts.v1.AutoTopUpSettings"> 
   /**
    * Output only; ignored in updates. Failed automatic top-ups in a row.
    * After 2, accounts-api sets enabled to false and emails owners and
-   * admins. A successful top-up and enabling the setting reset it to 0.
+   * admins. A successful automatic top-up and enabling a previously disabled
+   * setting reset it to 0. A successful manual top-up leaves it unchanged.
    *
    * @generated from field: int32 consecutive_failures = 5;
    */

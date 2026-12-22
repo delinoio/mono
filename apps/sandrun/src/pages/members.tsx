@@ -42,7 +42,7 @@ import {
   showsFullError,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { formatTime, labels } from "../format.ts";
+import { enumLabel, formatTime, labels } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
 import {
@@ -224,6 +224,14 @@ export function MembersPage() {
                         }
                       }}
                     >
+                      {/* A role that this console does not offer, such as
+                          one from a newer server, still needs an option.
+                          Otherwise the closed select shows its number. */}
+                      {m.role !== Role.ADMIN && m.role !== Role.MEMBER ? (
+                        <SelectOption value={String(m.role)} disabled>
+                          {t(enumLabel(labels.role, m.role))}
+                        </SelectOption>
+                      ) : null}
                       <SelectOption value={String(Role.ADMIN)}>
                         {t(labels.role[Role.ADMIN])}
                       </SelectOption>
@@ -243,7 +251,9 @@ export function MembersPage() {
                     </Button>
                   </div>
                 ) : (
-                  <span className="role">{t(labels.role[m.role])}</span>
+                  <span className="role">
+                    {t(enumLabel(labels.role, m.role))}
+                  </span>
                 )}
               </li>
             );
@@ -378,7 +388,7 @@ function Invitations({
                   <div className="list-main">
                     <span className="list-title">
                       {rich("members.invitations.item", {
-                        role: t(labels.role[i.role]),
+                        role: t(enumLabel(labels.role, i.role)),
                         prefix: <code>{i.secretPrefix}…</code>,
                       })}
                     </span>

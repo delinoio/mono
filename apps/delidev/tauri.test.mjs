@@ -53,6 +53,7 @@ function fixture(
     "tauri.mjs",
     "cef-notices.mjs",
     "mobile-icons.mjs",
+    "notice-destinations.mjs",
     "process-group.mjs",
   ])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
@@ -175,6 +176,7 @@ if (launcher && existsSync(launcher)) {
     launcher: readFileSync(launcher, "utf8"),
     pathHead: process.env.PATH.split(require("node:path").delimiter)[0],
     callerHook: process.env.DELIDEV_CEF_CALLER_HOOK,
+    callerResources: process.env.DELIDEV_CEF_CALLER_RESOURCES,
   };
 }
 console.log(JSON.stringify(result));
@@ -834,6 +836,143 @@ test("clears inherited Windows resources for an empty resource list", (t) => {
   }
 });
 
+// Write files relative to src-tauri, where the bundler resolves sources.
+function writeResources(root, ...files) {
+  for (const file of files) {
+    const path = join(root, "src-tauri", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, file);
+  }
+}
+
+function resourceConfig(resources) {
+  return JSON.stringify({ bundle: { resources } });
+}
+
+test("rejects Windows resources that conflict with a CEF notice", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeResources(
+    root,
+    "my.txt",
+    "flat/license.TXT",
+    "tree/cef/CREDITS.html",
+    "cef-file/cef",
+    "dot-dir/.hidden/CREDITS.html",
+  );
+  const license = "licenses/cef/LICENSE.txt";
+  const credits = "licenses/cef/CREDITS.html";
+  for (const [resources, destination] of [
+    [{ "my.txt": license }, license],
+    [{ "my.txt": credits }, credits],
+    [{ "my.txt": "Licenses\\CEF\\license.TXT" }, license],
+    [{ "my.txt": "./licenses//cef/./CREDITS.html. " }, credits],
+    // A file in place of a parent directory, or content below a notice.
+    [{ "my.txt": "licenses/cef" }, license],
+    [{ "my.txt": "licenses/cef/" }, license],
+    [{ "my.txt": "licenses" }, license],
+    [{ "my.txt": `${license}/extra.txt` }, license],
+    // A source that does not exist yet still has a conflicting target.
+    [{ "missing.txt": license }, license],
+    // Directory and glob sources put their files below the target.
+    [{ flat: "licenses/cef/" }, license],
+    [{ tree: "licenses" }, credits],
+    [{ "flat/*": "licenses/cef/" }, license],
+    [{ "tree/**/*": "licenses/cef" }, credits],
+    [{ "cef-file/*": "licenses" }, license],
+    // Like the bundler, wildcards match names that start with a dot.
+    [{ "dot-dir/**/*": "licenses/cef" }, credits],
+    [{ "dot-dir/*/*": "licenses/cef" }, credits],
+    [{ "flat/?icense.[!a]*": "licenses/cef" }, license],
+  ]) {
+    for (const format of ["msi", "nsis"]) {
+      const result = invoke([
+        "bundle",
+        "--config",
+        resourceConfig(resources),
+        "--bundles",
+        format,
+      ]);
+      const label = `${format} ${JSON.stringify(resources)}`;
+      assert.equal(result.status, 1, label);
+      assert.ok(
+        result.stderr.includes(`CEF notice destination ${destination};`),
+        `${label}: ${result.stderr}`,
+      );
+      assert.doesNotMatch(result.stdout, /"cli"/);
+      assert.equal(existsSync(join(root, "src-tauri", "target")), false);
+    }
+  }
+});
+
+test("rejects a conflicting Windows resource from a platform file", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeFileSync(
+    join(root, "src-tauri", "tauri.windows.conf.json"),
+    resourceConfig({ "my.txt": "licenses/cef/CREDITS.html" }),
+  );
+  const result = invoke(["build", "--bundles", "nsis"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  assert.doesNotMatch(result.stdout, /"cli"/);
+});
+
+test(
+  "rejects a Windows resource glob that reaches a notice through a link",
+  unixOnly,
+  (t) => {
+    const { root, invoke } = fixture(t, "win32");
+    writeResources(root, "outside/inner/CREDITS.html", "linked/other.txt");
+    const source = join(root, "src-tauri", "linked");
+    symlinkSync(join(root, "src-tauri", "outside"), join(source, "link"));
+    // A link cycle must not make the check run without end.
+    symlinkSync(source, join(source, "cycle"));
+    const result = invoke([
+      "bundle",
+      "--config",
+      resourceConfig({ "linked/**/*": "licenses/cef" }),
+      "--bundles",
+      "nsis",
+    ]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  },
+);
+
+test("accepts Windows resources beside the CEF notices", (t) => {
+  const { root, run } = fixture(t, "win32");
+  writeResources(root, "my.txt", "flat/other.txt", "tree/cef/other.txt");
+  const resources = {
+    "my.txt": "licenses/cef/OTHER.txt",
+    "flat/other.txt": "",
+    "flat/*": "licenses/cef/",
+    "flat/": "licenses",
+    tree: "licenses",
+    "tree/**/*": "",
+    "missing/": "licenses",
+    "absent.txt": "licenses-extra/cef/LICENSE.txt",
+    "up.txt": "../licenses/cef/LICENSE.txt",
+    "root.txt": "/licenses/cef/LICENSE.txt",
+  };
+  for (const format of ["msi", "nsis"]) {
+    const result = run(
+      "bundle",
+      "--config",
+      resourceConfig(resources),
+      "--bundles",
+      format,
+    );
+    assert.deepEqual(Object.values(lastConfig(result).bundle.resources), [
+      "licenses/cef/LICENSE.txt",
+      "licenses/cef/CREDITS.html",
+    ]);
+    assert.deepEqual(
+      JSON.parse(result.windows.callerResources),
+      resources,
+      format,
+    );
+  }
+});
+
 // Run the notice helper the way the Windows launcher does.
 function runWindowsHelper(root, noticeDir, env) {
   return spawnSync(process.execPath, [join(root, "cef-notices.mjs")], {
@@ -843,6 +982,7 @@ function runWindowsHelper(root, noticeDir, env) {
       ...process.env,
       CEF_PATH: undefined,
       DELIDEV_CEF_CALLER_HOOK: undefined,
+      DELIDEV_CEF_CALLER_RESOURCES: undefined,
       DELIDEV_CEF_NOTICE_DIR: noticeDir,
       TAURI_ENV_TARGET_TRIPLE: windowsTriple,
       ...env,
@@ -985,6 +1125,9 @@ if (mode === "marker") {
   fs.writeFileSync("called", fs.realpathSync(process.cwd()));
 } else if (mode === "ran") {
   fs.writeFileSync("ran", "");
+} else if (mode === "generate") {
+  fs.mkdirSync("src-tauri/generated/cef", { recursive: true });
+  fs.writeFileSync("src-tauri/generated/cef/LICENSE.txt", "");
 } else {
   process.exit(Number(code));
 }
@@ -1001,6 +1144,20 @@ if (mode === "marker") {
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(readFileSync(join(root, "called"), "utf8"), realpathSync(root));
   assert.equal(hook("exit", "7").status, 7);
+
+  // A source that the hook fills is checked after the hook.
+  const resources = {
+    DELIDEV_CEF_CALLER_RESOURCES: '{"generated":"licenses"}',
+  };
+  const before = runWindowsHelper(root, noticeDir, { ...env, ...resources });
+  assert.equal(before.status, 0, before.stderr);
+  Object.assign(env, resources);
+  const generated = hook("generate");
+  assert.equal(generated.status, 1);
+  assert.match(
+    generated.stderr,
+    /"generated": "licenses" conflicts with the CEF notice destination licenses\/cef\/LICENSE\.txt/,
+  );
 
   // The caller's hook does not run when staging fails.
   rmSync(join(distribution, "CREDITS.html"));

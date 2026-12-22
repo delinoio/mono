@@ -673,7 +673,10 @@ export type WriteFileResponse = Message<"delino.ownsand.v1.WriteFileResponse"> &
   writeId: string;
 
   /**
-   * Offset and length of the chunk that this call wrote.
+   * Offset and length of the acknowledged chunk. A retry of a finish for the
+   * same write_id within the retention window returns the original
+   * acknowledgement, so these fields then repeat the range of the original
+   * finish call.
    *
    * @generated from field: int64 offset = 2;
    */
@@ -685,14 +688,17 @@ export type WriteFileResponse = Message<"delino.ownsand.v1.WriteFileResponse"> &
   length: bigint;
 
   /**
-   * True when the call finished the write and renamed the file into place.
+   * True when the write finished: the file was renamed into place and the
+   * publication succeeded for the write_id. A matching finish retry within the
+   * retention window returns the original acknowledgement, including the final
+   * size_bytes, without writing or publishing again.
    *
    * @generated from field: bool finished = 4;
    */
   finished: boolean;
 
   /**
-   * Set when finished is true.
+   * Final file size. Set when finished is true.
    *
    * @generated from field: int64 size_bytes = 5;
    */
@@ -1041,7 +1047,9 @@ export const RelayRequestBindingSchema: GenMessage<RelayRequestBinding> = /*@__P
   messageDesc(file_delino_ownsand_v1_data_frame, 25);
 
 /**
- * Kind of a DataFrame payload. Each value names exactly one payload field.
+ * Kind of a DataFrame payload. Each value other than
+ * DATA_FRAME_KIND_UNSPECIFIED names exactly one payload field.
+ * DATA_FRAME_KIND_UNSPECIFIED has no payload field.
  *
  * @generated from enum delino.ownsand.v1.DataFrameKind
  */

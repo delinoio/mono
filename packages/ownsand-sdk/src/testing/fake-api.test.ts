@@ -17,6 +17,7 @@ import {
   Eof,
   FakeApi,
   Hang,
+  LostResponse,
   ownsandError,
   Sleep,
   Trickle,
@@ -805,6 +806,38 @@ describe("FakeApi stream scripts", () => {
     expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
+  for (const { name, step } of [
+    {
+      name: "an ordinary",
+      step: (message: ReturnType<typeof execMsg>) => message,
+    },
+    {
+      name: "a Trickle",
+      step: (message: ReturnType<typeof execMsg>) =>
+        new Trickle(message, 2, 10),
+    },
+  ]) {
+    test(`releases the script when ${name} frame cannot be encoded`, async () => {
+      const h = setup();
+      let cleanups = 0;
+      h.api.stream(RelayService, "Exec", function* () {
+        try {
+          // The offset is out of the int64 range, so encoding throws.
+          yield step(execMsg(ev.stdout(2 ** 70, "out")));
+        } finally {
+          cleanups++;
+        }
+      });
+      const { controller, reader } = await open(h);
+
+      await expect(reader.read()).rejects.toThrow("int64");
+      await h.clock.settle();
+
+      expect(cleanups).toBe(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    });
+  }
+
   test("still ends a Hang step when the call is aborted", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
@@ -878,6 +911,28 @@ describe("FakeApi Request input", () => {
     await expect(h.api.fetch(request(controller.signal))).rejects.toBe(reason);
     expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
   });
+
+  test.each([
+    ["a ConnectError", new ConnectError("bad", Code.InvalidArgument)],
+    ["a LostResponse", new LostResponse("lost")],
+  ])(
+    "rejects with the abort reason when a synchronous handler aborts and then throws %s",
+    async (_, thrown) => {
+      const h = setup();
+      const controller = new AbortController();
+      const reason = new Error("aborted by the handler");
+      h.api.unary(SandboxService, "GetSandbox", () => {
+        controller.abort(reason);
+        throw thrown;
+      });
+
+      await expect(h.api.fetch(request(controller.signal))).rejects.toBe(
+        reason,
+      );
+      expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    },
+  );
 
   test("applies init overrides before checking for cancellation or dispatching", async () => {
     const h = setup();

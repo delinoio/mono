@@ -23,6 +23,10 @@ import {
   shouldInstallMobileIcons,
   syncMobileIcons,
 } from "./mobile-icons.mjs";
+import {
+  assertNoNoticeConflict,
+  WINDOWS_NOTICE_TARGETS,
+} from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
 import { CliBuildCancelled, linuxCefCli } from "./tauri-debian-cli.mjs";
 
@@ -447,15 +451,21 @@ async function runNoticeBuild(
   // Tauri reads its file mappings before Cargo downloads CEF. Stage the files
   // in a private directory after the download and before Tauri bundles the app.
   const windows = platformName === "windows";
-  if (windows && Array.isArray(config?.bundle?.resources)) {
+  const resources = config?.bundle?.resources;
+  if (windows && Array.isArray(resources)) {
     // The notices are mapped through the map form of bundle.resources, which
     // cannot be combined with the list form.
-    if (config.bundle.resources.length > 0) {
+    if (resources.length > 0) {
       throw new Error(
         'Cannot add the CEF notices to the list form of bundle.resources; use the map form {"source": "target"}',
       );
     }
   }
+  const callerResources =
+    windows && !Array.isArray(resources) ? (resources ?? {}) : {};
+  // Fail before the build for the sources that already exist. The notice helper
+  // checks again for the files that the build or the caller's hook creates.
+  assertNoNoticeConflict(callerResources, tauriSourceDir);
   // The Windows bundler resolves absolute resource paths against the drive of
   // its working directory (src-tauri), so stage below src-tauri/target, which
   // Git ignores, instead of the user's temporary directory that can be on
@@ -499,6 +509,7 @@ async function runNoticeBuild(
         .filter(Boolean)
         .join(delimiter);
       if (custom) extraEnv.DELIDEV_CEF_CALLER_HOOK = custom;
+      extraEnv.DELIDEV_CEF_CALLER_RESOURCES = JSON.stringify(callerResources);
       script = launcher;
     } else {
       const stage = `${shellQuote(process.execPath)} ${shellQuote(helper)}`;
@@ -524,10 +535,12 @@ async function runNoticeBuild(
       // directory. Map the staged files by their file names; a map target
       // that names a file is the destination of that file.
       additions.bundle = {
-        resources: {
-          [join(noticeDir, "LICENSE.txt")]: "licenses/cef/LICENSE.txt",
-          [join(noticeDir, "CREDITS.html")]: "licenses/cef/CREDITS.html",
-        },
+        resources: Object.fromEntries(
+          Object.entries(WINDOWS_NOTICE_TARGETS).map(([file, target]) => [
+            join(noticeDir, file),
+            target,
+          ]),
+        ),
       };
     } else if (platformName === "macos") {
       // The macOS files map is relative to Contents and is only read during
