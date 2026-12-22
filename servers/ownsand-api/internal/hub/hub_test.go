@@ -18,6 +18,20 @@ func ack(seq uint64) *ownsandv1.AgentEnvelope {
 	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: seq}}}
 }
 
+// saturatedSend sends on a full queue with a caller deadline that is well
+// above the queue-full wait of the tests. A lost queue-full timeout then
+// fails the test with its own diagnostic instead of a hang.
+func saturatedSend(t *testing.T, conn *Conn, env *ownsandv1.AgentEnvelope) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := conn.Send(ctx, env)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("send returned context.DeadlineExceeded: the queue-full wait did not release it")
+	}
+	return err
+}
+
 // TestSendClosesSaturatedChannel checks that a Send on a full queue that
 // no writer drains fails after the queue-full wait and closes the channel
 // with ErrQueueFull.
@@ -31,7 +45,7 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	err := conn.Send(context.Background(), ack(outboundQueue))
+	err := saturatedSend(t, conn, ack(outboundQueue))
 	if !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
@@ -68,7 +82,7 @@ func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("hook calls while the queue had room = %d, want 0", got)
 	}
-	if err := conn.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, conn, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -83,7 +97,7 @@ func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
 			t.Fatalf("send %d: %v", i, err)
 		}
 	}
-	if err := other.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, other, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if got := calls.Load(); got != 1 {
@@ -411,7 +425,7 @@ func TestSaturatedCloseKeepsReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := old.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+	if err := saturatedSend(t, old, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
 		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
 	}
 	if cause := context.Cause(old.Context()); !errors.Is(cause, ErrQueueFull) {
