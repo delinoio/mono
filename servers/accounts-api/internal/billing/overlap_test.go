@@ -135,3 +135,43 @@ func (f *fixture) observeLockWaiters(waitCtx context.Context, n int) (err error)
 		}
 	}
 }
+
+// waitForRelationLockWait blocks until a session of the fixture database waits
+// for a lock on the table relation. It proves that a worker passed the account
+// lock and reached the query on the table. It queries over its own connection
+// because the waiters can occupy every pooled connection.
+func (f *fixture) waitForRelationLockWait(relation string) {
+	f.t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx(), overlapTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(waitCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		f.t.Fatalf("connect PostgreSQL relation lock observer: %v", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			f.t.Errorf("close PostgreSQL relation lock observer: %v", err)
+		}
+	}()
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for {
+		var waiting bool
+		if err := conn.QueryRow(waitCtx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND l.locktype = 'relation' AND l.relation = $1::regclass
+				AND a.datname = current_database())`, relation).Scan(&waiting); err != nil {
+			f.t.Fatalf("query waits for a lock on %s: %v", relation, err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case <-waitCtx.Done():
+			f.t.Fatalf("no session waited for a lock on %s: %v", relation, waitCtx.Err())
+		case <-poll.C:
+		}
+	}
+}

@@ -5,6 +5,7 @@ package bridge
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -24,6 +25,8 @@ import (
 //     turn with end_turn.
 //   - "permission": asks for permission and ends the turn after the answer.
 //   - "block": ends the turn with cancelled after session/cancel.
+//   - "block until two cancels": ends the turn with cancelled after two
+//     session/cancel notifications for this prompt.
 //   - "wait": ends the turn with end_turn after release is closed.
 //   - "null result", "missing stop reason", "null stop reason", "empty stop reason", and
 //     "valid stop reason": answer with the corresponding prompt result.
@@ -44,6 +47,8 @@ import (
 // ends with STATUS_ACCESS_VIOLATION (0xC0000005). os.ProcessState.ExitCode
 // returns it unsigned on a 64-bit Windows host.
 const windowsAccessViolationExitCode = 0xC0000005
+
+const blockUntilTwoCancelsPrompt = "block until two cancels"
 
 type fakeAgent struct {
 	t *testing.T
@@ -71,8 +76,11 @@ type fakeAgent struct {
 	nextID            int
 	responses         map[string]chan json.RawMessage
 	// activeCancel is closed by session/cancel and belongs to the latest
-	// session/prompt; it is nil once a cancel consumed it.
+	// session/prompt; it is nil once enough cancels consumed it.
 	activeCancel chan struct{}
+	// cancelsLeft is the number of session/cancel notifications that the
+	// latest session/prompt still needs before activeCancel closes.
+	cancelsLeft  int
 	release      chan struct{}
 	exited       chan struct{}
 	scannerDone  chan struct{}
@@ -257,16 +265,24 @@ func (f *fakeAgent) serve() {
 		f.methods = append(f.methods, m.Method)
 		// Scope cancellation to the prompt in scan order, because handlers run
 		// in their own goroutines: session/prompt installs a fresh channel,
-		// and session/cancel closes it once and ignores a repeated cancel.
+		// and session/cancel closes it once, after the number of cancels that
+		// the prompt needs, and ignores a later cancel.
 		var promptCancel chan struct{}
 		switch m.Method {
 		case "session/prompt":
 			promptCancel = make(chan struct{})
 			f.activeCancel = promptCancel
+			f.cancelsLeft = 1
+			if promptText(m.Params) == blockUntilTwoCancelsPrompt {
+				f.cancelsLeft = 2
+			}
 		case "session/cancel":
 			if f.activeCancel != nil {
-				close(f.activeCancel)
-				f.activeCancel = nil
+				f.cancelsLeft--
+				if f.cancelsLeft == 0 {
+					close(f.activeCancel)
+					f.activeCancel = nil
+				}
 			}
 		}
 		f.mu.Unlock()
@@ -447,23 +463,39 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 	case "session/cancel":
 		// Handled in the scan loop.
 	case "session/prompt":
-		var params struct {
-			Prompt []struct {
-				Text string `json:"text"`
-			} `json:"prompt"`
-		}
-		if err := json.Unmarshal(m.Params, &params); err != nil {
-			f.replyError(m.ID, -32602, "fake agent: malformed session/prompt params: "+err.Error())
+		text, err := firstPromptText(m.Params)
+		if err != nil {
+			f.replyError(m.ID, -32602, "fake agent: "+err.Error())
 			return
 		}
-		if len(params.Prompt) == 0 {
-			f.replyError(m.ID, -32602, "fake agent: session/prompt has no prompt block")
-			return
-		}
-		f.prompt(m.ID, params.Prompt[0].Text, promptCancel)
+		f.prompt(m.ID, text, promptCancel)
 	default:
 		f.replyError(m.ID, -32601, "method not found")
 	}
+}
+
+// promptText returns the first text block of session/prompt params, or an empty
+// string when the params have none.
+func promptText(raw json.RawMessage) string {
+	text, _ := firstPromptText(raw)
+	return text
+}
+
+// firstPromptText returns the first text block of session/prompt params. It
+// reports params that do not decode and a prompt with no block.
+func firstPromptText(raw json.RawMessage) (string, error) {
+	var params struct {
+		Prompt []struct {
+			Text string `json:"text"`
+		} `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", fmt.Errorf("malformed session/prompt params: %w", err)
+	}
+	if len(params.Prompt) == 0 {
+		return "", errors.New("session/prompt has no prompt block")
+	}
+	return params.Prompt[0].Text, nil
 }
 
 func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan struct{}) {
@@ -566,7 +598,7 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 			reason = "cancelled"
 		}
 		f.reply(id, map[string]any{"stopReason": reason})
-	case "block":
+	case "block", blockUntilTwoCancelsPrompt:
 		select {
 		case <-cancelled:
 			f.reply(id, map[string]any{"stopReason": "cancelled"})

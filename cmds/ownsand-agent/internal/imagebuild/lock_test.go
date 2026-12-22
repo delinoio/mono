@@ -305,7 +305,7 @@ func TestLockContenderHelper(t *testing.T) {
 				want = ErrBuildInProgress
 			}
 		case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
-			if runtime.GOOS == "windows" {
+			if _, err := windowsBuilder(); err == nil {
 				want = ErrBuildInProgress
 			}
 		}

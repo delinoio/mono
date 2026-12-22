@@ -532,14 +532,14 @@ func TestWindowsDefinitionPrintsTheEnvironmentCommand(t *testing.T) {
 func TestWindowsEnvironmentCommandAvoidsSeparatorsInValues(t *testing.T) {
 	// `\0` in a value must not be read as the default separator, and a
 	// separator character inside a value must not be chosen.
-	cmd, err := WindowsEnvironmentCommand([]string{`A=D:\0data#x`, `B="q"`})
+	cmd, err := WindowsEnvironmentCommand([]string{`A=D:\0data#x`, `B=q r`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(cmd, `/s "~"`) {
 		t.Errorf("separator must skip # (in a value): %s", cmd)
 	}
-	if !strings.Contains(cmd, `/d "A=D:\0data#x~B=\"q\""`) {
+	if !strings.Contains(cmd, `/d "A=D:\0data#x~B=q r"`) {
 		t.Errorf("data string quoting: %s", cmd)
 	}
 	if got, err := WindowsEnvironmentCommand(nil); got != "" || err != nil {
@@ -657,6 +657,73 @@ func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
 	}
 	if !strings.Contains(def, `/d "A=D:\100% done#B=plain"`) {
 		t.Fatalf("definition = %q", def)
+	}
+}
+
+func TestWindowsDefinitionRejectsValuesThatCommandPromptChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		env    []string
+		reason string
+		want   []string
+	}{
+		{"balanced quotes", []string{`A=D:\a "b" c`, "B=ok"}, "double quotes", []string{"A"}},
+		{"quote before a metacharacter", []string{`A=D:\a"&b`}, "double quotes", []string{"A"}},
+		{"delayed variable", []string{`A=D:\!TEMP!\state`}, "exclamation", []string{"A"}},
+		{"exclamation marks across entries", []string{"A=x!", "B=ok", "C=!y"}, "exclamation", []string{"A", "C"}},
+		{"exclamation mark and caret", []string{`A=D:\a^b`, `C=D:\c!`}, "exclamation", []string{"A", "C"}},
+		{"line feed", []string{"A=first\nsecond"}, "control", []string{"A"}},
+		{"carriage return", []string{"A=first\rsecond"}, "control", []string{"A"}},
+		{"tab", []string{"A=first\tsecond"}, "control", []string{"A"}},
+		{"end of file character", []string{"A=first\x1asecond"}, "control", []string{"A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, tc.env)
+			if err == nil {
+				t.Fatalf("WindowsDefinition() = %q, want an error", out)
+			}
+			if out != "" {
+				t.Fatalf("definition must be empty on error, got %q", out)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "service install") || !strings.Contains(msg, tc.reason) {
+				t.Fatalf("error = %q, want a %s error that names service install", msg, tc.reason)
+			}
+			if !strings.Contains(msg, "("+strings.Join(tc.want, ", ")+")") {
+				t.Errorf("error = %q, want it to name %v", msg, tc.want)
+			}
+			for _, entry := range tc.env {
+				_, value, _ := strings.Cut(entry, "=")
+				if value != "ok" && strings.Contains(msg, value) {
+					t.Errorf("error = %q must not contain the value %q", msg, value)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsEnvironmentCommandKeepsASingleExclamationMark(t *testing.T) {
+	// One `!` without a `^` stays literal with and without delayed expansion.
+	cmd, err := WindowsEnvironmentCommand([]string{`A=D:\wow!`, "B=plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cmd, `/s "#" /d "A=D:\wow!#B=plain"`) {
+		t.Fatalf("command = %s", cmd)
+	}
+}
+
+func TestWindowsEnvironmentCommandSeparatorSurvivesDelayedExpansion(t *testing.T) {
+	// `!` is never a separator, and `^` is not one next to a `!`.
+	cmd, err := WindowsEnvironmentCommand([]string{"A=#~|@$*?;:!", "B=x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cmd, `/s "&"`) {
+		t.Fatalf("command = %s", cmd)
+	}
+	if cmd, err = WindowsEnvironmentCommand([]string{"A=#~|@$*?;:", "B=x"}); err != nil || !strings.Contains(cmd, `/s "^"`) {
+		t.Fatalf("command = %s, %v", cmd, err)
 	}
 }
 

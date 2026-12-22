@@ -273,8 +273,10 @@ func TestTranscriptEventHasNoCredentialUpdate(t *testing.T) {
 }
 
 // Every BridgeEvent case except credential_update has a TranscriptEvent case
-// with the same wire encoding.
-func TestBridgeEventCasesConvertToTranscriptEvents(t *testing.T) {
+// with the same field number and payload encoding. The envelopes differ: time
+// is BridgeEvent field 3 and TranscriptEvent field 2, so a binary round trip
+// does not carry the timestamp over.
+func TestBridgeEventCasePayloadsDecodeAsTranscriptEvents(t *testing.T) {
 	oneof := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
 	fields := oneof.Fields()
 	for i := 0; i < fields.Len(); i++ {
@@ -283,7 +285,7 @@ func TestBridgeEventCasesConvertToTranscriptEvents(t *testing.T) {
 			continue
 		}
 		t.Run(string(field.Name()), func(t *testing.T) {
-			event := &sandcrewv1.BridgeEvent{Sequence: 7, Time: timestamppb.Now()}
+			event := &sandcrewv1.BridgeEvent{Sequence: 7, Time: &timestamppb.Timestamp{Seconds: 1_700_000_000, Nanos: 500}}
 			message := event.ProtoReflect()
 			value := message.NewField(field)
 			populate(value.Message())
@@ -303,6 +305,9 @@ func TestBridgeEventCasesConvertToTranscriptEvents(t *testing.T) {
 			}
 			if !proto.Equal(message.Get(field).Message().Interface(), transcriptMessage.Get(got).Message().Interface()) {
 				t.Fatalf("case %s changed during conversion", field.Name())
+			}
+			if transcript.GetTime() != nil {
+				t.Errorf("TranscriptEvent.time = %v, want unset: a conversion must copy the timestamp explicitly", transcript.GetTime())
 			}
 		})
 	}

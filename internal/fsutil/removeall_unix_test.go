@@ -33,6 +33,16 @@ func makeReadOnlyTree(t *testing.T, root string) {
 
 func TestRemoveAllDeletesReadOnlyDirectories(t *testing.T) {
 	parent := t.TempDir()
+	// The assertion is meaningful only if a plain removal fails, so that
+	// RemoveAll must repair the modes. Prove that on an identical tree.
+	probe := filepath.Join(parent, "probe")
+	makeReadOnlyTree(t, probe)
+	switch err := os.RemoveAll(probe); {
+	case err == nil:
+		t.Skip("this identity removes read-only directories without permission repair")
+	case !errors.Is(err, fs.ErrPermission):
+		t.Fatalf("os.RemoveAll of the probe tree = %v, want a permission error", err)
+	}
 	root := filepath.Join(parent, "tree")
 	makeReadOnlyTree(t, root)
 	if err := RemoveAll(root); err != nil {

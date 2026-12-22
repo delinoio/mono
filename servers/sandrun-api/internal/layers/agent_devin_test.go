@@ -1290,6 +1290,104 @@ func TestDevinWatchReconnect(t *testing.T) {
 	}
 }
 
+// observeDevinPolls records each pending list on lists and each queue watch on
+// watches before next serves the request. A test reads only the observations
+// that it expects, so extra requests can fill a channel. A send to a full
+// channel ends with its request; without that, the handler stays blocked and
+// the server cannot close after a fixture failure.
+func observeDevinPolls(lists, watches chan<- time.Time, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var observations chan<- time.Time
+		if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" {
+			switch query := r.URL.Query(); {
+			case query.Get("phase") == "pending":
+				observations = lists
+			case query.Get("watch") == "true":
+				observations = watches
+			}
+		}
+		if observations != nil {
+			select {
+			case observations <- time.Now():
+			case <-r.Context().Done():
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// TestObserveDevinPollsCancelWithFullChannel: a canceled request leaves a full
+// observation channel, so the fake server can close.
+func TestObserveDevinPollsCancelWithFullChannel(t *testing.T) {
+	t.Parallel()
+	const bound = 5 * time.Second
+	for _, tc := range []struct{ name, query string }{
+		{"list", "phase=pending"},
+		{"watch", "watch=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lists, watches := make(chan time.Time, 1), make(chan time.Time, 1)
+			observations := lists
+			if tc.name == "watch" {
+				observations = watches
+			}
+			observations <- time.Time{}
+			var forwarded atomic.Bool
+			handler := observeDevinPolls(lists, watches, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				forwarded.Store(true)
+			}))
+			entered, returned := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				defer close(returned)
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(func() {
+				// Release a handler that ignored the cancellation.
+				select {
+				case <-observations:
+				default:
+				}
+				server.Close()
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/opbeta/outposts/devins?"+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := server.Client()
+			go func() {
+				if resp, err := client.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			receiveDevinWatchObservation(t, entered, "the request at the fixture")
+			cancel()
+			select {
+			case <-returned:
+			case <-time.After(bound):
+				t.Fatalf("the handler did not return within %s after the request was canceled", bound)
+			}
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				server.Close()
+			}()
+			select {
+			case <-closed:
+			case <-time.After(bound):
+				t.Fatalf("the fake server did not close within %s", bound)
+			}
+			if forwarded.Load() || len(observations) != 1 {
+				t.Fatalf("the canceled request was forwarded (%t) or observed (%d entries)", forwarded.Load(), len(observations))
+			}
+		})
+	}
+}
+
 // TestDevinWatchRotationBoundsHeldAdmission holds the claim call of a pending
 // event until the scheduled rotation deadline. The next list must start at the
 // deadline instead of waiting for the admission, and the interrupted admission
@@ -1313,11 +1411,9 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	var gateList atomic.Bool
 	gatedLists := make(chan struct{}, 1)
 	relistGo := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
+	server := httptest.NewServer(observeDevinPolls(lists, watches, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("phase") == "pending":
-			lists <- time.Now()
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && r.URL.Query().Get("phase") == "pending":
 			if gateList.CompareAndSwap(true, false) {
 				gatedLists <- struct{}{}
 				select {
@@ -1325,8 +1421,6 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 				case <-r.Context().Done():
 				}
 			}
-		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("watch") == "true":
-			watches <- time.Now()
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") && hold.CompareAndSwap(true, false):
 			// Hold the admission until the rotation cancels the handler's context.
 			heldClaims <- struct{}{}
@@ -1337,7 +1431,7 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 			return
 		}
 		fake.Server.Config.Handler.ServeHTTP(w, r)
-	}))
+	})))
 	t.Cleanup(server.Close)
 	timing := fastAgentTiming()
 	opts := layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: server.URL, WatchRefreshInterval: refresh}}
