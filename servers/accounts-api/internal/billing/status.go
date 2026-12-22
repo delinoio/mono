@@ -24,7 +24,9 @@ import (
 //     records the start of the uninterrupted non-payment otherwise.
 //   - A current link is ALLOWED in good standing. Otherwise it is BLOCKED
 //     from blocked_since, the later of nonpayment_since and the link time,
-//     and SUSPENDED from suspend_time, blocked_since plus 3 days.
+//     and SUSPENDED from suspend_time, blocked_since plus 3 days. A new link
+//     also starts no earlier than its decision time, and a recorded block
+//     keeps its start.
 //   - SyncStatuses recomputes the status of every current link of a billing
 //     account. Every change of the balance or the subscription calls it in
 //     the transaction of the change, and the worker calls it when a
@@ -156,16 +158,16 @@ func evaluateStanding(sub Subscription, balance int64, now time.Time) standing {
 	}
 }
 
-// desiredStatus returns the status of a link that was created at linkTime,
-// for a billing account in st whose non-payment started at nonpaymentSince
-// (unused in good standing), at now.
-func desiredStatus(st standing, nonpaymentSince, linkTime, now time.Time) (LinkStatus, StatusReason, *time.Time, *time.Time) {
+// desiredStatus returns the status of a link whose block cannot start before
+// earliest (see blockStartFloor), for a billing account in st whose
+// non-payment started at nonpaymentSince (unused in good standing), at now.
+func desiredStatus(st standing, nonpaymentSince, earliest, now time.Time) (LinkStatus, StatusReason, *time.Time, *time.Time) {
 	if st.Good {
 		return StatusAllowed, ReasonNone, nil, nil
 	}
 	since := nonpaymentSince
-	if linkTime.After(since) {
-		since = linkTime
+	if earliest.After(since) {
+		since = earliest
 	}
 	suspend := since.Add(SuspendAfter)
 	status := StatusBlocked
@@ -173,6 +175,24 @@ func desiredStatus(st standing, nonpaymentSince, linkTime, now time.Time) (LinkS
 		status = StatusSuspended
 	}
 	return status, st.Reason, &since, &suspend
+}
+
+// blockStartFloor returns the earliest time at which a block of the link can
+// start, for a recomputation at the decision time now. It is the link time,
+// with two exceptions. A link that has no status yet is new: its link time is
+// one clock sample, which can be behind the decisions already recorded for the
+// account, so its block starts no earlier than now and it gets the whole grace
+// period. A recorded block keeps its start, so that a later recomputation does
+// not move it back to such a link time and suspend the link early.
+func blockStartFloor(link OrganizationStatus, now time.Time) time.Time {
+	earliest := link.LinkTime
+	if link.Status == "" && now.After(earliest) {
+		earliest = now
+	}
+	if link.BlockedSince != nil && link.BlockedSince.After(earliest) {
+		earliest = *link.BlockedSince
+	}
+	return earliest
 }
 
 // decisionTime returns now, raised to the latest recorded decision of the
@@ -298,7 +318,7 @@ func (s *Service) syncStatuses(ctx context.Context, tx pgx.Tx, observations *TxO
 		return err
 	}
 	for _, cur := range links {
-		status, reason, blocked, suspend := desiredStatus(st, since, cur.LinkTime, now)
+		status, reason, blocked, suspend := desiredStatus(st, since, blockStartFloor(cur, now), now)
 		if cur.Status == status && cur.Reason == reason && sameTime(cur.BlockedSince, blocked) && sameTime(cur.SuspendTime, suspend) {
 			continue
 		}
