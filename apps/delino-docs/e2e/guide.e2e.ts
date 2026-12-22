@@ -1215,6 +1215,45 @@ describe("small navigation screen links", () => {
   });
 });
 
+// Returns the alpha channel of a computed CSS color. Browsers serialize computed
+// colors as `rgb(r, g, b)`, `rgba(r, g, b, a)`, or the modern space-separated
+// forms such as `rgb(r g b / a)` and `color(srgb r g b / a)`. A color without
+// an alpha component is fully opaque; an unparseable color throws so the test
+// cannot pass on a format it does not understand.
+function computedColorAlpha(color: string): number {
+  const normalized = color.trim().toLowerCase();
+  if (normalized === "transparent") {
+    return 0;
+  }
+  const match = /^(?:rgba?|color)\((.*)\)$/.exec(normalized);
+  if (!match) {
+    throw new Error(`Unrecognized computed color: ${color}`);
+  }
+  const body = match[1];
+  const slash = body.indexOf("/");
+  let alphaText: string | undefined;
+  if (slash >= 0) {
+    alphaText = body.slice(slash + 1).trim();
+  } else if (body.includes(",")) {
+    const parts = body.split(",").map((part) => part.trim());
+    alphaText = parts.length === 4 ? parts[3] : undefined;
+  }
+  if (alphaText === undefined) {
+    return 1;
+  }
+  const alpha = alphaText.endsWith("%")
+    ? parseFloat(alphaText) / 100
+    : parseFloat(alphaText);
+  if (Number.isNaN(alpha)) {
+    throw new Error(`Unrecognized computed color alpha: ${color}`);
+  }
+  return alpha;
+}
+
+function expectVisibleOutlineColor(color: string) {
+  expect(computedColorAlpha(color)).toBeGreaterThan(0);
+}
+
 describe("compact navigation focus", () => {
   const smallTrigger = ".rp-nav-hamburger__sm";
   const mediumTrigger = ".rp-nav-hamburger__md";
@@ -1229,6 +1268,7 @@ describe("compact navigation focus", () => {
       style: style.outlineStyle,
       width: parseFloat(style.outlineWidth),
       offset: parseFloat(style.outlineOffset),
+      color: style.outlineColor,
     };
   }
 
@@ -1283,6 +1323,7 @@ describe("compact navigation focus", () => {
         expect(outline.style).toBe("solid");
         expect(outline.width).toBeGreaterThanOrEqual(2);
         expect(outline.offset).toBeGreaterThan(0);
+        expectVisibleOutlineColor(outline.color);
 
         await browser.keyboard.press("Enter");
         await expect(panel).toBeVisible();
@@ -1295,6 +1336,45 @@ describe("compact navigation focus", () => {
       });
     }
   }
+
+  // Negative control: the color assertion must reject a transparent outline
+  // that still reports a solid style and a nonzero width.
+  test("rejects a transparent keyboard focus outline", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 768, height: 800 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        ".rp-nav-hamburger__sm:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const trigger = browser.locator(smallTrigger);
+    await expect(trigger).toBeVisible();
+    for (let step = 0; step < 8; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          (selector) => document.activeElement?.matches(selector) ?? false,
+          smallTrigger,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    const outline = await browser.evaluate(readOutline, smallTrigger);
+    expect(outline.style).toBe("solid");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(outline.color)).toBe(0);
+    throws(() => expectVisibleOutlineColor(outline.color));
+  });
 
   for (const width of [768, 769]) {
     test(`activates the appearance and language controls at ${width}px`, async ({
@@ -1654,6 +1734,16 @@ async function emulatePreference(
     .toBe(colorScheme);
 }
 
+// The outline of the focused control. The browser runs this in the page.
+function readFocusedOutline() {
+  const style = getComputedStyle(document.activeElement!);
+  return {
+    style: style.outlineStyle,
+    width: parseFloat(style.outlineWidth),
+    color: style.outlineColor,
+  };
+}
+
 describe("appearance switch", () => {
   const widths = [
     { width: 375, menu: ".rp-nav-hamburger__sm" },
@@ -1736,6 +1826,47 @@ describe("appearance switch", () => {
     });
   }
 
+  // Negative control: the color assertion must reject a transparent outline
+  // on the appearance toggle too.
+  test("rejects a transparent appearance focus outline", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/");
+    await browser.mouse.move(10, 200);
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.textContent =
+        "button.rp-switch-appearance:focus-visible { outline-color: transparent !important; }";
+      document.head.append(style);
+      return true;
+    });
+
+    const toggle = screen.getByRole("button", "Theme", { exact: true });
+    await expect(toggle).toBeVisible();
+    for (let step = 0; step < 12; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches("button.rp-switch-appearance") ??
+            false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(toggle).toBeFocused();
+
+    const outline = await browser.evaluate(readFocusedOutline);
+    expect(outline.style).toBe("solid");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+    expect(computedColorAlpha(outline.color)).toBe(0);
+    throws(() => expectVisibleOutlineColor(outline.color));
+  });
+
   test("follows the appearance that another tab selects", async ({
     app,
     browser,
@@ -1817,14 +1948,10 @@ describe("appearance switch", () => {
 
         const startsDark = colorScheme === "dark";
         await expectAppearance(startsDark);
-        expect(
-          await browser.evaluate(() => {
-            const button = document.activeElement;
-            if (!button) return false;
-            const { outlineStyle, outlineWidth } = getComputedStyle(button);
-            return outlineStyle === "solid" && parseFloat(outlineWidth) >= 2;
-          }),
-        ).toBe(true);
+        const outline = await browser.evaluate(readFocusedOutline);
+        expect(outline.style).toBe("solid");
+        expect(outline.width).toBeGreaterThanOrEqual(2);
+        expectVisibleOutlineColor(outline.color);
 
         await browser.keyboard.press("Enter");
         await expectAppearance(!startsDark);
