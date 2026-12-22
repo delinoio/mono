@@ -1258,7 +1258,13 @@ func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
 	if err := os.Link(target, path); err != nil {
 		t.Fatal(err)
 	}
-	_, err := acquireEnrollmentLock(t.Context(), root, enrollmentExclusive)
+	unlock, err := acquireEnrollmentLock(t.Context(), root, enrollmentExclusive)
+	// If acquisition unexpectedly succeeds, release the handle before the
+	// temporary-directory cleanup, because an open handle blocks deletion on
+	// Windows.
+	if unlock != nil {
+		t.Cleanup(unlock)
+	}
 	requireStatePathReason(t, err, path, StatePathMultipleLinks)
 	if b, err := os.ReadFile(target); err != nil || string(b) != "fixture" {
 		t.Fatalf("hard-link target = %q, %v", b, err)
