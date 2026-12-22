@@ -49,6 +49,7 @@ import {
   QueryBoundary,
   useActionSignInNotice,
 } from "../components/ui.tsx";
+import { useCreationRequestIds } from "../creation-request.ts";
 import {
   formatTime,
   guestOsName,
@@ -651,6 +652,7 @@ function EndedPanel({
       onSuccess: () => invalidateServices(queryClient, SessionService),
     },
   );
+  const requestIds = useCreationRequestIds();
   const installFailed =
     session.endReason === SessionEndReason.START_FAILED &&
     transcript.agentInstallFailed;
@@ -667,11 +669,15 @@ function EndedPanel({
     // The user can leave the chat while the new session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
+    const request = {
+      organizationId,
+      sessionId: session.sessionId,
+      firstMessage: message,
+    };
     try {
       const res = await restart.mutateAsync({
-        organizationId,
-        sessionId: session.sessionId,
-        firstMessage: message,
+        ...request,
+        clientRequestId: requestIds.idFor(request),
       });
       if (!stillHere()) return;
       const sessionId = res.session?.sessionId;

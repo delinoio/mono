@@ -2463,6 +2463,105 @@ describe("new-session form", () => {
   );
 });
 
+describe("session creation retry identity", () => {
+  const UUID_V7 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const forms = [
+    {
+      form: "new-session",
+      path: `/orgs/${ACME}/sessions/new`,
+      method: "CreateSession",
+      field: "First message",
+      button: "Start session",
+    },
+    {
+      form: "restart",
+      path: `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`,
+      method: "RestartSessionFromTranscript",
+      field: "First message of the new session",
+      button: "Start new session from transcript",
+    },
+  ];
+
+  test.each(
+    forms.flatMap((form) => [
+      { ...form, failure: "is unavailable" },
+      { ...form, failure: "lacks the session" },
+    ]),
+  )(
+    "the $form form keeps the request ID while the reply $failure",
+    async ({ path, method, field, button, failure }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let failing = true;
+      const failingTransport: Transport =
+        failure === "is unavailable"
+          ? {
+              ...base,
+              async unary(descriptor, ...rest) {
+                if (descriptor.name === method && failing) {
+                  throw new ConnectError("unavailable", Code.Unavailable);
+                }
+                return base.unary(descriptor, ...rest);
+              },
+            }
+          : {
+              ...base,
+              async unary(descriptor, ...rest) {
+                const response = await base.unary(descriptor, ...rest);
+                if (descriptor.name !== method || !failing) return response;
+                return {
+                  ...response,
+                  message: {
+                    ...(response.message as object),
+                    session: undefined,
+                  },
+                } as never;
+              },
+            };
+      const { transport, calls } = recording(failingTransport);
+      const requests = () =>
+        calls
+          .filter((call) => call.method === method)
+          .map((call) => call.input as { clientRequestId: string });
+      const submit = async (message: string) => {
+        const sent = requests().length;
+        const textbox = await screen.findByRole("textbox", { name: field });
+        await type(textbox, message);
+        const start = screen.getByRole("button", {
+          name: button,
+        }) as HTMLButtonElement;
+        await waitFor(() => expect(start.disabled).toBe(false));
+        await click(start);
+        await waitFor(() => expect(requests()).toHaveLength(sent + 1));
+        await settle();
+      };
+
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await submit("Continue");
+      // A changed draft is another action; the first draft keeps its ID.
+      await submit("Continue with the tests");
+      await submit("Continue");
+      // A newly opened form is a new action, even with the same values.
+      cleanup();
+      failing = false;
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await waitFor(() => expect(window.location.pathname).not.toBe(path));
+
+      const ids = requests().map((request) => request.clientRequestId);
+      expect(ids).toHaveLength(5);
+      for (const id of ids) expect(id).toMatch(UUID_V7);
+      const [first, retry, changed, reverted, fresh] = ids;
+      expect(retry).toBe(first);
+      expect(changed).not.toBe(first);
+      expect(reverted).toBe(first);
+      expect(fresh).not.toBe(first);
+      expect(fresh).not.toBe(changed);
+    },
+  );
+});
+
 describe("chat view", () => {
   const chatPath = `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`;
 
