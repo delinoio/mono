@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, createClient } from "@connectrpc/connect";
+import { Code, createClient, type Transport } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import {
@@ -236,4 +236,91 @@ describe("mock revocation UUID case variants", () => {
       }),
     ).rejects.toMatchObject({ code: Code.NotFound });
   });
+});
+
+const MALFORMED_IDS = [
+  "",
+  "not-a-uuid",
+  // A UUID of another version is not a canonical UUID v7.
+  "0193a000-0000-4000-8000-000000000001",
+];
+
+describe("mock revocation of malformed IDs", () => {
+  const revocations = [
+    {
+      field: "invitation_id",
+      revoke: (transport: Transport, id: string) =>
+        createClient(MemberService, transport).revokeInvitation({
+          organizationId,
+          invitationId: id,
+        }),
+      list: (transport: Transport) =>
+        createClient(MemberService, transport).listInvitations({
+          organizationId,
+        }),
+      create: (transport: Transport) =>
+        createClient(MemberService, transport).createInvitation({
+          organizationId,
+          role: Role.MEMBER,
+        }),
+    },
+    {
+      field: "enrollment_token_id",
+      revoke: (transport: Transport, id: string) =>
+        createClient(DeviceService, transport).revokeEnrollmentToken({
+          organizationId,
+          enrollmentTokenId: id,
+        }),
+      list: (transport: Transport) =>
+        createClient(DeviceService, transport).listEnrollmentTokens({
+          organizationId,
+        }),
+      create: (transport: Transport) =>
+        createClient(DeviceService, transport).createEnrollmentToken({
+          organizationId,
+          ttl: { seconds: 3600n },
+        }),
+    },
+    {
+      field: "api_key_id",
+      revoke: (transport: Transport, id: string) =>
+        createClient(ApiKeyService, transport).revokeApiKey({
+          organizationId,
+          apiKeyId: id,
+        }),
+      list: (transport: Transport) =>
+        createClient(ApiKeyService, transport).listApiKeys({ organizationId }),
+      create: (transport: Transport) =>
+        createClient(ApiKeyService, transport).createApiKey({
+          organizationId,
+          name: "malformed test",
+        }),
+    },
+  ];
+
+  test.each(revocations)(
+    "rejects a malformed $field and changes nothing",
+    async ({ field, revoke, list, create }) => {
+      const transport = createMockTransport();
+      await create(transport);
+      const before = await list(transport);
+      for (const id of MALFORMED_IDS) {
+        await expect(revoke(transport, id)).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+          rawMessage: expect.stringContaining(`invalid ${field}:`),
+        });
+      }
+      expect(await list(transport)).toEqual(before);
+    },
+  );
+
+  test.each(revocations)(
+    "checks the role before the $field",
+    async ({ revoke }) => {
+      const member = createMockTransportFactory()("user-member-ada");
+      await expect(revoke(member, "not-a-uuid")).rejects.toMatchObject({
+        code: Code.PermissionDenied,
+      });
+    },
+  );
 });
