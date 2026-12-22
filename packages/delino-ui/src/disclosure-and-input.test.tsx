@@ -74,6 +74,7 @@ import {
   declaresAny,
   effectiveFlexShrink,
   effectiveValue,
+  parseDeclarations,
 } from "./declaration-source.ts";
 import {
   block,
@@ -3000,11 +3001,27 @@ describe("PasswordInput", () => {
   // happy-dom computes no layout, so this checks the stylesheet source. The row
   // is a flex box that mirrors in right-to-left text, so its padding must be
   // logical: 14px on the input side and 4px on the toggle side.
+  // Every padding declaration of the rule, so a competing one fails.
+  function expectLogicalPadding(rule: string) {
+    expect(
+      parseDeclarations(rule)
+        .filter(({ property }) => PADDING_PARTS.test(property))
+        .map(({ property, value }) => `${property}: ${value}`)
+        .sort(),
+    ).toEqual(["padding-block: 0", "padding-inline: 14px 4px"]);
+  }
+
   test("pads the row with logical properties", () => {
-    const rule = block(".dui-password-input");
-    expect(rule).toContain("padding-inline: 14px 4px");
-    expect(rule).toContain("padding-block: 0");
-    expect(rule).not.toMatch(/(^|[\s;])padding:/);
+    expectLogicalPadding(block(".dui-password-input"));
+    expectLogicalPadding("padding-block : 0; padding-inline :14px 4px;");
+  });
+
+  test.each([
+    "padding-block: 0; padding-inline: 14px 4px; padding : 0 4px 0 14px;",
+    "padding-block: 0 8px; padding-inline: 14px 4px;",
+    "padding-block: 0; --padding-inline: 14px 4px;",
+  ])("rejects the padding rule %j", (rule) => {
+    expect(() => expectLogicalPadding(rule)).toThrow();
   });
 
   test.each(["help", "a b"])(
