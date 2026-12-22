@@ -95,7 +95,7 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 			fmt.Println("query")
 		}
 		return run(ctx, script, env...)
-	}, lock)
+	}, lock, isoSettle{logger: lockTestLogger()})
 	if cancelWhileContended {
 		if contended && errors.Is(err, context.Canceled) {
 			fmt.Println("canceled")
@@ -299,7 +299,7 @@ func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 		}
 		return host.run(ctx, script, env...)
 	}
-	first, err := mountISOWith(ctx, path, run, lock)
+	first, err := mountISOWith(ctx, path, run, lock, isoSettle{logger: lockTestLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestMountISOWindowsLeavesPreAttachedMediaAttached(t *testing.T) {
 	path := filepath.Join(dir, "Windows Media.iso")
 	ctx := testContext(t)
 	host := &fakeISOHost{attached: true}
-	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir, nil))
+	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir, nil), isoSettle{logger: lockTestLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testContext(t)
-	first, err := mountISO(ctx, path)
+	first, err := mountISO(ctx, path, lockTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 	if err := fixture.attach(ctx); err != nil {
 		t.Fatal(err)
 	}
-	preAttached, err := mountISO(ctx, path)
+	preAttached, err := mountISO(ctx, path, lockTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

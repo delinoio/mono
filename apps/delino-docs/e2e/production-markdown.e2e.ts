@@ -266,29 +266,28 @@ export function normalizeLineEndings(text: string): string {
 }
 
 /**
- * Returns the first body paragraph of an introduction page source, or
- * `undefined` when it has none. A checkout with CRLF line endings yields the
- * same paragraph as one with LF.
+ * Returns the first body paragraph of an introduction page source. Git can check
+ * the source out with CRLF line endings, so they are read as LF first.
  */
-export function extractIntroductionParagraph(
+export function introductionParagraph(
   source: string,
-): string | undefined {
-  return normalizeLineEndings(source)
+  sourceDir: string,
+): string {
+  const paragraph = normalizeLineEndings(source)
     .split(/\n{2,}/)
     .map((block) => block.trim())
     .find((block) => block && !block.startsWith("#"));
+  assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
+  return paragraph;
 }
 
 // Returns the first body paragraph of a checked-in introduction page.
 async function readIntroductionParagraph(sourceDir: string) {
-  const paragraph = extractIntroductionParagraph(
-    await readFile(
-      join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
-      "utf8",
-    ),
+  const source = await readFile(
+    join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
+    "utf8",
   );
-  assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
-  return paragraph;
+  return introductionParagraph(source, sourceDir);
 }
 
 /**
@@ -743,6 +742,38 @@ describe("bundle content problems", () => {
     );
   });
 
+  test("accepts the pair with a paragraph from an LF or CRLF source", () => {
+    const lines = ["# Introduction", "", enParagraph, "", "Second.", ""];
+    for (const newline of ["\n", "\r\n"]) {
+      const paragraph = introductionParagraph(lines.join(newline), "en");
+      assert.equal(paragraph, enParagraph);
+      assert.deepEqual(
+        bundleContentProblems(valid.llmsTxt, valid.llmsFull, {
+          ...input,
+          paragraph,
+        }),
+        [],
+      );
+      assert.notDeepEqual(
+        bundleContentProblems(valid.llmsTxt, section(enUrl, ""), {
+          ...input,
+          paragraph,
+        }),
+        [],
+      );
+    }
+  });
+
+  test("rejects a source without a body paragraph", () => {
+    for (const newline of ["\n", "\r\n"]) {
+      assert.throws(
+        () =>
+          introductionParagraph(["# Introduction", "", ""].join(newline), "en"),
+        { message: "en introduction page must have a paragraph" },
+      );
+    }
+  });
+
   test("rejects a title-only llms.txt", () => {
     assert.notDeepEqual(
       bundleContentProblems(
@@ -1008,10 +1039,9 @@ describe("introduction paragraph line endings", () => {
 
   test("extracts the same paragraph from LF and CRLF sources", () => {
     for (const source of sources) {
-      const lf = extractIntroductionParagraph(source);
-      assert.ok(lf);
+      const lf = introductionParagraph(source, "en");
       assert.equal(
-        extractIntroductionParagraph(source.replace(/\n/g, "\r\n")),
+        introductionParagraph(source.replace(/\n/g, "\r\n"), "en"),
         lf,
       );
       assert.ok(!lf.includes("\r"));
@@ -1020,24 +1050,21 @@ describe("introduction paragraph line endings", () => {
 
   test("keeps the paragraph of a CRLF source in its own block", () => {
     assert.equal(
-      extractIntroductionParagraph(
+      introductionParagraph(
         "# Title\r\n\r\nFirst line\r\nsecond line\r\n",
+        "en",
       ),
       "First line\nsecond line",
     );
   });
 
-  test("returns undefined for a source without a body paragraph", () => {
-    assert.equal(extractIntroductionParagraph("# Title\r\n"), undefined);
-  });
-
   test("matches a multiline CRLF paragraph against an LF section", () => {
     const url = `${siteOrigin}/guide/introduction.md`;
     const entry = `- [Introduction](${url})`;
-    const paragraph = extractIntroductionParagraph(
+    const paragraph = introductionParagraph(
       "# Introduction\r\n\r\nLine one\r\nline two\r\n",
+      "en",
     );
-    assert.ok(paragraph);
     const llmsFull = `---\nurl: ${url}\n---\n\n# Introduction\n\nLine one\nline two\n\n`;
     assert.deepEqual(
       bundleContentProblems(`${entry}: d\n`, llmsFull, {

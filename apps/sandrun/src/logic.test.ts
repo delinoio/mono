@@ -27,14 +27,17 @@ import { nextSetupStep, SetupStep } from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
 import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
+  clearedTtlComparisonError,
   emptyProfileForm,
   formFromProfile,
   MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES,
+  MAX_MACOS_WORKSPACE_PATH_BYTES,
   MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
   parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
+  type ProfileErrors,
   type ProfileFormValues,
   localizeProfileErrors,
   devSessionLimitError,
@@ -691,6 +694,53 @@ describe("runner profile form", () => {
     },
   );
 
+  test("clears the idle TTL comparison error when the maximum TTL is corrected", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      idleTtlMinutes: 60,
+      maxTtlHours: 0.5,
+    };
+    const errors = profileErrorDescriptors(form, undefined);
+    expect(errors.idleTtlMinutes?.[0]).toBe("profiles.form.idleTtlTooLong");
+    // A still-invalid combination keeps the error object as it is.
+    expect(
+      clearedTtlComparisonError(errors, { ...form, maxTtlHours: 0.75 }),
+    ).toBe(errors);
+    const corrected = clearedTtlComparisonError(
+      { ...errors, name: ["profiles.form.nameInvalid", { example: "x" }] },
+      { ...form, maxTtlHours: 2 },
+    );
+    expect(corrected.idleTtlMinutes).toBeUndefined();
+    // Unrelated errors stay.
+    expect(corrected.name).toEqual([
+      "profiles.form.nameInvalid",
+      { example: "x" },
+    ]);
+    // The error stays while the maximum TTL is still invalid, for example
+    // when a half-typed draft is empty or zero.
+    for (const maxTtlHours of [null, 0, 200]) {
+      expect(clearedTtlComparisonError(errors, { ...form, maxTtlHours })).toBe(
+        errors,
+      );
+    }
+  });
+
+  test("leaves other idle TTL errors when a TTL field changes", () => {
+    const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
+    for (const error of [
+      ["profiles.form.idleTtlRequired"],
+      ["profiles.form.wholeMilliseconds"],
+    ] satisfies NonNullable<ProfileErrors["idleTtlMinutes"]>[]) {
+      const errors = { idleTtlMinutes: error };
+      expect(
+        clearedTtlComparisonError(errors, { ...form, idleTtlMinutes: 30 }),
+      ).toBe(errors);
+    }
+    const none = {};
+    expect(clearedTtlComparisonError(none, form)).toBe(none);
+  });
+
   test("compares the idle TTL only when both TTLs are valid", () => {
     const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
     expect(profileErrors({ ...form, idleTtlMinutes: 61 }, undefined)).toEqual({
@@ -959,7 +1009,62 @@ describe("runner profile form", () => {
     expect(workspacePathIssue(GuestOs.LINUX, maxWorkspacePath)).toBeUndefined();
     expect(
       workspacePathIssue(GuestOs.LINUX, overTotalLimitWorkspacePath),
-    ).toEqual(["profiles.form.workspacePath.tooLong"]);
+    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: "1,024" }]);
+  });
+
+  // `/System/Volumes/Data/private/tmp`, four 228-byte parents and a leaf. A
+  // 10-byte leaf makes 959 UTF-8 bytes, the macOS limit: the guest looks a
+  // path up in 1,024 bytes including the NUL, and sync adds up to 64 bytes.
+  const macosSyncWorkspacePath = (leaf: string) =>
+    "/System/Volumes/Data/private/tmp" +
+    ["a", "b", "c", "d"].map((c) => "/" + c.repeat(228)).join("") +
+    "/" +
+    leaf;
+  test("limits a macOS workspace path to 959 UTF-8 bytes in total", () => {
+    const utf8Length = (path: string) => new TextEncoder().encode(path).length;
+    const at = macosSyncWorkspacePath("l".repeat(10));
+    const over = macosSyncWorkspacePath("l".repeat(11));
+    // Nine ASCII bytes and "é" are 960 bytes but only 959 UTF-16 code units.
+    const overWithAccent = macosSyncWorkspacePath("l".repeat(9) + "é");
+    expect(MAX_MACOS_WORKSPACE_PATH_BYTES).toBe(959);
+    expect(utf8Length(at)).toBe(959);
+    expect(utf8Length(over)).toBe(960);
+    expect(utf8Length(overWithAccent)).toBe(960);
+    expect(overWithAccent.length).toBe(959);
+
+    expect(workspacePathIssue(GuestOs.MACOS, at)).toBeUndefined();
+    const issue = ["profiles.form.workspacePath.tooLong", { limit: "959" }];
+    expect(workspacePathIssue(GuestOs.MACOS, over)).toEqual(issue);
+    expect(workspacePathIssue(GuestOs.MACOS, overWithAccent)).toEqual(issue);
+    // A path over the total limit of 1,024 bytes also names the macOS limit.
+    expect(
+      workspacePathIssue(GuestOs.MACOS, macosSyncWorkspacePath("l".repeat(76))),
+    ).toEqual(issue);
+    // Linux and Windows keep 1,024 bytes.
+    expect(workspacePathIssue(GuestOs.LINUX, over)).toBeUndefined();
+    expect(
+      workspacePathIssue(GuestOs.LINUX, macosSyncWorkspacePath("l".repeat(75))),
+    ).toBeUndefined();
+    expect(
+      workspacePathIssue(GuestOs.LINUX, macosSyncWorkspacePath("l".repeat(76))),
+    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: "1,024" }]);
+  });
+
+  test("reports the macOS workspace path limit in the profile form errors", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: GuestOs.MACOS,
+      workspacePath: macosSyncWorkspacePath("l".repeat(11)),
+    };
+    expect(withoutGuestOsError(form).workspacePath).toContain("959");
+    expect(
+      withoutGuestOsError({
+        ...form,
+        workspacePath: macosSyncWorkspacePath("l".repeat(10)),
+      }).workspacePath,
+    ).toBeUndefined();
   });
 
   test("rejects a Linux final component over the limit below the total limit", () => {
@@ -1066,8 +1171,8 @@ describe("runner profile form", () => {
       false,
     ],
     ["128 emoji (256 units)", "/" + "\u{1F600}".repeat(128) + "/work", false],
-    // 1,020 bytes of emoji and "/w" stay at the total limit of 1,024 bytes.
-    ["255 emoji (510 units)", "/" + "\u{1F600}".repeat(255) + "/w", false],
+    // 800 bytes of emoji and "/w" stay under the total limit of 959 bytes.
+    ["200 emoji (400 units)", "/" + "\u{1F600}".repeat(200) + "/w", false],
     [
       "127 decomposed accents (254 units)",
       "/" + "e\u0301".repeat(127) + "/work",

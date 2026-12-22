@@ -71,6 +71,9 @@ type Runtime struct {
 	// dialConsole replaces the dial of the COM1 pipe in tests, so they need no
 	// Hyper-V VM. It is nil in production, which dials the named pipe.
 	dialConsole consoleDialer
+	// openConsoleLogFn replaces the open of console.log in tests, so they can
+	// supply a destination whose write stalls. It is nil in production.
+	openConsoleLogFn func(v *vm) (*vmruntime.CappedLog, error)
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
@@ -255,6 +258,7 @@ type vm struct {
 	stopMu      sync.Mutex
 	consoleDone chan struct{}
 	mu          sync.Mutex
+	consoleLog  *vmruntime.CappedLog // of the console worker; guarded by mu
 	sys         *system
 	watchDone   <-chan struct{}
 	net         *netstack.Network
@@ -269,9 +273,9 @@ type vm struct {
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
 	stopUnconfirmed bool
-	// tunnelDial replaces dialHvsock for the network tunnel dial in tests, so
-	// they can control a pending dial. It is nil in production.
-	tunnelDial hvsockDialer
+	// hvDial replaces dialHvsock for the guest dials in tests, so they can
+	// control a pending dial. It is nil in production.
+	hvDial hvsockDialer
 }
 
 func (v *vm) markExited() { v.exitOnce.Do(func() { close(v.exited) }) }
@@ -301,51 +305,21 @@ func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 
-// dialPort connects to a vsock port of the guest through a Hyper-V socket,
-// which dial opens. It returns when the connect completes, ctx ends, the dial
-// timeout passes or the VM exits. A connection that completes after one of
-// these ended the dial is closed, not returned.
-func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	defer cancel()
-	go func() {
-		select {
-		case <-v.exited:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
-	if err == nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			conn.Close()
-			conn, err = nil, ctxErr
-		}
-	}
-	if err != nil {
-		select {
-		case <-v.exited:
-			return nil, errors.New("hcsrt: the VM stopped")
-		default:
-		}
-		return nil, fmt.Errorf("hcsrt: connect to guest port %d: %w", port, err)
-	}
-	return conn, nil
+// dialPort connects to a vsock port of the guest. The dial also ends when the
+// VM exits (see dialGuestPort).
+func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
+	return dialGuestPort(ctx, v.runtimeID, port, v.hvDial,
+		guestEnds{exited: v.exited, exitedErr: errors.New("hcsrt: the VM stopped")})
 }
 
-// dialTunnel connects to the tunnel port of the guest. Unlike the control
-// connection, its pending connect is canceled with ctx (see dialHvsock).
+// dialTunnel connects to the tunnel port of the guest.
 func (v *vm) dialTunnel(ctx context.Context) (net.Conn, error) {
-	dial := v.tunnelDial
-	if dial == nil {
-		dial = dialHvsock
-	}
-	return v.dialPort(ctx, TunnelPort, dial)
+	return v.dialPort(ctx, TunnelPort)
 }
 
 // Dial connects to the guest helper.
 func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
-	return v.dialPort(ctx, GuestPort, winioDial)
+	return v.dialPort(ctx, GuestPort)
 }
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
@@ -435,6 +409,17 @@ func removeAll(dir string) error {
 	}
 }
 
+// removeVMFiles removes a VM directory after its VM stopped and its console
+// copy ended. Only after the removal succeeded does it release the cap-event
+// entry of console.log: a directory that stays keeps its log and its entry.
+func removeVMFiles(dir string) error {
+	if err := removeAll(dir); err != nil {
+		return err
+	}
+	vmruntime.ForgetCappedLog(filepath.Join(dir, consoleFile))
+	return nil
+}
+
 // resetRemoveAllFunc removes the VM directory in resetVMDir. It is a variable
 // only so that a test can observe the first removal attempt and check that the
 // stop of a leftover compute system finished before it, without a Hyper-V
@@ -504,6 +489,7 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		copyFile:     copyFile,
 		makeFixedVHD: makeFixedVHD,
 		growVHDX:     growVHDX,
+		vhdxSubtype:  vhdxProviderSubtype,
 		grantVM:      grantVM,
 		createSystem: createSystem,
 	})
@@ -515,6 +501,9 @@ type vmCreateOps struct {
 	copyFile     func(context.Context, string, string) error
 	makeFixedVHD func(string, int64, bool) (int64, error)
 	growVHDX     func(string, int64) (int64, error)
+	// vhdxSubtype returns the provider subtype of a virtual disk without
+	// opening its parents. Only the Windows path uses it.
+	vhdxSubtype  func(string) (uint32, error)
 	grantVM      func(string, string) error
 	createSystem func(string, any) (*system, error)
 	// startFn and propertiesFn replace the native start and the property
@@ -566,7 +555,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 			delete(r.vms, spec.SandboxID)
 		}
 		r.mu.Unlock()
-		if err := removeAll(spec.Dir); err != nil {
+		if err := removeVMFiles(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
 		return nil
@@ -773,12 +762,21 @@ func (r *Runtime) copyConsole(v *vm) {
 	// The guest controls this output, so it goes through the capped writer:
 	// the file keeps the first 1 MiB over all pipe re-dials, and io.Copy
 	// keeps draining the pipe after the cap so the guest never blocks.
-	out, err := vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+	openLog := r.openConsoleLogFn
+	if openLog == nil {
+		openLog = func(v *vm) (*vmruntime.CappedLog, error) {
+			return vmruntime.OpenCappedLog(filepath.Join(v.dir, consoleFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindConsole)
+		}
+	}
+	out, err := openLog(v)
 	if err != nil {
 		r.logger.Warn("open console log failed", "sandbox_id", v.id, "error", err)
 		return
 	}
 	defer out.Close()
+	v.mu.Lock()
+	v.consoleLog = out
+	v.mu.Unlock()
 	dial := r.dialConsole
 	if dial == nil {
 		dial = func() (net.Conn, error) {
@@ -787,6 +785,35 @@ func (r *Runtime) copyConsole(v *vm) {
 		}
 	}
 	copyConsoleLoop(dial, out, v.stopping, v.exited)
+}
+
+// consoleDrainTimeout is how long a stop waits, after the compute system
+// ended, for the console worker to write the buffered output and end before it
+// closes the log under the worker. It is longer than the dial timeout of the
+// console pipe, which the stop signal does not interrupt.
+const consoleDrainTimeout = 2 * time.Second
+
+// endConsole waits for the console worker of a VM whose compute system ended.
+// The stop signal closes the console pipe but cannot end a write to
+// console.log that is stalled, so a worker that does not end in time gets its
+// log closed, which cancels the write and releases the file handle.
+func (r *Runtime) endConsole(v *vm, done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	case <-time.After(consoleDrainTimeout):
+	}
+	v.mu.Lock()
+	out := v.consoleLog
+	v.mu.Unlock()
+	if out == nil {
+		return
+	}
+	r.logger.Warn("console worker did not end after the VM stopped; closing the console log",
+		"sandbox_id", v.id, "waited_ms", consoleDrainTimeout.Milliseconds())
+	if err := out.Close(); err != nil {
+		r.logger.Warn("close console log failed", "sandbox_id", v.id, "error", err)
+	}
 }
 
 // waitGuest waits until the guest helper answers CheckReady, at most
@@ -1284,6 +1311,10 @@ func (r *Runtime) stopVM(v *vm) error {
 	if stack != nil {
 		stack.Close()
 	}
+	// An unconfirmed stop leaves the log to the worker: the VM may still run.
+	if stopErr == nil && consoleDone != nil {
+		r.endConsole(v, consoleDone)
+	}
 	for _, ch := range []chan struct{}{netDone, consoleDone} {
 		if ch == nil {
 			continue
@@ -1358,7 +1389,7 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		}
 	}
 	if r.opts.VMsDir != "" {
-		return removeAll(r.vmDir(sandboxID))
+		return removeVMFiles(r.vmDir(sandboxID))
 	}
 	return nil
 }

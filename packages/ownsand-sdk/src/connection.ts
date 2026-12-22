@@ -776,7 +776,7 @@ export function guardedFetch(
     const pending = options.fetch(url, { ...init, headers });
     const response = await (signal
       ? raceAbort(pending, signal, async (lateResponse) => {
-          await lateResponse.body?.cancel();
+          await lateResponse.body?.cancel(signal.reason);
         })
       : pending);
     if (response.body === null || (activityId === null && !signal)) {

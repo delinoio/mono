@@ -164,7 +164,9 @@ type PausedSessionRetention_Duration struct {
 }
 
 type PausedSessionRetention_Unlimited struct {
-	// Paused sessions are kept until their owner deletes them.
+	// SandCrew schedules no new deletion time, and a session paused without one
+	// is kept until its owner deletes it. A change to unlimited keeps a scheduled
+	// deletion time that was already shown, and the session still expires then.
 	Unlimited bool `protobuf:"varint,2,opt,name=unlimited,proto3,oneof"`
 }
 

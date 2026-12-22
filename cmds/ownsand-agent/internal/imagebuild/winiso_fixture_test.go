@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,6 +14,13 @@ import (
 // isoFixtureCleanupTimeout bounds the wait for the ISO path lock and the
 // detach that a fixture runs during cleanup.
 const isoFixtureCleanupTimeout = 3 * time.Minute
+
+// isoMountRefusedErrorID identifies a Mount-DiskImage failure with
+// ERROR_SHARING_VIOLATION. Microsoft documents that failure for an image that
+// is already mounted. The mount command attached nothing in that case. Windows
+// PowerShell writes this identifier to standard error in every display
+// language, and the powershell runner keeps that text in its error.
+const isoMountRefusedErrorID = "HRESULT 0x80070020,Mount-DiskImage"
 
 // isoFixtureMedia tracks an attachment that a test fixture made itself, for
 // example the pre-attached ISO of a real-media test, and detaches it during
@@ -33,16 +41,25 @@ type isoFixtureMedia struct {
 	lock isoLocker
 	// owned is set before the fixture issues a command that can attach the ISO
 	// and stays set until a detach succeeds or the attach state shows a
-	// detached ISO, so the fixture also cleans up its own partial attach.
+	// detached ISO, so the fixture also cleans up its own partial attach. A
+	// refused mount command restores the earlier value.
 	owned bool
 }
 
 // attach attaches the ISO read-only on behalf of the fixture. The fixture owns
 // the attachment from before the command runs, because a command that fails or
-// times out may have attached the image already.
+// times out may have attached the image already. The exception is a mount that
+// Windows refuses: it attached nothing, so an attachment that exists then, for
+// example one that another process made after the detached-state check, is not
+// the fixture's. The attach state reads as attached in both cases, so only the
+// error tells them apart.
 func (f *isoFixtureMedia) attach(ctx context.Context) error {
+	owned := f.owned
 	f.owned = true
 	if _, err := f.run(ctx, isoMountScript, "OWNSAND_ISO="+f.path); err != nil {
+		if strings.Contains(err.Error(), isoMountRefusedErrorID) {
+			f.owned = owned
+		}
 		return fmt.Errorf("attach the test ISO: %w", err)
 	}
 	return nil
@@ -102,6 +119,48 @@ func TestISOFixtureCleanupDetachesItsOwnPartialAttach(t *testing.T) {
 		t.Fatalf("attached = %t, owned = %t, steps = %v", host.attached, fixture.owned, host.steps)
 	}
 	assertISOPathUnlocked(t, path)
+}
+
+func TestISOFixtureCleanupLeavesTheAttachmentThatRefusedItsMount(t *testing.T) {
+	path := `C:\iso\fixture-mount-refused.iso`
+	// Another process attaches the ISO after the detached-state check, so
+	// Windows refuses the fixture's mount and keeps that attachment. The text
+	// is what the powershell runner returns for the refusal.
+	refusal := errors.New("exit status 1: Mount-DiskImage : The process cannot access the file because it is being used by another process.\r\n" +
+		"    + FullyQualifiedErrorId : HRESULT 0x80070020,Mount-DiskImage")
+	host := &fakeISOHost{mountErr: refusal, mountAttachesOnError: true}
+	fixture := &isoFixtureMedia{path: path, run: host.run, lock: lockTestISO}
+	if err := fixture.attach(context.Background()); !errors.Is(err, refusal) {
+		t.Fatalf("attach error = %v, want the mount refusal", err)
+	}
+	if err := fixture.cleanup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !host.attached || fixture.owned || host.count("dismount") != 0 {
+		t.Fatalf("attached = %t, owned = %t, steps = %v", host.attached, fixture.owned, host.steps)
+	}
+	assertISOPathUnlocked(t, path)
+}
+
+func TestISOFixtureKeepsItsOwnAttachmentAfterARefusedMount(t *testing.T) {
+	path := `C:\iso\fixture-second-mount-refused.iso`
+	host := &fakeISOHost{}
+	ctx := context.Background()
+	fixture := &isoFixtureMedia{path: path, run: host.run, lock: lockTestISO}
+	if err := fixture.attach(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host.mountErr = errors.New("FullyQualifiedErrorId : " + isoMountRefusedErrorID)
+	host.mountAttachesOnError = true
+	if err := fixture.attach(ctx); !errors.Is(err, host.mountErr) {
+		t.Fatalf("attach error = %v, want the mount refusal", err)
+	}
+	if err := fixture.cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if host.attached || fixture.owned || host.count("dismount") != 1 {
+		t.Fatalf("attached = %t, owned = %t, steps = %v", host.attached, fixture.owned, host.steps)
+	}
 }
 
 func TestISOFixtureCleanupDetachesWhileHoldingThePathLock(t *testing.T) {

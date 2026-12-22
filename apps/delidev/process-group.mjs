@@ -17,6 +17,7 @@ const POLL_INTERVAL_MS = 25;
 // host cannot create on demand.
 const systemOperations = {
   platform: () => process.platform,
+  execFile: (...args) => execFile(...args),
   listProcesses: () => readdirSync("/proc"),
   readStat: (pid) => readFileSync(`/proc/${pid}/stat`, "utf8"),
   psTable: (timeout) =>
@@ -129,15 +130,16 @@ function hasLiveProcessGroupMembers(group, operations, deadline) {
 }
 
 // Windows has no process groups or POSIX signals. "taskkill /T" ends the child
-// and every descendant, including hook shells and their children, at once. It
-// reports an error when the process already exited, which needs no handling.
-function stopWindowsProcessTree(pid) {
+// and every descendant, including hook shells and their children, at once. Only
+// its success verifies that. It fails when it cannot end a member, and also when
+// the child already exited, because it can then no longer find the descendants.
+function stopWindowsProcessTree(pid, operations) {
   return new Promise((resolve) => {
-    execFile(
+    operations.execFile(
       "taskkill",
       ["/PID", String(pid), "/T", "/F"],
       { windowsHide: true },
-      () => resolve(),
+      (error) => resolve(!error),
     );
   });
 }
@@ -145,12 +147,13 @@ function stopWindowsProcessTree(pid) {
 // Signal the group and wait until no member runs. Resolves true when the
 // termination is verified. Resolves false when the group is still running or
 // could not be probed after SIGKILL and the bounded verification phase, so the
-// caller must keep every file the group may still use.
+// caller must keep every file the group may still use. On Windows, `group` is
+// the root of a process tree, and the result is true only when taskkill
+// succeeds.
 export async function stopProcessGroup(group, signal, overrides = {}) {
   const operations = { ...systemOperations, ...overrides };
   if (operations.platform() === "win32") {
-    await stopWindowsProcessTree(group);
-    return true;
+    return stopWindowsProcessTree(group, operations);
   }
   if (!signalProcessGroup(group, signal, operations)) return true;
   const forceAt = operations.now() + ESCALATION_DELAY_MS;

@@ -16,6 +16,14 @@ import { backoffMs } from "../relay/recovery.ts";
 /** The message of the TypeError that the fake API raises for a `Disconnect`. */
 export const DISCONNECT_MESSAGE = "terminated: other side closed";
 
+/**
+ * A `Disconnect` message that names its attempt, so that a fixture can tell
+ * the last failure from an earlier one of the same class.
+ */
+export function attemptDisconnectMessage(attempt: string): string {
+  return `${DISCONNECT_MESSAGE} (${attempt})`;
+}
+
 /** The message of the failure that a relay stream OK end before `accepted` makes. */
 export const UNACCEPTED_STREAM_END_MESSAGE =
   "relay stream ended before the agent accepted it";
@@ -27,6 +35,16 @@ export function totalBackoffMs(retries: number): number {
     total += backoffMs(attempt);
   }
   return total;
+}
+
+/**
+ * The number of back-off sleeps that fit in the recovery window when the
+ * failures themselves take no time.
+ */
+export function windowRetries(): number {
+  let retries = 0;
+  while (totalBackoffMs(retries + 1) < Timing.recoveryWindowMs) retries++;
+  return retries;
 }
 
 /**
@@ -52,13 +70,17 @@ export function expectWindowExhausted(
 /**
  * Asserts the error that a fake `Disconnect` becomes: a Connect error that
  * wraps the fake's transport `TypeError` as its cause. Anything else, for
- * example the virtual clock's deadlock error, fails.
+ * example the virtual clock's deadlock error, fails. `message` is the message
+ * of the `Disconnect` whose failure must be reported.
  */
-export function expectTransportInterruption(error: unknown): void {
+export function expectTransportInterruption(
+  error: unknown,
+  message: string = DISCONNECT_MESSAGE,
+): void {
   expect(error).toBeInstanceOf(ConnectError);
   const cause = (error as ConnectError).cause;
   expect(cause).toBeInstanceOf(TypeError);
-  expect((cause as TypeError).message).toBe(DISCONNECT_MESSAGE);
+  expect((cause as TypeError).message).toBe(message);
 }
 
 /**

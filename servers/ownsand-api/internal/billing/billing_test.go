@@ -171,6 +171,8 @@ func TestRecorder(t *testing.T) {
 	r.Add(org, classA, at, 1)
 	r.Add("0190F3A4-0000-7000-8000-000000000001", classA, at.Add(2*time.Minute), 2) // same window, other case
 	r.Add(org, classA, at.Add(3*time.Minute), 1)                                    // next window
+	// 19:04 at +09:00 is 10:04 UTC: the window follows the instant, not the local clock.
+	r.Add(org, classA, time.Date(2026, 11, 21, 19, 4, 0, 0, time.FixedZone("UTC+9", 9*60*60)), 4)
 	r.Add(org, relay, at, math.MaxInt64)
 	r.Add(org, relay, at, 5) // saturates
 	r.Add(org, classB, at, 0)
@@ -178,11 +180,13 @@ func TestRecorder(t *testing.T) {
 	r.Add("not-a-uuid", classB, at, 1)
 	r.Add(org, unspecMtr, at, 1)
 	counts := takeBatch(t, r)
-	w := WindowStart(at).Unix()
+	// Literal window starts keep the expectation independent of WindowStart.
+	w := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC).Unix()
+	next := time.Date(2026, 11, 21, 10, 5, 0, 0, time.UTC).Unix()
 	want := map[counterKey]int64{
-		{org, classA, w}:       3,
-		{org, classA, w + 300}: 1,
-		{org, relay, w}:        math.MaxInt64,
+		{org, classA, w}:    7,
+		{org, classA, next}: 1,
+		{org, relay, w}:     math.MaxInt64,
 	}
 	if len(counts) != len(want) {
 		t.Fatalf("counts = %v", counts)
@@ -228,6 +232,10 @@ func TestRecorderBatchSurvivesAFailedFlush(t *testing.T) {
 	first := r.firstPending()
 	id := first.id
 	r.Add(org, classA, at, 3) // arrives while the batch is pending
+	// One counter is sealed and one is still live, under the same key.
+	if r.Pending() != 2 {
+		t.Fatalf("pending counters before the second seal = %d, want 2", r.Pending())
+	}
 	if err := r.sealBatch(false, at); err != nil {
 		t.Fatal(err)
 	}

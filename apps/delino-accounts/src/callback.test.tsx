@@ -16,6 +16,8 @@ import { TEST_CONFIG } from "./testing/render.tsx";
 
 const APP_ID = "app";
 const SIGN_IN_SESSION_KEY = `logto:${APP_ID}:signInSession`;
+/** The key of earlier SDK versions, which the SDK still reads as a fallback. */
+const LEGACY_SIGN_IN_SESSION_KEY = `logto:${APP_ID}`;
 const TOKEN = "bai_TESTTOKEN";
 
 const SIGN_IN_FAILURE_MESSAGE =
@@ -32,11 +34,10 @@ function recoveryNotice(): HTMLElement {
 }
 
 /** Stores the sign-in session that the Logto SDK keeps while a redirect is out. */
-function storeSignInSession(
-  redirectUri = `${window.location.origin}/callback`,
-) {
+function storeSignInSession(key = SIGN_IN_SESSION_KEY) {
+  const redirectUri = `${window.location.origin}/callback`;
   window.sessionStorage.setItem(
-    SIGN_IN_SESSION_KEY,
+    key,
     JSON.stringify({ redirectUri, codeVerifier: "v", state: "s" }),
   );
 }
@@ -50,14 +51,18 @@ let completions = 0;
 
 /**
  * A Logto client with the redirect rule of `@logto/client`: a redirect is
- * pending only while the stored sign-in session names this address. A real
+ * pending only while the stored sign-in session names this address. It reads
+ * and removes the session like the storage of the patched `@logto/browser`:
+ * the current key first, then the legacy key, and both on completion. A real
  * redirect round trip needs a Logto tenant, so the tests replace the network
  * part and keep the SDK provider, hook and the app real.
  */
 class FakeLogtoClient {
   isSignInRedirected = async (url: string) => {
-    const stored = window.sessionStorage.getItem(SIGN_IN_SESSION_KEY);
-    if (stored === null) {
+    const stored =
+      window.sessionStorage.getItem(SIGN_IN_SESSION_KEY) ??
+      window.sessionStorage.getItem(LEGACY_SIGN_IN_SESSION_KEY);
+    if (!stored) {
       return false;
     }
     const { origin, pathname } = new URL(url);
@@ -75,6 +80,7 @@ class FakeLogtoClient {
   handleSignInCallback = async () => {
     completions++;
     await handleSignInCallback();
+    window.sessionStorage.removeItem(LEGACY_SIGN_IN_SESSION_KEY);
     window.sessionStorage.removeItem(SIGN_IN_SESSION_KEY);
   };
   isAuthenticated = async () => false;
@@ -194,6 +200,36 @@ describe("sign-in callback with a redirect in progress", () => {
     await settle();
     expect(window.location.pathname).toBe("/billing");
     expect(completions).toBe(1);
+  });
+
+  test.each([
+    ["only under the legacy key", LEGACY_SIGN_IN_SESSION_KEY],
+    ["under the current key", SIGN_IN_SESSION_KEY],
+  ])(
+    "completes a session stored %s and leaves neither key",
+    async (_name, key) => {
+      storeSignInSession(key);
+      renderCallback({ url: "/callback?code=abc&state=s" });
+      await settle();
+      expect(completions).toBe(1);
+      expect(window.location.pathname).toBe("/billing");
+      expect(window.sessionStorage.getItem(SIGN_IN_SESSION_KEY)).toBeNull();
+      expect(
+        window.sessionStorage.getItem(LEGACY_SIGN_IN_SESSION_KEY),
+      ).toBeNull();
+    },
+  );
+
+  test("prefers the current key and removes a stale legacy session", async () => {
+    window.sessionStorage.setItem(LEGACY_SIGN_IN_SESSION_KEY, "{not json");
+    storeSignInSession();
+    renderCallback({ url: "/callback?code=abc&state=s" });
+    await settle();
+    expect(completions).toBe(1);
+    expect(window.sessionStorage.getItem(SIGN_IN_SESSION_KEY)).toBeNull();
+    expect(
+      window.sessionStorage.getItem(LEGACY_SIGN_IN_SESSION_KEY),
+    ).toBeNull();
   });
 
   test("keeps the selected route when the user goes Back before the callback resolves", async () => {

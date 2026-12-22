@@ -5,6 +5,7 @@
 package imagebuild
 
 import (
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
+	"golang.org/x/sys/windows"
 )
 
 // makeTestJunction creates a directory junction with cmd's mklink /J, which
@@ -96,6 +98,177 @@ func TestWindowsStagingProtectsISOThroughJunction(t *testing.T) {
 				if got, err := os.ReadFile(file); err != nil || string(got) != expected {
 					t.Errorf("read %q = %q, %v", file, got, err)
 				}
+			}
+		})
+	}
+}
+
+// Third-party reparse tags that no file system filter handles. Bit 29 marks a
+// name surrogate and bit 28 lets a directory with the tag hold entries.
+const (
+	testSurrogateTag        = 0x20000042
+	testNonLinkFileTag      = 0x00000042
+	testNonLinkDirectoryTag = 0x10000042
+)
+
+// setTestReparsePoint writes reparse data to an existing entry, which needs no
+// elevation for mount points and third-party tags. remove is the header that
+// deletes the data again, so that t.TempDir can remove the entry.
+func setTestReparsePoint(t *testing.T, path string, data, remove []byte) {
+	t.Helper()
+	control := func(code uint32, buffer []byte) error {
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		handle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(handle)
+		var returned uint32
+		return windows.DeviceIoControl(handle, code, &buffer[0], uint32(len(buffer)), nil, 0, &returned, nil)
+	}
+	if err := control(windows.FSCTL_SET_REPARSE_POINT, data); err != nil {
+		t.Fatalf("set the reparse point %q: %v", path, err)
+	}
+	t.Cleanup(func() {
+		if err := control(windows.FSCTL_DELETE_REPARSE_POINT, remove); err != nil {
+			t.Errorf("delete the reparse point %q: %v", path, err)
+		}
+	})
+}
+
+func setTestTag(t *testing.T, path string, tag uint32) string {
+	t.Helper()
+	// REPARSE_GUID_DATA_BUFFER: tag, data length, reserved, GUID, data.
+	data := make([]byte, 28)
+	binary.LittleEndian.PutUint32(data, tag)
+	binary.LittleEndian.PutUint16(data[4:], 4)
+	data[8] = 1
+	remove := append([]byte(nil), data[:24]...)
+	binary.LittleEndian.PutUint16(remove[4:], 0)
+	setTestReparsePoint(t, path, data, remove)
+	return path
+}
+
+// setTestMountPoint makes a junction with a raw NT target, which mklink cannot
+// write.
+func setTestMountPoint(t *testing.T, junction, target string) string {
+	t.Helper()
+	if err := os.Mkdir(junction, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16FromString(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	length := (len(name) - 1) * 2
+	// Tag, data length, reserved, the offset and length of the substitute and
+	// print names, and both NUL-terminated names (the print name is empty).
+	data := make([]byte, 16+length+4)
+	binary.LittleEndian.PutUint32(data, windows.IO_REPARSE_TAG_MOUNT_POINT)
+	binary.LittleEndian.PutUint16(data[4:], uint16(len(data)-8))
+	binary.LittleEndian.PutUint16(data[10:], uint16(length))
+	binary.LittleEndian.PutUint16(data[12:], uint16(length+2))
+	for i, c := range name {
+		binary.LittleEndian.PutUint16(data[16+i*2:], c)
+	}
+	remove := make([]byte, 8)
+	binary.LittleEndian.PutUint32(remove, windows.IO_REPARSE_TAG_MOUNT_POINT)
+	setTestReparsePoint(t, junction, data, remove)
+	return junction
+}
+
+// ntDevicePath returns path with its drive letter replaced by the NT device
+// name of the volume, such as \Device\HarddiskVolume3.
+func ntDevicePath(t *testing.T, path string) string {
+	t.Helper()
+	drive, err := windows.UTF16PtrFromString(filepath.VolumeName(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := make([]uint16, windows.MAX_PATH)
+	if _, err := windows.QueryDosDevice(drive, &device[0], uint32(len(device))); err != nil {
+		t.Fatal(err)
+	}
+	return windows.UTF16ToString(device) + path[len(filepath.VolumeName(path)):]
+}
+
+// The guard must stop before staging cleanup when it cannot tell where a
+// reparse point leads, and must not stop at a reparse point that is not a link.
+func TestWindowsStagingResolvesReparsePoints(t *testing.T) {
+	const contents = "windows iso"
+	writeFile := func(t *testing.T, path string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	mkdir := func(t *testing.T, path string) string {
+		t.Helper()
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name string
+		// path returns the --iso path from the staging directory and a
+		// directory outside it.
+		path func(t *testing.T, staging, outside string) string
+		// wantError is a part of the expected error; empty accepts the path.
+		wantError string
+	}{
+		{"junction with a device target", func(t *testing.T, staging, outside string) string {
+			return filepath.Join(setTestMountPoint(t, filepath.Join(outside, "device"), ntDevicePath(t, staging)), "windows.iso")
+		}, "cannot resolve the junction"},
+		{"junction with a DosDevices target", func(t *testing.T, staging, outside string) string {
+			return filepath.Join(setTestMountPoint(t, filepath.Join(outside, "dos-devices"), `\DosDevices\`+staging), "windows.iso")
+		}, "cannot resolve the junction"},
+		{"unknown link directory", func(t *testing.T, _, outside string) string {
+			return filepath.Join(setTestTag(t, mkdir(t, filepath.Join(outside, "link")), testSurrogateTag), "windows.iso")
+		}, "cannot resolve the link"},
+		{"unknown link file", func(t *testing.T, _, outside string) string {
+			return setTestTag(t, writeFile(t, filepath.Join(outside, "windows.iso")), testSurrogateTag)
+		}, "cannot resolve the link"},
+		{"junction to staging below a non-link reparse directory", func(t *testing.T, staging, outside string) string {
+			// The tag needs an empty directory, so the junction comes after it.
+			parent := mkdir(t, filepath.Join(outside, "placeholder"))
+			setTestTag(t, parent, testNonLinkDirectoryTag)
+			return filepath.Join(makeTestJunction(t, staging, filepath.Join(parent, "junction")), "windows.iso")
+		}, "uses staging"},
+		{"file below a non-link reparse directory", func(t *testing.T, _, outside string) string {
+			parent := mkdir(t, filepath.Join(outside, "placeholder"))
+			setTestTag(t, parent, testNonLinkDirectoryTag)
+			return writeFile(t, filepath.Join(parent, "windows.iso"))
+		}, ""},
+		{"non-link reparse file", func(t *testing.T, _, outside string) string {
+			return setTestTag(t, writeFile(t, filepath.Join(outside, "windows.iso")), testNonLinkFileTag)
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			staging := filepath.Join(dir, "windows.build")
+			inside := writeFile(t, filepath.Join(staging, "windows.iso"))
+			iso := tc.path(t, staging, mkdir(t, filepath.Join(dir, "outside")))
+			err := protectWindowsStagingInputs(filepath.Join(dir, images.WindowsDir), staging, iso, "")
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("protectWindowsStagingInputs(%q) = %v, want nil", iso, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "--iso path") || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("protectWindowsStagingInputs(%q) = %v, want the --iso %q error", iso, err, tc.wantError)
+			}
+			if got, err := os.ReadFile(inside); err != nil || string(got) != contents {
+				t.Errorf("read %q = %q, %v", inside, got, err)
 			}
 		})
 	}

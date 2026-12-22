@@ -13,7 +13,7 @@
 # Usage: build-image.sh <amd64|arm64> <output-dir> [rootfs-size-mib]
 set -euo pipefail
 
-if [ "$#" -lt 2 ]; then
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
   echo "usage: $0 <amd64|arm64> <output-dir> [rootfs-size-mib]" >&2
   exit 2
 fi

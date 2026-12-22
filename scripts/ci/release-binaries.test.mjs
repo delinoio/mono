@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/release-binaries.sh");
@@ -414,7 +415,11 @@ function fixture(t, { parent = tmpdir(), bash = "bash" } = {}) {
         ...env,
       },
     });
-    if (args[0] === "github-releases" || args[0] === "upload-manifests") {
+    if (
+      args[0] === "github-releases" ||
+      args[0] === "upload-manifests" ||
+      args[0] === "publish"
+    ) {
       assert.deepEqual(readdirSync(childTmp), [], "release scratch remains");
     }
     return {
@@ -783,6 +788,7 @@ test(
       ["build", "cross", "out"],
       ["assemble", "artifacts", "assets"],
       ["github-releases", "assets", "manifests"],
+      ["publish", "assets", "manifests"],
       ["fetch-manifests", "manifests"],
       ["prepare-manifests", "manifests", "assets"],
       ["sign-manifests", "manifests"],
@@ -1693,6 +1699,90 @@ test(
       );
       assert.ok(after.SHA256SUMS);
     });
+  },
+);
+
+test(
+  "assemble leaves every package unchanged when a later package is invalid",
+  { skip },
+  async (t) => {
+    const omit = (path) => (dir) => rmSync(join(dir, path));
+    for (const [label, change, message, omitted = []] of [
+      [
+        "omitted executable",
+        omit("release/ownsand-cli/ownsand-linux-arm64"),
+        /Missing or not a regular file: .*ownsand-linux-arm64/,
+      ],
+      [
+        "nonregular executable",
+        (dir) => {
+          const path = join(dir, "release/ownsand-cli/ownsand-linux-arm64");
+          rmSync(path);
+          mkdirSync(path);
+        },
+        /Missing or not a regular file: .*ownsand-linux-arm64/,
+      ],
+      [
+        "omitted checkout license file",
+        () => {},
+        /Missing or not a regular file: .*LICENSE-APACHE/,
+        ["LICENSE-APACHE"],
+      ],
+      [
+        "unexpected artifact entry",
+        (dir) => write(join(dir, "release/ownsand-cli/extra"), "extra\n"),
+        /contain an unexpected entry: release\/ownsand-cli\/extra/,
+      ],
+      [
+        "unexpected output entry",
+        (dir, assets) => write(join(assets, cli.name, "extra"), "extra\n"),
+        /contains an unexpected or nonregular entry: .*extra/,
+      ],
+    ]) {
+      for (const seeded of [false, true]) {
+        await t.test(
+          `${label}, ${seeded ? "pre-seeded" : "fresh"} output`,
+          (t) => {
+            const f = fixture(t);
+            const dir = artifacts(f);
+            const assets = join(f.dir, "assets");
+            const first = join(assets, agent.name);
+            let before;
+            if (seeded) {
+              const seed = f.run(["assemble", dir, assets]);
+              assert.equal(seed.status, 0, seed.stderr);
+              before = snapshotOf(first);
+              write(
+                join(dir, "release/ownsand-agent/ownsand-agent-linux-amd64"),
+                "changed\n",
+              );
+            }
+            change(dir, assets);
+            let checkout;
+            if (omitted.length > 0) {
+              checkout = licenseCheckout(f, omitted);
+              // The first package stays valid in the copied checkout.
+              for (const file of agent.licenseFiles) {
+                write(join(f.dir, "checkout", file), `${file}\n`);
+              }
+            }
+            const result = f.run(
+              ["assemble", dir, assets],
+              {},
+              undefined,
+              checkout,
+            );
+            assert.equal(result.status, 1, result.stderr);
+            assert.match(result.stderr, message);
+            if (seeded) {
+              assert.deepEqual(snapshotOf(first), before);
+            } else {
+              assert.equal(existsSync(first), false);
+            }
+          },
+        );
+      }
+    }
   },
 );
 
@@ -2745,7 +2835,8 @@ test(
   },
 );
 
-// Runs the steps of `publish-binaries` in their order until one fails.
+// Runs the steps of `publish-binaries` in their order until one fails. The
+// last one is the `publish` step: each release, then its manifest.
 function publish(f, artifactsDir, { binaries, env = {} } = {}) {
   const assets = join(f.dir, "assets");
   const manifests = join(f.dir, "manifests");
@@ -2756,8 +2847,7 @@ function publish(f, artifactsDir, { binaries, env = {} } = {}) {
     [["fetch-manifests", manifests], r2Env],
     [["prepare-manifests", manifests, assets], {}],
     [["sign-manifests", manifests], key],
-    [["github-releases", assets, manifests], {}],
-    [["upload-manifests", manifests], r2Env],
+    [["publish", assets, manifests], r2Env],
   ]) {
     result = f.run(args, { ...stepEnv, ...env }, binaries);
     result.step = args[0];
@@ -2794,7 +2884,7 @@ test(
     const { f, newer, env } = supersededFixture(t);
     const result = publish(f, artifacts(f), { env });
     assert.equal(result.status, 0, `${result.step}: ${result.stderr}`);
-    assert.equal(result.step, "upload-manifests");
+    assert.equal(result.step, "publish");
     assert.deepEqual(createdReleases(result), ["ownsand-cli@0.0.1"]);
     assert.doesNotMatch(result.log, /gh release \S+ ownsand-agent@/);
     // The newer signed manifest and its default stay as they are.
@@ -2846,7 +2936,7 @@ test(
       tagApi(f, "ownsand-cli@0.0.1", { parent: "d".repeat(40) });
       const result = publish(f, artifacts(f), { env });
       assert.notEqual(result.status, 0);
-      assert.equal(result.step, "github-releases");
+      assert.equal(result.step, "publish");
       assert.match(result.stderr, /Tag ownsand-cli@0\.0\.1 is not on/);
       assert.doesNotMatch(result.log, releaseWrites);
     });
@@ -2885,6 +2975,152 @@ test(
   },
 );
 
+// The writes of a `publish` run in log order: a GitHub Release (`release:<tag>`)
+// and the manifest PUTs (`manifest:<object key>`, the signature as
+// `<key>.sig`). Failed PUTs are logged too.
+function publicationOrder(result) {
+  return result.invocations.flatMap(({ command, args }) => {
+    if (command === "gh" && args[0] === "release" && args[1] === "create") {
+      return [`release:${args[2]}`];
+    }
+    if (command === "curl" && args.includes("PUT")) {
+      return [`manifest:${args.at(-1).split("/delino-releases/")[1]}`];
+    }
+    return [];
+  });
+}
+
+test(
+  "publish releases each binary and its manifest before the next binary",
+  { skip },
+  async (t) => {
+    const key = agent.manifestObjectKey;
+    const cases = [
+      // A prerequisite with a manifest, then a dependent without one.
+      [
+        "manifest prerequisite",
+        [agent, cli],
+        [
+          "release:ownsand-agent@0.1.0",
+          `manifest:${key}`,
+          `manifest:${key}.sig`,
+          "release:ownsand-cli@0.0.1",
+        ],
+      ],
+      // A prerequisite without a manifest, then a dependent with one.
+      [
+        "manifest dependent",
+        [cli, agent],
+        [
+          "release:ownsand-cli@0.0.1",
+          "release:ownsand-agent@0.1.0",
+          `manifest:${key}`,
+          `manifest:${key}.sig`,
+        ],
+      ],
+    ];
+    for (const [name, binaries, expected] of cases) {
+      await t.test(name, (t) => {
+        const f = fixture(t);
+        tagApi(f, "ownsand-agent@0.1.0");
+        tagApi(f, "ownsand-cli@0.0.1");
+        const result = publish(f, artifacts(f), { binaries });
+        assert.equal(result.status, 0, `${result.step}: ${result.stderr}`);
+        assert.equal(result.step, "publish");
+        assert.deepEqual(publicationOrder(result), expected);
+        assert.match(result.summary, /## Binary releases/);
+        assert.equal(readFileSync(objectPath(f, key), "utf8").length > 0, true);
+      });
+    }
+  },
+);
+
+test(
+  "publish leaves a dependent without a release when the prerequisite manifest upload fails",
+  { skip },
+  async (t) => {
+    const key = agent.manifestObjectKey;
+    for (const [name, redirected] of [
+      ["manifest", key],
+      ["signature", `${key}.sig`],
+    ]) {
+      await t.test(name, (t) => {
+        const f = fixture(t);
+        tagApi(f, "ownsand-agent@0.1.0");
+        tagApi(f, "ownsand-cli@0.0.1");
+        const result = publish(f, artifacts(f), {
+          env: { STUB_R2_REDIRECT_KEY: redirected },
+        });
+        assert.notEqual(result.status, 0);
+        assert.equal(result.step, "publish");
+        assert.match(
+          result.stderr,
+          new RegExp(
+            `Uploading ${escapeRegExp(redirected)} to the releases bucket returned HTTP 307`,
+          ),
+        );
+        // The prerequisite is public, its dependent is not.
+        assert.deepEqual(createdReleases(result), ["ownsand-agent@0.1.0"]);
+        assert.doesNotMatch(
+          result.log,
+          /^gh release (create|upload|edit|delete) ownsand-cli@/m,
+        );
+        assert.equal(
+          existsSync(join(f.dir, "release-assets/ownsand-cli@0.0.1")),
+          false,
+        );
+      });
+    }
+  },
+);
+
+test(
+  "publish checks every release before its first write and needs the R2 secrets up front",
+  { skip },
+  async (t) => {
+    await t.test("foreign tag of the last binary", (t) => {
+      const f = fixture(t);
+      tagApi(f, "ownsand-agent@0.1.0");
+      tagApi(f, "ownsand-cli@0.0.1", { parent: "d".repeat(40) });
+      const result = publish(f, artifacts(f));
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Tag ownsand-cli@0\.0\.1 is not on/);
+      assert.doesNotMatch(result.log, releaseWrites);
+      assert.deepEqual(manifestWrites(result), []);
+    });
+    await t.test("missing R2 secret", (t) => {
+      const f = fixture(t);
+      tagApi(f, "ownsand-agent@0.1.0");
+      tagApi(f, "ownsand-cli@0.0.1");
+      const result = f.run(
+        ["publish", assembled(f), prepared(f)],
+        { RELEASES_R2_BUCKET: "" },
+        [cli, agent],
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /RELEASES_R2_ACCOUNT_ID is not set/);
+      assert.doesNotMatch(result.log, releaseWrites);
+    });
+  },
+);
+
+test(
+  "publish needs no R2 secret and uploads nothing for a CLI-only release",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    tagApi(f, "ownsand-cli@0.0.1");
+    const result = f.run(
+      ["publish", assembled(f), join(f.dir, "manifests")],
+      {},
+      [cli],
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(createdReleases(result), ["ownsand-cli@0.0.1"]);
+    assert.doesNotMatch(result.log, /^(curl|release-manifest) /m);
+  },
+);
+
 test(
   "prepare-manifests fails when a superseded release leaves nothing to publish or the tool fails",
   { skip },
@@ -2915,9 +3151,7 @@ function deployJob(name) {
     join(root, ".github/workflows/deploy.yml"),
     "utf8",
   ).replaceAll("\r\n", "\n");
-  const job = workflow
-    .split(/^ {2}(?=\S)/m)
-    .find((section) => section.startsWith(`${name}:\n`));
+  const job = workflowJob(workflow, name);
   assert.ok(job, `expected workflow job ${name}`);
   return job;
 }
@@ -3304,9 +3538,8 @@ test("publish-binaries checks the signed manifest before it changes a release", 
     "release-binaries.sh fetch-manifests",
     "release-binaries.sh prepare-manifests",
     "release-binaries.sh sign-manifests",
-    "release-binaries.sh github-releases",
     "actions/upload-artifact@",
-    "release-binaries.sh upload-manifests",
+    "release-binaries.sh publish ",
   ].map(index);
   assert.ok(
     order.every((position) => position >= 0),
@@ -3316,11 +3549,34 @@ test("publish-binaries checks the signed manifest before it changes a release", 
     order,
     [...order].sort((a, b) => a - b),
   );
-  // The release step reads the prepared manifest directory.
+  // The publication step reads the prepared manifest directory.
   assert.match(
-    steps[order[4]],
-    /github-releases "\$RUNNER_TEMP\/assets" "\$RUNNER_TEMP\/manifests"/,
+    steps[order[5]],
+    /publish "\$RUNNER_TEMP\/assets" "\$RUNNER_TEMP\/manifests"/,
   );
+  // One step publishes each release and then its manifest, binary by binary:
+  // separate steps would publish every release before the first upload.
+  const joined = steps.join("\n");
+  assert.doesNotMatch(joined, /release-binaries\.sh github-releases/);
+  assert.doesNotMatch(joined, /release-binaries\.sh upload-manifests/);
+  assert.equal(
+    steps.filter((step) => step.includes("release-binaries.sh publish "))
+      .length,
+    1,
+  );
+});
+
+test("publish-binaries hydrates Git LFS license files in its checkout", () => {
+  const [checkout] = publishSteps();
+  assert.match(checkout, /^uses: actions\/checkout@/);
+  // `assemble` copies the declared license files from this checkout, as the
+  // build jobs do from theirs: a pointer file must not ship as a license.
+  assert.match(checkout, /^ {10}lfs: true$/m);
+  assert.match(checkout, /^ {10}persist-credentials: false$/m);
+  // The same option as in the jobs that read license files.
+  for (const job of ["build-binaries", "build-macos-binaries"]) {
+    assert.match(deployJob(job), /^ {10}lfs: true$/m, job);
+  }
 });
 
 // The value of a step's `if:` key, or undefined when the step has none. Block
@@ -3379,6 +3635,51 @@ function requiresSuccess(condition) {
   );
 }
 
+// Whether a step keeps the job going after its own failure: any
+// `continue-on-error` other than a literal `false`.
+function continuesOnError(step) {
+  const match = step.match(
+    /(?:^|\n {8})(?:continue-on-error|"continue-on-error"|'continue-on-error'):(.*)/,
+  );
+  if (!match) return false;
+  const value = match[1]
+    .replace(/(?:^| )#.*$/, "")
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2");
+  return value !== "false";
+}
+
+// Whether a step only runs after every earlier step of the job succeeded, and
+// no failure of its own is ignored.
+function requiresEarlierSuccess(step) {
+  return requiresSuccess(stepCondition(step)) && !continuesOnError(step);
+}
+
+test("requiresEarlierSuccess accepts the default and rejects ignored failures", () => {
+  const step = (...lines) =>
+    ["name: Publish", ...lines.map((line) => `        ${line}`)].join("\n");
+  for (const lines of [
+    [],
+    ["if: success()"],
+    ["continue-on-error: false"],
+    ["env:", "  A: b", "run: echo continue-on-error: true"],
+  ]) {
+    assert.ok(requiresEarlierSuccess(step(...lines)), lines.join("|"));
+  }
+  for (const lines of [
+    ["if: always()"],
+    ["if: failure()"],
+    ["if: ${{ !cancelled() }}"],
+    ["continue-on-error: true"],
+    ["continue-on-error: ${{ matrix.experimental }}"],
+    ["continue-on-error: 'true'"],
+    ['"continue-on-error": true'],
+    ["if: success()", "continue-on-error: true # keep going"],
+  ]) {
+    assert.ok(!requiresEarlierSuccess(step(...lines)), lines.join("|"));
+  }
+});
+
 test("requiresSuccess rejects conditions that run after a failed step", () => {
   const step = (condition) => `name: Upload\n        ${condition}`;
   for (const condition of [
@@ -3415,15 +3716,25 @@ test("publish-binaries stores the signed manifests before the first R2 upload", 
   const saveAt = index("actions/upload-artifact@");
   const save = steps[saveAt];
   const sign = index("release-binaries.sh sign-manifests");
-  const upload = index("release-binaries.sh upload-manifests");
+  // The `publish` step makes the first GitHub Release and the first R2
+  // upload.
+  const upload = index("release-binaries.sh publish ");
   assert.ok(sign >= 0 && sign < saveAt);
   assert.ok(saveAt < upload);
-  // A failed save must also keep the upload itself from running.
-  assert.ok(requiresSuccess(stepCondition(steps[upload])));
+  // A failed save must also keep the upload itself from running: it has the
+  // default success condition and ignores no failure, and no step between
+  // the save and the upload ignores one either.
+  assert.ok(requiresEarlierSuccess(steps[upload]));
+  assert.doesNotMatch(steps[upload], /always\(\)|continue-on-error/);
+  for (const between of steps.slice(saveAt + 1, upload)) {
+    assert.ok(!continuesOnError(between), between);
+  }
   assert.match(save, /^ {10}path: \$\{\{ runner\.temp \}\}\/manifests$/m);
-  // Only `upload-manifests` writes to the bucket.
+  // Only `publish` writes to the bucket.
   assert.equal(
-    steps.filter((step) => step.includes("upload-manifests")).length,
+    steps.filter((step) =>
+      /upload-manifests|release-binaries\.sh publish /.test(step),
+    ).length,
     1,
   );
   // A failed save stops the job: no `always()`, no ignored missing files.
@@ -3541,7 +3852,9 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
       ["build", "other", "out"],
       // `github-releases` needs the manifest directory as well.
       ["github-releases", "assets"],
-      ["publish", "x"],
+      ["publish", "assets"],
+      ["publish", "assets", "manifests", "extra"],
+      ["other", "assets", "manifests"],
     ]) {
       const result = f.run(args);
       assert.equal(result.status, 2, `${args}: ${result.stderr}`);

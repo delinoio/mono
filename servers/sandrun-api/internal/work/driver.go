@@ -21,6 +21,22 @@ func (e *Engine) SetReconcileDriverObserver(observe func(runnerID string, regist
 	e.observeReconcileDriverDecision = observe
 }
 
+// SetWaitTimerFactory sets a fixture factory for the timers of the driver wait
+// (the pause after a step that the driver retries, such as a rejected
+// transition). The default factory wraps time.NewTimer. Set the factory before
+// starting the engine; a nil factory restores the default.
+func (e *Engine) SetWaitTimerFactory(f WaitTimerFactory) {
+	e.newWaitTimer = f
+}
+
+// waitTimer returns the timer of a driver wait that ends after d.
+func (e *Engine) waitTimer(d time.Duration) WaitTimer {
+	if e.newWaitTimer == nil {
+		return defaultWaitTimer(d)
+	}
+	return e.newWaitTimer(d)
+}
+
 // RunReconciler is the runner reconciler lease component: it starts a
 // driver for every runner that is not ended and keeps them running until ctx
 // ends, then waits for them.
@@ -114,13 +130,13 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 	defer stopFollow()
 	following := false
 	wait := func(d time.Duration) bool {
-		t := time.NewTimer(d)
+		t := e.waitTimer(d)
 		defer t.Stop()
 		select {
 		case <-ctx.Done():
 			return false
 		case <-kick:
-		case <-t.C:
+		case <-t.C():
 		}
 		return true
 	}

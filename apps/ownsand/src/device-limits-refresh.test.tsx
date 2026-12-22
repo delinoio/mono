@@ -51,6 +51,9 @@ interface Limits {
  * flag is set, the corresponding RPC fails with `unavailable`. While
  * `heldSave` holds a promise, a save is applied at once but its response
  * is delivered only after the promise settles, as a delayed response is.
+ * While `heldRead` holds a promise, a read takes its snapshot at once but is
+ * delivered only after the promise settles, so it arrives after a later
+ * commit although it began before it. `readsStarted` counts the reads.
  */
 async function controlPlane(initial: Limits) {
   const mock = createMockTransport();
@@ -67,11 +70,17 @@ async function controlPlane(initial: Limits) {
     failReads: false,
     failSaves: false,
     heldSave: undefined as Promise<void> | undefined,
+    heldRead: undefined as Promise<void> | undefined,
+    readsStarted: 0,
+    readsDelivered: 0,
     saves: [] as DeviceLimitsInput[],
   };
   const transport: Transport = {
     ...mock,
     async unary(method, ...rest) {
+      if (method.name === "GetDevice") {
+        state.readsStarted += 1;
+      }
       if (method.name === "GetDevice" && state.failReads) {
         throw new ConnectError("the device refresh failed", Code.Unavailable);
       }
@@ -84,6 +93,10 @@ async function controlPlane(initial: Limits) {
       const response = await mock.unary(method, ...rest);
       if (method.name === "ReplaceDeviceLimits") {
         await state.heldSave;
+      }
+      if (method.name === "GetDevice") {
+        await state.heldRead;
+        state.readsDelivered += 1;
       }
       return response;
     },
@@ -411,5 +424,106 @@ describe("device limits during a refresh", () => {
       expect(screen.queryByText("Removed")).toBeNull();
     },
     4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a delayed save response keeps newer limits that a read observed and the next save uses them",
+    async () => {
+      const { transport, serverChange, state } = await controlPlane(FIRST);
+      const queryClient = renderDevice(BUILD_BOX, transport);
+      await loaded("4", "4096", "20");
+      await commit("vCPU limit", "5");
+      let release!: () => void;
+      state.heldSave = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      // Another session commits newer limits while the response is late, and
+      // the active query reads them.
+      await serverChange(MOCK_IDS.buildBox, CHANGED);
+      await act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      await waitFor(() => {
+        expect(input("Memory limit (MiB)").value).toBe("6144");
+      }, WAIT);
+
+      state.failReads = true;
+      release();
+      await within(
+        await screen.findByRole("region", { name: "Notifications" }, WAIT),
+      ).findByText("The device limits are saved.", {}, WAIT);
+      await waitFor(() => {
+        expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+      }, WAIT);
+      // The earlier response must not bring the older limits back.
+      expect(input("vCPU limit").value).toBe("6");
+      expect(input("Memory limit (MiB)").value).toBe("6144");
+      expect(input("Disk limit (GiB)").value).toBe("30");
+      expect(effective()).toContain("7");
+
+      state.heldSave = undefined;
+      await commit("Memory limit (MiB)", "9000");
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(2), WAIT);
+      expect(state.saves[1]).toMatchObject({
+        vcpuCount: 6,
+        memoryMib: 9000n,
+        diskGib: 30n,
+        vcpuOvercommitPercent: 125,
+      });
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a read that began before the save committed does not count as newer",
+    async () => {
+      const { transport, state } = await controlPlane(FIRST);
+      const queryClient = renderDevice(BUILD_BOX, transport);
+      await loaded("4", "4096", "20");
+      await commit("vCPU limit", "6");
+
+      // A read takes its snapshot before the save commits, but it arrives
+      // after the commit and before the save response.
+      let releaseRead!: () => void;
+      state.heldRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      const startedBefore = state.readsStarted;
+      void act(async () => {
+        await queryClient.invalidateQueries();
+      });
+      await waitFor(
+        () => expect(state.readsStarted).toBeGreaterThan(startedBefore),
+        WAIT,
+      );
+      let releaseSave!: () => void;
+      state.heldSave = new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+      state.heldRead = undefined;
+      const deliveredBefore = state.readsDelivered;
+      releaseRead();
+      await waitFor(
+        () => expect(state.readsDelivered).toBeGreaterThan(deliveredBefore),
+        WAIT,
+      );
+
+      state.failReads = true;
+      releaseSave();
+      await within(
+        await screen.findByRole("region", { name: "Notifications" }, WAIT),
+      ).findByText("The device limits are saved.", {}, WAIT);
+      // The confirmed limits are newer than the earlier read.
+      expect(input("vCPU limit").value).toBe("6");
+      expect(input("Memory limit (MiB)").value).toBe("4096");
+      expect(input("Disk limit (GiB)").value).toBe("20");
+    },
+    6 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

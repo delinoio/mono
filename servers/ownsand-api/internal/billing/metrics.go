@@ -88,11 +88,11 @@ type metrics struct {
 func newMetrics(provider metric.MeterProvider) *metrics {
 	m := meter(provider)
 	return &metrics{
-		outboxDepth: int64Gauge(m, "ownsand_billing_usage_outbox_depth", "Usage outbox rows that accounts-api has not accepted yet."),
+		outboxDepth: int64Gauge(m, "ownsand_billing_usage_outbox_depth", "Usage outbox rows of the supported (OwnSand) meters that lack a local acknowledgement."),
 		unsupportedDepth: int64Gauge(m, "ownsand_billing_usage_outbox_unsupported_depth",
 			"Unreported usage outbox rows whose meter is not an OwnSand meter; the reporter skips them and keeps them unchanged."),
 		reportLag: float64Gauge(m, "ownsand_billing_usage_report_lag", "s",
-			"Seconds since the end of the oldest window with an unreported outbox row; 0 when every row is reported."),
+			"Seconds since the end of the oldest window of a supported (OwnSand) meter with an outbox row that lacks a local acknowledgement; 0 when none is pending, also when only unsupported-meter rows remain (see ownsand_billing_usage_outbox_unsupported_depth)."),
 		reports:        int64Counter(m, "ownsand_billing_usage_reports", "Outbox rows with a committed acknowledgement, by Accounts result (charged, duplicate or unattributed) or unavailable for rows that acknowledge a prefix before a rejected report."),
 		reportFailures: int64Counter(m, "ownsand_billing_usage_report_failures", "Failed ReportUsage requests, by Connect code."),
 		sealedRows:     int64Counter(m, "ownsand_billing_usage_sealed_rows", "Outbox rows written by window seals, by meter."),

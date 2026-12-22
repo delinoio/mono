@@ -154,7 +154,7 @@
   "credentials.value": "Valor",
   "credentials.showValue": "Mostrar valor",
   "session.endedWithReason": "Encerrada: {reason}",
-  "session.scheduledDeletion": "Será excluída em {time}, a menos que seja retomada",
+  "session.scheduledDeletion": "O sandbox será excluído em {time}, a menos que a sessão seja retomada. A sessão então termina, mas o proprietário ainda pode ler a transcrição.",
   "chat.unsupportedContent": "Conteúdo que o console não pode exibir",
   "chat.originalContent": "Conteúdo original",
   "chat.footnotes.label": "Notas de rodapé",

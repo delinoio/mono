@@ -402,6 +402,24 @@ func TestLedgerFIFOAndDebtPayoff(t *testing.T) {
 	}
 }
 
+// deductionWorkerBudget covers the observation of the staged lock
+// (overlapTimeout) and the deductions after its release (overlapTimeout).
+const deductionWorkerBudget = 2 * overlapTimeout
+
+// startDeductionWorkers starts n workers that each deduct one USD from acct in
+// their own transaction. The workers share one context from t.Context() with
+// the deadline budget, which reaches pool admission, transaction control and
+// the SQL of Deduct. See startWorkerGroup for the cleanup.
+func (f *fixture) startDeductionWorkers(t groupT, acct string, n int, budget time.Duration, unblock func()) *workerGroup[error] {
+	t.Helper()
+	return startWorkerGroup(t, f.t.Context(), n, budget, unblock, func(workerCtx context.Context) error {
+		return f.s.InObservedTx(workerCtx, func(tx pgx.Tx, observations *TxObservations) error {
+			_, err := f.s.Deduct(workerCtx, tx, observations, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
+			return err
+		})
+	})
+}
+
 func TestLedgerConcurrentDeductions(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -414,23 +432,14 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 	f.requirePoolCapacity(2)
 	overlapping := min(deductions, int(f.db.Pool.Config().MaxConns))
 	release := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, acct)
-	var wg sync.WaitGroup
-	errs := make(chan error, deductions)
-	for range deductions {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs <- f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
-				_, err := f.s.Deduct(ctx(), tx, observations, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
-				return err
-			})
-		}()
-	}
+	workers := f.startDeductionWorkers(t, acct, deductions, deductionWorkerBudget, release)
 	f.waitForLockWaiters(overlapping)
 	release()
-	wg.Wait()
-	close(errs)
-	for err := range errs {
+	results := workers.wait(t, "deductions after releasing the account lock")
+	if len(results) != deductions {
+		t.Fatalf("got %d deduction results, want %d", len(results), deductions)
+	}
+	for _, err := range results {
 		if err != nil {
 			t.Fatal(err)
 		}

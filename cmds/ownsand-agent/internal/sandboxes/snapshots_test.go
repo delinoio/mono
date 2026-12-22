@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -56,8 +57,14 @@ func TestPauseResumeAndSnapshot(t *testing.T) {
 	// A sandbox from the snapshot.
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	cmd.Source = &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: snapID}
-	if _, err := e.m.Create(context.Background(), cmd); err != nil {
-		t.Fatal(err)
+	var spec vmruntime.Spec
+	e.rt.onCreate = func(s vmruntime.Spec) { spec = s }
+	created, err := e.m.Create(context.Background(), cmd)
+	if err != nil || created.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("create from snapshot = %v, %v; want RUNNING", created, err)
+	}
+	if spec.Snapshot == nil || spec.Snapshot.SnapshotID != snapID || spec.Snapshot.Dir != filepath.Join(dir, contentDir) {
+		t.Fatalf("runtime snapshot source = %+v, want snapshot %s with content %s", spec.Snapshot, snapID, filepath.Join(dir, contentDir))
 	}
 	// Snapshot records survive a restart.
 	e.restart()

@@ -15,7 +15,7 @@ import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { type FormEvent, useRef, useState } from "react";
-import { invalidateServices } from "../api.ts";
+import { invalidateServices, refreshAuditEventsAfterWrite } from "../api.ts";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -205,10 +205,21 @@ function OwnerActions() {
   const { organizationId, name } = useOrg();
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const roster = useMembers(organizationId);
   const transfer = useMutation(OrganizationService.method.transferOwnership, {
-    onSuccess: () =>
-      invalidateServices(queryClient, OrganizationService, MemberService),
+    // The former owner stays an admin and can open Audit at once, so refresh
+    // the audit events of the organization that the request named.
+    onSuccess: async (_response, request) => {
+      await Promise.all([
+        invalidateServices(queryClient, OrganizationService, MemberService),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          transport,
+          request.organizationId!,
+        ),
+      ]);
+    },
   });
   const remove = useMutation(OrganizationService.method.deleteOrganization);
   const [target, setTarget] = useState<string | null>(null);

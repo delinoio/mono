@@ -588,25 +588,103 @@ func nextStatus(t *testing.T, status <-chan svc.Status) svc.Status {
 	return svc.Status{}
 }
 
-func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
-	prev := startPendingInterval
-	startPendingInterval = 10 * time.Millisecond
-	t.Cleanup(func() { startPendingInterval = prev })
-	release := make(chan struct{})
-	finish := make(chan struct{})
-	h := &handler{run: func(ctx context.Context, _ config.Config) (int, bool) {
-		<-release
-		signalServiceReady(ctx)
-		signalServiceReady(ctx)
-		<-finish
-		return exitOK, false
-	}}
+// awaitRunning reads statuses until the handler reports Running. The budget
+// covers the whole wait: StartPending checkpoints do not restart it.
+func awaitRunning(status <-chan svc.Status, budget time.Duration) (svc.Status, error) {
+	deadline := time.After(budget)
+	for {
+		select {
+		case s := <-status:
+			switch s.State {
+			case svc.StartPending:
+				continue
+			case svc.Running:
+				return s, nil
+			default:
+				return s, fmt.Errorf("status while waiting for Running = %+v", s)
+			}
+		case <-deadline:
+			return svc.Status{}, fmt.Errorf("the service did not report Running within %v", budget)
+		}
+	}
+}
+
+// startHandler runs Execute of a handler with run, and returns its statuses
+// and a channel that closes when Execute returns. The cleanup, also after a
+// failure, calls releaseGates and joins the worker.
+func startHandler(t *testing.T, run func(context.Context, config.Config) (int, bool), releaseGates func()) (<-chan svc.Status, <-chan struct{}) {
+	t.Helper()
+	h := &handler{run: run}
 	status := make(chan svc.Status, 64)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		h.Execute(nil, make(chan svc.ChangeRequest), status)
 	}()
+	t.Cleanup(func() {
+		releaseGates()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case <-done:
+				return
+			case <-status:
+				// Keep a handler that blocks on a status send moving.
+			case <-deadline:
+				t.Error("Execute did not return")
+				return
+			}
+		}
+	})
+	return status, done
+}
+
+// shortenStartPendingInterval makes the handler advance its checkpoint often.
+// Call it before startHandler, so that the interval is restored after the
+// worker is joined.
+func shortenStartPendingInterval(t *testing.T) {
+	t.Helper()
+	prev := startPendingInterval
+	startPendingInterval = 10 * time.Millisecond
+	t.Cleanup(func() { startPendingInterval = prev })
+}
+
+// TestAwaitRunningFailsWhileCheckpointsContinue is the local control of the
+// fixture below: a handler that never signals readiness keeps reporting
+// StartPending, and the wait must still end within its budget.
+func TestAwaitRunningFailsWhileCheckpointsContinue(t *testing.T) {
+	shortenStartPendingInterval(t)
+	release := make(chan struct{})
+	releaseRun := sync.OnceFunc(func() { close(release) })
+	status, _ := startHandler(t, func(context.Context, config.Config) (int, bool) {
+		<-release
+		return exitOK, false
+	}, releaseRun)
+	if s, err := awaitRunning(status, 200*time.Millisecond); err == nil {
+		t.Fatalf("awaitRunning = %+v, want an error without Running", s)
+	}
+	// The checkpoints continue after the budget ended.
+	if s := nextStatus(t, status); s.State != svc.StartPending || s.CheckPoint == 0 {
+		t.Fatalf("status after the failed wait = %+v, want StartPending with an advanced checkpoint", s)
+	}
+}
+
+func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
+	shortenStartPendingInterval(t)
+	release := make(chan struct{})
+	finish := make(chan struct{})
+	releasePreparation := sync.OnceFunc(func() { close(release) })
+	finishRun := sync.OnceFunc(func() { close(finish) })
+	status, done := startHandler(t, func(ctx context.Context, _ config.Config) (int, bool) {
+		<-release
+		signalServiceReady(ctx)
+		signalServiceReady(ctx)
+		<-finish
+		return exitOK, false
+	}, func() {
+		releasePreparation()
+		finishRun()
+	})
 	if s := nextStatus(t, status); s.State != svc.StartPending || s.Accepts != 0 {
 		t.Fatalf("first status = %+v, want StartPending without controls", s)
 	}
@@ -615,19 +693,20 @@ func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {
 	if s := nextStatus(t, status); s.State != svc.StartPending || s.CheckPoint == 0 || s.Accepts != 0 {
 		t.Fatalf("status during preparation = %+v, want StartPending with an advanced checkpoint", s)
 	}
-	close(release)
-	for {
-		s := nextStatus(t, status)
-		if s.State == svc.StartPending {
-			continue
-		}
-		if s.State != svc.Running || s.Accepts != svc.AcceptStop|svc.AcceptShutdown {
-			t.Fatalf("status after readiness = %+v, want Running accepting stop and shutdown", s)
-		}
-		break
+	releasePreparation()
+	s, err := awaitRunning(status, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	close(finish)
-	<-done
+	if s.Accepts != svc.AcceptStop|svc.AcceptShutdown {
+		t.Fatalf("status after readiness = %+v, want Running accepting stop and shutdown", s)
+	}
+	finishRun()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Execute did not return")
+	}
 	for len(status) > 0 {
 		if s := <-status; s.State == svc.Running {
 			t.Fatalf("Running reported twice")

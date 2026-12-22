@@ -16,7 +16,9 @@ option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1
 // content: components never log ExecRequest.command, ExecRequest.env, exec
 // output or file data.
 
-// Kind of a DataFrame payload. Each value names exactly one payload field.
+// Kind of a DataFrame payload. Each value other than
+// DATA_FRAME_KIND_UNSPECIFIED names exactly one payload field.
+// DATA_FRAME_KIND_UNSPECIFIED has no payload field.
 enum DataFrameKind {
   DATA_FRAME_KIND_UNSPECIFIED = 0;
   // Relay only. Opens a relay stream for a grant.
@@ -239,12 +241,18 @@ message WriteFileRequest {
 // Result of one WriteFile call. Also the FILE_WRITE_RESULT frame payload.
 message WriteFileResponse {
   string write_id = 1;
-  // Offset and length of the chunk that this call wrote.
+  // Offset and length of the acknowledged chunk. A retry of a finish for the
+  // same write_id within the retention window returns the original
+  // acknowledgement, so these fields then repeat the range of the original
+  // finish call.
   int64 offset = 2;
   int64 length = 3;
-  // True when the call finished the write and renamed the file into place.
+  // True when the write finished: the file was renamed into place and the
+  // publication succeeded for the write_id. A matching finish retry within the
+  // retention window returns the original acknowledgement, including the final
+  // size_bytes, without writing or publishing again.
   bool finished = 4;
-  // Set when finished is true.
+  // Final file size. Set when finished is true.
   int64 size_bytes = 5;
 }
 

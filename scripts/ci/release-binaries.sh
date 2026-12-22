@@ -21,11 +21,18 @@
 #                                 downloaded artifacts (<artifacts>/release and
 #                                 <artifacts>/signed), adds the license files
 #                                 of the checkout and writes SHA256SUMS.
-#   github-releases <assets> <dir>  publish job, GH_TOKEN: checks each tag, the
-#                                 staged files and the existing assets against
-#                                 the signed manifest in <dir> (after
-#                                 prepare-manifests), then creates or completes
-#                                 its GitHub Release.
+#   publish <assets> <dir>        publish job, GH_TOKEN and RELEASES_R2_*: the
+#                                 publication step. Checks each tag, the staged
+#                                 files and the existing assets against the
+#                                 signed manifest in <dir> (after
+#                                 sign-manifests) before any write. Then, per
+#                                 binary in plan order, creates or completes
+#                                 its GitHub Release and uploads its signed
+#                                 manifest before the next binary's release, so
+#                                 a dependent binary is never public while the
+#                                 manifest of its prerequisite is missing.
+#   github-releases <assets> <dir>  GH_TOKEN: the release half of `publish`
+#                                 alone, with the same checks.
 #   fetch-manifests <dir>         publish job, RELEASES_R2_*: downloads the
 #                                 current manifest and signature.
 #   prepare-manifests <dir> <assets>  publish job, no secrets: adds the
@@ -37,9 +44,9 @@
 #                                 later steps leave its manifest and GitHub
 #                                 Release unchanged.
 #   sign-manifests <dir>          publish job, the signing key only.
-#   upload-manifests <dir>        publish job, RELEASES_R2_*: uploads the
-#                                 manifest and its signature, then checks
-#                                 both public URLs.
+#   upload-manifests <dir>        RELEASES_R2_*: the manifest half of `publish`
+#                                 alone: uploads each manifest and its
+#                                 signature, then checks both public URLs.
 #   has-manifests                 publish job, no secrets: writes
 #                                 `has_manifests=true|false` to GITHUB_OUTPUT,
 #                                 so that the workflow requires the signed
@@ -77,7 +84,7 @@ repo_root="$(CDPATH= cd -- "$here/../.." && pwd)"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 usage() {
-  echo "usage: $0 build <cross|cgo> <out> | sign-macos <in> <out> | assemble <artifacts> <assets> | github-releases <assets> <manifests> | fetch-manifests <dir> | prepare-manifests <dir> <assets> | sign-manifests <dir> | upload-manifests <dir> | has-manifests" >&2
+  echo "usage: $0 build <cross|cgo> <out> | sign-macos <in> <out> | assemble <artifacts> <assets> | github-releases <assets> <manifests> | publish <assets> <manifests> | fetch-manifests <dir> | prepare-manifests <dir> <assets> | sign-manifests <dir> | upload-manifests <dir> | has-manifests" >&2
   exit 2
 }
 
@@ -489,9 +496,19 @@ take() {
   cp -- "$source" "$target"
 }
 
+# Validates every package of the plan before it writes any of them, so a bad
+# input of a later package leaves the output of an earlier one unchanged.
 assemble() {
   local artifacts="$1" assets="$2"
   require_binaries
+  assemble_pass check "$artifacts" "$assets"
+  assemble_pass write "$artifacts" "$assets"
+}
+
+# Checks each planned package. The write pass then copies its files and writes
+# its SHA256SUMS; the check pass changes no output file.
+assemble_pass() {
+  local pass="$1" artifacts="$2" assets="$3"
   local name version dir binary platform asset file entry output inventory status
   local -a executables licenses inventory_dirs notices
   local -A expected_artifacts expected_output
@@ -550,7 +567,7 @@ assemble() {
     # Every planned artifact directory and its parent must be a real,
     # readable directory: a symlink or an unreadable directory would hide or
     # redirect the files that become release assets. Check and inventory the
-    # artifacts before the output receives any file.
+    # artifacts before any output receives a file.
     local -A seen_dirs=()
     for file in "${inventory_dirs[@]}"; do
       [[ -n "${seen_dirs[$file]:-}" ]] && continue
@@ -583,7 +600,7 @@ assemble() {
     rm -f -- "$inventory"
 
     # The inventory rejects extra entries only. Check that every planned
-    # input is a regular file before the output receives any file, so a
+    # input is a regular file before any output receives a file, so a
     # missing or linked executable, notice or license file leaves a fresh
     # output absent and an existing output unchanged.
     for file in "${executables[@]}"; do
@@ -595,6 +612,8 @@ assemble() {
     for file in "${licenses[@]}"; do
       require_regular_file "$repo_root/$file"
     done
+
+    [[ "$pass" == write ]] || continue
 
     mkdir -p -- "$output"
     for file in "${executables[@]}"; do
@@ -769,11 +788,60 @@ check_release_assets() {
   trap - EXIT
 }
 
+# Publishes the GitHub Release of one planned binary. It reads the arrays that
+# the caller declared and `check_release_assets` filled: `listed`,
+# `release_json`, `existing_assets` and `asset_files`. For a version that the
+# signed manifest lists, assets are only added (never overwritten) and the
+# existing ones are reused; any other existing release is completed with the
+# assets of this run, as before.
+publish_release() {
+  local name="$1" version="$2" dir="$3" manifests="$4"
+  local tag="$name@$version" files file missing draft notes
+  if is_superseded "$manifests" "$name"; then
+    echo "::notice::Release $tag is superseded by a newer listed version; leaving it unchanged."
+    echo "- \`$tag\`: not published, the signed manifest lists a newer version" >> "$summary"
+    return 0
+  fi
+  # The list that `check_release_assets` collected and checked.
+  mapfile -t files <<< "${asset_files[$name]}"
+  if [[ -n "${release_json[$name]:-}" ]]; then
+    draft="$(jq -r '.isDraft' <<< "${release_json[$name]}")"
+    if [[ -n "${listed[$name]:-}" ]]; then
+      # The signed manifest records the URLs of this version: keep every
+      # existing asset and add only the missing ones without overwriting.
+      missing=()
+      for file in "${files[@]}"; do
+        if ! grep -Fxq -- "$(basename "$file")" <<< "${existing_assets[$name]:-}"; then
+          missing+=("$file")
+        fi
+      done
+      echo "::notice::Release $tag is listed in the signed manifest; keeping its existing assets."
+      if (( ${#missing[@]} > 0 )); then
+        gh release upload "$tag" --repo "$REPOSITORY" "${missing[@]}" < /dev/null
+      fi
+    else
+      # A rerun after a failed later step, for a version that no signed
+      # manifest lists yet: replace the assets with the ones of this run.
+      echo "::notice::Release $tag exists; uploading its assets again."
+      gh release upload "$tag" --repo "$REPOSITORY" --clobber "${files[@]}" < /dev/null
+    fi
+    if [[ "$draft" == true ]]; then
+      gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest=false < /dev/null
+    fi
+  else
+    notes="Release of \`$name\` $version from $SHA. See [the changelog](https://github.com/$REPOSITORY/blob/$name%40$version/$dir/CHANGELOG.md). Verify the downloads with \`SHA256SUMS\`."
+    # Not the repository's "latest" release: the tags of every package
+    # share one release list.
+    gh release create "$tag" --repo "$REPOSITORY" --verify-tag --title "$tag" \
+      --notes "$notes" --latest=false "${files[@]}" < /dev/null
+  fi
+  echo "- [\`$tag\`](https://github.com/$REPOSITORY/releases/tag/$name%40$version): ${#files[@]} assets" >> "$summary"
+}
+
 # Publishes the GitHub Release of every planned binary. All checks run first:
 # no asset changes before every tag, staged file and existing asset is
-# checked. For a version that the signed manifest lists, assets are only added
-# (never overwritten) and the existing ones are reused; any other existing
-# release is completed with the assets of this run, as before.
+# checked. See `publish_release` for the writes. `publish_binaries` is the
+# step of the workflow; this one publishes the releases alone.
 github_releases() {
   local assets="$1" manifests="$2"
   require_binaries
@@ -781,48 +849,9 @@ github_releases() {
   echo "## GitHub Releases" >> "$summary"
   local -A listed=() release_json=() existing_assets=() asset_files=()
   check_release_assets "$assets" "$manifests"
-  local name version dir binary tag files file missing draft notes
+  local name version dir binary
   while IFS=$'\t' read -r -u 3 name version dir binary; do
-    tag="$name@$version"
-    if is_superseded "$manifests" "$name"; then
-      echo "::notice::Release $tag is superseded by a newer listed version; leaving it unchanged."
-      echo "- \`$tag\`: not published, the signed manifest lists a newer version" >> "$summary"
-      continue
-    fi
-    # The list that `check_release_assets` collected and checked.
-    mapfile -t files <<< "${asset_files[$name]}"
-    if [[ -n "${release_json[$name]:-}" ]]; then
-      draft="$(jq -r '.isDraft' <<< "${release_json[$name]}")"
-      if [[ -n "${listed[$name]:-}" ]]; then
-        # The signed manifest records the URLs of this version: keep every
-        # existing asset and add only the missing ones without overwriting.
-        missing=()
-        for file in "${files[@]}"; do
-          if ! grep -Fxq -- "$(basename "$file")" <<< "${existing_assets[$name]:-}"; then
-            missing+=("$file")
-          fi
-        done
-        echo "::notice::Release $tag is listed in the signed manifest; keeping its existing assets."
-        if (( ${#missing[@]} > 0 )); then
-          gh release upload "$tag" --repo "$REPOSITORY" "${missing[@]}" < /dev/null
-        fi
-      else
-        # A rerun after a failed later step, for a version that no signed
-        # manifest lists yet: replace the assets with the ones of this run.
-        echo "::notice::Release $tag exists; uploading its assets again."
-        gh release upload "$tag" --repo "$REPOSITORY" --clobber "${files[@]}" < /dev/null
-      fi
-      if [[ "$draft" == true ]]; then
-        gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest=false < /dev/null
-      fi
-    else
-      notes="Release of \`$name\` $version from $SHA. See [the changelog](https://github.com/$REPOSITORY/blob/$name%40$version/$dir/CHANGELOG.md). Verify the downloads with \`SHA256SUMS\`."
-      # Not the repository's "latest" release: the tags of every package
-      # share one release list.
-      gh release create "$tag" --repo "$REPOSITORY" --verify-tag --title "$tag" \
-        --notes "$notes" --latest=false "${files[@]}" < /dev/null
-    fi
-    echo "- [\`$tag\`](https://github.com/$REPOSITORY/releases/tag/$name%40$version): ${#files[@]} assets" >> "$summary"
+    publish_release "$name" "$version" "$dir" "$manifests"
   done 3< <(binary_rows)
 }
 
@@ -978,61 +1007,98 @@ sign_manifests() {
   done 3< <(manifest_rows)
 }
 
+# Uploads the signed manifest of one binary, then its signature, and checks
+# both public URLs.
+upload_manifest() {
+  local dir="$1" name="$2" version="$3" key="$4" url="$5"
+  local file suffix public public_url code curl_status reason public_available
+  if is_superseded "$dir" "$name"; then
+    echo "- $name@$version: not uploaded, \`$url\` lists a newer version" >> "$summary"
+    return 0
+  fi
+  for file in manifest.json manifest.json.sig; do
+    if [[ ! -s "$dir/$name/$file" ]]; then
+      echo "::error::$dir/$name/$file is missing; run prepare-manifests and sign-manifests first." >&2
+      exit 1
+    fi
+  done
+  # The manifest first, then its signature: an agent that reads between
+  # the two uploads fails verification and retries with a later update.
+  r2_put "$key" "$dir/$name/manifest.json" application/json || return 1
+  r2_put "$key.sig" "$dir/$name/manifest.json.sig" text/plain || return 1
+  # The updater needs both objects. Public failures only warn because the
+  # uploads succeeded and the CDN can still serve an older response.
+  public="$(mktemp)"
+  public_available=true
+  for suffix in "" .sig; do
+    public_url="$url$suffix"
+    : > "$public"
+    curl_status=0
+    code="$(curl -q -sS --retry 3 -H "Cache-Control: no-cache" -o "$public" -w '%{http_code}' "$public_url" < /dev/null)" || curl_status=$?
+    if (( curl_status != 0 )); then
+      reason="Public response unavailable (curl exit $curl_status)."
+    elif [[ "$code" != 200 ]]; then
+      reason="Public response unavailable (HTTP $code)."
+    elif ! cmp -s "$public" "$dir/$name/manifest.json$suffix"; then
+      reason="Public response bytes do not match the uploaded file."
+    else
+      continue
+    fi
+    public_available=false
+    echo "::warning::$public_url: $reason Check the custom domain of the releases bucket."
+    echo "- $name@$version: \`$public_url\` $reason" >> "$summary"
+  done
+  rm -f "$public"
+  if [[ "$public_available" == true ]]; then
+    echo "- $name@$version: \`$url\` and \`$url.sig\` serve the new manifest and signature" >> "$summary"
+  fi
+}
+
 upload_manifests() {
   local dir="$1"
   require_binaries
   has_manifests || return 0
   require_r2
   echo "## Release manifests" >> "$summary"
-  local name version binary key url file
-  local suffix public public_url code curl_status reason public_available
+  local name version binary key url
   while IFS=$'\t' read -r -u 3 name version binary key url; do
-    if is_superseded "$dir" "$name"; then
-      echo "- $name@$version: not uploaded, \`$url\` lists a newer version" >> "$summary"
-      continue
-    fi
-    for file in manifest.json manifest.json.sig; do
-      if [[ ! -s "$dir/$name/$file" ]]; then
-        echo "::error::$dir/$name/$file is missing; run prepare-manifests and sign-manifests first." >&2
-        exit 1
-      fi
-    done
-    # The manifest first, then its signature: an agent that reads between
-    # the two uploads fails verification and retries with a later update.
-    r2_put "$key" "$dir/$name/manifest.json" application/json || return 1
-    r2_put "$key.sig" "$dir/$name/manifest.json.sig" text/plain || return 1
-    # The updater needs both objects. Public failures only warn because the
-    # uploads succeeded and the CDN can still serve an older response.
-    public="$(mktemp)"
-    public_available=true
-    for suffix in "" .sig; do
-      public_url="$url$suffix"
-      : > "$public"
-      curl_status=0
-      code="$(curl -q -sS --retry 3 -H "Cache-Control: no-cache" -o "$public" -w '%{http_code}' "$public_url" < /dev/null)" || curl_status=$?
-      if (( curl_status != 0 )); then
-        reason="Public response unavailable (curl exit $curl_status)."
-      elif [[ "$code" != 200 ]]; then
-        reason="Public response unavailable (HTTP $code)."
-      elif ! cmp -s "$public" "$dir/$name/manifest.json$suffix"; then
-        reason="Public response bytes do not match the uploaded file."
-      else
-        continue
-      fi
-      public_available=false
-      echo "::warning::$public_url: $reason Check the custom domain of the releases bucket."
-      echo "- $name@$version: \`$public_url\` $reason" >> "$summary"
-    done
-    rm -f "$public"
-    if [[ "$public_available" == true ]]; then
-      echo "- $name@$version: \`$url\` and \`$url.sig\` serve the new manifest and signature" >> "$summary"
-    fi
+    upload_manifest "$dir" "$name" "$version" "$key" "$url"
   done 3< <(manifest_rows)
+}
+
+# The publication step of the workflow. Publishes the binaries one by one in
+# plan order, which lists a binary after its `deploy.needs` prerequisites: the
+# GitHub Release of a binary, then its signed manifest, and only then the
+# release of the next binary. A failed manifest upload therefore stops the run
+# before a dependent binary becomes public. Every check against the signed
+# manifests, the tags and the existing assets runs before the first write, as
+# in `github_releases`, and the R2 secrets are required before it too. The
+# workflow stores the signed manifests before this step, so that a recovery
+# copy exists before the first R2 upload.
+publish_binaries() {
+  local assets="$1" manifests="$2"
+  require_binaries
+  require_env REPOSITORY SHA GH_TOKEN
+  if has_manifests; then
+    require_r2
+  fi
+  echo "## Binary releases" >> "$summary"
+  local -A listed=() release_json=() existing_assets=() asset_files=()
+  check_release_assets "$assets" "$manifests"
+  local name version dir binary key url
+  while IFS=$'\t' read -r -u 3 name version dir binary; do
+    publish_release "$name" "$version" "$dir" "$manifests"
+    key="$(field_of "$name" manifestObjectKey)"
+    # A binary without an update manifest, such as the CLI, has nothing to upload.
+    [[ -n "$key" ]] || continue
+    url="$(field_of "$name" manifestPublicUrl)"
+    upload_manifest "$manifests" "$name" "$version" "$key" "$url"
+  done 3< <(binary_rows)
 }
 
 command="${1:-}"
 case "$command" in
-  build | sign-macos | assemble | prepare-manifests | github-releases) (( $# == 3 )) || usage ;;
+  build | sign-macos | assemble | prepare-manifests | github-releases | publish) (( $# == 3 )) || usage ;;
   fetch-manifests | sign-manifests | upload-manifests) (( $# == 2 )) || usage ;;
   has-manifests) (( $# == 1 )) || usage ;;
   *) usage ;;
@@ -1052,6 +1118,7 @@ case "$command" in
   sign-macos) sign_macos "$2" "$3" ;;
   assemble) assemble "$2" "$3" ;;
   github-releases) github_releases "$2" "$3" ;;
+  publish) publish_binaries "$2" "$3" ;;
   fetch-manifests) fetch_manifests "$2" ;;
   prepare-manifests) prepare_manifests "$2" "$3" ;;
   sign-manifests) sign_manifests "$2" ;;

@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import type { WriteFileRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { describe, expect, test } from "@rstest/core";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
+import { awaitFirstPull } from "./testing/first-pull.ts";
 import { SANDBOX, setup } from "./testing/harness.ts";
 
 const REASON = new Error("caller aborted the write");
@@ -76,11 +77,14 @@ describe("file write from a readable stream of another realm", () => {
         () => "resolved",
         (error) => error,
       );
-    await pulled.promise;
-    expect(pullCount).toBe(1);
-    expect(stream.locked).toBe(true);
-    controller.abort(REASON);
-    expect(await outcome).toBe(REASON);
+    try {
+      await awaitFirstPull(h.clock, pulled.promise, outcome);
+      expect(pullCount).toBe(1);
+      expect(stream.locked).toBe(true);
+    } finally {
+      controller.abort(REASON);
+    }
+    expect(await h.clock.run(outcome, 0)).toBe(REASON);
     expect(stream.locked).toBe(false);
     expect(cancelled).toBe(REASON);
     // No relay request at all: neither AuthorizeRelay nor WriteFile.
