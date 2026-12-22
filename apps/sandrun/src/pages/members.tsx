@@ -224,6 +224,14 @@ export function MembersPage() {
                         }
                       }}
                     >
+                      {/* A role that this console does not offer, such as
+                          one from a newer server, still needs an option.
+                          Otherwise the closed select shows its number. */}
+                      {m.role !== Role.ADMIN && m.role !== Role.MEMBER ? (
+                        <SelectOption value={String(m.role)} disabled>
+                          {t(enumLabel(labels.role, m.role))}
+                        </SelectOption>
+                      ) : null}
                       <SelectOption value={String(Role.ADMIN)}>
                         {t(labels.role[Role.ADMIN])}
                       </SelectOption>

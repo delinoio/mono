@@ -430,8 +430,15 @@ describe.each(LANGUAGES)(
         },
       });
 
-      const roles = await screen.findAllByText(unknown, { selector: ".role" });
-      expect(roles.length).toBeGreaterThan(0);
+      // An owner sees a role select for a member who is not the owner, and it
+      // shows the unknown label instead of the number.
+      const selects = await screen.findAllByRole("combobox", {
+        name: /Ada Park/,
+      });
+      expect(selects[0]!.textContent).toBe(unknown);
+      expect(
+        screen.getAllByText(unknown, { selector: ".role" }).length,
+      ).toBeGreaterThan(0);
     });
 
     test("labels the organization role", async () => {
