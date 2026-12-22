@@ -60,8 +60,11 @@ type fakeAgent struct {
 
 	writeMu sync.Mutex
 
-	mu            sync.Mutex
-	methods       []string
+	mu      sync.Mutex
+	methods []string
+	// promptOrder records, in order, the receipt of each session/prompt and
+	// the completion of each "wait" turn.
+	promptOrder   []string
 	authMethodIDs []string
 	setModes      []string
 	setOptions    []map[string]any
@@ -278,6 +281,7 @@ func (f *fakeAgent) serve() {
 		case "session/prompt":
 			promptCancel = make(chan struct{})
 			f.activeCancel = promptCancel
+			f.promptOrder = append(f.promptOrder, "received "+promptText(m.Params))
 			f.cancelsLeft = 1
 			if promptText(m.Params) == blockUntilTwoCancelsPrompt {
 				f.cancelsLeft = 2
@@ -521,6 +525,10 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		f.reply(id, map[string]any{"stopReason": nil})
 	case "empty stop reason":
 		f.reply(id, map[string]any{"stopReason": ""})
+	case "reply without outcome":
+		f.send(map[string]any{"jsonrpc": "2.0", "id": id})
+	case "error reply":
+		f.replyError(id, -32603, "prompt failed")
 	case "valid stop reason":
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "all-updates":
@@ -620,6 +628,11 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 	case "wait":
 		select {
 		case <-f.release:
+			// Recorded before the reply, so a prompt that the client sends
+			// after it reads the reply is always recorded later.
+			f.mu.Lock()
+			f.promptOrder = append(f.promptOrder, "completed wait")
+			f.mu.Unlock()
 			f.reply(id, map[string]any{"stopReason": "end_turn"})
 		case <-f.exited:
 		}
@@ -647,6 +660,12 @@ func (f *fakeAgent) snapshot() (methods, authIDs, setModes []string, setOptions,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.methods), slices.Clone(f.authMethodIDs), slices.Clone(f.setModes), slices.Clone(f.setOptions), slices.Clone(f.permissions)
+}
+
+func (f *fakeAgent) promptOrderSnapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.promptOrder)
 }
 
 func (f *fakeAgent) requestErrors() []int {

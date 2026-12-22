@@ -280,6 +280,11 @@ describe("capacity after changing the OwnSand link", () => {
       });
       const overview = screen.getByRole("link", "Overview", { exact: true });
       const runners = screen.getByRole("link", "Runners", { exact: true });
+      const acmeLinkId = () =>
+        browser.evaluate(
+          () => window.sandrunOwnSandCapacityFixture!.acmeLinkId() ?? null,
+        );
+      expect(await acmeLinkId()).toBe(MOCK_IDS.ownsandAcmeLink);
 
       await integrations.tap();
       await screen.getByRole("button", "Remove link").tap();
@@ -290,6 +295,7 @@ describe("capacity after changing the OwnSand link", () => {
       await confirm.getByRole("button", "Remove link").tap();
       await expect(screen.getByRole("button", "Link OwnSand")).toBeVisible();
       await waitForDialogExit(browser);
+      expect(await acmeLinkId()).toBeNull();
       await overview.tap();
       await expect(pool.getByText("OwnSand link required")).toBeVisible();
 
@@ -301,6 +307,9 @@ describe("capacity after changing the OwnSand link", () => {
       await link.getByRole("button", "Link", { exact: true }).tap();
       await expect(link).toBeHidden();
       await waitForDialogExit(browser);
+      const replacementLinkId = await acmeLinkId();
+      expect(isUuidV7(replacementLinkId!)).toBe(true);
+      expect(replacementLinkId).not.toBe(MOCK_IDS.ownsandAcmeLink);
 
       await overview.tap();
       await expect(
@@ -418,6 +427,12 @@ describe("capacity after changing the OwnSand link", () => {
     await replace.getByRole("button", "Replace key").tap();
     await expect(replace).toBeHidden();
     await waitForDialogExit(browser);
+    // Replacing the key updates the existing link, so its ID does not change.
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandCapacityFixture!.acmeLinkId() ?? null,
+      ),
+    ).toBe(MOCK_IDS.ownsandAcmeLink);
     await screen.getByRole("link", "Overview", { exact: true }).tap();
     await expect(pool.getByRole("link", "Go to integrations")).toBeVisible();
     await expect(pool.getByRole("button", "Try again")).toHaveCount(0);
@@ -6618,6 +6633,53 @@ describe("runner profiles", () => {
     await expect(edit.getByLabel("Maximum queue wait (minutes)")).toHaveValue(
       "0.005",
     );
+  });
+
+  test("clears the idle TTL error when only the maximum TTL is corrected", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/profiles`);
+    await screen.getByRole("button", "Create runner profile").tap();
+
+    const dialog = screen.getByRole("dialog", "Create a runner profile");
+    const setDuration = async (label: string, value: string) => {
+      await dialog.getByLabel(label).tap();
+      await browser.keyboard.press("ControlOrMeta+A");
+      await browser.keyboard.type(value);
+    };
+    const idleError = dialog.getByText(
+      "The idle TTL must not be longer than the maximum TTL.",
+    );
+    // The name stays blank, so an unrelated error must survive the correction.
+    const nameError = dialog.getByText("Use 1 to 40 lowercase letters", {
+      exact: false,
+    });
+    await setDuration("Idle TTL (minutes)", "60");
+    await setDuration("Maximum TTL (hours)", "0.5");
+    await dialog.getByRole("button", "Create profile").tap();
+    await expect(idleError).toBeVisible();
+    await expect(dialog.getByLabel("Idle TTL (minutes)")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(nameError).toBeVisible();
+
+    // A value that still breaks the comparison keeps the error.
+    await setDuration("Maximum TTL (hours)", "0.75");
+    await expect(idleError).toBeVisible();
+
+    await setDuration("Maximum TTL (hours)", "2");
+    await expect(idleError).toBeHidden();
+    await expect(dialog.getByLabel("Idle TTL (minutes)")).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(nameError).toBeVisible();
+    await app.screenshot("runner-profile-idle-ttl-error-cleared");
   });
 
   for (const mode of ["create", "edit"] as const) {

@@ -136,7 +136,8 @@ func TestConn(t *testing.T) {
 	malformed := append([]error(nil), handler.malformed...)
 	handler.malformed = nil
 	handler.mu.Unlock()
-	if err == nil || len(malformed) != 1 || malformed[0] != err {
+	var reported *ReportedError
+	if !errors.As(err, &reported) || len(malformed) != 1 || malformed[0] != reported.Err {
 		t.Fatalf("%s: Call error = %v, malformed errors = %v", incompleteResponse, err, malformed)
 	}
 

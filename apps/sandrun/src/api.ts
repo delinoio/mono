@@ -239,7 +239,7 @@ export function invalidateAuditEvents(
 }
 
 /**
- * Refreshes the Audit pages of one organization after an API key write. Unlike
+ * Refreshes the Audit pages of one organization after an audited write. Unlike
  * `invalidateAuditEvents`, it first cancels a first Audit read that is still
  * pending with no cached data: invalidation reuses that fetch, which may return
  * the events from before the write and cache them as current. Audit pages of
