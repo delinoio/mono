@@ -299,10 +299,25 @@ export function MembersPage() {
         confirmLabel={t("members.leave")}
         onConfirm={async (opening) => {
           if (!canLeave) return;
-          await removeMember.mutateAsync({ organizationId, userId });
+          // Capture the submitting scope: the response can arrive after the
+          // user opened another organization or transport.
+          const submittedOrganizationId = organizationId;
+          const submittedTransport = transport;
+          await removeMember.mutateAsync({
+            organizationId: submittedOrganizationId,
+            userId,
+          });
+          // The control plane ends the leaving member's queued and started
+          // work, so reset the cached work lists of the submitting scope
+          // before any navigation and also when the user has moved on.
+          const reset = resetWorkLists(
+            queryClient,
+            submittedTransport,
+            submittedOrganizationId,
+          );
           // Refreshing the old route can unmount the confirmation.
           if (opening.isCurrent()) navigate("/");
-          await refresh();
+          await Promise.all([reset, refresh()]);
         }}
       />
     </>
