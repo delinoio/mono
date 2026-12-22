@@ -64,9 +64,8 @@ export class TokenRefreshError extends Error {
 }
 
 /**
- * Reads the HTTP status of the response that the SDK keeps in the `cause` of
- * a `LogtoRequestError`. Read it defensively: the value must be an object
- * with a numeric `status`.
+ * Reads the HTTP status of the response that the SDK error keeps in `cause`.
+ * Read it defensively: the value must be an object with a numeric `status`.
  */
 function responseStatus(cause: unknown): number | undefined {
   if (typeof cause !== "object" || cause === null) return undefined;
@@ -83,21 +82,22 @@ function isTransientHttpStatus(status: number | undefined): boolean {
 
 /**
  * Tells a transient token refresh failure from an ended session. The SDK
- * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
- * `AbortError` or `TimeoutError` when the request times out, and with a
- * `LogtoRequestError`. For a response without an OAuth error body the
- * error code is `http_error_<status>` or `rate_limited`. For a response with
- * an OAuth error body the code is the body code, and the SDK keeps the
- * response in `cause`, so the HTTP status is read from `cause.status`.
- * Server errors (5xx) and rate limits (429) are transient. A missing refresh
- * token (`LogtoClientError`) and an OAuth rejection such as `invalid_grant`
- * (HTTP 400 or 401) mean that the session ended.
+ * rejects with a `TypeError` when `fetch` cannot reach the provider and with an
+ * `AbortError` or `TimeoutError` when the request times out. For a response
+ * that is not OK it rejects with a `LogtoRequestError`, or with a `LogtoError`
+ * when the body is JSON without a string `code` and `message`, such as an
+ * OAuth `{error}` body. Both keep the response in `cause` (the pinned SDK patch
+ * adds it to `LogtoError`), so the HTTP status decides: a rate limit (429) and
+ * a server error (5xx) are transient, whatever the body says. A plain-text
+ * answer also has the code `rate_limited` or `http_error_<status>`. A missing
+ * refresh token (`LogtoClientError`) and an OAuth rejection such as
+ * `invalid_grant` (HTTP 400 or 401) mean that the session ended.
  */
 export function isTransientTokenError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   // `@logto/react` does not export the SDK's error guard, so match the
-  // documented error name. Replace this with the guard when it is exported.
-  if (error.name === "LogtoRequestError") {
+  // documented error names. Replace this with the guard when it is exported.
+  if (error.name === "LogtoRequestError" || error.name === "LogtoError") {
     const { code } = error as Error & { code?: unknown };
     return (
       code === "rate_limited" ||

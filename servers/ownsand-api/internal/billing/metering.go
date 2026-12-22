@@ -262,8 +262,9 @@ func (m *Metering) runReport(ctx context.Context) {
 		case <-m.kick:
 		}
 		// A lease acquisition or seal can interrupt the wait. An instance
-		// without the lease checks again after one Tick. The holder waits
-		// the longer Report interval or until the next row is due.
+		// without the lease, also one that lost it during its pass, checks
+		// again after one Tick. The holder waits the longer Report interval or
+		// until the next row is due.
 		wait := m.timing.Tick
 		if m.held() {
 			wait = m.timing.Report
@@ -280,6 +281,11 @@ func (m *Metering) runReport(ctx context.Context) {
 						wait = min(wait, m.timing.BackoffMin)
 					}
 				}
+			}
+			// The lease can end while the pass runs. The instance then waits
+			// like every other instance without the lease.
+			if !m.held() {
+				wait = m.timing.Tick
 			}
 		}
 		if !timer.Stop() {
@@ -593,10 +599,12 @@ func (m *Metering) Report(ctx context.Context) error {
 	}
 	m.reportMu.Lock()
 	defer m.reportMu.Unlock()
-	m.logUnsupportedOutbox(ctx)
 	// A pass belongs to the lease period in which it started. A later period
-	// of the same instance has its own pass, which the acquisition wakes.
+	// of the same instance has its own pass, which the acquisition wakes. The
+	// epoch is captured before the diagnostic read, which can block while the
+	// lease changes.
 	epoch, _ := m.ownership()
+	m.logUnsupportedOutbox(ctx)
 	for {
 		rows, err := dueRows(ctx, m.db.Pool, m.now(), MaxReportBatch)
 		if err != nil {

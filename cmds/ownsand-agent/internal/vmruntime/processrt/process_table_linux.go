@@ -20,6 +20,40 @@ func workerStopped(ctx context.Context, pid int) (bool, error) {
 	return procThreadsStopped(ctx, pid)
 }
 
+// probeProcess observes pid in /proc. The start time is field 22 of
+// /proc/<pid>/stat, in clock ticks since boot.
+func probeProcess(ctx context.Context, pid int) (processProbe, error) {
+	if err := ctx.Err(); err != nil {
+		return processProbe{}, err
+	}
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		return processProbe{}, errProcUnavailable
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return processProbe{}, nil
+	}
+	if err != nil {
+		return processProbe{}, fmt.Errorf("read stat of PID %d: %w", pid, err)
+	}
+	return parseProcProbe(data)
+}
+
+// parseProcProbe reads the state and the start time from the contents of
+// /proc/<pid>/stat. The fields after the last ')' start at field 3 (state), so
+// the start time (field 22) is the 20th of them.
+func parseProcProbe(data []byte) (processProbe, error) {
+	end := bytes.LastIndexByte(data, ')')
+	if end < 0 {
+		return processProbe{}, errors.New("no command name")
+	}
+	fields := bytes.Fields(data[end+1:])
+	if len(fields) < 20 || len(fields[0]) != 1 {
+		return processProbe{}, errors.New("missing state or start time")
+	}
+	return processProbe{exists: true, dead: fields[0][0] == 'Z' || fields[0][0] == 'X' || fields[0][0] == 'x', start: string(fields[19])}, nil
+}
+
 func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

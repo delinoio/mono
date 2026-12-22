@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { runInNewContext } from "node:vm";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
@@ -547,6 +548,47 @@ describe("file read", () => {
     expect(h.api.callsOf("ReadFile")).toHaveLength(2);
     expect(h.clock.now()).toBeGreaterThanOrEqual(150_000);
   });
+});
+
+describe("a file read attempt that the idle limit cancelled", () => {
+  test.each([
+    { name: "a late end frame", late: [file.end(2)] },
+    { name: "a late chunk", late: [file.chunk(2, "xx")] },
+    { name: "a clean end", late: [] },
+  ])(
+    "$name is not used; the read continues from the delivered offset",
+    async ({ late }) => {
+      const skew = { ms: 0 };
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + skew.ms,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+        yield file.accepted();
+        if (call.index === 0) {
+          yield file.chunk(0, "ab");
+          // The SDK waits for the next frame when the cutoff passes.
+          yield new Sleep(1);
+          skew.ms = Timing.streamIdleMs;
+          yield* late;
+          return;
+        }
+        yield file.chunk(2, "cd");
+        yield file.end(4);
+      });
+      const bytes = await h.clock.run(
+        h.client.sandbox(SANDBOX).readFileBytes("/f"),
+      );
+      expect(text(bytes)).toBe("abcd");
+      const reads = h.api.callsOf("ReadFile");
+      expect(reads).toHaveLength(2);
+      expect(reads[1]!.request).toMatchObject({ offset: 2n });
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+    },
+  );
 });
 
 describe("file read at agent capacity", () => {
@@ -1337,7 +1379,7 @@ describe("file write", () => {
       );
       const remote = await upload(pieces);
       const buffer = foreign<unknown>("Uint8Array.from([8, 9]).buffer");
-      const remoteBuffer = await upload([buffer] as any);
+      const remoteBuffer = await upload([buffer as ArrayBuffer]);
       expect([...remote.bytes]).toEqual([1, 2, 4, 5]);
       expect([...remoteBuffer.bytes]).toEqual([8, 9]);
     });
@@ -1348,8 +1390,39 @@ describe("file write", () => {
         view,
         Buffer.from([5, 6]),
         Uint8Array.from([7]).buffer,
-      ] as any);
+      ]);
       expect([...remote.bytes]).toEqual([1, 2, 3, 5, 6, 7]);
+    });
+
+    test("a typed async generator of mixed pieces uploads every byte", async () => {
+      async function* pieces(): AsyncGenerator<Uint8Array | ArrayBuffer> {
+        yield Uint8Array.of(1, 2);
+        yield Uint8Array.of(3, 4).buffer;
+      }
+      const remote = await upload(pieces());
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+    });
+
+    test("a Node.js stream of array buffers uploads every byte and copies each chunk", async () => {
+      const reused = new ArrayBuffer(2);
+      let pulls = 0;
+      const source = new NodeReadableStream<ArrayBuffer>(
+        {
+          pull(controller) {
+            pulls += 1;
+            if (pulls > 2) return controller.close();
+            // The source reuses its buffer between chunks.
+            new Uint8Array(reused).set(pulls === 1 ? [1, 2] : [3, 4]);
+            controller.enqueue(reused);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const remote = await upload(source);
+      expect([...remote.bytes]).toEqual([1, 2, 3, 4]);
+      expect(remote.finish.sizeBytes).toBe(4n);
+      expect(source.locked).toBe(false);
     });
 
     test("a plain number array is not uploaded as zero bytes", async () => {
@@ -1447,7 +1520,6 @@ describe("file write", () => {
 
     test.each([
       ["a number", 7],
-      ["an ArrayBuffer", Uint8Array.of(1, 2, 3, 4, 5).buffer],
       ["a string", "abc"],
       ["a Uint16Array", new Uint16Array([1, 2, 3])],
       ["null", null],
@@ -1459,7 +1531,7 @@ describe("file write", () => {
         h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
       ).rejects.toThrow(
         new TypeError(
-          "writeFile: every chunk of a readable stream source must be a Uint8Array",
+          "writeFile: every chunk of a readable stream source must be a Uint8Array or an ArrayBuffer",
         ),
       );
       expect(h.api.calls).toHaveLength(0);

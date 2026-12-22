@@ -63,7 +63,7 @@ func (a *app) githubList(ctx context.Context, name string, args []string) error 
 
 func (a *app) githubRunnerGroups(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "installation-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (a *app) githubRunnerGroups(ctx context.Context, name string, args []string
 
 func (a *app) githubSetRunnerGroup(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "installation-id", "github-runner-group-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (a *app) githubSetRunnerGroup(ctx context.Context, name string, args []stri
 
 func (a *app) githubUnlink(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "installation-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

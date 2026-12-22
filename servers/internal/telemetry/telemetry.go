@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/grafana/pyroscope-go"
 	"github.com/prometheus/client_golang/prometheus"
@@ -123,18 +124,28 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	}
 
 	// The SDK retains values with invalid escapes and reports the decode error
-	// through its global error handler. Validate values before resource detection
-	// so startup can fail without logging any part of the setting. The SDK
-	// still decodes valid values and reports entries that have no assignment.
-	// Remove this check when the SDK returns decode errors without the input.
+	// through its global error handler. It also silently drops an attribute with
+	// an empty key, and it keeps a value that decodes to invalid UTF-8, which
+	// makes the Prometheus exporter drop the whole target_info series. Validate
+	// assignments before resource detection so startup can fail without logging
+	// any part of the setting. The SDK still decodes valid values and reports
+	// entries that have no assignment. Remove this check when the SDK returns
+	// these errors without the input.
 	attrs := strings.TrimSpace(os.Getenv(envResourceAttributes))
 	for entry := range strings.SplitSeq(attrs, ",") {
-		_, value, found := strings.Cut(entry, "=")
+		key, value, found := strings.Cut(entry, "=")
 		if !found {
 			continue
 		}
-		if _, err := url.PathUnescape(strings.TrimSpace(value)); err != nil {
+		if strings.TrimSpace(key) == "" {
+			return nil, errors.New(envResourceAttributes + " contains an empty attribute key")
+		}
+		decoded, err := url.PathUnescape(strings.TrimSpace(value))
+		if err != nil {
 			return nil, errors.New(envResourceAttributes + " contains invalid percent encoding")
+		}
+		if !utf8.ValidString(decoded) {
+			return nil, errors.New(envResourceAttributes + " contains a value that is not valid UTF-8")
 		}
 	}
 
@@ -334,8 +345,12 @@ const (
 
 func logFailure(logger *slog.Logger, event string, err error) {
 	if err != nil {
-		logger.Error(event, slog.String("error_class", string(classifyFailure(err))))
+		logFailureClass(logger, event, classifyFailure(err))
 	}
+}
+
+func logFailureClass(logger *slog.Logger, event string, class failureClass) {
+	logger.Error(event, slog.String("error_class", string(class)))
 }
 
 func classifyFailure(err error) failureClass {

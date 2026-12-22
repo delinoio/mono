@@ -754,6 +754,55 @@ func TestClaudeOrchestratorRestart(t *testing.T) {
 	})
 }
 
+// TestClaudeWatchCanceledBeforeLaunch: a watch that ends after the local
+// setup and before the launch starts no orchestrator and releases the run
+// directory, which the watch removes only after the hook listener has closed.
+func TestClaudeWatchCanceledBeforeLaunch(t *testing.T) {
+	t.Parallel()
+	orch := claudefake.New(t)
+	entered := make(chan string, 1)
+	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, StopTimeout: time.Second,
+		BeforeStart: func(ctx context.Context, runDir string) {
+			select {
+			case entered <- runDir:
+			default:
+			}
+			<-ctx.Done()
+		},
+	}})
+	integrationID := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
+		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
+		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
+		Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: claudeEnvKey}},
+	})
+	profileID := w.createProfile(t, agentProfileProto("claude-agents", integrationID, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
+	var runDir string
+	select {
+	case runDir = <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watch did not finish its local setup")
+	}
+	// Lstat: the hook is a link to a binary that the test host does not have.
+	if _, err := os.Lstat(filepath.Join(runDir, "hooks", claude.HookName)); err != nil {
+		t.Fatal(err)
+	}
+	// Deleting the last profile cancels the watch, which releases BeforeStart.
+	if _, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(context.Background(), connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the run directory is removed", func() bool {
+		_, err := os.Stat(runDir)
+		return os.IsNotExist(err)
+	})
+	if procs := orch.Procs(); len(procs) != 0 {
+		t.Fatalf("%d orchestrators started after the watch ended", len(procs))
+	}
+	if logs := w.env.Logs.String(); !strings.Contains(logs, `"msg":"claude_orchestrator_start_canceled"`) || strings.Contains(logs, `"msg":"claude_orchestrator_started"`) {
+		t.Fatal("the canceled launch is not logged as canceled")
+	}
+}
+
 // TestClaudeOrganizationDeletion: deleting the organization stops the
 // orchestrator and ends the queued request.
 func TestClaudeOrganizationDeletion(t *testing.T) {

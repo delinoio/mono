@@ -172,7 +172,10 @@ export class ConsumerHold {
  * stream's timers and listeners are released even if nobody resumes the
  * generator. A caller abort releases them the same way while an event is
  * held. The first claim of an unclaimed `hold` at or after the idle cutoff
- * ends the attempt with the idle error instead of pausing the clock.
+ * ends the attempt with the idle error instead of pausing the clock. After the
+ * idle limit cancelled the call, the stream delivers no further frame and does
+ * not report a clean end as normal, unless a terminal event was already
+ * delivered: it throws `StreamIdleError`.
  */
 export async function* watchedRelayStream<T>(
   ctx: OperationContext,
@@ -191,6 +194,8 @@ export async function* watchedRelayStream<T>(
   let idleFired = false;
   // The last event that the stream yielded was a terminal event.
   let terminalYielded = false;
+  // The consumer received a terminal event and resumed the stream.
+  let terminalDelivered = false;
   // The idle clock is paused while the consumer holds an event.
   const isHeld = () => holding && (hold === undefined || hold.active);
   // Ends the attempt with the idle error. Both the watcher and the activity
@@ -353,6 +358,12 @@ export async function* watchedRelayStream<T>(
           call.abort(expired);
           throw expired;
         }
+        // A receive that was already in progress when the idle limit cancelled
+        // the call can still end cleanly. That end is not a rotation. A caller
+        // that already has the terminal event lost nothing.
+        if (idleFired && !terminalDelivered && !callerSignal?.aborted) {
+          throw new StreamIdleError("relay stream idle limit reached");
+        }
         return;
       }
       // A frame that arrives after the caller cancelled is discarded for
@@ -371,6 +382,14 @@ export async function* watchedRelayStream<T>(
           call.abort(error);
           throw error;
         }
+      }
+      // The receive can also resolve with a frame after the idle limit
+      // cancelled the call. The attempt has ended, so the frame is discarded,
+      // also a terminal event: recovery continues from the delivered offsets.
+      if (idleFired) {
+        throw new StreamIdleError("relay stream idle limit reached");
+      }
+      if (acceptanceBound && !stopDeadline.signal.aborted) {
         if (acceptanceBound.isAccepted(result.value)) {
           // Pause the recovery clock at the check that proved acceptance was
           // timely. The consumer's own `pause()` runs after an unknown
@@ -382,6 +401,7 @@ export async function* watchedRelayStream<T>(
       holding = true;
       terminalYielded = isTerminal?.(result.value) === true;
       yield result.value;
+      terminalDelivered ||= terminalYielded;
       terminalYielded = false;
       holding = false;
       // A consumer that released the hold already restarted the idle clock at

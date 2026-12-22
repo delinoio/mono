@@ -200,8 +200,14 @@ func TestFileReadFIFOLargeDownloadUsesBoundedChunks(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("FIFO contents differ: got %d bytes, want %d", len(got), len(want))
 	}
-	if res := <-done; res.code != 0 {
-		t.Fatalf("read --to FIFO: %+v", res)
+	// EOF shows only that the command closed the FIFO, not that it returned.
+	select {
+	case res := <-done:
+		if res.code != 0 {
+			t.Fatalf("read --to FIFO: %+v", res)
+		}
+	case <-ctx.Done():
+		t.Fatalf("the command did not end after the FIFO reached EOF: %v", ctx.Err())
 	}
 
 	r.f.mu.Lock()

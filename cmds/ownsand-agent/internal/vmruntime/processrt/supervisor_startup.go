@@ -51,6 +51,9 @@ type supervisorReply struct {
 	PID   int
 	Errno syscall.Errno
 	Error string
+	// Start is the start time of the helper that the process table reports
+	// (see identifiedProcess), or "" when the supervisor could not read it.
+	Start string
 }
 
 // awaitSupervisorReply waits for the first supervisor reply. It returns when

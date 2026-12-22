@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +30,34 @@ type closeFixture struct {
 	// consoleDials counts the dials of the COM1 pipe, which only a console
 	// worker makes.
 	consoleDials atomic.Int32
+	// mu guards gates and workers.
+	mu sync.Mutex
+	// gates are the held hooks of the test. teardown releases them.
+	gates []*gate
+	// workers are the background goroutines that the test started. teardown
+	// joins them through their own done channels, which no assertion reads.
+	workers []fixtureWorker
+}
+
+// closeFixtureJoinTimeout bounds the wait of the teardown for the workers that
+// the test started.
+const closeFixtureJoinTimeout = 10 * time.Second
+
+// gate holds a fake native hook until release. release is idempotent, so the
+// normal path of a test and the teardown of its fixture can both call it.
+type gate struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+// release opens the gate. Only the first call acts.
+func (g *gate) release() { g.once.Do(func() { close(g.ch) }) }
+
+// fixtureWorker is a background goroutine of a fixture. done closes when the
+// goroutine returned.
+type fixtureWorker struct {
+	name string
+	done chan struct{}
 }
 
 // newCloseFixture returns a runtime that Close can run on and a create whose
@@ -71,7 +100,84 @@ func newCloseFixture(t *testing.T, id string) *closeFixture {
 		},
 		startFn: func(*system) error { return nil },
 	}
+	// The cleanups run last in, first out. This one is registered after the
+	// fake setup above and before a test starts a worker, so it runs before
+	// the cleanups that restore the fakes and delete the VM directory: the
+	// workers still use them until they return.
+	t.Cleanup(f.teardown)
 	return f
+}
+
+// newGate returns a gate that the teardown of the fixture releases.
+func (f *closeFixture) newGate() *gate {
+	g := &gate{ch: make(chan struct{})}
+	f.mu.Lock()
+	f.gates = append(f.gates, g)
+	f.mu.Unlock()
+	return g
+}
+
+// holdCreateSystem makes the fake createSystem signal entered and wait for the
+// returned gate. A call that enters after the test returned passes at once,
+// because the teardown released the gate.
+func (f *closeFixture) holdCreateSystem() (entered <-chan struct{}, g *gate) {
+	e := make(chan struct{})
+	g = f.newGate()
+	f.ops.createSystem = func(string, any) (*system, error) {
+		close(e)
+		<-g.ch
+		return f.sys, nil
+	}
+	return e, g
+}
+
+// goWorker runs fn in the background and records its completion for the
+// teardown.
+func (f *closeFixture) goWorker(name string, fn func()) {
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.workers = append(f.workers, fixtureWorker{name: name, done: done})
+	f.mu.Unlock()
+	go func() {
+		defer close(done)
+		fn()
+	}()
+}
+
+// unfinishedWorkers returns the names of the workers that did not return yet.
+func (f *closeFixture) unfinishedWorkers() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var names []string
+	for _, w := range f.workers {
+		select {
+		case <-w.done:
+		default:
+			names = append(names, w.name)
+		}
+	}
+	return names
+}
+
+// teardown releases every held hook, so that a test that returned early frees
+// its create, and then joins the started workers under one bounded wait.
+func (f *closeFixture) teardown() {
+	f.mu.Lock()
+	gates := append([]*gate(nil), f.gates...)
+	workers := append([]fixtureWorker(nil), f.workers...)
+	f.mu.Unlock()
+	for _, g := range gates {
+		g.release()
+	}
+	timeout := time.After(closeFixtureJoinTimeout)
+	for _, w := range workers {
+		select {
+		case <-w.done:
+		case <-timeout:
+			f.t.Errorf("the %s worker did not return after the teardown released the held hooks", w.name)
+			return
+		}
+	}
 }
 
 type createResult struct {
@@ -82,17 +188,24 @@ type createResult struct {
 // create runs createVM in the background.
 func (f *closeFixture) create(ctx context.Context) <-chan createResult {
 	out := make(chan createResult, 1)
-	go func() {
+	f.goWorker("create", func() {
 		v, err := f.r.createVM(ctx, f.spec, f.ops)
 		out <- createResult{v, err}
-	}()
+	})
 	return out
 }
 
 // closeAsync runs Close in the background.
 func (f *closeFixture) closeAsync() <-chan error {
 	out := make(chan error, 1)
-	go func() { out <- f.r.Close() }()
+	f.goWorker("Close", func() { out <- f.r.Close() })
+	return out
+}
+
+// deleteAsync runs Delete in the background.
+func (f *closeFixture) deleteAsync(ctx context.Context) <-chan error {
+	out := make(chan error, 1)
+	f.goWorker("Delete", func() { out <- f.r.Delete(ctx, f.id) })
 	return out
 }
 
@@ -155,18 +268,13 @@ func (f *closeFixture) requireNoVM() {
 
 func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 	f := newCloseFixture(t, "close-held-create")
-	entered, release := make(chan struct{}), make(chan struct{})
-	f.ops.createSystem = func(string, any) (*system, error) {
-		close(entered)
-		<-release
-		return f.sys, nil
-	}
+	entered, release := f.holdCreateSystem()
 	created := f.create(t.Context())
 	waitForSignal(t, entered, "createSystem")
 	closed := f.closeAsync()
 	f.waitClosing()
 	requireBlocked(t, closed, "Close")
-	close(release)
+	release.release()
 	if res := receive(t, created, "createVM"); res.vm != nil || !errors.Is(res.err, context.Canceled) {
 		t.Fatalf("createVM = %v, %v, want nil, context.Canceled", res.vm, res.err)
 	}
@@ -181,10 +289,10 @@ func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 
 func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) {
 	f := newCloseFixture(t, "close-held-start")
-	entered, release := make(chan struct{}), make(chan struct{})
+	entered, release := make(chan struct{}), f.newGate()
 	f.ops.startFn = func(*system) error {
 		close(entered)
-		<-release
+		<-release.ch
 		return nil
 	}
 	created := f.create(t.Context())
@@ -193,7 +301,7 @@ func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) {
 	f.waitClosing()
 	requireBlocked(t, closed, "Close")
 	// The native start succeeds after Close canceled the create.
-	close(release)
+	release.release()
 	if res := receive(t, created, "createVM"); res.vm != nil || !errors.Is(res.err, context.Canceled) {
 		t.Fatalf("createVM = %v, %v, want nil, context.Canceled", res.vm, res.err)
 	}
@@ -229,18 +337,12 @@ func TestCreateAfterCloseIsRejected(t *testing.T) {
 
 func TestDeleteWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 	f := newCloseFixture(t, "delete-held-create")
-	entered, release := make(chan struct{}), make(chan struct{})
-	f.ops.createSystem = func(string, any) (*system, error) {
-		close(entered)
-		<-release
-		return f.sys, nil
-	}
+	entered, release := f.holdCreateSystem()
 	created := f.create(t.Context())
 	waitForSignal(t, entered, "createSystem")
-	deleted := make(chan error, 1)
-	go func() { deleted <- f.r.Delete(t.Context(), f.id) }()
+	deleted := f.deleteAsync(t.Context())
 	requireBlocked(t, deleted, "Delete")
-	close(release)
+	release.release()
 	if res := receive(t, created, "createVM"); res.vm != nil || !errors.Is(res.err, context.Canceled) {
 		t.Fatalf("createVM = %v, %v, want nil, context.Canceled", res.vm, res.err)
 	}
@@ -265,17 +367,12 @@ func TestCloseKeepsVMWhenStopUnconfirmedAndRetrySucceeds(t *testing.T) {
 	// The sweep of Close reopens the system by ID, and the reopened system
 	// does not confirm its exit either.
 	openFakeSystem(t, func() (*system, error) { return fakeSystem(neverExits), nil })
-	entered, release := make(chan struct{}), make(chan struct{})
-	f.ops.createSystem = func(string, any) (*system, error) {
-		close(entered)
-		<-release
-		return f.sys, nil
-	}
+	entered, release := f.holdCreateSystem()
 	created := f.create(t.Context())
 	waitForSignal(t, entered, "createSystem")
 	closed := f.closeAsync()
 	f.waitClosing()
-	close(release)
+	release.release()
 	if res := receive(t, created, "createVM"); res.vm != nil || !errors.Is(res.err, context.Canceled) {
 		t.Fatalf("createVM = %v, %v, want nil, context.Canceled", res.vm, res.err)
 	}
@@ -346,4 +443,115 @@ func TestStartConsolePublishedWorkerEndsWithStop(t *testing.T) {
 		t.Fatalf("stopVM = %v", err)
 	}
 	waitForSignal(t, done, "console worker")
+}
+
+// runTeardownScenario runs body in a subtest, so the cleanups of its fixture
+// run before this function returns. It returns the fixture to inspect after
+// the teardown.
+func runTeardownScenario(t *testing.T, body func(t *testing.T, f *closeFixture)) *closeFixture {
+	t.Helper()
+	// A skip inside the subtest does not skip this test: t.Run still returns
+	// true and f stays nil. Skip here, in the parent, before the subtest runs.
+	skipWithoutHCS(t)
+	var f *closeFixture
+	ok := t.Run("scenario", func(t *testing.T) {
+		f = newCloseFixture(t, "teardown-scenario")
+		body(t, f)
+	})
+	if !ok {
+		t.Fatal("the teardown scenario failed")
+	}
+	if f == nil {
+		t.Fatal("the teardown scenario did not create a fixture")
+	}
+	return f
+}
+
+// requireWorkersJoined checks that the teardown of the fixture joined every
+// started worker.
+func requireWorkersJoined(t *testing.T, f *closeFixture, want int) {
+	t.Helper()
+	f.mu.Lock()
+	started := len(f.workers)
+	f.mu.Unlock()
+	if started != want {
+		t.Fatalf("%d workers started, want %d", started, want)
+	}
+	if left := f.unfinishedWorkers(); len(left) != 0 {
+		t.Fatalf("the teardown left workers running: %v", left)
+	}
+}
+
+func TestCloseFixtureTeardownFreesHeldCreateAndCloseOnEarlyExit(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		entered, _ := f.holdCreateSystem()
+		f.create(t.Context())
+		waitForSignal(t, entered, "createSystem")
+		f.closeAsync()
+		f.waitClosing()
+		// The test returns here, as after a failed assertion, before it releases
+		// the held create.
+	})
+	requireWorkersJoined(t, f, 2)
+}
+
+func TestCloseFixtureTeardownFreesHeldCreateAndDeleteOnEarlyExit(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		entered, _ := f.holdCreateSystem()
+		f.create(t.Context())
+		waitForSignal(t, entered, "createSystem")
+		f.deleteAsync(t.Context())
+	})
+	requireWorkersJoined(t, f, 2)
+}
+
+func TestCloseFixtureTeardownFreesHeldNativeStartOnEarlyExit(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		entered, release := make(chan struct{}), f.newGate()
+		f.ops.startFn = func(*system) error {
+			close(entered)
+			<-release.ch
+			return nil
+		}
+		f.create(t.Context())
+		waitForSignal(t, entered, "native start")
+		f.closeAsync()
+		f.waitClosing()
+	})
+	requireWorkersJoined(t, f, 2)
+}
+
+func TestCloseFixtureTeardownAfterNormalRelease(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		entered, release := f.holdCreateSystem()
+		created := f.create(t.Context())
+		waitForSignal(t, entered, "createSystem")
+		closed := f.closeAsync()
+		f.waitClosing()
+		release.release()
+		receive(t, created, "createVM")
+		receive(t, closed, "Close")
+		// The teardown calls the same release again.
+	})
+	requireWorkersJoined(t, f, 2)
+}
+
+func TestCloseFixtureTeardownWithoutShutdownWorker(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		entered, _ := f.holdCreateSystem()
+		f.create(t.Context())
+		waitForSignal(t, entered, "createSystem")
+		// The test returns before it starts Close or Delete.
+	})
+	requireWorkersJoined(t, f, 1)
+}
+
+func TestCloseFixtureTeardownBeforeHookEnters(t *testing.T) {
+	f := runTeardownScenario(t, func(t *testing.T, f *closeFixture) {
+		// The test returns before the create reached the hook, so the hook can
+		// enter after the teardown released the gate.
+		f.holdCreateSystem()
+		f.create(t.Context())
+	})
+	requireWorkersJoined(t, f, 1)
 }

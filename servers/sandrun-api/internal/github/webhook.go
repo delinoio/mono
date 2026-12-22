@@ -773,9 +773,10 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 // request can be inserted until tx ends. The runner is needed when the other
 // eligible idle runners of the pool number fewer than the queued requests, so
 // that the runners that remain after its removal still cover the demand. A
-// runner with a surplus claim or a removed GitHub registration is not
-// eligible: it cannot take a queued job, as the dispatcher's coverage rules
-// say. The runner itself is never counted, so its own removal marker, which a
+// runner with a surplus claim, a removed GitHub registration, a registration
+// in a former runner group or one with a former profile label is not eligible:
+// it cannot take a queued job of the current group and label, as the
+// dispatcher's coverage rules say. The runner itself is never counted, so its own removal marker, which a
 // first reclaim round commits, does not change the outcome of the second
 // round. A runner that is gone or not idle is not needed here: the caller's
 // idle check decides on it. A runner whose own removal marker and GitHub runner
@@ -818,7 +819,8 @@ func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Ins
 			  AND r.request_id IS NULL AND r.state = ANY($4)
 			  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
 			  AND NOT EXISTS (SELECT FROM github_runners g
-				WHERE g.runner_id = r.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL)),
+				WHERE g.runner_id = r.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL)
+			  AND NOT runner_group_stale(r.runner_id) AND NOT runner_label_stale(r.runner_id)),
 		(SELECT count(*) FROM requests
 			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $5)`,
 		orgID, profileID, pool, surplusIdleStates, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED), runnerID).Scan(&others, &queued)

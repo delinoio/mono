@@ -2211,6 +2211,14 @@ func (c *checkpointConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+// pipelinedProbeHead and pipelinedBadHead are the fixture of the pipelined 417
+// checkpoints: the heads of /probe and of /bad, which carries an unsupported
+// Expect header.
+const (
+	pipelinedProbeHead = "GET /probe HTTP/1.1\r\nHost: t\r\n\r\n"
+	pipelinedBadHead   = "GET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
+)
+
 // pipelinedRejectionCheckpoints serves the pipelined 417 scenario of
 // TestHandlerResponseBytesAreNeverARejection and returns the log snapshots of
 // the two writes that start a 417 response: the handler's own body, flushed
@@ -2218,7 +2226,12 @@ func (c *checkpointConn) Write(p []byte) (int, error) {
 // pipelined request. When clearAtHandlerReturn is set, the server ends the
 // response at handler return, which is the regression that the checkpoints
 // must detect.
-func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn bool) []string {
+//
+// The first read of the connection below the observer returns both heads, so
+// the observer has queued /bad before the /probe handler starts, whatever the
+// TCP read boundaries are. When split is set, the reads below that first read
+// return /probe and /bad in separate chunks, which it merges.
+func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn, split bool) []string {
 	t.Helper()
 	checkpoints := &writeCheckpoints{}
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -2239,8 +2252,12 @@ func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn bool) []st
 		}
 		_, _ = io.WriteString(w, expectationFailedResponse)
 	}
+	const request = pipelinedProbeHead + pipelinedBadHead
 	addr, logs, _ := serveObservedClosing(t, handler, nil, func(l net.Listener) net.Listener {
-		checkpoints.Listener = l
+		if split {
+			l = splitListener{Listener: l, limit: len(pipelinedProbeHead)}
+		}
+		checkpoints.Listener = firstReadListener{Listener: l, want: len(request)}
 		return checkpoints
 	}, nil)
 	checkpoints.setLogs(logs)
@@ -2250,7 +2267,6 @@ func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn bool) []st
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	request := "GET /probe HTTP/1.1\r\nHost: t\r\n\r\nGET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	if _, err := io.WriteString(conn, request); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -2277,29 +2293,68 @@ func pipelinedRejectionViolations(snapshots []string) []string {
 	if got := strings.Count(rejection, `"msg":"http_request"`); got != 2 {
 		violations = append(violations, fmt.Sprintf("at the 417 write: http_request records = %d, want 2", got))
 	}
-	if got := strings.Count(rejection, `"path":"/bad","status":417`); got != 1 {
+	if got := strings.Count(rejection, pipelinedBadRecord); got != 1 {
 		violations = append(violations, fmt.Sprintf("at the 417 write: 417 records = %d, want exactly 1", got))
 	}
 	return violations
 }
 
+// pipelinedBadRecord is the part of the /bad record that identifies its path
+// and its 417 status.
+const pipelinedBadRecord = `"path":"/bad","status":417`
+
+// pipelinedEarlyClaimDeviations lists how the snapshots of the control differ
+// from the exact early claim of a response that ends at handler return: both
+// 417 writes were observed, the /bad 417 record is already present at the
+// handler's body write, and the rejection write leaves that count at one.
+// Anything else, such as a missing write, is not the regression that the
+// control stands for and must fail it.
+func pipelinedEarlyClaimDeviations(snapshots []string) []string {
+	if len(snapshots) != 2 {
+		return []string{fmt.Sprintf("got %d writes that start a 417, want 2", len(snapshots))}
+	}
+	var deviations []string
+	body, rejection := snapshots[0], snapshots[1]
+	if got := strings.Count(body, pipelinedBadRecord); got != 1 {
+		deviations = append(deviations, fmt.Sprintf("at the body write: /bad 417 records = %d, want 1 (the early claim)", got))
+	}
+	if got := strings.Count(rejection, pipelinedBadRecord); got != 1 {
+		deviations = append(deviations, fmt.Sprintf("at the 417 write: /bad 417 records = %d, want the early claim to stay at 1", got))
+	}
+	return deviations
+}
+
 // TestPipelinedRejectionIsClaimedByTheRejectionWrite shows which outbound write
 // triggers the rejection claim in the pipelined 417 case. The control ends the
-// response at handler return, and the same assertions must then fail, which
-// proves that the checkpoints can tell the two writes apart.
+// response at handler return, and the checkpoints must then show the early
+// claim at the handler's body write, which proves that they can tell the two
+// writes apart. Both cases run with the heads in one read and in separate
+// chunks, which the fixture merges before the observer sees them.
 func TestPipelinedRejectionIsClaimedByTheRejectionWrite(t *testing.T) {
-	t.Run("claims at the 417 write only", func(t *testing.T) {
-		for _, v := range pipelinedRejectionViolations(pipelinedRejectionCheckpoints(t, false)) {
-			t.Error(v)
+	for _, split := range []bool{false, true} {
+		name := "heads as TCP delivers them"
+		if split {
+			name = "heads in separate chunks"
 		}
-	})
-	t.Run("control: clearing responding at handler return is detected", func(t *testing.T) {
-		violations := pipelinedRejectionViolations(pipelinedRejectionCheckpoints(t, true))
-		if len(violations) == 0 {
-			t.Fatal("the checkpoints did not detect a response that ends at handler return")
-		}
-		t.Logf("detected: %v", violations)
-	})
+		t.Run(name, func(t *testing.T) {
+			t.Run("claims at the 417 write only", func(t *testing.T) {
+				for _, v := range pipelinedRejectionViolations(pipelinedRejectionCheckpoints(t, false, split)) {
+					t.Error(v)
+				}
+			})
+			t.Run("control: clearing responding at handler return is detected", func(t *testing.T) {
+				snapshots := pipelinedRejectionCheckpoints(t, true, split)
+				for _, v := range pipelinedEarlyClaimDeviations(snapshots) {
+					t.Error(v)
+				}
+				// The same snapshots must fail the normal assertions at the body
+				// write, so the control cannot pass for an unrelated reason.
+				if len(snapshots) == 2 && !strings.Contains(strings.Join(pipelinedRejectionViolations(snapshots), "\n"), "the 417 of the pipelined request is already logged") {
+					t.Error("the checkpoints did not detect a response that ends at handler return")
+				}
+			})
+		})
+	}
 }
 
 // TestObservedHTTP10ExpectationFailedWithoutKeepAlives sends an HTTP/1.0
@@ -2466,6 +2521,9 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 		handlerClose bool
 		// request is written to the connection in one write.
 		request string
+		// splitAt, when positive, caps the reads below the first-read fixture
+		// at that many bytes, so that the heads arrive in separate chunks.
+		splitAt int
 		// statuses is the number of 417 status lines the client must read.
 		statuses int
 		records  []requestRecord
@@ -2474,6 +2532,14 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			name:         "handler 417 with Connection close logs only the handler's request",
 			handlerClose: true,
 			request:      teapot + missing,
+			statuses:     1,
+			records:      []requestRecord{{Path: "/teapot", Status: 417, Bytes: 0}},
+		},
+		{
+			name:         "handler 417 with Connection close and heads in separate chunks logs only the handler's request",
+			handlerClose: true,
+			request:      teapot + missing,
+			splitAt:      len(teapot),
 			statuses:     1,
 			records:      []requestRecord{{Path: "/teapot", Status: 417, Bytes: 0}},
 		},
@@ -2507,7 +2573,12 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 					w.Header().Set("Connection", "close")
 				}
 				w.WriteHeader(http.StatusExpectationFailed)
-			}, nil, gate.wrap)
+			}, nil, func(l net.Listener) net.Listener {
+				if tc.splitAt > 0 {
+					l = splitListener{Listener: l, limit: tc.splitAt}
+				}
+				return gate.wrap(l)
+			})
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)

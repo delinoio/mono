@@ -5,11 +5,13 @@ package hcsrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/validate"
 )
 
@@ -209,5 +211,78 @@ func TestCheckFixedVHDDiskGiB(t *testing.T) {
 	}
 	if err := checkFixedVHDDiskGiB(2041); err == nil {
 		t.Fatal("2041 GiB accepted")
+	}
+}
+
+// writeTestFixedVHD writes a fixed VHD whose data holds dataBytes and whose
+// footer records dataBytes as its virtual capacity.
+func writeTestFixedVHD(t *testing.T, path string, dataBytes int64) {
+	t.Helper()
+	data := make([]byte, dataBytes)
+	copy(data, "snapshot data")
+	footer := newVHDFooter(dataBytes, time.Unix(0, 0), [16]byte{1})
+	if err := os.WriteFile(path, append(data, footer...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFixedVHDCapacityExcludesFooter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk.vhd")
+	writeTestFixedVHD(t, path, 1<<20)
+	if got, err := fixedVHDCapacity(path); err != nil || got != 1<<20 {
+		t.Fatalf("fixedVHDCapacity = %d, %v, want %d without the footer", got, err, 1<<20)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != 1<<20+vhdFooterSize {
+		t.Fatalf("test VHD size = %v, %v", info, err)
+	}
+}
+
+func TestFixedVHDCapacityRejectsDamagedFiles(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.vhd")
+	writeTestFixedVHD(t, valid, 1<<20)
+	raw, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailing := filepath.Join(dir, "trailing.vhd")
+	if err := os.WriteFile(trailing, append(raw, 0), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	short := filepath.Join(dir, "short.vhd")
+	if err := os.WriteFile(short, raw[:100], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"trailing byte": trailing, "shorter than footer": short, "missing": filepath.Join(dir, "missing.vhd"), "directory": dir} {
+		if _, err := fixedVHDCapacity(path); err == nil {
+			t.Errorf("%s: fixedVHDCapacity succeeded", name)
+		}
+		if err := checkSnapshotVHDCapacity(path, 1); err == nil || errors.Is(err, vmruntime.ErrUnsupported) {
+			t.Errorf("%s: checkSnapshotVHDCapacity = %v, want a plain error", name, err)
+		}
+	}
+}
+
+// A VHD of 1 MiB needs 1 GiB: the check rounds the virtual capacity up to
+// whole GiB and compares only the data, not the 512-byte footer.
+func TestCheckSnapshotVHDCapacity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disk.vhd")
+	writeTestFixedVHD(t, path, 1<<20)
+	err := checkSnapshotVHDCapacity(path, 0)
+	sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err)
+	if !ok || !errors.Is(err, vmruntime.ErrUnsupported) || sizeErr.Kind != vmruntime.DiskSizeSnapshot ||
+		sizeErr.RequiredGiB != 1 || sizeErr.RequestedGiB != 0 {
+		t.Fatalf("below capacity = %v, want a snapshot DiskSizeError for 1 GiB required and 0 requested", err)
+	}
+	for _, gib := range []int64{1, 2} {
+		if err := checkSnapshotVHDCapacity(path, gib); err != nil {
+			t.Fatalf("%d GiB request: %v", gib, err)
+		}
+	}
+	// A virtual capacity of exactly 1 GiB plus the 512-byte footer must not
+	// count the footer toward the capacity.
+	if err := vmruntime.CheckSnapshotDiskBytes(1<<30, 1); err != nil {
+		t.Fatalf("exact GiB capacity: %v", err)
 	}
 }

@@ -20,55 +20,70 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
-// Operand names of the commands whose help shows their operands.
-var (
-	sessionDownloadOperands = []string{"session-id", "guest-path", "local-path"}
-	// sessionExecSynopsis is not a plain operand list: the guest command
-	// follows a "--" separator and takes its own arguments.
-	sessionExecSynopsis = "<session-id> -- <command> [arguments]"
-)
-
-// operandSynopses is the single source of the operand synopsis of each
-// command that documents its operands in its help. The help text and the
-// usage errors of the command both read it through commandUsage. A command
-// that is not listed shows only "[flags]".
-var operandSynopses = map[string]string{
-	"session exec":     sessionExecSynopsis,
-	"session download": operandList(sessionDownloadOperands),
+// commandOperands names the required operands of each command that takes
+// them, in order. With optionalSynopses it is the single source of the operand
+// synopsis in the help text and the usage errors; positional also reads the
+// operand count from it. A command that is in neither map takes no operands.
+var commandOperands = map[string][]string{
+	"api-key revoke":                     {"api-key-id"},
+	"github runner-groups":               {"installation-id"},
+	"github set-runner-group":            {"installation-id", "github-runner-group-id"},
+	"github unlink":                      {"installation-id"},
+	"integration delete":                 {"integration-id"},
+	"integration get":                    {"integration-id"},
+	"integration update":                 {"integration-id"},
+	"member remove":                      {"user-id"},
+	"member revoke-invite":               {"invitation-id"},
+	"member set-role":                    {"user-id"},
+	"org create":                         {"name"},
+	"org delete":                         {"organization-id"},
+	"org use":                            {"organization-id"},
+	"org-settings set-dev-session-limit": {"limit"},
+	"profile delete":                     {"profile-id"},
+	"profile get":                        {"profile-id"},
+	"profile update":                     {"profile-id"},
+	"request cancel":                     {"request-id"},
+	"request get":                        {"request-id"},
+	"runner delete":                      {"runner-id"},
+	"runner get":                         {"runner-id"},
+	"session attach":                     {"session-id", "exec-id"},
+	"session create":                     {"profile-name"},
+	"session delete":                     {"session-id"},
+	"session download":                   {"session-id", "guest-path", "local-path"},
+	"session get":                        {"session-id"},
+	"session wait":                       {"session-id"},
 }
 
-func operandList(names []string) string {
-	parts := make([]string, len(names))
-	for i, n := range names {
-		parts[i] = "<" + n + ">"
-	}
-	return strings.Join(parts, " ")
+// optionalSynopses holds the synopses that are not a plain list of required
+// operands. These commands check their operands themselves.
+var optionalSynopses = map[string]string{
+	// The guest command follows a "--" separator and takes its own arguments.
+	"session exec": "<session-id> -- <command> [arguments]",
+	"session sync": "<session-id> [<local-dir>]",
 }
 
 // commandUsage returns the usage synopsis of the named command, such as
-// "sandrun session exec [flags] <session-id> -- <command> [arguments]". The
-// operands of a command that has a recorded synopsis come from operandSynopses;
-// otherwise names list the required operands.
-func commandUsage(name string, names []string) string {
-	synopsis, ok := operandSynopses[name]
-	if !ok {
-		synopsis = operandList(names)
-	}
+// "sandrun session exec [flags] <session-id> -- <command> [arguments]".
+func commandUsage(name string) string {
 	usage := "sandrun " + name + " [flags]"
-	if synopsis != "" {
-		usage += " " + synopsis
+	if synopsis, ok := optionalSynopses[name]; ok {
+		return usage + " " + synopsis
+	}
+	for _, n := range commandOperands[name] {
+		usage += " <" + n + ">"
 	}
 	return usage
 }
 
-// positional parses fs and requires exactly the named positional arguments.
-func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]string, error) {
+// positional parses fs and requires exactly the operands that commandOperands
+// names for the command of fs.
+func (a *app) positional(fs *flag.FlagSet, args []string) ([]string, error) {
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return nil, err
 	}
-	if len(rest) != len(names) {
-		return nil, usageErr("usage: %s", commandUsage(fs.Name(), names))
+	if len(rest) != len(commandOperands[fs.Name()]) {
+		return nil, usageErr("usage: %s", commandUsage(fs.Name()))
 	}
 	return rest, nil
 }

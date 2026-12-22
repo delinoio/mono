@@ -3126,6 +3126,95 @@ describe("SegmentedControl", () => {
     expect(list.getAttribute("aria-checked")).toBe("false");
   });
 
+  // The patched UI SDK radio handler must not run implicit form submission
+  // from a focused item once its group is disabled.
+  describe("Enter in a form", () => {
+    function Fixture({
+      disabled,
+      onSubmit,
+    }: {
+      disabled: boolean;
+      onSubmit: () => void;
+    }) {
+      return (
+        <form
+          aria-label="View form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit();
+          }}
+        >
+          <SegmentedControl
+            aria-label="View"
+            name="view"
+            defaultValue="list"
+            disabled={disabled}
+          >
+            <SegmentedControlItem value="list">List</SegmentedControlItem>
+            <SegmentedControlItem value="grid">Grid</SegmentedControlItem>
+          </SegmentedControl>
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+
+    const pressEnter = async (target: HTMLElement) => {
+      await act(async () => {
+        fireEvent.keyDown(target, { key: "Enter" });
+      });
+    };
+
+    test("submits once when enabled and never when the group is disabled", async () => {
+      const onSubmit = rs.fn();
+      const { rerender } = render(
+        <Fixture disabled={false} onSubmit={onSubmit} />,
+      );
+      const form = screen.getByRole("form", { name: "View form" });
+      const list = screen.getByRole("radio", { name: "List" });
+      const grid = screen.getByRole("radio", { name: "Grid" });
+
+      list.focus();
+      await act(async () => {
+        fireEvent.keyDown(list, { key: "ArrowRight" });
+      });
+      expect(grid.getAttribute("aria-checked")).toBe("true");
+      expect(new FormData(form as HTMLFormElement).getAll("view")).toEqual([
+        "grid",
+      ]);
+      await pressEnter(screen.getByRole("radio", { name: "Grid" }));
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+
+      // Return the selection and focus to List, then disable the group while
+      // List keeps focus.
+      onSubmit.mockClear();
+      await act(async () => {
+        fireEvent.keyDown(grid, { key: "ArrowLeft" });
+      });
+      const focused = screen.getByRole("radio", { name: "List" });
+      focused.focus();
+      rerender(<Fixture disabled={true} onSubmit={onSubmit} />);
+      await act(async () => {});
+      const disabledList = screen.getByRole("radio", { name: "List" });
+      expect(document.activeElement).toBe(disabledList);
+      expect(disabledList.getAttribute("aria-disabled")).toBe("true");
+      expect(disabledList.getAttribute("tabindex")).toBe("-1");
+      expect(Array.from(new FormData(form as HTMLFormElement))).toEqual([]);
+      await pressEnter(disabledList);
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      // Enabling the group again restores Enter submission.
+      rerender(<Fixture disabled={false} onSubmit={onSubmit} />);
+      await act(async () => {});
+      const reenabled = screen.getByRole("radio", { name: "List" });
+      reenabled.focus();
+      await pressEnter(reenabled);
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(new FormData(form as HTMLFormElement).getAll("view")).toEqual([
+        "list",
+      ]);
+    });
+  });
+
   // happy-dom does not compute the cascade, so this checks the stylesheet
   // text. Reset the optional UI SDK borders to keep the track and indicator
   // sizes when the selection uses an inset shadow.

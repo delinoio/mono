@@ -246,6 +246,18 @@ func (h *Hub) openClaim(ctx context.Context, q db.Querier, orgID string, vendor 
 	return c, req, nil
 }
 
+// currentClaim returns the claim that watched handling acts on, with its
+// request: the claim of the open request of a vendor request, and without an
+// open request the newest claim. It returns nil when the vendor request has no
+// claim.
+func (h *Hub) currentClaim(ctx context.Context, q db.Querier, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID string) (*Claim, *work.Request, error) {
+	c, req, err := h.openClaim(ctx, q, orgID, vendor, vendorRequestID)
+	if err != nil || c != nil {
+		return c, req, err
+	}
+	return h.latestClaim(ctx, q, orgID, vendor, vendorRequestID)
+}
+
 // nextSourceKey returns the source key of a new request of a vendor
 // request: the vendor request ID when no request of the source has it, and
 // otherwise `<vendor request ID>#<n>` with n one more than the highest
@@ -364,7 +376,7 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 	case admissionUnresolved, admissionReleasePending:
 		return nil
 	}
-	c, req, err := h.latestClaim(ctx, h.svc.DB.Pool, in.OrganizationID, in.Vendor, d.VendorRequestID)
+	c, req, err := h.currentClaim(ctx, h.svc.DB.Pool, in.OrganizationID, in.Vendor, d.VendorRequestID)
 	if err != nil {
 		return err
 	}
@@ -879,7 +891,7 @@ func (h *Hub) lost(ctx context.Context, observed *Claim, confirm func(context.Co
 
 	var canceled *work.Request
 	err = h.inTx(ctx, func(tx pgx.Tx) error {
-		c, err := h.latestVendorClaim(ctx, tx, orgID, vendor, vendorRequestID)
+		c, _, err := h.currentClaim(ctx, tx, orgID, vendor, vendorRequestID)
 		if err != nil || c == nil || c.RequestID != observed.RequestID || c.State != ClaimHeld {
 			return err
 		}

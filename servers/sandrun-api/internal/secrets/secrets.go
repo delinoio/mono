@@ -71,7 +71,7 @@ type Key struct {
 // characters of ASCII letters, digits, `-` and `_`.
 func NewKey(id string, material []byte) (Key, error) {
 	if !validKeyID(id) {
-		return Key{}, fmt.Errorf("secrets: key ID %q must be 1 to %d characters of letters, digits, '-' and '_'", id, maxKeyIDLength)
+		return Key{}, fmt.Errorf("secrets: a key ID must be 1 to %d characters of letters, digits, '-' and '_'", maxKeyIDLength)
 	}
 	if len(material) != KeySize {
 		return Key{}, fmt.Errorf("secrets: key %q must be %d bytes, got %d", id, KeySize, len(material))
@@ -123,7 +123,7 @@ func NewKeyring(keys ...Key) (*Keyring, error) {
 	r := &Keyring{primary: keys[0].ID, aeads: make(map[string]cipher.AEAD, len(keys))}
 	for _, k := range keys {
 		if !validKeyID(k.ID) {
-			return nil, fmt.Errorf("secrets: invalid key ID %q", k.ID)
+			return nil, errors.New("secrets: invalid key ID")
 		}
 		if _, dup := r.aeads[k.ID]; dup {
 			return nil, fmt.Errorf("secrets: key ID %q is listed twice", k.ID)
@@ -164,10 +164,12 @@ func (r *Keyring) Derive(purpose, value string) []byte {
 // ParseKeys parses the SANDRUN_SECRET_KEYS format: a comma-separated list of
 // `<key ID>:<key>` entries, where the key is 32 bytes in base64 (standard or
 // URL alphabet, with or without padding). The first entry is the primary
-// key. Spaces around entries are ignored. Error messages name the entry by
-// its position or key ID, never by its key.
+// key. Spaces around entries are ignored. Error messages name an entry only by
+// its position. They contain no part of the entry, not even the key ID: until
+// an entry is valid, any of its fields can hold key material.
 func ParseKeys(value string) (*Keyring, error) {
 	var keys []Key
+	positions := make(map[string]int)
 	for i, entry := range strings.Split(value, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
@@ -180,12 +182,19 @@ func ParseKeys(value string) (*Keyring, error) {
 		id = strings.TrimSpace(id)
 		material, err := decodeKey(strings.TrimSpace(encoded))
 		if err != nil {
-			return nil, fmt.Errorf("secrets: key %q must be %d bytes in base64", id, KeySize)
+			return nil, fmt.Errorf("secrets: entry %d: the key must be %d bytes in base64", i+1, KeySize)
+		}
+		if !validKeyID(id) {
+			return nil, fmt.Errorf("secrets: entry %d: the key ID must be 1 to %d characters of letters, digits, '-' and '_'", i+1, maxKeyIDLength)
 		}
 		k, err := NewKey(id, material)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("secrets: entry %d is invalid: %w", i+1, err)
 		}
+		if first, dup := positions[id]; dup {
+			return nil, fmt.Errorf("secrets: entry %d repeats the key ID of entry %d", i+1, first)
+		}
+		positions[id] = i + 1
 		keys = append(keys, k)
 	}
 	return NewKeyring(keys...)

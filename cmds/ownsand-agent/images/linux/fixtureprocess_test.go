@@ -23,6 +23,12 @@ type imageFixtureProcess struct {
 	done    chan struct{}
 	waitErr error // read only after done closes
 	ready   bool  // set when the test can clean up the child by PID
+	// stopGroup makes the cleanup after readiness kill the wrapper's whole
+	// process group instead of the wrapper alone. A fixture needs it when a
+	// child of the wrapper keeps running after the wrapper dies and the
+	// readiness marker gives the test no PID for that child, as in the stage
+	// creation stub of the kernel cache helper.
+	stopGroup bool
 	// teardown, when set, replaces the SIGKILL-only cleanup that runs before
 	// readiness. A wrapper that runs its worker in a separate process group
 	// needs it: SIGKILL bypasses the wrapper's traps, so the worker would
@@ -141,6 +147,10 @@ func startImageFixtureProcessWithTeardown(t *testing.T, cmd *exec.Cmd, teardown 
 	}
 	t.Cleanup(func() {
 		switch {
+		case fixture.ready && fixture.stopGroup:
+			// The group may hold children that the test cannot name. The
+			// wrapper is joined below, before the test removes its files.
+			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
 		case fixture.ready:
 			_ = cmd.Process.Kill()
 		case fixture.teardown != nil:

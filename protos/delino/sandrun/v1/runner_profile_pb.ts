@@ -105,12 +105,20 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
   networkMode: NetworkMode;
 
   /**
+   * Required. Greater than zero and not greater than max_ttl (OwnSand rules).
+   * Must also be whole milliseconds, although OwnSand accepts fractions of a
+   * millisecond: create and masked update reject 1.000500s with
+   * invalid_argument, and 1.001s meets this precision rule.
+   *
    * @generated from field: google.protobuf.Duration idle_ttl = 12;
    */
   idleTtl?: Duration | undefined;
 
   /**
-   * At most 7 days.
+   * Required. Greater than zero and at most 7 days (OwnSand rules). Must also
+   * be whole milliseconds, although OwnSand accepts fractions of a
+   * millisecond: create and masked update reject 1.000500s with
+   * invalid_argument, and 1.001s meets this precision rule.
    *
    * @generated from field: google.protobuf.Duration max_ttl = 13;
    */
@@ -126,7 +134,9 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
 
   /**
    * Greater than zero and at most 24 hours; at most 5 minutes for an
-   * OPENAI_CODEX integration.
+   * OPENAI_CODEX integration. Must be whole milliseconds: create and masked
+   * update reject 1.000500s with invalid_argument, and 1.001s meets this
+   * precision rule.
    *
    * @generated from field: google.protobuf.Duration max_queue_wait = 15;
    */

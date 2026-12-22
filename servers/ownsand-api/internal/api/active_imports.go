@@ -30,6 +30,9 @@ type activeImportKey struct {
 type activeImports struct {
 	mu      sync.Mutex
 	pending map[activeImportKey]context.Context
+	// registering counts, by snapshot ID, the successful import results
+	// that the server accepted and whose copy it still records.
+	registering map[string]int
 }
 
 // register records an import assignment before its command is sent and
@@ -57,6 +60,29 @@ func (a *activeImports) end(conn *hub.Conn, snapshotID, commandID string) {
 	a.mu.Unlock()
 }
 
+// holdRegistration keeps snapshotID counting as a running import while the
+// server records the copy of an accepted successful result, and returns the
+// function that ends the hold, which the caller invokes once. The caller takes
+// the hold before it ends the assignment, so retention sees no gap between the
+// assignment and the copy row. The hold authorizes no download URL and does
+// not depend on the channel or the import wait: the copy is still to be
+// recorded after either ends.
+func (a *activeImports) holdRegistration(snapshotID string) (release func()) {
+	a.mu.Lock()
+	if a.registering == nil {
+		a.registering = map[string]int{}
+	}
+	a.registering[snapshotID]++
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.registering[snapshotID]--; a.registering[snapshotID] == 0 {
+			delete(a.registering, snapshotID)
+		}
+	}
+}
+
 // assigned reports whether conn runs an assigned import of snapshotID. A
 // closed channel and an assignment whose wait context ended never count,
 // even before the waiter cleared the entry.
@@ -68,6 +94,23 @@ func (a *activeImports) assigned(conn *hub.Conn, snapshotID string) bool {
 	defer a.mu.Unlock()
 	for key, waitCtx := range a.pending {
 		if key.conn == conn && key.snapshotID == snapshotID && waitCtx.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// running reports whether any open channel runs an assigned import of
+// snapshotID whose wait context is still active, or the copy of an accepted
+// result of snapshotID is still being recorded.
+func (a *activeImports) running(snapshotID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.registering[snapshotID] > 0 {
+		return true
+	}
+	for key, waitCtx := range a.pending {
+		if key.snapshotID == snapshotID && key.conn.Context().Err() == nil && waitCtx.Err() == nil {
 			return true
 		}
 	}

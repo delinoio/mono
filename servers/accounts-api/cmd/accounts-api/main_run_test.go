@@ -83,6 +83,11 @@ func runEnv(metricsAddr string) map[string]string {
 		telemetry.EnvOTLPEndpoint:        "",
 		telemetry.EnvOTLPMetricsEndpoint: "",
 		telemetry.EnvOTLPLogsEndpoint:    "",
+
+		// run builds the error report client from the DSN before it binds
+		// the metrics listener, so an inherited malformed value would fail
+		// startup before the expected listen error.
+		telemetry.EnvSentryDSN: "",
 	}
 }
 
@@ -277,6 +282,7 @@ func TestRunMetricsBindIgnoresInheritedOptionalSettings(t *testing.T) {
 		config.EnvCORSOrigins:             "https://example.com/path",
 		config.EnvWebOrigin:               "https://example.com/path",
 		config.EnvUsageServiceClients:     "bad",
+		telemetry.EnvSentryDSN:            "not-a-dsn",
 	}
 	for name, value := range malformed {
 		t.Run(name, func(t *testing.T) {

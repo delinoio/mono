@@ -39,11 +39,18 @@ func failOpenSystem(t *testing.T, err error) {
 // newDeleteTestRuntime returns a runtime without a Hyper-V VM and a VM
 // directory with a file, and skips the test where the HCS DLL does not load,
 // because Delete then skips the orphan stop.
-func newDeleteTestRuntime(t *testing.T, sandboxID string) (*Runtime, string) {
+// skipWithoutHCS skips the test when the HCS DLL or one of its functions is
+// not available on the host.
+func skipWithoutHCS(t *testing.T) {
 	t.Helper()
 	if err := hcsLoad(); err != nil {
 		t.Skipf("the HCS is not available: %v", err)
 	}
+}
+
+func newDeleteTestRuntime(t *testing.T, sandboxID string) (*Runtime, string) {
+	t.Helper()
+	skipWithoutHCS(t)
 	r := &Runtime{
 		opts:   Options{VMsDir: t.TempDir()},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),

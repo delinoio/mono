@@ -526,6 +526,57 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	}
 }
 
+// The worker can exit before a status poll sees it connected, so the request
+// never records a start time. A zero exit still ran the session and releases
+// the claim; any other exit gave up before a worker served it and fails it.
+func TestCursorClaimEndsWithoutObservedStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		code   int64
+		state  sandrunv1.RequestState
+		reason sandrunv1.RequestEndReason
+		failed bool
+	}{
+		{"completed", 0, sandrunv1.RequestState_REQUEST_STATE_ENDED, sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, false},
+		{"runner lost", 1, sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			w.cursor.AddRequest("bc-unobserved", true)
+			req := w.requestBySource(t, "bc-unobserved")
+			var runner *sandrunv1.Runner
+			eventually(t, "runner waits for work", func() bool {
+				r := w.request(t, req.GetRequestId())
+				if r.GetRunnerId() == "" {
+					return false
+				}
+				runner = w.runner(t, r.GetRunnerId())
+				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+			})
+			if err := w.guest.exitProgram(runner.GetOwnsandSandboxId(), tc.code); err != nil {
+				t.Fatalf("exit the program: %v", err)
+			}
+			ended := w.waitRequest(t, req.GetRequestId(), tc.state)
+			if ended.GetEndReason() != tc.reason || ended.GetStartedAt() != nil {
+				t.Fatalf("request %v, want %v without a start time", ended, tc.reason)
+			}
+			eventually(t, "claim released", func() bool {
+				c, err := w.l.Agents.Claim(context.Background(), req.GetRequestId())
+				return err == nil && c.State == agent.ClaimReleased
+			})
+			wantFail, wantRelease := 0, 1
+			if tc.failed {
+				wantFail, wantRelease = 1, 0
+			}
+			if got, gotRelease := w.cursor.FailAttempts("bc-unobserved"), w.cursor.ReleaseAttempts("bc-unobserved"); got != wantFail || gotRelease != wantRelease {
+				t.Fatalf("fail calls %d, release calls %d, want %d and %d", got, gotRelease, wantFail, wantRelease)
+			}
+		})
+	}
+}
+
 // Keep a successful Exec's outcome from committing until the old lease holder
 // stops. The worker command and credential write use the real driver path.
 func failCursorStartCommits(t *testing.T, w *cursorWorld) func() {

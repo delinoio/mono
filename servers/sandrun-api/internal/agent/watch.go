@@ -67,17 +67,17 @@ func (w *Watch) ReconcileQueuedClaims(ctx context.Context, scope string, check f
 	return ctx.Err()
 }
 
-// Claim returns the newest claim of a vendor request and its request, or
-// nil.
+// Claim returns the claim of the open request of a vendor request and that
+// request; without an open request, the newest claim and its request; or nil.
 func (w *Watch) Claim(ctx context.Context, vendorRequestID string) (*Claim, *work.Request, error) {
-	c, req, err := w.h.latestClaim(ctx, w.h.svc.DB.Pool, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
+	c, req, err := w.h.currentClaim(ctx, w.h.svc.DB.Pool, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
 	return c, req, err
 }
 
 // Taken reports that the runner program with workerID took the session of
 // a vendor request: the runner becomes BUSY and the request RUNNING.
 func (w *Watch) Taken(ctx context.Context, vendorRequestID, workerID string) error {
-	c, req, err := w.h.latestClaim(ctx, w.h.svc.DB.Pool, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
+	c, req, err := w.h.currentClaim(ctx, w.h.svc.DB.Pool, w.In.OrganizationID, w.In.Vendor, vendorRequestID)
 	if err != nil || c == nil || c.WorkerID != workerID || req.State != sandrunv1.RequestState_REQUEST_STATE_STARTING {
 		return err
 	}
