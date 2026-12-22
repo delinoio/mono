@@ -620,7 +620,7 @@ export function checkIssueReferences(repo) {
 }
 
 function frontMatter(text) {
-  const match = /^---\n([\s\S]*?)\n---/.exec(text);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   return match ? match[1] : "";
 }
 
