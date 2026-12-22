@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 // fixtureWait bounds every wait of the fixture itself, so a reader that never
@@ -297,14 +299,15 @@ func TestStatusReadPreservesGenuineAbsence(t *testing.T) {
 	checkAbsent()
 }
 
-// The writer holds the status lock from before its first rename attempt until
-// the replacement returns, and a held handle without delete sharing makes every
-// rename attempt fail. A second handle that finds the lock taken therefore
-// observes that the writer is in the replacement retry phase, and the caller
-// then ends the write by cancellation, not by the internal statusWait limit.
-// The error identity tells the two ends apart without a timing assertion: the
-// retry limit would make the error context.DeadlineExceeded.
+// A held handle without delete sharing makes every rename attempt fail. The
+// test seam of the writer cancels the caller on the goroutine of the writer
+// after a failed attempt, so the cancellation cannot arrive before the
+// replacement, and no other goroutine must be scheduled in time. The writer
+// gets a wait that only a hung retry exceeds, not statusWait, which a slow
+// machine can use up before the cancellation. The error identity tells the two
+// ends apart: the retry limit makes the error context.DeadlineExceeded.
 func TestStatusWriteCancellationKeepsPreviousReport(t *testing.T) {
+	const writerWait = 30 * time.Second
 	s := &Store{dir: t.TempDir()}
 	if err := s.SaveStatus("previous"); err != nil {
 		t.Fatal(err)
@@ -315,57 +318,30 @@ func TestStatusWriteCancellationKeepsPreviousReport(t *testing.T) {
 			_ = windows.CloseHandle(held)
 		}
 	}()
-	// OPEN_ALWAYS matches the writer, which creates the lock file the same way.
-	observer, err := openStatusLock(t.Context(), s.Path(StatusFile), windows.GENERIC_WRITE, windows.OPEN_ALWAYS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(observer)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	finished := make(chan error, 1)
-	go func() { finished <- s.SaveStatusContext(ctx, "next") }()
-
-	// Wait for the writer to take the lock. The bound only stops a hung fixture;
-	// it does not decide the outcome.
-	giveUp := time.NewTimer(30 * time.Second)
-	defer giveUp.Stop()
-	for inReplacement := false; !inReplacement; {
-		select {
-		case err := <-finished:
-			t.Fatalf("write ended before it reached the replacement phase: %v", err)
-		case <-giveUp.C:
-			cancel()
-			<-finished
-			t.Fatal("the writer never took the publication lock")
-		case <-time.After(time.Millisecond):
+	attempts := 0
+	var firstMove error
+	err := writeStatusFileObserved(ctx, s.Path(StatusFile), []byte(`"next"`), writerWait, func(err error) {
+		attempts++
+		if attempts == 1 {
+			firstMove = err
 		}
-		err := windows.LockFileEx(observer, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
-		switch {
-		case err == nil:
-			// The writer has not locked yet.
-			unlockStatus(observer)
-		case errors.Is(err, windows.ERROR_LOCK_VIOLATION):
-			inReplacement = true
-		default:
-			cancel()
-			<-finished
-			t.Fatalf("probe the publication lock: %v", err)
-		}
-	}
-
-	cancel()
-	err = <-finished
+		cancel()
+	})
 	if closeErr := windows.CloseHandle(held); closeErr != nil {
 		t.Fatal(closeErr)
 	}
 	held = windows.InvalidHandle
+	if !atomicfile.IsTransientReplaceError(firstMove) {
+		t.Fatalf("first replacement attempt: %v, want a failure from the held report (write: %v)", firstMove, err)
+	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("write canceled in the replacement phase: %v, want context.Canceled", err)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("the internal %v retry limit ended the write before the caller canceled it: %v", statusWait, err)
+	if attempts != 1 {
+		t.Fatalf("%d replacement attempts, want the cancellation to end the retry after the first", attempts)
 	}
 	var report string
 	if err := s.LoadStatus(&report); err != nil || report != "previous" {
