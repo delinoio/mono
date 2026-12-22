@@ -53,7 +53,9 @@ import (
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
 // OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
-// console.log) in a directory instead of a temporary one.
+// console.log) in a directory instead of a temporary one. It must not be the
+// state directory of an installed agent: the fixtures own every VM that has a
+// directory there (see fixtureInventory).
 const (
 	envKernel           = "OWNSAND_HV_TEST_KERNEL"
 	envLifecycleRootfs  = "OWNSAND_HV_TEST_ROOTFS"
@@ -288,11 +290,15 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 		t.Fatal(err)
 	}
 	vmsDir := st.Path(store.VMsDir)
-	rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
+	hv, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() { hv.Close() })
+	rt, err := newFixtureInventory(hv, vmsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	for _, c := range caps.Checks {
