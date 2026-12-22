@@ -55,53 +55,149 @@ var _ sandrunv1connect.WorkServiceHandler = (*Handler)(nil)
 const (
 	offsetTokenPrefix = "o1:"
 	queueTokenPrefix  = "q1:"
+	mixedTokenPrefix  = "m1:"
 )
 
+// requestListOrder is the order of a ListRequests result, which selects the
+// format of its page token.
+type requestListOrder uint8
+
+const (
+	// requestListOpen holds only open states, in queue order (q1 tokens).
+	requestListOpen requestListOrder = iota
+	// requestListMixed holds open states in queue order, then ended states,
+	// newest first (m1 tokens).
+	requestListMixed
+	// requestListEnded holds only ended states, newest first (o1 tokens).
+	requestListEnded
+)
+
+// requestSection is the part of a request list that a page boundary is in. The
+// values are the section field of an m1 token.
+type requestSection string
+
+const (
+	requestSectionOpen  requestSection = "o"
+	requestSectionEnded requestSection = "e"
+)
+
+// requestPageBoundary is the sort key of the last request of a page. The open
+// section uses priority and queueTime, the ended section uses endTime.
 type requestPageBoundary struct {
+	section   requestSection
 	priority  int16
 	queueTime time.Time
+	endTime   time.Time
 	requestID pgtype.UUID
 }
 
+func requestListOrderOf(states []int16) requestListOrder {
+	// A nil filter selects every state.
+	if states == nil {
+		return requestListMixed
+	}
+	isOpen := func(state int16) bool { return slices.Contains(openRequestStates, state) }
+	switch {
+	case len(states) > 0 && !slices.ContainsFunc(states, func(state int16) bool { return !isOpen(state) }):
+		return requestListOpen
+	case slices.ContainsFunc(states, isOpen):
+		return requestListMixed
+	default:
+		return requestListEnded
+	}
+}
+
+func encodePageToken(payload string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+}
+
 func offsetToken(n int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(offsetTokenPrefix + strconv.Itoa(n)))
+	return encodePageToken(offsetTokenPrefix + strconv.Itoa(n))
+}
+
+func queueKey(r *Request) string {
+	return strconv.Itoa(int(r.Priority)) + "," + r.QueueTime.UTC().Format(time.RFC3339Nano) + "," + r.ID
 }
 
 func queueToken(r *Request) string {
-	token := queueTokenPrefix + strconv.Itoa(int(r.Priority)) + "," + r.QueueTime.UTC().Format(time.RFC3339Nano) + "," + r.ID
-	return base64.RawURLEncoding.EncodeToString([]byte(token))
+	return encodePageToken(queueTokenPrefix + queueKey(r))
 }
 
-func parseRequestPageToken(token string, activeOnly bool) (legacy bool, offset int, boundary *requestPageBoundary, err error) {
+func mixedToken(r *Request) string {
+	if !RequestTerminal(r.State) {
+		return encodePageToken(mixedTokenPrefix + string(requestSectionOpen) + "," + queueKey(r))
+	}
+	// Every write of a terminal state also sets end_time.
+	return encodePageToken(mixedTokenPrefix + string(requestSectionEnded) + "," + r.EndTime.UTC().Format(time.RFC3339Nano) + "," + r.ID)
+}
+
+func parseRequestID(value string) (pgtype.UUID, bool) {
+	var id pgtype.UUID
+	ok := id.Scan(value) == nil && id.String() == value
+	return id, ok
+}
+
+func parseQueueBoundary(parts []string) (*requestPageBoundary, bool) {
+	if len(parts) != 3 {
+		return nil, false
+	}
+	priority, priorityErr := strconv.ParseInt(parts[0], 10, 16)
+	queueTime, timeErr := time.Parse(time.RFC3339Nano, parts[1])
+	id, ok := parseRequestID(parts[2])
+	if priorityErr != nil || timeErr != nil || !ok {
+		return nil, false
+	}
+	return &requestPageBoundary{section: requestSectionOpen, priority: int16(priority), queueTime: queueTime, requestID: id}, true
+}
+
+func parseMixedBoundary(value string) (*requestPageBoundary, bool) {
+	parts := strings.Split(value, ",")
+	switch requestSection(parts[0]) {
+	case requestSectionOpen:
+		return parseQueueBoundary(parts[1:])
+	case requestSectionEnded:
+		if len(parts) != 3 {
+			return nil, false
+		}
+		endTime, timeErr := time.Parse(time.RFC3339Nano, parts[1])
+		id, ok := parseRequestID(parts[2])
+		if timeErr != nil || !ok {
+			return nil, false
+		}
+		return &requestPageBoundary{section: requestSectionEnded, endTime: endTime, requestID: id}, true
+	}
+	return nil, false
+}
+
+// parseRequestPageToken returns either the offset of an o1 token (byOffset) or
+// the boundary of a sort-key token that fits order. An empty token returns
+// neither.
+func parseRequestPageToken(token string, order requestListOrder) (byOffset bool, offset int, boundary *requestPageBoundary, err error) {
 	if token == "" {
 		return false, 0, nil, nil
 	}
+	invalid := api.ErrInvalidf("invalid page_token")
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(token)
 	if decodeErr != nil {
-		return false, 0, nil, api.ErrInvalidf("invalid page_token")
+		return false, 0, nil, invalid
 	}
 	if value, ok := strings.CutPrefix(string(raw), offsetTokenPrefix); ok {
 		n, parseErr := strconv.Atoi(value)
 		if parseErr != nil || n < 0 {
-			return false, 0, nil, api.ErrInvalidf("invalid page_token")
+			return false, 0, nil, invalid
 		}
 		return true, n, nil, nil
 	}
-	value, ok := strings.CutPrefix(string(raw), queueTokenPrefix)
-	if !ok || !activeOnly {
-		return false, 0, nil, api.ErrInvalidf("invalid page_token")
+	ok := false
+	if value, found := strings.CutPrefix(string(raw), queueTokenPrefix); found && order == requestListOpen {
+		boundary, ok = parseQueueBoundary(strings.Split(value, ","))
+	} else if value, found := strings.CutPrefix(string(raw), mixedTokenPrefix); found && order == requestListMixed {
+		boundary, ok = parseMixedBoundary(value)
 	}
-	parts := strings.Split(value, ",")
-	if len(parts) != 3 {
-		return false, 0, nil, api.ErrInvalidf("invalid page_token")
+	if !ok {
+		return false, 0, nil, invalid
 	}
-	priority, priorityErr := strconv.ParseInt(parts[0], 10, 16)
-	queueTime, timeErr := time.Parse(time.RFC3339Nano, parts[1])
-	var id pgtype.UUID
-	if priorityErr != nil || timeErr != nil || id.Scan(parts[2]) != nil || id.String() != parts[2] {
-		return false, 0, nil, api.ErrInvalidf("invalid page_token")
-	}
-	return false, 0, &requestPageBoundary{priority: int16(priority), queueTime: queueTime, requestID: id}, nil
+	return false, 0, boundary, nil
 }
 
 // RequestStateFilter returns the SQL state filter for requests and dev sessions.
@@ -153,31 +249,47 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	if err != nil {
 		return nil, err
 	}
-	activeOnly := len(states) > 0 && !slices.ContainsFunc(states, func(state int16) bool {
-		return !slices.Contains(openRequestStates, state)
-	})
-	legacy, offset, boundary, err := parseRequestPageToken(m.GetPageToken(), activeOnly)
+	order := requestListOrderOf(states)
+	byOffset, offset, boundary, err := parseRequestPageToken(m.GetPageToken(), order)
 	if err != nil {
 		return nil, err
 	}
+	// Offsets page the ended-only lists, whose rows only gain newer ones at
+	// the front. Other lists keep the offset of an existing o1 token.
+	byOffset = byOffset || order == requestListEnded
 
 	query := "SELECT " + requestColumns + ` FROM requests
 		WHERE organization_id = $1 AND ($2 = '' OR runner_profile_id::text = $2) AND ($3 = 0 OR kind = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))`
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
-	useQueueToken := activeOnly && !legacy
-	if useQueueToken {
+	const historyOrder = `
+		ORDER BY (state IN (4, 5, 6, 7)),
+			CASE WHEN state IN (1, 2, 3) THEN priority END, CASE WHEN state IN (1, 2, 3) THEN queue_time END,
+			CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
+		LIMIT $5`
+	switch {
+	case byOffset:
+		query += historyOrder + " OFFSET $6"
+		args = append(args, offset)
+	case order == requestListOpen:
 		if boundary != nil {
 			query += " AND (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid)"
 			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
 		}
 		query += " ORDER BY priority, queue_time, request_id LIMIT $5"
-	} else {
-		query += `
-			ORDER BY (state IN (4, 5, 6, 7)),
-				CASE WHEN state IN (1, 2, 3) THEN priority END, CASE WHEN state IN (1, 2, 3) THEN queue_time END,
-				CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
-			LIMIT $5 OFFSET $6`
-		args = append(args, offset)
+	default:
+		// A request that ends between pages moves from the open part to the
+		// ended part. A sort-key boundary keeps the rows after it in place,
+		// where an offset would skip one.
+		switch {
+		case boundary == nil:
+		case boundary.section == requestSectionOpen:
+			query += " AND (state IN (4, 5, 6, 7) OR (priority, queue_time, request_id) > ($6::smallint, $7::timestamptz, $8::uuid))"
+			args = append(args, boundary.priority, boundary.queueTime, boundary.requestID)
+		default:
+			query += " AND state IN (4, 5, 6, 7) AND (end_time < $6::timestamptz OR (end_time = $6::timestamptz AND request_id > $7::uuid))"
+			args = append(args, boundary.endTime, boundary.requestID)
+		}
+		query += historyOrder
 	}
 	// Select and decorate in one snapshot: a retention delete between the two
 	// reads must not return a request without its details.
@@ -207,10 +319,13 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	rows.Close()
 	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, resp.Requests...)
 	if len(resp.Requests) == int(limit) {
-		if useQueueToken {
-			resp.NextPageToken = queueToken(last)
-		} else {
+		switch {
+		case byOffset:
 			resp.NextPageToken = offsetToken(offset + int(limit))
+		case order == requestListOpen:
+			resp.NextPageToken = queueToken(last)
+		default:
+			resp.NextPageToken = mixedToken(last)
 		}
 	}
 	return connect.NewResponse(resp), nil

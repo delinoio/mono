@@ -56,6 +56,7 @@ import {
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { expect, rs, test } from "@rstest/core";
+import { TERMINAL_REQUEST_STATES } from "../format.ts";
 import {
   createMockTransport,
   MOCK_IDS,
@@ -1701,7 +1702,9 @@ test("paginates filtered requests in queue order before ended requests", async (
     MOCK_IDS.runningJob,
     MOCK_IDS.queuedJob,
   ]);
-  expect(first.nextPageToken).toBe("2");
+  expect(first.nextPageToken).toBe(
+    `m1:o:${first.requests[1].priority}:${first.requests[1].queuedAt?.seconds}:${first.requests[1].queuedAt?.nanos}:${MOCK_IDS.queuedJob}`,
+  );
 
   const last = await work.listRequests({
     ...request,
@@ -1711,6 +1714,52 @@ test("paginates filtered requests in queue order before ended requests", async (
     MOCK_IDS.endedJob,
   ]);
   expect(last.nextPageToken).toBe("");
+});
+
+test("keeps the unreturned open request after a returned one ends", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+  const before = await work.listRequests({ ...request, pageSize: 200 });
+  const open = before.requests.filter(
+    (row) => !TERMINAL_REQUEST_STATES.has(row.state),
+  );
+  const queued = open.find((row) => row.state === RequestState.QUEUED)!;
+  // The page ends at the last row before the open request that it omits.
+  const pageSize = open.length - 1;
+  const first = await work.listRequests({ ...request, pageSize });
+  expect(first.requests.map((row) => row.requestId)).toContain(
+    queued.requestId,
+  );
+
+  await work.cancelRequest({
+    organizationId: MOCK_IDS.acme,
+    requestId: queued.requestId,
+  });
+
+  const rest: string[] = [];
+  let pageToken = first.nextPageToken;
+  while (pageToken !== "") {
+    const next = await work.listRequests({ ...request, pageSize, pageToken });
+    rest.push(...next.requests.map((row) => row.requestId));
+    pageToken = next.nextPageToken;
+  }
+  const ended = before.requests.slice(open.length).map((row) => row.requestId);
+  expect(rest).toEqual([open[pageSize].requestId, queued.requestId, ...ended]);
+});
+
+test("pages ended-only requests by offset", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  // The seed has one ended request, so end a second one.
+  await work.cancelRequest({
+    organizationId: MOCK_IDS.acme,
+    requestId: MOCK_IDS.queuedJob,
+  });
+  const first = await work.listRequests({
+    organizationId: MOCK_IDS.acme,
+    states: [RequestState.ENDED, RequestState.CANCELED, RequestState.FAILED],
+    pageSize: 1,
+  });
+  expect(first.nextPageToken).toBe("1");
 });
 
 test.each([" ", "0x1", "1e0", "1.0", "1\n", "+1", "-0", "9007199254740992"])(
