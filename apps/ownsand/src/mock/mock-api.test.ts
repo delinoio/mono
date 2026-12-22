@@ -378,6 +378,40 @@ describe("mock agent version policy", () => {
     },
   );
 
+  test("never returns an earlier update time after a backward clock step", async () => {
+    rs.useFakeTimers({ toFake: ["Date"] });
+    const savedAt = Date.UTC(2026, 0, 1, 12);
+    rs.setSystemTime(savedAt);
+    const client = createClient(DeviceService, createMockTransport());
+    const request = { organizationId: MOCK_IDS.acme };
+    await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion: "1.4.2",
+    });
+
+    rs.setSystemTime(savedAt - 3_600_000);
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.HOLD,
+    });
+    expect(policy).toMatchObject({
+      mode: AgentVersionPolicyMode.HOLD,
+      pinnedVersion: "",
+      updateTime: timestampFromMs(savedAt),
+    });
+    expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+      policy,
+    );
+
+    rs.setSystemTime(savedAt + 1000);
+    const later = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.FOLLOW_DEFAULT,
+    });
+    expect(later.policy?.updateTime).toEqual(timestampFromMs(savedAt + 1000));
+  });
+
   test.each([
     ["ASCII", "v".repeat(64), "v".repeat(65)],
     ["multibyte", "a" + "界".repeat(21), "界".repeat(22)],

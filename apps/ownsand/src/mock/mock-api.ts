@@ -2238,7 +2238,14 @@ function createMockTransportFor(
           organizationId: org.organization.organizationId,
           mode: req.mode,
           pinnedVersion: req.pinnedVersion,
-          updateTime: ts(),
+          // Like the server, never go back to before the previous update, even
+          // after a backward clock step.
+          updateTime: timestampFromMs(
+            Math.max(
+              now(),
+              org.policy.updateTime ? timestampMs(org.policy.updateTime) : 0,
+            ),
+          ),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
         });
         return { policy: org.policy };
