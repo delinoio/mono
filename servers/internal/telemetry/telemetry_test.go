@@ -1108,6 +1108,94 @@ func TestShutdownReportsDistinctExportErrors(t *testing.T) {
 	}
 }
 
+// stalledWriter is a diagnostic writer whose Write blocks until release is
+// closed. entered receives a value when a Write starts.
+type stalledWriter struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w stalledWriter) Write(p []byte) (int, error) {
+	select {
+	case w.entered <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return len(p), nil
+}
+
+// TestShutdownReturnsWhileFailureDiagnosticStalls checks that a standard output
+// that takes no more data does not hold Shutdown after its context ends, and
+// that Shutdown still returns the exporter error.
+func TestShutdownReturnsWhileFailureDiagnosticStalls(t *testing.T) {
+	writer := stalledWriter{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	t.Cleanup(func() { close(writer.release) })
+	metricsErr := errors.New("synthetic metrics export failure")
+	tel := &Telemetry{
+		meterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(
+			sdkmetric.NewPeriodicReader(failingMetricExporter{err: metricsErr}))),
+		failureLogger: slog.New(slog.NewJSONHandler(writer, nil)),
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- tel.Shutdown(ctx) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, metricsErr) {
+			t.Errorf("Shutdown error = %v, want %q", err, metricsErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown waited for the stalled diagnostic writer")
+	}
+	select {
+	case <-writer.entered:
+	case <-time.After(5 * time.Second):
+		t.Error("Shutdown never wrote its failure diagnostic")
+	}
+}
+
+// slowWriter is a diagnostic writer that responds after a short delay.
+type slowWriter struct{ out *bytes.Buffer }
+
+func (w slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(20 * time.Millisecond)
+	return w.out.Write(p)
+}
+
+// TestShutdownReportsFailureAfterContextEnds checks that a shutdown that ran out
+// of time still writes its classified failure record before it returns.
+func TestShutdownReportsFailureAfterContextEnds(t *testing.T) {
+	// A loaded machine must not end the wait before the writer responds.
+	previous := failureReportGrace
+	failureReportGrace = 5 * time.Second
+	t.Cleanup(func() { failureReportGrace = previous })
+
+	// The error wraps the deadline error, so that the class is the same whether
+	// or not the provider shutdown ends before Shutdown sees the done context.
+	metricsErr := fmt.Errorf("synthetic metrics export failure: %w", context.DeadlineExceeded)
+	var out bytes.Buffer
+	tel := &Telemetry{
+		meterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(
+			sdkmetric.NewPeriodicReader(failingMetricExporter{err: metricsErr}))),
+		failureLogger: slog.New(slog.NewJSONHandler(slowWriter{out: &out}, nil)),
+	}
+
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := tel.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Shutdown error = %v, want a deadline error", err)
+	}
+	var record map[string]string
+	if err := json.Unmarshal(out.Bytes(), &record); err != nil {
+		t.Fatalf("failure diagnostic %q: %v", out.String(), err)
+	}
+	if record["msg"] != "telemetry_shutdown_failed" || record["error_class"] != string(failureDeadlineExceeded) {
+		t.Errorf("failure diagnostic = %v", record)
+	}
+}
+
 // TestShutdownWithoutLogExport checks that Shutdown works when only metrics
 // are exported, so that there is no logger provider.
 func TestShutdownWithoutLogExport(t *testing.T) {
