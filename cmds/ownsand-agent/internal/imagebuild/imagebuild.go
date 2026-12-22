@@ -353,5 +353,11 @@ func checkWindowsAMD64(path string) error {
 	if f.Characteristics&imageFileDLL != 0 {
 		return fmt.Errorf("imagebuild: the guest helper %s is a DLL, not an executable; build it with go build for GOOS=windows GOARCH=amd64", path)
 	}
+	// debug/pe selects the optional header format from its magic alone and
+	// does not compare it with the machine. An amd64 image needs PE32+:
+	// Windows cannot run one with a PE32 optional header.
+	if _, ok := f.OptionalHeader.(*pe.OptionalHeader64); !ok {
+		return fmt.Errorf("imagebuild: the guest helper %s has a PE32 optional header, but amd64 executables need PE32+; build it with go build for GOOS=windows GOARCH=amd64", path)
+	}
 	return nil
 }

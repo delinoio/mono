@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -354,12 +355,50 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 			base64.RawURLEncoding.EncodeToString([]byte("q2:1,99999999999999:0,a")),
 			base64.RawURLEncoding.EncodeToString([]byte("q2:1,100:0,")),
 			base64.RawURLEncoding.EncodeToString([]byte("q2:1,,")),
-			// The earlier unix-nanosecond payload shape is no longer accepted.
-			base64.RawURLEncoding.EncodeToString([]byte("q1:1,100000000000,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,2")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:x,100000000000,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,x,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,100:0,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,99999999999999999999,a")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,100000000000,")),
+			base64.RawURLEncoding.EncodeToString([]byte("q1:1,,")),
 		} {
 			_, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{OrganizationId: org, PageToken: token}))
 			assertInvalidListFilter(t, err, "invalid page token")
 		}
+	})
+	t.Run("legacy q1 tokens resume after the same boundary", func(t *testing.T) {
+		t.Parallel()
+		_, org, client := seed(t)
+		// The boundary is a (high priority, queued at 100 s): the first seeded
+		// row. A legacy token carries the queue time as Unix nanoseconds.
+		legacy := func(payload string) string {
+			return base64.RawURLEncoding.EncodeToString([]byte(payload))
+		}
+		if id, _ := next(t, client, org, legacy("q1:"+strconv.Itoa(int(high))+",100000000000,a")); id != "b" {
+			t.Fatalf("after a: got %q, want b", id)
+		}
+		// An empty queue time is the boundary of a request without one, so only
+		// requests that sort after it remain: here none after e.
+		res, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+			OrganizationId: org, PageSize: pageSize,
+			PageToken: legacy("q1:" + strconv.Itoa(int(normal)) + ",,e"),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Msg.GetRequests()) != 0 || res.Msg.GetNextPageToken() != "" {
+			t.Fatalf("after e: got %v and token %q, want no rows", res.Msg.GetRequests(), res.Msg.GetNextPageToken())
+		}
+	})
+	t.Run("legacy q1 tokens are invalid for listings that include ended rows", func(t *testing.T) {
+		t.Parallel()
+		_, org, client := seed(t)
+		token := base64.RawURLEncoding.EncodeToString([]byte("q1:" + strconv.Itoa(int(high)) + ",100000000000,a"))
+		_, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+			OrganizationId: org, IncludeEnded: true, PageToken: token,
+		}))
+		assertInvalidListFilter(t, err, "invalid page token")
 	})
 	t.Run("sort-key tokens are invalid for listings that include ended rows", func(t *testing.T) {
 		t.Parallel()

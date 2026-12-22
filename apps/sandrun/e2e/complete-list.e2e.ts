@@ -67,7 +67,7 @@ describe("complete lists", () => {
       browser.evaluate(() => window.sandrunCompleteList!.profileTokens);
     await expect
       .poll(async () => (await tokens()).slice(-2))
-      .toEqual(["", "1"]);
+      .toEqual(["", MOCK_IDS.linuxProfile]);
     const heldRequests = await tokens();
     await screen.getByRole("link", "Members").tap();
     await expect
@@ -86,7 +86,10 @@ describe("complete lists", () => {
     ).toBeVisible();
     const restarted = (await tokens()).slice(heldRequests.length);
     const latestStart = restarted.lastIndexOf("");
-    expect(restarted.slice(latestStart, latestStart + 2)).toEqual(["", "1"]);
+    expect(restarted.slice(latestStart, latestStart + 2)).toEqual([
+      "",
+      MOCK_IDS.linuxProfile,
+    ]);
     await app.screenshot("complete-list-runner-profiles");
   });
 

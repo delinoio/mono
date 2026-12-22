@@ -24,6 +24,7 @@ import {
   OUTSIDER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { walkPages } from "./testing/walk-pages.ts";
 
 const DECEMBER = { year: 2026, month: 12 };
 const JANUARY = { year: 2027, month: 1 };
@@ -379,19 +380,21 @@ describe("fake billing history pagination", () => {
     const before = account.usage.map((row) => row.quantity);
     const usage = createClient(BillingUsageService, fake.transport);
     const quantities: bigint[] = [];
-    let pageToken = "";
-    do {
-      const page = await usage.listUsageSummary({
-        billingAccountId: ACCOUNT_ID,
-        ...DECEMBER,
-        pageSize: 1,
-        pageToken,
-      });
-      expect(page.rows).toHaveLength(1);
-      expect(page.totalAmountUsdMicros).toBe(21n);
-      quantities.push(...page.rows.map((row) => row.quantity));
-      pageToken = page.nextPageToken;
-    } while (pageToken !== "");
+    await walkPages(
+      6,
+      (pageToken) =>
+        usage.listUsageSummary({
+          billingAccountId: ACCOUNT_ID,
+          ...DECEMBER,
+          pageSize: 1,
+          pageToken,
+        }),
+      (page) => {
+        expect(page.rows).toHaveLength(1);
+        expect(page.totalAmountUsdMicros).toBe(21n);
+        quantities.push(...page.rows.map((row) => row.quantity));
+      },
+    );
     // "Org-z" sorts before "org-*" in byte order; empty meters come first and
     // keep fixture order.
     expect(quantities).toEqual([5n, 2n, 3n, 6n, 4n, 1n]);
@@ -732,14 +735,15 @@ describe("fake ListLedgerEntries cursors", () => {
   test("continues after the unchanged list, with equal times ordered by descending ID", async () => {
     const { credit } = seedTied(4);
     const seen: string[] = [];
-    let pageToken = "";
     let pages = 0;
-    do {
-      const page = await credit.listLedgerEntries({ ...request, pageToken });
-      seen.push(...orgs(page));
-      pageToken = page.nextPageToken;
-      pages++;
-    } while (pageToken !== "");
+    await walkPages(
+      4,
+      (pageToken) => credit.listLedgerEntries({ ...request, pageToken }),
+      (page) => {
+        seen.push(...orgs(page));
+        pages++;
+      },
+    );
     expect(pages).toBe(4);
     expect(seen).toEqual(["org-0004", "org-0003", "org-0002", "org-0001"]);
   });
@@ -805,12 +809,11 @@ describe("fake ListLedgerEntries cursors", () => {
     two.createTime = { ...two.createTime!, nanos: 2 };
     three.createTime = { ...three.createTime!, nanos: 2 };
     const seen: string[] = [];
-    let pageToken = "";
-    do {
-      const page = await credit.listLedgerEntries({ ...request, pageToken });
-      seen.push(...orgs(page));
-      pageToken = page.nextPageToken;
-    } while (pageToken !== "");
+    await walkPages(
+      3,
+      (pageToken) => credit.listLedgerEntries({ ...request, pageToken }),
+      (page) => seen.push(...orgs(page)),
+    );
     // Nanosecond 2 comes before 1, and the two rows tied at 2 follow in
     // descending ID order.
     expect(seen).toEqual(["org-0003", "org-0002", "org-0001"]);

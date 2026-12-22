@@ -769,6 +769,9 @@ export function createMockTransport(
                 }
               : undefined,
         });
+        // Inputs accepted during the pause start the resume now, after the
+        // watches have received PAUSED.
+        if (record.pendingInputs.length > 0) void resume(record);
       }, stepMs);
       // setState above cleared the entry for the PAUSING transition.
       pauseTimers.set(record, settle);
@@ -850,7 +853,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 0 },
+      protocolVersion: { major: 1, minor: 1 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1784,6 +1787,8 @@ export function createMockTransport(
    * Delivers an accepted input. While the session starts or resumes, the
    * input stays pending and runs after the bridge is ready, behind the inputs
    * accepted before it. An input to a paused session also starts the resume.
+   * A pausing session completes its pause first, and the pause timer then
+   * starts the resume.
    */
   const submitInput = (
     record: SessionRecord,
@@ -1794,7 +1799,7 @@ export function createMockTransport(
       record.pendingInputs.push({ run, startsTurn });
     } else if (isPaused(record)) {
       record.pendingInputs.push({ run, startsTurn });
-      void resume(record);
+      if (record.session.state === SessionState.PAUSED) void resume(record);
     } else {
       void run();
     }

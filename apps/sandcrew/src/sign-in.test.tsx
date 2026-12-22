@@ -43,11 +43,15 @@ let signOutAttempts: string[];
 let failSignOut: boolean;
 let holdSignOut: Promise<void> | undefined;
 let holdSignIn: Promise<void> | undefined;
+let holdAuthentication: Promise<void> | undefined;
 let signInError: Error | undefined;
 let failToken: boolean;
 
 class FakeLogtoClient {
-  isAuthenticated = async () => authenticated;
+  isAuthenticated = async () => {
+    await holdAuthentication;
+    return authenticated;
+  };
   getIdTokenClaims = async () => ({ sub: MOCK_USER });
   getAccessToken = async () => {
     if (failToken) throw new Error("Token request failed");
@@ -173,6 +177,7 @@ beforeEach(() => {
   failSignOut = false;
   holdSignOut = undefined;
   holdSignIn = undefined;
+  holdAuthentication = undefined;
   signInError = undefined;
   failToken = false;
 });
@@ -320,26 +325,30 @@ test("keeps the destination when a sibling token request fails during a successf
   expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
 });
 
-test("restores the chat after a successful sign-in with a failed sibling token request", async () => {
-  failToken = true;
-  captureSdkError();
-  const release = holdNextSignIn();
-  const view = open(CHAT, undefined, <TokenProbe />);
-  await waitFor(() => expect(signInCalls).toBe(1));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Request token" }));
-  });
-  await act(async () => {
-    release();
-  });
-  view.unmount();
-  failToken = false;
-  open(CALLBACK);
+test(
+  "restores the chat after a successful sign-in with a failed sibling token request",
+  async () => {
+    failToken = true;
+    captureSdkError();
+    const release = holdNextSignIn();
+    const view = open(CHAT, undefined, <TokenProbe />);
+    await waitFor(() => expect(signInCalls).toBe(1));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+    });
+    await act(async () => {
+      release();
+    });
+    view.unmount();
+    failToken = false;
+    open(CALLBACK);
 
-  await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
-  expect(window.location.pathname).toBe(CHAT);
-  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
-});
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
 
 test("shows the failure notice for each failed sign-in with the same Error object", async () => {
   failStart = true;
@@ -436,6 +445,81 @@ test.each(["unreadable", "failed"])(
     expect(callbackCalls).toBe(scenario === "failed" ? 1 : 0);
   },
 );
+
+const LEGACY_SESSION_KEY = "logto:app";
+
+/**
+ * Make one sign-in session read throw, like a browser that denies storage.
+ * The spy replaces the `window.sessionStorage` getter, because the test
+ * environment's storage object does not keep a patched method.
+ */
+function denySessionRead(
+  scenario: "getter" | "current" | "legacy",
+  { removal = false }: { removal?: boolean } = {},
+) {
+  const denied = () =>
+    new DOMException("Session storage denied", "SecurityError");
+  const real = window.sessionStorage;
+  const deniedKey = scenario === "current" ? SESSION_KEY : LEGACY_SESSION_KEY;
+  const denying = new Proxy(real, {
+    get(target, property) {
+      if (property === "getItem") {
+        return (key: string) => {
+          if (key === deniedKey) throw denied();
+          return target.getItem(key);
+        };
+      }
+      if (property === "removeItem" && removal) {
+        return () => {
+          throw denied();
+        };
+      }
+      const value: unknown = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  rs.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    if (scenario === "getter") throw denied();
+    return denying;
+  });
+  return real;
+}
+
+test.each(["getter", "current", "legacy"] as const)(
+  "stays on the callback with a recovery action when the session read is denied (%s)",
+  async (scenario) => {
+    await beginSignIn(CHAT);
+    // The legacy key is read only while the current key holds nothing.
+    if (scenario === "legacy") window.sessionStorage.removeItem(SESSION_KEY);
+    const store = denySessionRead(scenario);
+    open(CALLBACK);
+
+    await screen.findByText("Something went wrong. Try again.");
+    expect(
+      screen.getByRole("button", { name: "Sign in with Delino" }),
+    ).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe(CALLBACK);
+    expect(callbackCalls).toBe(0);
+    // A denied getter also denies the removal. Otherwise the page clears the
+    // saved chat destination.
+    if (scenario !== "getter") {
+      await waitFor(() => expect(store.getItem(DESTINATION_KEY)).toBeNull());
+    }
+  },
+);
+
+test("offers sign-in when the session read and the destination removal are both denied", async () => {
+  await beginSignIn(CHAT);
+  denySessionRead("current", { removal: true });
+  open(CALLBACK);
+
+  await screen.findByText("Something went wrong. Try again.");
+  expect(
+    screen.getByRole("button", { name: "Sign in with Delino" }),
+  ).toBeTruthy();
+  expect(window.location.pathname + window.location.search).toBe(CALLBACK);
+  expect(callbackCalls).toBe(0);
+});
 
 const SHARED_SIGN_OUT_FAILED =
   "Shared sign-out did not start. Your Delino session may still be active.";
@@ -537,3 +621,91 @@ test("does not run two sign-outs at once", async () => {
   expect(signOutAttempts).toHaveLength(1);
   expect(screen.queryByText(SHARED_SIGN_OUT_FAILED)).toBeNull();
 });
+
+/** Keeps the SDK restoring the session until the returned function runs. */
+function holdRestore(): () => void {
+  let release: () => void = () => {};
+  holdAuthentication = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
+function expectRestoringStatus() {
+  expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Sign in with Delino" }),
+  ).toBeNull();
+}
+
+test.each(["/", CHAT])(
+  "shows a loading status while restoring a signed-out session (%s)",
+  async (path) => {
+    const releaseSignIn = holdNextSignIn();
+    const release = holdRestore();
+    open(path);
+    await act(async () => {});
+    expectRestoringStatus();
+    expect(signInCalls).toBe(0);
+
+    await act(async () => {
+      release();
+    });
+    await screen.findByRole("status", { name: "Signing in" });
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(signInCalls).toBe(1);
+
+    await act(async () => {
+      releaseSignIn();
+    });
+    await screen.findByRole("button", { name: "Sign in with Delino" });
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+  },
+);
+
+test.each([
+  ["the organization picker", "/"],
+  ["a session link", CHAT],
+])(
+  "shows a loading status while restoring a signed-in session on %s",
+  async (_, path) => {
+    authenticated = true;
+    const release = holdRestore();
+    open(path);
+    await act(async () => {});
+    expectRestoringStatus();
+
+    await act(async () => {
+      release();
+    });
+    if (path === CHAT) {
+      await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    } else {
+      await screen.findByRole("heading", { name: "Organizations" });
+    }
+    expect(window.location.pathname).toBe(path);
+    expect(signInCalls).toBe(0);
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);
+
+test(
+  "keeps the signing-in status on the callback while the session is restored",
+  async () => {
+    await beginSignIn(CHAT);
+    const release = holdRestore();
+    open(CALLBACK);
+    await act(async () => {});
+    expect(screen.getByRole("status", { name: "Signing in" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+
+    authenticated = true;
+    await act(async () => {
+      release();
+    });
+    await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+    expect(window.location.pathname).toBe(CHAT);
+    expect(callbackCalls).toBe(1);
+  },
+  TRANSCRIPT_TEST_TIMEOUT,
+);

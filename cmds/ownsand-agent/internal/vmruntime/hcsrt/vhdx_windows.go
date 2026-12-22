@@ -23,6 +23,30 @@ var (
 // getVirtualDiskInfoSize is GET_VIRTUAL_DISK_INFO_SIZE.
 const getVirtualDiskInfoSize = 1
 
+// getVirtualDiskInfoProviderSubtype is GET_VIRTUAL_DISK_INFO_PROVIDER_SUBTYPE.
+const getVirtualDiskInfoProviderSubtype = 7
+
+// vhdProviderSubtype is the ProviderSubtype member of GET_VIRTUAL_DISK_INFO.
+type vhdProviderSubtype uint32
+
+const (
+	vhdProviderSubtypeFixed   vhdProviderSubtype = 2
+	vhdProviderSubtypeDynamic vhdProviderSubtype = 3
+	// vhdProviderSubtypeDifferencing is not accepted. It is named only for
+	// the tests and the docs.
+	vhdProviderSubtypeDifferencing vhdProviderSubtype = 4
+)
+
+// virtualDiskProviderSubtypeInfo is GET_VIRTUAL_DISK_INFO with its
+// ProviderSubtype member. It has the size of virtualDiskSizeInfo, the
+// largest member that this package queries.
+type virtualDiskProviderSubtypeInfo struct {
+	Version         uint32
+	_               uint32
+	ProviderSubtype uint32
+	_               [20]byte
+}
+
 // virtualDiskSizeInfo is GET_VIRTUAL_DISK_INFO with its Size member.
 type virtualDiskSizeInfo struct {
 	Version      uint32
@@ -49,6 +73,28 @@ func openVHDX(path string) (syscall.Handle, error) {
 		return 0, fmt.Errorf("hcsrt: open %s: %w", path, err)
 	}
 	return h, nil
+}
+
+// vhdxProviderSubtype returns the provider subtype of the virtual disk at
+// path: 2 for a fixed disk, 3 for a dynamic disk and 4 for a differencing
+// disk. It opens the file with OPEN_VIRTUAL_DISK_FLAG_NO_PARENTS, so it never
+// opens a parent disk. A differencing disk of an imported snapshot can name
+// any parent path, including a UNC path, and an open without this flag would
+// make the agent open that path with its own account.
+func vhdxProviderSubtype(path string) (uint32, error) {
+	h, err := vhd.OpenVirtualDiskWithParameters(path, vhd.VirtualDiskAccessNone, vhd.OpenVirtualDiskFlagNoParents,
+		&vhd.OpenVirtualDiskParameters{Version: 2})
+	if err != nil {
+		return 0, fmt.Errorf("hcsrt: open %s without its parents: %w", path, err)
+	}
+	defer syscall.CloseHandle(h)
+	info := virtualDiskProviderSubtypeInfo{Version: getVirtualDiskInfoProviderSubtype}
+	size := uint32(unsafe.Sizeof(info))
+	r, _, _ := procGetVirtualDiskInformation.Call(uintptr(h), uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&info)), 0)
+	if r != 0 {
+		return 0, fmt.Errorf("hcsrt: GetVirtualDiskInformation: %w", syscall.Errno(r))
+	}
+	return info.ProviderSubtype, nil
 }
 
 // vhdxSize returns the virtual size of an open virtual disk.

@@ -237,10 +237,10 @@ func (r *Runtime) snapshotMacOS(ctx context.Context, v *vm, dir string) (vmrunti
 	if err := copyFile(ctx, filepath.Join(v.dir, auxFile), filepath.Join(dir, images.MacOSAuxStorage)); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	for _, name := range []string{snapState, images.MacOSDisk, images.MacOSAuxStorage, images.MacOSHardwareModel, images.MacOSMachineID} {
-		if st, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			info.SizeBytes += st.Size()
-		}
+	size, err := captureSize(dir, v.guestOS, info.HasMemoryState, r.statArtifact)
+	if err != nil {
+		return vmruntime.SnapshotInfo{}, err
 	}
+	info.SizeBytes = size
 	return info, ctx.Err()
 }

@@ -40,6 +40,23 @@ function collapseExpandedLanguages(panel: Element): boolean {
   return true;
 }
 
+// Whether a click on `link` opens another tab or window, so the current page
+// and its open popup stay in place. A modified primary click and a non-primary
+// button leave the browser default alone, and a `target` other than the
+// current browsing context opens a new one. Remove this helper when the
+// pinned Rspress popup keeps itself open for these activations.
+function opensAnotherContext(event: MouseEvent, link: Element): boolean {
+  const target = link.getAttribute("target")?.trim().toLowerCase();
+  return (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    (Boolean(target) && !["_self", "_parent", "_top"].includes(target ?? ""))
+  );
+}
+
 // Rspress 2.1.3 hard-codes the button names and renders the compact controls
 // outside keyboard order. Remove this override when upstream localizes the
 // header buttons and puts their controls after the trigger in keyboard order.
@@ -221,16 +238,27 @@ function MediumNav({ label }: { label: string }) {
           openAtTouchStart.current =
             event.pointerType === "touch" ? open : null;
         }}
+        // A canceled touch produces no click to consume the stored state, so
+        // drop it here; otherwise a later keyboard click would apply it.
+        onPointerCancel={() => {
+          openAtTouchStart.current = null;
+        }}
         onClick={(event) => {
           const wasOpenAtTouchStart = openAtTouchStart.current;
           openAtTouchStart.current = null;
+          // Keyboard activation (detail 0) never follows a touch tap, so it
+          // ignores any stored touch state and toggles.
+          if (event.detail === 0) {
+            setOpen(!open);
+            return;
+          }
           if (wasOpenAtTouchStart !== null) {
             // A touch tap toggles from the state the tap started in.
             setOpen(!wasOpenAtTouchStart);
             return;
           }
-          // A mouse click can follow hover opening. Keyboard activation toggles.
-          setOpen(event.detail === 0 ? !open : true);
+          // A mouse click can follow hover opening, so it keeps the popup open.
+          setOpen(true);
         }}
       >
         <SvgWrapper aria-hidden="true" icon={IconSmallMenu} />
@@ -240,12 +268,12 @@ function MediumNav({ label }: { label: string }) {
         inert={!open}
         className={`rp-hover-group rp-hover-group--right${open ? "" : " rp-hover-group--hidden"}`}
         onClick={(event) => {
-          if (
-            event.target instanceof Element &&
-            event.target.closest("a[href]")
-          ) {
-            setOpen(false);
-          }
+          const link =
+            event.target instanceof Element
+              ? event.target.closest("a[href]")
+              : null;
+          if (!link || opensAnotherContext(event.nativeEvent, link)) return;
+          setOpen(false);
         }}
       >
         <div className="rp-nav-menu__others-mobile__container rp-nav-hamburger__md__hover-group">

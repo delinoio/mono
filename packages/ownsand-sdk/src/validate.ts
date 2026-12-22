@@ -67,6 +67,18 @@ export function validateSandboxSource(
   }
   switch (selected.case) {
     case "baseImage":
+      // The generated numeric enum also maps names and numeric strings, so
+      // `BaseImage["LINUX"]` and `BaseImage["0"]` are defined. Accept only an
+      // integer number before the lookup.
+      if (
+        typeof selected.value !== "number" ||
+        !Number.isInteger(selected.value)
+      ) {
+        throw new OwnSandValidationError(
+          "source.base_image",
+          "must be a base image enum number",
+        );
+      }
       if (selected.value === BaseImage.UNSPECIFIED) {
         throw new OwnSandValidationError(
           "source.base_image",
@@ -253,13 +265,24 @@ export function validateExec(input: {
   workingDirectory?: string;
   timeoutMs?: number;
 }): void {
-  if (input.command.length === 0 || input.command[0] === "") {
+  if (
+    input.command.length === 0 ||
+    input.command[0] === "" ||
+    input.command[0] === undefined
+  ) {
     throw new OwnSandValidationError(
       "command",
       "needs a program as its first element",
     );
   }
-  for (const argument of input.command) {
+  for (let index = 0; index < input.command.length; index++) {
+    // An array hole or a non-string element (reachable through a cast) is not
+    // a command argument. Reject it here: it would otherwise reach
+    // `isWellFormed` as `undefined` and throw a raw TypeError.
+    const argument: unknown = input.command[index];
+    if (typeof argument !== "string") {
+      throw new OwnSandValidationError("command", "elements must be strings");
+    }
     validateUtf8("command", argument);
   }
   for (const [key, value] of Object.entries(input.env ?? {})) {

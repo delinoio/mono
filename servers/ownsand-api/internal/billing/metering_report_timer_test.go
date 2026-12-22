@@ -27,14 +27,35 @@ const guardTimeout = 30 * time.Second
 // fakeReportTimer is a reporter idle timer that fires only when the test says
 // so and reports every Reset to the test. It uses no clock.
 type fakeReportTimer struct {
-	fire   chan time.Time
-	resets chan time.Duration
+	// initial is the delay that the reporter asked for when it created the
+	// timer. It is set once, before runWithFakeReportTimer returns.
+	initial time.Duration
+	fire    chan time.Time
+	resets  chan time.Duration
+	// done is the Done channel of the run context. A Reset that the test does
+	// not consume returns when the run is canceled, so cleanup, which joins
+	// the run, cannot stay blocked.
+	done <-chan struct{}
+	// overflow, if not nil, receives when a Reset finds resets full.
+	overflow chan struct{}
 }
 
 func (t *fakeReportTimer) C() <-chan time.Time { return t.fire }
 func (t *fakeReportTimer) Stop() bool          { return true }
 func (t *fakeReportTimer) Reset(d time.Duration) bool {
-	t.resets <- d
+	select {
+	case t.resets <- d:
+		return true
+	default:
+	}
+	select {
+	case t.overflow <- struct{}{}:
+	default:
+	}
+	select {
+	case t.resets <- d:
+	case <-t.done:
+	}
 	return true
 }
 
@@ -65,11 +86,13 @@ func runWithFakeReportTimer(t *testing.T, m *billing.Metering) (*fakeReportTimer
 	t.Helper()
 	timer := &fakeReportTimer{fire: make(chan time.Time, 1), resets: make(chan time.Duration, 8)}
 	created := make(chan struct{})
-	billing.SetReportTimerForTest(m, func(time.Duration) billing.TestReportTimer {
+	billing.SetReportTimerForTest(m, func(d time.Duration) billing.TestReportTimer {
+		timer.initial = d
 		close(created)
 		return timer
 	})
 	ctx, cancel := context.WithCancel(t.Context())
+	timer.done = ctx.Done()
 	done := make(chan struct{})
 	go func() { m.Run(ctx); close(done) }()
 	stop := func() { cancel(); <-done }
@@ -82,13 +105,44 @@ func runWithFakeReportTimer(t *testing.T, m *billing.Metering) (*fakeReportTimer
 	return timer, stop
 }
 
+// A test that leaves resets unconsumed, for example after a failed assertion,
+// must still be able to cancel and join the reporter.
+func TestRunStopsWithUnconsumedResets(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0)
+	_, client := newFakeAccounts(t)
+	timing := billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: 2 * time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
+	m := f.metering(client, func(o *billing.Options) {
+		o.Timing = &timing
+		o.Held = func() bool { return false }
+	})
+	timer, stop := runWithFakeReportTimer(t, m)
+	timer.overflow = make(chan struct{}, 1)
+	for range cap(timer.resets) {
+		timer.resets <- 0
+	}
+	timer.Fire(t)
+	select {
+	case <-timer.overflow:
+	case <-time.After(guardTimeout):
+		t.Fatal("timed out waiting for the reset that overflows the channel")
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(guardTimeout):
+		t.Fatal("the reporter did not stop while a reset was unconsumed")
+	}
+}
+
 // A new lease holder reports the due rows that another instance sealed, even
 // when it seals no window itself, on the first idle timer pass after the
 // lease handover. The test replaces the idle timer of the reporter with a
 // fake that it fires explicitly, so the order of the steps does not depend on
 // elapsed time. The Tick and Report intervals are long and differ, so the
-// real tickers of the other workers never fire and the Reset duration shows
-// which interval the reporter chose.
+// real tickers of the other workers never fire and the initial and Reset
+// durations show which interval the reporter chose.
 func TestRunReportsDueRowsAfterLeaseHandover(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, t0.Add(time.Minute))
@@ -113,6 +167,9 @@ func TestRunReportsDueRowsAfterLeaseHandover(t *testing.T) {
 		o.Held = held.Load
 	})
 	timer, _ := runWithFakeReportTimer(t, m)
+	if timer.initial != timing.Tick {
+		t.Fatalf("initial timer delay = %s, want the Tick %s", timer.initial, timing.Tick)
+	}
 
 	// Without the lease a pass reports nothing and checks the lease again
 	// after one Tick. The reporter arms the timer after the lease check, so
@@ -229,9 +286,34 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 
 	// Keep the old idle timer unfired. Only the production lease callback can
 	// wake the reporter because A has sealed nothing.
+	//
+	// The table lock holds the control event cursor read of the callback. The
+	// report pass does not read that table, so it must finish while the read
+	// waits: the callback wakes the reporter before the read, not after it.
+	cursorLock := beginFixtureLock(t, f.db.Pool)
+	if _, err := cursorLock.Exec(ctx, "LOCK TABLE control_events IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan struct{})
+	a.Lease.OnAcquire = func(ctx context.Context) {
+		defer close(acquired)
+		onAcquire(ctx)
+	}
 	release = takeLease(a)
 	if d := timer.NextReset(t); d != timing.Report {
 		t.Fatalf("reset after reacquisition = %s, want %s", d, timing.Report)
+	}
+	select {
+	case <-acquired:
+		t.Fatal("the lease callback returned before the reporter pass was observed, so the cursor read did not wait during the pass")
+	default:
+	}
+	waitForFixtureLockWaiter(t, f.db.Pool, "a control event cursor read that the table lock holds",
+		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND relation = 'control_events'::regclass)`)
+	if err := cursorLock.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if requests, reports := accounts.count(); requests != 1 || reports != 1 {
 		t.Fatalf("requests = %d, reports = %d after reacquisition, want 1 and 1", requests, reports)
@@ -241,6 +323,7 @@ func TestRunReportsDueRowsAfterLeaseReacquisition(t *testing.T) {
 	}
 	release()
 	stopReporter()
+	a.Lease.OnAcquire = onAcquire
 
 	// Queue an acquisition wake while A's reporter is stopped. Release the
 	// lease before starting the reporter so it consumes the wake as a nonholder.
@@ -314,7 +397,12 @@ func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T)
 	newHolder.Store(true)
 	accounts.setFailing(connect.NewError(connect.CodeUnavailable, errors.New("fixture outage")))
 	newTimer := start(newHolder.Load)
-	newTimer.NextReset(t)
+	// The manual timer fires at any time, so the retry below does not show
+	// when the reporter wanted to wake. The failed pass must arm the timer
+	// for the persisted retry of the first row, not for the Report interval.
+	if d := newTimer.NextReset(t); d != timing.BackoffMin {
+		t.Fatalf("reset after the failed pass = %s, want the retry delay %s", d, timing.BackoffMin)
+	}
 	f.clock.Advance(timing.BackoffMin)
 	accounts.setFailing(nil)
 	newTimer.Fire(t)
@@ -331,7 +419,9 @@ func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T)
 	// The old holder receives a duplicate for the first row and an
 	// unattributed result for the second. Only the second row is still pending.
 	close(release)
-	oldTimer.NextReset(t)
+	if d := oldTimer.NextReset(t); d != timing.Tick {
+		t.Errorf("reset of the old holder after it lost the lease during a report = %s, want the Tick %s", d, timing.Tick)
+	}
 	if after, ok := f.outbox(t, org1, classA, t0); !ok || after != first {
 		t.Errorf("the late response changed the first row: before %+v, after %+v, found=%t", first, after, ok)
 	}
@@ -443,5 +533,67 @@ func TestRunSchedulesNextPassAtEarliestDeadline(t *testing.T) {
 				t.Fatalf("the pass reported %d rows, want 0 (no row is both due and eligible to send)", reports)
 			}
 		})
+	}
+}
+
+// A lease loss and reacquisition while the diagnostic read of a pass waits ends
+// that pass: it began in the earlier lease period, so it sends nothing and
+// leaves the due rows unchanged for the next pass.
+func TestReportStopsWhenTheLeaseChangesDuringTheDiagnosticRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(time.Hour))
+	accounts, client := newFakeAccounts(t)
+	ctx := t.Context()
+	f.seedOutbox(t, org1, classA, t0, 1)
+	before, ok := f.outbox(t, org1, classA, t0)
+	if !ok {
+		t.Fatal("the seeded row is missing")
+	}
+	var epoch atomic.Uint64
+	m := f.metering(client, func(o *billing.Options) {
+		o.Ownership = func() (uint64, bool) { return epoch.Load(), true }
+	})
+
+	// The diagnostic query is the first read of the outbox in a pass, so the
+	// table lock holds the pass there.
+	lock := beginFixtureLock(t, f.db.Pool)
+	if _, err := lock.Exec(ctx, "LOCK TABLE usage_outbox IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Report(ctx) }()
+	waitForFixtureLockWaiter(t, f.db.Pool, "a diagnostic outbox read that the table lock holds",
+		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND relation = 'usage_outbox'::regclass)`)
+	// The same instance loses the lease and acquires it again.
+	epoch.Add(1)
+	if err := lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(guardTimeout):
+		t.Fatal("the held pass did not end")
+	}
+	if requests, _ := accounts.count(); requests != 0 {
+		t.Fatalf("the pass of the earlier lease period sent %d requests", requests)
+	}
+	if after, ok := f.outbox(t, org1, classA, t0); !ok || after != before {
+		t.Fatalf("unsent row changed: before %+v, after %+v", before, after)
+	}
+	if !strings.Contains(f.logText(), "billing_usage_report_lease_lost") {
+		t.Fatal("the pass did not log billing_usage_report_lease_lost")
+	}
+
+	// A new pass of the new lease period sends the row.
+	if err := m.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.outbox(t, org1, classA, t0); !s.reported {
+		t.Fatal("the next pass did not report the due row")
 	}
 }

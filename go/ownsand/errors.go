@@ -86,27 +86,39 @@ func errorFromDetail(d *ownsandv1.ErrorDetail) error {
 	return &frameError{ce: ce}
 }
 
-// errorDetail returns the ErrorDetail of err, if it carries one.
-func errorDetail(err error) *ownsandv1.ErrorDetail {
+// errorDetails returns every ErrorDetail of err, in the order of the
+// *connect.Error.
+func errorDetails(err error) []*ownsandv1.ErrorDetail {
 	var ce *connect.Error
-	if errors.As(err, &ce) {
-		for _, d := range ce.Details() {
-			v, derr := d.Value()
-			if derr != nil {
-				continue
-			}
-			if ed, ok := v.(*ownsandv1.ErrorDetail); ok {
-				return ed
-			}
+	if !errors.As(err, &ce) {
+		return nil
+	}
+	var details []*ownsandv1.ErrorDetail
+	for _, d := range ce.Details() {
+		v, derr := d.Value()
+		if derr != nil {
+			continue
 		}
+		if ed, ok := v.(*ownsandv1.ErrorDetail); ok {
+			details = append(details, ed)
+		}
+	}
+	return details
+}
+
+// errorDetail returns the first ErrorDetail of err, if it carries one.
+func errorDetail(err error) *ownsandv1.ErrorDetail {
+	if details := errorDetails(err); len(details) > 0 {
+		return details[0]
 	}
 	return nil
 }
 
-// BillingReasonOf returns the billing reason of err: the billing_reason of
-// the ErrorDetail of a resource_exhausted *connect.Error in the chain of err,
-// also when a *DataPathError wraps it. It returns
-// BILLING_REASON_UNSPECIFIED when err is not a billing error.
+// BillingReasonOf returns the billing reason of err: the first billing_reason
+// other than BILLING_REASON_UNSPECIFIED among the ErrorDetails of a
+// resource_exhausted *connect.Error in the chain of err, also when a
+// *DataPathError wraps it. It returns BILLING_REASON_UNSPECIFIED when err is
+// not a billing error.
 //
 // Billing enforcement of the control plane rejects a call with such an error
 // when the organization has no linked billing account (ACCOUNT_REQUIRED), is
@@ -119,8 +131,10 @@ func BillingReasonOf(err error) ownsandv1.BillingReason {
 	if err == nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
 		return ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED
 	}
-	if d := errorDetail(err); d != nil {
-		return d.GetBillingReason()
+	for _, d := range errorDetails(err) {
+		if r := d.GetBillingReason(); r != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED {
+			return r
+		}
 	}
 	return ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED
 }

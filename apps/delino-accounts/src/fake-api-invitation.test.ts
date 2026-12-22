@@ -21,6 +21,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { walkPages } from "./testing/walk-pages.ts";
 
 const rejection = async (promise: Promise<unknown>) => {
   try {
@@ -122,18 +123,16 @@ describe("fake ListInvitations cursors", () => {
   test("continues after the unchanged list, with equal times ordered by descending ID", async () => {
     const { client } = seedTied(4);
     const seen: string[] = [];
-    let pageToken = "";
     let pages = 0;
-    do {
-      const page = await client.listInvitations({
-        ...accountRequest,
-        pageSize: 1,
-        pageToken,
-      });
-      seen.push(...emails(page));
-      pageToken = page.nextPageToken;
-      pages++;
-    } while (pageToken !== "");
+    await walkPages(
+      4,
+      (pageToken) =>
+        client.listInvitations({ ...accountRequest, pageSize: 1, pageToken }),
+      (page) => {
+        seen.push(...emails(page));
+        pages++;
+      },
+    );
     expect(pages).toBe(4);
     expect(seen).toEqual([
       "invitee-0003@example.com",

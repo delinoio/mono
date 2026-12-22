@@ -34,7 +34,7 @@ import {
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
-import { labels } from "../format.ts";
+import { enumLabel, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
 import { keepNewestSettings } from "../organization-settings-revision.ts";
@@ -405,7 +405,9 @@ export function OrgShell({
         header={
           <div className="sidenav-org-header">
             <p className="sidenav-org">{organization.name}</p>
-            <Badge variant={BadgeVariant.Neutral}>{t(labels.role[role])}</Badge>
+            <Badge variant={BadgeVariant.Neutral}>
+              {t(enumLabel(labels.role, role))}
+            </Badge>
           </div>
         }
       >

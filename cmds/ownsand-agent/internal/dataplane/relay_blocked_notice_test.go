@@ -118,6 +118,25 @@ func (d *acceptNoticeDispatcher) Handle(_ context.Context, req ops.Request, _ op
 
 func (d *acceptNoticeDispatcher) ExecEnded(string) bool { return false }
 
+// watchRelayRequestWorker sets the relay's request completion hook and returns
+// a channel that closes when a request worker finished its whole tail, after
+// the dispatcher returned and the stream ended. Neither of those two signals
+// shows that the worker returned. Call it before the request frame reaches the
+// relay, and register the join with registerRelayTeardown before that too.
+//
+// A non-nil hold keeps the worker running after its tail until hold closes,
+// so a test controls the end of the worker without a timing assumption.
+func watchRelayRequestWorker(r *relay, hold <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
+	r.requestDone = func() {
+		if hold != nil {
+			<-hold
+		}
+		close(done)
+	}
+	return done
+}
+
 // relayTeardownBound limits how long a fixture cleanup waits for its senders,
 // actions and relay workers to return.
 const relayTeardownBound = 5 * time.Second

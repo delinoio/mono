@@ -54,6 +54,10 @@ enum TokenEndpoint {
   ServerError = "server-error",
   /** The provider rejects the refresh token with an OAuth error. */
   InvalidGrant = "invalid-grant",
+  /** The provider answers 503 with an OAuth error body, so the status is only on the response. */
+  StructuredServerError = "structured-server-error",
+  /** The provider answers 429 with an OAuth error body. */
+  StructuredRateLimit = "structured-rate-limit",
 }
 
 const realFetch = globalThis.fetch;
@@ -104,6 +108,16 @@ beforeEach(() => {
           throw new TypeError("Failed to fetch");
         case TokenEndpoint.ServerError:
           return new Response("upstream unavailable", { status: 503 });
+        case TokenEndpoint.StructuredServerError:
+          return Response.json(
+            { code: "server.unavailable", message: "try again later" },
+            { status: 503 },
+          );
+        case TokenEndpoint.StructuredRateLimit:
+          return Response.json(
+            { code: "rate_limit.exceeded", message: "slow down" },
+            { status: 429 },
+          );
         case TokenEndpoint.InvalidGrant:
           return Response.json(
             { code: "oidc.invalid_grant", message: "grant request is invalid" },
@@ -198,6 +212,14 @@ describe("access token refresh failures", () => {
   test.each([
     { name: "a network outage", outage: TokenEndpoint.NetworkOutage },
     { name: "a provider server error", outage: TokenEndpoint.ServerError },
+    {
+      name: "a structured provider server error",
+      outage: TokenEndpoint.StructuredServerError,
+    },
+    {
+      name: "a structured provider rate limit",
+      outage: TokenEndpoint.StructuredRateLimit,
+    },
   ])(
     "retries $name as a transient failure and recovers without a sign-in",
     async ({ outage }) => {

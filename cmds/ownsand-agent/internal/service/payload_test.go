@@ -309,6 +309,70 @@ func TestPrepareKeepsFilesWhenRecoveryStillFails(t *testing.T) {
 	}
 }
 
+func TestPrepareRestoreRemovesStagedExecutableOnlyWhenTheWriteFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// occupant names the file that keeps the volume full.
+		occupant    string
+		wantErr     error
+		wantRemoved bool
+	}{
+		{name: "ordinary recovery"},
+		{name: "staged executable fills the volume", occupant: "staged", wantRemoved: true},
+		{name: "volume stays full", occupant: "other", wantErr: errNoCapacity, wantRemoved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+			current := []byte("prior executable")
+			if err := payloads.Initialize(current); err != nil {
+				t.Fatal(err)
+			}
+			running, err := payloads.Recover()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The updater state after a failed publication and rollback. The
+			// staged file is recent, as at the restart that follows.
+			stagePayload(t, running.Path, []byte("new executable"), true, false)
+			staged := running.Path + ".new"
+			previous := writeAged(t, payloads.Dir, "payload-"+digestBytes([]byte("older"))+".exe", time.Hour)
+			unrelated := writeAged(t, payloads.Dir, "notes.txt", time.Hour)
+			var writes []string
+			switch tc.occupant {
+			case "staged":
+				payloads.Write = limitedVolume(staged, &writes)
+			case "other":
+				payloads.Write = limitedVolume(unrelated, &writes)
+			}
+
+			var warnings []string
+			selected, err := payloads.Prepare(func(message string, err error) { warnings = append(warnings, message) })
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Prepare returned %v, want %v", err, tc.wantErr)
+			}
+			kept := []string{payloads.retained(running.Digest), running.Path + ".old", unrelated}
+			if tc.wantErr == nil {
+				assertPayloadBytes(t, selected.Path, current)
+			} else {
+				// Without a successful recovery nothing obsolete is pruned.
+				kept = append(kept, previous)
+			}
+			for _, path := range kept {
+				if _, err := os.Stat(path); err != nil {
+					t.Errorf("%s: %v, want it kept", filepath.Base(path), err)
+				}
+			}
+			_, statErr := os.Stat(staged)
+			if removed := errors.Is(statErr, fs.ErrNotExist); removed != tc.wantRemoved {
+				t.Errorf("staged executable removed = %t (%v), want %t", removed, statErr, tc.wantRemoved)
+			}
+			if got, want := len(warnings) == 1, tc.wantRemoved; got != want {
+				t.Errorf("warnings = %v, want one only when the staged executable is removed", warnings)
+			}
+		})
+	}
+}
+
 func TestPruneStagingKeepsVersionedPayloads(t *testing.T) {
 	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
 	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))

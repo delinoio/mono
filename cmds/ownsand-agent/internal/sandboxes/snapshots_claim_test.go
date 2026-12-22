@@ -158,13 +158,11 @@ func TestDeleteSnapshotDuringRuntimeError(t *testing.T) {
 				})
 			}
 
-			release := sync.OnceFunc(func() { close(e.rt.snapBlock) })
-			defer release()
-			done := make(chan claimedCreateResult, 1)
-			go func() {
-				entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sandboxID})
-				done <- claimedCreateResult{entry, err}
-			}()
+			// Register the join before the worker starts, so that a failed
+			// wait below still releases the gate and joins the worker before
+			// the store cleanup.
+			workers := newSnapshotCreateWorkers(t, e, 1)
+			workers.startUnclaimed(&ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: sandboxID})
 			select {
 			case <-e.rt.snapStarted:
 			case <-time.After(5 * time.Second):
@@ -174,9 +172,9 @@ func TestDeleteSnapshotDuringRuntimeError(t *testing.T) {
 			if err := e.m.DeleteSnapshot(deleteCmd); err != nil {
 				t.Fatalf("delete during capture: %v", err)
 			}
-			release()
+			workers.release()
 			select {
-			case res := <-done:
+			case res := <-workers.results:
 				requireErrCode(t, res.err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "capture after delete")
 				if res.entry != nil {
 					t.Fatalf("capture returned a snapshot: %v", res.entry)

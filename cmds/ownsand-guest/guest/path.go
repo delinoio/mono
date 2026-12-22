@@ -53,6 +53,16 @@ func siblingPath(dir, name string) string {
 	return dir + string(os.PathSeparator) + name
 }
 
+// win32FileName returns the name of the file that a final Windows path element
+// can name: without a stream suffix such as "::$DATA" and without the trailing
+// periods and spaces that Win32 removes. Use the result only to compare the
+// element with a name that the helper chooses. It does not handle 8.3 names,
+// because NTFS gives none to a hard link such as the staging name.
+func win32FileName(base string) string {
+	name, _, _ := strings.Cut(base, ":")
+	return strings.TrimRight(name, ". ")
+}
+
 // isDirectoryName reports whether the final element of a path names a
 // directory and so can never name a file.
 func isDirectoryName(base string) bool {

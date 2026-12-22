@@ -81,7 +81,9 @@ message Session {
   google.protobuf.Timestamp started_at = 12;
   google.protobuf.Timestamp paused_at = 13;
   google.protobuf.Timestamp ended_at = 14;
-  // Set while PAUSED with a limited paused-session retention.
+  // Set while PAUSED when a deletion is scheduled. A pause under a limited
+  // paused-session retention schedules it, and it remains in effect after a
+  // change to unlimited.
   google.protobuf.Timestamp scheduled_deletion_time = 15;
   // Set for a session that started from the transcript of another session.
   string previous_session_id = 16;
@@ -137,6 +139,9 @@ message CreateSessionRequest {
   string mode_id = 7;
   // Optional configuration option values that GetAgentOptions returned.
   repeated ConfigOptionSelection config_options = 8;
+  // Required UUID v7, for idempotency. The client creates it once for a user
+  // action and repeats it in every retry of that action.
+  string client_request_id = 9;
 }
 
 message CreateSessionResponse {
@@ -148,6 +153,9 @@ message RestartSessionFromTranscriptRequest {
   // The ENDED session whose transcript the new session gets.
   string session_id = 2;
   string first_message = 3;
+  // Required UUID v7, for idempotency. The client creates it once for a user
+  // action and repeats it in every retry of that action.
+  string client_request_id = 4;
 }
 
 message RestartSessionFromTranscriptResponse {

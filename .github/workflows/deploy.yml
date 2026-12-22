@@ -796,6 +796,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+          # `assemble` copies each declared license file from this checkout.
+          # Hydrate the Git LFS objects, as the build jobs do: otherwise a
+          # license stored in LFS would ship as its pointer file.
+          lfs: true
       - name: Reject missing release artifact IDs
         if: >-
           needs.build-binaries.outputs.manifest_tool_artifact_id == ''
@@ -849,41 +853,45 @@ jobs:
           RELEASE_MANIFEST_TOOL: ${{ runner.temp }}/artifacts/tools/release-manifest
           OWNSAND_AGENT_RELEASE_SIGNING_KEY: ${{ secrets.OWNSAND_AGENT_RELEASE_SIGNING_KEY }}
         run: scripts/ci/release-binaries.sh sign-manifests "$RUNNER_TEMP/manifests"
-      - name: Create the GitHub Releases
-        # After the signed manifest is prepared and signed, so that every check
-        # against it (staged digests, existing assets of a version the manifest
-        # already lists) runs before the first change to a GitHub Release.
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-          SHA: ${{ needs.plan.outputs.sha }}
-          REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci/release-binaries.sh github-releases "$RUNNER_TEMP/assets" "$RUNNER_TEMP/manifests"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # The signed manifests, to restore the bucket by hand when an upload
         # stopped between the manifest and its signature. Saved after signing
-        # and before the first R2 upload, and required for a release with an
-        # update manifest: when the artifact cannot be stored, the job stops
-        # before either upload instead of leaving a half-written pair without
-        # a recovery copy. A release without an update manifest has no
-        # manifests and skips the step. The name carries the attempt: an
-        # artifact name is unique within a run, and a rerun keeps the run ID,
-        # so a fixed name would fail the upload of a later attempt and hide
-        # the files of the attempt that wrote the incomplete pair.
+        # and before the first GitHub Release and R2 upload, and required for
+        # a release with an update manifest: when the artifact cannot be
+        # stored, the job stops before either write instead of leaving a
+        # half-written pair without a recovery copy. A release without an
+        # update manifest has no manifests and skips the step. The name
+        # carries the attempt: an artifact name is unique within a run, and a
+        # rerun keeps the run ID, so a fixed name would fail the upload of a
+        # later attempt and hide the files of the attempt that wrote the
+        # incomplete pair.
         if: steps.manifests.outputs.has_manifests == 'true'
         with:
           name: release-manifests-${{ github.run_attempt }}
           path: ${{ runner.temp }}/manifests
           if-no-files-found: error
           retention-days: 30
-      - name: Upload the manifests
+      - name: Publish the releases and manifests
+        # After the recovery copy, with the default success condition: a
+        # failed save keeps this step from running. All checks against the
+        # signed manifests, tags and existing assets run before the first
+        # write. Then each binary, in plan order, gets its GitHub Release and
+        # its manifest before the next binary's release, so a dependent
+        # binary is never public while the manifest of its prerequisite
+        # failed to upload. One step needs both credentials because the
+        # releases and the uploads alternate; the script is the one of the
+        # checked-out revision, and the artifacts it reads are unpacked
+        # outside the checkout.
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           RELEASES_R2_ACCOUNT_ID: ${{ secrets.RELEASES_R2_ACCOUNT_ID }}
           RELEASES_R2_ACCESS_KEY_ID: ${{ secrets.RELEASES_R2_ACCESS_KEY_ID }}
           RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
           RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
-        run: scripts/ci/release-binaries.sh upload-manifests "$RUNNER_TEMP/manifests"
+        run: scripts/ci/release-binaries.sh publish "$RUNNER_TEMP/assets" "$RUNNER_TEMP/manifests"
 
   publish-gateway-image:
     name: Publish Gateway image

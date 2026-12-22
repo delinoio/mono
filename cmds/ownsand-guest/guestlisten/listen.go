@@ -248,12 +248,14 @@ func (l *literalAtListener) Close() error {
 // prepareUnixAddress clears the filesystem path of a unix listener. It
 // removes only a stale socket file of an earlier run: a socket file that a
 // live listener serves is never removed, because a new bind would take the
-// path from that listener. It never deletes any other kind of entry. A Linux
-// abstract address (leading "@") has no filesystem entry, so it needs no
-// cleanup. The caller holds the path lock (lockUnixAddress). The returned
-// errors never contain the path, because the caller logs them.
+// path from that listener. It never deletes any other kind of entry. On Linux
+// and Windows, a leading "@" names an abstract address: it has no filesystem
+// entry, so it needs no check or cleanup, and a same-named file is unrelated.
+// On macOS, such a name is a literal path. The caller holds the path lock
+// (lockUnixAddress). The returned errors never contain the path, because the
+// caller logs them.
 func prepareUnixAddress(address string) error {
-	if runtime.GOOS == "linux" && strings.HasPrefix(address, "@") {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && strings.HasPrefix(address, "@") {
 		return nil
 	}
 	info, err := os.Lstat(address)

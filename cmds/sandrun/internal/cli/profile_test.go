@@ -207,33 +207,41 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 		}
 	})
 
-	t.Run("linux guest with explicit macos image", func(t *testing.T) {
+	t.Run("macos guest with explicit macos image", func(t *testing.T) {
 		rec.mu.Lock()
 		rec.creates = nil
 		rec.mu.Unlock()
-		r := f.run("", append(append([]string{}, base...), "create", "--name", "mac", "--kind", "github-job", "--os", "linux", "--image", "macos")...)
+		r := f.run("", append(append([]string{}, base...), "create", "--name", "mac", "--kind", "github-job", "--os", "macos", "--image", "macos")...)
 		if r.code != 0 {
 			t.Fatalf("SandRun exited %d: %s%s", r.code, r.stdout, r.stderr)
 		}
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
-		if len(rec.creates) != 1 || rec.creates[0].GetProfile().GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_MACOS {
-			t.Fatalf("creates = %v, want one create with the macos base image", rec.creates)
+		if len(rec.creates) != 1 ||
+			rec.creates[0].GetProfile().GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_MACOS ||
+			rec.creates[0].GetProfile().GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_MACOS {
+			t.Fatalf("creates = %v, want one create with the macos guest and the macos base image", rec.creates)
 		}
 	})
 
 	for _, tc := range []struct {
 		sub  string
-		want string
+		want []string
 	}{
-		{"create", "cannot currently be saved, even with a template"},
-		{"update", "keep the current source"},
+		{"create", []string{"cannot currently be saved, even with a template"}},
+		{"update", []string{"cannot currently be saved, even with a template", "omit --image and --template to keep the current source"}},
 	} {
 		t.Run(tc.sub+" help", func(t *testing.T) {
 			r := f.run("", append(append([]string{}, base...), tc.sub, "--help")...)
 			out := r.stdout + r.stderr
-			if r.code != 0 || !strings.Contains(out, tc.want) {
-				t.Fatalf("exit = %d, help = %q, want %q", r.code, out, tc.want)
+			// Check the --template entry: the text of another flag must not
+			// satisfy the expectation.
+			_, entry, _ := strings.Cut(out, "-template value\n")
+			entry, _, _ = strings.Cut(entry, "\n")
+			for _, want := range tc.want {
+				if r.code != 0 || !strings.Contains(entry, want) {
+					t.Fatalf("exit = %d, --template help = %q, want %q", r.code, entry, want)
+				}
 			}
 			if strings.Contains(out, "a windows guest requires --template") || strings.Contains(out, "base image: linux, macos or windows") {
 				t.Errorf("help advertises a Windows base image: %q", out)

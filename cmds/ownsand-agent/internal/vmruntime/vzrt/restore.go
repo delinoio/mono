@@ -43,10 +43,16 @@ func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady 
 }
 
 // syncRestoreClock returns the create context error when it ends during the
-// clock RPC. A clock failure alone does not invalidate a memory restore.
+// clock RPC. A clock failure alone does not invalidate a memory restore. The
+// call's own timeout is a clock failure also when setClock then succeeds.
 func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string, setClock func(context.Context, time.Time) error) error {
 	clockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	clockErr := setClock(clockCtx, time.Now())
+	// Read the deadline outcome before cancel, so that it shows whether the
+	// timeout ended before setClock returned.
+	if deadlineErr := clockCtx.Err(); clockErr == nil && errors.Is(deadlineErr, context.DeadlineExceeded) {
+		clockErr = deadlineErr
+	}
 	cancel()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -62,19 +68,19 @@ func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string
 // terminal notification can win the readiness wait, and stop can take time.
 //
 // restoreErr is the error that made the restore fail, or nil when the restore
-// itself succeeded and only the create context ended. When the create context
-// is still live and the stop fails, the result joins restoreErr with the stop
-// error so the caller can find both with errors.Is. When the context has
-// ended, the result keeps the cancellation and ErrVMMayRun diagnostics.
+// itself succeeded and only the create context ended. The stop gets one
+// window. When it is unconfirmed, the VM may still run and use the disk, so
+// the result never discards the VM and never allows disk fallback: it joins
+// restoreErr, the stop error, ErrVMMayRun and, when the create context ended
+// (also during the stop), the context error. The caller keeps the tracked VM
+// handle, watcher and files, so Running, Close and the next agent start
+// retry the stop. A confirmed stop discards the VM when the context ended and
+// returns nil otherwise, so the caller boots cold.
 func finishFailedRestore(ctx context.Context, restoreErr error, stop func() error, discard func()) error {
 	stopErr := stop()
 	if stopErr != nil {
 		stopErr = fmt.Errorf("vzrt: stop the VM of the failed memory-state restore: %w", stopErr)
-		if err := ctx.Err(); err != nil {
-			return errors.Join(err, fmt.Errorf("%w: %w", ErrVMMayRun, stopErr))
-		}
-		discard()
-		return errors.Join(restoreErr, stopErr)
+		return errors.Join(restoreErr, ctx.Err(), fmt.Errorf("%w: %w", ErrVMMayRun, stopErr))
 	}
 	if err := ctx.Err(); err != nil {
 		discard()

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !windows
+//go:build linux || darwin
 
 package cli
 
@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"testing"
@@ -182,15 +183,13 @@ func TestFileReadFIFOWithoutReaderEndsOnCancel(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	label := fmt.Sprintf("read-open-%d", fifoWaitCounter.Add(1))
 	done := make(chan result, 1)
-	go func() {
+	go pprof.Do(ctx, pprof.Labels(fifoWaitLabel, label), func(ctx context.Context) {
 		done <- r.runCtx(ctx, "file", "read", "--to", fifo, r.f.sb, "/tmp/x")
-	}()
-	select {
-	case res := <-done:
-		t.Fatalf("the command ended before the cancellation, without a reader: %+v", res)
-	case <-time.After(300 * time.Millisecond):
-	}
+	})
+	// The cleanup above releases the command if the readiness check fails.
+	waitForFIFOWait(t, done, label, fifoOpenWaitFrames)
 	cancel()
 	select {
 	case res := <-done:

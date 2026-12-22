@@ -84,6 +84,10 @@ type flowFixtureOptions struct {
 	// joins the workers. A test uses it to stage a worker failure that is
 	// published while the fixture joins.
 	beforeJoin func()
+	// afterCreditDrain runs on the receiver after the credit worker exited in
+	// the final drain and before the fixture decides that the run succeeded.
+	// A test uses it to end the context at that exact point.
+	afterCreditDrain func()
 }
 
 // flowFixtureResult reports one fixture run.
@@ -325,10 +329,18 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 		case <-ctx.Done():
 			return ctxEnded()
 		}
+		if opts.afterCreditDrain != nil {
+			opts.afterCreditDrain()
+		}
 		select {
 		case err := <-workerErrs:
 			return err
 		default:
+		}
+		// The select above can take creditDone when the context has also
+		// ended, so check the context again before reporting success.
+		if ctx.Err() != nil {
+			return ctxEnded()
 		}
 		if got, want := send.Available(), recv.InitialWindow(); got != want {
 			return fmt.Errorf("sender credit not restored after the transfer: available %d, want %d", got, want)
@@ -766,6 +778,32 @@ func TestFlowControlFixtureFinalUpdate(t *testing.T) {
 		}
 		if result.senderCredit != result.initialCredit {
 			t.Fatalf("sender credit = %d, want the initial window %d", result.senderCredit, result.initialCredit)
+		}
+		if result.running != 0 {
+			t.Fatalf("%d workers still running after the fixture returned", result.running)
+		}
+	})
+	t.Run("a context that ends during the final drain is a late deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		result, err := runFlowFixture(ctx, flowFixtureOptions{holdFinalUpdate: true, afterCreditDrain: cancel})
+		if !errors.Is(err, errFlowFixtureLateDeadline) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("context end during the drain: want the late-deadline error, got %v", err)
+		}
+		if errors.Is(err, errFlowFixtureStalled) {
+			t.Fatalf("context end during the drain was reported as a stall: %v", err)
+		}
+		if result.received != flowFixtureFrames || result.running != 0 {
+			t.Fatalf("result = %+v, want every frame received and zero running workers", result)
+		}
+	})
+	t.Run("a failing final update wins over a context end during the drain", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		cause := errors.New("injected final update failure")
+		result, err := runFlowFixture(ctx, flowFixtureOptions{finalUpdateErr: cause, afterCreditDrain: cancel})
+		if !errors.Is(err, cause) || errors.Is(err, errFlowFixtureLateDeadline) {
+			t.Fatalf("want the credit worker error, got %v", err)
 		}
 		if result.running != 0 {
 			t.Fatalf("%d workers still running after the fixture returned", result.running)

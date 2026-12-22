@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,13 +41,16 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 		// reads would wait for it and could hold every connection of a pool
 		// with one or two connections, so the expiry could never commit.
 		// The vendor release stays parked, so the claim is still held when
-		// the lock arrives.
+		// the lock arrives. The test then releases the parked call with HTTP
+		// 503 and pauses the next lookup of ended claims at its connection
+		// (see endedClaimLookupGate), so the waiter that it observes is that
+		// lookup and not a startup check.
 		expireFirst bool
 	}{
 		{
 			name:        "lookup",
 			lockSQL:     "LOCK TABLE agent_claims IN ACCESS EXCLUSIVE MODE",
-			blockedSQL:  "FROM agent_claims c JOIN requests r",
+			blockedSQL:  releaseLookupPredicate,
 			expireFirst: true,
 		},
 		{
@@ -61,11 +65,16 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 			t.Parallel()
 			fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 			baseURL, parked := fake.Server.URL, make(chan struct{})
+			var opts []testenv.Option
+			var gate *endedClaimLookupGate
+			var failFirstClaim func()
 			if tc.expireFirst {
-				baseURL = parkFirstClaimFailure(t, fake, parked)
+				baseURL, failFirstClaim = parkFirstClaimFailure(t, fake, parked)
+				gate = newEndedClaimLookupGate(t.Context().Done())
+				opts = append(opts, testenv.WithQueryTracer(t, gate))
 			}
 			w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX,
-				layers.Options{Cursor: cursor.Options{BaseURL: baseURL, RelistInterval: time.Hour}}, fake)
+				layers.Options{Cursor: cursor.Options{BaseURL: baseURL, RelistInterval: time.Hour}}, fake, opts...)
 			eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 				o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("no capacity"))
@@ -92,8 +101,25 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 					t.Fatal("the vendor release did not start after the expiry")
 				}
 				waitForQueueExpiryOutsidePool(t, w.env, requestID)
+				// The parked call keeps the first release round from looking
+				// at the claim again. Arm the gate, then let the call fail with
+				// HTTP 503, which leaves the claim held. The next round of the
+				// poller looks up the ended claims, and the gate stops that
+				// query on its application connection before pgx sends it.
+				gate.arm()
+				failFirstClaim()
+				var lookupPID int32
+				select {
+				case lookupPID = <-gate.reached:
+				case <-time.After(lockWaitTimeout):
+					t.Fatal("the lookup of ended claims did not reach its connection after the vendor release failed")
+				}
+				// The lock exists only now, so the stopped query cannot have
+				// started before it. Open the gate afterwards, so that the
+				// lookup is the query that waits for the lock.
 				holder = holdTxOutsidePool(t, w.env, tc.lockSQL, args...)
-				waiterPID = waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: tc.blockedSQL})
+				gate.open()
+				waiterPID = waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, waiterPID: lookupPID, query: tc.blockedSQL})
 			} else {
 				holder = holdTxOutsidePool(t, w.env, tc.lockSQL, args...)
 				w.env.Clock.Advance(time.Hour)
@@ -154,16 +180,20 @@ func TestCursorExpiryClaimReleaseStopsWithLease(t *testing.T) {
 
 // parkFirstClaimFailure returns the base URL of a proxy to fake that parks the
 // first request that reports a claim failure to the vendor until its caller
-// gives up or the test ends. It closes parked when that request arrives. Later
-// requests pass.
-func parkFirstClaimFailure(t *testing.T, fake *cursorfake.Fake, parked chan<- struct{}) string {
+// gives up, the test ends or the returned function runs. It closes parked
+// when that request arrives. The function answers the parked request with
+// HTTP 503, which leaves the claim held, and does nothing when called again.
+// Later requests pass.
+func parkFirstClaimFailure(t *testing.T, fake *cursorfake.Fake, parked chan<- struct{}) (string, func()) {
 	t.Helper()
 	var first atomic.Bool
-	testEnded := make(chan struct{})
+	testEnded, fail := make(chan struct{}), make(chan struct{})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/fail") && first.CompareAndSwap(false, true) {
 			close(parked)
 			select {
+			case <-fail:
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 			case <-r.Context().Done():
 			case <-testEnded:
 			}
@@ -176,8 +206,63 @@ func parkFirstClaimFailure(t *testing.T, fake *cursorfake.Fake, parked chan<- st
 		close(testEnded)
 		proxy.Close()
 	})
-	return proxy.URL
+	return proxy.URL, sync.OnceFunc(func() { close(fail) })
 }
+
+// releaseLookupPredicate is the part of the ended-claim lookup (releaseEnded
+// in the agent package) that no other claim query has. The startup checks and
+// the other lookups share the join of agent_claims and requests, so the join
+// alone does not identify the lookup that releases ended claims.
+const releaseLookupPredicate = "NOT (r.state = ANY($1))"
+
+// endedClaimLookupGate stops the next lookup of ended claims after arm at its
+// application connection, before pgx sends the statement, and reports the
+// PostgreSQL backend PID of that connection. It is a pgx query tracer (see
+// testenv.WithQueryTracer). The lookup is the query that the claim poller
+// sends to release the claims of ended requests. Because the gate reports the
+// PID before any lock exists, the test can take its lock after it knows which
+// backend runs the lookup, and then require that backend to wait.
+//
+// The gate holds the query until open, until the query context ends, until
+// done closes or until lockWaitTimeout passes, so a failed test cannot leave
+// the poller stopped. It stops one query: later lookups pass.
+type endedClaimLookupGate struct {
+	armed atomic.Bool
+	// reached receives the backend PID of the stopped lookup.
+	reached chan int32
+	release chan struct{}
+	once    sync.Once
+	done    <-chan struct{}
+}
+
+func newEndedClaimLookupGate(done <-chan struct{}) *endedClaimLookupGate {
+	return &endedClaimLookupGate{reached: make(chan int32, 1), release: make(chan struct{}), done: done}
+}
+
+// arm makes the gate stop the next lookup of ended claims.
+func (g *endedClaimLookupGate) arm() { g.armed.Store(true) }
+
+// open lets the stopped lookup, and every later one, go on.
+func (g *endedClaimLookupGate) open() { g.once.Do(func() { close(g.release) }) }
+
+func (g *endedClaimLookupGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, "FROM agent_claims c JOIN requests r") || !strings.Contains(data.SQL, releaseLookupPredicate) ||
+		!g.armed.CompareAndSwap(true, false) {
+		return ctx
+	}
+	g.reached <- int32(conn.PgConn().PID())
+	timeout := time.NewTimer(lockWaitTimeout)
+	defer timeout.Stop()
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	case <-g.done:
+	case <-timeout.C:
+	}
+	return ctx
+}
+
+func (g *endedClaimLookupGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // waitForQueueExpiryOutsidePool waits until the request has expired from its
 // queue, like assertQueueExpiry, but reads the row on a fixture connection.

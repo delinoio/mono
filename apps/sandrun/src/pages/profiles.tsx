@@ -43,6 +43,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
+  clearedTtlComparisonError,
   CODEX_GUEST_OS_UNAVAILABLE,
   emptyProfileForm,
   formFromProfile,
@@ -59,7 +60,13 @@ import {
   profileUpdateMask,
   SourceKind,
 } from "../forms.ts";
-import { formatDuration, guestOsName, labels, vendorName } from "../format.ts";
+import {
+  enumLabel,
+  formatDuration,
+  guestOsName,
+  labels,
+  vendorName,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
@@ -272,11 +279,12 @@ export function ProfilesPage() {
                       <div className="list-main profile-card-main">
                         <div className="profile-card-head">
                           <span className="list-title profile-title">
-                            {p.name} · {t(labels.workloadKind[p.workloadKind])}{" "}
+                            {p.name} ·{" "}
+                            {t(enumLabel(labels.workloadKind, p.workloadKind))}{" "}
                             · {guestOsName(p.guestOs, t)}
                           </span>
                           <StateBadge
-                            text={t(labels.priority[p.priority])}
+                            text={t(enumLabel(labels.priority, p.priority))}
                             tone={
                               p.priority === Priority.HIGH
                                 ? BadgeVariant.AccentSubtle
@@ -300,7 +308,12 @@ export function ProfilesPage() {
                             t("profiles.item.disk", {
                               gib: formatNumber(p.resources?.diskGib ?? 0n),
                             }),
-                            t(PRIORITY_SUMMARY[p.priority]),
+                            // An open enum: a priority that this console
+                            // does not know reads "priority unknown".
+                            t(
+                              PRIORITY_SUMMARY[p.priority] ??
+                                PRIORITY_SUMMARY[Priority.UNSPECIFIED],
+                            ),
                             t("profiles.item.warm", {
                               count: formatNumber(p.warmCount),
                             }),
@@ -749,16 +762,19 @@ function ProfileDialog({
             inputMode="decimal"
             step="any"
             defaultValue={String(initial[field] ?? "")}
-            onChange={(event) =>
-              set(
-                field,
-                parseProfileDurationFieldDraft(
-                  event.currentTarget.value,
-                  unitMs,
-                  initial[field],
-                ),
-              )
-            }
+            onChange={(event) => {
+              const next = parseProfileDurationFieldDraft(
+                event.currentTarget.value,
+                unitMs,
+                initial[field],
+              );
+              set(field, next);
+              // The idle-versus-maximum comparison error belongs to the idle
+              // field, so correcting the other field must clear it too.
+              setErrors((e) =>
+                clearedTtlComparisonError(e, { ...values, [field]: next }),
+              );
+            }}
             error={errorText[field]}
           />
         ))}

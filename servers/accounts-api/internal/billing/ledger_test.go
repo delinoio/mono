@@ -121,10 +121,17 @@ func (f *fixture) account() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.accountWithID(id)
+	return id
+}
+
+// accountWithID is account with a caller-chosen billing account ID.
+func (f *fixture) accountWithID(id string) {
+	f.t.Helper()
 	n := accountSeq.Add(1)
 	f.lastAccountSeq = n
 	now := f.clock.Now()
-	_, err = f.db.Pool.Exec(ctx(), `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
+	_, err := f.db.Pool.Exec(ctx(), `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
 		VALUES ($1, $2, $3, $3)`, id, fmt.Sprintf("Account %d", n), now)
 	if err != nil {
 		f.t.Fatal(err)
@@ -137,7 +144,6 @@ func (f *fixture) account() string {
 		}
 		f.dir.Set(user, directory.User{PrimaryEmail: user + "@example.com"})
 	}
-	return id
 }
 
 func (f *fixture) tx(fn func(tx pgx.Tx) error) {
@@ -396,6 +402,24 @@ func TestLedgerFIFOAndDebtPayoff(t *testing.T) {
 	}
 }
 
+// deductionWorkerBudget covers the observation of the staged lock
+// (overlapTimeout) and the deductions after its release (overlapTimeout).
+const deductionWorkerBudget = 2 * overlapTimeout
+
+// startDeductionWorkers starts n workers that each deduct one USD from acct in
+// their own transaction. The workers share one context from t.Context() with
+// the deadline budget, which reaches pool admission, transaction control and
+// the SQL of Deduct. See startWorkerGroup for the cleanup.
+func (f *fixture) startDeductionWorkers(t groupT, acct string, n int, budget time.Duration, unblock func()) *workerGroup[error] {
+	t.Helper()
+	return startWorkerGroup(t, f.t.Context(), n, budget, unblock, func(workerCtx context.Context) error {
+		return f.s.InObservedTx(workerCtx, func(tx pgx.Tx, observations *TxObservations) error {
+			_, err := f.s.Deduct(workerCtx, tx, observations, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
+			return err
+		})
+	})
+}
+
 func TestLedgerConcurrentDeductions(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -408,23 +432,14 @@ func TestLedgerConcurrentDeductions(t *testing.T) {
 	f.requirePoolCapacity(2)
 	overlapping := min(deductions, int(f.db.Pool.Config().MaxConns))
 	release := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, acct)
-	var wg sync.WaitGroup
-	errs := make(chan error, deductions)
-	for range deductions {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs <- f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
-				_, err := f.s.Deduct(ctx(), tx, observations, Deduction{BillingAccountID: acct, AmountUSDMicros: usd})
-				return err
-			})
-		}()
-	}
+	workers := f.startDeductionWorkers(t, acct, deductions, deductionWorkerBudget, release)
 	f.waitForLockWaiters(overlapping)
 	release()
-	wg.Wait()
-	close(errs)
-	for err := range errs {
+	results := workers.wait(t, "deductions after releasing the account lock")
+	if len(results) != deductions {
+		t.Fatalf("got %d deduction results, want %d", len(results), deductions)
+	}
+	for _, err := range results {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -838,12 +853,21 @@ func TestLowBalanceAlertOncePerCrossing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
+	// Each step checks the queued low-balance rows and the alert flag before
+	// delivery, so a notice queued one deduction late fails at its own step
+	// instead of passing through the final email count.
 	f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.wantLowBalance(acct, 0, false)
 	f.deduct(acct, 10*usd) // 15: above the default 10 USD threshold
-	f.deduct(acct, 10*usd) // 5: below
-	f.deduct(acct, usd)    // 4: still below, no second alert
-	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.deduct(acct, 25*usd) // 4 again after reaching the threshold
+	f.wantLowBalance(acct, 0, false)
+	f.deduct(acct, 10*usd) // 5: below, first notice queued and alert set
+	f.wantLowBalance(acct, 1, true)
+	f.deduct(acct, usd) // 4: still below, no second alert
+	f.wantLowBalance(acct, 1, true)
+	f.grant(acct, LedgerManualTopUp, 25*usd) // 29: above the threshold, alert rearmed
+	f.wantLowBalance(acct, 1, false)
+	f.deduct(acct, 25*usd) // 4 again after reaching the threshold: second notice
+	f.wantLowBalance(acct, 2, true)
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)
 	}

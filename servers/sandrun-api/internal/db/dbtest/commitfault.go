@@ -5,6 +5,7 @@ package dbtest
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"strings"
@@ -24,7 +25,13 @@ const (
 	CommitFaultOff CommitFaultMode = iota
 	// CommitFaultLoseReply lets PostgreSQL run the COMMIT and then drops the
 	// connection before the client reads the reply, so the transaction is
-	// durable but the client sees a connection error.
+	// durable but the client sees a connection error. The fault drops only a
+	// reply that confirms the commit: a CommandComplete with the tag COMMIT, no
+	// ErrorResponse and a final ReadyForQuery for an idle session. When
+	// PostgreSQL rejects the COMMIT (for example with SQLSTATE 23505 from a
+	// deferred unique constraint, or with the tag ROLLBACK), the fault passes
+	// the original reply to the client, leaves the connection open and does not
+	// count the COMMIT in Fired. A rejected COMMIT still consumes the arm.
 	CommitFaultLoseReply
 	// CommitFaultDropBeforeCommit drops the connection before the COMMIT
 	// reaches PostgreSQL, so the server aborts the transaction and the client
@@ -61,7 +68,10 @@ func NewCommitFault(marker string) *CommitFault { return &CommitFault{marker: []
 // Arm makes the next marked COMMIT fail in mode.
 func (f *CommitFault) Arm(mode CommitFaultMode) { f.mode.Store(int32(mode)) }
 
-// Fired returns how many COMMITs the fault disrupted.
+// Fired returns how many COMMITs the fault disrupted. CommitFaultDropBeforeCommit
+// and CommitFaultDropAfterSend count the COMMIT when they drop it. CommitFaultLoseReply
+// counts it when it drops the reply that confirms the commit, and does not
+// count a COMMIT that PostgreSQL rejected.
 func (f *CommitFault) Fired() int { return int(f.fired.Load()) }
 
 // Install makes every new connection of cfg pass through the fault. It works
@@ -150,17 +160,111 @@ func (c *unixCancelConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// readyForQueryIdle is the ReadyForQuery message of an idle session.
-var readyForQueryIdle = []byte{'Z', 0, 0, 0, 5, 'I'}
+// Message types of the PostgreSQL backend messages that the fault inspects.
+const (
+	msgCommandComplete = 'C'
+	msgErrorResponse   = 'E'
+	msgReadyForQuery   = 'Z'
+
+	// txStatusIdle is the ReadyForQuery status of a session outside a
+	// transaction block.
+	txStatusIdle = 'I'
+	// commitTag is the CommandComplete tag of a COMMIT that committed. A COMMIT
+	// of an aborted transaction completes with the tag ROLLBACK instead.
+	commitTag = "COMMIT"
+)
+
+// commitReply parses the backend reply to one simple-query COMMIT. The reply
+// reaches the connection in reads of any size, so feed collects the bytes and
+// parses a message only when all of its bytes have arrived. The reply ends at
+// the first ReadyForQuery message.
+type commitReply struct {
+	raw    []byte // every byte of the reply so far, for a pass-through
+	parsed int    // the end of the last complete message in raw
+
+	tags      []string // CommandComplete tags
+	failed    bool     // the reply holds an ErrorResponse
+	malformed bool     // a message length is invalid
+	done      bool     // the ReadyForQuery message arrived
+	status    byte     // the transaction status of that ReadyForQuery message
+}
+
+// feed adds bytes of the reply and reports whether the reply is complete: it
+// ended with a ReadyForQuery message, or its framing is invalid and the fault
+// cannot tell the outcome.
+func (r *commitReply) feed(b []byte) bool {
+	r.raw = append(r.raw, b...)
+	for !r.done && !r.malformed && len(r.raw)-r.parsed >= 5 {
+		msg := r.raw[r.parsed:]
+		length := int(binary.BigEndian.Uint32(msg[1:5])) // includes these four bytes
+		if length < 4 {
+			r.malformed = true
+			break
+		}
+		if len(msg)-1 < length {
+			break // the message continues in a later read
+		}
+		body := msg[5 : 1+length]
+		switch msg[0] {
+		case msgCommandComplete:
+			tag, _, _ := bytes.Cut(body, []byte{0})
+			r.tags = append(r.tags, string(tag))
+		case msgErrorResponse:
+			r.failed = true
+		case msgReadyForQuery:
+			if len(body) != 1 {
+				r.malformed = true
+				break
+			}
+			r.done, r.status = true, body[0]
+		}
+		if !r.malformed {
+			r.parsed += 1 + length
+		}
+	}
+	return r.done || r.malformed
+}
+
+// committed reports whether a complete reply confirms the commit: exactly one
+// CommandComplete with the tag COMMIT, no ErrorResponse and an idle session at
+// the end. Every other complete reply (an ErrorResponse, the tag ROLLBACK, a
+// status other than idle, or an invalid frame) is a rejection or an outcome
+// that the fault cannot confirm, and the client must see it unchanged.
+func (r *commitReply) committed() bool {
+	return r.done && !r.malformed && !r.failed && r.status == txStatusIdle &&
+		len(r.tags) == 1 && r.tags[0] == commitTag
+}
 
 type faultConn struct {
 	net.Conn
 	f *CommitFault
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// The fields below are guarded by mu. The states of a connection are:
+	//
+	//   idle      draining is nil and marked is false. Read looks for the marker
+	//             and sets marked when it sees it. BEGIN and ROLLBACK clear it.
+	//   marked    A COMMIT arrives and the arm is claimed with one
+	//             compare-and-swap in Write, which consumes the arm whatever
+	//             the outcome. By mode:
+	//             - DropBeforeCommit closes the connection and counts Fired.
+	//             - DropAfterSend sends the COMMIT, closes the connection and
+	//               counts Fired.
+	//             - LoseReply sends the COMMIT and enters draining.
+	//   draining  Read holds back the reply and feeds it to commitReply until
+	//             the reply is complete:
+	//             - the reply confirms the commit: Read drops the reply, closes
+	//               the connection (dropped), counts Fired once and returns a
+	//               connection error.
+	//             - the reply is a rejection: Read releases the held bytes to
+	//               the client in order, leaves draining and does not count
+	//               Fired. The connection stays open.
+	//             - a read fails before the reply is complete: Read returns the
+	//               error and keeps the held bytes.
 	marked   bool   // the open transaction saw the marker
 	tail     []byte // end of the previous read, for markers split across reads
-	draining bool   // the COMMIT was sent; discard the reply
+	draining *commitReply
+	released []byte // reply bytes that Read returns to the client before it reads more
 	dropped  bool
 }
 
@@ -185,23 +289,27 @@ func (c *faultConn) Write(p []byte) (int, error) {
 		case bytes.EqualFold(sql, []byte("commit")):
 			mode := CommitFaultMode(c.f.mode.Load())
 			if c.marked && mode != CommitFaultOff && c.f.mode.CompareAndSwap(int32(mode), int32(CommitFaultOff)) {
-				c.f.fired.Add(1)
 				c.marked = false
-				if mode == CommitFaultDropAfterSend {
+				switch mode {
+				case CommitFaultDropAfterSend:
+					c.f.fired.Add(1)
 					c.f.swallowCancel.Store(true)
 					c.dropped = true
 					c.mu.Unlock()
 					n, err := c.Conn.Write(p)
 					_ = c.Conn.Close()
 					return n, err
-				}
-				if mode == CommitFaultDropBeforeCommit {
+				case CommitFaultDropBeforeCommit:
+					c.f.fired.Add(1)
 					c.dropped = true
 					c.mu.Unlock()
 					_ = c.Conn.Close()
 					return 0, net.ErrClosed
+				case CommitFaultLoseReply:
+					// Fired counts the COMMIT when Read confirms that it committed.
+					c.draining = &commitReply{}
+					c.tail = nil
 				}
-				c.draining = true
 			}
 		case bytes.HasPrefix(bytes.ToLower(sql), []byte("begin")), bytes.EqualFold(sql, []byte("rollback")):
 			c.marked = false
@@ -213,24 +321,42 @@ func (c *faultConn) Write(p []byte) (int, error) {
 
 func (c *faultConn) Read(p []byte) (int, error) {
 	for {
+		c.mu.Lock()
+		if len(c.released) > 0 {
+			n := copy(p, c.released)
+			c.released = c.released[n:]
+			c.mu.Unlock()
+			return n, nil
+		}
+		c.mu.Unlock()
+
 		n, err := c.Conn.Read(p)
 		c.mu.Lock()
 		if n > 0 {
-			data := append(append([]byte(nil), c.tail...), p[:n]...)
-			if c.draining {
-				if bytes.Contains(data, readyForQueryIdle) {
-					c.draining, c.dropped = false, true
+			if c.draining != nil {
+				if !c.draining.feed(p[:n]) {
+					c.mu.Unlock()
+					if err != nil {
+						return 0, err
+					}
+					continue
+				}
+				reply := c.draining
+				c.draining = nil
+				if reply.committed() {
+					c.f.fired.Add(1)
+					c.dropped = true
 					c.mu.Unlock()
 					_ = c.Conn.Close()
 					return 0, net.ErrClosed
 				}
-				c.tail = lastBytes(data, len(readyForQueryIdle)-1)
+				// PostgreSQL rejected the COMMIT, or the reply is not one that
+				// the fault can confirm: hand the original bytes to the client.
+				c.released = reply.raw
 				c.mu.Unlock()
-				if err != nil {
-					return 0, err
-				}
 				continue
 			}
+			data := append(append([]byte(nil), c.tail...), p[:n]...)
 			if bytes.Contains(data, c.f.marker) {
 				c.marked = true
 			}

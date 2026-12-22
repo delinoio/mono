@@ -5,6 +5,8 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -40,9 +42,9 @@ func TestCloseCancelsInFlightDial(t *testing.T) {
 			// connect_timeout is far above the test bounds, so only the Close
 			// cancel can end the dial in time.
 			url := "postgres://user@127.0.0.1:1/none?sslmode=disable&connect_timeout=300&pool_max_conns=2&" + tc.query
-			d, err := openWithDial(context.Background(), url, "", dial)
+			d, err := OpenWithDial(context.Background(), url, "", dial)
 			if err != nil {
-				t.Fatalf("openWithDial() error = %v", err)
+				t.Fatalf("OpenWithDial() error = %v", err)
 			}
 			select {
 			case <-entered:
@@ -111,9 +113,29 @@ func TestDialReturningAfterCloseClosesItsSocket(t *testing.T) {
 		t.Fatal("dial did not return after its inner dial returned")
 	}
 	// The peer sees EOF only when the tracker closed the socket.
-	_ = server.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if _, err := server.Read(make([]byte, 1)); err == nil {
-		t.Fatal("peer read succeeded, want the socket closed")
+	if err := expectPeerClosed(server, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expectPeerClosed reads from conn for at most timeout and returns nil only for
+// io.EOF. A read timeout means that the other end is still open.
+func expectPeerClosed(conn net.Conn, timeout time.Duration) error {
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("peer read error = %v, want io.EOF from a closed socket", err)
+	}
+	return nil
+}
+
+// TestExpectPeerClosedRejectsOpenSocket keeps the closure assertion from
+// passing for a socket that stays open until the read deadline.
+func TestExpectPeerClosedRejectsOpenSocket(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	if err := expectPeerClosed(server, 50*time.Millisecond); err == nil {
+		t.Fatal("expectPeerClosed() = nil for an open idle pipe, want a read timeout error")
 	}
 }
 
