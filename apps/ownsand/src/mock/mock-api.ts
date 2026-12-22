@@ -2593,7 +2593,11 @@ function createMockTransportFor(
       },
       listSnapshots(req) {
         const { org } = membership(req.organizationId);
-        // Stored IDs are canonical lowercase; match filters case-insensitively.
+        // A present filter must be a UUID v7, like the control plane requires;
+        // then match it case-insensitively against canonical lowercase IDs.
+        if (req.sandboxId !== undefined) {
+          requireUuidV7(req.sandboxId, "sandbox_id");
+        }
         const sandboxFilter = req.sandboxId?.toLowerCase();
         if (req.deviceId !== undefined) {
           requireUuidV7(req.deviceId, "device_id");
