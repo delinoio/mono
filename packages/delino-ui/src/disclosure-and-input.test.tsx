@@ -2548,7 +2548,12 @@ describe("NumberInput", () => {
     expect(draftRef.current?.isInvalid()).toBe(true);
     await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
     expect(input.value).toBe("7");
+    // Still focused, so the explicit blur below runs the blur handler.
+    expect(document.activeElement).toBe(input);
+    const onBlur = rs.fn();
+    input.addEventListener("blur", onBlur);
     await act(async () => input.blur());
+    expect(onBlur).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("7");
 
     for (const value of ["5", ""]) {
