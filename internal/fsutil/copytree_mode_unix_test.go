@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -146,44 +147,76 @@ func TestCopyTreePreservesModesUnderUmask(t *testing.T) {
 	}
 }
 
+// TestReadTarPreservesModesUnderUmask runs the tar round trip once per umask in
+// a subprocess, which isolates the process-wide umask from the other tests.
+// Only the explicit child marker selects the subprocess branch. The mask
+// variable alone does not, so an inherited mask cannot turn the ordinary entry
+// into one child run without the five-mask matrix.
 func TestReadTarPreservesModesUnderUmask(t *testing.T) {
-	const env = "FSUTIL_TEST_TAR_UMASK"
-	if value := os.Getenv(env); value != "" {
-		mask, err := strconv.ParseUint(value, 8, 32)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src := buildModeTree(t)
-		var archive bytes.Buffer
-		if err := WriteTar(&archive, src); err != nil {
-			t.Fatal(err)
-		}
-		dst := t.TempDir()
-		if err := os.Chmod(dst, 0o711); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { makeDirsWritable(dst) })
-		setUmask(t, int(mask))
-		if err := ReadTar(&archive, dst); err != nil {
-			t.Fatal(err)
-		}
-		requireModeTree(t, dst, 0o711)
-		for name, want := range map[string]string{"ro/deep/shared": "ro/deep/shared", "ro/link": "top"} {
-			if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != want {
-				t.Errorf("read %s: %q, %v; want %q", name, b, err, want)
-			}
+	const (
+		maskEnv   = "FSUTIL_TEST_TAR_UMASK"
+		markerEnv = "FSUTIL_TEST_TAR_UMASK_CHILD"
+	)
+	if os.Getenv(markerEnv) != "1" {
+		for _, mask := range []string{"0022", "0077", "0200", "0277", "0177"} {
+			t.Run("umask"+mask, func(t *testing.T) {
+				cmd := exec.Command(os.Args[0], "-test.run=^TestReadTarPreservesModesUnderUmask$")
+				// Drop any inherited child variables so that only the values
+				// set below reach the child, then set the marker and the mask.
+				cmd.Env = append(envWithout(os.Environ(), maskEnv, markerEnv), markerEnv+"=1", maskEnv+"="+mask)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("tar round trip: %v\n%s", err, out)
+				}
+			})
 		}
 		return
 	}
-	for _, mask := range []string{"0022", "0077", "0200", "0277", "0177"} {
-		t.Run("umask"+mask, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestReadTarPreservesModesUnderUmask$")
-			cmd.Env = append(os.Environ(), env+"="+mask)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("tar round trip: %v\n%s", err, out)
-			}
-		})
+	value := os.Getenv(maskEnv)
+	if value == "" {
+		t.Fatalf("%s is set without %s", markerEnv, maskEnv)
 	}
+	mask, err := strconv.ParseUint(value, 8, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := buildModeTree(t)
+	var archive bytes.Buffer
+	if err := WriteTar(&archive, src); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := os.Chmod(dst, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { makeDirsWritable(dst) })
+	setUmask(t, int(mask))
+	if err := ReadTar(&archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	requireModeTree(t, dst, 0o711)
+	for name, want := range map[string]string{"ro/deep/shared": "ro/deep/shared", "ro/link": "top"} {
+		if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != want {
+			t.Errorf("read %s: %q, %v; want %q", name, b, err, want)
+		}
+	}
+}
+
+// envWithout returns env without the entries for the named variables.
+func envWithout(env []string, names ...string) []string {
+	kept := make([]string, 0, len(env))
+	for _, entry := range env {
+		drop := false
+		for _, name := range names {
+			if strings.HasPrefix(entry, name+"=") {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 func TestReadTarAppliesExplicitDirectoryModesAfterExtraction(t *testing.T) {

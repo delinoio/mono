@@ -323,6 +323,10 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // with `go:embed` are read by `TestGuestLicenseCopyMatchesTheSource`, which
 // pins the copy to the source, so a change to either file alone must select
 // the Go checks. The license of any other command stays unselected.
+// `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
+// the RPC table of the OwnSand protos contract, so a change to that document
+// alone must select the Go checks. Every other document under `docs/` stays
+// unselected.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -334,6 +338,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/package.json",
+  "docs/protos-ownsand-api-contract.md",
 ]);
 
 // The OwnSand macOS installer compiles and includes these files through cgo

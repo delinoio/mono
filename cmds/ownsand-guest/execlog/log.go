@@ -286,7 +286,8 @@ func (c *Cursor) TryNext() (*ownsandv1.ExecEvent, <-chan struct{}) {
 }
 
 // Next waits for the next event. When keepalive is positive and no event
-// arrives within it, Next returns a keepalive event. After the final event,
+// arrives within it, Next returns a keepalive event; an event that is ready
+// when that time passes takes precedence. After the final event,
 // Next returns io.EOF. An active cursor checks ctx before reading an event
 // so a call with an ended context leaves the event available for a retry.
 func (c *Cursor) Next(ctx context.Context, keepalive time.Duration) (*ownsandv1.ExecEvent, error) {
@@ -311,13 +312,24 @@ func (c *Cursor) Next(ctx context.Context, keepalive time.Duration) (*ownsandv1.
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-timeout:
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return KeepaliveEvent(), nil
+			return c.expire(ctx)
 		case <-changed:
 		}
 	}
+}
+
+// expire ends a wait of Next whose keepalive time passed. The log can change
+// between the last read and the receive from the timer, and select picks
+// either of two ready channels, so expire reads again before it answers with
+// a keepalive.
+func (c *Cursor) expire(ctx context.Context) (*ownsandv1.ExecEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ev, _ := c.TryNext(); ev != nil {
+		return ev, nil
+	}
+	return KeepaliveEvent(), nil
 }
 
 // KeepaliveEvent returns an exec keepalive event.

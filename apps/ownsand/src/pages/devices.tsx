@@ -22,7 +22,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -355,6 +355,20 @@ export function DevicesPage() {
 }
 
 /**
+ * Whether the cached device carries limits that the server committed after
+ * the limits of the saved device, by the limits revision of the two.
+ */
+function hasNewerLimits(cached: Device | undefined, saved: Device): boolean {
+  if (
+    cached?.limitsRevision === undefined ||
+    saved.limitsRevision === undefined
+  ) {
+    return false;
+  }
+  return cached.limitsRevision > saved.limitsRevision;
+}
+
+/**
  * The unsaved edits of the device limits form. A field that is `undefined`
  * is untouched; `vcpu` is `null` when the user blanked the input.
  */
@@ -393,9 +407,19 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
       // A save response can arrive after the device was removed. The cached
       // removed device is newer than that response, so keep it: replacing it
       // would enable the management actions again if the readback fails.
+      // It can also arrive after a read that observed limits that another
+      // session committed later. Arrival times cannot tell that read from a
+      // delayed read that began before this save committed, so compare the
+      // limits revision that the server assigns in the transaction of each
+      // limits change. Replacing newer limits would show them as the older
+      // ones if the readback fails, and the next save would send the older
+      // values for the fields that the user did not edit. A response or a
+      // cached device without a revision (an older server) has no order, so
+      // the confirmed device is used as before.
       if (
         device !== undefined &&
-        cached?.device?.state !== DeviceState.REMOVED
+        cached?.device?.state !== DeviceState.REMOVED &&
+        !hasNewerLimits(cached?.device, device)
       ) {
         // Use the confirmed device if the readback fails.
         queryClient.setQueryData(
@@ -456,6 +480,16 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   // of the saved draft. `saving` is the synchronous guard for a second
   // submit in the same tick, before React renders the disabled button.
   const saving = useRef(false);
+  // `save` closes over the translator of the render that started it, and a
+  // save outlives a language change: the provider commits the new translator
+  // once the selected catalog has loaded, while the mutation or its readback
+  // is still pending. The confirmation reads the latest translator through
+  // this ref, so it is in the active language. Read the ref only when the
+  // toast is created; a handler that needs the render's own text keeps `t`.
+  const latestT = useRef(t);
+  useLayoutEffect(() => {
+    latestT.current = t;
+  });
   const pending = update.isPending;
   // A form that became read-only (the role lost the permission or the device
   // was removed) shows the saved limits, never an unsaved edit. Discard the
@@ -547,7 +581,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         overcommit:
           current.overcommit === overcommit ? undefined : current.overcommit,
       }));
-      toast.success(t("device.limitsSaved"));
+      toast.success(latestT.current("device.limitsSaved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
       action.reportActionError(error);

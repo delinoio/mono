@@ -66,7 +66,9 @@ export type PausedSessionRetention = Message<"delino.sandcrew.v1.PausedSessionRe
     case: "duration";
   } | {
     /**
-     * Paused sessions are kept until their owner deletes them.
+     * SandCrew schedules no new deletion time, and a session paused without one
+     * is kept until its owner deletes it. A change to unlimited keeps a scheduled
+     * deletion time that was already shown, and the session still expires then.
      *
      * @generated from field: bool unlimited = 2;
      */

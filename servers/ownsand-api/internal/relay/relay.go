@@ -150,12 +150,23 @@ type Conn struct {
 	// first one); see LargeFrameBytes.
 	lastLarge atomic.Int64
 
-	// receiptMu orders receipt publication against acceptance timeout checks
-	// and idle checks (it also guards the lastRecv store of dispatch against
-	// the idle check's read). The reader releases it before dispatch takes mu.
+	// receiptMu orders receipt publication against acceptance timeout checks,
+	// idle checks and stream closure. dispatch takes it before any other lock,
+	// so the receipt time is sampled at the receive boundary even while
+	// c.mu is held elsewhere. It is a leaf lock: nothing waits for another
+	// lock while holding it. It guards pendingReceipt, receiptElapsed,
+	// openStreamIDs and the lastRecv store of dispatch (against the idle
+	// check's read).
 	receiptMu      sync.Mutex
 	pendingReceipt bool
 	receiptElapsed time.Duration
+	// openStreamIDs holds the IDs of the streams that are open. Open adds an
+	// ID under c.mu and receiptMu, and markClosedLocked removes it under
+	// receiptMu. dispatch reads it in the same critical section as the clock
+	// sample, so a stream's closure is ordered against a receipt without
+	// c.mu: the frame arrived while the stream was open if and only if the
+	// ID is present at the sample.
+	openStreamIDs map[uint64]struct{}
 
 	// openGate serializes Open: a holder allocates a stream_id and enqueues
 	// the stream open frame before the next Open starts, so the stream open
@@ -182,6 +193,11 @@ type Conn struct {
 	// which the writer reports the result of its send (see sendMeasured).
 	// The queue and the outFrame stay unchanged for every other sender.
 	writeWaiters sync.Map // *ownsandv1.DataFrame -> *confirmedWrite
+	// beforeAcceptanceBegin is a test checkpoint. It is nil outside tests.
+	// sendMeasured calls it after it publishes the result of a send that
+	// starts an acceptance window and before it takes mu to open the window.
+	// Set it before the writer starts.
+	beforeAcceptanceBegin func()
 
 	windowUpdateWait atomic.Pointer[windowUpdateWaitProbe]
 	creditWait       atomic.Pointer[creditWaitProbe]
@@ -282,7 +298,7 @@ func NewConnWithClock(parent context.Context, deviceID string, gen uint64, limit
 	ctx, cancel := context.WithCancelCause(parent)
 	reserved := max(limits.MaxStreamsPerConn, 0)
 	c := &Conn{DeviceID: deviceID, Generation: gen, limits: limits, out: make(chan outFrame, outboundQueue+reserved),
-		slots: make(chan struct{}, outboundQueue), pendingEcho: make(chan struct{}, 1), ctx: ctx, cancel: cancel, openGate: make(chan struct{}, 1), streams: map[uint64]*Stream{}, perGrant: map[string]int{}, clk: clk}
+		slots: make(chan struct{}, outboundQueue), pendingEcho: make(chan struct{}, 1), ctx: ctx, cancel: cancel, openGate: make(chan struct{}, 1), streams: map[uint64]*Stream{}, openStreamIDs: map[uint64]struct{}{}, perGrant: map[string]int{}, clk: clk}
 	c.lastRecv.Store(int64(clk.Elapsed()))
 	c.lastSend.Store(int64(clk.Elapsed()))
 	c.lastRecvWall.Store(clk.Now().UnixNano())
@@ -349,6 +365,10 @@ func (c *Conn) Close(cause error) {
 	if streams != nil {
 		c.closeStreamCount = len(streams)
 		c.streams = nil
+		// A closed connection has no open streams for a later receipt.
+		c.receiptMu.Lock()
+		clear(c.openStreamIDs)
+		c.receiptMu.Unlock()
 	}
 	c.mu.Unlock()
 	for _, s := range streams {
@@ -650,19 +670,20 @@ func (c *Conn) watchIdle() {
 }
 
 func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
-	// Sample the monotonic clock and publish the pending receipt together.
-	// A timer can fire before sizing or stream bookkeeping finishes.
+	// The receipt time is the monotonic reading at the decoded receive
+	// boundary. Sample it before any bookkeeping lock: c.mu can be held by
+	// the writer or by stream bookkeeping for a long time, and a reply that
+	// arrived before its acceptance deadline must not expire because the
+	// reader waited for that lock.
 	//
-	// Record in the same critical section whether the source stream is open,
-	// so a close that races with the bookkeeping cannot erase the receipt of
-	// a large frame that arrived while the stream was open. The lock order is
-	// c.mu, then receiptMu, as in AcceptanceExpired.
-	c.mu.Lock()
+	// Sample the clock, record whether the source stream is open and publish
+	// the pending receipt in one critical section under receiptMu. A timer
+	// check that takes receiptMu later then sees the receipt, and a stream
+	// closure is ordered against it (markClosedLocked takes receiptMu), so a
+	// close that races with the bookkeeping cannot erase the receipt of a
+	// large frame that arrived while the stream was open.
 	c.receiptMu.Lock()
-	openAtReceipt := false
-	if s := c.streams[f.GetStreamId()]; s != nil {
-		openAtReceipt = !s.isClosed()
-	}
+	_, openAtReceipt := c.openStreamIDs[f.GetStreamId()]
 	elapsed := c.clk.Elapsed()
 	c.pendingReceipt = f.GetStreamId() != 0
 	c.receiptElapsed = elapsed
@@ -672,7 +693,6 @@ func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
 	// clock cannot let the idle check judge the previous receipt.
 	c.lastRecv.Store(int64(elapsed))
 	c.receiptMu.Unlock()
-	c.mu.Unlock()
 	wall := c.clk.Now().UnixNano()
 	c.lastRecvWall.Store(wall)
 
@@ -874,6 +894,9 @@ func (c *Conn) Open(ctx context.Context, grantID, sandboxID string, opts ...Open
 	c.next++
 	s := &Stream{ID: c.next, GrantID: grantID, SandboxID: sandboxID, conn: c, recv: recv, send: send, notify: make(chan struct{}), closedCh: make(chan struct{}), Started: time.Now()}
 	c.streams[s.ID] = s
+	c.receiptMu.Lock()
+	c.openStreamIDs[s.ID] = struct{}{}
+	c.receiptMu.Unlock()
 	c.perGrant[grantID]++
 	c.mu.Unlock()
 	if err := c.enqueueFrame(ctx, outFrame{frame: datapath.MustNewFrame(s.ID, sandboxID, &ownsandv1.RelayStreamOpen{GrantId: grantID, InitialWindowBytes: recv.InitialWindow()})}, o.admit); err != nil {
@@ -1235,6 +1258,13 @@ func (s *Stream) markClosedLocked() {
 	if !s.closed {
 		close(s.closedCh)
 	}
+	// Leave the open set under receiptMu, the lock under which dispatch
+	// samples a receipt. A frame sampled before this point counts as received
+	// while the stream was open. receiptMu is a leaf lock, so taking it under
+	// s.mu cannot deadlock.
+	s.conn.receiptMu.Lock()
+	delete(s.conn.openStreamIDs, s.ID)
+	s.conn.receiptMu.Unlock()
 	s.closed = true
 	s.queue = nil
 	s.queuedFrames, s.controlFrames, s.controlBytes = 0, 0, 0

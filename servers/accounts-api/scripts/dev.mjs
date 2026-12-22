@@ -2,14 +2,17 @@
 
 // Development launcher for accounts-api (`pnpm --filter @servers/accounts-api dev`).
 //
-// It replaces `go run ./cmd/accounts-api`. `go run` forwards only SIGINT and
-// SIGQUIT to the compiled server and does not tie the server's lifetime to its
-// own, so a SIGTERM sent to the launcher process (`kill`, `timeout`, a
-// supervisor, pnpm or Turbo) ended `go run` and left the server listening
-// without a graceful shutdown. This launcher builds the server into a
-// temporary directory, runs the binary as its child, handles SIGINT,
-// SIGTERM and SIGQUIT, waits for the active phase to stop and removes the
-// build output afterwards. Each POSIX phase runs in its own process group so a
+// It replaces `go run ./cmd/accounts-api`. The go command catches SIGINT and
+// SIGQUIT but does not forward them to the compiled server: a terminal Ctrl-C
+// or Ctrl-\ reaches both processes because they share the foreground process
+// group, and one of these signals sent to `go run` alone does not reach the
+// server. `go run` also does not tie the server's lifetime to its own, so a
+// SIGTERM sent to the launcher process (`kill`, `timeout`, a supervisor, pnpm
+// or Turbo) ended `go run` and left the server listening without a graceful
+// shutdown. This launcher builds the server into a temporary directory, runs
+// the binary (through a supervisor on POSIX), handles SIGINT, SIGTERM and
+// SIGQUIT, waits for the active phase to stop and removes the build output
+// afterwards. Each POSIX phase runs in its own process group so a
 // process-group signal (a terminal Ctrl-C or Ctrl-\) reaches it exactly once,
 // through the launcher's forward. SIGQUIT makes the Go server print its
 // goroutine dump and exit; the launcher then exits with status 131.

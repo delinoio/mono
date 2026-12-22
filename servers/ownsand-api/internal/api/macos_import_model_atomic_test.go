@@ -9,25 +9,43 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
-// storedMacOSModels returns the macOS hardware models in the stored
-// capabilities of a device, as a committed read sees them.
-func storedMacOSModels(t *testing.T, env *testenv.Env, deviceID string) [][]byte {
+// observeMacOSImport returns the number of copy rows of a snapshot on a device
+// and the macOS hardware models in the stored capabilities of the device, as
+// committed reads see them. It reads on a dedicated connection with a bounded
+// context: the schedule holds pooled connections (the stalled result and the
+// waiting create), so a pooled read of a small pool would wait for them and
+// could not end until an application timeout released them.
+func observeMacOSImport(t *testing.T, env *testenv.Env, snapID, deviceID string) (int, [][]byte) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		// Connection errors can contain credentials.
+		t.Fatal("connect macOS import observer")
+	}
+	defer closeFixtureLockConn(t, conn)
+
+	var copies int
+	if err := conn.QueryRow(ctx, "SELECT count(*) FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2", snapID, deviceID).Scan(&copies); err != nil {
+		t.Fatal(err)
+	}
 	var raw []byte
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT capabilities FROM devices WHERE device_id = $1", deviceID).Scan(&raw); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT capabilities FROM devices WHERE device_id = $1", deviceID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	caps := &ownsandv1.DeviceCapabilities{}
 	if err := proto.Unmarshal(raw, caps); err != nil {
 		t.Fatal(err)
 	}
-	return caps.GetMacosHardwareModels()
+	return copies, caps.GetMacosHardwareModels()
 }
 
 // TestMacOSImportResultPublishesCopyAndModelTogether checks that a create
@@ -88,11 +106,8 @@ func TestMacOSImportResultPublishesCopyAndModelTogether(t *testing.T) {
 		t.Fatalf("the second create returned during the import result update: %+v", got)
 	default:
 	}
-	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
-		t.Fatalf("committed copy rows during the update = %d, want 0", n)
-	}
-	if models := storedMacOSModels(t, env, devB.ID); len(models) != 0 {
-		t.Fatalf("committed models during the update = %q, want none", models)
+	if n, models := observeMacOSImport(t, env, snapID, devB.ID); n != 0 || len(models) != 0 {
+		t.Fatalf("committed state during the update = %d copy rows and models %q, want none", n, models)
 	}
 
 	// After the update commits, the create sees both and meets the reserved
@@ -105,11 +120,8 @@ func TestMacOSImportResultPublishesCopyAndModelTogether(t *testing.T) {
 	if code := connect.CodeOf(got.err); code != connect.CodeUnavailable {
 		t.Fatalf("second create code = %v (%v), want %v: the copy must not be visible without its model", code, got.err, connect.CodeUnavailable)
 	}
-	if n := copyRowCount(t, env, snapID, devB.ID); n != 1 {
-		t.Fatalf("copy rows after the update = %d, want 1", n)
-	}
-	if models := storedMacOSModels(t, env, devB.ID); len(models) != 1 || !bytes.Equal(models[0], macModelA) {
-		t.Fatalf("stored models after the update = %q, want [%q]", models, macModelA)
+	if n, models := observeMacOSImport(t, env, snapID, devB.ID); n != 1 || len(models) != 1 || !bytes.Equal(models[0], macModelA) {
+		t.Fatalf("committed state after the update = %d copy rows and models %q, want 1 row and [%q]", n, models, macModelA)
 	}
 
 	// The first sandbox runs, and the lineage stays reserved while it runs.

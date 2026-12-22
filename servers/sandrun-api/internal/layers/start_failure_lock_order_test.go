@@ -207,8 +207,8 @@ func awaitDeletion(t *testing.T, env *testenv.Env, done <-chan error) {
 	}
 }
 
-// savedExec is a Codex request whose runner started its program, so the runner
-// is saved as WAITING_FOR_WORK while the request stays STARTING, and whose
+// savedExec is a Codex request whose runner started its reserved program, so
+// the runner is saved as WAITING_FOR_WORK while the request stays STARTING, and whose
 // profile deletion already passed its preparation scan while the runner was
 // still PREPARING.
 type savedExec struct {
@@ -331,23 +331,22 @@ func TestSavedExecFailureLockOrderWithProfileDeletion(t *testing.T) {
 
 		s.failExec()
 		waitForLockWaiter(t, w.env, lockWait{blockerPID: deletionPID, query: profileSweepFragment})
-		// The settlement waits for the profile and holds neither lock that
-		// the deletion needs next.
-		requireRowUnlocked(t, w.env, s.runnerID)
 		s.runnerSweep.release()
 
 		awaitDeletion(t, w.env, s.deleted)
 		requireProfileDeleted(t, w.env, w.profileID)
-		eventually(t, "runner deleted by the profile deletion", func() bool {
+		// Codex reserves its exec, so the failed start keeps the request bound
+		// until the sandbox cleanup confirms the end. The deletion then
+		// settles the request, and the stale failure does not requeue it.
+		eventually(t, "request canceled and failed runner cleaned up", func() bool {
 			state, reason, cleanup := readRunnerRow(t, w.env, s.runnerID)
-			return state == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
-				reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP && !cleanup && w.fake.Active(w.osOrg) == 0
-		})
-		// The stale failure neither overwrites the outcome nor requeues.
-		stays(t, "ended request and no replacement runner", func() bool {
 			row := readRequestRow(t, w.env, s.requestID)
-			return row.state == sandrunv1.RequestState_REQUEST_STATE_FAILED &&
-				row.reason == sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST && row.attempts == 1 && countRunners(t, w.env, w.org.ID) == 1
+			return state == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
+				reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED && !cleanup && w.fake.Active(w.osOrg) == 0 &&
+				row.state == sandrunv1.RequestState_REQUEST_STATE_CANCELED && row.reason == sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED
+		})
+		stays(t, "ended request and no replacement runner", func() bool {
+			return readRequestRow(t, w.env, s.requestID).attempts == 1 && countRunners(t, w.env, w.org.ID) == 1
 		})
 		requireNoDeadlock(t, w.env)
 	})
@@ -367,11 +366,14 @@ func TestSavedExecFailureLockOrderWithProfileDeletion(t *testing.T) {
 
 		awaitDeletion(t, w.env, s.deleted)
 		requireProfileDeleted(t, w.env, w.profileID)
-		ended := readRequestRow(t, w.env, s.requestID)
-		if ended.state != sandrunv1.RequestState_REQUEST_STATE_CANCELED || ended.reason != sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED ||
-			ended.attempts != 1 || !ended.queueTime.Equal(s.queued.queueTime) {
-			t.Fatalf("request = %+v, want CANCELED/PROFILE_DELETED after one attempt with queue time %v", ended, s.queued.queueTime)
-		}
+		// The reserved exec keeps the request bound until the sandbox cleanup
+		// confirms the end, so the profile deletion settles it afterwards.
+		eventually(t, "request canceled by the profile deletion", func() bool {
+			ended := readRequestRow(t, w.env, s.requestID)
+			return ended.state == sandrunv1.RequestState_REQUEST_STATE_CANCELED &&
+				ended.reason == sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED &&
+				ended.attempts == 1 && ended.queueTime.Equal(s.queued.queueTime)
+		})
 		eventually(t, "failed runner cleaned up", func() bool {
 			state, reason, cleanup := readRunnerRow(t, w.env, s.runnerID)
 			return state == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&

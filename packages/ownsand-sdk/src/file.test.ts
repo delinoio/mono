@@ -30,6 +30,7 @@ import {
 import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
+  attemptDisconnectMessage,
   expectTransportInterruption,
   expectWindowExhausted,
 } from "./testing/recovery-assert.ts";
@@ -371,17 +372,20 @@ describe("file read", () => {
       if (call.index === 0) {
         yield file.chunk(0, "a");
       }
-      yield new Disconnect();
+      yield new Disconnect(attemptDisconnectMessage(`ReadFile ${call.index}`));
     });
     const error = await h.clock
       .run(h.client.sandbox(SANDBOX).readFileBytes("/data"))
       .catch((e) => e);
     // The operation ends with the last transport interruption, not with a
     // helper error such as the virtual clock's deadlock.
-    expectTransportInterruption(error);
+    const calls = h.api.callsOf("ReadFile");
+    expectTransportInterruption(
+      error,
+      attemptDisconnectMessage(`ReadFile ${calls.length - 1}`),
+    );
     // Every call ends in a failure and every failure but the last one waits
     // one back-off delay; the last one finds no time left in the window.
-    const calls = h.api.callsOf("ReadFile");
     expectWindowExhausted(h.clock.now(), calls.length - 1);
     const offsets = calls.slice(1).map((c) => (c.request as any).offset);
     expect(new Set(offsets)).toEqual(new Set([1n]));
@@ -1413,6 +1417,107 @@ describe("file write", () => {
       );
       expect([...stream.bytes]).toEqual([1, 2, 3]);
       expect(stream.sizes).toEqual([3]);
+    });
+  });
+
+  describe("non-byte chunks of a readable stream source", () => {
+    function acknowledging(h: ReturnType<typeof setup>) {
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: req.writeId,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+    }
+
+    // The source stays open, so a rejected write must cancel it.
+    function openStream(chunks: unknown[]) {
+      const state = { cancelled: 0 };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk as Uint8Array);
+        },
+        cancel() {
+          state.cancelled += 1;
+        },
+      });
+      return { stream, state };
+    }
+
+    test.each([
+      ["a number", 7],
+      ["an ArrayBuffer", Uint8Array.of(1, 2, 3, 4, 5).buffer],
+      ["a string", "abc"],
+      ["a Uint16Array", new Uint16Array([1, 2, 3])],
+      ["null", null],
+    ])("rejects %s without sending a request", async (_name, chunk) => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([Uint8Array.of(1, 2, 3), chunk]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toThrow(
+        new TypeError(
+          "writeFile: every chunk of a readable stream source must be a Uint8Array",
+        ),
+      );
+      expect(h.api.calls).toHaveLength(0);
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test("sends no finish request after an acknowledged chunk", async () => {
+      const h = setup();
+      acknowledging(h);
+      const { stream, state } = openStream([
+        new Uint8Array(MAX_FILE_CHUNK_SIZE),
+        Uint8Array.of(1),
+        7,
+      ]);
+      await expect(
+        h.clock.run(h.client.sandbox(SANDBOX).writeFile("/f", stream)),
+      ).rejects.toBeInstanceOf(TypeError);
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.data).toHaveLength(MAX_FILE_CHUNK_SIZE);
+      expect(writes[0]?.finish).toBeUndefined();
+      expect(state.cancelled).toBe(1);
+      expect(stream.locked).toBe(false);
+    });
+
+    test.each([
+      ["an empty stream", [], []],
+      [
+        "empty and foreign-realm chunks",
+        [
+          new Uint8Array(0),
+          runInNewContext("Uint8Array.from([1, 2])") as Uint8Array,
+          runInNewContext("new Uint8Array(0)") as Uint8Array,
+          Uint8Array.of(3),
+        ],
+        [1, 2, 3],
+      ],
+    ])("uploads every byte of %s", async (_name, chunks, bytes) => {
+      const h = setup();
+      acknowledging(h);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+      const result = await h.clock.run(
+        h.client.sandbox(SANDBOX).writeFile("/f", stream),
+      );
+      const writes = h.api
+        .callsOf("WriteFile")
+        .map((call) => call.request as WriteFileRequest);
+      expect(writes.flatMap((write) => [...write.data])).toEqual(bytes);
+      expect(result.sizeBytes).toBe(BigInt(bytes.length));
+      expect(writes.at(-1)?.finish?.sizeBytes).toBe(BigInt(bytes.length));
     });
   });
 

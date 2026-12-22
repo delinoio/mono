@@ -120,6 +120,7 @@ import {
 } from "../format.ts";
 import {
   MAX_DISK_GIB,
+  MAX_MACOS_WORKSPACE_PATH_BYTES,
   MAX_MEMORY_MIB,
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
@@ -3322,7 +3323,12 @@ function validateProfile(
     p.workloadKind === WorkloadKind.DEV_SESSION &&
     workspacePathIssue(p.guestOs, p.workspacePath) !== undefined
   )
-    fail("invalid workspace_path: must be a valid absolute path for guest_os");
+    // Mirrors Rules.Validate, which names the macOS total limit.
+    fail(
+      p.guestOs === GuestOs.MACOS
+        ? `invalid workspace_path: must be a valid absolute path for guest_os, at most ${MAX_MACOS_WORKSPACE_PATH_BYTES} UTF-8 bytes in total on MACOS`
+        : "invalid workspace_path: must be a valid absolute path for guest_os",
+    );
   if (![Priority.HIGH, Priority.NORMAL, Priority.LOW].includes(p.priority))
     fail("invalid priority: must be HIGH, NORMAL or LOW");
   let source = p.source;

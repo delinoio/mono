@@ -63,7 +63,11 @@ func TestNormalizesEveryUpdateKind(t *testing.T) {
 		update.GetRawOutput() != `{"ok":true}` || update.Title != nil || update.Kind != nil || update.Content != nil {
 		t.Fatalf("tool call update %v", update)
 	}
-	entry := events[8].GetPlan().GetEntries()[0]
+	entries := events[8].GetPlan().GetEntries()
+	if len(entries) != 1 {
+		t.Fatalf("plan entry count %d, want 1: %v", len(entries), events[8])
+	}
+	entry := entries[0]
 	if entry.GetContent() != "Step" || entry.GetPriority() != sandcrewv1.PlanEntryPriority_PLAN_ENTRY_PRIORITY_HIGH || entry.GetStatus() != sandcrewv1.PlanEntryStatus_PLAN_ENTRY_STATUS_IN_PROGRESS {
 		t.Fatalf("plan %v", entry)
 	}

@@ -47,12 +47,17 @@ const (
 	// dnsForwardTimeout bounds the whole forwarding of one query over all
 	// host nameservers.
 	dnsForwardTimeout = 5 * time.Second
-	// dnsAttemptTimeout bounds the exchange with one host nameserver.
+	// dnsAttemptTimeout bounds everything spent on one host nameserver: the
+	// UDP exchange and any TCP retry, with their connection setup.
 	dnsAttemptTimeout = 2 * time.Second
 	// dnsMinUDPSize is the response size of a UDP client without EDNS.
 	dnsMinUDPSize = 512
 	// dnsHeaderSize is the size of the fixed DNS message header.
 	dnsHeaderSize = 12
+	// dnsEDNSSize is the UDP size that the gateway puts in its own OPT
+	// records. It avoids IP fragmentation (DNS Flag Day 2020); a larger
+	// answer of a host nameserver arrives over TCP.
+	dnsEDNSSize = 1232
 )
 
 // typeIXFR is the incremental zone transfer type, which dnsmessage does not name.
@@ -77,6 +82,9 @@ type forwardedQuery struct {
 	question dnsmessage.Question
 	// udpSize is the largest UDP response that the client accepts.
 	udpSize int
+	// dnssecOK is the DO bit of the query: the client wants the DNSSEC records
+	// of the answer (RFC 3225).
+	dnssecOK bool
 }
 
 // parseForwardedQuery returns the query when msg is a standard IN query with
@@ -101,22 +109,23 @@ func parseForwardedQuery(msg []byte) (*forwardedQuery, bool) {
 		// response cannot represent.
 		return nil, false
 	}
-	size := dnsMinUDPSize
+	size, dnssecOK := dnsMinUDPSize, false
 	if p.SkipAllAnswers() == nil && p.SkipAllAuthorities() == nil {
 		for {
 			rh, err := p.AdditionalHeader()
 			if err != nil {
 				break
 			}
-			if rh.Type == dnsmessage.TypeOPT && int(rh.Class) > size {
-				size = int(rh.Class)
+			if rh.Type == dnsmessage.TypeOPT {
+				size = max(size, int(rh.Class))
+				dnssecOK = dnssecOK || rh.DNSSECAllowed()
 			}
 			if p.SkipAdditional() != nil {
 				break
 			}
 		}
 	}
-	return &forwardedQuery{id: h.ID, rd: h.RecursionDesired, question: q, udpSize: size}, true
+	return &forwardedQuery{id: h.ID, rd: h.RecursionDesired, question: q, udpSize: size, dnssecOK: dnssecOK}, true
 }
 
 // dnsForwarder answers the queries that parseForwardedQuery accepts.
@@ -192,7 +201,7 @@ func (f *dnsForwarder) answer(q *forwardedQuery, tcp bool) []byte {
 	}
 	var lastErr error
 	for _, server := range servers {
-		resp, err := exchangeDNS(ctx, server, q.question)
+		resp, err := exchangeDNS(ctx, server, q.question, q.dnssecOK)
 		if err != nil {
 			lastErr = err
 			if ctx.Err() != nil {
@@ -246,6 +255,16 @@ func finishResponse(q *forwardedQuery, upstream []byte, tcp bool) []byte {
 	header := replyHeader(q, h.RCode)
 	header.Truncated = true
 	msg := dnsmessage.Message{Header: header, Questions: []dnsmessage.Question{q.question}}
+	if q.dnssecOK {
+		// A truncated response to an EDNS query keeps an OPT record (RFC 6891
+		// section 7). Without it, a validating client can conclude that the
+		// server has no EDNS support and retry without the DO bit.
+		opt, err := dnssecOKRecord()
+		if err != nil {
+			return servfail(q)
+		}
+		msg.Additionals = []dnsmessage.Resource{opt}
+	}
 	packed, err := msg.Pack()
 	if err != nil {
 		return servfail(q)
@@ -253,10 +272,23 @@ func finishResponse(q *forwardedQuery, upstream []byte, tcp bool) []byte {
 	return packed
 }
 
+// dnssecOKRecord is the OPT record of the gateway's own messages that carry the
+// DO bit.
+func dnssecOKRecord() (dnsmessage.Resource, error) {
+	var h dnsmessage.ResourceHeader
+	if err := h.SetEDNS0(dnsEDNSSize, dnsmessage.RCodeSuccess, true); err != nil {
+		return dnsmessage.Resource{}, err
+	}
+	return dnsmessage.Resource{Header: h, Body: &dnsmessage.OPTResource{}}, nil
+}
+
 // exchangeDNS sends a recursive query of question to server ("ip:port") over
-// UDP and repeats it over TCP when the response is truncated. It returns the
-// packed response, whose question matches.
-func exchangeDNS(ctx context.Context, server string, question dnsmessage.Question) ([]byte, error) {
+// UDP and repeats it over TCP when the response is truncated, all within
+// dnsAttemptTimeout. With dnssecOK, the query carries the DO bit on both
+// transports. It returns the packed response, whose question matches.
+func exchangeDNS(ctx context.Context, server string, question dnsmessage.Question, dnssecOK bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, dnsAttemptTimeout)
+	defer cancel()
 	var idBytes [2]byte
 	if _, err := rand.Read(idBytes[:]); err != nil {
 		return nil, err
@@ -265,6 +297,13 @@ func exchangeDNS(ctx context.Context, server string, question dnsmessage.Questio
 	query := dnsmessage.Message{
 		Header:    dnsmessage.Header{ID: id, RecursionDesired: true},
 		Questions: []dnsmessage.Question{question},
+	}
+	if dnssecOK {
+		opt, err := dnssecOKRecord()
+		if err != nil {
+			return nil, err
+		}
+		query.Additionals = []dnsmessage.Resource{opt}
 	}
 	packed, err := query.Pack()
 	if err != nil {
@@ -280,8 +319,9 @@ func exchangeDNS(ctx context.Context, server string, question dnsmessage.Questio
 	return resp, nil
 }
 
+// exchangeOverConn exchanges query with server over one socket, until ctx ends.
 func exchangeOverConn(ctx context.Context, network, server string, query []byte, id uint16, question dnsmessage.Question) ([]byte, error) {
-	d := net.Dialer{Timeout: dnsAttemptTimeout}
+	var d net.Dialer
 	conn, err := d.DialContext(ctx, network, server)
 	if err != nil {
 		return nil, err
@@ -290,7 +330,9 @@ func exchangeOverConn(ctx context.Context, network, server string, query []byte,
 	// A deadline does not observe the context, so close the socket when it ends.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	_ = conn.SetDeadline(time.Now().Add(dnsAttemptTimeout))
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
 	if network == "tcp" {
 		framed := binary.BigEndian.AppendUint16(nil, uint16(len(query)))
 		if _, err := conn.Write(append(framed, query...)); err != nil {

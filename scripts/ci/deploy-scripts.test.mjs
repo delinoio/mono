@@ -1523,14 +1523,20 @@ test(
 
 test("release pushes the version commit and tags atomically", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
-  const sha = addChangeset(work, "one", { a: "patch" });
-  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+  const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+  const result = runRelease(work, sha, [
+    { name: "a", version: "0.0.1" },
+    { name: "b", version: "0.0.1" },
+  ]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
-  assert.equal(
-    remoteGit(remote, "rev-parse", "a@0.0.1^{commit}"),
-    remoteGit(remote, "rev-parse", "main"),
-  );
+  assert.equal(remoteGit(remote, "tag"), "a@0.0.1\nb@0.0.1");
+  for (const tag of ["a@0.0.1", "b@0.0.1"]) {
+    assert.equal(remoteGit(remote, "rev-parse", `${tag}^{commit}^`), sha);
+    assert.equal(
+      remoteGit(remote, "rev-parse", `${tag}^{commit}`),
+      remoteGit(remote, "rev-parse", "main"),
+    );
+  }
   assert.match(
     remoteGit(remote, "show", "main:pkgs/a/package.json"),
     /"version": "0.0.1"/,
@@ -1540,7 +1546,62 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
     "",
   );
   assert.match(result.summary, /`a@0.0.1`/);
+  assert.match(result.summary, /`b@0.0.1`/);
 });
+
+// The `jq` stub fails only the tag extraction; every other call reaches the
+// real `jq`.
+for (const [name, extraction, error] of [
+  ["fails before the first tag", "exit 17", /Could not extract/],
+  ["fails after one of two tags", "echo a@0.0.1; exit 17", /Could not extract/],
+  [
+    "succeeds with one of two tags",
+    "echo a@0.0.1; exit 0",
+    /Extracted 1 release tags from RELEASES, expected 2/,
+  ],
+]) {
+  test(
+    `release stops before versioning when the tag extraction ${name}`,
+    { skip },
+    (t) => {
+      const { dir, remote, work } = releaseFixture(t);
+      const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+      const before = remoteRefs(remote);
+      const realJq = execFileSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).trim();
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "jq"),
+        `#!/bin/sh
+case "$*" in
+  *'@\\(.version)'*) ${extraction} ;;
+esac
+exec '${realJq}' "$@"
+`,
+        { mode: 0o755 },
+      );
+
+      const result = runRelease(
+        work,
+        sha,
+        [
+          { name: "a", version: "0.0.1" },
+          { name: "b", version: "0.0.1" },
+        ],
+        { PATH: `${bin}${delimiter}${baseEnv.PATH}` },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, error);
+      // `changeset version` did not run and nothing was pushed.
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "status", "--porcelain"), "");
+      assert.equal(git(work, "tag"), "");
+      assert.equal(remoteRefs(remote), before);
+    },
+  );
+}
 
 test(
   "release leaves all refs unchanged when the remote rejects a tag",
@@ -4431,6 +4492,55 @@ test("targets build sites without uploading them", { skip }, (t) => {
     "pnpm exec turbo run build --filter=@apps/docs",
   ]);
 });
+
+test(
+  "targets accept a site output of regular files and directories",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "build-static-sites", {
+      env: { SITES: nonalphabeticalSites },
+      pnpmBody:
+        "mkdir -p apps/site/dist/assets apps/docs/dist/guide; echo x > apps/site/dist/assets/app.js; echo x > apps/docs/dist/guide/index.html",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.calls, [
+      "pnpm exec turbo run build --filter=@apps/site",
+      "pnpm exec turbo run build --filter=@apps/docs",
+    ]);
+  },
+);
+
+test(
+  "targets reject a site output with a symlink or special file before the next build",
+  { skip },
+  (t) => {
+    const entries = [
+      ["a nested symlink", "ln -s /etc/hostname apps/site/dist/assets/link"],
+      ["a FIFO", "mkfifo apps/site/dist/assets/pipe"],
+    ];
+    for (const [label, create] of entries) {
+      const entry = label === "a FIFO" ? "pipe" : "link";
+      const result = runTargets(t, "build-static-sites", {
+        env: { SITES: nonalphabeticalSites },
+        pnpmBody: `mkdir -p apps/site/dist/assets; echo x > apps/site/dist/assets/app.js; ${create}`,
+      });
+      assert.equal(result.status, 1, label);
+      assert.match(
+        result.stdout + result.stderr,
+        new RegExp(
+          `::error::The build output of @apps/site contains entries that are not regular files or directories: .*apps/site/dist/assets/${entry}`,
+        ),
+        label,
+      );
+      // The later site does not build.
+      assert.deepEqual(
+        result.calls,
+        ["pnpm exec turbo run build --filter=@apps/site"],
+        label,
+      );
+    }
+  },
+);
 
 // Sites whose `deploy.buildEnv` maps build variables to repository variables.
 const sitesWithBuildEnv = JSON.stringify([
@@ -9512,7 +9622,8 @@ test(
       {
         name: "backup",
         message: /could not back up the route file/,
-        stubs: { cp: "exit 1" },
+        // The copy fails after it wrote a part of the backup.
+        stubs: { cp: `printf partial > "\${@: -1}"\nexit 1` },
       },
       {
         name: "write",
@@ -9540,6 +9651,14 @@ test(
       assert.match(result.stderr, /route of api was not switched/, name);
       // The proxy still has the original route and nothing reloaded it.
       assert.equal(result.read("caddy/sites/api.caddy"), previous, name);
+      // The attempt leaves no backup, not even a partial one.
+      assert.equal(
+        result.read(
+          `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
+        ),
+        undefined,
+        name,
+      );
       assert.ok(
         !result.calls.some((call) => call.startsWith("docker exec")),
         name,

@@ -72,7 +72,9 @@ type QueueEvent struct {
 // snapshot. After each successful receive, WatchQueue checks ctx before
 // dispatch. If ctx has ended, or its absolute deadline has passed before the
 // context reports it, it closes the stream and returns ctx.Err() or
-// [context.DeadlineExceeded]. It checks ctx again after logging a reconnect.
+// [context.DeadlineExceeded]. If ctx ends while WatchQueue decides whether to
+// reconnect after a stream error, it returns the context error, not the stream
+// error. It checks ctx again after logging a reconnect.
 // If ctx has ended or its deadline has passed, it returns that error and skips
 // the gap callback and reconnect.
 // A callback that has started can finish, and WatchQueue returns its error
@@ -93,6 +95,12 @@ func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle f
 			return cerr
 		}
 		if err != nil && !transient(ctx, err) {
+			// transient also returns false when ctx ended after the check
+			// above. Report the caller's context error then, not the stream
+			// error.
+			if cerr := contextEnded(ctx); cerr != nil {
+				return cerr
+			}
 			return err
 		}
 		if healthy {
