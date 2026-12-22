@@ -50,6 +50,20 @@ describe("matchLanguage", () => {
     expect(matchLanguage(registry, ["fr-CA", "ko"])).toBe("fr");
   });
 
+  it("returns the registered spelling of an exact match before the first same-script fallback", () => {
+    const ordered: LocaleRegistry = {
+      sourceLang: "en",
+      locales: [
+        { lang: "en", label: "English" },
+        { lang: "pt-BR", label: "Português (Brasil)" },
+        { lang: "pt-PT", label: "Português (Portugal)" },
+      ],
+    };
+    // `pt-BR` comes first and shares the language and script of `pt-PT`, so
+    // only the case-insensitive exact lookup can select `pt-PT`.
+    expect(matchLanguage(ordered, ["PT-pt"])).toBe("pt-PT");
+  });
+
   it("does not match another script and falls back to the source", () => {
     expect(matchLanguage(registry, ["zh-TW"])).toBe("en");
     expect(matchLanguage(registry, ["zh-TW", "ko"])).toBe("ko");
