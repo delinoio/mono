@@ -285,17 +285,19 @@ index 1526a9d2dcc1cf9a9581f537c4d288bb0984436b..5a72fcb75870006aa91b93a316f8b50b
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
 diff --git a/dist/theme/components/Nav/hooks.js b/dist/theme/components/Nav/hooks.js
-index 85438b0057f55c9070d21b86f4ee42def408fb27..c4d089421f15e4f67aa42d4b29330eb218e5f38a 100644
+index 85438b0057f55c9070d21b86f4ee42def408fb27..a303924dfa0d320b6d7562605376d0a4e9e86bcf 100644
 --- a/dist/theme/components/Nav/hooks.js
 +++ b/dist/theme/components/Nav/hooks.js
-@@ -1,9 +1,18 @@
+@@ -1,9 +1,20 @@
  import { addLeadingSlash, normalizeHrefInRuntime, removeBase, useLocation, usePage, useSite, useVersion } from "@rspress/core/runtime";
  import { getLocaleStorageKey } from "@rspress/shared";
 +// Rspress 2.1.6 passes `pathname + search` through `normalizeHrefInRuntime`,
 +// which decodes the whole string before it splits off the query. An encoded
 +// `?`, `#` or `%` in a query value then changes the URL, and a literal `%`
-+// throws a URIError. Rewrite only the pathname and append the raw query
-+// afterwards. Remove this patch when upstream keeps the query out of the decode.
++// throws a URIError. It also never adds the hash, so the fragment is lost.
++// Rewrite only the pathname and append the raw query and hash afterwards, except
++// on a missing page. Remove this patch when upstream keeps the query out of the
++// decode and keeps the hash.
  function replaceLang(rawUrl, lang, version, cleanUrls, isPageNotFound) {
      let url = removeBase(rawUrl);
      if (!url || isPageNotFound) url = '/';
@@ -308,7 +310,16 @@ index 85438b0057f55c9070d21b86f4ee42def408fb27..c4d089421f15e4f67aa42d4b29330eb2
      let versionPart = '';
      let langPart = '';
      const parts = url.split('/').filter(Boolean);
-@@ -49,14 +58,14 @@ function useLangsMenu() {
+@@ -24,7 +35,7 @@ function useLangsMenu() {
+     const { page } = usePage();
+     const { site } = useSite();
+     const currentVersion = useVersion();
+-    const { pathname, search } = useLocation();
++    const { pathname, search, hash } = useLocation();
+     const defaultLang = site.lang || '';
+     const defaultVersion = site.multiVersion.default || '';
+     const localeLanguages = Object.values(site.locales || site.themeConfig.locales || {});
+@@ -49,14 +60,14 @@ function useLangsMenu() {
              const isCurrentLang = item.lang === currentLang;
              return {
                  text: item?.label,
@@ -321,7 +332,7 @@ index 85438b0057f55c9070d21b86f4ee42def408fb27..c4d089421f15e4f67aa42d4b29330eb2
                      current: currentVersion,
                      default: defaultVersion
 -                }, cleanUrls, '404' === pageType),
-+                }, cleanUrls, '404' === pageType) + ('404' === pageType ? '' : search),
++                }, cleanUrls, '404' === pageType) + ('404' === pageType ? '' : search + hash),
                  lang: item.lang,
                  rel: 'alternate'
              };
