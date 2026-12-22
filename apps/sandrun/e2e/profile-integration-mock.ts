@@ -98,6 +98,7 @@ import {
 } from "./overview-numbers-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
 import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "./dev-session-profile-rename-fixture.ts";
+import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "./github-unlink-fixture.ts";
 import {
   CONTRASTING_RUNNER_FIXTURE,
   contrastingRunnerFixtures,
@@ -201,6 +202,7 @@ export function createMockQueryClient() {
     DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE,
     PROFILE_DELETION_FIXTURE,
     OWNSAND_REMOVAL_FIXTURE,
+    GITHUB_UNLINK_FRESHNESS_FIXTURE,
   ].some((key) => sessionStorage.getItem(key) !== null);
   return controlsFreshness ? createQueryClient(Infinity) : createQueryClient();
 }
