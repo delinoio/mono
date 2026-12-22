@@ -70,10 +70,14 @@ function responseStatus(cause: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
-/** Throttling (429) and server errors (5xx) can succeed on a later request. */
+/**
+ * A request timeout (408), throttling (429) and server errors (5xx) can succeed
+ * on a later request.
+ */
 function isTransientHttpStatus(status: number | undefined): boolean {
   return (
-    status !== undefined && (status === 429 || (status >= 500 && status <= 599))
+    status !== undefined &&
+    (status === 408 || status === 429 || (status >= 500 && status <= 599))
   );
 }
 
@@ -84,8 +88,9 @@ function isTransientHttpStatus(status: number | undefined): boolean {
  * that is not OK it rejects with a `LogtoRequestError`, or with a `LogtoError`
  * when the body is JSON without a string `code` and `message`, such as an
  * OAuth `{error}` body. Both keep the response in `cause` (the pinned SDK patch
- * adds it to `LogtoError`), so the HTTP status decides: a rate limit (429) and
- * a server error (5xx) are transient, whatever the body says. A plain-text
+ * adds it to `LogtoError`), so the HTTP status decides: a request timeout
+ * (408), a rate limit (429) and a server error (5xx) are transient, whatever
+ * the body says. A plain-text
  * answer also has the code `rate_limited` or `http_error_<status>`. A missing
  * refresh token (`LogtoClientError`) and an OAuth rejection such as
  * `invalid_grant` (HTTP 400 or 401) mean that the session ended.
@@ -98,7 +103,7 @@ export function isTransientTokenError(error: unknown): boolean {
     const { code } = error as Error & { code?: unknown };
     return (
       code === "rate_limited" ||
-      (typeof code === "string" && /^http_error_5\d\d$/.test(code)) ||
+      (typeof code === "string" && /^http_error_(408|5\d\d)$/.test(code)) ||
       isTransientHttpStatus(responseStatus(error.cause))
     );
   }
