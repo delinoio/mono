@@ -155,7 +155,7 @@ The input messages are `PromptInput`, `PermissionAnswerInput`, `CancelTurnInput`
 
 ### Protocol versions
 
-- `BridgeHello.protocol_version` has a `major` and a `minor` number. The first release is `1.0`.
+- `BridgeHello.protocol_version` has a `major` and a `minor` number. The first release is `1.0`. Version `1.1` adds `AgentExited.exit_code_unsigned`, and the bridge announces `1.1`.
 - A new `minor` adds optional fields, new `oneof` cases or new enum values. A reader that does not know a case or value ignores the event content and keeps its sequence. A new `major` changes the meaning of existing fields, removes a case or changes the transport rules.
 - The control plane records the set of supported majors in its code. A bridge whose major is not supported ends its session with `BRIDGE_UNSUPPORTED`.
 
