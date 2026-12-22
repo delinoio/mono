@@ -1554,7 +1554,7 @@ export function createMockTransport(
             org,
             AuditAction.ORGANIZATION_SETTINGS_CHANGED,
             AuditTargetKind.ORGANIZATION,
-            req.organizationId,
+            org.organization.organizationId,
           );
         }
         return { organization: withRole(org, role) };

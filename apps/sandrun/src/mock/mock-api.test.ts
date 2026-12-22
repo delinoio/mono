@@ -168,6 +168,41 @@ test.each([
   },
 );
 
+test("records the canonical organization ID for settings audit events requested with uppercase hex", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const audit = createClient(AuditService, transport);
+  const request = { organizationId: MOCK_IDS.acme.toUpperCase() };
+  const update = { ...request, updateMask: settingsMask };
+  const readSettingsEvents = async () =>
+    (
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme })
+    ).events.filter(
+      (event) => event.action === AuditAction.ORGANIZATION_SETTINGS_CHANGED,
+    );
+  const before = await readSettingsEvents();
+
+  const { organization } = await organizations.updateOrganizationSettings({
+    ...update,
+    settings: { maxDevSessionsPerUser: 4 },
+  });
+  expect(organization?.organizationId).toBe(MOCK_IDS.acme);
+  const changed = await readSettingsEvents();
+  expect(changed).toHaveLength(before.length + 1);
+  expect(changed[0]).toMatchObject({
+    organizationId: organization?.organizationId,
+    targetKind: AuditTargetKind.ORGANIZATION,
+    targetId: organization?.organizationId,
+  });
+
+  // A request that does not change the limit records no further event.
+  await organizations.updateOrganizationSettings({
+    ...update,
+    settings: { maxDevSessionsPerUser: 4 },
+  });
+  expect(await readSettingsEvents()).toHaveLength(changed.length);
+});
+
 test("audits only changes to the optional organization settings limit", async () => {
   const transport = createMockTransport();
   const organizations = createClient(OrganizationService, transport);
