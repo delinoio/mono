@@ -27,6 +27,7 @@ import {
   Sleep,
   Trickle,
 } from "./testing/fake-api.ts";
+import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
   expectTransportInterruption,
@@ -1643,10 +1644,13 @@ describe("file write", () => {
         () => "resolved",
         (error) => error,
       );
-      await pullEntered.promise;
-      expect(stream.locked).toBe(true);
-      controller.abort(REASON);
-      expect(await outcome).toBe(REASON);
+      try {
+        await awaitFirstPull(h.clock, pullEntered.promise, outcome);
+        expect(stream.locked).toBe(true);
+      } finally {
+        controller.abort(REASON);
+      }
+      expect(await h.clock.run(outcome, 0)).toBe(REASON);
       expect(stream.locked).toBe(false);
       expect(cancelled).toBe(REASON);
       expect(h.api.callsOf("WriteFile")).toHaveLength(0);
