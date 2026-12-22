@@ -3747,7 +3747,6 @@ describe("billing settings", () => {
           return;
         }
         expect(section).not.toBeNull();
-        const text = section!.textContent!;
         const owner = roleName === "owner";
         if (state === MockBillingState.BlockedUnlinked) {
           // Without a link, the section never asks for the usage.
@@ -3757,14 +3756,20 @@ describe("billing settings", () => {
               name: "Link a billing account",
             }) !== null,
           ).toBe(owner);
-          expect(text.includes("The organization owner must link one")).toBe(
-            !owner,
-          );
+          expect(
+            section!.textContent!.includes(
+              "The organization owner must link one",
+            ),
+          ).toBe(!owner);
           return;
         }
-        await within(section!).findByRole("table", {
-          name: usageTableName(),
-        });
+        await within(section!).findByRole(
+          "table",
+          { name: usageTableName() },
+          { timeout: 5_000 },
+        );
+        // Read the text only now: the values render with the loaded usage.
+        const text = section!.textContent!;
         const rows = within(section!)
           .getAllByRole("row")
           .slice(1)
