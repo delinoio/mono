@@ -5,4 +5,5 @@
 "@servers/sandrun-api": patch
 ---
 
-Give an error report delivery that gets no response the `transport` error class.
+Record an error report delivery that ends with any non-2xx response, and give a
+delivery that gets no response the `transport` error class.

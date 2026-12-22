@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -524,6 +525,103 @@ func exportFailureClasses(t *testing.T, stdout string) []string {
 		classes = append(classes, record["error_class"])
 	}
 	return classes
+}
+
+// TestErrorReportRedirects checks that only the final response of a delivery
+// decides whether it failed.
+func TestErrorReportRedirects(t *testing.T) {
+	clearSentryEnv(t)
+	for _, tc := range []struct {
+		name string
+		// status and location answer the first redirects requests.
+		status    int
+		location  string
+		redirects int
+		// final answers the requests after them.
+		final    int
+		requests int
+		want     []string
+	}{
+		{name: "success", final: http.StatusOK, requests: 1},
+		{name: "not modified", final: http.StatusNotModified, requests: 1, want: []string{"unclassified"}},
+		{name: "302 without location", status: http.StatusFound, redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "308 without location", status: http.StatusPermanentRedirect, redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "unparsable location", status: http.StatusFound, location: "http://[secret_marker", redirects: 1, final: http.StatusOK, requests: 1, want: []string{"unclassified"}},
+		{name: "followed 301", status: http.StatusMovedPermanently, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "followed 302", status: http.StatusFound, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "followed 307", status: http.StatusTemporaryRedirect, location: "/next", redirects: 1, final: http.StatusOK, requests: 2},
+		{name: "rejected after redirect", status: http.StatusFound, location: "/next", redirects: 1, final: http.StatusInternalServerError, requests: 2, want: []string{"unclassified"}},
+		{name: "last followed redirect", status: http.StatusTemporaryRedirect, location: "/next", redirects: maxReportRequests - 1, final: http.StatusOK, requests: maxReportRequests},
+		{name: "redirect limit", status: http.StatusTemporaryRedirect, location: "/next", redirects: maxReportRequests, final: http.StatusOK, requests: maxReportRequests, want: []string{"unclassified"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if int(requests.Add(1)) > tc.redirects {
+					w.WriteHeader(tc.final)
+					return
+				}
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+
+			out := &syncBuffer{}
+			reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.NewJSONHandler(out, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reporter.client.CaptureMessage("redirected_delivery", nil, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+			defer cancel()
+			if err := reporter.shutdown(ctx); err != nil {
+				t.Fatalf("shutdown error = %v", err)
+			}
+			if got := int(requests.Load()); got != tc.requests {
+				t.Errorf("requests = %d, want %d", got, tc.requests)
+			}
+			stdout := out.String()
+			if got := exportFailureClasses(t, stdout); !slices.Equal(got, tc.want) {
+				t.Errorf("failure classes = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(stdout, "secret_marker") || strings.Contains(stdout, srv.URL) {
+				t.Errorf("stdout contains endpoint details: %s", stdout)
+			}
+		})
+	}
+}
+
+// TestReportClientRejectsRedirectWithoutBody checks a 307 answer to a request
+// whose body the client cannot send again, so it does not follow the redirect.
+func TestReportClientRejectsRedirectWithoutBody(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Location", "/next")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	out := &syncBuffer{}
+	client := &http.Client{Transport: &reportTransport{base: http.DefaultTransport, delivery: t.Context(), failureLogger: slog.New(slog.NewJSONHandler(out, nil))}}
+	// NewRequest sets no GetBody for this reader type.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, io.NopCloser(strings.NewReader("report")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := requests.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+	if got := exportFailureClasses(t, out.String()); !slices.Equal(got, []string{"unclassified"}) {
+		t.Errorf("failure classes = %q", got)
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
