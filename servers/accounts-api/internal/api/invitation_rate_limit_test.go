@@ -289,6 +289,15 @@ func runFixtureBatch(t *testing.T, name string, timeout, stopTimeout time.Durati
 	t.Helper()
 	batchCtx, cancel := context.WithTimeout(t.Context(), timeout)
 	errs := make([]error, calls)
+	// returned[i] is set when worker i finished on its own: its call returned
+	// while the batch context was still live and not with a deadline or
+	// cancellation error. A call that returns because the deadline ended its
+	// RPC is a stalled call. That includes a call that returns a
+	// deadline_exceeded error from the server: Connect sends the client
+	// deadline as a timeout, so the server can give up a few milliseconds
+	// before the batch context expires. Counting such a call as returned
+	// would race with the deadline and hide the stall (no timeout reported,
+	// or fewer stalled calls than there were).
 	returned := make([]atomic.Bool, calls)
 	allReturned := make(chan struct{})
 	var wg sync.WaitGroup
@@ -297,7 +306,9 @@ func runFixtureBatch(t *testing.T, name string, timeout, stopTimeout time.Durati
 		go func() {
 			defer wg.Done()
 			errs[i] = call(batchCtx, i)
-			returned[i].Store(true)
+			// The batch context is read after the call, so a worker that
+			// finished before the deadline is never counted as stalled.
+			returned[i].Store(batchCtx.Err() == nil && !endedByDeadline(errs[i]))
 		}()
 	}
 	go func() {
@@ -324,30 +335,50 @@ func runFixtureBatch(t *testing.T, name string, timeout, stopTimeout time.Durati
 
 	select {
 	case <-allReturned:
-		cancel()
-		return errs, nil
 	case <-batchCtx.Done():
 	}
-	// A batch that finished at the deadline is a result, not a stall.
-	select {
-	case <-allReturned:
-		cancel()
-		return errs, nil
-	default:
-	}
-	cancel()
+	// Decide from the workers that returned before the deadline. A batch whose
+	// workers all finished in time at the deadline is a result, not a stall,
+	// even if the deadline has already fired when this goroutine looks.
 	var stalled []int
 	for i := range returned {
 		if !returned[i].Load() {
 			stalled = append(stalled, i)
 		}
 	}
+	if len(stalled) == 0 {
+		cancel()
+		if !waitForWorkers() {
+			return nil, fmt.Errorf("%s batch: the workers returned in time but did not finish within %s", name, stopTimeout)
+		}
+		return errs, nil
+	}
+	cancel()
 	reason := context.Cause(batchCtx)
+	if reason == nil {
+		// A server-side deadline ended the calls just before the batch
+		// context expired.
+		reason = errors.New("the calls ended with a deadline error before the batch context expired")
+	}
 	if !waitForWorkers() {
 		return nil, fmt.Errorf("%s batch: %d of %d calls did not return within %s (%v) and still had not returned %s after cancellation; calls %v: the calls must pass their context to the RPC",
 			name, len(stalled), calls, timeout, reason, stopTimeout, stalled)
 	}
 	return nil, fmt.Errorf("%s batch: %d of %d calls did not return within %s (%v); calls %v were canceled and returned", name, len(stalled), calls, timeout, reason, stalled)
+}
+
+// endedByDeadline reports whether a call failed because a deadline expired or
+// its context was canceled, in the client or in the server that received the
+// deadline from the request.
+func endedByDeadline(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	code := connect.CodeOf(err)
+	return code == connect.CodeDeadlineExceeded || code == connect.CodeCanceled
 }
 
 // runInvitationBurst runs the calls of one invitation burst through
