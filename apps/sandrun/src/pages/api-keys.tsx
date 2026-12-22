@@ -7,7 +7,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
   SegmentedControl,
@@ -18,6 +22,7 @@ import { TextField } from "delino-ui/text-field";
 import {
   type ApiKey,
   ApiKeyService,
+  type ListApiKeysResponse,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { useState } from "react";
@@ -80,8 +85,15 @@ export function ApiKeysPage() {
   const transport = useTransport();
   const listOptions = apiKeyListOptions(organizationId, transport);
   const list = useInfiniteQuery(listOptions);
-  const listFilter = { queryKey: listOptions.queryKey, exact: true };
-  const refresh = async (restartInitialRead = false) => {
+  const refresh = async (
+    restartInitialRead = false,
+    target = { organizationId, transport },
+  ) => {
+    const listFilter = {
+      queryKey: apiKeyListOptions(target.organizationId, target.transport)
+        .queryKey,
+      exact: true,
+    };
     if (restartInitialRead) {
       // Invalidation can reuse an in-progress first fetch with no cached data.
       await queryClient.cancelQueries({
@@ -92,11 +104,45 @@ export function ApiKeysPage() {
     }
     await Promise.all([
       queryClient.invalidateQueries(listFilter),
-      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
+      refreshAuditEventsAfterWrite(
+        queryClient,
+        target.transport,
+        target.organizationId,
+      ),
     ]);
   };
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {
-    onSuccess: () => refresh(),
+    onMutate: () => ({ organizationId, transport }),
+    onSuccess: async ({ apiKey }, _request, submitted) => {
+      const { queryKey } = apiKeyListOptions(
+        submitted.organizationId,
+        submitted.transport,
+      );
+      // An older list read holds the key from before the revocation. Cancel it
+      // first, because a cancellation also restores the data from before that
+      // read started.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      if (apiKey !== undefined) {
+        queryClient.setQueryData<InfiniteData<ListApiKeysResponse>>(
+          queryKey,
+          (data) =>
+            data === undefined
+              ? data
+              : {
+                  ...data,
+                  pages: data.pages.map((page) => ({
+                    ...page,
+                    apiKeys: page.apiKeys.map((key) =>
+                      key.apiKeyId === apiKey.apiKeyId ? apiKey : key,
+                    ),
+                  })),
+                },
+        );
+      }
+      // The revocation is confirmed, so the dialog does not wait for the
+      // reads.
+      void refresh(false, submitted);
+    },
   });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
