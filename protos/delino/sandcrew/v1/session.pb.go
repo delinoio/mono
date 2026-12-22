@@ -113,7 +113,9 @@ type Session struct {
 	StartedAt      *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	PausedAt       *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=paused_at,json=pausedAt,proto3" json:"paused_at,omitempty"`
 	EndedAt        *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
-	// Set while PAUSED with a limited paused-session retention.
+	// Set while PAUSED when a deletion is scheduled. A pause under a limited
+	// paused-session retention schedules it, and it remains in effect after a
+	// change to unlimited.
 	ScheduledDeletionTime *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=scheduled_deletion_time,json=scheduledDeletionTime,proto3" json:"scheduled_deletion_time,omitempty"`
 	// Set for a session that started from the transcript of another session.
 	PreviousSessionId string `protobuf:"bytes,16,opt,name=previous_session_id,json=previousSessionId,proto3" json:"previous_session_id,omitempty"`
