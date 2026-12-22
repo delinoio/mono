@@ -2877,6 +2877,10 @@ describe("mock display name control characters", () => {
 });
 
 describe("mock billing", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
   const organizationId = MOCK_IDS.acme;
   const ADMIN = "user-admin-jun";
   const MEMBER = "user-member-ada";
@@ -2980,12 +2984,19 @@ describe("mock billing", () => {
   });
 
   test("links, rejects another link and unlinks into a block at once", async () => {
+    // Distinct times for setup, link and unlink, so that a block start copied
+    // from an earlier step, or cut to whole seconds, cannot pass.
+    const setupTime = 1_750_000_000_111;
+    const linkTime = setupTime + 60_000;
+    const unlinkTime = linkTime + 60_456;
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(setupTime);
     const client = billing(MockBillingState.BlockedUnlinked);
-    const before = await client.getBillingStatus({ organizationId });
     const { billingAccounts } = await client.listLinkableBillingAccounts({
       organizationId,
     });
     expect(billingAccounts.length).toBeGreaterThan(0);
+    rs.setSystemTime(linkTime);
     const linked = await client.linkBillingAccount({
       organizationId,
       billingAccountId: MOCK_IDS.acmeBillingAccount,
@@ -3000,13 +3011,12 @@ describe("mock billing", () => {
         }),
       ),
     ).toBe(Code.AlreadyExists);
+    rs.setSystemTime(unlinkTime);
     const unlinked = await client.unlinkBillingAccount({ organizationId });
     expect(unlinked.billing?.phase).toBe(BillingPhase.BLOCKED);
     expect(unlinked.billing?.reason).toBe(BillingReason.ACCOUNT_REQUIRED);
     // The new block starts at the unlink, after the earlier one ended.
-    expect(unlinked.billing!.blockedSince!.seconds).toBeGreaterThan(
-      before.billing!.blockedSince!.seconds,
-    );
+    expect(unlinked.billing?.blockedSince).toEqual(timestampFromMs(unlinkTime));
   });
 
   test("keeps an earlier block start when a blocked organization unlinks", async () => {
