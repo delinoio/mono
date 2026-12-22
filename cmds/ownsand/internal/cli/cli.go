@@ -119,11 +119,38 @@ func (f *noColorFlag) Set(s string) error {
 	return nil
 }
 
+// formatFlagName is the name of the global output format flag.
+const formatFlagName = "format"
+
+// formatFlag is the value of the format flag. It keeps the error of the first
+// unsupported occurrence, so a later valid value does not hide it. Set does
+// not fail, so that parseUntil reports the format after every other flag
+// error.
+type formatFlag struct {
+	value   string
+	invalid error
+}
+
+func (f *formatFlag) String() string {
+	if f == nil {
+		return ""
+	}
+	return f.value
+}
+
+func (f *formatFlag) Set(s string) error {
+	if f.invalid == nil {
+		_, f.invalid = parseFormat(s)
+	}
+	f.value = s
+	return nil
+}
+
 // globals are the flags that every command accepts.
 type globals struct {
 	apiURL    string
 	org       string
-	format    string
+	format    formatFlag
 	noColor   noColorFlag
 	verbose   bool
 	transport string
@@ -239,7 +266,7 @@ func (a *app) warnf(format string, args ...any) {
 func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.apiURL, "api-url", a.g.apiURL, "API origin (env "+EnvAPIURL+")")
 	fs.StringVar(&a.g.org, "org", a.g.org, "organization ID (env "+ownsand.EnvOrganization+")")
-	fs.StringVar(&a.g.format, "format", a.g.format, "output format: text or json")
+	fs.Var(&a.g.format, formatFlagName, "output format: text or json")
 	fs.Var(&a.g.noColor, "no-color", "disable ANSI color (env "+EnvNoColor+" set to a non-empty value)")
 	fs.BoolVar(&a.g.verbose, "verbose", a.g.verbose, "write structured logs to standard error")
 	fs.StringVar(&a.g.transport, "transport", a.g.transport, "data path transport: auto, peer-to-peer or relay (env "+EnvTransport+")")
@@ -320,7 +347,10 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 			break
 		}
 	}
-	f, err := parseFormat(a.g.format)
+	if a.g.format.invalid != nil {
+		return nil, false, a.flagUsageErr(fs, "%v", a.g.format.invalid)
+	}
+	f, err := parseFormat(a.g.format.value)
 	if err != nil {
 		return nil, false, a.flagUsageErr(fs, "%v", err)
 	}
@@ -476,10 +506,26 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// the first write error across the header and the flag lines.
 	w := &stickyWriter{w: a.env.Stdout}
 	fmt.Fprintf(w, "Usage: ownsand %s [flags]%s\n\nFlags:\n", fs.Name(), a.operands)
-	fs.SetOutput(w)
-	fs.PrintDefaults()
-	fs.SetOutput(io.Discard)
+	printFlagDefaults(w, fs)
 	return w.err
+}
+
+// printFlagDefaults writes the flag list of fs to w. It shows the format flag
+// as a string flag, which flag.PrintDefaults does not do for a custom
+// flag.Value: it would print the type as "value" and leave the default
+// unquoted.
+func printFlagDefaults(w io.Writer, fs *flag.FlagSet) {
+	shown := flag.NewFlagSet(fs.Name(), flag.ContinueOnError)
+	shown.SetOutput(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		if f.Name == formatFlagName {
+			shown.String(f.Name, f.DefValue, f.Usage)
+			return
+		}
+		shown.Var(f.Value, f.Name, f.Usage)
+		shown.Lookup(f.Name).DefValue = f.DefValue
+	})
+	shown.PrintDefaults()
 }
 
 func (a *app) colorEnabled() bool {
@@ -506,7 +552,7 @@ const rootFlagSetName = "ownsand"
 
 func (a *app) run(ctx context.Context, args []string) error {
 	a.ctx = ctx
-	a.g.format = "text"
+	a.g.format.value = "text"
 	root := a.newFlags(rootFlagSetName)
 	rest, terminated, err := a.parseUntil(root, args, 1)
 	if err != nil {

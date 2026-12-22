@@ -303,6 +303,8 @@ func TestHelpRejectsInvalidFlags(t *testing.T) {
 		{[]string{"--format", "yaml", "help"}, `unknown format "yaml"`},
 		{[]string{"help", "--help", "--bogus"}, "flag provided but not defined: -bogus"},
 		{[]string{"help", "--format=yaml", "-h"}, `unknown format "yaml"`},
+		{[]string{"--format=yaml", "--format=text", "help"}, `unknown format "yaml"`},
+		{[]string{"help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
 	} {
 		res := r.run(tc.args...)
 		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
@@ -326,6 +328,16 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"org", "list", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
 		{[]string{"--help", "--format", "yaml"}, `unknown format "yaml"`},
 		{[]string{"org", "list", "--help", "--format=yaml"}, `unknown format "yaml"`},
+		// A later valid value does not hide an earlier unsupported one, and
+		// the first unsupported value is the one reported.
+		{[]string{"--help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
+		{[]string{"--format", "yaml", "--help", "--format", "json"}, `unknown format "yaml"`},
+		{[]string{"--help", "--format=yaml", "--format=xml"}, `unknown format "yaml"`},
+		{[]string{"org", "list", "--help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
+		{[]string{"org", "list", "--format=yaml", "-h", "--format=json"}, `unknown format "yaml"`},
+		{[]string{"--help", "org", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
+		{[]string{"--help", "org", "list", "--format", "yaml", "--format", "text"}, `unknown format "yaml"`},
+		{[]string{"--help", "sandbox", "exec", "--format=yaml", "--format=text", "id", "ls"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "--help"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "-h"}, `unknown format "yaml"`},
 		{[]string{"org", "list", "--format=yaml", "--help"}, `unknown format "yaml"`},
@@ -370,6 +382,9 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--org", "example", "-h", "--format=json"},
 		{"org", "list", "--help", "--format", "json"},
 		{"--format=json", "--help"},
+		{"--help", "--format=json", "--format=text"},
+		{"org", "list", "--help", "--format=text", "--format=json"},
+		{"--help", "org", "list", "--format=json", "--format="},
 		{"org", "list", "--format=json", "-h"},
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},

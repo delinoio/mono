@@ -28,7 +28,7 @@ func TestParseUntilTerminatorVersusFlagValue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &app{env: Env{LookupEnv: func(string) (string, bool) { return "", false }, Stderr: io.Discard}}
-			a.g.format = "text"
+			a.g.format.value = "text"
 			fs := a.newFlags("test")
 			got, terminated, err := a.parseUntil(fs, tc.args, tc.stopAfter)
 			if err != nil {
@@ -40,8 +40,8 @@ func TestParseUntilTerminatorVersusFlagValue(t *testing.T) {
 			if terminated != tc.terminated {
 				t.Errorf("terminated = %t, want %t", terminated, tc.terminated)
 			}
-			if a.g.org != tc.wantOrg || a.g.format != tc.wantFmt {
-				t.Errorf("org=%q format=%q, want %q %q", a.g.org, a.g.format, tc.wantOrg, tc.wantFmt)
+			if a.g.org != tc.wantOrg || a.g.format.value != tc.wantFmt {
+				t.Errorf("org=%q format=%q, want %q %q", a.g.org, a.g.format.value, tc.wantOrg, tc.wantFmt)
 			}
 		})
 	}
