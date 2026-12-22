@@ -809,6 +809,19 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
 		t.Errorf("client read after CloseWrite = %d, %v; want EOF", n, err)
 	}
+	// A full Close would also give the client EOF, so EOF alone does not prove a
+	// half-close. Send bytes the other way: the server read half must survive
+	// CloseWrite. The payload is a partial request line with no line ending, so
+	// the observer sees no complete request head and logs nothing for it. The
+	// client and server deadlines above bound both calls.
+	const afterCloseWrite = "ping"
+	if _, err := io.WriteString(client, afterCloseWrite); err != nil {
+		t.Fatalf("client write after CloseWrite: %v", err)
+	}
+	trailing := make([]byte, len(afterCloseWrite))
+	if _, err := io.ReadFull(conn, trailing); err != nil || string(trailing) != afterCloseWrite {
+		t.Fatalf("server read after CloseWrite %q, %v; want %q", trailing, err, afterCloseWrite)
+	}
 	if got := strings.Count(logs.String(), `"msg":"http_request"`); got != 1 {
 		t.Errorf("http_request records = %d, want exactly 1: %s", got, logs.String())
 	}
