@@ -27,6 +27,10 @@ import (
 
 const cancelTestAudience = "https://ownsand.api.delino.io"
 
+// cancelTestStartTimeout bounds the wait for the shared key fetch to start. It
+// is a failure deadline, not a pacing delay: a passing run never waits for it.
+const cancelTestStartTimeout = 10 * time.Second
+
 // streamConn is the smallest streaming handler connection that the
 // interceptors read: the spec, the peer and the request headers.
 type streamConn struct {
@@ -163,7 +167,16 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 			f := newCancelFixture(t)
 			live := make(chan error, 1)
 			go func() { live <- call(f, context.Background(), f.token) }()
-			<-f.arrived // The shared key fetch is in flight.
+			// Wait for the shared key fetch. A first call that returns early
+			// never reaches the key server, so watch its result too. Cleanup
+			// releases any request that is still in flight.
+			select {
+			case <-f.arrived:
+			case err := <-live:
+				t.Fatalf("live caller returned before the key fetch started: %v", err)
+			case <-time.After(cancelTestStartTimeout):
+				t.Fatal("key server never received a request")
+			}
 
 			canceled, cancel := context.WithCancel(context.Background())
 			canceledResult := make(chan error, 1)
