@@ -691,18 +691,28 @@ describe("snapshot and template writes with an uncached picker list", () => {
     );
   }
 
-  /** Releases the stale picker response and waits for the list to settle. */
-  async function releaseStaleAndWait(
+  /**
+   * Requires the picker to hold the result of a read that started after the
+   * write while the stale response is still held, then releases that response
+   * and requires the result to stay. A replacement read that waits for the
+   * stale response fails the first check.
+   */
+  async function expectRefreshedBeforeStaleRelease(
     fixture: ReturnType<typeof heldPickerList>,
+    expectRefreshed: () => void,
   ) {
-    await settle(60);
-    await act(async () => fixture.releaseStale());
     await waitFor(() => {
       const result = fixture.picker.getCurrentResult();
       expect(result.isSuccess).toBe(true);
       expect(result.fetchStatus).toBe("idle");
+      expectRefreshed();
     }, WAIT);
+    expect(fixture.state.staleDelivered).toBe(false);
+
+    await act(async () => fixture.releaseStale());
     await settle(60);
+    expect(fixture.state.staleDelivered).toBe(true);
+    expectRefreshed();
   }
 
   test("removes the picker observer of a setup that fails", async () => {
@@ -762,8 +772,9 @@ describe("snapshot and template writes with an uncached picker list", () => {
       }
       await act(async () => fixture.calls.DeleteTemplate![0]!.settle());
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-      await releaseStaleAndWait(fixture);
-      expect(pickerIds(fixture.picker, "ListTemplates")).toEqual([]);
+      await expectRefreshedBeforeStaleRelease(fixture, () =>
+        expect(pickerIds(fixture.picker, "ListTemplates")).toEqual([]),
+      );
       expect(await screen.findByText("No templates")).toBeTruthy();
     },
     WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
@@ -796,10 +807,11 @@ describe("snapshot and template writes with an uncached picker list", () => {
       }
       await act(async () => fixture.calls.DeleteSnapshot![0]!.settle());
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-      await releaseStaleAndWait(fixture);
-      expect(pickerIds(fixture.picker, "ListSnapshots")).toEqual([
-        MOCK_IDS.snapshot,
-      ]);
+      await expectRefreshedBeforeStaleRelease(fixture, () =>
+        expect(pickerIds(fixture.picker, "ListSnapshots")).toEqual([
+          MOCK_IDS.snapshot,
+        ]),
+      );
     },
     WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
@@ -816,27 +828,63 @@ describe("snapshot and template writes with an uncached picker list", () => {
       );
       await waitFor(() => expect(fixture.calls.ExportSnapshot).toHaveLength(1));
       await act(async () => fixture.calls.ExportSnapshot![0]!.settle());
-      await releaseStaleAndWait(fixture);
-      const [page] = fixture.picker.getCurrentResult().data!.pages;
-      expect(
-        (page as ListSnapshotsResponse).snapshots.map((s) => s.exportState),
-      ).toEqual([SnapshotExportState.EXPORTED]);
+      await expectRefreshedBeforeStaleRelease(fixture, () => {
+        const [page] = fixture.picker.getCurrentResult().data!.pages;
+        expect(
+          (page as ListSnapshotsResponse).snapshots.map((s) => s.exportState),
+        ).toEqual([SnapshotExportState.EXPORTED]);
+      });
     },
     WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
-  test("a cached picker list keeps its pages when a template is deleted", async () => {
-    const mock = createMockTransport({ extraTemplates: 1 });
-    const held = holdingTransport(["DeleteTemplate"], () => true, mock);
-    const queryClient = createQueryClient();
-    const picker = new InfiniteQueryObserver(queryClient, {
-      ...templateListOptions(held.transport, MOCK_IDS.acme, "picker"),
-    });
-    const unsubscribe = picker.subscribe(() => {});
-    try {
+  test(
+    "a cached picker list keeps its pages when a template is deleted",
+    async () => {
+      // One row per page, so that three templates are on three pages. The
+      // template on the last page stays off the first page when one template
+      // before it is deleted.
+      const mock = createMockTransport({ extraTemplates: 2 });
+      const singleRowPages: Transport = {
+        ...mock,
+        async unary(method, signal, timeout, header, input, contextValues) {
+          const request = input as typeof input & ListTemplatesRequest;
+          return mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            method.name === "ListTemplates"
+              ? { ...request, pageSize: 1 }
+              : input,
+            contextValues,
+          );
+        },
+      };
+      const held = holdingTransport(
+        ["DeleteTemplate"],
+        () => true,
+        singleRowPages,
+      );
+      onFixtureTeardown(held.releaseAll);
+      const queryClient = trackQueryClient(createQueryClient());
+      const picker = new InfiniteQueryObserver(
+        queryClient,
+        templateListOptions(held.transport, MOCK_IDS.acme, "picker"),
+      );
+      onFixtureTeardown(picker.subscribe(() => {}));
+      const cachedIds = () => pickerIds(picker, "ListTemplates");
       await waitFor(() =>
         expect(picker.getCurrentResult().isSuccess).toBe(true),
       );
+      while (picker.getCurrentResult().hasNextPage) {
+        await act(() => picker.getCurrentResult().fetchNextPage());
+      }
+      const loaded = cachedIds();
+      expect(loaded).toHaveLength(3);
+      const [firstPageId] = loaded;
+      const laterPageId = loaded[2]!;
+
       renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
         transport: held.transport,
         queryClient,
@@ -851,17 +899,19 @@ describe("snapshot and template writes with an uncached picker list", () => {
         within(dialog).getByRole("button", { name: "Delete template" }),
       );
       await waitFor(() => expect(held.calls.DeleteTemplate).toHaveLength(1));
+      expect(
+        (held.calls.DeleteTemplate![0]!.input as { templateId: string })
+          .templateId,
+      ).toBe(firstPageId);
       await act(async () => held.calls.DeleteTemplate![0]!.settle());
-      await waitFor(() =>
-        expect(
-          (picker.getCurrentResult().data?.pages[0] as { templates: unknown[] })
-            .templates,
-        ).toHaveLength(1),
-      );
-    } finally {
-      unsubscribe();
-    }
-  });
+      await waitFor(() => {
+        expect(picker.getCurrentResult().fetchStatus).toBe("idle");
+        expect(cachedIds()).not.toContain(firstPageId);
+      }, WAIT);
+      expect(cachedIds()).toContain(laterPageId);
+    },
+    WAIT.timeout + 5 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
 });
 
 describe("pending invitations list", () => {
