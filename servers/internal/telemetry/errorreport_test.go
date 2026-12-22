@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"reflect"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -556,27 +557,27 @@ func TestCloseReportClientStopsClientWhenFlushTimesOut(t *testing.T) {
 	defer srv.Close()
 	defer release()
 
-	client, err := newReportClient(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.CaptureMessage("stalled_delivery", nil, nil)
+	reporter.client.CaptureMessage("stalled_delivery", nil, nil)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err = closeReportClient(ctx, client)
+	err = reporter.shutdown(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("closeReportClient error = %v, want the deadline error", err)
+		t.Errorf("shutdown error = %v, want the deadline error", err)
 	}
-	// While the delivery stalls, Client.Close waits for its own flush and
-	// scheduler timeouts, five seconds each. The caller must not wait for them.
+	// Client.Close has its own flush and scheduler timeouts, five seconds
+	// each. The caller must not wait for them.
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Errorf("closeReportClient took %v, want a return near the 200ms deadline", elapsed)
+		t.Errorf("shutdown took %v, want a return near the 200ms deadline", elapsed)
 	}
-	// Let the stalled delivery end. The client must then stop: without the
-	// Close call its scheduler goroutine runs for the life of the process.
-	release()
+	// The client must stop although the collector still holds the request:
+	// without the Close call its scheduler goroutine runs for the life of the
+	// process.
 	waitForGoroutines(t, reportSchedulerWorker, baseline)
 }
 
@@ -587,13 +588,13 @@ func TestCloseReportClientStopsClientAfterFlush(t *testing.T) {
 	srv := httptest.NewServer(collector)
 	defer srv.Close()
 
-	client, err := newReportClient(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.CaptureMessage("delivered", nil, nil)
-	if err := closeReportClient(t.Context(), client); err != nil {
-		t.Fatalf("closeReportClient error = %v", err)
+	reporter.client.CaptureMessage("delivered", nil, nil)
+	if err := reporter.shutdown(t.Context()); err != nil {
+		t.Fatalf("shutdown error = %v", err)
 	}
 	collector.mu.Lock()
 	events := len(collector.events)
@@ -602,4 +603,242 @@ func TestCloseReportClientStopsClientAfterFlush(t *testing.T) {
 		t.Errorf("delivered events = %d, want 1", events)
 	}
 	waitForGoroutines(t, reportSchedulerWorker, baseline)
+}
+
+// reportTransportWorker is in the stack of the SDK transport goroutine that
+// sends the report requests.
+const reportTransportWorker = "internal/http.(*AsyncTransport).worker("
+
+// holdingCollector records the message of each report and does not finish the
+// answer to the first request until release is called or the client cancels
+// the request.
+type holdingCollector struct {
+	// partialBody makes the collector send the response headers and a part of
+	// the body before it holds the first request.
+	partialBody bool
+	// first is closed when the first request arrived, and canceled when the
+	// client canceled it.
+	first, canceled, gate chan struct{}
+	release               func()
+
+	mu       sync.Mutex
+	requests int
+	events   glitchTipServer
+}
+
+func newHoldingCollector(t *testing.T, partialBody bool) (*holdingCollector, *httptest.Server) {
+	t.Helper()
+	c := &holdingCollector{partialBody: partialBody, first: make(chan struct{}), canceled: make(chan struct{}), gate: make(chan struct{})}
+	c.release = sync.OnceFunc(func() { close(c.gate) })
+	srv := httptest.NewServer(c)
+	// Cleanups run last in, first out: the held handler must end before the
+	// server can close.
+	t.Cleanup(srv.Close)
+	t.Cleanup(c.release)
+	return c, srv
+}
+
+func (c *holdingCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	c.mu.Lock()
+	c.requests++
+	first := c.requests == 1
+	c.mu.Unlock()
+	record := r.Clone(r.Context())
+	record.Body = io.NopCloser(bytes.NewReader(body))
+	c.events.ServeHTTP(httptest.NewRecorder(), record)
+	if !first {
+		return
+	}
+	if c.partialBody {
+		_, _ = w.Write([]byte("{"))
+		w.(http.Flusher).Flush()
+	}
+	close(c.first)
+	select {
+	case <-r.Context().Done():
+		close(c.canceled)
+	case <-c.gate:
+	}
+}
+
+// received returns the number of requests and the sorted report messages.
+func (c *holdingCollector) received() (int, []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events.mu.Lock()
+	defer c.events.mu.Unlock()
+	var messages []string
+	for _, e := range c.events.events {
+		message, _ := e["message"].(string)
+		messages = append(messages, message)
+	}
+	slices.Sort(messages)
+	return c.requests, messages
+}
+
+func waitForSignal(t *testing.T, signal <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// TestShutdownBoundsErrorReportDelivery checks Shutdown against a collector
+// that answers and against collectors that do not finish an answer.
+func TestShutdownBoundsErrorReportDelivery(t *testing.T) {
+	deadline := func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 200*time.Millisecond)
+	}
+	for _, tc := range []struct {
+		name        string
+		healthy     bool
+		partialBody bool
+		context     func(context.Context) (context.Context, context.CancelFunc)
+		want        error
+	}{
+		{name: "healthy collector", healthy: true, context: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, ShutdownTimeout)
+		}},
+		{name: "stalled request", context: deadline, want: context.DeadlineExceeded},
+		{name: "canceled shutdown", context: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(ctx)
+			time.AfterFunc(200*time.Millisecond, cancel)
+			return ctx, cancel
+		}, want: context.Canceled},
+		{name: "stalled response body", partialBody: true, context: deadline, want: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearResourceEnv(t)
+			clearOTLPEnv(t)
+			clearSentryEnv(t)
+			schedulers := countGoroutines(reportSchedulerWorker)
+			workers := countGoroutines(reportTransportWorker)
+			collector, srv := newHoldingCollector(t, tc.partialBody)
+			if tc.healthy {
+				collector.release()
+			}
+			tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: dsnEnv(fixtureDSN(srv))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			retained := tel.Logger
+			grouped := tel.Logger.With(slog.String("component", "billing")).WithGroup("request")
+			retained.Error("accepted_first")
+			waitForSignal(t, collector.first, "the first report request")
+			// This report is still in the SDK queue when the delivery stalls.
+			retained.Error("accepted_second")
+
+			ctx, cancel := tc.context(t.Context())
+			defer cancel()
+			start := time.Now()
+			err = tel.Shutdown(ctx)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("Shutdown error = %v, want %v", err, tc.want)
+			}
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Errorf("Shutdown took %v", elapsed)
+			}
+			retained.Error("retained_after_shutdown")
+			grouped.Error("grouped_after_shutdown")
+			if !tc.healthy {
+				waitForSignal(t, collector.canceled, "the cancellation of the report request")
+			}
+			// Without these goroutines, no other request can follow.
+			waitForGoroutines(t, reportSchedulerWorker, schedulers)
+			waitForGoroutines(t, reportTransportWorker, workers)
+
+			wantRequests, wantMessages := 1, []string{"accepted_first"}
+			if tc.healthy {
+				wantRequests, wantMessages = 2, []string{"accepted_first", "accepted_second"}
+			}
+			requests, messages := collector.received()
+			if requests != wantRequests || !slices.Equal(messages, wantMessages) {
+				t.Errorf("collector got %d requests with %v, want %d with %v", requests, messages, wantRequests, wantMessages)
+			}
+		})
+	}
+}
+
+// flushSignalContext closes waited when something first waits for the context.
+// A shutdown of the reporter does that only after it stopped the captures.
+type flushSignalContext struct {
+	context.Context
+	waited chan struct{}
+	signal func()
+}
+
+func newFlushSignalContext(ctx context.Context) *flushSignalContext {
+	waited := make(chan struct{})
+	return &flushSignalContext{Context: ctx, waited: waited, signal: sync.OnceFunc(func() { close(waited) })}
+}
+
+func (c *flushSignalContext) Done() <-chan struct{} {
+	c.signal()
+	return c.Context.Done()
+}
+
+// TestReporterDropsRecordsAfterShutdownStarts logs through handlers that exist
+// before the shutdown while the shutdown still sends the queued reports.
+func TestReporterDropsRecordsAfterShutdownStarts(t *testing.T) {
+	clearSentryEnv(t)
+	collector, srv := newHoldingCollector(t, false)
+	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(newErrorReportHandler(reporter, "test-api", slog.LevelError))
+	grouped := logger.With(slog.String("component", "billing")).WithGroup("request")
+	logger.Error("accepted")
+	waitForSignal(t, collector.first, "the first report request")
+
+	timeout, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+	defer cancel()
+	ctx := newFlushSignalContext(timeout)
+	done := make(chan error, 1)
+	go func() { done <- reporter.shutdown(ctx) }()
+	waitForSignal(t, ctx.waited, "the flush")
+	logger.Error("logged_during_shutdown")
+	grouped.Error("grouped_during_shutdown")
+	collector.release()
+	if err := <-done; err != nil {
+		t.Fatalf("shutdown error = %v", err)
+	}
+	requests, messages := collector.received()
+	if requests != 1 || !slices.Equal(messages, []string{"accepted"}) {
+		t.Errorf("collector got %d requests with %v, want only the accepted report", requests, messages)
+	}
+}
+
+// TestReporterShutdownReportsDeliveryAbortedByAnotherCall checks that a call
+// with time left does not report success when another call gave up.
+func TestReporterShutdownReportsDeliveryAbortedByAnotherCall(t *testing.T) {
+	clearSentryEnv(t)
+	collector, srv := newHoldingCollector(t, false)
+	reporter, err := newErrorReporter(fixtureDSN(srv), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter.client.CaptureMessage("stalled_delivery", nil, nil)
+	waitForSignal(t, collector.first, "the first report request")
+
+	long := newFlushSignalContext(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- reporter.shutdown(long) }()
+	waitForSignal(t, long.waited, "the flush")
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := reporter.shutdown(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("short shutdown error = %v, want the deadline error", err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("long shutdown error = %v, want the canceled error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the long shutdown did not return")
+	}
 }
