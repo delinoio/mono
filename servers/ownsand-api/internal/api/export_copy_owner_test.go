@@ -519,3 +519,141 @@ func TestRemovingDeviceFailsExportOfLegacyOwner(t *testing.T) {
 		})
 	}
 }
+
+// omitFromOriginal reconnects the original device A with an inventory that
+// lists neither snapshot of the fixture and waits until it is applied.
+func (f *copyExportFixture) omitFromOriginal(t *testing.T) {
+	t.Helper()
+	f.agentA.Close()
+	testenv.Eventually(t, "the channel of A closed", func() bool { return f.env.App.Service.Hub.Live(f.devA.ID) == nil })
+	f.agentA.ForgetSnapshot(f.snapID)
+	f.agentA.ForgetSnapshot(f.localOnly)
+	before := len(stateReportLogs(t, f.env, f.devA.ID))
+	f.agentA.Connect()
+	testenv.Eventually(t, "state report of A applied", func() bool { return len(stateReportLogs(t, f.env, f.devA.ID)) > before })
+}
+
+// wantDetachedOnCopy checks that the snapshot, its template and B's copy row
+// stay without an original device and that B got no delete command.
+func (f *copyExportFixture) wantDetachedOnCopy(t *testing.T) {
+	t.Helper()
+	if n := snapshotRowCount(t, f.env, f.snapID); n != 1 {
+		t.Fatalf("snapshot rows = %d, want 1: B holds a copy", n)
+	}
+	if owner := snapshotOwnerDevice(t, f.env, f.snapID); owner != "" {
+		t.Fatalf("original device = %s, want none", owner)
+	}
+	if n := templateRowCount(t, f.env, f.snapID); n != 1 {
+		t.Fatalf("template rows = %d, want 1", n)
+	}
+	if n := copyRowCount(t, f.env, f.snapID, f.devB.ID); n != 1 {
+		t.Fatalf("copy rows of B = %d, want 1", n)
+	}
+	for _, device := range []string{f.devA.ID, f.devB.ID} {
+		if n := snapshotDeletedEventCount(t, f.env, f.snapID, device); n != 0 {
+			t.Fatalf("snapshot-deleted events for %s = %d, want 0", device, n)
+		}
+	}
+	syncAgentChannel(f.agentB, 1)
+	if n := deleteSnapshotCommands(f.agentB, f.snapID); n != 0 {
+		t.Fatalf("delete commands for B = %d, want 0", n)
+	}
+}
+
+// TestStateReportOmittedOriginalKeepsSurvivingCopy checks that a report of the
+// original device that omits a snapshot whose export verification failed does
+// not delete it while another device holds an imported copy: that device can
+// still restore it and retry the export.
+func TestStateReportOmittedOriginalKeepsSurvivingCopy(t *testing.T) {
+	t.Parallel()
+	f := newCopyExportFixtureWith(t, true)
+	ctx := context.Background()
+	c := f.org.OwnerClient
+	jobsBefore := cleanupJobs(t, f.env)
+
+	// A repeated report changes nothing.
+	for range 2 {
+		f.omitFromOriginal(t)
+		f.wantDetachedOnCopy(t)
+		if got := snapshotExportState(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED {
+			t.Fatalf("export state = %v, want EXPORT_FAILED", got)
+		}
+		if jobs := cleanupJobs(t, f.env); len(jobs) != len(jobsBefore) {
+			t.Fatalf("clean-up jobs = %v, want the unchanged %v", jobs, jobsBefore)
+		}
+	}
+	// The snapshot that only A held follows the existing rule.
+	if n := snapshotRowCount(t, f.env, f.localOnly); n != 0 {
+		t.Fatalf("snapshot rows of the snapshot that only A held = %d, want 0", n)
+	}
+
+	// B restores the snapshot from its copy.
+	placement := f.devB.ID
+	request := importCreateReq(f.org.ID, f.snapID, placement)
+	restored, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, c, f.org.ID, restored.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+
+	holdExports(f.agentB)
+	if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+		t.Fatalf("retry state = %v, want EXPORTING", got)
+	}
+	attempt := waitExportCommands(t, f.agentB, 1)[0]
+	if got := f.ownerDevice(t); got != f.devB.ID {
+		t.Fatalf("export owner device = %q, want B (%s)", got, f.devB.ID)
+	}
+	f.completeCopyExport(t, attempt)
+}
+
+// TestStateReportOmittedOriginalFailsItsOwnExport checks that a retry that
+// runs on the original device fails when that device reports that it no longer
+// has the snapshot, while the imported copy keeps the snapshot and runs the
+// next retry. A row without an owner device belongs to the original.
+func TestStateReportOmittedOriginalFailsItsOwnExport(t *testing.T) {
+	t.Parallel()
+	for _, legacy := range []bool{false, true} {
+		name := "explicit owner"
+		if legacy {
+			name = "legacy owner"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCopyExportFixtureWith(t, true)
+			ctx := context.Background()
+			c := f.org.OwnerClient
+
+			earlier := len(exportCommandIDs(f.agentA))
+			holdExports(f.agentA)
+			exportSnapshotRPC(t, c, f.org.ID, f.snapID)
+			attempt := waitExportCommands(t, f.agentA, earlier+1)[earlier]
+			if got := f.ownerDevice(t); got != f.devA.ID {
+				t.Fatalf("export owner device = %q, want A (%s)", got, f.devA.ID)
+			}
+			if legacy {
+				if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_device_id = NULL WHERE snapshot_id = $1", f.snapID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			jobsBefore := cleanupJobs(t, f.env)
+
+			f.omitFromOriginal(t)
+			f.wantDetachedOnCopy(t)
+			waitExportState(t, c, f.org.ID, f.snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
+			jobs := cleanupJobs(t, f.env)
+			if _, ok := jobs[attemptPrefixOf(f.org.ID, f.snapID, attempt)]; !ok || len(jobs) != len(jobsBefore)+1 {
+				t.Fatalf("clean-up jobs = %v, want %v and one for the attempt %s", jobs, jobsBefore, attempt)
+			}
+			f.wantLog(t, `"reason":"owner_snapshot_omitted"`)
+
+			holdExports(f.agentB)
+			exportSnapshotRPC(t, c, f.org.ID, f.snapID)
+			retry := waitExportCommands(t, f.agentB, 1)[0]
+			if retry == attempt || f.ownerDevice(t) != f.devB.ID {
+				t.Fatalf("retry command %q (old %q), owner %q, want a new attempt owned by B (%s)", retry, attempt, f.ownerDevice(t), f.devB.ID)
+			}
+			f.completeCopyExport(t, retry)
+		})
+	}
+}
