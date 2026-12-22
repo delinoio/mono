@@ -117,10 +117,14 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 		// Keep replies pending through the 10-second Eventually window
 		// and the database update that changes the victim's phase.
 		o.Timing.CommandWait = 30 * time.Second
+		// Each sandbox ordering lock holds one connection, and at most
+		// half of the pool can hold one. Make room for the held commands
+		// of one organization and a caller, whatever pool size the test
+		// database URL sets.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceOrgSlots+1))
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
 	}}, extra...)...)
-	// Each sandbox ordering lock holds one connection. The ordering
-	// limit leaves half the pool free for other work, including setPhase.
-	replyLimit := min(billingEnforceOrgSlots, max(1, int(env.DB.Pool.Config().MaxConns)/2))
 	ctx := context.Background()
 	// Link through the fake delino-accounts, not with env.AllowBilling. The
 	// link presence scan of a control plane that holds the lease asks
@@ -130,7 +134,7 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 	// write a phase that needs a link.
 	a := linkedOrg(t, env, fake, "alice", billingAccountA)
 	b := linkedOrg(t, env, fake, "bob", billingAccountB)
-	f := &staleFixture{env: env, victim: a, other: b, replyLimit: replyLimit}
+	f := &staleFixture{env: env, victim: a, other: b, replyLimit: billingEnforceOrgSlots}
 	f.requirePendingSetupKick(t)
 	big := &ownsandv1.DeviceLimits{VcpuCount: 64, MemoryMib: 65536, DiskGib: 1000, VcpuOvercommitPercent: 100}
 	_, f.otherAgent = setupAgent(t, env, f.other, big)
@@ -144,9 +148,8 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 		waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 		return id
 	}
-	// Fill all slots of the victim organization even when the ordering limit
-	// is lower. The sandboxes are time ordered and the pass starts them in ID
-	// order, so the last one waits.
+	// Fill all slots of the victim organization. The sandboxes are time
+	// ordered and the pass starts them in ID order, so the last one waits.
 	for i := 0; i < victimCount; i++ {
 		f.victimSandboxes = append(f.victimSandboxes, create(f.victim))
 	}
@@ -219,7 +222,7 @@ func (f *staleFixture) startPass(t *testing.T, targetList string) stalePassTarge
 func (f *staleFixture) waitForHeldReplies(t *testing.T, hold *slotHolder) {
 	t.Helper()
 	testenv.Eventually(t, "the reply barrier to fill", func() bool { return hold.heldCount() == f.replyLimit })
-	t.Logf("reply barrier reached (held=%d, pool_max_conns=%d)", f.replyLimit, f.env.DB.Pool.Config().MaxConns)
+	t.Logf("reply barrier reached (held=%d)", f.replyLimit)
 }
 
 func (f *staleFixture) finishPass(t *testing.T) {
