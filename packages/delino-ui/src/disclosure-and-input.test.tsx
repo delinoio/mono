@@ -723,6 +723,20 @@ describe("Drawer", () => {
   );
 
   describe("backdrop container", () => {
+    // The fixtures append their portal hosts to the body by hand, outside the
+    // render container that `cleanup` removes.
+    const hosts: HTMLElement[] = [];
+
+    function removeHosts() {
+      // Unmount first, so that the portals leave their hosts before removal.
+      cleanup();
+      for (const host of hosts.splice(0)) {
+        host.remove();
+      }
+    }
+
+    afterEach(removeHosts);
+
     type Placement = { root?: boolean; content?: boolean };
 
     async function openDrawer(
@@ -732,6 +746,7 @@ describe("Drawer", () => {
       const rootTarget = document.createElement("div");
       const contentHost = document.createElement("div");
       document.body.append(rootTarget, contentHost);
+      hosts.push(rootTarget, contentHost);
       const contentTarget = contentHost.attachShadow({ mode: "open" });
       render(
         <Drawer modal={modal} container={root ? rootTarget : undefined}>
@@ -753,6 +768,13 @@ describe("Drawer", () => {
 
     const BACKDROP = ".dui-drawer-backdrop";
     const SHEET = "[role='dialog']";
+
+    test("removes the fixture hosts at teardown", async () => {
+      const { rootTarget, contentTarget } = await openDrawer({ content: true });
+      removeHosts();
+      expect(rootTarget.isConnected).toBe(false);
+      expect(contentTarget.host.isConnected).toBe(false);
+    });
 
     test("places the backdrop and sheet in the content container", async () => {
       const { rootTarget, contentTarget } = await openDrawer({ content: true });
