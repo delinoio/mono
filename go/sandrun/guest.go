@@ -413,6 +413,13 @@ $ws = $env:SANDRUN_SYNC_INSPECT_WORKSPACE
 $reparse = [System.IO.FileAttributes]::ReparsePoint
 $directory = [System.IO.FileAttributes]::Directory
 $lines = New-Object System.Collections.Generic.List[string]
+# Windows PowerShell 5.1 cannot open a path of MAX_PATH (260) or more
+# characters and can report an existing one as not found. The \\?\ form of a
+# drive path has no such limit. Remove this when the guest minimum is a
+# PowerShell that supports long paths.
+function Get-LongPath($path) {
+  return '\\?\' + $path.Replace([char]47, [char]92)
+}
 # Returns the attributes of the entry itself, without following a reparse
 # point. Returns 'absent' only when Windows confirms that the entry does not
 # exist, and 'unverified' for any other failure, such as a denied access, so
@@ -423,14 +430,10 @@ function Get-EntryAttributes($path) {
     return [System.IO.File]::GetAttributes($path)
   } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
     if ($path.Length -lt 260) { return 'absent' }
-    # Windows PowerShell 5.1 can report an existing path of MAX_PATH (260) or
-    # more characters as not found. The \\?\ form of a drive path has no such
-    # limit, so ask again with it. Get-FileHash still cannot open such a file,
-    # so hash mode reports it as unverified. Remove this when the guest minimum
-    # is a PowerShell that supports long paths.
+    # Ask again for a long path, because this result does not confirm absence.
     if ($path -notmatch '^[A-Za-z]:\\') { return 'unverified' }
     try {
-      return [System.IO.File]::GetAttributes('\\?\' + $path.Replace([char]47, [char]92))
+      return [System.IO.File]::GetAttributes((Get-LongPath $path))
     } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
       return 'absent'
     } catch {
@@ -462,7 +465,18 @@ foreach ($t in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_INSPECT_LIST, [S
       $state = 'other'
     } elseif ($mode -eq 'h') {
       try {
-        $state = 'file ' + (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($full.Length -lt 260) {
+          $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+        } else {
+          # Get-FileHash cannot open a long path.
+          $stream = [System.IO.File]::OpenRead((Get-LongPath $full))
+          try {
+            $hash = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '')
+          } finally {
+            $stream.Dispose()
+          }
+        }
+        $state = 'file ' + $hash.ToLowerInvariant()
       } catch {
         $state = 'unverified'
       }

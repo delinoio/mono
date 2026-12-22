@@ -956,7 +956,9 @@ func TestWindowsGuestInspectAccessDenied(t *testing.T) {
 }
 
 // TestWindowsGuestInspectLongPath checks paths that exceed MAX_PATH, which
-// Windows PowerShell 5.1 can report as not found although they exist.
+// Windows PowerShell 5.1 can report as not found although they exist. An
+// existing file must be hashed, because an unverified file that an earlier
+// failed sync created stops a sync that changes it.
 func TestWindowsGuestInspectLongPath(t *testing.T) {
 	ws := t.TempDir()
 	segment := strings.Repeat("d", 100)
@@ -967,12 +969,9 @@ func TestWindowsGuestInspectLongPath(t *testing.T) {
 	got := runWindowsInspect(t, ws, []string{
 		"h" + long, "e" + long, "h" + parent, "h" + parent + "/missing.txt", "emissing/" + long,
 	})
-	// A host whose PowerShell supports long paths also hashes the file.
-	if len(got) != 5 || (got[0] != "unverified" && got[0] != "file "+digestOf("long")) {
-		t.Fatalf("existing long path = %q, want unverified or its digest", got)
-	}
-	if want := []string{"file", "other", "absent", "absent"}; !slices.Equal(got[1:], want) {
-		t.Fatalf("long paths = %q, want %q", got[1:], want)
+	want := []string{"file " + digestOf("long"), "file", "other", "absent", "absent"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("long paths = %q, want %q", got, want)
 	}
 }
 
