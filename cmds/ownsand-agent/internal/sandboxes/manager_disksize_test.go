@@ -23,7 +23,7 @@ import (
 // handling still runs.
 func TestCreateReportsRequestedAndMinimumDiskSize(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []vmruntime.DiskSizeKind{vmruntime.DiskSizeWindows, vmruntime.DiskSizeLinuxBase} {
+	for _, kind := range []vmruntime.DiskSizeKind{vmruntime.DiskSizeWindows, vmruntime.DiskSizeLinuxBase, vmruntime.DiskSizeSnapshot} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
