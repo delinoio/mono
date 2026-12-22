@@ -2176,7 +2176,17 @@ test("seeded transcripts report the session guest OS in hello", async () => {
     organizationId,
     pageSize: 200,
   });
+  // Every seed listed here must have its own hello, so another transcript on
+  // the same guest OS cannot hide a missing one.
+  const expectedHello: string[] = [
+    MOCK_IDS.activeSession,
+    MOCK_IDS.pausedSession,
+    MOCK_IDS.endedSession,
+    MOCK_IDS.installFailedSession,
+    MOCK_IDS.disconnectedSession,
+  ];
   const reported = new Set<GuestOs>();
+  const withHello: string[] = [];
   for (const session of sessions) {
     // Other users' transcripts are not readable through the mock.
     if (session.ownerUserId !== MOCK_USER) continue;
@@ -2188,8 +2198,10 @@ test("seeded transcripts report the session guest OS in hello", async () => {
       if (event.case !== "hello") continue;
       expect(event.value.guestOs).toBe(session.guestOs);
       reported.add(event.value.guestOs);
+      withHello.push(session.sessionId);
     }
   }
+  expect(withHello).toEqual(expect.arrayContaining(expectedHello));
   expect(reported).toEqual(new Set([GuestOs.LINUX, GuestOs.MACOS]));
 });
 
@@ -2199,26 +2211,28 @@ test("seeded ended sessions were created and started before they ended", async (
     organizationId: MOCK_IDS.acme,
     pageSize: 200,
   });
-  const seededEnded = [MOCK_IDS.endedSession, MOCK_IDS.installFailedSession];
-  for (const sessionId of seededEnded) {
+  const lifecycle = (sessionId: string) => {
     const session = sessions.find((row) => row.sessionId === sessionId);
     if (!session?.createdAt || !session.endedAt) {
       throw new Error(`Expected ${sessionId} to have createdAt and endedAt`);
     }
-    const created = timestampMs(session.createdAt);
-    const ended = timestampMs(session.endedAt);
-    expect(created).toBeLessThan(ended);
-    // A session that never started (START_FAILED) has no `startedAt`.
-    if (session.startedAt !== undefined) {
-      const started = timestampMs(session.startedAt);
-      expect(created).toBeLessThan(started);
-      expect(started).toBeLessThan(ended);
-    }
+    return {
+      created: timestampMs(session.createdAt),
+      startedAt: session.startedAt,
+      ended: timestampMs(session.endedAt),
+    };
+  };
+  const exited = lifecycle(MOCK_IDS.endedSession);
+  if (!exited.startedAt) {
+    throw new Error("Expected the normally ended session to have startedAt");
   }
-  const failed = sessions.find(
-    (row) => row.sessionId === MOCK_IDS.installFailedSession,
-  );
-  expect(failed?.startedAt).toBeUndefined();
+  const started = timestampMs(exited.startedAt);
+  expect(exited.created).toBeLessThan(started);
+  expect(started).toBeLessThan(exited.ended);
+  // A session that never started (START_FAILED) has no `startedAt`.
+  const failed = lifecycle(MOCK_IDS.installFailedSession);
+  expect(failed.startedAt).toBeUndefined();
+  expect(failed.created).toBeLessThan(failed.ended);
 });
 
 test.each([
