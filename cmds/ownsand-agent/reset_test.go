@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -251,5 +252,65 @@ func TestResetEnrollmentBusySkipsHostCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "marker")); err != nil {
 		t.Fatalf("local state after the busy reset: %v", err)
+	}
+}
+
+// A lock that cannot be opened keeps reset from checking any launch record, so
+// it must not run the VM check, the local wipe or the host clean-up.
+func TestResetInvalidEnrollmentLockSkipsHostCleanup(t *testing.T) {
+	// reset verifies the owner of an existing state directory, which on
+	// Windows rejects a directory that a standard user owns.
+	requireTrustedStatusFixture(t)
+	dir := enrolledStateDir(t)
+	t.Setenv(config.EnvRuntime, "firecracker")
+	if err := os.Mkdir(filepath.Join(dir, store.EnrollmentLockFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls := stubCleanupHost(t, nil)
+	stops := 0
+	prev := stopForReset
+	stopForReset = func(string, *slog.Logger) error {
+		stops++
+		return nil
+	}
+	t.Cleanup(func() { stopForReset = prev })
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
+		t.Fatalf("reset exit %d, stderr %q", code, errb.String())
+	}
+	if *calls != 0 || stops != 0 || out.Len() != 0 || !strings.Contains(errb.String(), "open enrollment lock") ||
+		!strings.Contains(errb.String(), "host network resources kept") {
+		t.Fatalf("host cleanup calls %d, VM checks %d, stdout %q, stderr %q", *calls, stops, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "marker")); err != nil {
+		t.Fatalf("local state after the lock failure: %v", err)
+	}
+}
+
+// A state root that reset rejects, here a symbolic link, leaves the launch
+// records behind it unchecked, so the host clean-up must not run.
+func TestResetRejectedStateRootSkipsHostCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symbolic link needs a privilege on Windows")
+	}
+	target := enrolledStateDir(t)
+	link := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvStateDir, link)
+	t.Setenv(config.EnvRuntime, "firecracker")
+	calls := stubCleanupHost(t, nil)
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"reset", "--yes"}, nil, &out, &errb); code != exitError {
+		t.Fatalf("reset exit %d, stderr %q", code, errb.String())
+	}
+	if *calls != 0 || out.Len() != 0 || !strings.Contains(errb.String(), "is a symbolic link") {
+		t.Fatalf("host cleanup calls %d, stdout %q, stderr %q", *calls, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(target, "marker")); err != nil {
+		t.Fatalf("local state after the rejected root: %v", err)
 	}
 }
