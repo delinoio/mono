@@ -820,6 +820,79 @@ describe("exec helper", () => {
   );
 
   test.each([
+    { source: "initial", edit: "cleared", aborts: true },
+    { source: "initial", edit: "replaced", aborts: true },
+    { source: "attach", edit: "cleared", aborts: true },
+    { source: "initial", edit: "replaced", aborts: false },
+    { source: "attach", edit: "replaced", aborts: false },
+  ])(
+    "judges a late $source cleanup failure by the original signal after input.signal is $edit (original aborts: $aborts)",
+    async ({ source, edit, aborts }) => {
+      const cleanupError = new ConnectError("cleanup failed", Code.Unavailable);
+      const closing = Promise.withResolvers<void>();
+      const cleanup = Promise.withResolvers<void>();
+      let closes = 0;
+      async function* activeStream<T>(wrap: (event: EventInit) => T) {
+        try {
+          yield wrap(started);
+        } finally {
+          closes++;
+          closing.resolve();
+          await cleanup.promise;
+        }
+      }
+      const caller: ExecCaller = {
+        async *execDevSession() {
+          if (source === "initial") {
+            yield* activeStream(response);
+          }
+        },
+        attachDevSessionExec: rs.fn(() =>
+          activeStream((event) =>
+            create(AttachDevSessionExecResponseSchema, { event: { event } }),
+          ),
+        ),
+      };
+      const original = new AbortController();
+      const input: ExecInput = { ...execInput, signal: original.signal };
+      const events = execDevSession(caller, input, {
+        clock: new RecordingClock(),
+      });
+      if (source === "attach") {
+        expect((await events.next()).value?.kind).toBe(
+          ExecEventKind.Reattached,
+        );
+      }
+      expect((await events.next()).value?.kind).toBe(ExecEventKind.Started);
+      const stopped = events.return();
+      await closing.promise;
+      // An active original gets an aborted replacement, so a check of the
+      // current option would hide the failure.
+      input.signal =
+        edit === "cleared"
+          ? undefined
+          : aborts
+            ? new AbortController().signal
+            : AbortSignal.abort();
+      if (aborts) {
+        original.abort();
+      }
+      cleanup.reject(cleanupError);
+      const done = { done: true, value: undefined };
+      if (aborts) {
+        await expect(stopped).resolves.toEqual(done);
+      } else {
+        await expect(stopped).rejects.toBe(cleanupError);
+      }
+      expect(await events.next()).toEqual(done);
+      expect(closes).toBe(1);
+      expect(caller.attachDevSessionExec).toHaveBeenCalledTimes(
+        source === "attach" ? 1 : 0,
+      );
+    },
+  );
+
+  test.each([
     { source: "initial", cleanupRejects: false },
     { source: "attach", cleanupRejects: true },
   ] as const)(

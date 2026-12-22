@@ -163,8 +163,11 @@ export function execDevSession(
     organizationId: input.organizationId,
     devSessionId: input.devSessionId,
   };
-  return withStreamCancellation(input.signal, (cancellation) =>
-    execEvents(devSessions, input, scope, options, cancellation),
+  // Capture the signal for the same reason: the cancellation wrapper and the
+  // cleanup check must both follow the signal that the iterator started with.
+  const callerSignal = input.signal;
+  return withStreamCancellation(callerSignal, (cancellation) =>
+    execEvents(devSessions, input, scope, callerSignal, options, cancellation),
   );
 }
 
@@ -177,6 +180,7 @@ async function* execEvents(
   devSessions: ExecCaller,
   input: ExecInput,
   scope: ExecScope,
+  callerSignal: AbortSignal | undefined,
   options: ExecHelperOptions,
   { signal, read, wait }: StreamCancellation,
 ): AsyncGenerator<ExecEvent, void, undefined> {
@@ -321,7 +325,7 @@ async function* execEvents(
             );
       for await (const message of read(
         stream,
-        () => terminalDelivered || input.signal?.aborted === true,
+        () => terminalDelivered || callerSignal?.aborted === true,
       )) {
         if (signal.aborted) {
           return;
