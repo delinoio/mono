@@ -3463,6 +3463,51 @@ function requiresSuccess(condition) {
   );
 }
 
+// Whether a step keeps the job going after its own failure: any
+// `continue-on-error` other than a literal `false`.
+function continuesOnError(step) {
+  const match = step.match(
+    /(?:^|\n {8})(?:continue-on-error|"continue-on-error"|'continue-on-error'):(.*)/,
+  );
+  if (!match) return false;
+  const value = match[1]
+    .replace(/(?:^| )#.*$/, "")
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2");
+  return value !== "false";
+}
+
+// Whether a step only runs after every earlier step of the job succeeded, and
+// no failure of its own is ignored.
+function requiresEarlierSuccess(step) {
+  return requiresSuccess(stepCondition(step)) && !continuesOnError(step);
+}
+
+test("requiresEarlierSuccess accepts the default and rejects ignored failures", () => {
+  const step = (...lines) =>
+    ["name: Publish", ...lines.map((line) => `        ${line}`)].join("\n");
+  for (const lines of [
+    [],
+    ["if: success()"],
+    ["continue-on-error: false"],
+    ["env:", "  A: b", "run: echo continue-on-error: true"],
+  ]) {
+    assert.ok(requiresEarlierSuccess(step(...lines)), lines.join("|"));
+  }
+  for (const lines of [
+    ["if: always()"],
+    ["if: failure()"],
+    ["if: ${{ !cancelled() }}"],
+    ["continue-on-error: true"],
+    ["continue-on-error: ${{ matrix.experimental }}"],
+    ["continue-on-error: 'true'"],
+    ['"continue-on-error": true'],
+    ["if: success()", "continue-on-error: true # keep going"],
+  ]) {
+    assert.ok(!requiresEarlierSuccess(step(...lines)), lines.join("|"));
+  }
+});
+
 test("requiresSuccess rejects conditions that run after a failed step", () => {
   const step = (condition) => `name: Upload\n        ${condition}`;
   for (const condition of [
@@ -3502,8 +3547,14 @@ test("publish-binaries stores the signed manifests before the first R2 upload", 
   const upload = index("release-binaries.sh upload-manifests");
   assert.ok(sign >= 0 && sign < saveAt);
   assert.ok(saveAt < upload);
-  // A failed save must also keep the upload itself from running.
-  assert.ok(requiresSuccess(stepCondition(steps[upload])));
+  // A failed save must also keep the upload itself from running: it has the
+  // default success condition and ignores no failure, and no step between
+  // the save and the upload ignores one either.
+  assert.ok(requiresEarlierSuccess(steps[upload]));
+  assert.doesNotMatch(steps[upload], /always\(\)|continue-on-error/);
+  for (const between of steps.slice(saveAt + 1, upload)) {
+    assert.ok(!continuesOnError(between), between);
+  }
   assert.match(save, /^ {10}path: \$\{\{ runner\.temp \}\}\/manifests$/m);
   // Only `upload-manifests` writes to the bucket.
   assert.equal(
