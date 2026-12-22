@@ -289,6 +289,8 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 	// A subcommand help still lists the subcommand flags.
 	if res := r.run("sandbox", "create", "--help"); res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand sandbox create [flags]") {
 		t.Errorf("sandbox create --help = (%d, %q)", res.code, res.stdout)
+	} else if want := "Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none"; !strings.Contains(res.stdout, want) {
+		t.Errorf("sandbox create --help lacks the Windows network rule %q: %q", want, res.stdout)
 	}
 }
 
