@@ -161,6 +161,54 @@ func TestBeginLostGateReturnsCallerContextError(t *testing.T) {
 	}
 }
 
+// TestBeginLostGateDeadlinePassesDuringStreamClose checks that the response
+// and the RPC log records carry the same code when the call deadline passes
+// after the release claimed the gate, while it closes the stream. The handler
+// loses the claim inside that window, before the deadline passes, and the
+// release logs afterwards. Both must carry the status that the release decided
+// at the claim: canceled for a cancellation, deadline_exceeded for a deadline
+// that had already passed.
+func TestBeginLostGateDeadlinePassesDuringStreamClose(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// deadlineAtClaim is the call deadline relative to now when the release
+		// claims the gate.
+		deadlineAtClaim time.Duration
+		want            connect.Code
+	}{
+		{"canceled before the deadline", time.Hour, connect.CodeCanceled},
+		{"deadline passed before the claim", -time.Second, connect.CodeDeadlineExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newGateClaimHarness(t, time.Now().Add(tc.deadlineAtClaim))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var beginErr error
+			h.plane.duringRelayGateRelease.Store(&[]func(*relayGate){func(g *relayGate) {
+				// The handler races the release inside the window: it loses the
+				// claim, then the call deadline passes during the stream close.
+				_, _, beginErr = h.begin(ctx)
+				g.deadline = time.Now().Add(-time.Second)
+			}}[0])
+			released := h.arm(ctx)
+			cancel()
+			<-released
+
+			requireCode(t, beginErr, tc.want)
+			h.requireOneCloseNoRequest()
+			codes := h.logCodes()
+			for _, msg := range []string{"relay_rpc", "rpc"} {
+				if got := codes[msg]; len(got) != 1 || got[0] != tc.want.String() {
+					t.Fatalf("%s log codes = %v, want one %q (the response code)", msg, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // TestBeginSecondClaimWithLiveContextReturnsInternal checks that a claim that
 // fails while the RPC context is live, which only a second claim by the handler
 // can cause, still returns internal and leaves the call to its owner.
