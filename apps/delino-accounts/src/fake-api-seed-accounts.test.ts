@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { describe, expect, test } from "@rstest/core";
-import { createClient } from "@connectrpc/connect";
+import { Code, createClient } from "@connectrpc/connect";
 import {
   BillingAccountRole,
   BillingAccountService,
@@ -180,6 +180,90 @@ describe("fake ListBillingAccounts ordering", () => {
     expect(names).toEqual(["B", "C", "A"]);
     expect(tokens.slice(0, -1).every((token) => token !== "")).toBe(true);
     expect(tokens.at(-1)).toBe("");
+  });
+
+  test.each([
+    ["stays in the list", () => {}],
+    [
+      "is deleted",
+      (account: FakeAccount) => {
+        account.deleted = true;
+      },
+    ],
+    [
+      "loses the caller's membership",
+      (account: FakeAccount) => {
+        account.members = [];
+      },
+    ],
+  ])(
+    "continues after the last returned account when the first one %s",
+    async (_name, change) => {
+      // B and C tie in time, so the ID decides between them.
+      const { api, client } = seedOrdered([
+        {
+          id: "0193a1b2-0003-7000-8000-00000000000a",
+          name: "A",
+          createTime: EARLY,
+        },
+        {
+          id: "0193a1b2-0003-7000-8000-00000000000c",
+          name: "C",
+          createTime: LATE,
+        },
+        {
+          id: "0193a1b2-0003-7000-8000-00000000000b",
+          name: "B",
+          createTime: LATE,
+        },
+      ]);
+
+      const names: string[] = [];
+      await walkPages(
+        3,
+        (pageToken) => client.listBillingAccounts({ pageSize: 1, pageToken }),
+        (page) => {
+          names.push(...page.billingAccounts.map((a) => a.name));
+          if (names.length === 1) {
+            change(api.accounts.get("0193a1b2-0003-7000-8000-00000000000a")!);
+          }
+        },
+      );
+
+      expect(names).toEqual(["A", "B", "C"]);
+    },
+  );
+
+  test("continues within a creation time after the anchor row is deleted", async () => {
+    const { api, client } = seedOrdered(
+      ["a", "b", "c"].map((suffix) => ({
+        id: `0193a1b2-0003-7000-8000-00000000000${suffix}`,
+        name: suffix,
+        createTime: EARLY,
+      })),
+    );
+    const first = await client.listBillingAccounts({ pageSize: 2 });
+    api.accounts.get("0193a1b2-0003-7000-8000-00000000000b")!.deleted = true;
+    const last = await client.listBillingAccounts({
+      pageSize: 2,
+      pageToken: first.nextPageToken,
+    });
+    expect(last.billingAccounts.map((a) => a.name)).toEqual(["c"]);
+    expect(last.nextPageToken).toBe("");
+  });
+
+  test("rejects an offset token and a token of another caller", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    const client = createClient(BillingAccountService, api.transport);
+    const { nextPageToken } = await client.listBillingAccounts({ pageSize: 1 });
+    await expect(
+      client.listBillingAccounts({ pageToken: "p1" }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    api.userId = OUTSIDER;
+    await expect(
+      client.listBillingAccounts({ pageToken: nextPageToken }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
   });
 
   test("compares nanoseconds when the seconds match", async () => {

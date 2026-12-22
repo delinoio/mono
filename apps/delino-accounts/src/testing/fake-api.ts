@@ -350,25 +350,14 @@ export function checkoutTransactionId(accountId: string): string {
     : `txn_checkout_${accountId.slice(-12)}`;
 }
 
-/** Orders accounts like `ListBillingAccounts`: creation time, then ID, ascending. */
-function compareAccountsForList(left: FakeAccount, right: FakeAccount): number {
-  if (left.createTime.seconds !== right.createTime.seconds) {
-    return left.createTime.seconds < right.createTime.seconds ? -1 : 1;
-  }
-  if (left.createTime.nanos !== right.createTime.nanos) {
-    return left.createTime.nanos - right.createTime.nanos;
-  }
-  if (left.id === right.id) return 0;
-  return left.id < right.id ? -1 : 1;
-}
-
 /** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
 enum TupleCursorMethod {
+  ListBillingAccounts = "ListBillingAccounts",
   ListInvitations = "ListInvitations",
   ListLedgerEntries = "ListLedgerEntries",
 }
 
-/** The sort key of a row that a tuple cursor lists newest first. */
+/** The sort key of a row that a tuple cursor lists. */
 interface TupleKey {
   createTime: Timestamp | undefined;
   id: string;
@@ -397,10 +386,27 @@ function compareTupleKeys(left: TupleKey, right: TupleKey): number {
   return left.id > right.id ? -1 : 1;
 }
 
-/** The decoded content of a tuple cursor, bound to its RPC and account. */
+/**
+ * The order of each tuple cursor list: `ListBillingAccounts` is oldest first by
+ * `(create_time, ID)`, the other lists are newest first.
+ */
+const tupleOrders: Record<
+  TupleCursorMethod,
+  (left: TupleKey, right: TupleKey) => number
+> = {
+  [TupleCursorMethod.ListBillingAccounts]: (left, right) =>
+    compareTupleKeys(right, left),
+  [TupleCursorMethod.ListInvitations]: compareTupleKeys,
+  [TupleCursorMethod.ListLedgerEntries]: compareTupleKeys,
+};
+
+/**
+ * The decoded content of a tuple cursor, bound to its RPC and scope: the
+ * caller's user ID for `ListBillingAccounts`, else the billing account ID.
+ */
 interface TupleCursor {
   method: TupleCursorMethod;
-  billingAccountId: string;
+  scope: string;
   /** Decimal Unix seconds, or `null` for a row without a time. */
   seconds: string | null;
   nanos: number;
@@ -423,15 +429,30 @@ function encodeTupleCursor(cursor: TupleCursor): string {
     .replace(/=+$/, "");
 }
 
+/** Encodes the cursor that continues strictly after the row with `key`. */
+function tupleCursorAfter(
+  { createTime, id }: TupleKey,
+  method: TupleCursorMethod,
+  scope: string,
+): string {
+  return encodeTupleCursor({
+    method,
+    scope,
+    seconds: createTime === undefined ? null : createTime.seconds.toString(),
+    nanos: createTime?.nanos ?? 0,
+    id,
+  });
+}
+
 /**
  * Decodes a tuple cursor and checks that it belongs to the RPC and the
- * billing account of the request. Any value that does not decode, and a
- * token of another RPC or account, is `InvalidArgument`.
+ * scope of the request. Any value that does not decode, and a
+ * token of another RPC or scope, is `InvalidArgument`.
  */
 function decodeTupleCursor(
   token: string,
   method: TupleCursorMethod,
-  billingAccountId: string,
+  scope: string,
 ): TupleKey {
   let value: unknown;
   try {
@@ -446,7 +467,7 @@ function decodeTupleCursor(
   const cursor = value as Partial<Record<keyof TupleCursor, unknown>>;
   if (
     cursor.method !== method ||
-    cursor.billingAccountId !== billingAccountId ||
+    cursor.scope !== scope ||
     typeof cursor.id !== "string" ||
     cursor.id === "" ||
     cursor.id.includes("\u0000") ||
@@ -484,47 +505,68 @@ function pageSizeOf(req: { pageSize: number }): number {
 }
 
 /**
- * Lists `rows` newest first by `(create_time, ID)` and returns one page. The
- * token names the last returned row's key, bound to the RPC and billing
- * account, and the next page holds the rows strictly after that key in the
- * order of this request. A change to the rows between requests (an insertion
- * ahead of the key, or a removal of the key's own row) therefore neither
- * repeats nor skips a row, and a new page size continues at the next row.
- * The last page has an empty token. The caller passes only the rows that the
- * request may see, so eligibility is decided per request.
+ * Lists `rows` in the order of `method` (see `tupleOrders`) and returns one
+ * page. The token names the last returned row's key, bound to the RPC and
+ * scope, and the next page holds the rows strictly after that key in the order
+ * of this request. A change to the rows between requests (an insertion ahead
+ * of the key, or a removal of an earlier row or of the key's own row) therefore
+ * neither repeats nor skips a later row, and a new page size continues at the
+ * next row. The last page has an empty token. The caller passes only the rows
+ * that the request may see, so eligibility is decided per request.
  */
 function paginateByTuple<T>(
   rows: readonly T[],
   keyOf: (row: T) => TupleKey,
   req: { pageSize: number; pageToken: string },
   method: TupleCursorMethod,
-  billingAccountId: string,
+  scope: string,
 ): { page: T[]; nextPageToken: string } {
   const size = pageSizeOf(req);
   const anchor =
     req.pageToken === ""
       ? undefined
-      : decodeTupleCursor(req.pageToken, method, billingAccountId);
+      : decodeTupleCursor(req.pageToken, method, scope);
+  const compare = tupleOrders[method];
   const ordered = rows.toSorted((left, right) =>
-    compareTupleKeys(keyOf(left), keyOf(right)),
+    compare(keyOf(left), keyOf(right)),
   );
   const rest =
     anchor === undefined
       ? ordered
-      : ordered.filter((row) => compareTupleKeys(keyOf(row), anchor) > 0);
+      : ordered.filter((row) => compare(keyOf(row), anchor) > 0);
   const page = rest.slice(0, size);
   if (rest.length <= size) return { page, nextPageToken: "" };
-  const { createTime, id } = keyOf(page[page.length - 1]);
   return {
     page,
-    nextPageToken: encodeTupleCursor({
+    nextPageToken: tupleCursorAfter(
+      keyOf(page[page.length - 1]),
       method,
-      billingAccountId,
-      seconds: createTime === undefined ? null : createTime.seconds.toString(),
-      nanos: createTime?.nanos ?? 0,
-      id,
-    }),
+      scope,
+    ),
   };
+}
+
+/** The live billing accounts in which the current user is a member. */
+function visibleAccounts(api: FakeApi): FakeAccount[] {
+  return [...api.accounts.values()].filter(
+    (account) =>
+      !account.deleted &&
+      account.members.some((member) => member.userId === api.userId),
+  );
+}
+
+/**
+ * The page token that `ListBillingAccounts` issues after the first `count`
+ * visible accounts. A test uses it to name a page of the list, for example to
+ * make `billingAccountsNextToken` repeat a token.
+ */
+export function billingAccountsPageToken(api: FakeApi, count: number): string {
+  const method = TupleCursorMethod.ListBillingAccounts;
+  const last = visibleAccounts(api).toSorted(tupleOrders[method])[count - 1];
+  if (last === undefined) {
+    throw new Error(`fewer than ${count} visible billing accounts`);
+  }
+  return tupleCursorAfter(last, method, api.userId);
 }
 
 const PAYMENT_ROLES = new Set([
@@ -634,8 +676,8 @@ export function createFakeApi({
    * Returns at most `pageSize` items. The last page has an empty token.
    * Each nonempty token stores the next unread row's offset independently
    * of the requested page size.
-   * ListBillingAccounts, ListMembers, ListLinkedOrganizations, ListInvoices
-   * and ListUsageSummary use this helper. ListInvitations and
+   * ListMembers, ListLinkedOrganizations, ListInvoices and ListUsageSummary
+   * use this helper. ListBillingAccounts, ListInvitations and
    * ListLedgerEntries use `paginateByTuple` instead.
    */
   const paginate = <T>(
@@ -736,18 +778,19 @@ export function createFakeApi({
       async listBillingAccounts(req) {
         record("ListBillingAccounts", req);
         await api.gates.get("ListBillingAccounts");
-        // Like the server, order by the stored creation time ascending and
-        // then by account ID ascending before paging, whatever the order in
-        // which the fixture inserted the accounts.
-        const { page, nextPageToken } = paginate(
-          [...api.accounts.values()]
-            .filter((a) => !a.deleted && member(a) !== undefined)
-            .sort(compareAccountsForList)
-            .map(view),
+        // Like the server, order by the stored creation time and then by
+        // account ID, both ascending, whatever the order in which the fixture
+        // inserted the accounts, and continue after the last returned
+        // `(create_time, ID)` key.
+        const { page, nextPageToken } = paginateByTuple(
+          visibleAccounts(api),
+          (account) => account,
           req,
+          TupleCursorMethod.ListBillingAccounts,
+          api.userId,
         );
         return {
-          billingAccounts: page,
+          billingAccounts: page.map(view),
           nextPageToken:
             api.billingAccountsNextToken?.(req.pageToken, nextPageToken) ??
             nextPageToken,

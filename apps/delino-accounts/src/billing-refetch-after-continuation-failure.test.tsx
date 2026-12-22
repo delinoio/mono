@@ -9,13 +9,20 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
+import {
+  addBillingAccounts,
+  billingAccountsPageToken,
+  createFakeApi,
+} from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 const noticeText = /Some items did not load/;
-// The fake API uses offsets as tokens. A page of 200 rows ends at p200.
-const initialTokens = ["", "p200"];
+/** The tokens of the first load: a page holds 200 rows. */
+const initialTokens = (api: ReturnType<typeof createFakeApi>) => [
+  "",
+  billingAccountsPageToken(api, 200),
+];
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -91,13 +98,13 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       renderApp("/billing", { api });
       await screen.findByText(noticeText, {}, { timeout: HEAVY_LIST_WAIT_MS });
       expect(rows()).toHaveLength(200);
-      expect(pageTokens(api)).toEqual(initialTokens);
+      expect(pageTokens(api)).toEqual(initialTokens(api));
       const failedRequest = requests(api)[1];
       expect(failedRequest.pageSize).toBe(200);
 
       await trigger();
       await settle();
-      expect(pageTokens(api)).toEqual(initialTokens);
+      expect(pageTokens(api)).toEqual(initialTokens(api));
       expect(rows()).toHaveLength(200);
       await click(
         continuationNotice().getByRole("button", { name: "Try again" }),
@@ -106,7 +113,10 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
         timeout: HEAVY_LIST_WAIT_MS,
       });
       expect(requests(api)[2]).toEqual(failedRequest);
-      expect(pageTokens(api)).toEqual([...initialTokens, "p200"]);
+      expect(pageTokens(api)).toEqual([
+        ...initialTokens(api),
+        failedRequest.pageToken,
+      ]);
       expect(screen.queryByText(noticeText)).toBeNull();
     });
 
@@ -117,7 +127,7 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       await waitFor(() => expect(rows()).toHaveLength(201), {
         timeout: HEAVY_LIST_WAIT_MS,
       });
-      expect(pageTokens(api)).toEqual(initialTokens);
+      expect(pageTokens(api)).toEqual(initialTokens(api));
       // The fake lists accounts by creation time and then by ID, so the
       // second page holds the last account. Rename it after the initial load:
       // only a refresh that completed both pages can show the new name, while
@@ -134,7 +144,10 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       await trigger();
       await waitFor(
         () => {
-          expect(pageTokens(api)).toEqual([...initialTokens, ...initialTokens]);
+          expect(pageTokens(api)).toEqual([
+            ...initialTokens(api),
+            ...initialTokens(api),
+          ]);
           expect(rowTexts()).toContainEqual(expect.stringContaining(newName));
         },
         { timeout: HEAVY_LIST_WAIT_MS },
@@ -164,7 +177,7 @@ test("an expired session keeps its sign-in action across lifecycle events", asyn
     await trigger();
     await settle();
     expect(rows()).toHaveLength(200);
-    expect(pageTokens(api)).toEqual(initialTokens);
+    expect(pageTokens(api)).toEqual(initialTokens(api));
     const notice = continuationNotice();
     expect(
       notice.getByRole("button", { name: "Sign in with Delino" }),

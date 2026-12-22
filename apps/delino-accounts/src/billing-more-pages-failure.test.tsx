@@ -16,7 +16,11 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
+import {
+  addBillingAccounts,
+  billingAccountsPageToken,
+  createFakeApi,
+} from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -118,15 +122,16 @@ describe("a failed later page of a complete list", () => {
       });
       api.gates.set("ListBillingAccounts", response);
 
+      const second = billingAccountsPageToken(api, 200);
       await click(retry());
       await waitFor(() =>
-        expect(pageTokens(api)).toEqual(["", "p200", "p200"]),
+        expect(pageTokens(api)).toEqual(["", second, second]),
       );
       const retrySignal = request.mock.calls[0]?.[1];
       await click(retry());
       await click(retry());
       expect(rows().map((row) => row.textContent)).toEqual(loadedRows);
-      expect(pageTokens(api)).toEqual(["", "p200", "p200"]);
+      expect(pageTokens(api)).toEqual(["", second, second]);
       expect(retrySignal?.aborted).toBe(false);
       expect(retry().getAttribute("aria-busy")).toBe("true");
 
@@ -137,7 +142,7 @@ describe("a failed later page of a complete list", () => {
           expect(retry().hasAttribute("data-pending")).toBe(false),
         );
         expect(rows().map((row) => row.textContent)).toEqual(loadedRows);
-        expect(pageTokens(api)).toEqual(["", "p200", "p200"]);
+        expect(pageTokens(api)).toEqual(["", second, second]);
         await click(retry());
       }
 
@@ -152,8 +157,8 @@ describe("a failed later page of a complete list", () => {
       expect(rows().at(-1)?.textContent).toContain("Account 0200");
       expect(pageTokens(api)).toEqual(
         outcome === "success"
-          ? ["", "p200", "p200"]
-          : ["", "p200", "p200", "p200"],
+          ? ["", second, second]
+          : ["", second, second, second],
       );
       expect(screen.queryByText(/Some items did not load/)).toBeNull();
     },

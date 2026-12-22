@@ -8,7 +8,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
+import {
+  addBillingAccounts,
+  billingAccountsPageToken,
+  createFakeApi,
+} from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
@@ -80,18 +84,19 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
   describe(`repeated token lifecycle: ${event}`, () => {
     test("a stale repeated chain keeps its rows and notice until the retry", async () => {
       const api = createFakeApi();
-      // The seeded account and 399 more; the page of p200 returns p200 again.
+      // The seeded account and 399 more; the second page repeats its token.
       addBillingAccounts(api, 399);
-      api.billingAccountsNextToken = () => "p200";
+      const second = billingAccountsPageToken(api, 200);
+      api.billingAccountsNextToken = () => second;
       // The test client's default stale time is zero and retries are disabled.
       renderApp("/billing", { api });
       await screen.findByText(noticeText, {}, { timeout: HEAVY_LIST_WAIT_MS });
       expect(listRows("Billing accounts")).toHaveLength(400);
-      expect(pageTokens(api)).toEqual(["", "p200"]);
+      expect(pageTokens(api)).toEqual(["", second]);
 
       await trigger();
       await settle();
-      expect(pageTokens(api)).toEqual(["", "p200"]);
+      expect(pageTokens(api)).toEqual(["", second]);
       expect(listRows("Billing accounts")).toHaveLength(400);
       expect(screen.getByText(noticeText)).toBeTruthy();
 
@@ -103,7 +108,7 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
       await waitFor(() => expect(screen.queryByText(noticeText)).toBeNull(), {
         timeout: HEAVY_LIST_WAIT_MS,
       });
-      expect(pageTokens(api)).toEqual(["", "p200", "", "p200"]);
+      expect(pageTokens(api)).toEqual(["", second, "", second]);
       expect(listRows("Billing accounts")).toHaveLength(400);
     });
 
@@ -115,11 +120,12 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
         () => expect(listRows("Billing accounts")).toHaveLength(400),
         { timeout: HEAVY_LIST_WAIT_MS },
       );
-      expect(pageTokens(api)).toEqual(["", "p200"]);
+      const second = billingAccountsPageToken(api, 200);
+      expect(pageTokens(api)).toEqual(["", second]);
 
       await trigger();
       await waitFor(() =>
-        expect(pageTokens(api)).toEqual(["", "p200", "", "p200"]),
+        expect(pageTokens(api)).toEqual(["", second, "", second]),
       );
       expect(listRows("Billing accounts")).toHaveLength(400);
     });

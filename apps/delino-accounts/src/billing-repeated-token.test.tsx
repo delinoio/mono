@@ -9,7 +9,11 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
+import {
+  addBillingAccounts,
+  billingAccountsPageToken,
+  createFakeApi,
+} from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -43,23 +47,32 @@ function pageTokens(api: ReturnType<typeof createFakeApi>) {
 
 const NOTICE = /Some items did not load/;
 
-/** The tokens that the API returns for the requests "", p200, p400, ... */
+/** The token of the page that starts after the first `count` accounts. */
+type PageToken = (count: number) => string;
+
+/**
+ * `nextToken` returns the token that the API returns for the request token;
+ * `token` is the valid continuation token of that request.
+ */
 async function renderChain(
   accounts: number,
-  nextToken: (requestToken: string, token: string) => string,
+  nextToken: (requestToken: string, token: string, at: PageToken) => string,
 ) {
   const api = createFakeApi();
   addBillingAccounts(api, accounts - 1);
-  api.billingAccountsNextToken = nextToken;
+  const at: PageToken = (count) => billingAccountsPageToken(api, count);
+  api.billingAccountsNextToken = (requestToken, token) =>
+    nextToken(requestToken, token, at);
   renderApp("/billing", { api });
-  return api;
+  return { api, at };
 }
 
 describe("a repeated continuation token", () => {
   test("stops at a token that the last request used and keeps the rows", async () => {
-    // The first page returns p200, and the page of p200 returns p200 again.
-    const api = await renderChain(400, (requestToken) =>
-      requestToken === "" ? "p200" : "p200",
+    // The first page returns the token after 200 rows, and that page returns
+    // the same token again.
+    const { api, at } = await renderChain(400, (_request, _token, at) =>
+      at(200),
     );
     const notice = (
       await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
@@ -73,25 +86,23 @@ describe("a repeated continuation token", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    expect(pageTokens(api)).toEqual(["", "p200"]);
+    expect(pageTokens(api)).toEqual(["", at(200)]);
   });
 
   test("stops at a token that closes a longer cycle", async () => {
-    const cycle: Record<string, string> = {
-      "": "p200",
-      p200: "p400",
-      p400: "p200",
-    };
-    const api = await renderChain(600, (requestToken) => cycle[requestToken]!);
+    // "" -> 200 -> 400 -> 200.
+    const { api, at } = await renderChain(600, (requestToken, _token, at) =>
+      requestToken === at(200) ? at(400) : at(200),
+    );
     await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS });
-    expect(pageTokens(api)).toEqual(["", "p200", "p400"]);
+    expect(pageTokens(api)).toEqual(["", at(200), at(400)]);
     expect(listRows("Billing accounts")).toHaveLength(600);
     expect(screen.queryByText("Loading more")).toBeNull();
   });
 
   test("the retry reads a valid chain again from the first page", async () => {
-    const api = await renderChain(400, (requestToken) =>
-      requestToken === "" ? "p200" : "p200",
+    const { api, at } = await renderChain(400, (_request, _token, at) =>
+      at(200),
     );
     const notice = (
       await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
@@ -105,18 +116,18 @@ describe("a repeated continuation token", () => {
     expect(listRows("Billing accounts").map((r) => r.textContent)).toEqual(
       rowsBefore,
     );
-    expect(pageTokens(api)).toEqual(["", "p200", "", "p200"]);
+    expect(pageTokens(api)).toEqual(["", at(200), "", at(200)]);
   });
 
   test("unique tokens continue and an empty token ends the list", async () => {
-    const api = await renderChain(401, (_request, token) => token);
+    const { api, at } = await renderChain(401, (_request, token) => token);
     await waitFor(
       () => expect(listRows("Billing accounts")).toHaveLength(401),
       {
         timeout: HEAVY_LIST_WAIT_MS,
       },
     );
-    expect(pageTokens(api)).toEqual(["", "p200", "p400"]);
+    expect(pageTokens(api)).toEqual(["", at(200), at(400)]);
     expect(screen.queryByText(NOTICE)).toBeNull();
     expect(screen.queryByText("Loading more")).toBeNull();
   });
@@ -128,14 +139,16 @@ describe("a repeated continuation token", () => {
  * loaded, and then the replacement appears together.
  */
 describe("the recovery of a repeated continuation token", () => {
-  /** The failed chain of 400 rows: the page of p200 returns p200 again. */
+  /** The failed chain of 400 rows: the page after 200 rows repeats its token. */
   async function renderRepeatedChain() {
-    const api = await renderChain(500, () => "p200");
+    const { api, at } = await renderChain(500, (_request, _token, at) =>
+      at(200),
+    );
     const notice = (
       await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
     ).closest('[role="alert"]') as HTMLElement;
     expect(listRows("Billing accounts")).toHaveLength(400);
-    return { api, notice };
+    return { api, notice, at };
   }
 
   /**
@@ -160,19 +173,22 @@ describe("the recovery of a repeated continuation token", () => {
   }
 
   /** The replacement chain: pages at offsets 0, 100 and 300, 500 rows in all. */
-  const replacement = (requestToken: string) =>
-    ({ "": "p100", p100: "p300", p300: "" })[requestToken] ?? "";
+  const replacement = (requestToken: string, at: PageToken) => {
+    if (requestToken === "") return at(100);
+    return requestToken === at(100) ? at(300) : "";
+  };
 
   test("keeps the failed chain's rows until the whole replacement chain loaded", async () => {
-    const { api, notice } = await renderRepeatedChain();
+    const { api, notice, at } = await renderRepeatedChain();
     const before = listRows("Billing accounts").map((r) => r.textContent);
-    api.billingAccountsNextToken = replacement;
+    api.billingAccountsNextToken = (requestToken) =>
+      replacement(requestToken, at);
     const held = holdAfter(2);
     api.gates.set("ListBillingAccounts", held.gate);
     await click(within(notice).getByRole("button", { name: "Try again" }));
     // The first two pages of the replacement have loaded; the third is held.
     await waitFor(() =>
-      expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300"]),
+      expect(pageTokens(api)).toEqual(["", at(200), "", at(100), at(300)]),
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -199,21 +215,22 @@ describe("the recovery of a repeated continuation token", () => {
   });
 
   test("keeps the failed chain's rows when a page of the replacement fails and resumes at that page", async () => {
-    const { api, notice } = await renderRepeatedChain();
+    const { api, notice, at } = await renderRepeatedChain();
     const before = listRows("Billing accounts").map((r) => r.textContent);
     api.billingAccountsNextToken = (requestToken) => {
-      // Fail the third page of the replacement, which the page of p100 names.
-      if (requestToken === "p100") {
+      // Fail the third page of the replacement, which the second page names.
+      if (requestToken === at(100)) {
         api.failContinuation.set(
           "ListBillingAccounts",
           new ConnectError("unavailable", Code.Unavailable),
         );
       }
-      return replacement(requestToken);
+      return replacement(requestToken, at);
     };
     await click(within(notice).getByRole("button", { name: "Try again" }));
     await waitFor(
-      () => expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300"]),
+      () =>
+        expect(pageTokens(api)).toEqual(["", at(200), "", at(100), at(300)]),
       { timeout: HEAVY_LIST_WAIT_MS },
     );
     const failed = (
@@ -232,24 +249,30 @@ describe("the recovery of a repeated continuation token", () => {
       () => expect(listRows("Billing accounts")).toHaveLength(500),
       { timeout: HEAVY_LIST_WAIT_MS },
     );
-    expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300", "p300"]);
+    expect(pageTokens(api)).toEqual([
+      "",
+      at(200),
+      "",
+      at(100),
+      at(300),
+      at(300),
+    ]);
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
 
   test("a repeated token during the recovery stops the chain and keeps the rows", async () => {
-    const { api, notice } = await renderRepeatedChain();
+    const { api, notice, at } = await renderRepeatedChain();
     const before = listRows("Billing accounts").map((r) => r.textContent);
-    // The replacement chain repeats too: the page of p100 returns p100 again.
-    api.billingAccountsNextToken = (requestToken) =>
-      requestToken === "" ? "p100" : "p100";
+    // The replacement chain repeats too: its second page returns its own token.
+    api.billingAccountsNextToken = () => at(100);
     await click(within(notice).getByRole("button", { name: "Try again" }));
     await waitFor(() =>
-      expect(pageTokens(api)).toEqual(["", "p200", "", "p100"]),
+      expect(pageTokens(api)).toEqual(["", at(200), "", at(100)]),
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    expect(pageTokens(api)).toEqual(["", "p200", "", "p100"]);
+    expect(pageTokens(api)).toEqual(["", at(200), "", at(100)]);
     const again = (await screen.findByText(NOTICE)).closest(
       '[role="alert"]',
     ) as HTMLElement;
@@ -308,6 +331,7 @@ describe("a list without a repeated token", () => {
       () => expect(listRows("Billing accounts")).toHaveLength(400),
       { timeout: HEAVY_LIST_WAIT_MS },
     );
-    expect(pageTokens(api)).toEqual(["", "p200", "p200"]);
+    const second = billingAccountsPageToken(api, 200);
+    expect(pageTokens(api)).toEqual(["", second, second]);
   });
 });
