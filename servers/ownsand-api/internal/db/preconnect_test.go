@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -237,9 +240,59 @@ func TestOpenWithDirectStalledDirectPreconnectIsCanceledPromptly(t *testing.T) {
 	}
 }
 
+// waitForReadyConns waits until the pool holds want idle connections. A
+// connection that is still connecting counts in TotalConns but not in
+// IdleConns.
+func waitForReadyConns(pool *pgxpool.Pool, want int32, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		stat := pool.Stat()
+		if stat.IdleConns() >= want {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("ready connections = %d (constructing %d), want %d",
+				stat.IdleConns(), stat.ConstructingConns(), want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// useConnsConcurrently holds want connections of the pool at the same time and
+// checks that each one answers from its own server session.
+func useConnsConcurrently(ctx context.Context, pool *pgxpool.Pool, want int) error {
+	held := make([]*pgxpool.Conn, 0, want)
+	defer func() {
+		for _, conn := range held {
+			conn.Release()
+		}
+	}()
+	sessions := make(map[uint32]bool, want)
+	for range want {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire connection %d: %w", len(held)+1, err)
+		}
+		held = append(held, conn)
+	}
+	for _, conn := range held {
+		var pid uint32
+		if err := conn.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return fmt.Errorf("query: %w", err)
+		}
+		sessions[pid] = true
+	}
+	if len(sessions) != want {
+		return fmt.Errorf("server sessions = %d, want %d", len(sessions), want)
+	}
+	return nil
+}
+
+var responsiveMinimums = []string{"pool_min_conns=2", "pool_min_idle_conns=2"}
+
 func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 	t.Parallel()
-	for _, params := range []string{"pool_min_conns=2", "pool_min_idle_conns=2"} {
+	for _, params := range responsiveMinimums {
 		t.Run(params, func(t *testing.T) {
 			t.Parallel()
 			url := dbtesturl.AppendParams(dbtest.NewURL(t), params)
@@ -251,18 +304,84 @@ func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer database.Close()
-			deadline := time.Now().Add(10 * time.Second)
-			for database.Pool.Stat().TotalConns() < 2 || database.SessionPool().Stat().TotalConns() < 2 {
-				if time.Now().After(deadline) {
-					t.Fatalf("total connections = %d and %d, want the configured minimum 2",
-						database.Pool.Stat().TotalConns(), database.SessionPool().Stat().TotalConns())
-				}
-				time.Sleep(20 * time.Millisecond)
+			if !database.SeparateSession() {
+				t.Fatal("the direct URL did not open a session pool of its own")
 			}
-			// Established connections stay usable until Close.
-			var one int
-			if err := database.Pool.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
-				t.Fatalf("query = %d, %v", one, err)
+			for _, p := range []struct {
+				name string
+				pool *pgxpool.Pool
+			}{
+				{name: "request", pool: database.Pool},
+				{name: "direct session", pool: database.SessionPool()},
+			} {
+				if err := waitForReadyConns(p.pool, 2, 10*time.Second); err != nil {
+					t.Fatalf("%s pool: %v", p.name, err)
+				}
+				// Established connections stay usable until Close.
+				if err := useConnsConcurrently(ctx, p.pool, 2); err != nil {
+					t.Fatalf("%s pool: %v", p.name, err)
+				}
+			}
+		})
+	}
+}
+
+// One ready connection and one that has started but is not ready must not pass
+// the readiness check of the responsive preconnect test.
+func TestResponsivePreconnectReadinessRejectsUnfinishedConnection(t *testing.T) {
+	t.Parallel()
+	for _, params := range responsiveMinimums {
+		t.Run(params, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := pgxpool.ParseConfig(dbtesturl.AppendParams(dbtest.NewURL(t), params))
+			if err != nil {
+				t.Fatal("parse the fixture url failed")
+			}
+			release := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			var attempts atomic.Int32
+			// The second connection stays in construction until finish.
+			cfg.BeforeConnect = func(ctx context.Context, _ *pgx.ConnConfig) error {
+				if attempts.Add(1) != 2 {
+					return nil
+				}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			// No ping: the preconnects are the only connection attempts.
+			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			// Close waits for constructors, so finish runs first.
+			defer finish()
+
+			if err := waitForReadyConns(pool, 1, 10*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for attempts.Load() < 2 {
+				if time.Now().After(deadline) {
+					t.Fatalf("connection attempts = %d, want 2", attempts.Load())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if stat := pool.Stat(); stat.TotalConns() != 2 || stat.IdleConns() != 1 || stat.ConstructingConns() != 1 {
+				t.Fatalf("total, ready, constructing = %d, %d, %d, want 2, 1, 1",
+					stat.TotalConns(), stat.IdleConns(), stat.ConstructingConns())
+			}
+			if waitForReadyConns(pool, 2, 200*time.Millisecond) == nil {
+				t.Fatal("the readiness check passed with an unfinished connection")
+			}
+
+			finish()
+			if err := waitForReadyConns(pool, 2, 10*time.Second); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
