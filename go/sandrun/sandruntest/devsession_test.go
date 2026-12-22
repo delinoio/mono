@@ -1440,13 +1440,14 @@ func TestCloseAfterExecStartFailure(t *testing.T) {
 		{dir: "missing", reason: sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID},
 		{reason: sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND},
 	} {
+		execID := s.newID()
 		stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
-			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: s.newID(),
+			OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: execID,
 			Command: []string{filepath.Join(workspace, "missing-program")}, WorkingDirectory: tc.dir,
 		}))
 		events := receiveExecEvents(t, stream, err)
-		if len(events) != 2 || events[1].GetFailed().GetReason() != tc.reason {
-			t.Fatalf("exec in %q returned %v, want Started and Failed (%s)", tc.dir, events, tc.reason)
+		if len(events) != 2 || events[0].GetStarted().GetExecId() != execID || events[1].GetFailed().GetReason() != tc.reason {
+			t.Fatalf("exec in %q returned %v, want Started (%s) and Failed (%s)", tc.dir, events, execID, tc.reason)
 		}
 	}
 	closed := make(chan struct{})
