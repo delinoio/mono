@@ -181,24 +181,25 @@ describe("snapshot row layout", () => {
 
   snapshotPage(
     "keeps the available actions reachable after export on a narrow screen",
-    async ({ browser, screen, openSnapshots }) => {
+    async ({ app, browser, screen, openSnapshots }) => {
       await browser.setViewport({ width: 320, height: 844 });
       await openSnapshots();
       const row = screen.getByRole("list", "Snapshots").getByRole("listitem");
       const exportButton = row.getByRole("button", ACTION_NAMES[0]);
-      await exportButton.tap();
+      await row.getByRole("link", "0193a000…00a1").focus();
+      await browser.keyboard.press("Tab");
+      await expect(exportButton).toBeFocused();
+      await browser.keyboard.press("Enter");
       await expect(row.getByText("0193a000…00b1")).toBeVisible();
       await expect(row.getByText("Ready")).toBeVisible();
       await expect(row.getByText("Exported")).toBeVisible();
       await expect(exportButton).toHaveCount(0);
       await expect(row.getByRole("button")).toHaveCount(2);
-      await row.getByRole("link", "0193a000…00a1").focus();
-      for (const name of ACTION_NAMES.slice(1)) {
-        const action = row.getByRole("button", name);
-        await expect(action).toBeVisible();
-        await browser.keyboard.press("Tab");
-        await expect(action).toBeFocused();
-      }
+      // The focus stays in the row without any manual move.
+      await expect(row.getByRole("button", ACTION_NAMES[1])).toBeFocused();
+      await app.screenshot("snapshot-focus-after-export");
+      await browser.keyboard.press("Tab");
+      await expect(row.getByRole("button", ACTION_NAMES[2])).toBeFocused();
     },
   );
 });

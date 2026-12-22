@@ -196,13 +196,48 @@ func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
 }
 
 func TestStartDiskGrowthStopGivesUpOnAStuckGrowth(t *testing.T) {
+	const (
+		stopTimeout = 100 * time.Millisecond
+		// stopDeadline bounds the wait for stop independently of the
+		// timeout under test, so that a stop that never returns fails with
+		// a diagnostic instead of hanging until the package timeout.
+		stopDeadline = 10 * time.Second
+		// joinDeadline bounds the cleanup wait for the goroutines.
+		joinDeadline = 10 * time.Second
+	)
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	stop := startDiskGrowth(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), 100*time.Millisecond,
-		func(context.Context, *slog.Logger) { <-release })
-	begin := time.Now()
-	stop()
-	if d := time.Since(begin); d < 100*time.Millisecond || d > 10*time.Second {
-		t.Fatalf("stop took %v, want about the 100ms timeout", d)
+	growerDone := make(chan struct{})
+	stopDone := make(chan struct{})
+	elapsed := make(chan time.Duration, 1)
+	t.Cleanup(func() {
+		// Release the fake grower first: it ignores cancellation, so that a
+		// stop that waits for it cannot return before this point.
+		close(release)
+		for name, done := range map[string]chan struct{}{"the grower": growerDone, "the stop call": stopDone} {
+			select {
+			case <-done:
+			case <-time.After(joinDeadline):
+				t.Errorf("%s did not return within %v of the release", name, joinDeadline)
+			}
+		}
+	})
+	stop := startDiskGrowth(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), stopTimeout,
+		func(context.Context, *slog.Logger) {
+			defer close(growerDone)
+			<-release
+		})
+	go func() {
+		defer close(stopDone)
+		begin := time.Now()
+		stop()
+		elapsed <- time.Since(begin)
+	}()
+	select {
+	case d := <-elapsed:
+		if d < stopTimeout || d > stopDeadline {
+			t.Fatalf("stop took %v, want about the %v timeout", d, stopTimeout)
+		}
+	case <-time.After(stopDeadline):
+		t.Fatalf("stop did not return within %v while the growth ignored the cancellation, want it to give up after %v", stopDeadline, stopTimeout)
 	}
 }

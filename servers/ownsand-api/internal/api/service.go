@@ -175,6 +175,16 @@ type Service struct {
 	// the normal wait. It is nil in production.
 	nextCommandWait atomic.Pointer[time.Duration]
 
+	// nextConfirmationWait is a test hook that replaces the clock of the next
+	// PauseSandbox or ResumeSandbox confirmation wait and is consumed by it.
+	// It is nil in production.
+	nextConfirmationWait atomic.Pointer[commandConfirmationWait]
+
+	// commandDeliveryGate is a test hook that receives the delivery of each
+	// command result to its waiting call, so a test can decide when it runs.
+	// It is nil in production.
+	commandDeliveryGate atomic.Pointer[func(deliver func() bool)]
+
 	// afterSandboxWaitRead is a test hook for the nonterminal read before a
 	// sandbox waiter blocks. It is nil in production.
 	afterSandboxWaitRead atomic.Pointer[func(context.Context, string)]

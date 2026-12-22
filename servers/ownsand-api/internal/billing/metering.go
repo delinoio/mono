@@ -293,15 +293,26 @@ func (m *Metering) runReport(ctx context.Context) {
 }
 
 // FlushReceiptRetention is how long the receipt of a committed flush batch
-// stays in Postgres before the janitor deletes it. A batch that a flush
-// retries is safe while the retry runs within this time of the batch's
-// first attempt; the retry of an older batch whose first attempt was
-// committed but not acknowledged could count it twice (Metering logs
-// `billing_usage_flush_batch_stale` for such a retry). The bound is far
-// above the 10-second lifetime of the final flush and the 30-second flush
-// interval, and a process that cannot reach Postgres for this long is
-// restarted by the deployment long before.
+// stays in Postgres before the janitor deletes it. A receipt only protects
+// the retries of its own batch, and a receipt is never older than its batch,
+// so a retry of a batch that is younger than this time still finds the
+// receipt of a committed first attempt. After the retention, Metering
+// retires the pending batch instead of applying it (see FlushBatchMaxAge).
 const FlushReceiptRetention = 7 * 24 * time.Hour
+
+// flushReceiptSafetyMargin keeps the retirement of a pending batch ahead of
+// the janitor purge: the janitor may run on another instance whose clock
+// differs from the clock that stamped the batch and its receipt.
+const flushReceiptSafetyMargin = time.Hour
+
+// FlushBatchMaxAge is the age at which a pending flush batch is retired. At
+// this age, the receipt of a first attempt that committed but was never
+// acknowledged may be gone, so applying the batch could count it twice.
+// Metering discards the batch and logs `billing_usage_flush_batch_expired`
+// instead: when the first attempt never committed, this loses the usage of
+// the batch (an under-billing that the log makes visible); applying it
+// could instead bill committed usage twice.
+const FlushBatchMaxAge = FlushReceiptRetention - flushReceiptSafetyMargin
 
 // Flush adds the in-memory counts of this instance to the shared counter
 // rows. A count of a window that was sealed meanwhile moves to the oldest
@@ -356,11 +367,18 @@ func (m *Metering) flush(ctx context.Context, final bool) error {
 // attempt committed this batch, so the batch adds nothing now: this keeps
 // the retry of a lost commit response from counting the batch twice, and
 // keeps it from adding to a window that was sealed after the first attempt.
+// A batch that reached FlushBatchMaxAge is retired without a write.
 func (m *Metering) applyBatch(ctx context.Context, b *flushBatch) error {
-	if age := m.now().Sub(b.created); age > FlushReceiptRetention {
+	if age := m.now().Sub(b.created); age >= FlushBatchMaxAge {
 		// The janitor may have deleted the receipt of an earlier, unacknowledged
-		// attempt of this batch, so this write is no longer protected.
-		m.logger.Warn("billing_usage_flush_batch_stale", slog.String("batch_id", b.id), slog.Duration("age", age), slog.Duration("retention", FlushReceiptRetention))
+		// attempt of this batch, so a write could count the batch a second
+		// time. Retire the batch without writing it; the caller acknowledges it
+		// so that it does not block the batches behind it.
+		m.logger.Error("billing_usage_flush_batch_expired", slog.String("batch_id", b.id), slog.Duration("age", age),
+			slog.Duration("max_age", FlushBatchMaxAge), slog.Duration("receipt_retention", FlushReceiptRetention),
+			slog.Int("counters", len(b.counts)),
+			slog.String("detail", "the batch was discarded because its receipt may have been purged; its usage is lost if the first attempt did not commit"))
+		return nil
 	}
 	var moved []counterKey
 	var sealedBefore time.Time
@@ -654,7 +672,9 @@ func (m *Metering) sendBatch(ctx context.Context, rows []outboxRow) (int, error)
 		if index, ok := rejectedIndex(err, len(rows)); ok {
 			return index, m.deferRejected(ctx, rows, index, err)
 		}
-		m.recordFailure(ctx, rows, err)
+		// The pass ends with the request error either way; recordFailure logs
+		// a retry update that did not persist.
+		_ = m.recordFailure(ctx, rows, err)
 		return -1, err
 	}
 	now := m.now()
@@ -754,7 +774,10 @@ func rejectedIndex(err error, reports int) (int, bool) {
 // unavailable result (the rejection carries no per-row Accounts result), and
 // records a failure with the bounded back-off only for the rejected row. The row keeps its key, quantity and amount and is never
 // deleted unreported, so it is sent again after the back-off, and accounts-api
-// accepts it once credit restores headroom.
+// accepts it once credit restores headroom. It returns an error when the prefix
+// acknowledgement or the retry update does not persist, which ends the pass: a
+// rejected row without a stored back-off is still due and would be selected
+// again immediately.
 func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index int, cause error) error {
 	acknowledged := 0
 	if index > 0 {
@@ -776,7 +799,9 @@ func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index in
 	m.logger.Warn("billing_usage_report_rejected", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
 		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
 		slog.Int("report_index", index), slog.Int("acknowledged_before", acknowledged))
-	m.recordFailure(ctx, rows[index:index+1], cause)
+	if err := m.recordFailure(ctx, rows[index:index+1], cause); err != nil {
+		return err
+	}
 	_ = m.RefreshMetrics(ctx)
 	return nil
 }
@@ -809,7 +834,9 @@ func echoesWindowStart(echoed, reported *timestamppb.Timestamp) bool {
 	return echoed.AsTime().Equal(reported.AsTime())
 }
 
-func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) {
+// recordFailure counts a failed report of rows and stores their next attempt.
+// It logs and returns an error of the retry update.
+func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) error {
 	code := connect.CodeOf(cause).String()
 	add(m.metrics.reportFailures, attribute.String("code", code))
 
@@ -845,13 +872,14 @@ func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause er
 	}
 	if err != nil {
 		m.logger.Warn("billing_usage_report_retry_store_failed", slog.Int("reports", len(rows)), slog.Any("error", err))
-		return
+		return err
 	}
 	for _, r := range retries {
 		m.logger.Warn("billing_usage_report_failed", slog.String("organization_id", r.Org), slog.String("meter", MeterID(r.Meter)),
 			slog.Time("window_start", r.WindowStart.UTC()), slog.Int("attempt", r.Attempt), slog.String("code", code),
 			slog.String("error", cause.Error()), slog.Time("next_attempt_time", r.Next))
 	}
+	return nil
 }
 
 // nextDue returns the earliest next attempt time of an unreported row of a

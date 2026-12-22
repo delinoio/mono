@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,12 @@ import (
 const envHelperMode = "OWNSAND_E2E_HELPER_MODE"
 
 const envHelperOutputHoldAddr = "OWNSAND_E2E_HELPER_OUTPUT_HOLD_ADDR"
+
+// envHelperCaseCount and envHelperCaseDuration configure helperSerialCases.
+const (
+	envHelperCaseCount    = "OWNSAND_E2E_HELPER_CASE_COUNT"
+	envHelperCaseDuration = "OWNSAND_E2E_HELPER_CASE_DURATION"
+)
 
 // helperMode is the behavior of the helper process.
 type helperMode string
@@ -45,6 +52,10 @@ const (
 	helperLeak helperMode = "leak"
 	// helperLeakFail is helperLeak with exit status 1.
 	helperLeakFail helperMode = "leak-fail"
+	// helperSerialCases runs the number of cases in envHelperCaseCount one
+	// after the other. Each case takes envHelperCaseDuration and writes a
+	// line when it ends. The helper exits with status 0 after the last case.
+	helperSerialCases helperMode = "serial-cases"
 	// helperTerminate waits for SIGTERM and logs that it received the signal.
 	helperTerminate helperMode = "terminate"
 )
@@ -77,6 +88,21 @@ func TestHelperProcess(t *testing.T) {
 		}
 		if mode == helperLeakFail {
 			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if mode == helperSerialCases {
+		count, err := strconv.Atoi(os.Getenv(envHelperCaseCount))
+		if err != nil {
+			t.Fatal(err)
+		}
+		duration, err := time.ParseDuration(os.Getenv(envHelperCaseDuration))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= count; i++ {
+			time.Sleep(duration)
+			fmt.Fprintf(os.Stdout, "case %d done\n", i)
 		}
 		os.Exit(0)
 	}
@@ -764,5 +790,111 @@ func TestStopProcessSkipsKillWhenGracefulStopCompletes(t *testing.T) {
 	}
 	if got, want := strings.Join(calls, ","), "signal"; got != want {
 		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+// scaledLauncher is the launcher budget of the real test with every duration
+// divided by the same factor.
+var scaledLauncher = struct {
+	caseTimeout time.Duration
+	overhead    time.Duration
+	// oldDeadline is the five-minute deadline of the real launcher before the
+	// budget covered two full cases, at the same scale.
+	oldDeadline time.Duration
+}{
+	caseTimeout: 180 * time.Second / 90,
+	overhead:    time.Minute / 90,
+	oldDeadline: 5 * time.Minute / 90,
+}
+
+func TestTypeScriptSDKLauncherBudget(t *testing.T) {
+	t.Parallel()
+	got := typeScriptSDKLauncherBudget(typeScriptSDKCaseTimeout, typeScriptSDKCaseCount, typeScriptSDKLauncherOverhead)
+	if want := 7 * time.Minute; got != want {
+		t.Fatalf("launcher budget = %s, want %s", got, want)
+	}
+	if floor := 2*180*time.Second + time.Minute; got < floor {
+		t.Fatalf("launcher budget = %s, want at least two 180-second cases plus one minute (%s)", got, floor)
+	}
+}
+
+// TestTypeScriptSDKLauncherSerialCases runs two serial cases at their full
+// deadline with scaled durations. Their combined time exceeds the old
+// shared deadline, so the old deadline cancels the second case, while the
+// budget passes both.
+func TestTypeScriptSDKLauncherSerialCases(t *testing.T) {
+	t.Parallel()
+	budget := typeScriptSDKLauncherBudget(scaledLauncher.caseTimeout, typeScriptSDKCaseCount, scaledLauncher.overhead)
+	run := func(t *testing.T, deadline time.Duration) ([]byte, time.Duration, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		defer cancel()
+		bin, args := helperArgs()
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Env = append(os.Environ(), envHelperMode+"="+string(helperSerialCases),
+			envHelperCaseCount+"="+strconv.Itoa(typeScriptSDKCaseCount),
+			envHelperCaseDuration+"="+scaledLauncher.caseTimeout.String())
+		start := time.Now()
+		out, err := runTypeScriptSDKCommand(cmd)
+		return out, time.Since(start), err
+	}
+
+	t.Run("budget passes both cases", func(t *testing.T) {
+		t.Parallel()
+		out, elapsed, err := run(t, budget)
+		if err != nil {
+			t.Fatalf("launcher failed: %v\n%s", err, out)
+		}
+		if elapsed <= scaledLauncher.oldDeadline {
+			t.Fatalf("launcher ran %s, want more than the scaled old deadline %s", elapsed, scaledLauncher.oldDeadline)
+		}
+		for _, want := range []string{"case 1 done", "case 2 done"} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("missing %q in combined output %q", want, out)
+			}
+		}
+	})
+	t.Run("old deadline stops the second case", func(t *testing.T) {
+		t.Parallel()
+		out, _, err := run(t, scaledLauncher.oldDeadline)
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("launcher error = %v, want a process exit error from the cancellation\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "case 1 done") || strings.Contains(string(out), "case 2 done") {
+			t.Errorf("combined output = %q, want the first case only", out)
+		}
+	})
+}
+
+// TestTypeScriptSDKLauncherStall checks that a launcher that stalls beyond
+// the scaled budget is cancelled and drained within the pipe-drain delay.
+func TestTypeScriptSDKLauncherStall(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot signal a process group; the descendant outlives the launcher")
+	}
+	budget := typeScriptSDKLauncherBudget(scaledLauncher.caseTimeout, typeScriptSDKCaseCount, scaledLauncher.overhead)
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	defer cancel()
+	bin, args := helperArgs()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), envHelperMode+"="+string(helperBlock))
+	start := time.Now()
+	out, err := runTypeScriptSDKCommand(cmd)
+	elapsed := time.Since(start)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("launcher error = %v, want a process exit error from the cancellation\n%s", err, out)
+	}
+	const schedulingTolerance = 5 * time.Second
+	if want := budget + typeScriptSDKPipeDrainDelay + schedulingTolerance; elapsed > want {
+		t.Errorf("launcher returned after %s, want within %s", elapsed, want)
+	}
+	if elapsed < budget {
+		t.Errorf("launcher returned after %s, before its %s deadline", elapsed, budget)
+	}
+	if !strings.Contains(string(out), "out-final") {
+		t.Errorf("missing %q in combined output %q", "out-final", out)
 	}
 }

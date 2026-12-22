@@ -269,7 +269,8 @@ export function guardedFetch(
  * whole life. A custom fetch can ignore the signal while the caller reads the
  * body, so a pending read would stay pending and the source stream would stay
  * open and locked. On abort the returned body errors with the signal's reason
- * and the source reader cancels the source and releases its lock.
+ * and the source reader cancels the source and releases its lock without
+ * waiting for the source cleanup.
  * Remove this wrapper only if every supported custom fetch honors its signal
  * during body reads.
  */
@@ -288,11 +289,14 @@ function abortableResponse(response: Response, signal: AbortSignal): Response {
       // The reader is already released.
     }
   };
-  const cancelSource = (reason: unknown) =>
-    reader
-      .cancel(reason)
-      .catch(() => {})
-      .finally(release);
+  // Release the lock without waiting for the source cleanup, which can stay
+  // pending forever. cancel() closes the source and settles pending reads
+  // synchronously, so the release is safe.
+  const cancelSource = (reason: unknown) => {
+    const canceled = reader.cancel(reason).catch(() => {});
+    release();
+    return canceled;
+  };
   // Do not prefetch (highWaterMark 0): the source is read only when the
   // caller reads, as with the original body.
   const body = new ReadableStream<Uint8Array>(

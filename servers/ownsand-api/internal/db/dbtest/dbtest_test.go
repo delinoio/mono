@@ -48,6 +48,22 @@ func TestWithTestPoolDefault(t *testing.T) {
 		{name: "repeated key", adminURL: admin + "?pool_max_conns=12&pool%5Fmax_conns=16", wantMax: 16},
 		{name: "invalid overridden value", adminURL: admin + "?pool%5Fmax_conns=invalid&pool_max_conns=16", wantMax: 16},
 		{name: "invalid final value", adminURL: admin + "?pool%5Fmax_conns=12&pool%5Fmax_conns=invalid", wantError: true},
+		{
+			name:     "explicit key after a password with a question mark",
+			adminURL: "postgresql://fixture:fake?pw@localhost/admin?pool_max_conns=12",
+			wantMax:  12,
+		},
+		{
+			name:     "explicit key after a socket directory with a question mark",
+			adminURL: "postgresql://fixture@[/run/pg?dir]/admin?pool%5Fmax_conns=12",
+			wantMax:  12,
+		},
+		{
+			name:       "option text in the userinfo",
+			adminURL:   "postgresql://fixture:fake?pool_max_conns=12&x@localhost/admin",
+			wantAppend: true,
+			wantMax:    32,
+		},
 		{name: "empty value", adminURL: admin + "?pool%5Fmax_conns=", wantError: true},
 		{
 			name:     "encoded socket authority",

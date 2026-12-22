@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,6 +187,22 @@ func TestFailedAppletListingFailsTheBuildAndKeepsTheOutput(t *testing.T) {
 			}
 			b.requireNoScratch()
 		})
+	}
+}
+
+func TestStandaloneBuildReportsItsOutput(t *testing.T) {
+	t.Parallel()
+	b := newRootfsBuild(t)
+	mkfs := filepath.Join(b.dir, "bin", "mkfs.ext4")
+	if err := os.WriteFile(mkfs, []byte(stubMkfs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.run("STUB_APPLETS=sh", "OWNSAND_ROOTFS_QUIET=")
+	if err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	if want := "wrote " + b.out + "\n"; out != want {
+		t.Fatalf("output = %q, want %q", out, want)
 	}
 }
 
@@ -518,4 +535,23 @@ func TestHyphenPrefixedTmpdirCompileFailureKeepsThePreviousOutput(t *testing.T) 
 		t.Fatalf("output after a failed compile = %q, %v; want the previous image", got, readErr)
 	}
 	b.requireNoScratchIn("-scratch")
+}
+
+func TestExcessArgumentsCreateNoImage(t *testing.T) {
+	t.Parallel()
+	b := newRootfsBuild(t)
+	cmd := exec.Command("bash", b.script, b.out, "8", "--unexpected")
+	cmd.Env = append(append(os.Environ(), b.env...), "STUB_APPLETS=sh")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		t.Fatalf("error = %v, want exit status 2\n%s", err, out)
+	}
+	if !strings.HasPrefix(string(out), "usage: ") {
+		t.Fatalf("output = %q, want usage", out)
+	}
+	if _, statErr := os.Lstat(b.out); !os.IsNotExist(statErr) {
+		t.Fatalf("the rejected build created an output file: %v", statErr)
+	}
+	b.requireNoScratch()
 }

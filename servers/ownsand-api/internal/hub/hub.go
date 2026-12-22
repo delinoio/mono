@@ -647,12 +647,18 @@ func (h *Hub) CloseAll(cause error) {
 // Waiters delivers one value per key to the goroutine that waits for it.
 type Waiters[K comparable, V any] struct {
 	mu sync.Mutex
-	m  map[K]chan V
+	m  map[K]*waiter[V]
+}
+
+type waiter[V any] struct {
+	ch chan V
+	// expired is the optional delivery limit of LimitDelivery.
+	expired func() bool
 }
 
 // NewWaiters returns an empty waiter set.
 func NewWaiters[K comparable, V any]() *Waiters[K, V] {
-	return &Waiters[K, V]{m: map[K]chan V{}}
+	return &Waiters[K, V]{m: map[K]*waiter[V]{}}
 }
 
 // Register returns the channel that receives the value of key. Call Cancel
@@ -660,24 +666,48 @@ func NewWaiters[K comparable, V any]() *Waiters[K, V] {
 func (w *Waiters[K, V]) Register(key K) <-chan V {
 	ch := make(chan V, 1)
 	w.mu.Lock()
-	w.m[key] = ch
+	w.m[key] = &waiter[V]{ch: ch}
 	w.mu.Unlock()
 	return ch
 }
 
-// Deliver hands v to the waiter of key and reports whether one existed.
-func (w *Waiters[K, V]) Deliver(key K, v V) bool {
+// LimitDelivery makes Deliver refuse the value of key once expired reports
+// true, so that a waiter with a deadline can tell a value that arrived in
+// time from a late one however late it looks at its channel. A value that
+// Deliver already accepted stays accepted, and a key without a waiter is
+// ignored. expired runs under the lock of w: it must be short, in-memory work
+// and must not call w.
+func (w *Waiters[K, V]) LimitDelivery(key K, expired func() bool) {
 	w.mu.Lock()
-	ch, ok := w.m[key]
-	delete(w.m, key)
-	w.mu.Unlock()
-	if ok {
-		ch <- v
+	defer w.mu.Unlock()
+	if entry, ok := w.m[key]; ok {
+		entry.expired = expired
 	}
-	return ok
 }
 
-// Cancel removes the waiter of key.
+// Deliver hands v to the waiter of key and reports whether it did. It reports
+// false when no waiter exists or the delivery limit of the waiter expired.
+// Either way, the waiter of key receives no later value.
+func (w *Waiters[K, V]) Deliver(key K, v V) bool {
+	// The check and the send share one critical section, so that Cancel
+	// returns only before or after both.
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	entry, ok := w.m[key]
+	if !ok {
+		return false
+	}
+	delete(w.m, key)
+	if entry.expired != nil && entry.expired() {
+		return false
+	}
+	// The channel has room for the only value that it receives.
+	entry.ch <- v
+	return true
+}
+
+// Cancel removes the waiter of key. After it returns, no value is delivered to
+// that waiter, and a value that Deliver accepted earlier is in its channel.
 func (w *Waiters[K, V]) Cancel(key K) {
 	w.mu.Lock()
 	delete(w.m, key)

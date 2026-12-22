@@ -30,10 +30,12 @@ func pendingSandboxCommands(ctx context.Context, conn *pgx.Conn, orgID, sandboxI
 }
 
 // undispatchedResumes remembers, per sandbox, the ID of an automatic resume
-// attempt whose marker write returned an error before the attempt reached
-// dispatch. The error can hide a committed write, for example when the
-// connection fails after COMMIT. The attempt never called send, so no agent
-// can hold its command ID, and no result or fence can ever settle it.
+// attempt that never reached an agent: either its marker write returned an
+// error before dispatch (the error can hide a committed write, for example
+// when the connection fails after COMMIT), or the queue rejected the command
+// and the exact-ID clear of the marker failed. The attempt never delivered
+// the command, so no agent can hold its command ID, and no result or fence can
+// ever settle it.
 //
 // The record is process-local. It is lost when the instance restarts or the
 // lease moves; a marker that outlives it follows the ordinary result and
@@ -86,7 +88,8 @@ func (s *Service) retireUndispatchedResume(ctx context.Context, conn *pgx.Conn, 
 // A crash before queueing also leaves the attempt unresolved until the agent
 // fences it. Only a definite queue rejection allows immediate cleanup. When
 // the marker write itself fails with an unknown outcome, the attempt never
-// dispatched, so the ID is recorded and the next pass retires it.
+// dispatched, so the ID is recorded and the next pass retires it. The same
+// holds when the queue rejects the command and the cleanup write fails.
 func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, period *lease.Period, t billingTarget, commandID string, send func() error) error {
 	err := s.withBillingWrite(ctx, conn, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
 		tag, err := q.Exec(ctx, `UPDATE sandboxes s SET billing_resume_command_id = $2
@@ -121,6 +124,10 @@ func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, peri
 			WHERE sandbox_id = $1 AND billing_resume_command_id = $2`, t.sandboxID, commandID); cleanupErr != nil {
 			s.Logger.WarnContext(cleanupCtx, "billing_resume_queue_rejection_cleanup_failed",
 				slog.String("sandbox_id", t.sandboxID), slog.String("command_id", commandID), slog.Any("error", cleanupErr))
+			// The queue rejected the command, so no agent holds its ID and
+			// no result or fence can settle it. Remember the exact ID so
+			// that the next eligible pass retires the marker.
+			s.undispatchedResumes.record(t.sandboxID, commandID)
 		}
 		return err
 	}

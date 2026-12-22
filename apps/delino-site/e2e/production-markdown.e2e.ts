@@ -54,6 +54,23 @@ function languageAlternates(html: string) {
 }
 
 /**
+ * Returns the absolute URL of the page with the language-independent route
+ * `source` in `alternate`: English unprefixed, the others under `/<lang>/`.
+ */
+function alternateUrl(alternate: string, source: string) {
+  return siteUrl(
+    routeUrlPath(
+      alternate === registry.sourceLang ? source : `${alternate}/${source}`,
+    ),
+  );
+}
+
+/** Returns the route of the home page of a registered language. */
+function homeRoute(lang: string) {
+  return lang === registry.sourceLang ? "index" : `${lang}/index`;
+}
+
+/**
  * Asserts that a page publishes one absolute alternate for every language,
  * itself included, with English unprefixed and the others under `/<lang>/`.
  */
@@ -61,21 +78,16 @@ function assertLanguageAlternates(html: string, route: string, lang: string) {
   const source = sourceRoute(route, lang);
   assert.deepEqual(
     languageAlternates(html),
-    languages.map((alternate) => [
-      alternate,
-      siteUrl(
-        routeUrlPath(
-          alternate === registry.sourceLang ? source : `${alternate}/${source}`,
-        ),
-      ),
-    ]),
+    languages.map((alternate) => [alternate, alternateUrl(alternate, source)]),
     `${route}.html must publish one complete absolute hreflang set`,
   );
 }
 
-/** Asserts that every sitemap location is absolute and lists each page once. */
-async function checkSitemap(outDir: string, routes: string[]) {
-  const sitemap = await readFile(join(outDir, "sitemap.xml"), "utf8");
+/**
+ * Asserts that every sitemap location is absolute, lists each page once and
+ * includes every expected URL.
+ */
+function checkSitemapLocations(sitemap: string, expected: string[]) {
   const locations = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)]
     .map((match) => match[1])
     .sort();
@@ -83,13 +95,33 @@ async function checkSitemap(outDir: string, routes: string[]) {
     locations.every((location) => location.startsWith(`${siteOrigin}/`)),
     "sitemap.xml must use absolute locations",
   );
-  for (const route of routes) {
-    assert.ok(
-      locations.includes(siteUrl(routeUrlPath(route))),
-      `sitemap.xml must list ${route}`,
-    );
+  for (const url of expected) {
+    assert.ok(locations.includes(url), `sitemap.xml must list ${url}`);
   }
   assert.equal(new Set(locations).size, locations.length);
+}
+
+/**
+ * Asserts that the sitemap lists the home page of every registered language
+ * at the URL that the page publishes as its own hreflang alternate.
+ */
+async function checkSitemap(outDir: string) {
+  const sitemap = await readFile(join(outDir, "sitemap.xml"), "utf8");
+  const expected: string[] = [];
+  for (const lang of languages) {
+    const route = homeRoute(lang);
+    const html = await readFile(join(outDir, `${route}.html`), "utf8");
+    const own = languageAlternates(html).find(
+      ([hreflang]) => hreflang === lang,
+    );
+    assert.equal(
+      own?.[1],
+      alternateUrl(lang, sourceRoute(route, lang)),
+      `${route}.html must publish its own hreflang alternate`,
+    );
+    expected.push(own?.[1] ?? "");
+  }
+  checkSitemapLocations(sitemap, expected);
 }
 
 const featuresHeadingKey = "home.featuresHeading";
@@ -566,6 +598,49 @@ describe("production Markdown bundle checks", () => {
   });
 });
 
+describe("production sitemap checks", () => {
+  const homeUrls = languages.map((lang) =>
+    alternateUrl(lang, sourceRoute(homeRoute(lang), lang)),
+  );
+  const sitemapOf = (locations: string[]) =>
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset>${locations
+      .map((location) => `<url><loc>${location}</loc></url>`)
+      .join("")}</urlset>`;
+
+  test("lists a home page for every registered language", () => {
+    assert.equal(new Set(homeUrls).size, languages.length);
+    checkSitemapLocations(sitemapOf(homeUrls), homeUrls);
+  });
+
+  test("rejects a sitemap without the home page of any one language", () => {
+    for (const lang of languages) {
+      const missing = alternateUrl(lang, sourceRoute(homeRoute(lang), lang));
+      assert.throws(
+        () =>
+          checkSitemapLocations(
+            sitemapOf(homeUrls.filter((url) => url !== missing)),
+            homeUrls,
+          ),
+        assert.AssertionError,
+        lang,
+      );
+    }
+  });
+
+  test("rejects relative and duplicate locations", () => {
+    assert.throws(
+      () =>
+        checkSitemapLocations(sitemapOf([...homeUrls, "/guide/"]), homeUrls),
+      assert.AssertionError,
+    );
+    assert.throws(
+      () =>
+        checkSitemapLocations(sitemapOf([...homeUrls, homeUrls[0]]), homeUrls),
+      assert.AssertionError,
+    );
+  });
+});
+
 describe("production Markdown discovery", () => {
   test("advertises generated Markdown on the home page and omits it from the 404 page", async () => {
     // Use the production config with a separate output directory so this
@@ -583,7 +658,7 @@ describe("production Markdown discovery", () => {
       );
       await checkMarkdownDiscovery(outDir);
       await checkMarkdownPreambles(outDir, ["index.md"]);
-      await checkSitemap(outDir, ["index", "ko/index"]);
+      await checkSitemap(outDir);
       await checkHomeSiblingLinks(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });

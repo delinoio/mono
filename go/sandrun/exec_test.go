@@ -37,9 +37,13 @@ func needPOSIX(t *testing.T) {
 }
 
 // newSession creates a running dev session of a fresh profile whose
-// workspace is a new local directory.
+// workspace is a new local directory. For a Windows guest it opts the fake in
+// to Windows guests.
 func newSession(t *testing.T, c *Client, srv *sandruntest.Server, org string, os sandrunv1.GuestOs) *sandrunv1.DevSession {
 	t.Helper()
+	if os == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		srv.AllowWindowsGuests = true
+	}
 	ws := filepath.Join(t.TempDir(), "work")
 	if err := mkdir(ws); err != nil {
 		t.Fatal(err)

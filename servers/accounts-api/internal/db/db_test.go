@@ -652,49 +652,100 @@ func (c *gatedFinalReadFailureConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *testing.T) {
-	url := dbtest.NewURLAtVersion(t, 2)
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
+// cleanupRegistry is the part of testing.T that registers cleanup functions.
+// The regression test for the early-exit path passes its own implementation,
+// so it can run the registered cleanups while the test is still running.
+type cleanupRegistry interface {
+	Cleanup(func())
+}
 
+// lifoCleanups records cleanup functions and runs them in the order that
+// testing.T runs them: the last registered function runs first.
+type lifoCleanups struct{ fns []func() }
+
+func (l *lifoCleanups) Cleanup(fn func()) { l.fns = append(l.fns, fn) }
+
+func (l *lifoCleanups) run() {
+	for i := len(l.fns) - 1; i >= 0; i-- {
+		l.fns[i]()
+	}
+}
+
+// gatedFinalReadFixture holds two pools on one fixture database. Run A uses the
+// gated connection, which holds its final version read after the connection
+// drop. Run B uses a plain pool.
+type gatedFinalReadFixture struct {
+	a, b    *db.DB
+	armed   atomic.Bool
+	dropped chan struct{}
+
+	resume      chan struct{}
+	releaseOnce sync.Once
+}
+
+// release lets the held final version read of run A return its injected
+// error. It is idempotent, so the success path and the cleanup can both call
+// it.
+func (f *gatedFinalReadFixture) release() { f.releaseOnce.Do(func() { close(f.resume) }) }
+
+// newGatedFinalReadFixture opens both pools and registers their cleanups on
+// cleanups. It registers the gate release last, so cleanups run it before
+// a.Close: a.Close waits for the connection that the held write keeps
+// acquired, and the release is the only way to free that write when the test
+// exits before it calls release itself.
+func newGatedFinalReadFixture(ctx context.Context, t *testing.T, cleanups cleanupRegistry) *gatedFinalReadFixture {
+	t.Helper()
+	url := dbtest.NewURLAtVersion(t, 2)
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		t.Fatal("parse fixture URL: invalid database configuration")
 	}
-	var armed atomic.Bool
-	dropped := make(chan struct{})
-	resume := make(chan struct{})
+	f := &gatedFinalReadFixture{dropped: make(chan struct{}), resume: make(chan struct{})}
 	wrapConnAfterNetConnect(cfg, func(conn net.Conn) net.Conn {
-		return &gatedFinalReadFailureConn{Conn: conn, armed: &armed, dropped: dropped, resume: resume}
+		return &gatedFinalReadFailureConn{Conn: conn, armed: &f.armed, dropped: f.dropped, resume: f.resume}
 	})
 	poolA, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &db.DB{Pool: poolA}
-	t.Cleanup(a.Close)
-	b, err := db.Open(ctx, url)
+	f.a = &db.DB{Pool: poolA}
+	cleanups.Cleanup(f.a.Close)
+	f.b, err = db.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(b.Close)
+	cleanups.Cleanup(f.b.Close)
+	cleanups.Cleanup(f.release)
+	return f
+}
 
-	var logsA, logsB bytes.Buffer
-	armed.Store(true)
+// startRunA arms the gate and starts MigrateTo(3) of run A in the background.
+func (f *gatedFinalReadFixture) startRunA(ctx context.Context, logger *slog.Logger) <-chan error {
+	f.armed.Store(true)
 	errA := make(chan error, 1)
-	go func() { errA <- a.MigrateTo(ctx, slog.New(slog.NewJSONHandler(&logsA, nil)), 3) }()
+	go func() { errA <- f.a.MigrateTo(ctx, logger, 3) }()
+	return errA
+}
+
+func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	f := newGatedFinalReadFixture(ctx, t, t)
+	var logsA, logsB bytes.Buffer
+	errA := f.startRunA(ctx, slog.New(slog.NewJSONHandler(&logsA, nil)))
 
 	// Run A has committed version 3 and lost its connection with the
 	// migration lock. Run B commits version 4 before A reads its fallback.
 	select {
-	case <-dropped:
+	case <-f.dropped:
 	case <-ctx.Done():
 		t.Fatal("the final version read of run A never ran")
 	}
-	if err := b.MigrateTo(ctx, slog.New(slog.NewJSONHandler(&logsB, nil)), 4); err != nil {
+	if err := f.b.MigrateTo(ctx, slog.New(slog.NewJSONHandler(&logsB, nil)), 4); err != nil {
 		t.Fatalf("run B MigrateTo(4) error = %v", err)
 	}
-	close(resume)
+	f.release()
 
 	var gotA error
 	select {
@@ -707,6 +758,61 @@ func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *te
 	}
 	assertMigrationVersions(t, "run A logs", map[int64]bool{3: true}, loggedMigrationVersions(t, &logsA))
 	assertMigrationVersions(t, "run B logs", map[int64]bool{4: true}, loggedMigrationVersions(t, &logsB))
+}
+
+// TestMigrateGateReleasesWhenRunBFailsEarly covers the early exit of the test
+// above. Run B fails after run A dropped its connection, so the test never
+// reaches its own release call. The cleanups must still release the gate before
+// they close the pool of run A, or the pool close waits for the held write.
+func TestMigrateGateReleasesWhenRunBFailsEarly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+
+	cleanups := &lifoCleanups{}
+	f := newGatedFinalReadFixture(ctx, t, cleanups)
+	// The emergency release is independent of the registration under test. It
+	// frees the held write when that registration regressed, so the test
+	// reports the failure and does not hang. It also covers an early t.Fatal
+	// before the cleanups run, which would leave the held write blocked.
+	t.Cleanup(f.release)
+
+	errA := f.startRunA(ctx, discard())
+	select {
+	case <-f.dropped:
+	case <-ctx.Done():
+		t.Fatal("the final version read of run A never ran")
+	}
+
+	// Run B gets an already canceled context, so its migration fails at once.
+	canceled, cancelB := context.WithCancel(ctx)
+	cancelB()
+	if err := f.b.MigrateTo(canceled, discard(), 4); err == nil {
+		t.Fatal("run B MigrateTo(4) with a canceled context succeeded, want an error")
+	}
+
+	// Run the cleanups as testing.T runs them after an early exit.
+	const deadline = 10 * time.Second
+	cleanupsDone := make(chan struct{})
+	go func() {
+		defer close(cleanupsDone)
+		cleanups.run()
+	}()
+	select {
+	case <-cleanupsDone:
+	case <-time.After(deadline):
+		f.release()
+		t.Errorf("cleanups did not finish within %v: the gate release does not run before the pool close of run A", deadline)
+		<-cleanupsDone
+	}
+
+	select {
+	case gotA := <-errA:
+		if gotA == nil || !strings.Contains(gotA.Error(), "failed to get latest version") {
+			t.Errorf("run A error = %v, want the lost final version read", gotA)
+		}
+	case <-time.After(deadline):
+		t.Errorf("run A did not return within %v after the cleanups", deadline)
+	}
 }
 
 // unlockFailureConn fails the release of the migration session lock once the

@@ -78,6 +78,10 @@ const lockWaitTimeout = 10 * time.Second
 type heldTx struct {
 	pid    int32
 	commit func()
+	// release rolls the transaction back and ends the lock wait of any staged
+	// call that is blocked on it. It does nothing after commit and never fails
+	// the test, so a failure path can call it before it joins a worker.
+	release func()
 }
 
 // holdTx runs sql and holds its locks until commit or test cleanup.
@@ -101,16 +105,18 @@ func holdTxOn(t *testing.T, begin func(context.Context) (pgx.Tx, error), sql str
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	release := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
 		defer cancel()
 		_ = tx.Rollback(ctx)
-	})
+	}
+	t.Cleanup(release)
 	if _, err := tx.Exec(ctx, sql, args...); err != nil {
 		t.Fatal(err)
 	}
 	return heldTx{
-		pid: int32(tx.Conn().PgConn().PID()),
+		pid:     int32(tx.Conn().PgConn().PID()),
+		release: release,
 		commit: func() {
 			t.Helper()
 			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
@@ -197,21 +203,46 @@ type lockWaitQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// queryLockWaiter runs the lock-observer SQL once. It returns the PID of a
+// waiter that matches wait, or an error that wraps pgx.ErrNoRows when the query
+// completed and no session matches. Any other error means the observation did
+// not complete, including a context deadline.
+func queryLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) (int32, error) {
+	var pid int32
+	err := observer.QueryRow(ctx, `
+		SELECT pid FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'
+		  AND ($2::int = 0 OR pid = $2)
+		  AND strpos(query, $3) > 0
+		  AND pid <> $4
+		  AND pg_blocking_pids(pid) && ARRAY[$1::int, NULLIF($4::int, 0)]
+		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.query, wait.earlierWaiterPID).Scan(&pid)
+	return pid, err
+}
+
+// requireNoLockWaiter runs one bounded observation and passes only when the
+// query completed with no matching waiter. A deadline or any other query error
+// is not proof that the matcher rejected the waiters, so it fails like a
+// returned PID does.
+func requireNoLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) error {
+	pid, err := queryLockWaiter(ctx, observer, wait)
+	switch {
+	case err == nil:
+		return fmt.Errorf("observer matched PID %d, want no matching waiter", pid)
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	default:
+		return fmt.Errorf("observer did not complete a no-match query: %w", err)
+	}
+}
+
 // observeLockWaiter matches the fixture holder and the expected waiter.
 // The context bounds query execution and polling, including acquisition when using a pool.
 func observeLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) (int32, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var pid int32
-		err := observer.QueryRow(ctx, `
-			SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			  AND ($2::int = 0 OR pid = $2)
-			  AND strpos(query, $3) > 0
-			  AND pid <> $4
-			  AND pg_blocking_pids(pid) && ARRAY[$1::int, NULLIF($4::int, 0)]
-			LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.query, wait.earlierWaiterPID).Scan(&pid)
+		pid, err := queryLockWaiter(ctx, observer, wait)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}

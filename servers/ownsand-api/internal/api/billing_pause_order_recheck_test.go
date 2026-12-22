@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -36,8 +37,17 @@ func TestBillingPauseSendsNothingAfterCallerPauseCompleted(t *testing.T) {
 	f.waitForHeldReplies(t, hold)
 	// The victim's target was selected while its sandbox was RUNNING and
 	// unmarked. A caller's pause completes before the sandbox reaches a slot.
-	if _, err := pauseRPC(c, f.victim.ID, f.victimSandbox); err != nil {
-		t.Fatalf("PauseSandbox: %v", err)
+	// The deadline is shorter than the command wait of the fixture, so the
+	// pause fails when it has to wait for a held command to give up its
+	// ordering slot. The held count alone cannot show this, because a
+	// command stays held after its wait ends.
+	pauseCtx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	if _, err := pauseRPCWithContext(pauseCtx, c, f.victim.ID, f.victimSandbox); err != nil {
+		t.Fatalf("PauseSandbox while the billing replies are withheld: %v", err)
+	}
+	if got := hold.heldCount(); got != f.replyLimit {
+		t.Fatalf("held billing replies after the caller pause = %d, want %d", got, f.replyLimit)
 	}
 	if got := pauseCommands(f.victimAgent, f.victimSandbox); got != 1 {
 		t.Fatalf("pause commands after the caller pause = %d, want 1", got)

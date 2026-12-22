@@ -137,6 +137,12 @@ func lookupRequestProgram(name, searchPath, pathExt string, noCurrentDir bool) (
 	}
 	var relative string
 	for _, dir := range dirs {
+		// The Windows guest skips empty PATH entries. Joining one with name
+		// would search the current directory even when noCurrentDir is set.
+		// An empty POSIX entry means the current directory, so keep it there.
+		if dir == "" && runtime.GOOS == "windows" {
+			continue
+		}
 		candidate := filepath.Join(dir, name)
 		path := findRequestProgram(candidate, extensions)
 		if path == "" {

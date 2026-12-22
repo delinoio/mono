@@ -13,36 +13,74 @@ import { describe, expect, test } from "@rstest/core";
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
 /**
- * The normalized selector list of every top-level rule that targets the `a`
- * element. A small scanner replaces a line-anchored regular expression so
- * that indentation, an opening brace on its own line, comments and nested
- * rules (inside `@media` or `@layer`) are handled the same way as the
- * standard formatting.
+ * What a `{` block opens. Only a `Transparent` group keeps the rules inside it
+ * unlayered, so only the style rules directly inside transparent groups count.
+ */
+enum BlockKind {
+  /** A conditional group rule such as `@media`: its rules are not layered. */
+  Transparent = "transparent",
+  /** A layer, `@keyframes`, `@font-face`, a style rule and similar blocks. */
+  Excluded = "excluded",
+}
+
+/**
+ * Conditional group rules. They only decide when their rules apply and do not
+ * put them in a cascade layer, so an anchor rule inside them is still
+ * unlayered and beats the layered `delino-ui` button colors.
+ */
+const transparentAtRules = new Set([
+  "media",
+  "supports",
+  "container",
+  "document",
+  "-moz-document",
+  "scope",
+  "starting-style",
+]);
+
+function blockKind(prelude: string): BlockKind {
+  const atRule = /^@([\w-]+)/.exec(prelude);
+  return atRule !== null && transparentAtRules.has(atRule[1].toLowerCase())
+    ? BlockKind.Transparent
+    : BlockKind.Excluded;
+}
+
+/**
+ * The normalized selector list of every unlayered rule that targets the `a`
+ * element, at the top level or inside conditional group rules such as `@media`
+ * (nested to any depth). A small scanner replaces a line-anchored regular
+ * expression so that indentation, an opening brace on its own line, comments
+ * and nested rules are handled the same way as the standard formatting. Rules
+ * under `@layer`, `@keyframes`, `@font-face` and other non-style groups, and
+ * rules nested in another style rule, are not reported.
  */
 function anchorSelectors(source: string): string[] {
   const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const selectors: string[] = [];
-  let depth = 0;
+  const stack: BlockKind[] = [];
   let prelude = "";
   for (const char of text) {
     if (char === "{") {
-      if (depth === 0) {
-        const normalized = prelude.replace(/\s+/g, " ").trim();
-        if (!normalized.startsWith("@") && targetsAnchor(normalized)) {
+      const normalized = prelude.replace(/\s+/g, " ").trim();
+      if (normalized.startsWith("@")) {
+        stack.push(blockKind(normalized));
+      } else {
+        if (
+          stack.every((kind) => kind === BlockKind.Transparent) &&
+          targetsAnchor(normalized)
+        ) {
           selectors.push(normalized);
         }
+        stack.push(BlockKind.Excluded);
       }
-      depth += 1;
       prelude = "";
     } else if (char === "}") {
-      depth = Math.max(0, depth - 1);
+      stack.pop();
       prelude = "";
-    } else if (depth === 0) {
-      if (char === ";") {
-        prelude = "";
-      } else {
-        prelude += char;
-      }
+    } else if (char === ";") {
+      prelude = "";
+    } else {
+      prelude += char;
     }
   }
   return selectors;
@@ -95,18 +133,80 @@ describe("global anchor rules", () => {
     }
   });
 
-  test("ignore selectors in comments, nested rules and non-anchor names", () => {
+  test("ignore selectors in comments, layers and non-anchor names", () => {
     const source = [
       "/* a { color: red; } */",
-      "@media (min-width: 40em) {",
-      "  a { color: red; }",
-      "}",
       "@layer base { a:hover { color: red; } }",
       "article { color: red; }",
       "a-b { color: red; }",
       "A-b { color: red; }",
       "Abbr { color: red; }",
       ".a { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual([]);
+  });
+
+  test("report an unlayered rule inside a conditional group rule", () => {
+    const source = [
+      "@media (min-width: 40em) {",
+      "  a { color: red; }",
+      "}",
+      "@supports (display: grid) { A:hover { color: red; } }",
+      "@container card (min-width: 20em) { a:focus-visible { color: red; } }",
+      "@media print\n{\n  b,\n  a { color: red; }\n}",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual([
+      "a",
+      "A:hover",
+      "a:focus-visible",
+      "b, a",
+    ]);
+  });
+
+  test("report an unlayered rule inside nested conditional group rules", () => {
+    const source = [
+      "@media (min-width: 40em) {",
+      "  @supports (display: grid) {",
+      "    @container (min-width: 20em) { a { color: red; } }",
+      "    a:hover { color: red; }",
+      "  }",
+      "  .x { color: blue; }",
+      "  a:focus { color: red; }",
+      "}",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual(["a", "a:hover", "a:focus"]);
+  });
+
+  test("ignore a conditional group rule inside a layer", () => {
+    const source = [
+      "@layer base {",
+      "  @media (min-width: 40em) { a { color: red; } }",
+      "  @media print { @supports (display: grid) { a:hover { color: red; } } }",
+      "}",
+      "@layer a, b;",
+      "a:active { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual(["a:active"]);
+  });
+
+  test("ignore a layer inside a conditional group rule", () => {
+    const source = [
+      "@media (min-width: 40em) {",
+      "  @layer base { a { color: red; } }",
+      "  @layer { a:hover { color: red; } }",
+      "  a:focus { color: red; }",
+      "}",
+      "@supports (display: grid) { @media print { @layer x { a { color: red; } } } }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual(["a:focus"]);
+  });
+
+  test("ignore non-style groups and nested rules", () => {
+    const source = [
+      "@keyframes spin { from { transform: none; } to { transform: rotate(1turn); } }",
+      "@font-face { font-family: x; src: url(x.woff2); }",
+      "@media print { @keyframes a { a { color: red; } } }",
+      ".card { a { color: red; } }",
     ].join("\n");
     expect(anchorSelectors(source)).toEqual([]);
   });

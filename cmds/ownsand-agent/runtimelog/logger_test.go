@@ -142,6 +142,18 @@ func (e *blockingExporter) Export(ctx context.Context, _ []sdklog.Record) error 
 	return ctx.Err()
 }
 
+// shutdownEntryProcessor records when the provider passes the shutdown context
+// to the processor. The context already exists at that time.
+type shutdownEntryProcessor struct {
+	sdklog.Processor
+	entered chan time.Time
+}
+
+func (p *shutdownEntryProcessor) Shutdown(ctx context.Context) error {
+	p.entered <- time.Now()
+	return p.Processor.Shutdown(ctx)
+}
+
 func TestBatchShutdownDeadlinePreservesLocalJSON(t *testing.T) {
 	const (
 		shutdownTimeout = time.Second
@@ -161,7 +173,8 @@ func TestBatchShutdownDeadlinePreservesLocalJSON(t *testing.T) {
 		sdklog.WithExportMaxBatchSize(512),
 		sdklog.WithMaxQueueSize(2048),
 	)
-	logger, shutdown := New(&local, slog.LevelInfo, Guest, processor)
+	observed := &shutdownEntryProcessor{Processor: processor, entered: make(chan time.Time, 1)}
+	logger, shutdown := New(&local, slog.LevelInfo, Guest, observed)
 	logger.Error("listen failed")
 	if !strings.Contains(local.String(), `"level":"ERROR","msg":"listen failed","component":"ownsand-guest"`) {
 		t.Errorf("local JSON = %q", &local)
@@ -178,14 +191,19 @@ func TestBatchShutdownDeadlinePreservesLocalJSON(t *testing.T) {
 
 	select {
 	case deadline := <-exporter.deadline:
-		budget := deadline.Sub(<-shutdownStarted)
+		// Shutdown creates its context between the call and processor entry.
+		// Each bound uses the side that a scheduling pause can only relax.
+		sinceCall := deadline.Sub(<-shutdownStarted)
+		sinceEntry := deadline.Sub(<-observed.entered)
 		switch {
 		case deadline.IsZero():
 			t.Error("export context has no deadline")
-		case (budget - shutdownTimeout).Abs() > tolerance:
-			t.Errorf("export deadline = %s after shutdown began, want %s within %s", budget, shutdownTimeout, tolerance)
+		case sinceCall < shutdownTimeout-tolerance:
+			t.Errorf("export deadline = %s after the shutdown call, want at least %s", sinceCall, shutdownTimeout-tolerance)
+		case sinceEntry > shutdownTimeout+tolerance:
+			t.Errorf("export deadline = %s after processor shutdown began, want at most %s", sinceEntry, shutdownTimeout+tolerance)
 		default:
-			t.Logf("export deadline = %s after shutdown began", budget)
+			t.Logf("export deadline = %s after the shutdown call, %s after processor shutdown began", sinceCall, sinceEntry)
 		}
 	case <-testDeadline:
 		t.Fatalf("batch processor did not attempt export within %s", testTimeout)

@@ -38,6 +38,7 @@ import {
   MEMBERSHIP_INVITATION_ID,
   MEMBERSHIP_INVITATION_SECRET,
 } from "./membership-invitation-fixture.ts";
+import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "./github-unlink-fixture.ts";
 import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
@@ -1751,6 +1752,61 @@ describe("organization settings", () => {
       );
     });
   }
+
+  test("localizes the delayed limit save success notice after leaving Settings", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+    await browser.evaluate((holdKey) => {
+      sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
+      sessionStorage.setItem(holdKey, "true");
+      return null;
+    }, HOLD_SETTINGS_UPDATE);
+    await app.open(`/orgs/${GLOBEX}/settings`);
+
+    const input = screen.getByLabel("Limit per user");
+    const save = screen.getByRole("button", "Save limit");
+    await expect(input).toHaveValue("5");
+    await input.fill("4");
+    await save.tap();
+    await expect(save).toBeDisabled();
+
+    // Leave Settings in the console, so the language provider and the
+    // notification region stay mounted while the save is pending.
+    await screen.getByRole("link", "Overview").tap();
+    await expect(
+      screen.getByRole("heading", "Overview", { level: 1 }),
+    ).toBeVisible();
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Français").tap();
+    await expect(
+      screen.getByRole("heading", "Vue d’ensemble", { level: 1 }),
+    ).toBeVisible();
+    await browser.evaluate(() => {
+      if (!window.sandrunReleaseSettingsUpdate) {
+        throw new Error("Expected a pending settings update.");
+      }
+      window.sandrunReleaseSettingsUpdate();
+      return null;
+    });
+    // The locator matches one element, so it also fails on a second notice.
+    await expect(
+      screen.getByText(
+        "La limite de sessions de développement a été enregistrée.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      screen.getByText("The dev session limit is saved.", { exact: true }),
+    ).toBeHidden();
+    await app.screenshot(
+      "organization-settings-delayed-limit-save-after-leaving",
+    );
+  });
 
   test("keeps the saved limit when the read after the save is older", async ({
     app,
@@ -5022,12 +5078,13 @@ describe("integrations", () => {
     screen,
   }) => {
     await app.open("/");
-    // Keep the preloaded queries fresh throughout navigation, even on slow runs.
-    await browser.evaluate(() => {
-      const now = Date.now();
-      Date.now = () => now;
+    // Keep the warmed work lists fresh even on slow runs. The flag is read when
+    // the mock query client is created, so it must be set before the organization
+    // route opens a new document.
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
       return null;
-    });
+    }, GITHUB_UNLINK_FRESHNESS_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}`);
     const queue = screen.getByRole("table", "Waiting requests");

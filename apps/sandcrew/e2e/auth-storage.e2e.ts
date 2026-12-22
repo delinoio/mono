@@ -132,4 +132,27 @@ describe("Logto startup storage", () => {
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
     expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
   });
+
+  test("shows callback recovery when the session storage getter is denied", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript((appOrigin) => {
+      if (location.origin !== appOrigin) return;
+      Object.defineProperty(window, "sessionStorage", {
+        get() {
+          throw new DOMException("Session storage denied", "SecurityError");
+        },
+      });
+    }, app.baseUrl);
+
+    await app.open("/auth-storage.html?callback");
+    await expect(
+      screen.getByText("Something went wrong. Try again."),
+    ).toBeVisible();
+    await expect(screen.getByRole("button", SIGN_IN)).toBeVisible();
+    await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+  });
 });

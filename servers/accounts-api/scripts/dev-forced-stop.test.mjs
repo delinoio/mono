@@ -59,11 +59,18 @@ function createBudget({
   };
 }
 
-// Resolves true when binding the port fails, which means a listener holds it.
-function portInUse(port) {
-  return new Promise((resolve) => {
-    const probe = createServer();
-    probe.once("error", () => resolve(true));
+// An address-in-use error confirms that a listener holds the port. Any other
+// listen error (for example EMFILE, which can stop the probe socket from
+// opening whatever the state of the port) says nothing about the port, so it
+// rejects with the original error object instead of reading as "in use".
+// `listenerFactory` replaces net.createServer for the unit tests of the probe.
+function portInUse(port, listenerFactory = createServer) {
+  return new Promise((resolve, reject) => {
+    const probe = listenerFactory();
+    probe.once("error", (error) => {
+      if (error.code === "EADDRINUSE") resolve(true);
+      else reject(error);
+    });
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(false)));
   });
 }
@@ -280,6 +287,26 @@ const defaultIo = {
   rmSync,
 };
 
+// The fixture selectors that the fake server and the fake Go toolchain read
+// from their environment. A value that the developer's shell or the CI runner
+// exports must not select a scenario for a case that did not ask for it.
+const FixtureSelectors = [
+  "FAKE_MODE",
+  "FAKE_PHASE",
+  "FAKE_STUBBORN",
+  "FAKE_HOLD_DESCENDANT_PID",
+];
+
+// Builds the launcher environment from a copy of the parent environment, which
+// stays untouched. The inherited fixture selectors are removed before the
+// explicit case overrides apply, so that only a case that sets a selector
+// controls the fake processes. Unrelated inherited variables are kept.
+function inheritedFixtureEnv(parentEnv = process.env) {
+  const inherited = { ...parentEnv };
+  for (const name of FixtureSelectors) delete inherited[name];
+  return inherited;
+}
+
 function startLauncher(
   t,
   { env = {}, holdGrace = false, traceCleanup = false } = {},
@@ -302,7 +329,7 @@ function startLauncher(
   io.mkdirSync(markerDir);
   io.mkdirSync(buildTmp);
   const childEnv = {
-    ...process.env,
+    ...inheritedFixtureEnv(),
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
     ADDR: "127.0.0.1:0",
     MARKER_DIR: markerDir,
@@ -522,6 +549,62 @@ for (const [failOn, options] of [
     },
   );
 }
+
+test(
+  "inherited fixture selectors never reach the launcher, and explicit ones win",
+  { skip },
+  () => {
+    const parent = {
+      FAKE_MODE: "hold",
+      FAKE_PHASE: "build",
+      FAKE_STUBBORN: "1",
+      FAKE_HOLD_DESCENDANT_PID: "1",
+      UNRELATED_FIXTURE_VALUE: "kept",
+    };
+    const saved = Object.fromEntries(
+      Object.keys(parent).map((name) => [name, process.env[name]]),
+    );
+    Object.assign(process.env, parent);
+    try {
+      const spawned = [];
+      const launch = (options) => {
+        const h = setupHarness();
+        const spawn = h.io.spawn;
+        h.io.spawn = (...args) => {
+          spawned.push(args[2].env);
+          return spawn(...args);
+        };
+        startLauncher(h.t, options, h.io);
+        h.teardown();
+        return spawned.at(-1);
+      };
+
+      const plain = launch({});
+      for (const name of FixtureSelectors) {
+        assert.equal(name in plain, false, `${name} leaked to the launcher`);
+      }
+      assert.equal(plain.UNRELATED_FIXTURE_VALUE, "kept");
+
+      const explicit = launch({
+        env: { FAKE_MODE: "child", FAKE_PHASE: "fd" },
+      });
+      assert.equal(explicit.FAKE_MODE, "child");
+      assert.equal(explicit.FAKE_PHASE, "fd");
+      assert.equal("FAKE_STUBBORN" in explicit, false);
+      assert.equal("FAKE_HOLD_DESCENDANT_PID" in explicit, false);
+
+      // The parent environment is never mutated.
+      for (const [name, value] of Object.entries(parent)) {
+        assert.equal(process.env[name], value, `${name} was changed`);
+      }
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  },
+);
 
 test(
   "the teardown of a started launcher stops it before it removes the scratch root",
@@ -1191,3 +1274,72 @@ test(
     );
   },
 );
+
+// Unit tests of the port probe with a stubbed server, so they do not depend on
+// the launcher, on POSIX or on the state of any real port. They run on every
+// platform.
+function stubListener({ listenError } = {}) {
+  const probe = new EventEmitter();
+  probe.calls = [];
+  probe.listen = (port, host, onListening) => {
+    probe.calls.push(["listen", port, host]);
+    if (listenError) queueMicrotask(() => probe.emit("error", listenError));
+    else queueMicrotask(onListening);
+  };
+  probe.close = (onClosed) => {
+    probe.calls.push(["close"]);
+    queueMicrotask(onClosed);
+  };
+  return probe;
+}
+
+test("portInUse resolves true for an address-in-use error", async () => {
+  const probe = stubListener({
+    listenError: Object.assign(new Error("in use"), { code: "EADDRINUSE" }),
+  });
+
+  assert.equal(await portInUse(4321, () => probe), true);
+  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
+});
+
+test("portInUse rejects with the original object for another listen error", async () => {
+  const error = Object.assign(new Error("too many open files"), {
+    code: "EMFILE",
+  });
+  const probe = stubListener({ listenError: error });
+
+  await assert.rejects(
+    portInUse(4321, () => probe),
+    (caught) => {
+      assert.equal(caught, error);
+      return true;
+    },
+  );
+  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
+});
+
+test("portInUse resolves false only after the close callback of a bound probe", async () => {
+  const probe = stubListener();
+  const result = portInUse(4321, () => probe);
+  const order = [];
+  probe.close = (onClosed) => {
+    order.push("close");
+    setImmediate(() => {
+      order.push("closed");
+      onClosed();
+    });
+  };
+
+  assert.equal(await result, false);
+  order.push("resolved");
+  assert.deepEqual(order, ["close", "closed", "resolved"]);
+});
+
+test("portInUse reports a free loopback port as available", async () => {
+  const holder = createServer();
+  await new Promise((resolve) => holder.listen(0, "127.0.0.1", resolve));
+  const { port } = holder.address();
+  assert.equal(await portInUse(port), true);
+  await new Promise((resolve) => holder.close(resolve));
+  assert.equal(await portInUse(port), false);
+});

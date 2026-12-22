@@ -8,11 +8,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/procgroup"
 )
 
 // supervisedHelper runs superviseGuest in this process around a real
@@ -28,6 +35,12 @@ type supervisedHelper struct {
 }
 
 func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper {
+	t.Helper()
+	return startSupervisedCommand(t, []string{"sleep", "60"}, cleanup)
+}
+
+// startSupervisedCommand is startSupervisedHelper with the helper args.
+func startSupervisedCommand(t *testing.T, args []string, cleanup guestCleanup) *supervisedHelper {
 	t.Helper()
 	controlRead, controlWrite, err := os.Pipe()
 	if err != nil {
@@ -47,7 +60,7 @@ func startSupervisedHelper(t *testing.T, cleanup guestCleanup) *supervisedHelper
 	go func() {
 		defer close(s.done)
 		start := time.Now()
-		err := superviseGuest([]string{"sleep", "60"}, controlRead, replyWrite, cleanup)
+		err := superviseGuest(args, controlRead, replyWrite, cleanup)
 		s.elapsed.Store(int64(time.Since(start)))
 		if err != nil {
 			s.err.Store(err)
@@ -217,4 +230,230 @@ func TestReapGraceCoversSupervisorCleanup(t *testing.T) {
 		t.Fatal("the reaper killed the supervisor during its bounded cleanup")
 	}
 	s.requireHelperGone(t)
+}
+
+// workerHelperArg re-executes the test binary as a controlled guest helper
+// that owns synthetic workers; see runWorkerHelper.
+const workerHelperArg = "--processrt-test-worker-helper"
+
+func init() {
+	if len(os.Args) == 4 && os.Args[1] == workerHelperArg {
+		if err := runWorkerHelper(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, "worker helper fixture:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+}
+
+// fixtureWorkers are the PIDs of the processes that the controlled helper
+// started. Each one runs `sleep <duration>` with the fixture's duration.
+type fixtureWorkers struct {
+	// Exec leads its own process group, like an exec worker of the guest.
+	Exec int
+	// Member stays in the helper's process group.
+	Member int
+	// Reparented lost its parent, so it is not below the helper in the
+	// process tree, but it did not leave the helper's session.
+	Reparented int
+	// Detached lost its parent and is in another session than the helper.
+	Detached int
+}
+
+// runWorkerHelper starts the synthetic workers, publishes their PIDs in
+// pidFile and waits to be killed.
+func runWorkerHelper(duration, pidFile string) error {
+	start := func(attr *syscall.SysProcAttr) (int, error) {
+		cmd := exec.Command("sleep", duration)
+		cmd.SysProcAttr = attr
+		if err := cmd.Start(); err != nil {
+			return 0, err
+		}
+		return cmd.Process.Pid, nil
+	}
+	var w fixtureWorkers
+	var err error
+	if w.Exec, err = start(&syscall.SysProcAttr{Setpgid: true}); err != nil {
+		return err
+	}
+	if w.Member, err = start(nil); err != nil {
+		return err
+	}
+	// orphan starts a sleeper through a shell that exits at once, so that the
+	// sleeper is no longer below the helper.
+	orphan := func(attr *syscall.SysProcAttr) (int, error) {
+		shell := exec.Command("sh", "-c", `sleep "$0" >/dev/null 2>&1 & echo $!`, duration)
+		shell.SysProcAttr = attr
+		out, err := shell.Output()
+		if err != nil {
+			return 0, err
+		}
+		return strconv.Atoi(strings.TrimSpace(string(out)))
+	}
+	if w.Reparented, err = orphan(&syscall.SysProcAttr{Setpgid: true}); err != nil {
+		return err
+	}
+	if w.Detached, err = orphan(&syscall.SysProcAttr{Setsid: true}); err != nil {
+		return err
+	}
+	data, err := json.Marshal(w)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(pidFile+".tmp", data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(pidFile+".tmp", pidFile); err != nil {
+		return err
+	}
+	// Bounds the life of a helper that no test cleans up.
+	time.Sleep(time.Minute)
+	return nil
+}
+
+func startWorkerHelper(t *testing.T, cleanup guestCleanup) (*supervisedHelper, fixtureWorkers, string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A unique duration marks the processes of this fixture, so that the
+	// cleanup below never kills an unrelated process with a reused PID.
+	duration := strconv.Itoa(200000 + int(time.Now().UnixNano()%700000))
+	pidFile := filepath.Join(t.TempDir(), "workers")
+	var workers fixtureWorkers
+	t.Cleanup(func() {
+		for _, pid := range []int{workers.Exec, workers.Member, workers.Reparented, workers.Detached} {
+			out, err := runPS(context.Background(), "-o", "command=", "-p", strconv.Itoa(pid))
+			if pid > 1 && err == nil && strings.Contains(string(out), "sleep "+duration) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	s := startSupervisedCommand(t, []string{self, workerHelperArg, duration, pidFile}, cleanup)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		data, err := os.ReadFile(pidFile)
+		if err == nil {
+			if err := json.Unmarshal(data, &workers); err != nil {
+				t.Fatal(err)
+			}
+			return s, workers, duration
+		}
+		if !errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+			t.Fatalf("worker helper did not publish its workers: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// fixtureRunning reports whether pid runs `sleep <duration>`. A zombie that
+// waits for its reaper does not run.
+func fixtureRunning(t *testing.T, pid int, duration string) bool {
+	t.Helper()
+	out, err := runPS(context.Background(), "-o", "stat=,command=", "-p", strconv.Itoa(pid))
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false
+	}
+	if err != nil {
+		t.Fatalf("ps of PID %d: %v", pid, err)
+	}
+	line := strings.TrimSpace(string(out))
+	return !strings.HasPrefix(line, "Z") && strings.Contains(line, "sleep "+duration)
+}
+
+func requireFixtureStopped(t *testing.T, name string, pid int, duration string) {
+	t.Helper()
+	// The signal is only queued when the supervisor returns.
+	deadline := time.Now().Add(10 * time.Second)
+	for fixtureRunning(t, pid, duration) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s worker PID %d still runs after the supervisor exited", name, pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestSuperviseGuestKillsWorkersWhenHelperEnds checks that no ordinary worker
+// or helper-group member outlives the helper, whether the helper exits on its
+// own or the control pipe closes, and that processes that are not proven to
+// belong to the helper survive.
+func TestSuperviseGuestKillsWorkersWhenHelperEnds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		end  func(*testing.T, *supervisedHelper)
+	}{
+		{"unexpected helper exit", func(t *testing.T, s *supervisedHelper) {
+			if err := syscall.Kill(s.helperPID, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"paused helper killed", func(t *testing.T, s *supervisedHelper) {
+			for _, sig := range []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL} {
+				if err := syscall.Kill(s.helperPID, sig); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		{"control pipe closed", func(_ *testing.T, s *supervisedHelper) { s.closeControl() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, workers, duration := startWorkerHelper(t, defaultGuestCleanup())
+			bystander := exec.Command("sleep", duration)
+			procgroup.Set(bystander)
+			if err := bystander.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = bystander.Process.Kill()
+				_ = bystander.Wait()
+			})
+
+			tc.end(t, s)
+			select {
+			case <-s.done:
+			case <-time.After(supervisorCleanupBudget + supervisorReapMargin):
+				t.Fatal("the supervisor did not exit within its cleanup budget")
+			}
+			s.requireHelperGone(t)
+			requireFixtureStopped(t, "exec", workers.Exec, duration)
+			requireFixtureStopped(t, "helper-group", workers.Member, duration)
+			requireFixtureStopped(t, "reparented", workers.Reparented, duration)
+			// The documented limitation of the process runtime.
+			if !fixtureRunning(t, workers.Detached, duration) {
+				t.Errorf("detached worker PID %d was killed", workers.Detached)
+			}
+			if !fixtureRunning(t, bystander.Process.Pid, duration) {
+				t.Errorf("unrelated PID %d was killed", bystander.Process.Pid)
+			}
+		})
+	}
+}
+
+// TestSuperviseGuestBoundsCleanupAfterHelperExit checks that a slow process
+// listing after an unexpected helper exit ends with the cleanup budget, and
+// that the helper's group is killed without a listing.
+func TestSuperviseGuestBoundsCleanupAfterHelperExit(t *testing.T) {
+	t.Parallel()
+	const budget = 400 * time.Millisecond
+	clean := defaultGuestCleanup()
+	clean.budget = budget
+	clean.list = func(ctx context.Context) ([]process, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	s, workers, duration := startWorkerHelper(t, clean)
+	if err := syscall.Kill(s.helperPID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.done:
+	case <-time.After(budget + supervisorReapMargin):
+		t.Fatal("the supervisor did not exit within its cleanup budget")
+	}
+	s.requireHelperGone(t)
+	requireFixtureStopped(t, "helper-group", workers.Member, duration)
 }

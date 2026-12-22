@@ -194,7 +194,9 @@ func TestClaudeSessionLifecycle(t *testing.T) {
 	}
 	w.waitRunner(t, runner.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_BUSY)
 	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
-	w.guest.exitProgram(sandboxID, 0)
+	if err := w.guest.exitProgram(sandboxID, 0); err != nil {
+		t.Fatalf("exit the program: %v", err)
+	}
 	r := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_ENDED)
 	if r.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED {
 		t.Fatalf("end reason %v", r.GetEndReason())

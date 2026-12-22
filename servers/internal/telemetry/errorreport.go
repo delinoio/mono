@@ -171,8 +171,11 @@ func (h *errorReportHandler) clone() *errorReportHandler {
 }
 
 // networkAddress matches an IPv4 or bracketed IPv6 address with a port, such
-// as the remote address in the net/http server error log.
-var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.%]+\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
+// as the remote address in the net/http server error log. The IPv6 form
+// accepts an optional zone after a percent sign (for example "eth0" in
+// "[fe80::1%eth0]:51234"), which net.TCPAddr.String writes for a scoped
+// address. The zone runs up to the closing bracket.
+var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.]+(%[^\]]+)?\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
 
 // reportFingerprint returns the grouping key of a record message. The
 // structured records of the servers use a fixed event name as the message.

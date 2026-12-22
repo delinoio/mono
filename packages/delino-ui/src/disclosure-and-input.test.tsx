@@ -174,6 +174,132 @@ describe("Accordion", () => {
     expect(shipping.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Return items within 30 days.")).toBeTruthy();
   });
+
+  /** An accordion with the two items of `Example`, for the open-value tests. */
+  function TwoItems(props: React.ComponentProps<typeof Accordion>) {
+    return (
+      <Accordion {...props}>
+        <AccordionItem value="shipping" title="Shipping">
+          Orders arrive in five days.
+        </AccordionItem>
+        <AccordionItem value="returns" title="Returns">
+          Return items within 30 days.
+        </AccordionItem>
+      </Accordion>
+    );
+  }
+
+  const SHIPPING_PANEL = "Orders arrive in five days.";
+  const RETURNS_PANEL = "Return items within 30 days.";
+  const singleModeCases: Array<
+    [string, "value" | "defaultValue", { multiple?: false }]
+  > = [
+    ["defaultValue with multiple omitted", "defaultValue", {}],
+    ["defaultValue with multiple false", "defaultValue", { multiple: false }],
+    ["value with multiple omitted", "value", {}],
+    ["value with multiple false", "value", { multiple: false }],
+  ];
+
+  describe.each(singleModeCases)(
+    "single mode with %s and two open values",
+    (_name, prop, extra) => {
+      const props = { ...extra, [prop]: ["shipping", "returns"] };
+
+      test("opens only the first item when mounted", () => {
+        render(<TwoItems {...props} />);
+
+        expect(
+          screen
+            .getByRole("button", { name: "Shipping" })
+            .getAttribute("aria-expanded"),
+        ).toBe("true");
+        expect(
+          screen
+            .getByRole("button", { name: "Returns" })
+            .getAttribute("aria-expanded"),
+        ).toBe("false");
+        expect(screen.getByText(SHIPPING_PANEL)).toBeTruthy();
+        expect(screen.queryByText(RETURNS_PANEL)).toBeNull();
+      });
+
+      test("opens only the first item in server markup", () => {
+        const markup = renderToStaticMarkup(<TwoItems {...props} />);
+
+        expect(markup.match(/aria-expanded="true"/g)?.length).toBe(1);
+        expect(markup).toContain(SHIPPING_PANEL);
+        expect(markup).not.toContain(RETURNS_PANEL);
+      });
+    },
+  );
+
+  test("opens both items in multiple mode", () => {
+    render(<TwoItems multiple defaultValue={["shipping", "returns"]} />);
+
+    expect(
+      screen
+        .getByRole("button", { name: "Shipping" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Returns" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(screen.getByText(SHIPPING_PANEL)).toBeTruthy();
+    expect(screen.getByText(RETURNS_PANEL)).toBeTruthy();
+
+    const markup = renderToStaticMarkup(
+      <TwoItems multiple value={["shipping", "returns"]} />,
+    );
+    expect(markup.match(/aria-expanded="true"/g)?.length).toBe(2);
+  });
+
+  test("keeps the first value of a controlled update in single mode", () => {
+    const onValueChange = rs.fn();
+    const { rerender } = render(
+      <TwoItems value={["shipping"]} onValueChange={onValueChange} />,
+    );
+    const shipping = screen.getByRole("button", { name: "Shipping" });
+    const returns = screen.getByRole("button", { name: "Returns" });
+    expect(shipping.getAttribute("aria-expanded")).toBe("true");
+    expect(returns.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(
+      <TwoItems
+        value={["returns", "shipping"]}
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(returns.getAttribute("aria-expanded")).toBe("true");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(<TwoItems value={[]} onValueChange={onValueChange} />);
+    expect(returns.getAttribute("aria-expanded")).toBe("false");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+    // Normalizing a prop is not a user change, so it reports nothing.
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  test("reports the clicked item after a normalized default", async () => {
+    const onValueChange = rs.fn();
+    render(
+      <TwoItems
+        defaultValue={["shipping", "returns"]}
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    const shipping = screen.getByRole("button", { name: "Shipping" });
+    const returns = screen.getByRole("button", { name: "Returns" });
+    await act(async () => {
+      fireEvent.click(returns);
+    });
+    expect(returns.getAttribute("aria-expanded")).toBe("true");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange.mock.calls[0]?.[0]).toEqual(["returns"]);
+  });
 });
 
 describe("Collapsible", () => {
@@ -3209,6 +3335,24 @@ describe("Skeleton", () => {
       expect(skeleton.getAttribute("aria-hidden")).toBe("true");
       expect(skeleton.getAttribute("data-testid")).not.toBeNull();
     }
+  });
+
+  test("stays out of the tab order when a caller passes tabIndex", () => {
+    // The type rejects `tabIndex`; an untyped spread still reaches the render.
+    const untypedProps: Record<string, unknown> = {
+      tabIndex: 0,
+      "data-testid": "loading",
+    };
+    const { container } = render(
+      <Skeleton width="120px" circle {...untypedProps} />,
+    );
+
+    const skeleton = container.firstElementChild as HTMLElement;
+    expect(skeleton.hasAttribute("tabindex")).toBe(false);
+    expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+    expect(skeleton.getAttribute("data-testid")).toBe("loading");
+    expect(skeleton.style.width).toBe("120px");
+    expect(skeleton.hasAttribute("data-circle")).toBe(true);
   });
 
   test("draws a 1em circle when a circle has no dimension", () => {

@@ -403,7 +403,17 @@ func TestTerminalSourceFixtureFailsWithinBound(t *testing.T) {
 			}
 		}
 		t.Cleanup(unlock)
+		// Close waits for the watcher only after the watcher joined the
+		// background work of the manager. The unchanged sandbox state does not
+		// show that, so observe the admission itself.
+		admitted := make(chan struct{})
+		e.m.afterExitWatcherAdmitted = func() { close(admitted) }
 		e.stopVM(id)
+		select {
+		case <-admitted:
+		case <-time.After(terminalSourceBound):
+			t.Fatalf("the exit watcher was not admitted within %v", terminalSourceBound)
+		}
 
 		start := time.Now()
 		err := awaitSandboxStateWithin(e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, bound)

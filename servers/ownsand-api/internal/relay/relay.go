@@ -182,6 +182,11 @@ type Conn struct {
 	// which the writer reports the result of its send (see sendMeasured).
 	// The queue and the outFrame stay unchanged for every other sender.
 	writeWaiters sync.Map // *ownsandv1.DataFrame -> *confirmedWrite
+	// beforeAcceptanceBegin is a test checkpoint. It is nil outside tests.
+	// sendMeasured calls it after it publishes the result of a send that
+	// starts an acceptance window and before it takes mu to open the window.
+	// Set it before the writer starts.
+	beforeAcceptanceBegin func()
 
 	windowUpdateWait atomic.Pointer[windowUpdateWaitProbe]
 	creditWait       atomic.Pointer[creditWaitProbe]

@@ -83,7 +83,25 @@ if [ "${STUB_DOCKER_STATUS:-0}" != 0 ]; then
   printf 'partial' >"$out/rootfs.ext4"
   exit "$STUB_DOCKER_STATUS"
 fi
+if [ -n "${STUB_ROOTFS_SCRIPT:-}" ]; then
+  # Run the real build-rootfs.sh with the environment that the wrapper passes to
+  # the container, so its output is forwarded like that of the container.
+  vars=()
+  prev=""
+  for arg in "$@"; do
+    if [ "$prev" = "-e" ]; then vars+=("$arg"); fi
+    prev="$arg"
+  done
+  exec env "${vars[@]}" GUEST_BINARY="$stage/ownsand-guest" GUEST_LICENSE="$stage/LICENSE" \
+    BUSYBOX="$STUB_BUSYBOX" bash "$STUB_ROOTFS_SCRIPT" "$out/rootfs.ext4" 8
+fi
 printf 'rootfs-%s' "$arch" >"$out/rootfs.ext4"
+`
+
+// stubMkfs replaces mkfs.ext4 and writes the same content as stubDocker into
+// the image, which is its last argument.
+const stubMkfs = `#!/usr/bin/env bash
+printf 'rootfs-%s' "$GOARCH" >"${@: -1}"
 `
 
 // stubKernel replaces build-kernel.sh. It writes the kernel and its config,
@@ -765,6 +783,34 @@ func TestFailedStepsPreserveThePreviousOutputs(t *testing.T) {
 	}
 }
 
+// installRootfsBuilder makes the container of the fixture run the real
+// build-rootfs.sh, with stub tools that describe amd64 executables.
+func (b *imageBuild) installRootfsBuilder() {
+	b.t.Helper()
+	if _, err := exec.LookPath("truncate"); err != nil {
+		b.t.Skipf("truncate is not available: %v", err)
+	}
+	rootfs, err := os.ReadFile("build-rootfs.sh")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	script := filepath.Join(filepath.Dir(b.script), "build-rootfs.sh")
+	if err := os.WriteFile(script, rootfs, 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	bin := filepath.Join(b.dir, "bin")
+	for name, body := range map[string]string{"busybox": stubBusybox, "file": stubFile, "mkfs.ext4": stubMkfs} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	b.env = append(b.env,
+		"STUB_ROOTFS_SCRIPT="+script,
+		"STUB_BUSYBOX="+filepath.Join(bin, "busybox"),
+		"STUB_APPLETS=sh",
+	)
+}
+
 func (b *imageBuild) installKernelBuilder() {
 	b.t.Helper()
 	kernel, err := os.ReadFile("build-kernel.sh")
@@ -1001,41 +1047,54 @@ func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
 	b.requireNoStage()
 }
 
-// A failure after the nested kernel build must not leave the nested builder's
-// success line on standard output, and the failing status must reach the caller.
-func TestFailureAfterKernelBuildPrintsNoSuccessLine(t *testing.T) {
-	b := newImageBuild(t)
-	b.installKernelBuilder()
-	b.seedImage("amd64")
-	if err := os.Symlink("vmlinux", b.lockPath()); err != nil {
-		t.Fatal(err)
+// A failure after the nested root file system build must not leave a nested
+// success line in the output, and the failing status must reach the caller.
+func TestFailureAfterRootfsBuildPrintsNoSuccessLine(t *testing.T) {
+	cases := []struct {
+		name        string
+		env         string
+		lockSymlink bool
+		status      int
+	}{
+		{"kernel build", "STUB_KERNEL_BUILD_STATUS=23", false, 23},
+		{"publication", "", true, 1},
 	}
-	cmd := b.command("arm64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("want exit status 1, got %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := newImageBuild(t)
+			b.installRootfsBuilder()
+			b.installKernelBuilder()
+			b.seedImage("arm64")
+			if c.lockSymlink {
+				if err := os.Symlink("vmlinux", b.lockPath()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := b.run("amd64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"), c.env)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != c.status {
+				t.Fatalf("want exit status %d, got %v\n%s", c.status, err, out)
+			}
+			if strings.Contains(out, "wrote ") {
+				t.Fatalf("the failed build reported success:\n%s", out)
+			}
+			if want := "image publication lock path is not a regular file: " + b.lockPath(); c.lockSymlink && !strings.Contains(out, want) {
+				t.Fatalf("want the publication failure, got:\n%s", out)
+			}
+			b.requireImage("arm64")
+			b.requireNoStage()
+		})
 	}
-	if strings.Contains(stdout.String(), "wrote ") {
-		t.Fatalf("the failed build wrote a success line to standard output:\n%s", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), "image publication lock path is not a regular file: "+b.lockPath()) {
-		t.Fatalf("want the publication failure on standard error, got:\n%s", stderr.String())
-	}
-	b.requireImage("amd64")
-	b.requireNoStage()
 }
 
 // The successful full build prints one summary after publication: the nested
-// kernel builder stays quiet, and the standalone builder keeps its line.
+// root file system and kernel builders stay quiet.
 func TestSuccessfulFullBuildPrintsOnlyThePublicationSummary(t *testing.T) {
 	b := newImageBuild(t)
+	b.installRootfsBuilder()
 	b.installKernelBuilder()
-	b.seedImage("amd64")
-	cmd := b.command("arm64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
+	b.seedImage("arm64")
+	cmd := b.command("amd64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
 	var stdout strings.Builder
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
@@ -1044,6 +1103,9 @@ func TestSuccessfulFullBuildPrintsOnlyThePublicationSummary(t *testing.T) {
 	want := "wrote " + b.out + "/vmlinux, " + b.out + "/vmlinux.config and " + b.out + "/rootfs.ext4\n"
 	if stdout.String() != want {
 		t.Fatalf("standard output = %q, want only %q", stdout.String(), want)
+	}
+	if got, err := os.ReadFile(filepath.Join(b.out, "rootfs.ext4")); err != nil || string(got) != "rootfs-amd64" {
+		t.Fatalf("rootfs.ext4 = %q, %v", got, err)
 	}
 }
 
@@ -1723,5 +1785,30 @@ func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
 					stage.source, out.source, b.out)
 			}
 		})
+	}
+}
+
+func TestExcessArgumentsAreRejectedBeforeAnyBuild(t *testing.T) {
+	t.Parallel()
+	b := newImageBuild(t)
+	cmd := exec.Command("bash", b.script, "amd64", b.out, "256", "--unexpected")
+	cmd.Env = append(os.Environ(), b.env...)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		t.Fatalf("error = %v, want exit status 2\n%s", err, out)
+	}
+	if !strings.HasPrefix(string(out), "usage: ") {
+		t.Fatalf("output = %q, want usage", out)
+	}
+	if _, statErr := os.Lstat(b.out); !os.IsNotExist(statErr) {
+		t.Fatalf("the rejected build created the output directory: %v", statErr)
+	}
+	entries, readErr := os.ReadDir(b.logs)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("the rejected build ran a build tool: %v", entries)
 	}
 }

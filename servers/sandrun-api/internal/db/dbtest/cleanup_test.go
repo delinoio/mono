@@ -106,15 +106,27 @@ func TestWithTestPoolOptions(t *testing.T) {
 	}
 }
 
+// Each phase of the lifecycle check owns its deadline. The fixture waits for a
+// slot, creates and migrates the database, and drops it in a cleanup, all
+// before the surrounding phases can run, so a deadline that starts earlier can
+// expire while the fixture is still working.
+const (
+	childQueryTimeout  = time.Minute
+	adminVerifyTimeout = 30 * time.Second
+)
+
 func checkDatabaseLifecycle(t *testing.T, admin string, checkPoolOptions bool) {
 	t.Helper()
 	t.Setenv(EnvTestDatabaseURL, admin)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
 
 	var name string
 	if !t.Run("fixture", func(t *testing.T) {
-		d, err := db.Open(ctx, NewURL(t))
+		url := NewURL(t)
+		// Start the child deadline after NewURL returns so that slot admission,
+		// database creation and migration do not consume it.
+		ctx, cancel := context.WithTimeout(context.Background(), childQueryTimeout)
+		defer cancel()
+		d, err := db.Open(ctx, url)
 		if err != nil {
 			t.Fatal("connect to the child database failed")
 		}
@@ -146,17 +158,21 @@ func checkDatabaseLifecycle(t *testing.T, admin string, checkPoolOptions bool) {
 		t.Fatalf("unexpected generated database name %q", name)
 	}
 
+	// The child subtest and its drop cleanup have finished. Give the catalog
+	// check its own deadline that is not derived from the child context.
+	adminCtx, adminCancel := context.WithTimeout(context.Background(), adminVerifyTimeout)
+	defer adminCancel()
 	config, err := pgxpool.ParseConfig(admin)
 	if err != nil {
 		t.Fatal("parse the admin database configuration failed")
 	}
-	conn, err := pgx.ConnectConfig(ctx, config.ConnConfig)
+	conn, err := pgx.ConnectConfig(adminCtx, config.ConnConfig)
 	if err != nil {
 		t.Fatal("connect to the admin database failed")
 	}
-	defer func() { _ = conn.Close(ctx) }()
+	defer func() { _ = conn.Close(adminCtx) }()
 	var exists bool
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+	if err := conn.QueryRow(adminCtx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
 		t.Fatal("query pg_database failed")
 	}
 	if exists {

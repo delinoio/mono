@@ -142,6 +142,16 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if prof == nil {
 		return nil, notFound("runner profile")
 	}
+	// Workaround: sandrun-api cannot start Windows runners, so it rejects a
+	// saved WINDOWS profile before the per-user limit. This repeats that rule
+	// and its text (profile.Profiles.IneligibleError) because this Apache-2.0
+	// package cannot import the FSL-1.1-ALv2 server package. Remove the check
+	// when sandrun-api accepts WINDOWS runner profiles.
+	if prof.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && !s.AllowWindowsGuests {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("runner profile "+prof.GetName()+
+			" cannot start runners: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND."+
+			" Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile."))
+	}
 	if org.GetSettings().MaxDevSessionsPerUser != nil {
 		active := 0
 		for _, record := range s.sessions {
@@ -407,8 +417,8 @@ func normalizeTransferID(field, value string) (string, error) {
 	return id.String(), nil
 }
 
-// validateTransferPath rejects a transfer path that sandrun-api rejects before
-// it resolves the path: NUL or invalid UTF-8.
+// validateTransferPath rejects a transfer path or an exec working directory
+// that sandrun-api rejects before it resolves the path: NUL or invalid UTF-8.
 func validateTransferPath(path string) error {
 	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
@@ -431,6 +441,11 @@ func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Req
 	}
 	if command[0] == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid command: the program is required"))
+	}
+	// sandrun-api resolves the working directory after the command checks and
+	// before the timeout check, so the order of the errors matches production.
+	if err := validateTransferPath(req.Msg.GetWorkingDirectory()); err != nil {
+		return err
 	}
 	if timeout := req.Msg.GetTimeout(); timeout != nil && (timeout.CheckValid() != nil || timeout.AsDuration() <= 0) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid timeout: must be greater than zero"))
@@ -846,7 +861,18 @@ type guest struct {
 	// Linux and macOS. It is nil outside tests, which use it to simulate a
 	// host without a usable anchor program.
 	resolveExecAnchor func() (string, error)
+
+	// execDrainDelay is a test seam for how long a command drains its output
+	// after the direct process exits. When it is zero, the fake drains for
+	// execOutputDrainDelay, the documented one second. Tests set it before they
+	// start commands, to hold a drain pending until a deletion or Close stops
+	// the process group. It is zero outside tests.
+	execDrainDelay time.Duration
 }
+
+// execOutputDrainDelay is how long the fake drains the output of a command
+// after its direct process exits, even if a descendant keeps a pipe open.
+const execOutputDrainDelay = time.Second
 
 func newGuest(s *Server) *guest {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -994,7 +1020,10 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	cmd.Dir = dir
 	cmd.Stdout = writerFunc(func(b []byte) (int, error) { p.append(0, b); return len(b), nil })
 	cmd.Stderr = writerFunc(func(b []byte) (int, error) { p.append(1, b); return len(b), nil })
-	cmd.WaitDelay = time.Second
+	cmd.WaitDelay = execOutputDrainDelay
+	if g.execDrainDelay > 0 {
+		cmd.WaitDelay = g.execDrainDelay
+	}
 	// Close and session deletion either see the started group or cancels its context before Start.
 	g.mu.Lock()
 	err = group.start(ctx, cmd)

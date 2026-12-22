@@ -211,7 +211,6 @@
 - 0c0e690: Wait for a verified payment failure before sending a failure email for a manual top-up that timed out.
 - 93a2120: Answer `400` with the log reason `body_read_failed` when the server cannot read the body of a Paddle webhook to its end, such as after a broken connection or a truncated body. Only a body over 1 MiB gets `413` with `body_too_large`, as before.
 - b20f87e: Apply confirmed subscription cancellations to organization billing standing at the paid period end.
-- 6908f71: Require a verified claim-time-compatible Accounts API image for deployment and rollback. Drain legacy workers before activation and require a clean UTC month or reviewed claim history.
 - 47b06de: Record billing account deletion and invitation revocation after the account lock wait and billing closure. Use the same timestamp for the account update and deletion audit event.
 - b7bcdc6: Evaluate billing invitation quotas and expiry using the time after the server acquires the invitation locks.
 - f11f669: Log successful refunds and pending adjustment reconciliations only after their database transactions commit.

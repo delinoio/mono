@@ -18,7 +18,11 @@ import {
   QueryBoundary,
 } from "../components/ui.tsx";
 import { labels } from "../format.ts";
-import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
+import {
+  DisplayNameError,
+  displayNameError,
+  MAX_DISPLAY_NAME_BYTES,
+} from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { secretFromInput, SECRET_PARAM } from "../invitation.ts";
 import { refreshOrganizations, useOrganizations } from "../organizations.ts";
@@ -38,7 +42,7 @@ export function OrganizationsPage() {
   const create = useMutation(OrganizationService.method.createOrganization);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [nameTooLong, setNameTooLong] = useState(false);
+  const [nameError, setNameError] = useState<DisplayNameError>();
   const [link, setLink] = useState("");
   const [invalidLink, setInvalidLink] = useState(false);
 
@@ -135,13 +139,14 @@ export function OrganizationsPage() {
           setCreating(open);
           if (!open) {
             setName("");
-            setNameTooLong(false);
+            setNameError(undefined);
           }
         }}
         onSubmit={async (opening) => {
           const trimmedName = name.trim();
-          if (isDisplayNameTooLong(trimmedName)) {
-            setNameTooLong(true);
+          const invalid = displayNameError(trimmedName);
+          if (invalid) {
+            setNameError(invalid);
             return;
           }
           const res = await create.mutateAsync({ name: trimmedName });
@@ -174,14 +179,16 @@ export function OrganizationsPage() {
           value={name}
           onValueChange={(value) => {
             setName(value);
-            setNameTooLong(false);
+            setNameError(undefined);
           }}
           error={
-            nameTooLong
-              ? t("organizations.createDialog.nameTooLong", {
-                  max: MAX_DISPLAY_NAME_BYTES,
-                })
-              : undefined
+            nameError === DisplayNameError.Required
+              ? t("organizations.createDialog.nameRequired")
+              : nameError === DisplayNameError.TooLong
+                ? t("organizations.createDialog.nameTooLong", {
+                    max: MAX_DISPLAY_NAME_BYTES,
+                  })
+                : undefined
           }
           required
           autoFocus

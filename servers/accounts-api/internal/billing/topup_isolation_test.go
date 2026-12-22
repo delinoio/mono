@@ -4,10 +4,13 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 )
 
 const isolationFixtureTimeout = 15 * time.Second
@@ -74,6 +77,16 @@ func (f *fixture) claimAfterSettingsUpdate(acct string, enabled bool) {
 	}
 }
 
+// persistedConsecutiveFailures reads the failure counter from the stored
+// settings row. loadSettings cannot show that a row was read: it returns the
+// default settings for a missing row, so this returns pgx.ErrNoRows instead.
+func persistedConsecutiveFailures(ctx context.Context, q db.Querier, acct string) (int32, error) {
+	var failures int32
+	err := q.QueryRow(ctx, "SELECT auto_top_up_consecutive_failures FROM credit_settings WHERE billing_account_id = $1",
+		acct).Scan(&failures)
+	return failures, err
+}
+
 func isolationFixture(t *testing.T) (*fixture, string) {
 	t.Helper()
 	f := newFixture(t)
@@ -103,8 +116,39 @@ func TestAutoTopUpClaimSeesSettingsCommittedDuringLockWaitUnderRepeatableRead(t 
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "failed:settings_changed" {
 		t.Fatalf("top-ups = %v, want failed:settings_changed", got)
 	}
-	if st, _ := loadSettings(ctx(), f.db.Pool, acct); st.ConsecutiveFailures != 0 {
-		t.Fatalf("the obsolete top-up counted as a failure: %+v", st)
+	failures, err := persistedConsecutiveFailures(ctx(), f.db.Pool, acct)
+	if err != nil {
+		t.Fatalf("read the persisted settings row: %v", err)
+	}
+	if failures != 0 {
+		t.Fatalf("the obsolete top-up counted as a failure: %d consecutive failures", failures)
+	}
+}
+
+// The failure counter assertion above must not pass when the stored row was
+// not observed.
+func TestPersistedConsecutiveFailuresRequiresStoredRow(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
+
+	if failures, err := persistedConsecutiveFailures(ctx(), f.db.Pool, acct); err != nil || failures != 0 {
+		t.Fatalf("present row: failures = %d, err = %v, want 0, nil", failures, err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx())
+	cancel()
+	if _, err := persistedConsecutiveFailures(canceled, f.db.Pool, acct); !errors.Is(err, context.Canceled) {
+		t.Fatalf("failed read: err = %v, want context.Canceled", err)
+	}
+
+	if _, err := f.db.Pool.Exec(ctx(), "DELETE FROM credit_settings WHERE billing_account_id = $1", acct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persistedConsecutiveFailures(ctx(), f.db.Pool, acct); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("missing row: err = %v, want pgx.ErrNoRows", err)
 	}
 }
 

@@ -151,15 +151,19 @@ func writeMacOSFixture(t *testing.T, dir, contents string) {
 	}
 }
 
-func assertMacOSFixture(t *testing.T, dir, helperVersion, diskContents string) {
+// assertMacOSFixture checks the metadata and the contents of every artifact that
+// writeMacOSFixture creates, so a missing or wrong-version file fails.
+func assertMacOSFixture(t *testing.T, dir, helperVersion, contents string) {
 	t.Helper()
 	metadata, err := images.ReadMetadata(dir)
 	if err != nil || metadata.GuestVersion != helperVersion {
 		t.Fatalf("installed helper version = %q, %v, want %q", metadata.GuestVersion, err, helperVersion)
 	}
-	disk, err := os.ReadFile(filepath.Join(dir, images.MacOSDisk))
-	if err != nil || string(disk) != diskContents {
-		t.Fatalf("installed disk = %q, %v, want %q", disk, err, diskContents)
+	for _, file := range []string{images.MacOSDisk, images.MacOSAuxStorage, images.MacOSHardwareModel} {
+		got, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || string(got) != contents {
+			t.Errorf("installed %s = %q, %v, want %q", file, got, err, contents)
+		}
 	}
 }
 

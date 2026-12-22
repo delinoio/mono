@@ -18,6 +18,11 @@ import {
   fixtureRequestBytes,
   seedFixtureSession,
 } from "./fixture-session.ts";
+import {
+  trackFixtureRequests,
+  waitForHandledRequest,
+  waitForIdleRequests,
+} from "./request-settlement.ts";
 
 const billingAccountId = "0193a1b2-0000-7000-8000-000000000001";
 const invitee = "pending@example.test";
@@ -56,6 +61,7 @@ describe("sending a billing invitation", () => {
         "ListInvitations",
         "CreateInvitation",
       ]);
+      await trackFixtureRequests(browser, app.baseUrl);
       let releaseStaleResponse!: () => void;
       const staleResponse = new Promise<void>((resolve) => {
         releaseStaleResponse = resolve;
@@ -241,6 +247,10 @@ describe("sending a billing invitation", () => {
         if (scenario.holdFirst) {
           releaseStaleResponse();
           await staleResponseHandled;
+          // The route only knows that it answered. Check the row after the app
+          // has finished with the first read, so a late overwrite shows.
+          await waitForHandledRequest(browser, "ListInvitations");
+          await waitForIdleRequests(browser);
           await expect(row).toBeVisible();
           await app.screenshot("invitation-after-stale-first-response");
         }

@@ -4,6 +4,8 @@ package layers_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -47,7 +49,26 @@ type guestRecorder struct {
 	// programAttach, when set, replaces the wait of an attach for the program
 	// result, so a test can deliver a failure on the matching AttachExec stream.
 	programAttach func(ctx context.Context, sandboxID, execID string) (*ownsand.ExecResult, error)
+	// admitOnly, when set and true for a program exec, makes the exec report
+	// Started without a guest start time, as OwnSand does for an admitted exec
+	// in a paused sandbox.
+	admitOnly func(sandboxID string) bool
+	// attachStart, when set, chooses the Started event that an attach reports
+	// before it waits for the program result.
+	attachStart func(sandboxID, execID string) attachStartEvent
 }
+
+// attachStartEvent is the Started event of an attach to a program exec.
+type attachStartEvent int
+
+const (
+	// attachNoStart reports no Started event.
+	attachNoStart attachStartEvent = iota
+	// attachAdmitted reports Started without a guest start time.
+	attachAdmitted
+	// attachStarted reports Started with a guest start time.
+	attachStarted
+)
 
 func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 	g := &guestRecorder{programs: map[string]chan int64{}, started: map[string]string{}}
@@ -78,8 +99,15 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 			}
 			// A real guest start carries its start time; a reserved exec
 			// stays pending without it.
-			now := time.Now()
-			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now}); err != nil {
+			started := ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID}
+			g.mu.Lock()
+			admitOnly := g.admitOnly != nil && g.admitOnly(sandboxID)
+			g.mu.Unlock()
+			if !admitOnly {
+				now := time.Now()
+				started.StartTime = &now
+			}
+			if err := p.OnEvent(started); err != nil {
 				return nil, err
 			}
 		}
@@ -88,7 +116,23 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 		g.mu.Lock()
 		ch := g.programs[sandboxID]
 		attach := g.programAttach
+		attachStart := g.attachStart
 		g.mu.Unlock()
+		if attachStart != nil {
+			started := ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID}
+			switch attachStart(sandboxID, execID) {
+			case attachAdmitted:
+				if err := p.OnEvent(started); err != nil {
+					return nil, err
+				}
+			case attachStarted:
+				now := time.Now()
+				started.StartTime = &now
+				if err := p.OnEvent(started); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if attach != nil {
 			return attach(ctx, sandboxID, execID)
 		}
@@ -106,11 +150,47 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 	return g
 }
 
-func (g *guestRecorder) exitProgram(sandboxID string, code int64) {
+var (
+	// errProgramNotRegistered reports an exit for a sandbox whose program start
+	// the fake guest has not recorded.
+	errProgramNotRegistered = errors.New("no program is registered for the sandbox")
+	// errProgramExitQueued reports an exit for a sandbox whose program already
+	// has a queued exit code that no attach has received.
+	errProgramExitQueued = errors.New("a program exit is already queued for the sandbox")
+)
+
+// exitProgram queues the exit code of the program of a sandbox. It never
+// blocks: it returns an error when the fake guest has not recorded a program
+// start for the sandbox (errProgramNotRegistered), or when an earlier exit
+// code is still queued (errProgramExitQueued). A failed send leaves the queued
+// exit code intact.
+func (g *guestRecorder) exitProgram(sandboxID string, code int64) error {
 	g.mu.Lock()
 	ch := g.programs[sandboxID]
 	g.mu.Unlock()
-	ch <- code
+	if ch == nil {
+		return fmt.Errorf("exit program of sandbox %q: %w", sandboxID, errProgramNotRegistered)
+	}
+	select {
+	case ch <- code:
+		return nil
+	default:
+		return fmt.Errorf("exit program of sandbox %q: %w", sandboxID, errProgramExitQueued)
+	}
+}
+
+// programStarts returns the exec IDs of the runner program starts that the
+// guest received, in order.
+func (g *guestRecorder) programStarts() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var ids []string
+	for _, p := range g.execs {
+		if strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			ids = append(ids, p.ExecID)
+		}
+	}
+	return ids
 }
 
 func (g *guestRecorder) startScript(sandboxID string) string {

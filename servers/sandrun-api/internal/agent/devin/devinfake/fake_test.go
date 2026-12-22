@@ -393,6 +393,136 @@ func TestCloseRejectsLateWatch(t *testing.T) {
 	}
 }
 
+func TestCloseReleasesDelayedScriptedWatchFailure(t *testing.T) {
+	t.Parallel()
+
+	const delay = time.Hour
+	for _, tc := range []struct {
+		name        string
+		script      func(*Fake)
+		consumed    func(*Fake) bool
+		wantStatus  int
+		wantContent string
+		wantBody    string
+	}{
+		{
+			name:        "HTML maintenance page",
+			script:      func(f *Fake) { f.ServeHTMLWatches(1) },
+			consumed:    func(f *Fake) bool { return f.htmlWatches == 0 },
+			wantStatus:  http.StatusOK,
+			wantContent: "text/html",
+			wantBody:    "<html>Maintenance</html>",
+		},
+		{
+			name:        "503 response",
+			script:      func(f *Fake) { f.FailWatches(1) },
+			consumed:    func(f *Fake) bool { return f.failWatch == 0 },
+			wantStatus:  http.StatusServiceUnavailable,
+			wantContent: "application/json",
+			wantBody:    `{"error":"unavailable"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := New(t, "token", "outpost")
+			fake.DelayFailedWatches(delay)
+			tc.script(fake)
+
+			// The client context bounds the fixture, so a regression fails the
+			// test instead of waiting for the full scripted delay.
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			type result struct {
+				status      int
+				contentType string
+				body        string
+				err         error
+			}
+			response := make(chan result, 1)
+			go func() {
+				res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, ""))
+				if err != nil {
+					response <- result{err: err}
+					return
+				}
+				defer res.Body.Close()
+				body, err := io.ReadAll(res.Body)
+				response <- result{status: res.StatusCode, contentType: res.Header.Get("Content-Type"), body: strings.TrimSpace(string(body)), err: err}
+			}()
+
+			// The handler consumes the scripted failure in the same critical
+			// section that picks the delay, so this shows it entered the
+			// delayed branch while the client is still waiting.
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+				fake.mu.Lock()
+				entered := tc.consumed(fake)
+				fake.mu.Unlock()
+				if entered {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("timed out waiting for the handler to enter the delayed branch")
+				}
+			}
+			select {
+			case res := <-response:
+				t.Fatalf("watch returned before the fake closed: %+v", res)
+			default:
+			}
+
+			started := time.Now()
+			closed := make(chan struct{})
+			go func() {
+				fake.close()
+				close(closed)
+			}()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("close waited for the %s scripted delay", delay)
+			}
+			if elapsed := time.Since(started); elapsed > 5*time.Second {
+				t.Fatalf("close took %s, want a prompt return before the %s delay", elapsed, delay)
+			}
+
+			res := <-response
+			if res.err != nil || res.status != tc.wantStatus || res.contentType != tc.wantContent || res.body != tc.wantBody {
+				t.Fatalf("live client received %+v, want status %d, content type %q and body %q", res, tc.wantStatus, tc.wantContent, tc.wantBody)
+			}
+			if times := fake.FailedWatchTimes(); len(times) != 1 {
+				t.Fatalf("recorded %d failed watch times, want 1", len(times))
+			}
+
+			// Cleanup runs close again, and repeated cleanup must not panic.
+			fake.close()
+		})
+	}
+}
+
+func TestSleepKeepsOrdinaryDelay(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	fake.DelayFailedWatches(50 * time.Millisecond)
+	fake.FailWatches(1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if elapsed := time.Since(started); elapsed < 50*time.Millisecond {
+		t.Fatalf("scripted failure arrived after %s, want at least the 50ms delay", elapsed)
+	}
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", res.StatusCode, http.StatusServiceUnavailable)
+	}
+}
+
 func TestWatchSubscribesOnlyForItsOutpost(t *testing.T) {
 	t.Parallel()
 
@@ -545,6 +675,79 @@ func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("gated watch stayed open after EndStreams")
+	}
+}
+
+// TestEndStreamsDeliversEventsOfReleasedGate releases the gate and ends the
+// streams before the handler waits at the gate, so both are ready when it
+// does. The handler must still deliver the replay and then the queued events.
+func TestEndStreamsDeliversEventsOfReleasedGate(t *testing.T) {
+	t.Parallel()
+
+	// A handler that lets select choose between the gate and the stream end
+	// passes one attempt in two, so repeat to make such a failure certain.
+	for range 32 {
+		fake := New(t, "token", "outpost")
+		fake.AddSession("ses-replay-1", true)
+		fake.AddSession("ses-replay-2", true)
+		ready := make(chan struct{})
+		fake.GateNextWatch(ready)
+		fake.beforeGateWait = func() {
+			fake.AddSession("ses-queued-1", true)
+			fake.AddSession("ses-queued-2", true)
+			close(ready)
+			fake.EndStreams()
+		}
+
+		// The cursor of a list taken before the replayed events.
+		resp, cancel := openGatedWatch(t, fake, "page-0@0")
+		var got []string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var event struct {
+				Object struct {
+					Metadata struct {
+						SessionID string `json:"session_id"`
+					} `json:"metadata"`
+				} `json:"object"`
+			}
+			if err := json.Unmarshal([]byte(payload), &event); err != nil {
+				t.Fatalf("decode watch event: %v", err)
+			}
+			got = append(got, event.Object.Metadata.SessionID)
+		}
+		// A nil error means that the body ended with EOF.
+		if err := scanner.Err(); err != nil {
+			t.Fatalf("read watch events: %v", err)
+		}
+		want := []string{"ses-replay-1", "ses-replay-2", "ses-queued-1", "ses-queued-2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("watch delivered %v, want %v", got, want)
+		}
+		cancel()
+		resp.Body.Close()
+	}
+}
+
+// TestCloseUnblocksGatedWatch checks that close ends a watch whose gate is
+// never released, without delivering the events held at that gate.
+func TestCloseUnblocksGatedWatch(t *testing.T) {
+	t.Parallel()
+
+	fake, _, resp := newGatedWatch(t)
+	fake.AddSession("ses-1", true)
+	fake.close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read watch body: %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("watch delivered %q through a gate that stayed closed", body)
 	}
 }
 

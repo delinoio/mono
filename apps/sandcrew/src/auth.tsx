@@ -125,17 +125,20 @@ export enum SignInSessionState {
 export function logtoSignInSessionState(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage?: Pick<Storage, "getItem">,
 ): SignInSessionState {
   let stored: string | null;
   try {
+    // A denied `window.sessionStorage` getter or key read throws. The SDK
+    // hook would reject on it too, so classify it as unreadable, not idle.
+    const store = storage ?? window.sessionStorage;
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      store.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      store.getItem(key) ??
       null;
   } catch {
-    return SignInSessionState.None;
+    return SignInSessionState.Invalid;
   }
   if (stored === null || stored === "") return SignInSessionState.None;
   let session: unknown;
@@ -161,14 +164,6 @@ export function logtoSignInSessionState(
   return redirectUri === `${location.origin}${location.pathname}`
     ? SignInSessionState.Pending
     : SignInSessionState.None;
-}
-
-function browserSessionStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 const SIGN_IN_DESTINATION_KEY = "sandcrew.sign-in-destination";

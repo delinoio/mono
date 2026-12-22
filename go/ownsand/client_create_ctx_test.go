@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -124,22 +125,26 @@ func TestCreateSandboxReturnsCallerContextErrorAfterFailedAttempt(t *testing.T) 
 	})
 
 	t.Run("retry attempt past the caller deadline", func(t *testing.T) {
-		ctx := newExpiringContext()
-		// Attempt 1 fails while the context is live, so the SDK retries
-		// with the same key. The deadline passes during attempt 2.
-		c, f := newFailingCreateClient(t, func(attempt int) {
-			if attempt == 2 {
-				ctx.expire()
+		// The fake clock keeps a scheduler pause from spending the retry
+		// window before the second attempt.
+		synctest.Test(t, func(t *testing.T) {
+			ctx := newExpiringContext()
+			// Attempt 1 fails while the context is live, so the SDK retries
+			// with the same key. The deadline passes during attempt 2.
+			c, f := newFailingCreateClient(t, func(attempt int) {
+				if attempt == 2 {
+					ctx.expire()
+				}
+			})
+			sb, err := c.CreateSandbox(ctx, validParams())
+			if sb != nil || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("CreateSandbox returned %v and an error that is not the caller's context.DeadlineExceeded (unavailable: %v)", sb, connect.CodeOf(err) == connect.CodeUnavailable)
+			}
+			keys := f.idempotencyKeys()
+			if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+				t.Fatalf("keys %q, want 2 attempts with one idempotency key", keys)
 			}
 		})
-		sb, err := c.CreateSandbox(ctx, validParams())
-		if sb != nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("CreateSandbox returned %v and an error that is not the caller's context.DeadlineExceeded (unavailable: %v)", sb, connect.CodeOf(err) == connect.CodeUnavailable)
-		}
-		keys := f.idempotencyKeys()
-		if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
-			t.Fatalf("keys %q, want 2 attempts with one idempotency key", keys)
-		}
 	})
 }
 
@@ -179,19 +184,23 @@ func TestCreateSandboxRetryWindowEndsWithLastFailureForLiveCaller(t *testing.T) 
 // error.
 func TestCreateSandboxRetriesWithOneKeyWithinWindow(t *testing.T) {
 	t.Parallel()
-	c, _ := newFailingCreateClient(t, nil)
-	f := &succeedingAfterCreateClient{failures: 2}
-	c.sandboxes = f
-	sb, err := c.CreateSandbox(context.Background(), validParams())
-	if err != nil || sb == nil {
-		t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
-	}
-	f.mu.Lock()
-	keys := append([]string(nil), f.keys...)
-	f.mu.Unlock()
-	if len(keys) != 3 || keys[0] == "" || keys[0] != keys[1] || keys[1] != keys[2] {
-		t.Fatalf("keys %q, want 3 attempts with one idempotency key", keys)
-	}
+	// The fake clock keeps a scheduler pause from spending the retry window
+	// before the second or third attempt.
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newFailingCreateClient(t, nil)
+		f := &succeedingAfterCreateClient{failures: 2}
+		c.sandboxes = f
+		sb, err := c.CreateSandbox(context.Background(), validParams())
+		if err != nil || sb == nil {
+			t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
+		}
+		f.mu.Lock()
+		keys := append([]string(nil), f.keys...)
+		f.mu.Unlock()
+		if len(keys) != 3 || keys[0] == "" || keys[0] != keys[1] || keys[1] != keys[2] {
+			t.Fatalf("keys %q, want 3 attempts with one idempotency key", keys)
+		}
+	})
 }
 
 // succeedingAfterCreateClient fails CreateSandbox with a retryable error
@@ -200,14 +209,16 @@ type succeedingAfterCreateClient struct {
 	ownsandv1connect.SandboxServiceClient
 	failures int
 
-	mu   sync.Mutex
-	keys []string
+	mu     sync.Mutex
+	keys   []string
+	labels []map[string]string
 }
 
 func (f *succeedingAfterCreateClient) CreateSandbox(_ context.Context, req *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = append(f.keys, req.Msg.GetIdempotencyKey())
+	f.labels = append(f.labels, maps.Clone(req.Msg.GetLabels()))
 	if len(f.keys) <= f.failures {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("test control plane unavailable"))
 	}
@@ -407,42 +418,64 @@ func TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC(t *testing.T) {
 		"key":   {"k\xffsecret": "v"},
 		"value": {"k": "v\xc3secret"},
 	} {
-		c, f := newFailingCreateClient(t, nil)
-		p := validParams()
-		p.Labels = labels
-		start := time.Now()
-		_, err := c.CreateSandbox(context.Background(), p)
-		if !validate.IsValidationError(err) {
-			t.Fatalf("%s: err = %v, want a validation error", name, err)
-		}
-		if strings.Contains(err.Error(), "secret") {
-			t.Errorf("%s: error contains the label: %v", name, err)
-		}
-		if keys := f.idempotencyKeys(); len(keys) != 0 {
-			t.Errorf("%s: %d RPCs sent, want none", name, len(keys))
-		}
-		if elapsed := time.Since(start); elapsed >= c.timing.recoveryWindow {
-			t.Errorf("%s: took %v, want no retry backoff", name, elapsed)
-		}
+		t.Run(name, func(t *testing.T) {
+			// The bubble's fake clock advances only when every goroutine is
+			// blocked, so elapsed fake time is non-zero only when the SDK
+			// waits on a timer such as a retry backoff. A scheduler pause of
+			// the test process cannot change it.
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newFailingCreateClient(t, nil)
+				p := validParams()
+				p.Labels = labels
+				start := time.Now()
+				_, err := c.CreateSandbox(context.Background(), p)
+				elapsed := time.Since(start)
+				if !validate.IsValidationError(err) {
+					t.Fatalf("err = %v, want a validation error", err)
+				}
+				if strings.Contains(err.Error(), "secret") {
+					t.Errorf("error contains the label: %v", err)
+				}
+				if keys := f.idempotencyKeys(); len(keys) != 0 {
+					t.Errorf("%d RPCs sent, want none", len(keys))
+				}
+				if elapsed != 0 {
+					t.Errorf("took %v of fake time, want no retry backoff", elapsed)
+				}
+			})
+		})
 	}
 }
 
 // TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery checks that valid
-// Unicode labels, including a literal U+FFFD, still reach the control plane
-// and that a lost response is still retried with one key.
+// Unicode labels, including a literal U+FFFD, reach the control plane
+// unchanged on both attempts and that a lost response is still retried with
+// one key.
 func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
 	t.Parallel()
-	c, _ := newFailingCreateClient(t, nil)
-	f := &succeedingAfterCreateClient{failures: 1}
-	c.sandboxes = f
-	p := validParams()
-	p.Labels = map[string]string{"ké�": "v\U0001F600�"}
-	if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
-		t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
-		t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
-	}
+	// The fake clock keeps a scheduler pause from spending the retry window
+	// before the retry.
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newFailingCreateClient(t, nil)
+		f := &succeedingAfterCreateClient{failures: 1}
+		c.sandboxes = f
+		p := validParams()
+		want := map[string]string{"ké�": "v\U0001F600�"}
+		// A separate copy goes to the SDK, so that a change to the caller's map
+		// cannot also change the expected labels.
+		p.Labels = maps.Clone(want)
+		if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
+			t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
+			t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
+		}
+		for i, got := range f.labels {
+			if !maps.Equal(got, want) {
+				t.Errorf("attempt %d labels %q, want %q", i+1, got, want)
+			}
+		}
+	})
 }

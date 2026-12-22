@@ -16,6 +16,11 @@ func (b *Bridge) stopAndReportExit() ExitCode {
 	if b.stopAndWait() {
 		return b.agentExited()
 	}
+	// The log can fail while the bridge waits for the adapter. The stop
+	// timeout must not report that as a normal stop.
+	if b.failed() {
+		return ExitEventLogFailed
+	}
 	return ExitAgentExited
 }
 

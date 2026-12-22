@@ -6,6 +6,7 @@ package dataplane
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -40,32 +41,41 @@ func installManualConn(t *testing.T, flush time.Duration, ch *fakeChannel) (*Dat
 // queue drains before the cutoff still closes through the flush marker.
 func TestRelayChannelLostCountsFlushBudgetFromChannelClosure(t *testing.T) {
 	t.Parallel()
-	const (
-		flush   = 2 * time.Second
-		elapsed = 1500 * time.Millisecond
-	)
 	t.Run("stalled_writer_is_canceled_from_closure", func(t *testing.T) {
 		t.Parallel()
-		ch := newChannel(1)
-		d, c := installManualConn(t, flush, ch)
-		ch.closeAt(time.Now().Add(-elapsed))
-		start := time.Now()
-		d.ChannelLost(ch)
-		select {
-		case <-c.ctx.Done():
-		case <-time.After(flush + 3*time.Second):
-			t.Fatal("the stalled connection was not canceled")
-		}
-		// From the call the cutoff would be a full flush deadline away; from
-		// the closure it is flush-elapsed away.
-		got := time.Since(start)
-		want := flush - elapsed
-		if got < want*8/10 {
-			t.Fatalf("the connection was canceled after %v, want about %v", got, want)
-		}
-		if got > want+flush/2+250*time.Millisecond {
-			t.Fatalf("the connection was canceled after %v from the call, want about %v counted from closure", got, want)
-		}
+		// The fake clock removes the dependence on wall-clock samples: the
+		// pause between the recorded closure and the ChannelLost call is
+		// modeled with a sleep, and the expected cutoff comes from the
+		// recorded closure time. The channel and the connection are created
+		// inside the bubble so that their timers use the fake clock.
+		synctest.Test(t, func(t *testing.T) {
+			const (
+				flush = 2 * time.Second
+				pause = 150 * time.Millisecond
+				// margin separates "just before" from "at" the cutoff.
+				margin = time.Millisecond
+			)
+			ch := newChannel(1)
+			d, c := installManualConn(t, flush, ch)
+			closedAt := time.Now()
+			ch.closeAt(closedAt)
+			// The receive loop reaches ChannelLost only after a delay.
+			time.Sleep(pause)
+			d.ChannelLost(ch)
+			// A relay that starts a full flush interval at the call would
+			// cancel at closedAt+pause+flush, after this deadline.
+			deadline := closedAt.Add(flush)
+			time.Sleep(time.Until(deadline) - margin)
+			synctest.Wait()
+			if c.ctx.Err() != nil {
+				t.Fatalf("the stalled connection was canceled %v before the deadline counted from closure", margin)
+			}
+			time.Sleep(margin)
+			synctest.Wait()
+			if c.ctx.Err() == nil {
+				t.Fatalf("the stalled connection was not canceled at the deadline counted from closure (%v after the call)", time.Since(closedAt.Add(pause)))
+			}
+		})
 	})
 	t.Run("draining_queue_closes_through_marker", func(t *testing.T) {
 		t.Parallel()

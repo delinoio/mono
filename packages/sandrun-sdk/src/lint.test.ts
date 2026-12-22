@@ -15,6 +15,8 @@ const nodeSource =
 const success = { status: 0, stdout: "sandrun-sdk: lint passed\n", stderr: "" };
 const nodeDiagnostic = "runtime sources must not import node: modules";
 const serverDiagnostic = "the SDK must not import from servers/";
+const testSuffixDiagnostic =
+  "Rstest does not run this test suffix; rename the file to use the .test.ts suffix";
 
 function lint(source: string, name = "imports.ts") {
   const root = mkdtempSync(join(tmpdir(), "sandrun-sdk-lint-"));
@@ -245,8 +247,6 @@ describe("sandrun-sdk lint module extensions", () => {
   );
 
   test.each([
-    "adapter.test.mts",
-    "adapter.test.cts",
     "adapter.test.tsx",
     join("testing", "helper.mts"),
     join("testing", "helper.cts"),
@@ -255,10 +255,38 @@ describe("sandrun-sdk lint module extensions", () => {
     expect(lint(nodeSource, name)).toEqual(success);
   });
 
-  test.each(["adapter.test.mts", "adapter.test.cts", "adapter.test.tsx"])(
+  test.each(["adapter.test.ts", "adapter.test.tsx"])(
     "allows console calls in %s",
     (name) => {
       expect(lint(header + 'console.log("x");\n', name)).toEqual(success);
+    },
+  );
+
+  test.each(["adapter.test.mts", "adapter.test.cts"])(
+    "rejects the unsupported test suffix of %s",
+    (name) => {
+      expect(lint(header + "void 0;\n", name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${testSuffixDiagnostic}\n`,
+      });
+      expect(lint(header + "void 0;\n", join("nested", name))).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${join("nested", name)}: ${testSuffixDiagnostic}\n`,
+      });
+    },
+  );
+
+  test.each(["adapter.test.mts", "adapter.test.cts"])(
+    "gives %s no test exemptions",
+    (name) => {
+      expect(lint(header + 'console.log("x");\n', name).stderr).toBe(
+        `${name}: ${testSuffixDiagnostic}\n${name}: the SDK must not log through console\n`,
+      );
+      expect(lint(nodeSource, name).stderr).toBe(
+        `${name}: ${testSuffixDiagnostic}\n${name}: ${nodeDiagnostic}\n`,
+      );
     },
   );
 });

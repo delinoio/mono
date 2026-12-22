@@ -99,10 +99,10 @@ func (m *writeManager) recordPath(writeID string) string {
 	return filepath.Join(m.dir, writeRecordName(writeID))
 }
 
-// saveWriteRecord writes the record of e atomically. durable also syncs the file;
-// a refresh skips the sync, because a stale time after a power loss only
-// expires the staging file earlier, and the helper process exiting loses
-// nothing that is in the page cache.
+// saveWriteRecord writes the record of e atomically. The file content is synced
+// before the rename on every save. durable also syncs the record directory; a
+// refresh skips that, because a lost rename leaves the previous complete record,
+// whose older time only expires the staging file earlier.
 func saveWriteRecord(e *writeEntry, durable bool) error {
 	path := e.recordPath
 	if path == "" || e.reservation == nil {
@@ -129,17 +129,25 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 // replace it to count or fail the flush.
 var syncRecordDirectory = syncDirectoryEntries
 
-// saveWriteState replaces the state file at path atomically. durable also
-// syncs the file and, after the rename, the directory that holds it. The
+// writeStateFile replaces a state file; tests replace it to model what a power
+// loss keeps.
+var writeStateFile = atomicfile.WriteFile
+
+// saveWriteState replaces the state file at path atomically. It always syncs
+// the file before the rename: a file system can persist the new name before the
+// new content, which would replace a durable record with an incomplete one that
+// startup discards, and its staging file would never be cleaned up. durable
+// also syncs, after the rename, the directory that holds the file. The
 // callers of a durable save expose staging only after it returns, so a
 // directory sync failure fails the save and blocks that publication: without
 // the flush, a power loss could keep the staging link but lose the rename of
-// the record that describes it. A refresh (durable false) skips both syncs.
+// the record that describes it. A refresh (durable false) skips the directory
+// sync.
 func saveWriteState(path string, data []byte, durable bool) error {
 	// The fixed temporary name keeps settleTempRecords working: it promotes a
 	// valid <record>.json.tmp that a crash left before the rename. A random
 	// name would leave leftovers that the helper never settles.
-	if err := atomicfile.WriteFile(path, data, atomicfile.Options{Perm: 0o600, Sync: durable, TempPath: path + ".tmp"}); err != nil {
+	if err := writeStateFile(path, data, atomicfile.Options{Perm: 0o600, Sync: true, TempPath: path + ".tmp"}); err != nil {
 		return err
 	}
 	if !durable {
@@ -191,7 +199,7 @@ func (e *writeEntry) settlePublishName() {
 	switch {
 	case err == nil:
 		e.recordOnly = true
-	case errors.Is(err, fs.ErrNotExist):
+	case isAbsentError(err):
 		e.recordOnly = false
 	default:
 		e.recordOnly = false

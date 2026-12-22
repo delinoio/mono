@@ -385,7 +385,7 @@ export class ChatGPT {
       await this.save();
       if (!next.scopes.includes(SCOPE))
         throw new Error(
-          "Signed in, but ChatGPT plan usage was not granted. Run i18n:login and enable it.",
+          `Signed in, but ChatGPT plan usage was not granted for registration ${id}. Run pnpm i18n:login ${id} and enable it.`,
         );
       console.log(`ChatGPT plan usage is enabled. Manage usage: ${USAGE}`);
     } finally {

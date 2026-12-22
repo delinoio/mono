@@ -74,6 +74,10 @@ func (p Payloads) selectPayload(data []byte, previous string) (Payload, error) {
 // bytes with its final rename onto Path. If it stops between renames, Path is
 // absent and the launcher restores it from an independent retained copy.
 func (p Payloads) Recover() (Payload, error) {
+	return p.recover(func(string, error) {})
+}
+
+func (p Payloads) recover(warn func(message string, err error)) (Payload, error) {
 	raw, err := os.ReadFile(filepath.Join(p.Dir, payloadSelection))
 	if err != nil {
 		return Payload{}, fmt.Errorf("read the service payload selection: %w", err)
@@ -111,10 +115,32 @@ func (p Payloads) Recover() (Payload, error) {
 	if digestBytes(data) != digest {
 		return Payload{}, errors.New("retained service payload does not match its selection")
 	}
-	if err := p.Write(path, data, 0o700); err != nil {
+	if err := p.restore(path, data, warn); err != nil {
 		return Payload{}, fmt.Errorf("restore the retained service payload: %w", err)
 	}
 	return running, nil
+}
+
+// restore writes the verified retained bytes to the absent working executable.
+// The updater keeps path+".new" when its rollback fails, and on a full volume
+// that file can occupy the space that this write needs. The launcher never
+// reads it, so after a failed write restore removes it and writes once more.
+// No age guard applies: the launcher has not started a payload yet, and the
+// restart that follows an interrupted update finds a recent file.
+func (p Payloads) restore(path string, data []byte, warn func(message string, err error)) error {
+	writeErr := p.Write(path, data, 0o700)
+	if writeErr == nil {
+		return nil
+	}
+	staged := path + ".new"
+	if info, err := os.Lstat(staged); err != nil || !info.Mode().IsRegular() {
+		return writeErr
+	}
+	warn("remove the abandoned staged executable and retry the service payload restore", writeErr)
+	if err := os.Remove(staged); err != nil {
+		return errors.Join(writeErr, err)
+	}
+	return p.Write(path, data, 0o700)
 }
 
 // Prepare returns the payload that the launcher starts. It first removes
@@ -122,12 +148,13 @@ func (p Payloads) Recover() (Payload, error) {
 // left cannot occupy the space that recovery needs, then recovers the
 // selection and finally removes obsolete payloads. A failure of either removal
 // goes to warn and never stops the start; a recovery failure is returned and
-// the caller must not launch a payload.
+// the caller must not launch a payload. Recovery also reports to warn when it
+// removes the staged executable to retry a failed restore write.
 func (p Payloads) Prepare(warn func(message string, err error)) (Payload, error) {
 	if err := p.PruneStaging(); err != nil {
 		warn("remove abandoned service payload staging files", err)
 	}
-	payload, err := p.Recover()
+	payload, err := p.recover(warn)
 	if err != nil {
 		return Payload{}, err
 	}
@@ -213,8 +240,10 @@ var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:
 
 // stagingPayloadName matches the temporary files that store.WriteFileAtomic
 // creates for the payload writers: payload-<digest>.exe, run-<digest>.exe and
-// the updater's run-<digest>.exe.new. The suffix is a decimal number.
-var stagingPayloadName = regexp.MustCompile(`^\.(?:payload|run)-[a-f0-9]{64}\.exe(?:\.new)?\.tmp-[0-9]+$`)
+// the updater's run-<digest>.exe.new. The suffix is a decimal number. Only the
+// working executable can carry .new: no writer stages payload-<digest>.exe.new,
+// so a file with that name belongs to someone else and stays.
+var stagingPayloadName = regexp.MustCompile(`^\.(?:payload-[a-f0-9]{64}\.exe|run-[a-f0-9]{64}\.exe(?:\.new)?)\.tmp-[0-9]+$`)
 
 // stagingSelectionName matches the temporary file that store.WriteFileAtomic
 // creates for the selection record: .selected.tmp-<n> with a decimal number.

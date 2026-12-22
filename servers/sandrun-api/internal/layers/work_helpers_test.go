@@ -176,6 +176,15 @@ func waitObserved(budget time.Duration, what string, cond observeCondition) erro
 // context. A test that must end the wait at a precise point in the scenario,
 // not after a wall-clock budget, passes a context that expires at that point.
 func waitObservedUntil(ctx context.Context, what string, cond observeCondition) error {
+	return waitObservedUntilWithClock(ctx, what, time.Now, cond)
+}
+
+// waitObservedUntilWithClock is waitObservedUntil with the clock that judges a
+// match supplied by the caller. A match counts only while now() is before the
+// context deadline: the context publishes its cancellation from a timer
+// goroutine, so ctx.Err() can still be nil after the clock reaches the deadline.
+func waitObservedUntilWithClock(ctx context.Context, what string, now func() time.Time, cond observeCondition) error {
+	deadline, hasDeadline := ctx.Deadline()
 	for {
 		ok, err := cond(ctx)
 		if err != nil {
@@ -187,7 +196,7 @@ func waitObservedUntil(ctx context.Context, what string, cond observeCondition) 
 			return fmt.Errorf("observing %s: %w", what, err)
 		}
 		if ok {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) || (hasDeadline && !now().Before(deadline)) {
 				return fmt.Errorf("timed out waiting for %s", what)
 			}
 			return nil
@@ -206,6 +215,7 @@ func waitObservedUntil(ctx context.Context, what string, cond observeCondition) 
 func holdObserved(duration, grace time.Duration, what string, cond observeCondition) error {
 	ctx, cancel := context.WithTimeout(context.Background(), duration+grace)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	until := time.Now().Add(duration)
 	for time.Now().Before(until) {
 		ok, err := cond(ctx)
@@ -214,6 +224,12 @@ func holdObserved(duration, grace time.Duration, what string, cond observeCondit
 		}
 		if !ok {
 			return fmt.Errorf("%s changed", what)
+		}
+		// The context publishes its cancellation from a timer goroutine, so a
+		// match evaluated at or after the deadline is not a timely observation
+		// even when ctx.Err() is still nil.
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("timed out observing %s", what)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -568,6 +584,103 @@ func TestObservationWaitReportsLateMatchAsTimeout(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "timed out waiting for late match") {
 			t.Fatalf("late match error = %v, want a timeout naming the condition", err)
 		}
+	})
+}
+
+// TestObservationWaitChecksDeadlineBeforeCancellation: a match that the clock
+// places at or after the context deadline is a timeout even while the context
+// still reports no cancellation.
+func TestObservationWaitChecksDeadlineBeforeCancellation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		offset  time.Duration
+		timeout bool
+	}{
+		{name: "one nanosecond before the deadline", offset: -time.Nanosecond},
+		{name: "at the deadline", offset: 0, timeout: true},
+		{name: "one nanosecond after the deadline", offset: time.Nanosecond, timeout: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				var sampled time.Time
+				now := func() time.Time { return sampled }
+				err := waitObservedUntilWithClock(ctx, "fixture", now, func(ctx context.Context) (bool, error) {
+					deadline, ok := ctx.Deadline()
+					if !ok {
+						t.Error("callback context has no deadline")
+					}
+					if ctx.Err() != nil {
+						t.Errorf("callback context error = %v, want nil before the deadline is published", ctx.Err())
+					}
+					select {
+					case <-ctx.Done():
+						t.Error("callback context is done before the deadline is published")
+					default:
+					}
+					sampled = deadline.Add(tc.offset)
+					return true, nil
+				})
+				if !tc.timeout {
+					if err != nil {
+						t.Fatalf("match before the deadline = %v, want success", err)
+					}
+					return
+				}
+				if err == nil || err.Error() != "timed out waiting for fixture" {
+					t.Fatalf("match at or after the deadline = %v, want %q", err, "timed out waiting for fixture")
+				}
+			})
+		})
+	}
+}
+
+// TestObservationHoldRejectsLateMatch: holdObserved accepts a match only while
+// the observation budget (window plus grace) is still open.
+func TestObservationHoldRejectsLateMatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		extra time.Duration
+	}{
+		{name: "at the deadline"},
+		{name: "after the deadline", extra: time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				err := holdObserved(100*time.Millisecond, 200*time.Millisecond, "steady", func(ctx context.Context) (bool, error) {
+					<-ctx.Done()
+					time.Sleep(tc.extra)
+					return true, nil
+				})
+				if err == nil || err.Error() != "timed out observing steady" {
+					t.Fatalf("late match = %v, want %q", err, "timed out observing steady")
+				}
+			})
+		})
+	}
+
+	t.Run("match within grace", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			err := holdObserved(100*time.Millisecond, 200*time.Millisecond, "steady", func(context.Context) (bool, error) {
+				calls++
+				time.Sleep(150 * time.Millisecond)
+				return true, nil
+			})
+			if err != nil {
+				t.Fatalf("match within grace = %v, want success", err)
+			}
+			if calls != 1 {
+				t.Fatalf("callback ran %d times, want 1", calls)
+			}
+		})
 	})
 }
 

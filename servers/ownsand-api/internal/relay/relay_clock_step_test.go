@@ -289,6 +289,22 @@ func (sc *stepConn) deliver(t *testing.T, f *ownsandv1.DataFrame) {
 	awaitStepValue(t, "lastRecv", &sc.c.lastRecv, int64(sc.clk.Elapsed()))
 }
 
+// deliverInBubble is deliver for a lockstep test. It waits with synctest.Wait,
+// which lets no fake time pass, so the bubble's time stays level with the
+// stepClock.
+func (sc *stepConn) deliverInBubble(t *testing.T, f *ownsandv1.DataFrame) {
+	t.Helper()
+	select {
+	case sc.recvCh <- f:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the connection did not take a received frame within 2s")
+	}
+	synctest.Wait()
+	if got, want := time.Duration(sc.c.lastRecv.Load()), sc.clk.Elapsed(); got != want {
+		t.Fatalf("lastRecv = %v, want %v for the received frame", got, want)
+	}
+}
+
 func awaitStepValue(t *testing.T, name string, v *atomic.Int64, want int64) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -300,40 +316,52 @@ func awaitStepValue(t *testing.T, name string, v *atomic.Int64, want int64) {
 	}
 }
 
-func awaitStepIdle(t *testing.T, sc *stepConn) {
+func stepKeepaliveFrame() *ownsandv1.DataFrame {
+	return datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{})
+}
+
+// elapse moves the stepClock and the bubble's fake time forward together in
+// 1ms steps, so a timer that fires reads the clock value of the moment at which
+// it fires. d must be a whole number of milliseconds. It discards the frames
+// that the connection sends, so keepalives cannot fill the capture channel.
+func (sc *stepConn) elapse(d time.Duration) {
+	for range d / time.Millisecond {
+		sc.clk.advance(time.Millisecond)
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		for len(sc.sent) > 0 {
+			<-sc.sent
+		}
+	}
+}
+
+// expectIdleBoundary checks the idle boundary against the monotonic clock. The
+// connection must be open IdleTimeout-1ms after the last received frame, and
+// Run must have returned ErrIdle at exactly IdleTimeout. The wall clock steps
+// by wallDelta at the start of the count, so every idle check during the count
+// reads the stepped wall clock. Call it inside the synctest bubble that runs
+// the connection, at the fake time of the last received frame.
+func (sc *stepConn) expectIdleBoundary(t *testing.T, wallDelta time.Duration) {
 	t.Helper()
+	timeout := stepLimits.IdleTimeout
+	// Let the connection's goroutines arm their timers before time moves.
+	synctest.Wait()
+	sc.clk.stepWall(wallDelta)
+
+	sc.elapse(timeout - time.Millisecond)
+	sc.expectOpen(t, "1ms before the idle timeout")
+
+	sc.elapse(time.Millisecond)
+	// elapse already let the connection finish, so this receive must not wait:
+	// any more fake time would hide a late close.
 	select {
 	case err := <-sc.done.result:
 		if !errors.Is(err, ErrIdle) {
 			t.Fatalf("Run = %v, want ErrIdle", err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the connection did not close as idle within 2s of the monotonic idle timeout")
+	default:
+		t.Fatal("the connection is still open at the idle timeout")
 	}
-}
-
-func stepKeepaliveFrame() *ownsandv1.DataFrame {
-	return datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{})
-}
-
-// expectIdleBoundary checks the idle boundary against the monotonic clock.
-// The idle timer closes the connection once IdleTimeout of monotonic time has
-// passed since the last received frame, so a connection that was last heard
-// from IdleTimeout-1ms ago must stay open and one that was last heard from
-// exactly IdleTimeout ago must close. Call it inside the synctest bubble that runs the connection, with the
-// monotonic clock at the time of the last received frame.
-func (sc *stepConn) expectIdleBoundary(t *testing.T, wallDelta time.Duration) {
-	t.Helper()
-	timeout := stepLimits.IdleTimeout
-
-	sc.clk.advance(timeout - time.Millisecond)
-	sc.clk.stepWall(wallDelta)
-	sc.awaitIdleCheck()
-	sc.expectOpen(t, "1ms before the idle timeout")
-
-	sc.clk.advance(time.Millisecond)
-	sc.awaitIdleCheck()
-	awaitStepIdle(t, sc)
 }
 
 // awaitIdleCheck waits until the idle timer has run on the current clock
@@ -347,7 +375,7 @@ func (sc *stepConn) awaitIdleCheck() {
 }
 
 // expectOpen fails when Run returned. The caller has already waited for the
-// idle timer with awaitIdleCheck, so no fake time has to pass here.
+// connection to settle, so no fake time has to pass here.
 func (sc *stepConn) expectOpen(t *testing.T, why string) {
 	t.Helper()
 	select {
@@ -359,7 +387,7 @@ func (sc *stepConn) expectOpen(t *testing.T, why string) {
 
 // TestIdleCloseIgnoresWallClockSteps checks that a wall-clock step moves the
 // idle close neither earlier nor later: only monotonic time counts, and the
-// close happens just after IdleTimeout of monotonic time.
+// close happens at IdleTimeout of monotonic time.
 func TestIdleCloseIgnoresWallClockSteps(t *testing.T) {
 	for name, delta := range stepWallDeltas {
 		t.Run(name, func(t *testing.T) {
@@ -399,14 +427,15 @@ func TestReceiveResetsIdleTimerOnMonotonicTime(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				sc := runStepConn(t, stepLimits)
 				sc.awaitFrame(t)
+				// Let the connection's goroutines arm their timers first.
+				synctest.Wait()
 				// Run the clock to 1ms before the idle timeout, so a count
 				// that the frame did not restart would end 1ms later.
-				sc.clk.advance(stepLimits.IdleTimeout - time.Millisecond)
-				sc.awaitIdleCheck()
+				sc.elapse(stepLimits.IdleTimeout - time.Millisecond)
 				sc.expectOpen(t, "1ms before the idle timeout since the connection opened")
-				sc.deliver(t, stepKeepaliveFrame())
-				// The connection is now older than the idle timeout and was
-				// last heard from at the current reading.
+				sc.deliverInBubble(t, stepKeepaliveFrame())
+				// The count from the opening ends 1ms from now. The frame
+				// moved the deadline to IdleTimeout after this reading.
 				sc.expectIdleBoundary(t, delta)
 			})
 		})

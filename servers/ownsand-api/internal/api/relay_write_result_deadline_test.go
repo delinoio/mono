@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -197,13 +199,18 @@ func (c *writeResultCall) waitStreamClose(t *testing.T) {
 	})
 }
 
-func (c *writeResultCall) waitDone(t *testing.T, within time.Duration) error {
+// waitDone returns the result of the client WriteFile call. It takes a
+// testing.TB so that a test can observe the timeout message with a fake. The
+// watchdog sees only that the client result did not arrive in time, so the
+// message names no phase of the call. A caller that can observe a phase adds
+// it at its own call site.
+func (c *writeResultCall) waitDone(t testing.TB, within time.Duration) error {
 	t.Helper()
 	select {
 	case err := <-c.done:
 		return err
 	case <-time.After(within):
-		t.Fatalf("the WriteFile call is still running %v after the agent answered", within)
+		t.Fatalf("stream %d: timed out after %v waiting for WriteFile to return", c.stream, within)
 		return nil
 	}
 }
@@ -248,6 +255,43 @@ func (c *writeResultCall) requireCallFrames(t *testing.T, want int) {
 	t.Helper()
 	if n, ok := c.callFrames(); !ok || n != want {
 		t.Fatalf("relay_rpc frames = %d (record found: %v), want %d", n, ok, want)
+	}
+}
+
+// fatalRecorder is a testing.TB whose Fatalf records the message and stops the
+// calling goroutine, as the real Fatalf does.
+type fatalRecorder struct {
+	testing.TB
+	message chan string
+}
+
+func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.message <- fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestRelayWriteFileWaitDoneTimeoutMessage(t *testing.T) {
+	t.Parallel()
+	c := &writeResultCall{stream: 7, done: make(chan error)}
+	rec := &fatalRecorder{TB: t, message: make(chan string, 1)}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		c.waitDone(rec, 20*time.Millisecond)
+	}()
+	<-finished
+	select {
+	case msg := <-rec.message:
+		if !strings.Contains(msg, "WriteFile") || !strings.Contains(msg, "timed out after 20ms") {
+			t.Fatalf("watchdog message = %q, want it to report the timeout waiting for WriteFile", msg)
+		}
+		if strings.Contains(msg, "agent answered") {
+			t.Fatalf("watchdog message = %q, must not claim that the agent answered", msg)
+		}
+	default:
+		t.Fatal("waitDone returned without reporting a failure")
 	}
 }
 

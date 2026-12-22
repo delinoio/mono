@@ -25,7 +25,7 @@ const supervisorStartTimeout = 10 * time.Second
 var supervisorSignalTimeout = 5 * time.Second
 
 // supervisorCleanupBudget bounds the supervisor's cleanup of the helper's exec
-// workers: the stop confirmations and the process listing share it. When it
+// workers: the stop confirmations and the process listings share it. When it
 // ends, the supervisor still kills and reaps the helper.
 const supervisorCleanupBudget = helperStopTimeout
 

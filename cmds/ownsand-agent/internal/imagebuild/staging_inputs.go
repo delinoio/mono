@@ -135,12 +135,31 @@ func pathUsesStaging(path string, staging fs.FileInfo) (bool, error) {
 		}
 		target, err := os.Readlink(filepath.FromSlash(entry))
 		if err != nil {
-			if junction {
-				// Other reparse points (for example cloud placeholders) are not
-				// links that os.Readlink can follow; keep the non-link behavior.
+			if !junction {
+				return false, err
+			}
+			surrogate, tagErr := nameSurrogate(filepath.FromSlash(entry))
+			if tagErr != nil {
+				return false, fmt.Errorf("inspect the reparse point %q: %w", filepath.FromSlash(entry), tagErr)
+			}
+			if surrogate {
+				// The entry leads elsewhere and the destination is unknown.
+				// %v keeps the "not found" result of os.Readlink for such a
+				// tag from looking like a missing input.
+				return false, fmt.Errorf("cannot resolve the link %q: %v; select a path without this link", filepath.FromSlash(entry), err)
+			}
+			// Other reparse points (for example cloud placeholders) are
+			// not links. A directory can still hold one, so keep walking.
+			if !info.IsDir() {
 				return false, nil
 			}
-			return false, err
+			dir = entry
+			continue
+		}
+		// A junction can hold an NT path such as \Device\... that Windows
+		// follows. The walk would read it as a path on the current drive.
+		if junction && !filepath.IsAbs(target) {
+			return false, fmt.Errorf("cannot resolve the junction %q with target %q; select a path without this junction", filepath.FromSlash(entry), target)
 		}
 		path = target + "/" + path
 	}

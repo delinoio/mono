@@ -5,8 +5,10 @@ package fcrt
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,16 +24,76 @@ func writeFakeFirecracker(t *testing.T, body string) string {
 	return p
 }
 
-// runFake starts the fake binary through startProcess and waits for it to
+// startFake starts the fake binary through startProcess and waits for it to
 // exit. The fake never opens the API socket, so startProcess itself reports
 // "exited during start"; the log file is what is under test.
+//
+// startProcess assigns v.exited only after the log is open and the process has
+// started. When it returns before that, nothing will ever close the channel,
+// so startFake returns the original error at once instead of waiting for the
+// timeout. Otherwise the wait for v.exited stays, so the supervisor has reaped
+// the process and closed the log before the caller reads it; a timeout then
+// carries the startup error. A fast fake that already exited makes the startup
+// error differ by timing, so callers must not depend on its text.
+func startFake(r *Runtime, v *vm, timeout time.Duration) error {
+	startErr := r.startProcess(context.Background(), v)
+	v.mu.Lock()
+	exited := v.exited
+	v.mu.Unlock()
+	if exited == nil {
+		return fmt.Errorf("firecracker did not start: %w", startErr)
+	}
+	select {
+	case <-exited:
+		return nil
+	case <-time.After(timeout):
+		return fmt.Errorf("fake firecracker did not exit within %v (startProcess error: %v)", timeout, startErr)
+	}
+}
+
+// runFake fails the test when startFake reports an error.
 func runFake(t *testing.T, r *Runtime, v *vm) {
 	t.Helper()
-	_ = r.startProcess(context.Background(), v)
-	select {
-	case <-v.exited:
-	case <-time.After(30 * time.Second):
-		t.Fatal("fake firecracker did not exit")
+	if err := startFake(r, v, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failure before startProcess publishes v.exited is reported at once with
+// its original error. The fixture did not start the fake, so waiting on the
+// nil exit channel could only time out with a misleading message.
+func TestStartFakeReportsPrelaunchFailureImmediately(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-firecracker")
+	for name, tc := range map[string]struct {
+		makeDir  bool
+		wantPart string
+	}{
+		"log open fails":      {makeDir: false, wantPart: logFile},
+		"process start fails": {makeDir: true, wantPart: "start firecracker"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "vm")
+			if tc.makeDir {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := bareRuntime(Options{Binary: missing, VMsDir: t.TempDir()})
+			v := &vm{id: "sbx", dir: dir}
+
+			// A long timeout shows the error did not come from the wait.
+			begin := time.Now()
+			err := startFake(r, v, time.Minute)
+			if err == nil {
+				t.Fatal("startFake succeeded, want the prelaunch error")
+			}
+			if elapsed := time.Since(begin); elapsed > 10*time.Second {
+				t.Fatalf("prelaunch failure took %v to report", elapsed)
+			}
+			if !strings.Contains(err.Error(), tc.wantPart) {
+				t.Fatalf("error = %q, want it to contain the original cause %q", err, tc.wantPart)
+			}
+		})
 	}
 }
 

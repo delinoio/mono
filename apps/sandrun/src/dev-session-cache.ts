@@ -5,6 +5,7 @@ import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   RequestEndReason,
   RequestState,
+  RunnerEndReason,
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
@@ -59,11 +60,18 @@ export function canceledDevSession(request?: {
  * `SESSION_DELETED`. The control plane answers `DELETING` until the sandbox is
  * gone and the runner is already `DELETING` when the session has ended, so
  * either state tells that the session cannot be active.
+ *
+ * A runner that was already terminal for a reason other than a user deletion
+ * (for example `SANDBOX_ENDED`) ended the session on its own. The session is
+ * `ENDED` with an unspecified reason, because the response does not tell why
+ * the session ended. The list refetch that follows reads the authoritative
+ * reason, such as `SESSION_TTL_EXPIRED`.
  */
 export function deletedRunnerDevSession(runner?: {
   requestId: string;
   kind: WorkloadKind;
   state: RunnerState;
+  endReason?: RunnerEndReason;
   endedAt?: Timestamp;
 }): EndedDevSession | undefined {
   if (
@@ -75,10 +83,16 @@ export function deletedRunnerDevSession(runner?: {
   ) {
     return undefined;
   }
+  const deletedByUser =
+    runner.endReason === undefined ||
+    runner.endReason === RunnerEndReason.UNSPECIFIED ||
+    runner.endReason === RunnerEndReason.DELETED_BY_USER;
   return {
     devSessionId: runner.requestId,
     state: RequestState.ENDED,
-    endReason: RequestEndReason.SESSION_DELETED,
+    endReason: deletedByUser
+      ? RequestEndReason.SESSION_DELETED
+      : RequestEndReason.UNSPECIFIED,
     endedAt: runner.endedAt,
   };
 }
@@ -137,8 +151,8 @@ function endDevSession(
  * Dev Sessions lists of an organization, before the lists refetch. A list that
  * shows ended sessions marks the session terminal, so it shows no active state
  * and no Delete action. A list that omits ended sessions drops that row. Other
- * rows, filters and pages stay as they are, and a list that does not hold the
- * session is untouched. An error or a pending read of the lists keeps this
+ * rows, filters and pages stay as they are, and a list that holds no matching
+ * active row keeps its data, error and timestamp. An error or a pending read of the lists keeps this
  * result on screen until a refetch replaces it.
  */
 export async function endCachedDevSession(
@@ -160,10 +174,18 @@ export async function endCachedDevSession(
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
     queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
       query.queryKey,
-      (data) =>
-        data === undefined
-          ? data
-          : endDevSession(data, ended, listsEndedSessions(query.queryKey)),
+      (data) => {
+        if (data === undefined) return undefined;
+        const next = endDevSession(
+          data,
+          ended,
+          listsEndedSessions(query.queryKey),
+        );
+        // Returning `undefined` skips the write. A write with unchanged data
+        // would still turn an error state into success, clear the error and
+        // advance `dataUpdatedAt` in a list that holds no matching active row.
+        return next === data ? undefined : next;
+      },
     );
   }
 }

@@ -351,7 +351,7 @@ describe("search", () => {
       const textbox = screen.getByRole("combobox", label, { exact: true });
       await expect(textbox).toBeFocused();
       await textbox.fill(query);
-      await expect(screen.getByRole("link", new RegExp(title))).toBeVisible();
+      await expect(screen.getByRole("option", new RegExp(title))).toBeVisible();
     });
   }
 });
@@ -868,6 +868,52 @@ describe("languages", () => {
     await expect(
       screen.getByRole("link", "English", { exact: true }),
     ).toHaveAttribute("href", "/");
+  });
+
+  // A link activation that opens another tab leaves the current page in
+  // place, so the medium popup must stay open. A same-tab click closes it.
+  test("keeps the medium popup open for a modified language link click", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 800 });
+    await app.open("/ko/");
+    await browser.mouse.move(10, 200);
+
+    const navigation = screen.getByRole("button", "탐색 메뉴", {
+      exact: true,
+    });
+    const languages = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+    await expect(navigation).toHaveAttribute("aria-expanded", "true");
+    await languages.click();
+    await expect(english).toBeVisible();
+
+    // Control and Shift open the link in a new tab or window on every
+    // platform. Meta does so only on macOS, where it is the platform modifier,
+    // so a Linux run does not cover it. The current tab keeps its page.
+    for (const modifier of ["Control", "Shift"]) {
+      await browser.keyboard.down(modifier);
+      await english.click();
+      await browser.keyboard.up(modifier);
+
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+      await expect(english).toBeVisible();
+      await expect(browser).toHaveURL("/ko/");
+    }
+
+    await english.click();
+    await expect(browser).toHaveURL("/");
+    await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+    await expect(
+      screen.getByRole("button", "Navigation menu", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 });
 
@@ -1411,6 +1457,48 @@ describe("compact navigation focus", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
 
+  test("opens the medium navigation with the keyboard after a canceled touch", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    await expect(trigger).toBeVisible();
+
+    // A canceled touch produces no click, so it must not leave state behind
+    // for the next keyboard activation.
+    const cancelTouch = () =>
+      browser.evaluate((selector) => {
+        const button = document.querySelector(selector);
+        if (!button) throw new Error(`Missing ${selector}`);
+        for (const type of ["pointerdown", "pointercancel"]) {
+          button.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerType: "touch" }),
+          );
+        }
+        return null;
+      }, mediumTrigger);
+
+    for (const key of ["Enter", "Space"]) {
+      await trigger.focus();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await cancelTouch();
+      await browser.keyboard.press("Escape");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(trigger).toBeFocused();
+
+      await browser.keyboard.press(key);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await browser.keyboard.press("Escape");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   test("keeps the medium navigation open after hover and a mouse click", async ({
     app,
     browser,
@@ -1453,12 +1541,203 @@ describe("compact navigation focus", () => {
   });
 });
 
+// Reject only the Rspress appearance key, as a full or blocked storage does.
+// Other keys keep working. The browser runs this function in the page, so it
+// cannot use anything from this module.
+function rejectAppearanceWrites() {
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key: string, value: string) {
+    if (key === "rspress-theme-appearance") {
+      throw new DOMException("quota exceeded", "QuotaExceededError");
+    }
+    return setItem.call(this, key, value);
+  };
+}
+
+// The queries of the `screen` fixture, whose type the web package does not
+// export under its own name.
+type Screen = Pick<
+  ReturnType<WebFixtures["browser"]["frameLocator"]>,
+  "getByRole"
+>;
+
+// Return the toggle that a visitor can operate. Compact widths have it inside
+// a navigation menu, which this opens with its `menu` trigger.
+async function openAppearanceToggle(
+  browser: WebFixtures["browser"],
+  screen: Screen,
+  menu: string | null,
+) {
+  if (menu) {
+    const trigger = browser.locator(menu);
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  }
+  const toggle = screen.getByRole("button", "Theme", { exact: true });
+  await expect(toggle).toBeVisible();
+  return toggle;
+}
+
+// Check the document and every mounted toggle, the hidden ones too, so a
+// stale desktop or compact control cannot pass behind the visible one.
+async function expectEveryToggle(
+  browser: WebFixtures["browser"],
+  dark: boolean,
+) {
+  await expect
+    .poll(() =>
+      browser.evaluate(() => ({
+        dark: document.documentElement.classList.contains("rp-dark"),
+        pressed: [
+          ...new Set(
+            Array.from(
+              document.querySelectorAll("button.rp-switch-appearance"),
+              (button) => button.getAttribute("aria-pressed"),
+            ),
+          ),
+        ],
+      })),
+    )
+    .toEqual({ dark, pressed: [String(dark)] });
+}
+
+// Chromium reports a changed media query in a later frame. A second emulation
+// can overtake the report of the first one, and the page then sees no change.
+// Wait until the page has received the preference. This is for a change that
+// leaves the document and the toggles as they are, so nothing else shows it.
+async function emulatePreference(
+  browser: WebFixtures["browser"],
+  colorScheme: "light" | "dark",
+) {
+  await browser.evaluate(() => {
+    window
+      .matchMedia("(prefers-color-scheme: dark)")
+      .addEventListener("change", (event) => {
+        document.documentElement.dataset.preference = event.matches
+          ? "dark"
+          : "light";
+      });
+    return null;
+  });
+  await browser.emulateMedia({ colorScheme });
+  await expect
+    .poll(() =>
+      browser.evaluate(
+        () => document.documentElement.dataset.preference ?? null,
+      ),
+    )
+    .toBe(colorScheme);
+}
+
 describe("appearance switch", () => {
-  for (const { width, menu } of [
+  const widths = [
     { width: 375, menu: ".rp-nav-hamburger__sm" },
     { width: 1024, menu: ".rp-nav-hamburger__md" },
     { width: 1281, menu: null },
-  ]) {
+  ];
+
+  for (const { width, menu } of widths) {
+    test(`keeps the appearance in sync when storage rejects writes at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await browser.addInitScript(rejectAppearanceWrites);
+      await app.open("/");
+      let toggle = await openAppearanceToggle(browser, screen, menu);
+      await expectEveryToggle(browser, false);
+
+      for (const dark of [true, false, true]) {
+        await toggle.click();
+        await expectEveryToggle(browser, dark);
+      }
+      expect(
+        await browser.evaluate(() =>
+          window.localStorage.getItem("rspress-theme-appearance"),
+        ),
+      ).toBeNull();
+
+      await browser.reload();
+      toggle = await openAppearanceToggle(browser, screen, menu);
+      await expectEveryToggle(browser, false);
+    });
+
+    test(`follows a system preference change after two presses at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await app.open("/");
+      const toggle = await openAppearanceToggle(browser, screen, menu);
+      await expectEveryToggle(browser, false);
+
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+      await toggle.click();
+      await expectEveryToggle(browser, false);
+
+      await browser.emulateMedia({ colorScheme: "dark" });
+      await expectEveryToggle(browser, true);
+      await toggle.click();
+      await expectEveryToggle(browser, false);
+    });
+
+    test(`drops a rejected selection when the system preference changes at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await browser.addInitScript(rejectAppearanceWrites);
+      await app.open("/");
+      const toggle = await openAppearanceToggle(browser, screen, menu);
+      await expectEveryToggle(browser, false);
+
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+      await emulatePreference(browser, "dark");
+      await expectEveryToggle(browser, true);
+      // The preference returns to the value that the selection replaced. The
+      // earlier selection must not return with it.
+      await browser.emulateMedia({ colorScheme: "light" });
+      await expectEveryToggle(browser, false);
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+    });
+  }
+
+  test("follows the appearance that another tab selects", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1281, height: 900 });
+    await browser.emulateMedia({ colorScheme: "light" });
+    await app.open("/");
+    const toggle = await openAppearanceToggle(browser, screen, null);
+    const [first] = browser.tabs();
+    await expectEveryToggle(browser, false);
+    await toggle.click();
+    await expectEveryToggle(browser, true);
+
+    await browser.newTab();
+    await app.open("/");
+    await expectEveryToggle(browser, true);
+    await toggle.click();
+    await expectEveryToggle(browser, false);
+
+    await first!.activate();
+    await expectEveryToggle(browser, false);
+    await toggle.click();
+    await expectEveryToggle(browser, true);
+  });
+
+  for (const { width, menu } of widths) {
     for (const { route, label, colorScheme } of [
       { route: "/", label: "Theme", colorScheme: "light" },
       { route: "/ko/", label: "테마", colorScheme: "dark" },

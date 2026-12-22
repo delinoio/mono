@@ -319,15 +319,104 @@ func TestProbeMacOSImageReportsInstalledGenerationAndModel(t *testing.T) {
 	}
 }
 
+// lockReleaser is the part of images.Lock that a fixture needs to give up a
+// lock it acquired.
+type lockReleaser interface{ Release() error }
+
+// ownedLock is a lock that a test fixture holds. holdLock registers a cleanup
+// right after the fixture acquires the lock, so a t.Fatalf before the explicit
+// release cannot leave the lock file open. release clears the ownership before
+// it calls Release, so the cleanup never releases the same handle twice, even
+// when the explicit Release returns an error.
+type ownedLock struct {
+	lock lockReleaser
+}
+
+func holdLock(t testing.TB, lock lockReleaser) *ownedLock {
+	t.Helper()
+	owned := &ownedLock{lock: lock}
+	t.Cleanup(func() {
+		if err := owned.release(); err != nil {
+			t.Errorf("release the fixture lock: %v", err)
+		}
+	})
+	return owned
+}
+
+func (o *ownedLock) release() error {
+	lock := o.lock
+	o.lock = nil
+	if lock == nil {
+		return nil
+	}
+	return lock.Release()
+}
+
+type countingReleaser struct {
+	calls int
+	err   error
+}
+
+func (r *countingReleaser) Release() error {
+	r.calls++
+	return r.err
+}
+
+func TestOwnedLockReleasesOnceWhenTheFixtureEndsEarly(t *testing.T) {
+	t.Parallel()
+	stub := &countingReleaser{}
+	// The subtest returns before its explicit release, as a first-probe
+	// failure does; its cleanup runs when the subtest ends.
+	t.Run("early exit", func(t *testing.T) {
+		holdLock(t, stub)
+		if stub.calls != 0 {
+			t.Fatalf("release calls while the fixture holds the lock = %d, want 0", stub.calls)
+		}
+	})
+	if stub.calls != 1 {
+		t.Fatalf("release calls after the fixture ended early = %d, want 1", stub.calls)
+	}
+}
+
+func TestOwnedLockReleasesOnceAfterAnExplicitRelease(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "release succeeds"},
+		{name: "release fails", err: errors.New("close failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &countingReleaser{err: tc.err}
+			var owned *ownedLock
+			t.Run("fixture", func(t *testing.T) {
+				owned = holdLock(t, stub)
+				if err := owned.release(); !errors.Is(err, tc.err) {
+					t.Fatalf("explicit release error = %v, want %v", err, tc.err)
+				}
+			})
+			if stub.calls != 1 {
+				t.Fatalf("release calls after the explicit release and cleanup = %d, want 1", stub.calls)
+			}
+			if err := owned.release(); err != nil || stub.calls != 1 {
+				t.Fatalf("repeat release = %v with %d calls, want no error and 1 call", err, stub.calls)
+			}
+		})
+	}
+}
+
 func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	t.Parallel()
 	base := filepath.Join(t.TempDir(), images.MacOSDir)
 	// An install that ended between its renames: only the backup is complete.
 	writeMacOSGeneration(t, images.OldDir(base), "A", 1, 2048, 1)
-	build, err := images.TryLock(base)
+	lock, err := images.TryLock(base)
 	if err != nil {
 		t.Fatal(err)
 	}
+	build := holdLock(t, lock)
 	got := probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
 	if got.state != images.ProbeDeferred || !errors.Is(got.cause, images.ErrLocked) || got.model != nil {
 		t.Fatalf("probe while a builder holds the build lock = %+v, want deferred with ErrLocked and no model", got)
@@ -335,7 +424,7 @@ func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	if !strings.Contains(got.detail, "not sampled") {
 		t.Errorf("detail = %q, want the not-sampled text", got.detail)
 	}
-	if err := build.Release(); err != nil {
+	if err := build.release(); err != nil {
 		t.Fatal(err)
 	}
 	got = probeMacOSImage(t.Context(), base, supportAnyMacOSModel)

@@ -49,12 +49,28 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 		}
 	}()
 
+	// The cancellation helper arms its short wait only after it observes
+	// contention, so a slow start cannot cancel it before the lock attempt.
+	// Until then, the longer readiness wait bounds it.
+	cancelWhileContended := wait == isoCancellationWait
+	deadline := wait
+	if cancelWhileContended {
+		deadline = isoReadinessWait
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
+
+	contended := false
 	retry := retryRequested
 	report := isoContentionReport
 	onContention := func() {
 		if report != "" {
 			fmt.Println(report)
 			report = ""
+		}
+		if cancelWhileContended && !contended {
+			contended = true
+			time.AfterFunc(wait, cancel)
 		}
 		select {
 		case <-retry:
@@ -65,8 +81,6 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
 	lock := func(ctx context.Context, path string) (func(), error) {
 		return lockWindowsISOWithContention(ctx, path, onContention)
 	}
@@ -81,10 +95,16 @@ func TestMountISOWindowsProcessHelper(t *testing.T) {
 			fmt.Println("query")
 		}
 		return run(ctx, script, env...)
-	}, lock)
-	if errors.Is(err, context.DeadlineExceeded) && wait == isoCancellationWait {
-		fmt.Println("canceled")
-		return
+	}, lock, isoSettle{logger: lockTestLogger()})
+	if cancelWhileContended {
+		if contended && errors.Is(err, context.Canceled) {
+			fmt.Println("canceled")
+			return
+		}
+		if !contended && errors.Is(err, context.DeadlineExceeded) {
+			fmt.Printf("no ISO lock contention within %s\n", isoReadinessWait)
+		}
+		t.Fatalf("the cancellation helper was not canceled while contended: err = %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +135,10 @@ type isoProcess struct {
 	lines <-chan string
 }
 
-const isoCancellationWait = 500 * time.Millisecond
+const (
+	isoCancellationWait = 500 * time.Millisecond
+	isoReadinessWait    = time.Minute
+)
 
 // isoPipes holds both ends of the helper process's stdin and stdout pipes.
 type isoPipes struct {
@@ -276,7 +299,7 @@ func TestMountISOWindowsSerializesProcesses(t *testing.T) {
 		}
 		return host.run(ctx, script, env...)
 	}
-	first, err := mountISOWith(ctx, path, run, lock)
+	first, err := mountISOWith(ctx, path, run, lock, isoSettle{logger: lockTestLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +350,7 @@ func TestMountISOWindowsLeavesPreAttachedMediaAttached(t *testing.T) {
 	path := filepath.Join(dir, "Windows Media.iso")
 	ctx := testContext(t)
 	host := &fakeISOHost{attached: true}
-	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir, nil))
+	m, err := mountISOWith(ctx, path, host.run, fixtureISOLocker(dir, nil), isoSettle{logger: lockTestLogger()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +376,7 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testContext(t)
-	first, err := mountISO(ctx, path)
+	first, err := mountISO(ctx, path, lockTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +419,7 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 	if err := fixture.attach(ctx); err != nil {
 		t.Fatal(err)
 	}
-	preAttached, err := mountISO(ctx, path)
+	preAttached, err := mountISO(ctx, path, lockTestLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

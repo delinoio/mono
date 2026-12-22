@@ -33,12 +33,22 @@ type Fake struct {
 	OutpostID   string
 	OutpostName string
 
-	mu             sync.Mutex
-	closing        bool
+	mu      sync.Mutex
+	closing bool
+	// done is closed once by close so that a handler waiting in sleep, which
+	// has not registered a stream yet, still ends. doneOnce makes repeated
+	// cleanup safe. The fake creates done lazily, so a Fake literal built
+	// without New works too. The fake's mu guards done.
+	done           chan struct{}
+	doneOnce       sync.Once
 	entries        map[string]*entry
 	order          []string
 	streams        map[int]*stream
 	nextWatchReady <-chan struct{}
+	// beforeGateWait, when set by a test of this package, runs in a watch
+	// handler after the stream is registered and before it waits at its gate,
+	// so the test can order a gate release and a stream end ahead of the wait.
+	beforeGateWait func()
 	nextID         int
 	// seq counts announced events; eventLog keeps them so that a watch opened
 	// with a list cursor replays the events announced after that list.
@@ -137,12 +147,24 @@ func (f *Fake) close() {
 	f.closing = true
 	f.endStreamsLocked()
 	gates := f.lookupGates
+	done := f.doneLocked()
 	f.mu.Unlock()
+	// Delayed scripted responses wait outside the stream list, so they end
+	// on this fake-wide signal, not on a stream's stop channel.
+	f.doneOnce.Do(func() { close(done) })
 	// A lookup held at a gate would keep Server.Close waiting.
 	for _, g := range gates {
 		g.Release()
 	}
 	f.Server.Close()
+}
+
+// doneLocked returns the fake-wide shutdown channel. The caller holds f.mu.
+func (f *Fake) doneLocked() chan struct{} {
+	if f.done == nil {
+		f.done = make(chan struct{})
+	}
+	return f.done
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -382,6 +404,7 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	backlog := f.replayLocked(cursor)
 	ready := f.nextWatchReady
 	f.nextWatchReady = nil
+	beforeGateWait := f.beforeGateWait
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
@@ -394,11 +417,21 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	if fl != nil {
 		fl.Flush()
 	}
+	if beforeGateWait != nil {
+		beforeGateWait()
+	}
 	if ready != nil {
 		select {
 		case <-ready:
 		case <-st.stop:
-			return
+			// A gate that opened before the stream ended still delivers the
+			// backlog and the queue. Select picks at random when both channels
+			// are ready, so look at the gate again.
+			select {
+			case <-ready:
+			default:
+				return
+			}
 		case <-r.Context().Done():
 			return
 		}
@@ -585,9 +618,15 @@ func (f *Fake) sleep(r *http.Request, d time.Duration) {
 	if d <= 0 {
 		return
 	}
+	f.mu.Lock()
+	done := f.doneLocked()
+	f.mu.Unlock()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
-	case <-time.After(d):
+	case <-timer.C:
 	case <-r.Context().Done():
+	case <-done:
 	}
 }
 

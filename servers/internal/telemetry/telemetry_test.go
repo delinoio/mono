@@ -24,9 +24,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -43,6 +48,18 @@ func clearResourceEnv(t *testing.T) {
 }
 
 func noEnv(string) (string, bool) { return "", false }
+
+// withoutSentryDSN is the environment lookup of the OTLP fixtures. It reads the
+// real environment but reports SENTRY_DSN as absent, so that a developer's
+// error-reporting DSN, valid or malformed, cannot make New fail before the
+// fixture exports metrics and logs. The error-reporting fixtures configure
+// their own DSN through dsnEnv.
+func withoutSentryDSN(name string) (string, bool) {
+	if name == EnvSentryDSN {
+		return "", false
+	}
+	return os.LookupEnv(name)
+}
 
 func scrape(t *testing.T, tel *Telemetry) string {
 	t.Helper()
@@ -146,6 +163,73 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 	}
 }
 
+// checkPrometheusFamilies parses a text exposition and checks the exact
+// families that TestPrometheusNames records. A substring search would accept a
+// prefixed name or a changed type.
+func checkPrometheusFamilies(exposition string) error {
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(strings.NewReader(exposition))
+	if err != nil {
+		return fmt.Errorf("parse exposition: %w", err)
+	}
+	var errs []error
+	if f := families["test_events_total"]; f == nil {
+		errs = append(errs, errors.New("no test_events_total family"))
+	} else {
+		if got := f.GetType().String(); got != "COUNTER" {
+			errs = append(errs, fmt.Errorf("test_events_total type = %s, want COUNTER", got))
+		}
+		if got := f.GetHelp(); got != "Events." {
+			errs = append(errs, fmt.Errorf("test_events_total help = %q, want %q", got, "Events."))
+		}
+		if m := f.GetMetric(); len(m) != 1 || len(m[0].GetLabel()) != 1 ||
+			m[0].GetLabel()[0].GetName() != "kind" || m[0].GetLabel()[0].GetValue() != "a" ||
+			m[0].GetCounter().GetValue() != 2 {
+			errs = append(errs, fmt.Errorf("test_events_total samples = %v, want kind=\"a\" with value 2", m))
+		}
+	}
+	if f := families["test_lag_seconds"]; f == nil {
+		errs = append(errs, errors.New("no test_lag_seconds family"))
+	} else if got := f.GetType().String(); got != "GAUGE" {
+		errs = append(errs, fmt.Errorf("test_lag_seconds type = %s, want GAUGE", got))
+	} else if m := f.GetMetric(); len(m) != 1 || len(m[0].GetLabel()) != 0 || m[0].GetGauge().GetValue() != 1.5 {
+		errs = append(errs, fmt.Errorf("test_lag_seconds samples = %v, want one unlabeled value 1.5", m))
+	}
+	return errors.Join(errs...)
+}
+
+func TestCheckPrometheusFamilies(t *testing.T) {
+	const counter = "# HELP test_events_total Events.\n# TYPE test_events_total counter\ntest_events_total{kind=\"a\"} 2\n"
+	for _, tc := range []struct {
+		name  string
+		gauge string
+		want  string
+	}{
+		{name: "expected", gauge: "# TYPE test_lag_seconds gauge\ntest_lag_seconds 1.5\n"},
+		{
+			name:  "prefixed gauge name",
+			gauge: "# TYPE prefixed_test_lag_seconds gauge\nprefixed_test_lag_seconds 1.5\n",
+			want:  "no test_lag_seconds family",
+		},
+		{
+			name:  "different gauge type",
+			gauge: "# TYPE test_lag_seconds counter\ntest_lag_seconds 1.5\n",
+			want:  "test_lag_seconds type = COUNTER, want GAUGE",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkPrometheusFamilies(counter + tc.gauge)
+			var got string
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("checkPrometheusFamilies = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a
 // _total suffix on counters, a unit suffix, no scope labels, and the Go
 // runtime metrics.
@@ -168,10 +252,11 @@ func TestPrometheusNames(t *testing.T) {
 	gauge.Record(ctx, 1.5)
 
 	body := scrape(t, tel)
-	for _, want := range []string{`test_events_total{kind="a"} 2`, `test_lag_seconds 1.5`, `go_goroutine_count`, `# HELP test_events_total Events.`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("metrics lack %q:\n%s", want, body)
-		}
+	if err := checkPrometheusFamilies(body); err != nil {
+		t.Errorf("%v:\n%s", err, body)
+	}
+	if !strings.Contains(body, "go_goroutine_count") {
+		t.Errorf("metrics lack go_goroutine_count:\n%s", body)
 	}
 	if strings.Contains(body, "otel_scope_name") {
 		t.Errorf("metrics have scope labels:\n%s", body)
@@ -299,7 +384,7 @@ func TestOTLPExport(t *testing.T) {
 	t.Setenv(EnvOTLPEndpoint, srv.URL)
 
 	var out bytes.Buffer
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +528,7 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 
 			ctx := context.Background()
 			var out bytes.Buffer
-			tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo})
+			tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -596,7 +681,7 @@ func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
 		srv := httptest.NewServer(collector)
 		defer srv.Close()
 		t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics")
-		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -677,6 +762,93 @@ func shutdownCollector(t *testing.T, path string, handler http.Handler) (string,
 	return srv.URL + path, arrived, release
 }
 
+// Failures of the shutdown fixture itself, as opposed to the errors that the
+// shutdown under test returns.
+var (
+	errFixtureArrival  = errors.New("OTLP shutdown requests did not both arrive in time")
+	errFixtureStuck    = errors.New("shutdown did not return before the fixture deadline")
+	errFixtureTeardown = errors.New("shutdown did not return during fixture teardown")
+)
+
+// shutdownFixture is one bounded run of a shutdown against two collectors.
+type shutdownFixture struct {
+	shutdown       func(context.Context) error
+	metricsArrived <-chan struct{}
+	logsArrived    <-chan struct{}
+	releaseMetrics func()
+	releaseLogs    func()
+	// releaseLogsOnArrival lets the log collector respond after both requests
+	// arrive.
+	releaseLogsOnArrival bool
+
+	arrivalTimeout  time.Duration
+	shutdownTimeout time.Duration
+	// completionGrace is how long past the shutdown deadline, and how long in
+	// teardown, the fixture waits for shutdown to return. It does not depend on
+	// the shutdown honoring its context.
+	completionGrace time.Duration
+}
+
+// run returns the error of the shutdown and, separately, the failure of the
+// fixture. Every wait is bounded, so a shutdown that never returns cannot hold
+// up the test. Teardown cancels the shutdown context and releases both
+// collectors.
+func (f shutdownFixture) run(parent context.Context) (shutdownErr, fixtureErr error) {
+	start := time.Now()
+	ctx, cancel := context.WithDeadline(parent, start.Add(f.shutdownTimeout))
+	arrivalDeadline := start.Add(f.arrivalTimeout)
+	arrivalTimer := time.NewTimer(time.Until(arrivalDeadline))
+	defer arrivalTimer.Stop()
+	// Buffered, so that a shutdown that returns late does not block.
+	result := make(chan error, 1)
+	go func() { result <- f.shutdown(ctx) }()
+	returned := false
+	defer func() {
+		cancel()
+		f.releaseMetrics()
+		f.releaseLogs()
+		if returned {
+			return
+		}
+		select {
+		case shutdownErr = <-result:
+		case <-time.After(f.completionGrace):
+			fixtureErr = errors.Join(fixtureErr, fmt.Errorf("%w: still running after %v", errFixtureTeardown, f.completionGrace))
+		}
+	}()
+
+	metricsArrived, logsArrived := f.metricsArrived, f.logsArrived
+	for metricsArrived != nil || logsArrived != nil {
+		select {
+		case <-metricsArrived:
+			metricsArrived = nil
+		case <-logsArrived:
+			logsArrived = nil
+		case <-arrivalTimer.C:
+			return nil, fmt.Errorf("%w: waited %v (metrics arrived: %t, logs arrived: %t)",
+				errFixtureArrival, f.arrivalTimeout, metricsArrived == nil, logsArrived == nil)
+		}
+	}
+	// A ready arrival channel can win the select after the timer fires.
+	if !time.Now().Before(arrivalDeadline) {
+		return nil, fmt.Errorf("%w: both arrived after %v", errFixtureArrival, f.arrivalTimeout)
+	}
+	if f.releaseLogsOnArrival {
+		f.releaseLogs()
+	}
+	limit := f.shutdownTimeout + f.completionGrace
+	select {
+	case shutdownErr = <-result:
+		returned = true
+	case <-time.After(time.Until(start.Add(limit))):
+		return nil, fmt.Errorf("%w: still running %v after the start with a %v deadline", errFixtureStuck, limit, f.shutdownTimeout)
+	}
+	if elapsed := time.Since(start); elapsed > limit {
+		fixtureErr = fmt.Errorf("%w: took %v with a %v deadline", errFixtureStuck, elapsed, f.shutdownTimeout)
+	}
+	return shutdownErr, fixtureErr
+}
+
 // shutdownWithCollectors holds both responses while it checks for concurrent
 // export. After both requests arrive, it lets a healthy log collector respond.
 func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
@@ -704,7 +876,7 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 	t.Setenv(EnvOTLPLogsEndpoint, logsURL)
 
 	ctx := t.Context()
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -712,46 +884,76 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 	counter.Add(ctx, 1)
 	tel.Logger.Info("queued")
 
-	start := time.Now()
-	shutdownCtx, cancel := context.WithDeadline(ctx, start.Add(shutdownTimeout))
-	arrivalDeadline := start.Add(arrivalTimeout)
-	arrivalTimer := time.NewTimer(time.Until(arrivalDeadline))
-	defer arrivalTimer.Stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		err = tel.Shutdown(shutdownCtx)
-	}()
-	defer func() {
-		cancel()
-		releaseMetrics()
-		releaseLogs()
-		<-done
-	}()
-
-	for metricsArrived != nil || logsArrived != nil {
-		select {
-		case <-metricsArrived:
-			metricsArrived = nil
-		case <-logsArrived:
-			logsArrived = nil
-		case <-arrivalTimer.C:
-			t.Fatalf("OTLP shutdown requests did not both arrive within %v (metrics arrived: %t, logs arrived: %t)",
-				arrivalTimeout, metricsArrived == nil, logsArrived == nil)
-		}
-	}
-	// A ready arrival channel can win the select after the timer fires.
-	if !time.Now().Before(arrivalDeadline) {
-		t.Fatalf("both OTLP shutdown requests must arrive within %v", arrivalTimeout)
-	}
-	if logHandler != nil {
-		releaseLogs()
-	}
-	<-done
-	if elapsed := time.Since(start); elapsed > shutdownTimeout+2*time.Second {
-		t.Errorf("Shutdown took %v with a %v deadline", elapsed, shutdownTimeout)
+	err, fixtureErr := shutdownFixture{
+		shutdown:             tel.Shutdown,
+		metricsArrived:       metricsArrived,
+		logsArrived:          logsArrived,
+		releaseMetrics:       releaseMetrics,
+		releaseLogs:          releaseLogs,
+		releaseLogsOnArrival: logHandler != nil,
+		arrivalTimeout:       arrivalTimeout,
+		shutdownTimeout:      shutdownTimeout,
+		completionGrace:      2 * time.Second,
+	}.run(ctx)
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
 	}
 	return err
+}
+
+// TestShutdownFixtureBoundsStuckShutdown checks that the fixture diagnoses a
+// shutdown that ignores its context, both when the collector requests arrive
+// and when they do not.
+func TestShutdownFixtureBoundsStuckShutdown(t *testing.T) {
+	arrived := make(chan struct{})
+	close(arrived)
+	for _, tc := range []struct {
+		name    string
+		arrived <-chan struct{}
+		want    error
+	}{
+		{"after arrival", arrived, errFixtureStuck},
+		{"after arrival timeout", nil, errFixtureArrival},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unblock := make(chan struct{})
+			t.Cleanup(func() { close(unblock) })
+			// A nil channel would count as already arrived, so the missing
+			// request is a channel that never closes.
+			requests := tc.arrived
+			if requests == nil {
+				requests = make(chan struct{})
+			}
+			var shutdownCtx context.Context
+			started := make(chan struct{})
+			var metricsReleased, logsReleased bool
+			_, fixtureErr := shutdownFixture{
+				shutdown: func(ctx context.Context) error {
+					shutdownCtx = ctx
+					close(started)
+					<-unblock
+					return nil
+				},
+				metricsArrived:  requests,
+				logsArrived:     requests,
+				releaseMetrics:  func() { metricsReleased = true },
+				releaseLogs:     func() { logsReleased = true },
+				arrivalTimeout:  100 * time.Millisecond,
+				shutdownTimeout: 200 * time.Millisecond,
+				completionGrace: 100 * time.Millisecond,
+			}.run(t.Context())
+			if !errors.Is(fixtureErr, tc.want) || !errors.Is(fixtureErr, errFixtureTeardown) {
+				t.Errorf("fixture error = %v, want %q and %q", fixtureErr, tc.want, errFixtureTeardown)
+			}
+			if !metricsReleased || !logsReleased {
+				t.Errorf("released: metrics %t, logs %t", metricsReleased, logsReleased)
+			}
+			<-started
+			if shutdownCtx.Err() == nil {
+				t.Error("the shutdown context is still live after the fixture returned")
+			}
+		})
+	}
 }
 
 // TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
@@ -785,6 +987,60 @@ func TestShutdownReportsBothExportErrors(t *testing.T) {
 	}
 }
 
+// failingMetricExporter is a metric exporter whose Shutdown returns err.
+type failingMetricExporter struct{ err error }
+
+func (failingMetricExporter) Temporality(k sdkmetric.InstrumentKind) metricdata.Temporality {
+	return sdkmetric.DefaultTemporalitySelector(k)
+}
+
+func (failingMetricExporter) Aggregation(k sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(k)
+}
+func (failingMetricExporter) Export(context.Context, *metricdata.ResourceMetrics) error { return nil }
+func (failingMetricExporter) ForceFlush(context.Context) error                          { return nil }
+func (e failingMetricExporter) Shutdown(context.Context) error                          { return e.err }
+
+// failingLogProcessor is a log processor whose Shutdown returns err.
+type failingLogProcessor struct{ err error }
+
+func (failingLogProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+func (failingLogProcessor) OnEmit(context.Context, *sdklog.Record) error           { return nil }
+func (failingLogProcessor) ForceFlush(context.Context) error                       { return nil }
+func (p failingLogProcessor) Shutdown(context.Context) error                       { return p.err }
+
+// missingExportErrors returns an error when err does not wrap both exporter
+// failures, in any order.
+func missingExportErrors(err, metricsErr, logsErr error) error {
+	if !errors.Is(err, metricsErr) || !errors.Is(err, logsErr) {
+		return fmt.Errorf("Shutdown error = %v, want both %q and %q", err, metricsErr, logsErr)
+	}
+	return nil
+}
+
+// TestShutdownReportsDistinctExportErrors checks that the failure of each
+// provider reaches the joined error, which the shared deadline error of
+// TestShutdownReportsBothExportErrors cannot tell apart.
+func TestShutdownReportsDistinctExportErrors(t *testing.T) {
+	metricsErr := errors.New("synthetic metrics export failure")
+	logsErr := errors.New("synthetic logs export failure")
+	tel := &Telemetry{
+		meterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(
+			sdkmetric.NewPeriodicReader(failingMetricExporter{err: metricsErr}))),
+		loggerProvider: sdklog.NewLoggerProvider(sdklog.WithProcessor(failingLogProcessor{err: logsErr})),
+		failureLogger:  slog.New(slog.DiscardHandler),
+	}
+	if err := missingExportErrors(tel.Shutdown(t.Context()), metricsErr, logsErr); err != nil {
+		t.Error(err)
+	}
+	// The assertion rejects one failure that appears twice.
+	for _, duplicate := range []error{metricsErr, logsErr} {
+		if missingExportErrors(errors.Join(duplicate, duplicate), metricsErr, logsErr) == nil {
+			t.Errorf("the assertion accepts %q twice", duplicate)
+		}
+	}
+}
+
 // TestShutdownWithoutLogExport checks that Shutdown works when only metrics
 // are exported, so that there is no logger provider.
 func TestShutdownWithoutLogExport(t *testing.T) {
@@ -796,7 +1052,7 @@ func TestShutdownWithoutLogExport(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics") // signal-specific endpoints are used as given
 
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -849,7 +1105,7 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		}
 	})
 	isolateErrorRoute(t)
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out})
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,6 +1180,8 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "X-Inherited=metrics")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Inherited=logs")
 	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+	// A malformed inherited DSN must neither fail New nor enable error reports.
+	t.Setenv(EnvSentryDSN, "not-a-dsn")
 	clearOTLPEnv(t)
 
 	ctx := context.Background()
@@ -932,9 +1190,12 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(EnvOTLPEndpoint, srv.URL)
 
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if tel.ErrorReports {
+		t.Error("ErrorReports = true with an inherited SENTRY_DSN, want false")
 	}
 	counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
 	counter.Add(ctx, 1)
@@ -1050,7 +1311,7 @@ func TestConcurrentShutdownHonorsEachCallersDeadline(t *testing.T) {
 	metricsURL, arrived, release := shutdownCollector(t, "/v1/metrics", collector)
 	t.Setenv(EnvOTLPMetricsEndpoint, metricsURL)
 
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}

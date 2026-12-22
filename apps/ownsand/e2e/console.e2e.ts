@@ -534,6 +534,13 @@ describe("sandboxes", () => {
     screen,
     browser,
   }) => {
+    // Stop the clock that React Query reads, so cached device queries never
+    // become stale by age, even on a slow runner. Only an invalidation after
+    // a sandbox mutation can then update the allocation.
+    await browser.addInitScript(() => {
+      const loadedAt = Date.now();
+      Date.now = () => loadedAt;
+    });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/devices`);
@@ -1301,7 +1308,9 @@ describe("billing", () => {
   // case freezes that clock before the page loads and expects the month label
   // that the same fixed UTC instant encodes, so the result cannot depend on
   // when the test runs. The boundary cases sit one second on either side of a
-  // UTC month change and also cover a year change.
+  // UTC month change and also cover a year change. The browser runs in a time
+  // zone west of UTC (e2e.config.ts), where the returned start of a month is
+  // still in the previous local month.
   const BILLING_MONTH_CASES = [
     {
       name: "mid-month",

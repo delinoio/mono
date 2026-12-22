@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,8 +99,8 @@ func beginDedicatedHolder(t *testing.T, env *testenv.Env) pgx.Tx {
 // test goroutine, such as an HTTP handler, where t.Fatalf and t.Cleanup are not
 // allowed. It returns an error instead, and a release function that rolls the
 // transaction back (a no-op after a commit) and then closes the connection.
-// The caller must call release on every path. Connecting and beginning share
-// one lockObservationTimeout budget.
+// The caller must call release on every path; calling it again is safe.
+// Connecting and beginning share one lockObservationTimeout budget.
 func openDedicatedHolder(env *testenv.Env) (pgx.Tx, func(), error) {
 	setupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
 	defer cancel()
@@ -120,12 +122,17 @@ func openDedicatedHolderContext(setupCtx context.Context, env *testenv.Env) (pgx
 		closeLockObserver(conn)
 		return nil, nil, fmt.Errorf("begin lock holder: %w", err)
 	}
+	// The rollback and the close each use a fresh bounded context, because a
+	// failed or stalled query can already have used all of its time. Once makes
+	// release idempotent, so a caller can use it in a defer and on an error path.
+	var once sync.Once
 	release := func() {
-		// A failed observation can already have used all of its time.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
-		defer cancel()
-		_ = tx.Rollback(cleanupCtx)
-		closeLockObserver(conn)
+		once.Do(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), lockObservationTimeout)
+			defer cancel()
+			_ = tx.Rollback(cleanupCtx)
+			closeLockObserver(conn)
+		})
 	}
 	return tx, release, nil
 }
@@ -146,12 +153,32 @@ func TestLockObserverWithPostgres(t *testing.T) {
 	const shortTimeout = time.Second
 	expectOne := func(waiting int) (bool, error) { return waiting == 1, nil }
 
+	originalParams := maps.Clone(env.DB.Pool.Config().ConnConfig.RuntimeParams)
 	config := env.DB.Pool.Config()
 	config.MaxConns = 1
 	config.MinConns = 0
 	config.MinIdleConns = 0
 	// This server-side limit lets the test fail if the observer loses its context.
+	// Config returns a deep copy, so these writes do not change the fixture pool.
 	config.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
+	// A statement_timeout from the fixture URL could end the blocked query with
+	// SQLSTATE 57014 before the Go deadline. Startup-packet runtime parameters
+	// are applied after the options switches, so this also overrides a value
+	// from the URL options parameter.
+	config.ConnConfig.RuntimeParams["statement_timeout"] = "0"
+	// The clone must not change the fixture pool and must keep unrelated options.
+	fixtureParams := env.DB.Pool.Config().ConnConfig.RuntimeParams
+	for key, want := range originalParams {
+		if got := fixtureParams[key]; got != want {
+			t.Fatalf("fixture runtime parameter %s = %q, want %q", key, got, want)
+		}
+		if key == "statement_timeout" || key == "lock_timeout" {
+			continue
+		}
+		if got := config.ConnConfig.RuntimeParams[key]; got != want {
+			t.Fatalf("clone runtime parameter %s = %q, want %q", key, got, want)
+		}
+	}
 	pool, err := pgxpool.NewWithConfig(ctx(), config)
 	if err != nil {
 		t.Fatal(err)

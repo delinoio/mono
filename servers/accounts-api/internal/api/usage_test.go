@@ -732,14 +732,39 @@ func TestReportUsageConcurrentForOneBillingAccount(t *testing.T) {
 	for _, org := range orgs {
 		burst = append(burst, report(org, meterClassA, base, 1, 2*usd))
 	}
+	// Each clock read advances it, so the block time falls between these two.
+	beforeBurst := env.Clock.Now()
 	resp := reportUsage(t, env.Service(), burst...)
+	afterBurst := env.Clock.Now()
 	if len(resp.GetStatuses()) != 3 {
 		t.Fatalf("statuses = %v", resp.GetStatuses())
 	}
+	// Every organization appears exactly once, and each status matches the
+	// stored transition that the burst made.
+	unseen := make(map[string]bool, len(orgs))
+	for _, org := range orgs {
+		unseen[org] = true
+	}
 	for _, st := range resp.GetStatuses() {
-		if st.GetStatus() != blocked || st.GetReason() != accountsv1.BillingStatusReason_BILLING_STATUS_REASON_NON_POSITIVE_BALANCE ||
-			st.GetBlockedSince() == nil || !st.GetSuspendTime().AsTime().Equal(st.GetBlockedSince().AsTime().Add(billing.SuspendAfter)) {
-			t.Fatalf("status = %v", st)
+		org := st.GetOrganizationId()
+		if !unseen[org] {
+			t.Fatalf("statuses = %v, want each of %v exactly once", resp.GetStatuses(), orgs)
+		}
+		delete(unseen, org)
+		stored, found, err := billing.CurrentStatus(ctx(), env.DB.Pool, "ownsand", org)
+		if err != nil || !found {
+			t.Fatalf("read stored status for %s: found = %t, error = %v", org, found, err)
+		}
+		for source, got := range map[string]*accountsv1.OrganizationBillingStatus{"response": st, "stored": stored.Proto()} {
+			since := got.GetBlockedSince().AsTime()
+			if got.GetStatus() != blocked || got.GetReason() != accountsv1.BillingStatusReason_BILLING_STATUS_REASON_NON_POSITIVE_BALANCE ||
+				got.GetBlockedSince() == nil || !since.After(beforeBurst) || !since.Before(afterBurst) ||
+				got.GetSuspendTime() == nil || !got.GetSuspendTime().AsTime().Equal(since.Add(billing.SuspendAfter)) {
+				t.Fatalf("%s status of %s = %v, want BLOCKED for a non-positive balance by the burst", source, org, got)
+			}
+		}
+		if st.GetSequence() != stored.Sequence || !st.GetBlockedSince().AsTime().Equal(stored.Proto().GetBlockedSince().AsTime()) {
+			t.Fatalf("status of %s = %v, stored %v", org, st, stored.Proto())
 		}
 	}
 	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != -5*usd {

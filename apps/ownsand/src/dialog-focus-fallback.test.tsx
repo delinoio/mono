@@ -190,8 +190,12 @@ describe("focus after a confirmed action removed the opener", () => {
   );
 });
 
-/** Selects the new owner and confirms the transfer while the roster refresh is held. */
-async function transferWithHeldRoster(focusAfterUnmount?: () => void) {
+/**
+ * Selects the new owner and confirms the transfer while the roster refresh is
+ * held. `whileHeld` runs and is awaited while at least one ListMembers call is
+ * still held; the held calls are released afterwards even if it throws.
+ */
+async function transferWithHeldRoster(whileHeld?: () => void | Promise<void>) {
   let transferred = false;
   const held = holdingTransport(
     ["ListMembers"],
@@ -224,8 +228,11 @@ async function transferWithHeldRoster(focusAfterUnmount?: () => void) {
   );
   // The roster refresh is still held while the role refresh has committed.
   expect(held.calls.ListMembers?.length ?? 0).toBeGreaterThan(0);
-  focusAfterUnmount?.();
-  for (const call of held.calls.ListMembers ?? []) call.settle();
+  try {
+    await whileHeld?.();
+  } finally {
+    for (const call of held.calls.ListMembers ?? []) call.settle();
+  }
   await settle(60);
 }
 
@@ -233,8 +240,9 @@ describe("focus after an ownership transfer removed the owner section", () => {
   test(
     "the heading takes the focus while another refresh is still held",
     async () => {
-      await transferWithHeldRoster();
-      await expectHeadingFocused("Settings");
+      // The assertion runs before the roster refresh is released, so a focus
+      // that only moves once the roster completes fails this test.
+      await transferWithHeldRoster(() => expectHeadingFocused("Settings"));
     },
     WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
@@ -247,6 +255,7 @@ describe("focus after an ownership transfer removed the owner section", () => {
         other = screen.getAllByRole("radio")[0]!;
         act(() => other!.focus());
       });
+      // The control also keeps the focus once the held refresh completes.
       expect(other).toBeDefined();
       expect(document.activeElement).toBe(other);
     },

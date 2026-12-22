@@ -59,7 +59,13 @@ import {
   profileUpdateMask,
   SourceKind,
 } from "../forms.ts";
-import { formatDuration, guestOsName, labels, vendorName } from "../format.ts";
+import {
+  enumLabel,
+  formatDuration,
+  guestOsName,
+  labels,
+  vendorName,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
@@ -272,11 +278,12 @@ export function ProfilesPage() {
                       <div className="list-main profile-card-main">
                         <div className="profile-card-head">
                           <span className="list-title profile-title">
-                            {p.name} · {t(labels.workloadKind[p.workloadKind])}{" "}
+                            {p.name} ·{" "}
+                            {t(enumLabel(labels.workloadKind, p.workloadKind))}{" "}
                             · {guestOsName(p.guestOs, t)}
                           </span>
                           <StateBadge
-                            text={t(labels.priority[p.priority])}
+                            text={t(enumLabel(labels.priority, p.priority))}
                             tone={
                               p.priority === Priority.HIGH
                                 ? BadgeVariant.AccentSubtle
@@ -300,7 +307,12 @@ export function ProfilesPage() {
                             t("profiles.item.disk", {
                               gib: formatNumber(p.resources?.diskGib ?? 0n),
                             }),
-                            t(PRIORITY_SUMMARY[p.priority]),
+                            // An open enum: a priority that this console
+                            // does not know reads "priority unknown".
+                            t(
+                              PRIORITY_SUMMARY[p.priority] ??
+                                PRIORITY_SUMMARY[Priority.UNSPECIFIED],
+                            ),
                             t("profiles.item.warm", {
                               count: formatNumber(p.warmCount),
                             }),

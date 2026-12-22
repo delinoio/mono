@@ -5,6 +5,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -96,6 +97,32 @@ func (e *stalledEndpoint) awaitStartups(want int32) int32 {
 	return e.startups.Load()
 }
 
+// stalledSetup bounds how long a test waits for the client to reach the stall
+// before it cancels the open.
+const stalledSetup = 10 * time.Second
+
+// waitForStartups waits up to timeout for want connections to have sent a
+// startup message, without replying to any of them. It fails when the timeout
+// passes first or abort closes first, for example because the open returned.
+// It returns an error instead of failing a test, so a test can check the
+// readiness failure itself.
+func (e *stalledEndpoint) waitForStartups(want int32, timeout time.Duration, abort <-chan struct{}) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for e.startups.Load() < want {
+		select {
+		case <-deadline.C:
+			return fmt.Errorf("startup messages = %d after %v, want %d", e.startups.Load(), timeout, want)
+		case <-abort:
+			return fmt.Errorf("the open returned with startup messages = %d, want %d first", e.startups.Load(), want)
+		case <-tick.C:
+		}
+	}
+	return nil
+}
+
 // close stops the listener and closes every registered connection. It does
 // not wait for the accept goroutine, which closes a late connection itself.
 func (e *stalledEndpoint) close() {
@@ -152,6 +179,92 @@ func openUnderWatchdog(t *testing.T, ctx context.Context, e *stalledEndpoint, ur
 	}
 }
 
+// openCanceledAfterStartups runs db.Open with a context that only the test
+// cancels. It waits up to stalledSetup until want distinct connections sent a
+// startup message without a reply, then cancels the context and returns the
+// open result with the time from the cancellation to the return. When the
+// setup fails, or the open does not return within stalledWatchdog of the
+// cancellation, it closes the endpoint sockets so the abandoned open can
+// finish, closes a pool that the late open returns, and fails the test.
+func openCanceledAfterStartups(t *testing.T, e *stalledEndpoint, url string, want int32) (*db.DB, time.Duration, error) {
+	t.Helper()
+	type result struct {
+		database *db.DB
+		err      error
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan result, 1)
+	returned := make(chan struct{})
+	go func() {
+		database, err := db.Open(ctx, url)
+		done <- result{database, err}
+		close(returned)
+	}()
+	abandon := func() {
+		cancel()
+		e.close()
+		go func() {
+			if r := <-done; r.database != nil {
+				r.database.Close()
+			}
+		}()
+	}
+	if err := e.waitForStartups(want, stalledSetup, returned); err != nil {
+		abandon()
+		t.Fatalf("setup failed before the cancellation: %v", err)
+	}
+	start := time.Now()
+	cancel()
+	timer := time.NewTimer(stalledWatchdog)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.database, time.Since(start), r.err
+	case <-timer.C:
+		abandon()
+		t.Fatalf("Open did not return within %v of the cancellation", stalledWatchdog)
+		return nil, 0, nil
+	}
+}
+
+// The readiness check of the preconnect cases fails when only one connection
+// sent a startup message, when the second dial closes without one, and when the
+// open returns first. It needs no database.
+func TestStalledEndpointWaitForStartupsFailsWithOneConnection(t *testing.T) {
+	t.Parallel()
+	e := newStalledEndpoint(t, nil)
+	first, err := net.Dial("tcp", e.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	// A PostgreSQL protocol 3.0 startup message without parameters.
+	if _, err := first.Write([]byte{0, 0, 0, 8, 0, 3, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	// The second dial closes without a startup message.
+	second, err := net.Dial("tcp", e.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.waitForStartups(1, stalledSetup, nil); err != nil {
+		t.Fatalf("one startup message: %v, want the readiness check to pass for one", err)
+	}
+	if err := e.waitForStartups(2, 300*time.Millisecond, nil); err == nil {
+		t.Fatal("readiness check passed with one startup message, want it to fail for two")
+	}
+	abort := make(chan struct{})
+	close(abort)
+	if err := e.waitForStartups(2, stalledSetup, abort); err == nil {
+		t.Fatal("readiness check passed after the open returned, want it to fail")
+	}
+}
+
 // A connection that is accepted but not registered yet when the endpoint
 // closes must still be closed.
 func TestStalledEndpointClosesConnectionAcceptedDuringClose(t *testing.T) {
@@ -205,6 +318,25 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 			url, e := stalledListener(t)
 			url = dbtesturl.AppendParams(url, connectTimeout+"&"+tc.params)
 
+			if tc.preconnect {
+				// The pool preconnect and the ping must both reach the stalled
+				// handshake before the shutdown signal arrives. The signal is a
+				// cancellation after that point, not a deadline that starts
+				// with the open.
+				database, elapsed, err := openCanceledAfterStartups(t, e, url, 2)
+				if err == nil {
+					database.Close()
+					t.Fatal("Open succeeded against a stalled endpoint")
+				}
+				if elapsed > bound {
+					t.Fatalf("Open returned %v after the cancellation, want under %v", elapsed, bound)
+				}
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("Open error = %v, want one that wraps context.Canceled", err)
+				}
+				return
+			}
+
 			// The shutdown signal arrives while the handshake stalls.
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
@@ -218,21 +350,14 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 			if elapsed > bound {
 				t.Fatalf("Open returned after %v, want under %v", elapsed, bound)
 			}
-			// The ping connects in every case. The preconnect adds one more.
-			wantStartups := int32(1)
-			if tc.preconnect {
-				wantStartups = 2
-			}
+			// The ping connects in every case.
+			const wantStartups = 1
 			if got := e.awaitStartups(wantStartups); got < wantStartups {
 				t.Fatalf("startup messages = %d, want %d: the open failed before it reached the endpoint: %v",
 					got, wantStartups, err)
 			}
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("Open error = %v, want one that wraps context.DeadlineExceeded", err)
-			}
-			if tc.preconnect && e.accepted.Load() < 2 {
-				// One connection is the preconnect, one is the Ping.
-				t.Errorf("accepted connections = %d, want the preconnect and the ping", e.accepted.Load())
 			}
 		})
 	}

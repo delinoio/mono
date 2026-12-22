@@ -4,9 +4,16 @@ package work
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -47,17 +54,220 @@ func openRetentionDB(t *testing.T, zone string) *db.DB {
 	if strings.Contains(url, "?") {
 		sep = "&"
 	}
-	ctx := context.Background()
-	d, err := db.Open(ctx, url+sep+"timezone="+zone)
+	d, err := openRetentionPool(t.Context(), url+sep+"timezone="+zone, dbtest.OpenTimeout)
 	if err != nil {
-		t.Fatalf("open test database: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
-	var got string
-	if err := d.Pool.QueryRow(ctx, "SHOW TIME ZONE").Scan(&got); err != nil || got != zone {
-		t.Fatalf("session time zone = %q, %v, want %q", got, err, zone)
+	if err := checkRetentionTimeZone(t.Context(), d, zone, dbtest.OpenTimeout); err != nil {
+		t.Fatal(err)
 	}
 	return d
+}
+
+// openRetentionPool opens the fixture pool. The connection and the readiness
+// ping share the budget timeout.
+func openRetentionPool(parent context.Context, url string, timeout time.Duration) (*db.DB, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	type result struct {
+		d   *db.DB
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		d, err := dbtest.OpenWithin(ctx, url, timeout)
+		done <- result{d, err}
+	}()
+	var r result
+	select {
+	case r = <-done:
+	case <-ctx.Done():
+		// db.Open closes the pool before it reports a failed ping, and pgx
+		// waits up to 15 seconds for a silent server to close the connection.
+		// Report at the deadline and close a late pool in the background.
+		go func() {
+			if late := <-done; late.d != nil {
+				late.d.Close()
+			}
+		}()
+		r.err = ctx.Err()
+	}
+	if r.err != nil {
+		return nil, fmt.Errorf("open retention test database: %w", r.err)
+	}
+	return r.d, nil
+}
+
+// checkRetentionTimeZone checks within timeout that a session of d has the
+// server time zone zone.
+func checkRetentionTimeZone(parent context.Context, d *db.DB, zone string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	var got string
+	if err := d.Pool.QueryRow(ctx, "SHOW TIME ZONE").Scan(&got); err != nil {
+		return fmt.Errorf("query session time zone: %w", err)
+	}
+	if got != zone {
+		return fmt.Errorf("session time zone = %q, want %q", got, zone)
+	}
+	return nil
+}
+
+const (
+	// stalledBudget is the fixture budget against a stalled server.
+	stalledBudget = time.Second
+	// stalledWatchdog closes the stalled server, so a call that ignores its
+	// budget fails the test instead of blocking until the package timeout.
+	stalledWatchdog = 10 * time.Second
+)
+
+// stalledPostgres is a loopback server that completes the PostgreSQL startup
+// and then stops answering, either at the readiness ping or, when answerPing is
+// set, at the first statement after it. It returns the database URL and the SQL
+// of each unanswered message. It never closes a stalled connection itself; the
+// returned function closes the server.
+func stalledPostgres(t *testing.T, answerPing bool) (string, <-chan string, func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu     sync.Mutex
+		conns  []net.Conn
+		closed bool
+	)
+	closeAll := func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		closed = true
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}
+	watchdog := time.AfterFunc(stalledWatchdog, closeAll)
+	t.Cleanup(func() {
+		watchdog.Stop()
+		closeAll()
+	})
+	stalled := make(chan string, 1)
+	serve := func(c net.Conn) {
+		defer func() { _ = c.Close() }()
+		backend := pgproto3.NewBackend(c, c)
+		startup, err := backend.ReceiveStartupMessage()
+		if err != nil {
+			return
+		}
+		// A cancel request only needs the server to close its connection.
+		if _, ok := startup.(*pgproto3.StartupMessage); !ok {
+			return
+		}
+		backend.Send(&pgproto3.AuthenticationOk{})
+		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		if backend.Flush() != nil {
+			return
+		}
+		ping := answerPing
+		for {
+			msg, err := backend.Receive()
+			if err != nil {
+				return
+			}
+			var sql string
+			switch m := msg.(type) {
+			case *pgproto3.Query:
+				sql = m.String
+			case *pgproto3.Parse:
+				sql = m.Query
+			default:
+				return
+			}
+			if !ping {
+				select {
+				case stalled <- sql:
+				default:
+				}
+				_, _ = io.Copy(io.Discard, c)
+				return
+			}
+			ping = false
+			backend.Send(&pgproto3.EmptyQueryResponse{})
+			backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+			if backend.Flush() != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			if closed {
+				mu.Unlock()
+				_ = c.Close()
+				return
+			}
+			conns = append(conns, c)
+			mu.Unlock()
+			go serve(c)
+		}
+	}()
+	return "postgres://u:p@" + ln.Addr().String() + "/db?sslmode=disable", stalled, closeAll
+}
+
+// checkStalledFailure checks that err reports the deadline of the setup phase,
+// that it arrived before the watchdog, and that the server stalled on wantSQL.
+func checkStalledFailure(t *testing.T, err error, elapsed time.Duration, phase string, stalled <-chan string, wantSQL string) {
+	t.Helper()
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), phase+": ") {
+		t.Errorf("error = %v, want a deadline error of phase %q", err, phase)
+	}
+	if elapsed >= stalledWatchdog {
+		t.Errorf("failed after %v, want near %v", elapsed, stalledBudget)
+	}
+	select {
+	case sql := <-stalled:
+		if !strings.Contains(sql, wantSQL) {
+			t.Errorf("server stalled on %q, want %q", sql, wantSQL)
+		}
+	case <-time.After(stalledWatchdog):
+		t.Errorf("server never received %q", wantSQL)
+	}
+}
+
+// TestOpenRetentionPoolBoundsStalledPing needs no database.
+func TestOpenRetentionPoolBoundsStalledPing(t *testing.T) {
+	t.Parallel()
+	url, stalled, _ := stalledPostgres(t, false)
+	start := time.Now()
+	d, err := openRetentionPool(t.Context(), url, stalledBudget)
+	elapsed := time.Since(start)
+	if err == nil {
+		d.Close()
+		t.Fatal("open succeeded against a server that never answers the ping")
+	}
+	checkStalledFailure(t, err, elapsed, "open retention test database", stalled, "-- ping")
+}
+
+// TestCheckRetentionTimeZoneBoundsStalledQuery needs no database.
+func TestCheckRetentionTimeZoneBoundsStalledQuery(t *testing.T) {
+	t.Parallel()
+	url, stalled, closeServer := stalledPostgres(t, true)
+	d, err := openRetentionPool(t.Context(), url, dbtest.OpenTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	// Runs before d.Close, which would otherwise wait for the silent server.
+	t.Cleanup(closeServer)
+	start := time.Now()
+	err = checkRetentionTimeZone(t.Context(), d, "UTC", stalledBudget)
+	checkStalledFailure(t, err, time.Since(start), "query session time zone", stalled, "SHOW TIME ZONE")
 }
 
 // TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone checks that the

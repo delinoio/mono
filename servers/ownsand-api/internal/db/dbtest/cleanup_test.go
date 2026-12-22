@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
 // TestNewURLDropsDatabaseOnCleanup runs against Postgres. The generated
@@ -50,13 +52,52 @@ func TestNewURLDropsDatabaseOnCleanup(t *testing.T) {
 	t.Logf("migrated database %s is absent from pg_database after cleanup", name)
 }
 
-func TestNewHonorsPoolAndSessionOptions(t *testing.T) {
-	admin := URL(t)
-	separator := "?"
-	if strings.Contains(admin, "?") {
-		separator = "&"
+// withSessionOptions adds the options that
+// TestNewHonorsPoolAndSessionOptions expects to the admin URL.
+func withSessionOptions(admin string) string {
+	return dbtesturl.AppendParams(admin, "pool_max_conns=4&application_name=ownsand-dbtest")
+}
+
+func TestWithSessionOptions(t *testing.T) {
+	// Skip service lookup so parsing does not read the shell defaults.
+	t.Setenv("PGSERVICE", "")
+
+	for _, tc := range []struct{ admin, want string }{
+		{
+			admin: "postgresql://fixture:fake?pw@localhost/fixture",
+			want:  "postgresql://fixture:fake?pw@localhost/fixture?",
+		},
+		{
+			admin: "postgresql://fixture@[/run/pg?dir]/fixture",
+			want:  "postgresql://fixture@[/run/pg?dir]/fixture?",
+		},
+		{
+			admin: "postgresql://fixture@localhost/fixture?sslmode=disable&connect_timeout=1",
+			want:  "postgresql://fixture@localhost/fixture?sslmode=disable&connect_timeout=1&",
+		},
+	} {
+		got := withSessionOptions(tc.admin)
+		if want := tc.want + "pool_max_conns=4&application_name=ownsand-dbtest"; got != want {
+			t.Errorf("withSessionOptions(%q) = %q, want %q", tc.admin, got, want)
+		}
+		cfg, err := pgxpool.ParseConfig(got)
+		if err != nil {
+			t.Fatalf("pgxpool.ParseConfig(%q) error = %v", got, err)
+		}
+		if cfg.ConnConfig.Database != "fixture" {
+			t.Errorf("%q: database = %q, want fixture", got, cfg.ConnConfig.Database)
+		}
+		if cfg.MaxConns != 4 {
+			t.Errorf("%q: MaxConns = %d, want 4", got, cfg.MaxConns)
+		}
+		if name := cfg.ConnConfig.RuntimeParams["application_name"]; name != "ownsand-dbtest" {
+			t.Errorf("%q: application_name = %q, want ownsand-dbtest", got, name)
+		}
 	}
-	t.Setenv(EnvTestDatabaseURL, admin+separator+"pool_max_conns=4&application_name=ownsand-dbtest")
+}
+
+func TestNewHonorsPoolAndSessionOptions(t *testing.T) {
+	t.Setenv(EnvTestDatabaseURL, withSessionOptions(URL(t)))
 	d := New(t)
 	if maxConns := d.Pool.Stat().MaxConns(); maxConns != 4 {
 		t.Errorf("child pool MaxConns = %d, want 4", maxConns)

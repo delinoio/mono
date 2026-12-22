@@ -42,6 +42,10 @@
 // exact uppercase names count and differently cased names stay distinct
 // variables.
 //
+// A relative TMPDIR, TMP or TEMP is resolved against the invoking directory:
+// the build and the server receive the absolute path (see
+// `applyAbsoluteTemporaryDirs`).
+//
 // Child processes use explicit argument arrays and `shell: false` according to
 // the repository environment contract. Other configuration, standard streams
 // and the working directory reach the server unchanged.
@@ -119,6 +123,18 @@ function applyEnvDefault(env, name, value, platform) {
   if (isUnset(env[key])) env[key] = value;
 }
 
+// The build and the server run with the package directory as their working
+// directory (Go creates its work directory below TMPDIR, TMP or TEMP), so a
+// relative temporary directory would name a different place for them than for
+// the launcher. Resolve it against the invoking directory. Mutates `env`.
+function applyAbsoluteTemporaryDirs(env, platform) {
+  for (const name of ["TMPDIR", "TMP", "TEMP"]) {
+    for (const key of envAliases(env, name, platform)) {
+      if (env[key]) env[key] = resolve(env[key]);
+    }
+  }
+}
+
 // Builds the environment of the build and the server: a copy of `baseEnv`
 // with the development defaults for the settings that are unset. Exported for
 // the launcher tests, which run it with both platform rules.
@@ -131,6 +147,7 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
     platform,
   );
   applyEnvDefault(env, "WEB_ORIGIN", DevelopmentInvitationOrigin, platform);
+  applyAbsoluteTemporaryDirs(env, platform);
   return env;
 }
 
@@ -469,7 +486,7 @@ async function main() {
     return 0;
   }
   const env = resolveChildEnv(process.env);
-  const buildDir = await mkdtemp(join(tmpdir(), "accounts-api-dev-"));
+  const buildDir = await mkdtemp(join(resolve(tmpdir()), "accounts-api-dev-"));
   try {
     // A signal during the `mkdtemp` await above found no child to forward to
     // and was only recorded; the build must not start after it.

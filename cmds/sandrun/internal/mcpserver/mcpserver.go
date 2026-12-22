@@ -155,7 +155,13 @@ func (s *Server) client(ctx context.Context) (*sandrun.Client, error) {
 		return nil, toolError(err)
 	}
 	if err != nil {
-		return nil, toolError(connect.NewError(connect.CodeUnauthenticated, err))
+		// Client setup can return a context error before ctx.Err reports it,
+		// for example a credential store lock wait that ends at the deadline.
+		// Keep that error's code; only other errors are authentication errors.
+		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			err = connect.NewError(connect.CodeUnauthenticated, err)
+		}
+		return nil, toolError(err)
 	}
 	return c, nil
 }

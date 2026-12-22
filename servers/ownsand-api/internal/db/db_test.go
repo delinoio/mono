@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"reflect"
@@ -25,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
@@ -234,49 +236,86 @@ func TestInTxUsesReadCommitted(t *testing.T) {
 }
 
 // withApplicationName returns databaseURL with application_name set to name.
-// It edits the parsed query, so a URL without a query, with a populated query
-// or with a trailing "?" or "&" stays parseable, and the parameter appears
-// once.
-func withApplicationName(t testing.TB, databaseURL, name string) string {
-	t.Helper()
-	u, err := url.Parse(databaseURL)
-	if err != nil {
-		t.Fatalf("parse database URL: %v", err)
+// It edits the raw query, because pgx follows libpq's URI grammar rather than
+// net/url's: the authority and the other query pairs keep their bytes and
+// order, and the parameter appears once, at the end.
+func withApplicationName(databaseURL, name string) string {
+	const key = "application_name"
+	base, query, _ := dbtesturl.SplitQuery(databaseURL)
+	var kept []string
+	for pair := range strings.SplitSeq(query, "&") {
+		rawKey, _, _ := strings.Cut(pair, "=")
+		// pgx trims literal spaces and percent-decodes keys.
+		if decoded, err := url.PathUnescape(strings.Trim(rawKey, " ")); err == nil && decoded == key {
+			continue
+		}
+		kept = append(kept, pair)
 	}
-	query := u.Query()
-	query.Set("application_name", name)
-	u.RawQuery = query.Encode()
-	return u.String()
+	// pgx does not decode '+' as a space.
+	value := strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
+	return dbtesturl.AppendParams(base+"?"+strings.Join(kept, "&"), key+"="+value)
 }
 
 func TestWithApplicationNameStaysParseable(t *testing.T) {
 	// Skip service lookup so parsing does not read the shell defaults.
 	t.Setenv("PGSERVICE", "")
 
-	const base = "postgres://test:synthetic-password@127.0.0.1:5432/test"
-	const name = "ownsand_parse_probe"
+	const authority = "postgres://test:synthetic-password@127.0.0.1:5432"
+	const base = authority + "/test"
+	const name = "ownsand parse&probe+1"
+	const param = "application_name=ownsand%20parse%26probe%2B1"
+	const options = "options=-c%20default_transaction_isolation%3Dserializable"
+	const bracketed = "postgres://test:fake?pw@[/run/pg?dir]/test"
+	const encoded = "postgres://test@%2Fvar%2Frun%2Fpostgresql/test"
 	for _, tc := range []struct {
 		name string
 		url  string
+		want string
 	}{
-		{"no query", base},
-		{"populated query", base + "?sslmode=disable&connect_timeout=1"},
-		{"trailing ampersand", base + "?sslmode=disable&"},
-		{"trailing question mark", base + "?"},
-		{"existing application name", base + "?application_name=other&sslmode=disable"},
+		{"no query", base, base + "?" + param},
+		{"populated query", base + "?sslmode=disable&connect_timeout=1", base + "?sslmode=disable&connect_timeout=1&" + param},
+		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&" + param},
+		{"trailing question mark", base + "?", base + "?" + param},
+		{"existing application name", base + "?application_name=other&sslmode=disable", base + "?sslmode=disable&" + param},
+		{
+			"repeated and escaped application names",
+			base + "?application%5Fname=a&sslmode=disable& application_name =b",
+			base + "?sslmode=disable&" + param,
+		},
+		{"only an application name", base + "?application_name=other", base + "?" + param},
+		{
+			"percent-encoded space",
+			base + "?" + options + "&search_path=a+b",
+			base + "?" + options + "&search_path=a+b&" + param,
+		},
+		{"bracketed socket authority", bracketed, bracketed + "?" + param},
+		{"encoded socket authority", encoded + "?" + options, encoded + "?" + options + "&" + param},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := withApplicationName(t, tc.url, name)
-			cfg, err := pgxpool.ParseConfig(got)
+			got := withApplicationName(tc.url, name)
+			if got != tc.want {
+				t.Fatalf("withApplicationName(%q) = %q, want %q", tc.url, got, tc.want)
+			}
+			before, err := pgxpool.ParseConfig(tc.url)
+			if err != nil {
+				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", tc.url, err)
+			}
+			after, err := pgxpool.ParseConfig(got)
 			if err != nil {
 				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", got, err)
 			}
-			if param := cfg.ConnConfig.RuntimeParams["application_name"]; param != name {
-				t.Errorf("RuntimeParams[application_name] = %q, want %q", param, name)
+			wantParams := maps.Clone(before.ConnConfig.RuntimeParams)
+			wantParams["application_name"] = name
+			if !maps.Equal(after.ConnConfig.RuntimeParams, wantParams) {
+				t.Errorf("RuntimeParams = %q, want %q", after.ConnConfig.RuntimeParams, wantParams)
 			}
-			if count := strings.Count(got, "application_name="); count != 1 {
-				t.Errorf("%q has %d application_name parameters, want 1", got, count)
+			b, a := before.ConnConfig, after.ConnConfig
+			if a.Host != b.Host || a.Port != b.Port || a.Database != b.Database || a.User != b.User || a.Password != b.Password {
+				t.Errorf("%q changed the host, port, database, user or password of %q", got, tc.url)
+			}
+			if a.ConnectTimeout != b.ConnectTimeout || (a.TLSConfig == nil) != (b.TLSConfig == nil) || after.MaxConns != before.MaxConns {
+				t.Errorf("%q changed the timeout, TLS mode or pool size of %q", got, tc.url)
 			}
 		})
 	}
@@ -290,7 +329,7 @@ func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	d, err := db.OpenWithDirect(ctx, withApplicationName(t, requestURL, "ownsand_pool"), withApplicationName(t, url, "ownsand_direct"))
+	d, err := db.OpenWithDirect(ctx, withApplicationName(requestURL, "ownsand_pool"), withApplicationName(url, "ownsand_direct"))
 	if err != nil {
 		t.Fatalf("OpenWithDirect() error = %v", err)
 	}
@@ -354,7 +393,7 @@ func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
 	// A name that only this test's request pool uses lets an independent
 	// connection count the sessions that the failed open leaves behind.
 	const applicationName = "ownsand_direct_ping_failure_pool"
-	database, err := db.OpenWithDirect(ctx, withApplicationName(t, url, applicationName), "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
+	database, err := db.OpenWithDirect(ctx, withApplicationName(url, applicationName), "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
 	if database != nil {
 		database.Close()
 		t.Fatal("OpenWithDirect returned a database with an unreachable direct URL")
@@ -1588,18 +1627,18 @@ func TestFlushReceiptMigrationKeepsUsageRows(t *testing.T) {
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
 		t.Fatal(err)
 	}
-	var counter, sealed, receipts int64
+	var counter, sealed, charge, receipts int64
 	if err := d.Pool.QueryRow(ctx, "SELECT quantity FROM usage_counters WHERE organization_id = $1", org).Scan(&counter); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Pool.QueryRow(ctx, "SELECT quantity FROM usage_outbox WHERE organization_id = $1", org).Scan(&sealed); err != nil {
+	if err := d.Pool.QueryRow(ctx, "SELECT quantity, amount_usd_micros FROM usage_outbox WHERE organization_id = $1", org).Scan(&sealed, &charge); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM usage_flush_receipts").Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
-	if counter != 7 || sealed != 5 || receipts != 0 {
-		t.Fatalf("after the upgrade: counter %d, outbox %d, receipts %d; want 7, 5, 0", counter, sealed, receipts)
+	if counter != 7 || sealed != 5 || charge != 23 || receipts != 0 {
+		t.Fatalf("after the upgrade: counter %d, outbox %d, amount %d, receipts %d; want 7, 5, 23, 0", counter, sealed, charge, receipts)
 	}
 	// The previous release adds to the counters without a receipt.
 	if _, err := d.Pool.Exec(ctx, `INSERT INTO usage_counters (organization_id, meter, window_start, quantity) VALUES ($1, 1, $2, 2)
@@ -1799,4 +1838,106 @@ func TestExportOwnerClaimGuardMigration(t *testing.T) {
 	exec("UPDATE snapshots SET export_state = 4 WHERE snapshot_id = $1", control)
 	exec(legacyClaim, control, 2, 1<<20, newCmd, "018f0000-0000-7000-8000-0000000000f6")
 	wantOwner(control, devA, secondCmd)
+}
+
+// TestExportOwnerExplicitClaimMigration upgrades a database at the schema of
+// migration 0026 that holds failed export attempts owned by an imported
+// copy's device B and checks the claim statements on the migrated schema. A
+// release from between migrations 0024 and 0026 assigns the owner device
+// without a marker, also when it selects B again. That claim must keep B,
+// although the value of export_device_id does not change.
+func TestExportOwnerExplicitClaimMigration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, exportOwnerClaimGuardMigration))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const (
+		org       = "018f0000-0000-7000-8000-0000000000d1"
+		devA      = "018f0000-0000-7000-8000-0000000000a1"
+		devB      = "018f0000-0000-7000-8000-0000000000b1"
+		devC      = "018f0000-0000-7000-8000-0000000000c1"
+		detached  = "018f0000-0000-7000-8000-0000000000e1"
+		moved     = "018f0000-0000-7000-8000-0000000000e2"
+		marked    = "018f0000-0000-7000-8000-0000000000e3"
+		omitted   = "018f0000-0000-7000-8000-0000000000e4"
+		omittedOn = "018f0000-0000-7000-8000-0000000000e5"
+		stateOnly = "018f0000-0000-7000-8000-0000000000e6"
+		oldCmd    = "018f0000-0000-7000-8000-0000000000f1"
+		oldChan   = "018f0000-0000-7000-8000-0000000000f2"
+		newCmd    = "018f0000-0000-7000-8000-0000000000f3"
+		newChan   = "018f0000-0000-7000-8000-0000000000f4"
+	)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", org)
+	// The state after the current release ran the first attempt on B and it
+	// failed (export_state 4). A NULL original device means that A was removed.
+	seed := func(id, original string) {
+		t.Helper()
+		var originalArg any
+		if original != "" {
+			originalArg = original
+		}
+		exec(`INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id, device_id, state, export_state, guest_os, host_os, arch,
+			vcpu_count, memory_mib, disk_gib, network_mode, created_by_kind, created_by_id, create_time, export_command_id, export_channel_id, export_device_id, export_owner_command_id)
+			VALUES ($1, $2, $1, $3, 1, 4, 1, 1, 1, 1, 512, 8, 1, 1, 'u', now(), $4, $5, $6, $4)`, id, org, originalArg, oldCmd, oldChan, devB)
+	}
+	for _, id := range []string{detached, moved, marked, omitted} {
+		seed(id, "")
+	}
+	seed(omittedOn, devA)
+	seed(stateOnly, "")
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatalf("upgrade from migration 0026: %v", err)
+	}
+	wantOwner := func(id, wantDevice, wantMarker string) {
+		t.Helper()
+		var device, marker string
+		if err := d.Pool.QueryRow(ctx, "SELECT COALESCE(export_device_id::text, ''), COALESCE(export_owner_command_id::text, '') FROM snapshots WHERE snapshot_id = $1", id).Scan(&device, &marker); err != nil {
+			t.Fatal(err)
+		}
+		if device != wantDevice || marker != wantMarker {
+			t.Fatalf("snapshot %s owner = (%q, marker %q), want (%q, marker %q)", id, device, marker, wantDevice, wantMarker)
+		}
+	}
+	// The migration does not change existing rows.
+	wantOwner(detached, devB, oldCmd)
+
+	// The claim of the release from git revision
+	// 926b757925982739003b2c3b2812e89c3ad58730: the owner without a marker.
+	const unmarkedClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
+		WHERE snapshot_id = $1`
+	// The claim of the release from before export_device_id.
+	const omittingClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5
+		WHERE snapshot_id = $1`
+	// The claim of the current release: the owner and its marker.
+	const markedClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6, export_owner_command_id = $4
+		WHERE snapshot_id = $1`
+
+	// The retry on the same copy B keeps B and marks the new attempt.
+	exec(unmarkedClaim, detached, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(detached, devB, newCmd)
+	// A claim on another copy keeps its explicit owner, as before.
+	exec(unmarkedClaim, moved, 2, 1<<20, newCmd, newChan, devC)
+	wantOwner(moved, devC, oldCmd)
+	exec(markedClaim, marked, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(marked, devB, newCmd)
+	// A claim that omits the owner column still resets to the original.
+	exec(omittingClaim, omitted, 2, 1<<20, newCmd, newChan)
+	wantOwner(omitted, "", oldCmd)
+	exec(omittingClaim, omittedOn, 2, 1<<20, newCmd, newChan)
+	wantOwner(omittedOn, devA, oldCmd)
+	// An update that changes the export state only leaves the owner alone.
+	exec("UPDATE snapshots SET export_state = 2 WHERE snapshot_id = $1", stateOnly)
+	wantOwner(stateOnly, devB, oldCmd)
+	// An assignment of the owner outside a claim does not set a marker.
+	exec("UPDATE snapshots SET export_device_id = $2 WHERE snapshot_id = $1", stateOnly, devB)
+	wantOwner(stateOnly, devB, oldCmd)
 }

@@ -125,6 +125,43 @@ describe("Markdown", () => {
     ).toEqual([2, 2]);
   });
 
+  test("keeps labels that share an encoded form apart", () => {
+    // `a"b` is percent-encoded to `a%22b`, which is also a label of its own.
+    // Letter case does not distinguish labels.
+    const { container } = render(
+      <Markdown
+        text={
+          'A[^a"b] B[^a%22b] C[^A"B] D[^A%22B] unresolved[^missing].\n\n[^a%22b]: Encoded.\n[^a"b]: Quoted.\n[^unused]: Unused.'
+        }
+      />,
+    );
+    const references = [...container.querySelectorAll("a[data-footnote-ref]")];
+    const notes = [...container.querySelectorAll(".footnotes li")];
+    const ids = [...container.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(references).toHaveLength(4);
+    expect(notes.map((note) => note.textContent?.trim().split(".")[0])).toEqual(
+      ["Quoted", "Encoded"],
+    );
+    expect(references.map((r) => r.getAttribute("href"))).toEqual([
+      `#${notes[0]?.id}`,
+      `#${notes[1]?.id}`,
+      `#${notes[0]?.id}`,
+      `#${notes[1]?.id}`,
+    ]);
+    expect(
+      notes.map((note) =>
+        [...note.querySelectorAll("a[data-footnote-backref]")].map((link) =>
+          link.getAttribute("href"),
+        ),
+      ),
+    ).toEqual([
+      [`#${references[0]?.id}`, `#${references[2]?.id}`],
+      [`#${references[1]?.id}`, `#${references[3]?.id}`],
+    ]);
+    expect(container.textContent).toContain("unresolved[^missing]");
+  });
+
   test("does not render raw HTML", () => {
     const { container } = render(
       <Markdown

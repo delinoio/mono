@@ -260,6 +260,38 @@ impl<'a> MakeWriter<'a> for SharedFile {
     }
 }
 
+/// Opens the Windows file sink. On failure, returns `None` and reports the
+/// cause to `diagnostics`.
+///
+/// The report is best effort and ignores write errors. `eprintln!` panics when
+/// stderr cannot be written (for example, a broken inherited pipe), and this
+/// runs before Tauri starts, so a panic here would stop the app.
+// Only the Windows branch of `init` needs this; tests cover it on every
+// platform.
+fn open_file_sink(
+    local_app_data: Option<std::ffi::OsString>,
+    diagnostics: &mut impl Write,
+) -> Option<SharedFile> {
+    let Some(dir) = log_dir(local_app_data) else {
+        let _ = writeln!(
+            diagnostics,
+            "delidev: cannot open the log file: LOCALAPPDATA is not set"
+        );
+        return None;
+    };
+    match open_log_file(&dir, MAX_LOG_FILE_BYTES, ROTATED_LOG_FILES) {
+        Ok(file) => Some(SharedFile(Arc::new(Mutex::new(file)))),
+        Err(err) => {
+            let _ = writeln!(
+                diagnostics,
+                "delidev: cannot open the log file in {}: {err}",
+                dir.display()
+            );
+            None
+        }
+    }
+}
+
 /// Installs the structured logger.
 ///
 /// Events go to stderr. ANSI color is on by default there. A non-empty
@@ -271,7 +303,7 @@ impl<'a> MakeWriter<'a> for SharedFile {
 /// Explorer without a standard error handle and Rust silently discards stderr
 /// writes then. The file follows the same `DELIDEV_LOG` filter. When the file
 /// sink cannot be set up, the app continues with stderr only and reports the
-/// failure on stderr when stderr exists.
+/// failure on stderr when stderr can be written.
 ///
 /// On iOS debug builds, the `tauri::mobile_entry_point` expansion redirects
 /// stdout and stderr into pipes before the app entry point runs, and the Tauri
@@ -286,22 +318,7 @@ pub fn init() {
     let ansi = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
 
     let file_sink = if cfg!(windows) {
-        match log_dir(std::env::var_os("LOCALAPPDATA")) {
-            Some(dir) => match open_log_file(&dir, MAX_LOG_FILE_BYTES, ROTATED_LOG_FILES) {
-                Ok(file) => Some(SharedFile(Arc::new(Mutex::new(file)))),
-                Err(err) => {
-                    eprintln!(
-                        "delidev: cannot open the log file in {}: {err}",
-                        dir.display()
-                    );
-                    None
-                }
-            },
-            None => {
-                eprintln!("delidev: cannot open the log file: LOCALAPPDATA is not set");
-                None
-            }
-        }
+        open_file_sink(std::env::var_os("LOCALAPPDATA"), &mut io::stderr())
     } else {
         None
     };
@@ -726,6 +743,51 @@ mod tests {
         assert_eq!(fs::read_to_string(log_file_path(&dir, 2)).unwrap(), "OLD-1");
         assert!(!log_file_path(&dir, 3).exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stderr that cannot be written, like a broken inherited pipe.
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn missing_local_app_data_reports_the_cause() {
+        let mut diagnostics = Vec::new();
+        assert!(open_file_sink(None, &mut diagnostics).is_none());
+        assert_eq!(
+            String::from_utf8(diagnostics).unwrap(),
+            "delidev: cannot open the log file: LOCALAPPDATA is not set\n"
+        );
+        assert!(open_file_sink(None, &mut BrokenWriter).is_none());
+    }
+
+    #[test]
+    fn file_open_failure_reports_the_cause() {
+        // `LOCALAPPDATA` that is a file makes the directory creation fail.
+        let base = temp_dir("report-open");
+        let blocker = base.join("local-app-data");
+        fs::write(&blocker, "not a directory").unwrap();
+        let mut diagnostics = Vec::new();
+        assert!(open_file_sink(Some(blocker.clone().into()), &mut diagnostics).is_none());
+        let message = String::from_utf8(diagnostics).unwrap();
+        let dir = log_dir(Some(blocker.clone().into())).unwrap();
+        assert!(
+            message.starts_with(&format!(
+                "delidev: cannot open the log file in {}: ",
+                dir.display()
+            )),
+            "{message:?}"
+        );
+        assert!(open_file_sink(Some(blocker.into()), &mut BrokenWriter).is_none());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

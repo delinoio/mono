@@ -11,23 +11,42 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 
-	"github.com/delinoio/mono/internal/procgroup"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 const typeScriptSDKPipeDrainDelay = 2 * time.Second
+
+const (
+	// typeScriptSDKCaseTimeout is the Rstest deadline of one case in
+	// packages/ownsand-sdk/src/e2e.test.ts (TEST_TIMEOUT_MS). It includes the
+	// 130-second body budget and the cleanup steps after the body.
+	typeScriptSDKCaseTimeout = 180 * time.Second
+	// typeScriptSDKCaseCount is the number of cases in that file. The pinned
+	// Rstest runner awaits each case before it starts the next, so the cases
+	// run one after the other in a single launcher run.
+	typeScriptSDKCaseCount = 2
+	// typeScriptSDKLauncherOverhead is the allowance for `pnpm exec` and Rstest
+	// startup and for result reporting around the cases.
+	typeScriptSDKLauncherOverhead = time.Minute
+)
+
+// typeScriptSDKLauncherBudget returns the launcher deadline: every case at
+// its full deadline, one after the other, plus the startup and reporting
+// allowance. With the values above it is seven minutes; a five-minute
+// deadline could stop the second case during its cleanup.
+func typeScriptSDKLauncherBudget(caseTimeout time.Duration, cases int, overhead time.Duration) time.Duration {
+	return time.Duration(cases)*caseTimeout + overhead
+}
 
 // TestTypeScriptSDKRelay runs packages/ownsand-sdk/src/e2e.test.ts against
 // the real control plane and agent over the relay. It needs the workspace
@@ -41,7 +60,8 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 	}
 	s := newStack(t)
 	control := s.billingControl()
-	commandCtx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	commandCtx, cancel := context.WithTimeout(t.Context(),
+		typeScriptSDKLauncherBudget(typeScriptSDKCaseTimeout, typeScriptSDKCaseCount, typeScriptSDKLauncherOverhead))
 	defer cancel()
 	cmd := exec.CommandContext(commandCtx, pnpm, "exec", "rstest", "run", "src/e2e.test.ts")
 	cmd.Dir = filepath.Join(moduleRoot(t), "packages", "ownsand-sdk")
@@ -98,10 +118,10 @@ func (b *tailBuffer) Bytes() []byte {
 }
 
 // runTypeScriptSDKCommand runs cmd and returns its combined output, capped
-// at typeScriptSDKMaxOutput bytes. On Linux and macOS it starts cmd in its
-// own process group and, once cmd.Run returns for any reason, kills that
-// group so that no descendant of the launcher outlives the call. The
-// result stays distinguishable:
+// at typeScriptSDKMaxOutput bytes. On Linux and macOS it starts cmd in a
+// process group that it owns (see launcherGroup) and, once cmd.Run returns
+// for any reason, kills that group so that no descendant in it outlives the
+// call. The result stays distinguishable:
 //
 //   - nil: the launcher exited with status 0 and released its output pipes.
 //   - *exec.ExitError: the launcher failed or was killed. os/exec reports
@@ -112,34 +132,23 @@ func (b *tailBuffer) Bytes() []byte {
 //   - the context error or an error that wraps it: the context ended and
 //     cmd.Cancel killed the group.
 //
-// A failure of the final group kill other than ESRCH (the group is already
-// gone) is joined to that result.
+// A failure of the final group kill is joined to that result.
 func runTypeScriptSDKCommand(cmd *exec.Cmd) ([]byte, error) {
-	if runtime.GOOS != "windows" {
-		procgroup.Set(cmd)
-		cmd.Cancel = func() error {
-			err := procgroup.Signal(cmd.Process, syscall.SIGKILL)
-			if errors.Is(err, syscall.ESRCH) {
-				// Preserve the normal exit result if the group already exited.
-				return os.ErrProcessDone
-			}
-			return err
-		}
+	group, err := ownLauncherGroup(cmd)
+	if err != nil {
+		return nil, err
 	}
 	// Bound draining even if a descendant still holds an output pipe.
 	cmd.WaitDelay = typeScriptSDKPipeDrainDelay
 	out := &tailBuffer{max: typeScriptSDKMaxOutput}
 	// The same writer for both streams keeps their output in write order.
 	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
-	if runtime.GOOS != "windows" && cmd.Process != nil {
-		// The launcher can exit and leave a descendant, for example pnpm
-		// leaving rstest, that keeps running and holds the output pipes. Kill
-		// the whole group now. The group still exists while any member runs,
-		// so its ID cannot name another process.
-		if killErr := procgroup.Signal(cmd.Process, syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
-			err = errors.Join(err, fmt.Errorf("kill the launcher process group: %w", killErr))
-		}
+	err = cmd.Run()
+	// The launcher can exit and leave a descendant, for example pnpm leaving
+	// rstest, that keeps running and holds the output pipes. Kill the whole
+	// group now, while the fixture still owns it.
+	if killErr := group.release(); killErr != nil {
+		err = errors.Join(err, fmt.Errorf("kill the launcher process group: %w", killErr))
 	}
 	return out.Bytes(), err
 }
