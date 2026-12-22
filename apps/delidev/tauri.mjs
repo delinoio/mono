@@ -371,18 +371,20 @@ function batchQuote(value) {
   return `"${value.replaceAll("%", "%%")}"`;
 }
 
-// Adding a nested object to a CLI patch can replace an earlier null.
-// Clear the corresponding base fields explicitly in that case.
+// Adding a nested object to a CLI patch can replace an earlier clear: a null,
+// or an empty list such as `bundle.resources: []`. Clear the corresponding base
+// fields explicitly in that case.
 function preserveClears(base, override, additions) {
   if (typeof additions !== "object" || additions === null) return additions;
-  const patch =
-    override === null
-      ? Object.fromEntries(Object.keys(base ?? {}).map((key) => [key, null]))
-      : Object.create(null);
+  const cleared =
+    override === null || (Array.isArray(override) && override.length === 0);
+  const patch = cleared
+    ? Object.fromEntries(Object.keys(base ?? {}).map((key) => [key, null]))
+    : Object.create(null);
   for (const [key, value] of Object.entries(additions)) {
     patch[key] = preserveClears(
       base?.[key],
-      override === null ? null : override?.[key],
+      cleared ? null : override?.[key],
       value,
     );
   }

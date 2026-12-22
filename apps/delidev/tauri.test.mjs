@@ -782,6 +782,58 @@ test("keeps caller Windows resource maps and rejects resource lists", (t) => {
   assert.doesNotMatch(list.stdout, /"cli"/);
 });
 
+test("clears inherited Windows resources for an empty resource list", (t) => {
+  const notices = ["licenses/cef/CREDITS.html", "licenses/cef/LICENSE.txt"];
+  const bundleSettings = { active: true, targets: "all" };
+  const inherited = { "old.txt": "old.txt" };
+  for (const source of ["base", "platform"]) {
+    const { root, run } = fixture(t, "win32");
+    const configDir = join(root, "src-tauri");
+    const base = {
+      bundle: {
+        ...bundleSettings,
+        ...(source === "base" && { resources: inherited }),
+      },
+    };
+    const platform =
+      source === "platform" ? { bundle: { resources: inherited } } : {};
+    writeFileSync(join(configDir, "tauri.conf.json"), JSON.stringify(base));
+    writeFileSync(
+      join(configDir, "tauri.windows.conf.json"),
+      JSON.stringify(platform),
+    );
+    const platformConfig = mergeFixtureConfig(base, platform, true);
+    const effectiveResources = (args) => {
+      const overrides = args.reduce(
+        (merged, arg, index) =>
+          arg === "--config"
+            ? mergeFixtureConfig(merged, JSON.parse(args[index + 1]), false)
+            : merged,
+        {},
+      );
+      return mergeFixtureConfig(platformConfig, overrides, true).bundle
+        .resources;
+    };
+
+    for (const format of ["msi", "nsis"]) {
+      const bundle = ["bundle", "--bundles", format];
+      const cleared = run(...bundle, "--config", '{"bundle":{"resources":[]}}');
+      assert.deepEqual(
+        Object.values(effectiveResources(cleared.args)).sort(),
+        notices,
+        `${source} ${format}`,
+      );
+      // Without a clear, inherited map entries stay beside the notices.
+      const kept = effectiveResources(run(...bundle).args);
+      assert.equal(kept["old.txt"], "old.txt", `${source} ${format}`);
+      assert.deepEqual(
+        Object.values(kept).sort(),
+        [...notices, "old.txt"].sort(),
+      );
+    }
+  }
+});
+
 // Run the notice helper the way the Windows launcher does.
 function runWindowsHelper(root, noticeDir, env) {
   return spawnSync(process.execPath, [join(root, "cef-notices.mjs")], {
