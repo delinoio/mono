@@ -3,8 +3,11 @@
 package sandrun
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,6 +215,78 @@ func TestDownloadRejectsNegativeProbeSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDownloadRejectsMissingDirectoryArchive requires a directory download to
+// fail, and to keep the existing destination, when the read of the private
+// archive returns zero bytes after the probe reported a positive archive size.
+// The probe always packs a non-empty tar, so an empty stream means the archive
+// is missing. The control case downloads the valid archive of an empty
+// directory, which must still replace the destination.
+func TestDownloadRejectsMissingDirectoryArchive(t *testing.T) {
+	t.Parallel()
+
+	t.Run("zero-byte archive", func(t *testing.T) {
+		t.Parallel()
+
+		fake := &scriptedDownloadSession{probe: "dir 10240"}
+		client := newScriptedDownloadClient(t, fake)
+		parent := t.TempDir()
+		dest := filepath.Join(parent, "result")
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dest, "keep.txt"), []byte("previous"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := client.Download(t.Context(), DownloadParams{
+			OrganizationID: "org", DevSessionID: "session", GuestPath: "source", LocalPath: dest,
+		})
+		if result != nil || connect.CodeOf(err) != connect.CodeDataLoss || !strings.Contains(err.Error(), "source") {
+			t.Fatalf("Download = %+v, %v, want a DataLoss error that names the guest path", result, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(dest, "keep.txt")); err != nil || string(body) != "previous" {
+			t.Errorf("destination after the rejected archive = %q, %v, want it unchanged", body, err)
+		}
+		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
+			t.Errorf("local parent after the rejected archive = %v, %v, want only the destination", entries, err)
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if fake.removals != 1 || fake.path != "" {
+			t.Errorf("guest archive after the rejected archive: removals = %d, path = %q; want 1, none", fake.removals, fake.path)
+		}
+	})
+
+	t.Run("empty directory control", func(t *testing.T) {
+		t.Parallel()
+
+		archive, err := io.ReadAll(tarOf(t, &tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := int64(len(archive))
+		fake := &scriptedDownloadSession{probe: fmt.Sprintf("dir %d", size), chunks: [][]byte{archive}, endSize: size}
+		client := newScriptedDownloadClient(t, fake)
+		dest := filepath.Join(t.TempDir(), "result")
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dest, "old.txt"), []byte("previous"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := client.Download(t.Context(), DownloadParams{
+			OrganizationID: "org", DevSessionID: "session", GuestPath: "source", LocalPath: dest,
+		})
+		if err != nil || result == nil || !result.Directory || result.Files != 0 {
+			t.Fatalf("Download = %+v, %v, want an empty directory result", result, err)
+		}
+		if entries, err := os.ReadDir(dest); err != nil || len(entries) != 0 {
+			t.Errorf("destination after the empty-directory download = %v, %v, want it empty", entries, err)
+		}
+	})
 }
 
 func TestDownloadPreservesWindowsUNCProbePath(t *testing.T) {
