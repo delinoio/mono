@@ -149,7 +149,13 @@ function normalizeSelector(selector: string): string {
   return mapUnquoted(compact(selector), (part) => part.replace(/ ?, ?/g, ", "));
 }
 
-type OpenBlock = { prelude: string; bodyStart: number; hasChild: boolean };
+type OpenBlock = {
+  prelude: string;
+  bodyStart: number;
+  hasChild: boolean;
+  /** The number of blocks that enclose this block in the searched text. */
+  depth: number;
+};
 
 // Braces, semicolons and comment markers inside CSS strings are text, not
 // syntax. url() without quotes is not tracked; styles.css does not put those
@@ -176,6 +182,7 @@ function findBlock(
         ).trim(),
         bodyStart: index + 1,
         hasChild: false,
+        depth: open.length,
       });
       preludeStart = index + 1;
     } else if (char === "}") {
@@ -195,13 +202,21 @@ function findBlock(
  * Returns the declarations of the first style rule with the complete selector.
  * This includes style rules nested in at-rules. The declarations are collapsed
  * to one line. Returns `null` when no rule matches.
+ *
+ * With `directChild`, only a rule at the top level of `source` matches, so a
+ * rule that an at-rule inside `source` restricts does not count.
  */
-export function findRuleBlock(source: string, selector: string): string | null {
+export function findRuleBlock(
+  source: string,
+  selector: string,
+  { directChild = false }: { directChild?: boolean } = {},
+): string | null {
   const wanted = normalizeSelector(selector);
   const body = findBlock(
     source,
-    ({ prelude, hasChild }) =>
+    ({ prelude, hasChild, depth }) =>
       !hasChild &&
+      (!directChild || depth === 0) &&
       !prelude.startsWith("@") &&
       normalizeSelector(prelude) === wanted,
   );
@@ -218,6 +233,80 @@ export function findAtRuleBlock(source: string, atRule: string): string | null {
     source,
     ({ prelude }) => prelude.startsWith("@") && compact(prelude) === wanted,
   );
+}
+
+/**
+ * Returns the preludes of the blocks at the top level of `source` (style rules
+ * and at-rules), in source order and without comments.
+ */
+export function topLevelPreludes(source: string): string[] {
+  const preludes: string[] = [];
+  findBlock(source, ({ prelude, depth }) => {
+    if (depth === 0) {
+      preludes.push(compact(prelude));
+    }
+    return false;
+  });
+  return preludes;
+}
+
+// Splits selector text at the characters that `separator` matches outside
+// parentheses, brackets and quoted strings.
+function splitSelector(selector: string, separator: RegExp): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index] ?? "";
+    if (char === '"' || char === "'") {
+      index += (splitStrings(selector.slice(index))[0]?.text.length ?? 1) - 1;
+    } else if (char === "(" || char === "[") {
+      depth += 1;
+    } else if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && separator.test(char)) {
+      parts.push(selector.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(selector.slice(start));
+  return parts.map((part) => part.trim()).filter((part) => part !== "");
+}
+
+/**
+ * Returns every selector of a style rule in `source`, including rules inside
+ * at-rules, that puts a `::before` or `::after` pseudo-element (in either colon
+ * spelling) on a compound selector with the class `className`. Comments are not
+ * selectors.
+ */
+export function beforeAfterSelectors(
+  source: string,
+  className: string,
+): string[] {
+  const hasClass = new RegExp(`\\.${className}(?![\\w-])`);
+  const found: string[] = [];
+  findBlock(source, ({ prelude }) => {
+    if (prelude.startsWith("@")) {
+      return false;
+    }
+    for (const selector of splitSelector(prelude, /,/)) {
+      const matches = splitSelector(selector, /[\s>+~]/).some((compound) => {
+        // Quoted attribute values are text, not class or pseudo names.
+        const names = splitStrings(compound)
+          .filter((segment) => !segment.quoted)
+          .map((segment) => segment.text)
+          .join("");
+        return (
+          hasClass.test(names) && /:(?:before|after)(?![\w-])/i.test(names)
+        );
+      });
+      if (matches) {
+        found.push(compact(selector));
+      }
+    }
+    return false;
+  });
+  return found;
 }
 
 /**

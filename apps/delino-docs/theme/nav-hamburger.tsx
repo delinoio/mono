@@ -3,7 +3,7 @@
 // Copyright (c) 2023-present Bytedance, Inc. and its affiliates.
 // See ../i18n/RSPRESS-LICENSE. Includes Delino Site's compact navigation behavior.
 import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
-import { useI18n } from "@rspress/core/runtime";
+import { isEqualPath, useI18n } from "@rspress/core/runtime";
 import {
   IconSmallMenu,
   SocialLinks,
@@ -54,6 +54,18 @@ function opensAnotherContext(event: MouseEvent, link: Element): boolean {
     event.shiftKey ||
     event.altKey ||
     (Boolean(target) && !["_self", "_parent", "_top"].includes(target ?? ""))
+  );
+}
+
+// Whether `link` leads to the URL that is already open. `isEqualPath` ignores
+// the `.html` and `/index` suffixes that Rspress may write into the address
+// bar.
+function leadsToCurrentUrl(link: HTMLAnchorElement): boolean {
+  return (
+    link.origin === window.location.origin &&
+    isEqualPath(link.pathname, window.location.pathname) &&
+    link.search === window.location.search &&
+    link.hash === window.location.hash
   );
 }
 
@@ -125,10 +137,19 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
               }
               const link =
                 event.target instanceof Element
-                  ? event.target.closest("a[href]")
+                  ? event.target.closest<HTMLAnchorElement>("a[href]")
                   : null;
               if (link && !link.hasAttribute("target")) {
                 closeScreen();
+                // Closing unmounts the focused link before its own click
+                // handler runs, so the browser would follow the `href` and
+                // reload the page that is already open, which drops focus to
+                // the document body. Stay on the page and return focus to the
+                // trigger. Another page keeps its own behavior.
+                if (leadsToCurrentUrl(link)) {
+                  event.preventDefault();
+                  trigger.current?.focus();
+                }
               }
             }}
           >
