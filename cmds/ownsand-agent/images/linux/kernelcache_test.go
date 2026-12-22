@@ -833,6 +833,13 @@ func TestImageFixtureCleanupAfterStageMarkerStopsTheStub(t *testing.T) {
 		// Cleanups run last-in first-out, so this one runs after the fixture
 		// cleanup and before the TempDir cleanup that newFill registered.
 		t.Cleanup(func() {
+			if stub == nil {
+				// startStageCreationStub failed before it returned: it has
+				// reported the failure and its own cleanup stops and joins the
+				// helper, and nothing here may hide that failure with a nil
+				// dereference.
+				return
+			}
 			select {
 			case <-stub.fixture.done:
 				joinedBeforeTempDirCleanup = true
