@@ -54,7 +54,23 @@ if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
   exit 1
 fi
 
-mapfile -t tags < <(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")
+# A process substitution would hide a failed `jq`, and the atomic push covers
+# only the refs that it names, so a short list would publish the version commit
+# without some tags. Stop before anything changes.
+if ! expected_tags="$(jq 'length' <<< "$RELEASES")" ||
+  ! tag_list="$(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")"; then
+  echo "::error::Could not extract the release tags from RELEASES; nothing was versioned or pushed."
+  exit 1
+fi
+tags=()
+# A here-string of an empty list would still read one empty line.
+if [[ -n "$tag_list" ]]; then
+  mapfile -t tags <<< "$tag_list"
+fi
+if [[ "${#tags[@]}" != "$expected_tags" ]]; then
+  echo "::error::Extracted ${#tags[@]} release tags from RELEASES, expected $expected_tags; nothing was versioned or pushed."
+  exit 1
+fi
 planned_changesets="$(jq -er '.blobs | to_entries[] | [.key, .value] | @tsv' < "$CHANGESET_PLAN_FILE")"
 
 # Consume exactly the changesets that this run deployed. A version bump can

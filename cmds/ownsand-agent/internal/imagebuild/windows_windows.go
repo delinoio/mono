@@ -115,7 +115,7 @@ func buildWindows(ctx context.Context, dir string, opts Options) (err error) {
 	}()
 
 	logger.Info("mounting the ISO")
-	m, err := mountISO(ctx, iso)
+	m, err := mountISO(ctx, iso, logger)
 	if err != nil {
 		return err
 	}

@@ -49,6 +49,7 @@ import {
 } from "./p2p/session.ts";
 import type { PeerConnectionConstructor } from "./p2p/webrtc.ts";
 import type { OperationContext } from "./relay/context.ts";
+import { AttemptDeadlineError } from "./relay/stream.ts";
 import { Sandbox } from "./sandbox.ts";
 import {
   type FakeAgent,
@@ -852,6 +853,220 @@ describe("peer-to-peer data path", () => {
     expect(h.api.callsOf("OpenSession")).toHaveLength(2);
     expect(rtc.connections).toHaveLength(2);
     expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+  });
+
+  describe("a write retry that waits for a replacement session", () => {
+    const WINDOW_MS = 60_000;
+
+    /**
+     * The first chunk of "/f" fails as `unavailable`, the session then ends,
+     * and the second OpenSession stays pending until `answer` resolves.
+     */
+    async function failedWrite(
+      options: {
+        signal?: AbortSignal;
+        /** Delay of the acknowledgement of a retried chunk. */
+        ackDelayMs?: number;
+        /** Runs when the second OpenSession answer is delivered. */
+        onAnswer?: () => void;
+      } = {},
+    ) {
+      let failedAt: number | undefined;
+      const { h, rtc } = p2pSetup(
+        (frame, peer) => {
+          if (frame.payload.case !== "fileWriteChunk") return;
+          const req = frame.payload.value;
+          if (failedAt === undefined) {
+            failedAt = h.clock.now();
+            peer.send({
+              streamId: frame.streamId,
+              sandboxId: SANDBOX,
+              kind: DataFrameKind.ERROR,
+              payload: {
+                case: "error",
+                value: { code: 14, message: "guest helper is not reachable" },
+              },
+            });
+            return;
+          }
+          const acknowledge = () =>
+            peer.send({
+              streamId: frame.streamId,
+              sandboxId: SANDBOX,
+              kind: DataFrameKind.FILE_WRITE_RESULT,
+              payload: {
+                case: "fileWriteResult",
+                value: {
+                  writeId: req.writeId,
+                  offset: req.offset,
+                  length: BigInt(req.data.length),
+                  finished: true,
+                  sizeBytes: req.finish?.sizeBytes ?? 0n,
+                },
+              },
+            });
+          if (options.ackDelayMs === undefined) {
+            acknowledge();
+          } else {
+            void h.clock.sleep(options.ackDelayMs).then(acknowledge);
+          }
+        },
+        { ignoreSignalingAbort: "OpenSession" },
+      );
+      const answer = Promise.withResolvers<void>();
+      h.api.unary(DataPathService, "OpenSession", async (_request, call) => {
+        if (call.index === 1) {
+          await answer.promise;
+          options.onAnswer?.();
+        }
+        return { sdpAnswer: "v=0 fake-answer" };
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      let settled = false;
+      const outcome = sandbox
+        .writeFile("/f", "data", { signal: options.signal })
+        .catch((error: unknown) => error)
+        .finally(() => {
+          settled = true;
+        });
+      // The chunk fails and the retry enters its back-off.
+      await h.clock.advance(200);
+      expect(failedAt).toBeDefined();
+      rtc.peers[0]!.endSession(SessionEndReason.EXPIRED);
+      await h.clock.advance(1_000);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+      return {
+        h,
+        rtc,
+        sandbox,
+        outcome,
+        answer,
+        settled: () => settled,
+        deadline: failedAt! + WINDOW_MS,
+      };
+    }
+
+    function expectLastFailure(error: unknown) {
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error).toMatchObject({
+        code: Code.Unavailable,
+        rawMessage: "guest helper is not reachable",
+      });
+    }
+
+    test("ends at expiry with the last failure while the setup stays pending", async () => {
+      const w = await failedWrite();
+      await w.h.clock.advance(w.deadline - 1 - w.h.clock.now());
+      expect(w.settled()).toBe(false);
+      await w.h.clock.advance(1);
+      expect(w.settled()).toBe(true);
+      expectLastFailure(await w.outcome);
+      expect(w.rtc.channels[1]!.readyState).toBe("closed");
+      w.answer.resolve();
+      await w.h.clock.advance(WINDOW_MS);
+      expect(w.rtc.frames).toHaveLength(1);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      expect(w.h.api.callsOf("OpenSession")).toHaveLength(2);
+      expect(w.sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+    });
+
+    test("keeps the shared setup for another write that waits for it", async () => {
+      const w = await failedWrite();
+      const second = w.sandbox
+        .writeFile("/g", "other")
+        .catch((error: unknown) => error);
+      await w.h.clock.advance(w.deadline - w.h.clock.now());
+      expectLastFailure(await w.outcome);
+      expect(w.rtc.channels[1]!.readyState).toBe("connecting");
+      expect(w.rtc.frames).toHaveLength(1);
+      w.answer.resolve();
+      expect(await w.h.clock.run(second)).toMatchObject({ sizeBytes: 5n });
+      expect(w.rtc.frames).toHaveLength(2);
+      expect(
+        w.rtc.frames.map((frame) =>
+          frame.payload.case === "fileWriteChunk"
+            ? frame.payload.value.path
+            : undefined,
+        ),
+      ).toEqual(["/f", "/g"]);
+      expect(w.rtc.connections).toHaveLength(2);
+      expect(w.h.api.callsOf("OpenSession")).toHaveLength(2);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("sends nothing when the selection settles at expiry before the deadline timer runs", async () => {
+      // Only the time that the SDK reads jumps; the virtual timers, and so the
+      // deadline timer, stay where they are.
+      let skewMs = 0;
+      const w = await failedWrite({
+        onAnswer: () => {
+          skewMs = WINDOW_MS;
+        },
+      });
+      const now = w.h.clock.now.bind(w.h.clock);
+      w.h.clock.now = () => now() + skewMs;
+      w.answer.resolve();
+      await w.h.clock.advance(1_000);
+      expect(w.settled()).toBe(true);
+      expectLastFailure(await w.outcome);
+      expect(now()).toBeLessThan(w.deadline);
+      expect(w.rtc.channels[1]!.readyState).toBe("open");
+      expect(w.rtc.frames).toHaveLength(1);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("starts no relay call when the selection falls back to the relay at expiry", async () => {
+      let skewMs = 0;
+      const w = await failedWrite({
+        onAnswer: () => {
+          skewMs = WINDOW_MS;
+          throw ownsandError(
+            Code.FailedPrecondition,
+            "the sandbox is not running",
+          );
+        },
+      });
+      const now = w.h.clock.now.bind(w.h.clock);
+      w.h.clock.now = () => now() + skewMs;
+      w.answer.resolve();
+      await w.h.clock.advance(1_000);
+      expect(w.settled()).toBe(true);
+      expectLastFailure(await w.outcome);
+      expect(w.rtc.frames).toHaveLength(1);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      expect(w.h.api.callsOf("WriteFile")).toHaveLength(0);
+    });
+
+    test("sends the identical request in time and accepts an acknowledgement after expiry", async () => {
+      const w = await failedWrite({ ackDelayMs: 2 * WINDOW_MS });
+      await w.h.clock.advance(w.deadline - 1_000 - w.h.clock.now());
+      w.answer.resolve();
+      expect(await w.h.clock.run(w.outcome)).toMatchObject({ sizeBytes: 4n });
+      expect(w.h.clock.now()).toBeGreaterThan(w.deadline);
+      expect(w.rtc.frames).toHaveLength(2);
+      expect(w.rtc.frames[1]!.payload).toEqual(w.rtc.frames[0]!.payload);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("ends with the caller's reason on a cancel before expiry", async () => {
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const w = await failedWrite({ signal: controller.signal });
+      controller.abort(reason);
+      expect(await w.h.clock.run(w.outcome, 0)).toBe(reason);
+      expect(w.rtc.channels[1]!.readyState).toBe("closed");
+      expect(w.rtc.frames).toHaveLength(1);
+    });
+
+    test("ends with the closed error on a handle close before expiry", async () => {
+      const w = await failedWrite();
+      w.sandbox.close();
+      expect(await w.h.clock.run(w.outcome, 0)).toBeInstanceOf(
+        OwnSandHandleClosedError,
+      );
+      expect(w.rtc.channels[1]!.readyState).toBe("closed");
+      expect(w.rtc.frames).toHaveLength(1);
+    });
   });
 
   test("rejects a negative file offset and a bad attach exec request before any session or relay call", () => {
@@ -1686,6 +1901,178 @@ describe("peer-to-peer data path", () => {
   test("a forced PEER_TO_PEER transport needs a WebRTC implementation", async () => {
     const h = setup({ transport: DataPathTransport.PEER_TO_PEER });
     expect(() => h.client.sandbox(SANDBOX)).toThrow(OwnSandConfigError);
+  });
+
+  describe("the write attempt deadline", () => {
+    // A literal, so the expectations do not follow Timing.
+    const DEADLINE_MS = 330_000;
+    const BACKOFF_MS = 500;
+
+    /** An agent that keeps the connection open and acknowledges on demand. */
+    function heldWrites() {
+      const writes: {
+        frame: DataFrame;
+        peer: FakeAgentPeer;
+        at: number;
+      }[] = [];
+      const s = p2pSetup((frame, peer) => {
+        if (frame.payload.case !== "fileWriteChunk") return;
+        writes.push({ frame, peer, at: s.h.clock.now() });
+      });
+      const acknowledge = (index: number) => {
+        const { frame, peer } = writes[index]!;
+        assert(frame.payload.case === "fileWriteChunk");
+        const req = frame.payload.value;
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_WRITE_RESULT,
+          payload: {
+            case: "fileWriteResult",
+            value: {
+              writeId: req.writeId,
+              offset: req.offset,
+              length: BigInt(req.data.length),
+              finished: req.finish !== undefined,
+              sizeBytes: req.finish?.sizeBytes ?? 0n,
+            },
+          },
+        });
+      };
+      /** Starts a write and runs until the agent has its first chunk. */
+      const start = async (
+        source: Parameters<Sandbox["writeFile"]>[1],
+        signal?: AbortSignal,
+      ) => {
+        let settled = false;
+        const outcome = s.h.client
+          .sandbox(SANDBOX)
+          .writeFile("/f", source, { signal })
+          .catch((error: unknown) => error)
+          .finally(() => {
+            settled = true;
+          });
+        await s.h.clock.advance(1_000);
+        expect(writes).toHaveLength(1);
+        return { outcome, settled: () => settled };
+      };
+      const advanceTo = (time: number) =>
+        s.h.clock.advance(time - s.h.clock.now());
+      return { ...s, writes, acknowledge, start, advanceTo };
+    }
+
+    test("expires on an open connection and resends the identical request", async () => {
+      const w = heldWrites();
+      const write = await w.start("data");
+      const expiry = w.writes[0]!.at + DEADLINE_MS;
+      await w.advanceTo(expiry - 1);
+      expect(write.settled()).toBe(false);
+      expect(w.writes).toHaveLength(1);
+      await w.advanceTo(expiry + BACKOFF_MS);
+      expect(w.writes).toHaveLength(2);
+      expect(w.writes[1]!.frame.payload).toEqual(w.writes[0]!.frame.payload);
+      expect(w.rtc.channels[0]!.readyState).toBe("open");
+
+      w.acknowledge(0);
+      await w.h.clock.advance(0);
+      expect(write.settled()).toBe(false);
+      w.acknowledge(1);
+      expect(await w.h.clock.run(write.outcome, 0)).toMatchObject({
+        sizeBytes: 4n,
+      });
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("keeps the offset and reads no more input when it resends a chunk", async () => {
+      const w = heldWrites();
+      let pulls = 0;
+      function* source() {
+        for (const size of [1 << 20, 1, 1 << 20]) {
+          pulls++;
+          yield new Uint8Array(size);
+        }
+      }
+      const write = await w.start(source());
+      await w.advanceTo(w.writes[0]!.at + DEADLINE_MS + BACKOFF_MS);
+      expect(w.writes).toHaveLength(2);
+      // Compare the 1 MiB chunk as bytes. A deep equality assertion walks it
+      // element by element, which can outlast the test timeout on a busy host.
+      const [first, resent] = w.writes.map(({ frame }) => {
+        assert(frame.payload.case === "fileWriteChunk");
+        const { data, ...fields } = frame.payload.value;
+        return { data, fields };
+      });
+      expect(resent!.fields).toEqual(first!.fields);
+      expect(Buffer.compare(resent!.data, first!.data)).toBe(0);
+      expect(pulls).toBe(2);
+      expect(write.settled()).toBe(false);
+
+      w.acknowledge(1);
+      await w.h.clock.advance(0);
+      expect(pulls).toBe(3);
+      expect(w.writes).toHaveLength(3);
+      expect(w.writes[2]!.frame.payload.value).toMatchObject({
+        offset: 1n << 20n,
+      });
+      w.acknowledge(2);
+      await w.h.clock.advance(0);
+      w.acknowledge(3);
+      expect(await w.h.clock.run(write.outcome, 0)).toMatchObject({
+        sizeBytes: (2n << 20n) + 1n,
+      });
+    });
+
+    test("ignores an acknowledgement at the deadline before the timer runs", async () => {
+      const w = heldWrites();
+      // Only the time that the SDK reads jumps; the deadline timer stays.
+      let skewMs = 0;
+      const now = w.h.clock.now.bind(w.h.clock);
+      w.h.clock.now = () => now() + skewMs;
+      const write = await w.start("data");
+      skewMs = w.writes[0]!.at + DEADLINE_MS - w.h.clock.now();
+      w.acknowledge(0);
+      await w.h.clock.advance(0);
+      expect(write.settled()).toBe(false);
+      await w.h.clock.advance(BACKOFF_MS);
+      expect(w.writes).toHaveLength(2);
+      expect(w.writes[1]!.frame.payload).toEqual(w.writes[0]!.frame.payload);
+      w.acknowledge(1);
+      expect(await w.h.clock.run(write.outcome, 0)).toMatchObject({
+        sizeBytes: 4n,
+      });
+    });
+
+    test("accepts an acknowledgement just before the deadline", async () => {
+      const w = heldWrites();
+      const write = await w.start("data");
+      await w.advanceTo(w.writes[0]!.at + DEADLINE_MS - 1);
+      w.acknowledge(0);
+      expect(await w.h.clock.run(write.outcome, 0)).toMatchObject({
+        sizeBytes: 4n,
+      });
+      expect(w.writes).toHaveLength(1);
+    });
+
+    test("ends with the deadline error when the recovery window is used up", async () => {
+      const w = heldWrites();
+      const write = await w.start("data");
+      expect(await w.h.clock.run(write.outcome)).toBeInstanceOf(
+        AttemptDeadlineError,
+      );
+      expect(w.writes).toHaveLength(2);
+      expect(w.h.clock.now()).toBeGreaterThanOrEqual(2 * DEADLINE_MS);
+      expect(w.h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("ends a pending attempt with the caller's abort reason", async () => {
+      const w = heldWrites();
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const write = await w.start("data", controller.signal);
+      controller.abort(reason);
+      expect(await w.h.clock.run(write.outcome, 0)).toBe(reason);
+      expect(w.writes).toHaveLength(1);
+    });
   });
 
   test("reads and writes files over the data channel", async () => {
@@ -3270,11 +3657,12 @@ describe("peer-to-peer data path", () => {
       expect(messages).toBe(0);
       for (let i = 0; i < 6; i++) {
         // Each fragment progresses in time, but the whole frame takes more
-        // than 90 seconds to send.
+        // than 90 seconds to send. The last fragment of the second frame goes
+        // out inside the 330 second deadline of its write attempt.
         channel.drain();
         await h.clock.settle();
         expect(messages).toBe(i + 1);
-        await h.clock.advance(60_000);
+        await h.clock.advance(46_000);
       }
       const [writtenA, writtenB] = await h.clock.run(done);
       expect(writtenA.sizeBytes).toBe(BigInt(dataA.length));
@@ -3855,8 +4243,10 @@ describe("peer-to-peer data path", () => {
         .catch((e) => e);
       await h.clock.settle();
       expect(sent).toHaveBeenCalledTimes(1);
-      expect(sleep).toHaveBeenCalledTimes(1);
-      const timerSignal = sleep.mock.calls[0]![1];
+      // Every write attempt also has a longer deadline timer.
+      const stallTimers = sleep.mock.calls.filter(([ms]) => ms <= STALL_MS);
+      expect(stallTimers).toHaveLength(1);
+      const timerSignal = stallTimers[0]![1];
       expect(timerSignal?.aborted).toBe(false);
       sandbox.close();
       const results = await h.clock.run(Promise.all([waiting, queued]), 0);
@@ -4209,6 +4599,66 @@ describe("peer-to-peer data path", () => {
         expect(rtc.frames).toHaveLength(0);
         expect(h.api.callsOf("OpenSession")).toHaveLength(1);
         expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      });
+
+      test.each([
+        ["closing the handle ends both waiters and starts no relay work", true],
+        ["an open handle uses the relay for both waiters", false],
+      ] as const)("when setup selects the relay, %s", async (_name, closes) => {
+        let sandbox!: Sandbox;
+        const { h, rtc } = p2pSetup(exiting, {
+          logger: (record) => {
+            if (
+              closes &&
+              record.event === LogEvent.TransportSelected &&
+              record.transport === "RELAY"
+            ) {
+              sandbox.close();
+            }
+          },
+        });
+        const reply = Promise.withResolvers<void>();
+        h.api.unary(DataPathService, "OpenSession", async () => {
+          await reply.promise;
+          throw new ConnectError("agent unreachable", Code.Unavailable);
+        });
+        h.api.stream(RelayService, "Exec", function* () {
+          yield execMsg(ev.accepted());
+          yield execMsg(ev.exited(0));
+        });
+        sandbox = h.client.sandbox(SANDBOX);
+        const withSignal = sandbox
+          .run({ command: ["a"], signal: new AbortController().signal })
+          .catch((error: unknown) => error);
+        const withoutSignal = sandbox
+          .run({ command: ["b"] })
+          .catch((error: unknown) => error);
+        // Both callers wait for the same setup before OpenSession fails.
+        await h.clock.advance(1_000);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        reply.resolve();
+
+        const results = await h.clock.run(
+          Promise.all([withSignal, withoutSignal]),
+        );
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+        expect(rtc.connections).toHaveLength(1);
+        expect(rtc.closedConnections).toBe(1);
+        expect(rtc.frames).toHaveLength(0);
+        if (closes) {
+          expect(results[0]).toBeInstanceOf(OwnSandHandleClosedError);
+          expect(results[1]).toBe(results[0]);
+          expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+          expect(h.api.callsOf("Exec")).toHaveLength(0);
+        } else {
+          for (const result of results) {
+            expect(result).toMatchObject({
+              result: { kind: ExecResultKind.Exited },
+            });
+          }
+          expect(h.api.callsOf("Exec")).toHaveLength(2);
+        }
       });
     });
 

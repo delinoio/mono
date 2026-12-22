@@ -406,8 +406,9 @@ func TestWithAttachedDiskRecoversMissingDevice(t *testing.T) {
 				t.Fatalf("cleanup calls = %v, want %v", calls, tc.wantCalls)
 			}
 			if tc.wantDiagnostic == "" {
-				if errors.Is(err, errDiskDetachUnconfirmed) {
-					t.Fatalf("unexpected unconfirmed detach: %v", err)
+				// Successful cleanup adds nothing to the attach output error.
+				if err.Error() != outputErr {
+					t.Fatalf("error = %q, want only %q", err, outputErr)
 				}
 				return
 			}
@@ -830,8 +831,13 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 					t.Fatalf("error = %v, want the provisioning error = %v", err, provisioningFails)
 				}
 				if tc.wantUnconf == "" {
-					if errors.Is(err, errDiskDetachUnconfirmed) || (!provisioningFails && err != nil) {
-						t.Fatalf("cleanup error = %v, want none beyond the provisioning error", err)
+					var want error
+					if provisioningFails {
+						want = useErr
+					}
+					// Compare identity: errors.Is would accept a joined cleanup error.
+					if err != want {
+						t.Fatalf("error = %v, want exactly %v", err, want)
 					}
 					return
 				}

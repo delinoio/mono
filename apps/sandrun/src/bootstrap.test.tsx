@@ -66,6 +66,7 @@ function startConsole(
     messages: Record<string, string>;
   }>,
   signedIn = true,
+  transport = createMockTransport(),
 ) {
   window.history.replaceState(null, "", url);
   if (signedIn) window.sessionStorage.setItem(SESSION_KEY, "signed-in");
@@ -76,7 +77,7 @@ function startConsole(
     root,
     config,
     loadMock: async () => ({
-      transport: createMockTransport(),
+      transport,
       queryClient: createMockQueryClient(),
     }),
     loadInitialLanguage,
@@ -240,6 +241,61 @@ describe("bootstrap entry address", () => {
         .value,
     ).toBe("");
   });
+
+  test.each([
+    {
+      name: "replaces the captured secret",
+      url: `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+    },
+    { name: "fills a form that started without a secret", url: invitationPath },
+  ])(
+    "a newer invitation opened while the catalog is pending $name",
+    async ({ url }) => {
+      const newerSecret = "synthetic-newer-invitation";
+      const transport = createMockTransport();
+      const unary = rstest.spyOn(transport, "unary");
+      const acceptedSecrets = () =>
+        unary.mock.calls
+          .filter(([method]) => method.localName === "acceptInvitation")
+          .map(([, , , , input]) => input);
+      window.localStorage.setItem(STORAGE_KEY, "ko");
+      const catalog = heldCatalog();
+      const { started } = startConsole(
+        url,
+        catalog.loadInitialLanguage,
+        true,
+        transport,
+      );
+      await waitForCatalogRequest(catalog.requests);
+      expect(address()).toBe(invitationPath);
+
+      // The same tab opens another link while nothing listens for it yet.
+      window.history.pushState(
+        null,
+        "",
+        `${invitationPath}#secret=${newerSecret}`,
+      );
+      await act(async () => {
+        catalog.release();
+        await started;
+      });
+
+      const korean = (await import("../i18n/messages/ko.json")).default;
+      const input = await screen.findByLabelText<HTMLInputElement>(
+        korean["invitation.inputLabel"],
+      );
+      expect(input.value).toBe(newerSecret);
+      expect(address()).toBe(invitationPath);
+      expect(acceptedSecrets()).toEqual([]);
+
+      await act(async () => {
+        screen.getByRole("button", { name: korean["invitation.join"] }).click();
+      });
+      await waitFor(() =>
+        expect(acceptedSecrets()).toEqual([{ invitationSecret: newerSecret }]),
+      );
+    },
+  );
 
   test("leaves an ordinary route address and startup unchanged", async () => {
     const replace = rstest.spyOn(window.history, "replaceState");

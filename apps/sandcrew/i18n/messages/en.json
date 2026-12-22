@@ -154,7 +154,7 @@
   "credentials.value": "Value",
   "credentials.showValue": "Show value",
   "session.endedWithReason": "Ended: {reason}",
-  "session.scheduledDeletion": "Deleted on {time} unless it resumes",
+  "session.scheduledDeletion": "The sandbox is deleted on {time} unless the session resumes. The session then ends, and its owner can still read the transcript.",
   "chat.unsupportedContent": "Content that the console cannot show",
   "chat.originalContent": "Original content",
   "chat.footnotes.label": "Footnotes",

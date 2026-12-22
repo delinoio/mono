@@ -2,6 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import {
   GITHUB_INSTALLATION_LAYOUT_FIXTURE,
   LONG_GITHUB_LOGIN,
@@ -151,6 +152,7 @@ describe("GitHub installation rows", () => {
     await expect(change).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(change).toBeHidden();
+    await waitForDialogExit(browser);
 
     const unlink = screen.getByRole(
       "alertdialog",

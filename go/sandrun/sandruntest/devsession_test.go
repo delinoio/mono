@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -89,6 +90,269 @@ func TestCreateDevSessionRunnerProfileID(t *testing.T) {
 			}
 			if got := len(s.Sessions()); got != before {
 				t.Errorf("session count = %d, want %d", got, before)
+			}
+		})
+	}
+}
+
+func TestDevSessionOrganizationID(t *testing.T) {
+	t.Parallel()
+
+	// IDs with letters, so that the spellings differ.
+	const (
+		orgID      = "018f0000-0000-7000-8000-00000000abcd"
+		otherOrgID = "018f0000-0000-7000-8000-00000000dcba"
+		mixedCase  = "018F0000-0000-7000-8000-00000000aBcD"
+		unknownID  = "018f0000-0000-7000-8000-00000000ffff"
+	)
+	s := New()
+	t.Cleanup(s.Close)
+	s.AddOrganization("seeded")
+	s.AddOrganization("other")
+	s.mu.Lock()
+	s.orgs[0].OrganizationId, s.orgs[1].OrganizationId = orgID, otherOrgID
+	s.mu.Unlock()
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := s.AddDevSessionProfile(orgID, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, workspace)
+	ctx := t.Context()
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	created, err := client.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: orgID, RunnerProfileId: profile.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := created.Msg.GetDevSession().GetDevSessionId()
+	key, err := sandrunv1connect.NewApiKeyServiceClient(http.DefaultClient, s.URL).CreateApiKey(ctx,
+		listTestRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: orgID, Name: "issued"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := func() string {
+		id, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	command := []string{os.Args[0], "-test.run=^$"}
+
+	// calls holds every DevSessionService RPC on the seeded session.
+	calls := func(token, organizationID, execID string) []struct {
+		name string
+		call func() error
+	} {
+		return []struct {
+			name string
+			call func() error
+		}{
+			{"ListDevSessionProfiles", func() error {
+				res, err := client.ListDevSessionProfiles(ctx, authorized(token, &sandrunv1.ListDevSessionProfilesRequest{OrganizationId: organizationID}))
+				if err == nil && len(res.Msg.GetProfiles()) != 1 {
+					return fmt.Errorf("%d profiles, want the seeded one", len(res.Msg.GetProfiles()))
+				}
+				return err
+			}},
+			{"ListDevSessions", func() error {
+				res, err := client.ListDevSessions(ctx, authorized(token, &sandrunv1.ListDevSessionsRequest{OrganizationId: organizationID}))
+				if err == nil && !slices.ContainsFunc(res.Msg.GetDevSessions(), func(d *sandrunv1.DevSession) bool { return d.GetDevSessionId() == sessionID }) {
+					return fmt.Errorf("sessions %v, want the seeded one", res.Msg.GetDevSessions())
+				}
+				return err
+			}},
+			{"GetDevSession", func() error {
+				_, err := client.GetDevSession(ctx, authorized(token, &sandrunv1.GetDevSessionRequest{OrganizationId: organizationID, DevSessionId: sessionID}))
+				return err
+			}},
+			{"CreateDevSession", func() error {
+				_, err := client.CreateDevSession(ctx, authorized(token, &sandrunv1.CreateDevSessionRequest{OrganizationId: organizationID, RunnerProfileId: profile.GetRunnerProfileId()}))
+				return err
+			}},
+			{"ReadDevSessionFile", func() error {
+				stream, err := client.ReadDevSessionFile(ctx, authorized(token, &sandrunv1.ReadDevSessionFileRequest{OrganizationId: organizationID, DevSessionId: sessionID, ReadId: newID(), Path: "a.txt"}))
+				if err != nil {
+					return err
+				}
+				defer stream.Close()
+				for stream.Receive() {
+				}
+				return stream.Err()
+			}},
+			{"WriteDevSessionFile", func() error {
+				_, err := client.WriteDevSessionFile(ctx, authorized(token, &sandrunv1.WriteDevSessionFileRequest{OrganizationId: organizationID, DevSessionId: sessionID, WriteId: newID(), Path: "b.txt", Data: []byte("b"), Final: true}))
+				return err
+			}},
+			{"ExecDevSession", func() error {
+				stream, err := client.ExecDevSession(ctx, authorized(token, &sandrunv1.ExecDevSessionRequest{OrganizationId: organizationID, DevSessionId: sessionID, ExecId: execID, Command: command}))
+				if err != nil {
+					return err
+				}
+				defer stream.Close()
+				for stream.Receive() {
+				}
+				return stream.Err()
+			}},
+			{"AttachDevSessionExec", func() error {
+				stream, err := client.AttachDevSessionExec(ctx, authorized(token, &sandrunv1.AttachDevSessionExecRequest{OrganizationId: organizationID, DevSessionId: sessionID, ExecId: execID}))
+				if err != nil {
+					return err
+				}
+				defer stream.Close()
+				for stream.Receive() {
+				}
+				return stream.Err()
+			}},
+			{"DeleteDevSession", func() error {
+				// Delete a separate session, so the seeded one stays usable.
+				other, err := client.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: orgID, RunnerProfileId: profile.GetRunnerProfileId()}))
+				if err != nil {
+					return fmt.Errorf("create the session to delete: %w", err)
+				}
+				_, err = client.DeleteDevSession(ctx, authorized(token, &sandrunv1.DeleteDevSessionRequest{OrganizationId: organizationID, DevSessionId: other.Msg.GetDevSession().GetDevSessionId()}))
+				return err
+			}},
+		}
+	}
+
+	callers := []struct{ name, token string }{
+		{"access token", DefaultAccessToken},
+		{"fixture API key", DefaultAPIKey},
+		{"issued API key", key.Msg.GetSecret()},
+	}
+	for _, caller := range callers {
+		for _, spelling := range []struct{ name, id string }{
+			{"lowercase", orgID},
+			{"uppercase", strings.ToUpper(orgID)},
+			{"mixed case", mixedCase},
+		} {
+			t.Run(caller.name+"/"+spelling.name, func(t *testing.T) {
+				for _, c := range calls(caller.token, spelling.id, newID()) {
+					if err := c.call(); err != nil {
+						t.Errorf("%s: %v", c.name, err)
+					}
+				}
+			})
+		}
+	}
+	requests := s.ReadRequests()
+	if !slices.ContainsFunc(requests, func(r *sandrunv1.ReadDevSessionFileRequest) bool { return r.GetOrganizationId() == mixedCase }) {
+		t.Errorf("read history %v does not keep the organization ID spelling", requests)
+	}
+
+	for _, caller := range callers {
+		for _, tt := range []struct {
+			name, id string
+			code     connect.Code
+			message  string
+		}{
+			{"absent", "", connect.CodeInvalidArgument, "invalid organization_id: is required"},
+			{"malformed", "x", connect.CodeInvalidArgument, "invalid organization_id: must be a UUID v7"},
+			{"wrong version", "018f0000-0000-4000-8000-00000000abcd", connect.CodeInvalidArgument, "invalid organization_id: must be a UUID v7"},
+			{"unknown", unknownID, connect.CodeNotFound, "organization not found"},
+		} {
+			t.Run(caller.name+"/"+tt.name, func(t *testing.T) {
+				for _, c := range calls(caller.token, tt.id, newID()) {
+					err := c.call()
+					var rpcErr *connect.Error
+					if !errors.As(err, &rpcErr) || rpcErr.Code() != tt.code || rpcErr.Message() != tt.message {
+						t.Errorf("%s error = %v, want %v: %s", c.name, err, tt.code, tt.message)
+					}
+				}
+			})
+		}
+	}
+
+	// A different organization does not reach the seeded session. The issued
+	// key is scoped to one organization.
+	for _, caller := range callers {
+		t.Run(caller.name+"/other organization", func(t *testing.T) {
+			list, err := client.ListDevSessions(ctx, authorized(caller.token, &sandrunv1.ListDevSessionsRequest{OrganizationId: strings.ToUpper(otherOrgID)}))
+			_, getErr := client.GetDevSession(ctx, authorized(caller.token, &sandrunv1.GetDevSessionRequest{OrganizationId: otherOrgID, DevSessionId: sessionID}))
+			message := "dev session not found"
+			if caller.token == key.Msg.GetSecret() {
+				message = "organization not found"
+				var rpcErr *connect.Error
+				if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeNotFound || rpcErr.Message() != message {
+					t.Errorf("ListDevSessions error = %v, want not_found: %s", err, message)
+				}
+			} else if err != nil || len(list.Msg.GetDevSessions()) != 0 {
+				t.Errorf("ListDevSessions = %v, %v, want no sessions", list, err)
+			}
+			var rpcErr *connect.Error
+			if !errors.As(getErr, &rpcErr) || rpcErr.Code() != connect.CodeNotFound || rpcErr.Message() != message {
+				t.Errorf("GetDevSession error = %v, want not_found: %s", getErr, message)
+			}
+		})
+	}
+}
+
+func authorized[T any](token string, msg *T) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	req.Header().Set("Authorization", "Bearer "+token)
+	return req
+}
+
+func TestCreateDevSessionGuestOSEligibility(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name         string
+		guestOS      sandrunv1.GuestOs
+		allowWindows bool
+		wantRejected bool
+	}{
+		{name: "Windows", guestOS: sandrunv1.GuestOs_GUEST_OS_WINDOWS, wantRejected: true},
+		{name: "Windows with opt-in", guestOS: sandrunv1.GuestOs_GUEST_OS_WINDOWS, allowWindows: true},
+		{name: "Linux", guestOS: sandrunv1.GuestOs_GUEST_OS_LINUX},
+		{name: "macOS", guestOS: sandrunv1.GuestOs_GUEST_OS_MACOS},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := New()
+			t.Cleanup(s.Close)
+			s.AllowWindowsGuests = tt.allowWindows
+			org := s.AddOrganization("eligibility test").GetOrganizationId()
+			profile := s.AddDevSessionProfile(org, "legacy", tt.guestOS, t.TempDir())
+			client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+
+			_, err := client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+				OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+			}))
+			want := 1
+			if tt.wantRejected {
+				want = 0
+				const message = "runner profile legacy cannot start runners: WINDOWS runner profiles are not supported yet: " +
+					"OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. " +
+					"Edit the profile to use LINUX or MACOS with a matching source, delete it, or choose another profile."
+				var rpcErr *connect.Error
+				if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeFailedPrecondition || rpcErr.Message() != message {
+					t.Errorf("CreateDevSession error = %v, want failed_precondition: %s", err, message)
+				}
+			} else if err != nil {
+				t.Fatalf("CreateDevSession error = %v, want a session", err)
+			}
+
+			sessions, err := client.ListDevSessions(t.Context(), listTestRequest(&sandrunv1.ListDevSessionsRequest{
+				OrganizationId: org, IncludeEnded: true,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(sessions.Msg.GetDevSessions()); got != want {
+				t.Errorf("listed sessions = %d, want %d", got, want)
+			}
+			work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+			requests, err := work.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+				OrganizationId: org, IncludeEnded: true,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(requests.Msg.GetRequests()); got != want {
+				t.Errorf("listed requests = %d, want %d", got, want)
 			}
 		})
 	}
@@ -801,7 +1065,7 @@ func TestDeleteOrganizationWaitsDuringDevSessionDeletion(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ds := &sandrunv1.DevSession{
-			OrganizationId: "org", DevSessionId: "018f0000-0000-7000-8000-0000000000d1", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING,
+			OrganizationId: "018f0000-0000-7000-8000-0000000000d0", DevSessionId: "018f0000-0000-7000-8000-0000000000d1", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING,
 		}
 		s := &Server{
 			orgs:         []*sandrunv1.Organization{{OrganizationId: ds.GetOrganizationId()}},
@@ -1321,6 +1585,24 @@ func TestExecRequestPath(t *testing.T) {
 			inheritedCom := install(inheritedDir, tool+".com")
 			run(t, tool, map[string]string{"PathExt": ".COM;.EXE"}, inheritedCom)
 			run(t, tool, map[string]string{"PathExt": ".EXE;.COM"}, inheritedTool)
+		})
+		t.Run("request PATHEXT without extensions", func(t *testing.T) {
+			// The process PATHEXT is .EXE, so a second lookup by os/exec
+			// would reject the selected file or replace it with a sibling.
+			const name = tool + "-extensionless"
+			dir := t.TempDir()
+			extensionless := install(dir, name)
+			env := map[string]string{pathKey: dir, "PATHEXT": ";"}
+			t.Run("without sibling", func(t *testing.T) {
+				run(t, name, env, extensionless)
+			})
+			sibling := install(dir, name+suffix)
+			t.Run("with sibling", func(t *testing.T) {
+				run(t, name, env, extensionless)
+			})
+			t.Run("request PATHEXT selects the sibling", func(t *testing.T) {
+				run(t, name, map[string]string{pathKey: dir, "PATHEXT": ".EXE"}, sibling)
+			})
 		})
 		t.Run("request PATHEXT aliases", func(t *testing.T) {
 			const wantPathExt = ".COM;.EXE"

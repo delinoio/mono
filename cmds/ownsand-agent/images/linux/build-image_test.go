@@ -1787,3 +1787,28 @@ func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
 		})
 	}
 }
+
+func TestExcessArgumentsAreRejectedBeforeAnyBuild(t *testing.T) {
+	t.Parallel()
+	b := newImageBuild(t)
+	cmd := exec.Command("bash", b.script, "amd64", b.out, "256", "--unexpected")
+	cmd.Env = append(os.Environ(), b.env...)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		t.Fatalf("error = %v, want exit status 2\n%s", err, out)
+	}
+	if !strings.HasPrefix(string(out), "usage: ") {
+		t.Fatalf("output = %q, want usage", out)
+	}
+	if _, statErr := os.Lstat(b.out); !os.IsNotExist(statErr) {
+		t.Fatalf("the rejected build created the output directory: %v", statErr)
+	}
+	entries, readErr := os.ReadDir(b.logs)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("the rejected build ran a build tool: %v", entries)
+	}
+}

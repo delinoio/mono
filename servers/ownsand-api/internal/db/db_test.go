@@ -1839,3 +1839,126 @@ func TestExportOwnerClaimGuardMigration(t *testing.T) {
 	exec(legacyClaim, control, 2, 1<<20, newCmd, "018f0000-0000-7000-8000-0000000000f6")
 	wantOwner(control, devA, secondCmd)
 }
+
+// TestExportOwnerExplicitClaimMigration upgrades a database that holds failed
+// export attempts owned by an imported copy's device B and checks the claim
+// statements on the migrated schema. A release from between migrations 0024
+// and 0026 assigns the owner device without a marker, also when it selects B
+// again. That claim must keep B, although the value of export_device_id does
+// not change. The upgrade starts before the marker exists (0025), where the
+// backfill of migration 0026 writes it, and at the schema of migration 0026.
+func TestExportOwnerExplicitClaimMigration(t *testing.T) {
+	t.Parallel()
+	for name, from := range map[string]int64{
+		"from 0025": exportOwnerClaimGuardMigration - 1,
+		"from 0026": exportOwnerClaimGuardMigration,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testExportOwnerExplicitClaimMigration(t, from)
+		})
+	}
+}
+
+func testExportOwnerExplicitClaimMigration(t *testing.T, from int64) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, from))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const (
+		org       = "018f0000-0000-7000-8000-0000000000d1"
+		devA      = "018f0000-0000-7000-8000-0000000000a1"
+		devB      = "018f0000-0000-7000-8000-0000000000b1"
+		devC      = "018f0000-0000-7000-8000-0000000000c1"
+		detached  = "018f0000-0000-7000-8000-0000000000e1"
+		moved     = "018f0000-0000-7000-8000-0000000000e2"
+		marked    = "018f0000-0000-7000-8000-0000000000e3"
+		omitted   = "018f0000-0000-7000-8000-0000000000e4"
+		omittedOn = "018f0000-0000-7000-8000-0000000000e5"
+		stateOnly = "018f0000-0000-7000-8000-0000000000e6"
+		onA       = "018f0000-0000-7000-8000-0000000000e7"
+		oldCmd    = "018f0000-0000-7000-8000-0000000000f1"
+		oldChan   = "018f0000-0000-7000-8000-0000000000f2"
+		newCmd    = "018f0000-0000-7000-8000-0000000000f3"
+		newChan   = "018f0000-0000-7000-8000-0000000000f4"
+	)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", org)
+	// The state after the current release ran the first attempt on B and it
+	// failed (export_state 4). A NULL original device means that A was removed.
+	seed := func(id, original string) {
+		t.Helper()
+		var originalArg any
+		if original != "" {
+			originalArg = original
+		}
+		exec(`INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id, device_id, state, export_state, guest_os, host_os, arch,
+			vcpu_count, memory_mib, disk_gib, network_mode, created_by_kind, created_by_id, create_time, export_command_id, export_channel_id, export_device_id)
+			VALUES ($1, $2, $1, $3, 1, 4, 1, 1, 1, 1, 512, 8, 1, 1, 'u', now(), $4, $5, $6)`, id, org, originalArg, oldCmd, oldChan, devB)
+		if from >= exportOwnerClaimGuardMigration {
+			exec("UPDATE snapshots SET export_owner_command_id = export_command_id WHERE snapshot_id = $1", id)
+		}
+	}
+	for _, id := range []string{detached, moved, marked, omitted} {
+		seed(id, "")
+	}
+	seed(omittedOn, devA)
+	seed(onA, devA)
+	seed(stateOnly, "")
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatalf("upgrade from migration %d: %v", from, err)
+	}
+	wantOwner := func(id, wantDevice, wantMarker string) {
+		t.Helper()
+		var device, marker string
+		if err := d.Pool.QueryRow(ctx, "SELECT COALESCE(export_device_id::text, ''), COALESCE(export_owner_command_id::text, '') FROM snapshots WHERE snapshot_id = $1", id).Scan(&device, &marker); err != nil {
+			t.Fatal(err)
+		}
+		if device != wantDevice || marker != wantMarker {
+			t.Fatalf("snapshot %s owner = (%q, marker %q), want (%q, marker %q)", id, device, marker, wantDevice, wantMarker)
+		}
+	}
+	// The migration does not change existing rows.
+	wantOwner(detached, devB, oldCmd)
+
+	// The claim of the release from git revision
+	// 926b757925982739003b2c3b2812e89c3ad58730: the owner without a marker.
+	const unmarkedClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
+		WHERE snapshot_id = $1`
+	// The claim of the release from before export_device_id.
+	const omittingClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5
+		WHERE snapshot_id = $1`
+	// The claim of the current release: the owner and its marker.
+	const markedClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6, export_owner_command_id = $4
+		WHERE snapshot_id = $1`
+
+	// The retry on the same copy B keeps B and marks the new attempt.
+	exec(unmarkedClaim, detached, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(detached, devB, newCmd)
+	// The same applies while A still holds the original.
+	exec(unmarkedClaim, onA, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(onA, devB, newCmd)
+	// A claim on another copy keeps its explicit owner, as before.
+	exec(unmarkedClaim, moved, 2, 1<<20, newCmd, newChan, devC)
+	wantOwner(moved, devC, oldCmd)
+	exec(markedClaim, marked, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(marked, devB, newCmd)
+	// A claim that omits the owner column still resets to the original.
+	exec(omittingClaim, omitted, 2, 1<<20, newCmd, newChan)
+	wantOwner(omitted, "", oldCmd)
+	exec(omittingClaim, omittedOn, 2, 1<<20, newCmd, newChan)
+	wantOwner(omittedOn, devA, oldCmd)
+	// An update that changes the export state only leaves the owner alone.
+	exec("UPDATE snapshots SET export_state = 2 WHERE snapshot_id = $1", stateOnly)
+	wantOwner(stateOnly, devB, oldCmd)
+	// An assignment of the owner outside a claim does not set a marker.
+	exec("UPDATE snapshots SET export_device_id = $2 WHERE snapshot_id = $1", stateOnly, devB)
+	wantOwner(stateOnly, devB, oldCmd)
+}

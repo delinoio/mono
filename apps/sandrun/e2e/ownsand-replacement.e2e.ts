@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -199,6 +200,53 @@ test("permits OwnSand key replacement after a refresh of the same link", async (
     ),
   ).toEqual([MOCK_IDS.ownsandAcmeLink]);
   await app.screenshot("ownsand-replacement-same-link");
+});
+
+test("rejects a conditional OwnSand key replacement for another destination", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  await app.open("/ownsand-replacement-fixture.html");
+  await expect(screen.getByRole("button", "Replace API key")).toBeVisible();
+
+  const send = (organizationId: string, linkId: string) =>
+    browser.evaluate(
+      ({ organizationId, linkId }) =>
+        window.sandrunOwnSandReplacementFixture.sendReplacement(
+          organizationId,
+          linkId,
+        ),
+      { organizationId, linkId },
+    );
+  const log = () =>
+    browser.evaluate(() => {
+      const { replacements, writes } = window.sandrunOwnSandReplacementFixture;
+      return { replacements, writes };
+    });
+
+  expect(await send(MOCK_IDS.ownsandNorthwind, MOCK_IDS.ownsandAcmeLink)).toBe(
+    Code.FailedPrecondition,
+  );
+  expect(await log()).toEqual({
+    replacements: [MOCK_IDS.ownsandAcmeLink],
+    writes: [],
+  });
+
+  expect(await send(MOCK_IDS.ownsandAcme, MOCK_IDS.ownsandAcmeLink)).toBeNull();
+  expect(await log()).toEqual({
+    replacements: [MOCK_IDS.ownsandAcmeLink, MOCK_IDS.ownsandAcmeLink],
+    writes: [MOCK_IDS.ownsandAcme],
+  });
+
+  // A stale link ID is rejected even with the current destination.
+  expect(await send(MOCK_IDS.ownsandAcme, MOCK_IDS.ownsandNorthwindLink)).toBe(
+    Code.FailedPrecondition,
+  );
+  expect((await log()).writes).toEqual([MOCK_IDS.ownsandAcme]);
 });
 
 test("binds OwnSand unlink to the link shown when confirmation opens", async ({

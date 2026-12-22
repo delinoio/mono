@@ -3,11 +3,13 @@
 package vmruntime
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // ConsoleLogLimit is the cap of a console log file in bytes: the
@@ -15,6 +17,14 @@ import (
 // The guest controls this output, so a file without a cap would let a guest
 // fill the host disk for the life of its sandbox.
 const ConsoleLogLimit int64 = 1 << 20
+
+// logWriteCancelTimeout is how long Close waits for a canceled file write to
+// return. Only Windows cancels writes.
+const logWriteCancelTimeout = time.Second
+
+// errLogWriteStalled is returned by Close when a canceled file write did not
+// end, so the file stays open until the file system returns that write.
+var errLogWriteStalled = errors.New("vmruntime: the log write did not end; the file closes when it returns")
 
 // ConsoleLogKind names the file that a CappedLog writes. It selects the
 // wording of the structured log events, so each runtime keeps its own
@@ -71,6 +81,22 @@ func capWarnedKey(path string) string {
 	return filepath.Clean(path)
 }
 
+// ForgetCappedLog drops the cap-event entry of the log file at path. A caller
+// uses it after the file was permanently removed (the sandbox was deleted, or
+// a failed create removed its directory) and after every writer of the file
+// was closed, so that a retired path does not keep an entry for the life of
+// the process. A writer that is closed never adds its entry again. Call it
+// only when the removal succeeded: a file that stays in place keeps its entry,
+// so a later opening of it does not log the cap event a second time. A log
+// recreated at the same path can then log its own cap event. Forgetting a path
+// without an entry does nothing, and other paths keep their entries.
+func ForgetCappedLog(path string) {
+	key := capWarnedKey(path)
+	capWarnedPaths.Lock()
+	delete(capWarnedPaths.paths, key)
+	capWarnedPaths.Unlock()
+}
+
 // CappedLog is a writer that keeps the first limit bytes that a log file
 // receives over all of its openings (a memory-state restore that falls back
 // to a cold boot starts a second Firecracker process or a second VM, and the
@@ -81,7 +107,9 @@ func capWarnedKey(path string) string {
 //
 // A write to the file itself can stall (for example on a failing disk or a
 // hung network file system), and only that write blocks: Close never waits
-// for it, so a caller that stopped its producer can close the log and go on.
+// for it without a bound, so a caller that stopped its producer can close the
+// log and go on. On Windows, Close also cancels the stalled write, so the
+// writer returns and the file handle is released.
 type CappedLog struct {
 	logger    *slog.Logger
 	sandboxID string
@@ -92,6 +120,8 @@ type CappedLog struct {
 	// the bytes of two Writes never interleave. Close never takes it, which
 	// is why a stalled file write cannot block Close.
 	writeMu sync.Mutex
+	// file performs the writes to f, so that Close can end a stalled one.
+	file logFileWriter
 
 	// mu guards the fields below and is never held across a file write.
 	mu      sync.Mutex
@@ -152,6 +182,16 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: subject, key: key, f: f, limit: limit, written: size, capped: capped}, nil
 }
 
+// NewCappedLog returns a CappedLog over f, which the log owns and closes. It
+// counts the cap from zero and, unlike OpenCappedLog, neither trims nor
+// inspects f. Tests use it to supply a destination whose write stalls.
+func NewCappedLog(f *os.File, limit int64, logger *slog.Logger, sandboxID string, kind ConsoleLogKind) (*CappedLog, error) {
+	if !kind.valid() {
+		return nil, fmt.Errorf("vmruntime: unsupported console log kind %d", int(kind))
+	}
+	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: kind.subject(), key: capWarnedKey(f.Name()), f: f, limit: limit}, nil
+}
+
 // Write keeps the part of p that fits below the cap and drops the rest. It
 // always reports len(p) consumed bytes and no error, also after Close. The
 // file write runs outside the state lock, so Close can end the log while a
@@ -172,7 +212,7 @@ func (c *CappedLog) Write(p []byte) (int, error) {
 	var n int
 	var err error
 	if writeFile {
-		n, err = c.f.Write(p[:keep])
+		n, err = c.file.write(c.f, p[:keep])
 	}
 
 	c.mu.Lock()
@@ -193,15 +233,34 @@ func (c *CappedLog) Write(p []byte) (int, error) {
 }
 
 // Close closes the file. Call it after the producer ended, so the copy of
-// its output ended; when that copy is stuck in a stalled file write, Close
-// still returns at once and the stalled write ends when the file system
-// returns it. A later Write still consumes its bytes and discards them.
+// its output ended, or to end a copy that is stuck in a stalled file write.
+// Close does not wait for such a write without a bound:
+//   - on Windows it cancels the write, which then returns, and closes the file;
+//     when the canceled write does not return within logWriteCancelTimeout,
+//     Close returns an error and the file closes when the write returns;
+//   - elsewhere it returns at once and the stalled write ends when the file
+//     system returns it.
+//
+// A later Write still consumes its bytes and discards them.
 func (c *CappedLog) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return nil
 	}
+	// Set before the cancel, so the canceled write is not logged as a failure.
 	c.closed = true
+	c.mu.Unlock()
+
+	canceled, ended := c.file.stop(logWriteCancelTimeout)
+	if !ended {
+		// On Windows, closing the file waits for the write, so it must not run
+		// on the caller.
+		go func() { _ = c.f.Close() }()
+		return errLogWriteStalled
+	}
+	if canceled {
+		c.logger.Warn(c.subject+" write canceled to close the log", "sandbox_id", c.sandboxID)
+	}
 	return c.f.Close()
 }

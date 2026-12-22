@@ -182,18 +182,30 @@ export function bundleContentProblems(
   return problems;
 }
 
+/**
+ * Returns the first body paragraph of an introduction page source. Git can check
+ * the source out with CRLF line endings, so they are read as LF first.
+ */
+export function introductionParagraph(
+  source: string,
+  sourceDir: string,
+): string {
+  const paragraph = source
+    .replaceAll("\r\n", "\n")
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .find((block) => block && !block.startsWith("#"));
+  assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
+  return paragraph;
+}
+
 // Returns the first body paragraph of a checked-in introduction page.
 async function readIntroductionParagraph(sourceDir: string) {
   const source = await readFile(
     join(appDirectory, "docs", sourceDir, "guide", "introduction.md"),
     "utf8",
   );
-  const paragraph = source
-    .split(/\n{2,}/)
-    .map((block) => block.trim())
-    .find((block) => block && !block.startsWith("#"));
-  assert.ok(paragraph, `${sourceDir} introduction page must have a paragraph`);
-  return paragraph;
+  return introductionParagraph(source, sourceDir);
 }
 
 async function checkBundleContent(outDir: string) {
@@ -604,6 +616,38 @@ describe("bundle content problems", () => {
       bundleContentProblems(valid.llmsTxt, valid.llmsFull, input),
       [],
     );
+  });
+
+  test("accepts the pair with a paragraph from an LF or CRLF source", () => {
+    const lines = ["# Introduction", "", enParagraph, "", "Second.", ""];
+    for (const newline of ["\n", "\r\n"]) {
+      const paragraph = introductionParagraph(lines.join(newline), "en");
+      assert.equal(paragraph, enParagraph);
+      assert.deepEqual(
+        bundleContentProblems(valid.llmsTxt, valid.llmsFull, {
+          ...input,
+          paragraph,
+        }),
+        [],
+      );
+      assert.notDeepEqual(
+        bundleContentProblems(valid.llmsTxt, section(enUrl, ""), {
+          ...input,
+          paragraph,
+        }),
+        [],
+      );
+    }
+  });
+
+  test("rejects a source without a body paragraph", () => {
+    for (const newline of ["\n", "\r\n"]) {
+      assert.throws(
+        () =>
+          introductionParagraph(["# Introduction", "", ""].join(newline), "en"),
+        { message: "en introduction page must have a paragraph" },
+      );
+    }
   });
 
   test("rejects a title-only llms.txt", () => {

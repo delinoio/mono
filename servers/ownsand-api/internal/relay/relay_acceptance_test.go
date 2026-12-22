@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -439,6 +440,138 @@ func TestAcceptanceDeadlineWhileReceiptBookkeepingWaits(t *testing.T) {
 	}
 }
 
+// TestAcceptanceReceiptSampledBeforeBookkeepingLock holds Conn.mu, the lock
+// of the receipt bookkeeping and of stream and writer state, while the reader
+// decodes a frame. The reader must sample the receipt time and publish the
+// receipt before it waits for the lock, so time that passes during the wait
+// does not change which side of the deadline the receipt is on. The existing
+// gated fixture pauses the reader after the sample and so cannot see a wait
+// before it.
+func TestAcceptanceReceiptSampledBeforeBookkeepingLock(t *testing.T) {
+	t.Parallel()
+	window := testAcceptanceWindow
+	for _, tc := range []struct {
+		name      string
+		receiveAt time.Duration
+		terminal  bool
+		// large sends a large frame of another stream instead of a reply.
+		// The stream closes while the reader waits, and a reply at
+		// replyAt follows after the bookkeeping.
+		large   bool
+		replyAt time.Duration
+		expired bool
+	}{
+		{name: "notice before deadline", receiveAt: window - time.Nanosecond},
+		{name: "terminal before deadline", receiveAt: window - time.Nanosecond, terminal: true},
+		{name: "notice at deadline", receiveAt: window, expired: true},
+		{name: "notice after deadline", receiveAt: window + time.Nanosecond, expired: true},
+		{name: "large frame before deadline extends after source close", receiveAt: 20 * time.Second, large: true, replyAt: 45 * time.Second},
+		{name: "large frame at deadline cannot extend", receiveAt: window, large: true, replyAt: 45 * time.Second, expired: true},
+		{name: "large frame after deadline cannot extend", receiveAt: window + time.Nanosecond, large: true, replyAt: 45 * time.Second, expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A reader that waits for Conn.mu is blocked outside fake time,
+			// which then stops, so the wait for the sample needs a real timer
+			// that lives outside the bubble.
+			giveUp := time.After(5 * time.Second)
+			synctest.Test(t, func(t *testing.T) {
+				clock := &gatedReceiptClock{
+					stepClock: newStepClock(),
+					observed:  make(chan struct{}),
+					release:   make(chan struct{}),
+				}
+				limits := testLimits
+				limits.Keepalive = time.Minute
+				limits.IdleTimeout = 2 * time.Minute
+				c := NewConnWithClock(t.Context(), "device", 1, limits, clock)
+				s := openStream(t, c)
+				source := s
+				f := acceptedFrame(s)
+				if tc.terminal {
+					f = datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.SessionEnd{})
+				}
+				if tc.large {
+					source = openStream(t, c)
+					f = datapath.MustNewFrame(source.ID, source.SandboxID, &ownsandv1.ExecEvent{
+						Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, LargeFrameBytes)}},
+					})
+				}
+				writeAcceptanceRequest(t, s, func(*ownsandv1.DataFrame) error { return nil })
+				// A failed assertion must not leave the held reader behind.
+				defer clock.open()
+
+				clock.advance(tc.receiveAt)
+				wantWall := clock.stepClock.Now()
+				// Stage the contention: another goroutine holds Conn.mu while
+				// the frame is decoded.
+				c.mu.Lock()
+				unlocked := false
+				unlock := func() {
+					if !unlocked {
+						unlocked = true
+						c.mu.Unlock()
+					}
+				}
+				defer unlock()
+				clock.armed.Store(true)
+				dispatched := make(chan error, 1)
+				go func() { dispatched <- c.dispatch(f) }()
+				// The fixture signals at the wall read, which follows the
+				// receipt sample. A reader that waits for Conn.mu before the
+				// sample never gets there.
+				select {
+				case <-clock.observed:
+				case <-giveUp:
+					t.Fatal("the reader did not sample the receipt while Conn.mu was held; it waited for the lock first")
+				}
+				c.receiptMu.Lock()
+				pending, receiptAt, idleAt := c.pendingReceipt, c.receiptElapsed, time.Duration(c.lastRecv.Load())
+				c.receiptMu.Unlock()
+				if wantPending := f.GetStreamId() != 0; pending != wantPending || receiptAt != tc.receiveAt || idleAt != tc.receiveAt {
+					t.Errorf("published receipt = pending %t at %v, lastRecv %v; want pending %t at %v with the same lastRecv",
+						pending, receiptAt, idleAt, wantPending, tc.receiveAt)
+				}
+				if tc.large {
+					// The source stream closes while the reader waits. Its
+					// frame arrived while the stream was open.
+					go source.Close(false)
+					// Close marks the stream closed, then waits for Conn.mu.
+					// A goroutine that waits for a mutex does not let fake
+					// time advance, so yield instead of sleeping.
+					for !source.isClosed() {
+						runtime.Gosched()
+					}
+				}
+				clock.open()
+				// The wait for Conn.mu crosses the deadline.
+				clock.advance(window + time.Second - clock.Elapsed())
+				unlock()
+				if err := <-dispatched; err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if tc.large {
+					if got := c.LastLargeReceive(); !got.Equal(wantWall) {
+						t.Errorf("LastLargeReceive = %v, want receipt wall time %v", got, wantWall)
+					}
+					clock.advance(tc.replyAt - clock.Elapsed())
+					notice := acceptedFrame(s)
+					if err := c.dispatch(notice); err != nil {
+						t.Fatal(err)
+					}
+					clock.advance(time.Minute)
+					requireQueuedNotice(t, s, notice)
+				} else {
+					clock.advance(time.Minute)
+				}
+				if got := s.AcceptanceExpired(); got != tc.expired {
+					t.Errorf("AcceptanceExpired = %t, want %t", got, tc.expired)
+				}
+			})
+		})
+	}
+}
+
 // TestAcceptanceReceiptBeforeWindowStartKeepsDeadline stages the reader
 // sampling a large receipt, the writer then opening the window of a later
 // request, and the reader applying the old receipt under Conn.mu.
@@ -726,31 +859,108 @@ func TestAcceptanceStartsAtCompletionNotAtLockAcquisition(t *testing.T) {
 // before the writer opened the window sees the window that starts at the
 // completion. A reply at the deadline is late; it must not resolve admission
 // against an unset window.
+//
+// The writer stops at the Conn checkpoint between those two steps, so the order
+// does not depend on the scheduler. The test observes the order from the stream
+// state before it judges the receipt: while the writer is held, the recorded
+// window start is still pending and no window is open. The control releases the
+// writer first, and the same observation then reports the opposite order.
 func TestReceiptBetweenPublicationAndBeginSeesTheWindow(t *testing.T) {
 	t.Parallel()
-	const completedAt = 5 * time.Second
-	f := startLockedCompletion(t, completedAt)
-	f.clock.advance(testAcceptanceWindow)
-	receiptAt := f.completedAt + testAcceptanceWindow
-	judged := make(chan *Stream, 1)
-	go func() {
-		judged <- f.conn.recordStreamReceipt(acceptedFrame(f.stream), 1, receiptAt, 0, true)
-	}()
-	// Either goroutine can take the lock first once it is released.
-	f.release()
-	f.awaitWriter(t)
-	select {
-	case <-judged:
-	case <-time.After(confirmTimeout):
-		t.Fatal("the receipt was not judged after Conn.mu was released")
-	}
-	f.conn.mu.Lock()
-	resolved := f.stream.acceptance.resolved
-	f.conn.mu.Unlock()
-	if resolved {
-		t.Fatal("a receipt at the deadline resolved admission before the window opened")
-	}
-	if !f.stream.AcceptanceExpired() {
-		t.Fatal("acceptance did not expire for the missing timely notice")
+	for _, tc := range []struct {
+		name        string
+		writerFirst bool
+	}{
+		{name: "receipt before the writer opens the window"},
+		{name: "control: writer opens the window first", writerFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const completedAt = 5 * time.Second
+			const deadline = completedAt + testAcceptanceWindow
+			clock := newStepClock()
+			c := NewConnWithClock(context.Background(), "device", 1, testLimits, clock)
+			s := openStream(t, c)
+			clock.advance(completedAt)
+			f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+			w := &confirmedWrite{stream: s, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+			c.writeWaiters.Store(f, w)
+			defer c.writeWaiters.Delete(f)
+
+			held := make(chan struct{})
+			resume := make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			c.beforeAcceptanceBegin = func() {
+				close(held)
+				<-resume
+			}
+			var sendErr error
+			writerDone := make(chan struct{})
+			go func() {
+				defer close(writerDone)
+				sendErr = c.sendMeasured(outFrame{frame: f}, func(*ownsandv1.DataFrame) error { return nil })
+			}()
+			awaitWriter := func() {
+				t.Helper()
+				select {
+				case <-writerDone:
+				case <-time.After(confirmTimeout):
+					t.Fatal("the writer did not finish after the checkpoint was released")
+				}
+			}
+			// A failed assertion must not leave the held writer behind.
+			defer func() {
+				release()
+				awaitWriter()
+			}()
+			select {
+			case <-held:
+			case <-time.After(confirmTimeout):
+				t.Fatal("the writer did not reach the checkpoint before it opened the window")
+			}
+			// The writer published the result before it reached the checkpoint.
+			if err := mustTakeSendResult(t, w.done).requestError(time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.writerFirst {
+				release()
+				awaitWriter()
+			}
+
+			// observe reads the window state without applying a pending start.
+			observe := func() (pending *acceptanceStart, window streamAcceptance) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return s.pendingAcceptance.Load(), s.acceptance
+			}
+			opened := streamAcceptance{window: testAcceptanceWindow, start: completedAt, deadline: deadline}
+			pending, window := observe()
+			if tc.writerFirst {
+				if pending != nil || window != opened {
+					t.Fatalf("after the writer: pending = %+v, window = %+v, want no pending start and window %+v", pending, window, opened)
+				}
+			} else if pending == nil || pending.start != completedAt || window != (streamAcceptance{}) {
+				t.Fatalf("before the receipt: pending = %+v, window = %+v, want a pending start at %v and no open window", pending, window, completedAt)
+			}
+
+			clock.advance(testAcceptanceWindow)
+			c.recordStreamReceipt(acceptedFrame(s), 1, deadline, 0, true)
+			// The receipt judged the recorded window, and it is late.
+			if pending, window = observe(); pending != nil || window != opened {
+				t.Fatalf("after the receipt: pending = %+v, window = %+v, want no pending start and unresolved window %+v", pending, window, opened)
+			}
+
+			release()
+			awaitWriter()
+			if sendErr != nil {
+				t.Fatalf("transport send = %v, want success", sendErr)
+			}
+			if _, window = observe(); window != opened {
+				t.Fatalf("after the writer finished: window = %+v, want %+v", window, opened)
+			}
+			if !s.AcceptanceExpired() {
+				t.Fatal("acceptance did not expire for the missing timely notice")
+			}
+		})
 	}
 }

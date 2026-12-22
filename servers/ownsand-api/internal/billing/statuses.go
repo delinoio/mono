@@ -596,7 +596,9 @@ func (s *Statuses) unlinkBackoff(attempt int) time.Duration {
 // and a row in progress finishes. When the lease is lost, or lost and
 // reacquired in a new period, the batch returns before the next row, so it
 // does not keep sending from a stale row list: the rows that it did not reach
-// stay due, and the next batch in the current period selects them.
+// stay due, and the next batch in the current period selects them. When the
+// due rows cannot be loaded, it logs billing_unlink_retry_load_failed unless
+// ctx ended, because Run discards the returned error.
 func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 	if s.client == nil {
 		return ErrReportingDisabled
@@ -612,10 +614,12 @@ func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 		SELECT organization_id, next_attempt_time FROM billing_owner_unlinks WHERE next_attempt_time <= $1
 	) due ORDER BY next_attempt_time, organization_id LIMIT 100`, s.now())
 	if err != nil {
+		s.logUnlinkLoadFailure(ctx, "query", err)
 		return err
 	}
 	orgs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		s.logUnlinkLoadFailure(ctx, "collect", err)
 		return err
 	}
 	for _, orgID := range orgs {
@@ -630,6 +634,15 @@ func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// logUnlinkLoadFailure reports a retry batch that could not load its due rows.
+// A canceled ctx is a shutdown, not a failure.
+func (s *Statuses) logUnlinkLoadFailure(ctx context.Context, operation string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	s.logger.WarnContext(ctx, "billing_unlink_retry_load_failed", slog.String("operation", operation), slog.Any("error", err))
 }
 
 // RefreshMetrics updates the number of organizations in each confirmed

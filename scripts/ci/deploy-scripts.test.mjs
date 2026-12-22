@@ -42,7 +42,9 @@ import test from "node:test";
 import { main as deployPlan } from "./deploy-plan.mjs";
 import { deadlineSkipReason } from "./fixture-deadline.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
+import { pythonSkipReason } from "./fixture-python.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
+import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const guard = join(root, "scripts/ci/check-pending-changesets.sh");
@@ -1522,14 +1524,20 @@ test(
 
 test("release pushes the version commit and tags atomically", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
-  const sha = addChangeset(work, "one", { a: "patch" });
-  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+  const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+  const result = runRelease(work, sha, [
+    { name: "a", version: "0.0.1" },
+    { name: "b", version: "0.0.1" },
+  ]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
-  assert.equal(
-    remoteGit(remote, "rev-parse", "a@0.0.1^{commit}"),
-    remoteGit(remote, "rev-parse", "main"),
-  );
+  assert.equal(remoteGit(remote, "tag"), "a@0.0.1\nb@0.0.1");
+  for (const tag of ["a@0.0.1", "b@0.0.1"]) {
+    assert.equal(remoteGit(remote, "rev-parse", `${tag}^{commit}^`), sha);
+    assert.equal(
+      remoteGit(remote, "rev-parse", `${tag}^{commit}`),
+      remoteGit(remote, "rev-parse", "main"),
+    );
+  }
   assert.match(
     remoteGit(remote, "show", "main:pkgs/a/package.json"),
     /"version": "0.0.1"/,
@@ -1539,7 +1547,62 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
     "",
   );
   assert.match(result.summary, /`a@0.0.1`/);
+  assert.match(result.summary, /`b@0.0.1`/);
 });
+
+// The `jq` stub fails only the tag extraction; every other call reaches the
+// real `jq`.
+for (const [name, extraction, error] of [
+  ["fails before the first tag", "exit 17", /Could not extract/],
+  ["fails after one of two tags", "echo a@0.0.1; exit 17", /Could not extract/],
+  [
+    "succeeds with one of two tags",
+    "echo a@0.0.1; exit 0",
+    /Extracted 1 release tags from RELEASES, expected 2/,
+  ],
+]) {
+  test(
+    `release stops before versioning when the tag extraction ${name}`,
+    { skip },
+    (t) => {
+      const { dir, remote, work } = releaseFixture(t);
+      const sha = addChangeset(work, "one", { a: "patch", b: "patch" });
+      const before = remoteRefs(remote);
+      const realJq = execFileSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).trim();
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "jq"),
+        `#!/bin/sh
+case "$*" in
+  *'@\\(.version)'*) ${extraction} ;;
+esac
+exec '${realJq}' "$@"
+`,
+        { mode: 0o755 },
+      );
+
+      const result = runRelease(
+        work,
+        sha,
+        [
+          { name: "a", version: "0.0.1" },
+          { name: "b", version: "0.0.1" },
+        ],
+        { PATH: `${bin}${delimiter}${baseEnv.PATH}` },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, error);
+      // `changeset version` did not run and nothing was pushed.
+      assert.equal(git(work, "rev-parse", "HEAD"), sha);
+      assert.equal(git(work, "status", "--porcelain"), "");
+      assert.equal(git(work, "tag"), "");
+      assert.equal(remoteRefs(remote), before);
+    },
+  );
+}
 
 test(
   "release leaves all refs unchanged when the remote rejects a tag",
@@ -2574,11 +2637,7 @@ test("recovery rejects incomplete workflow run history", { skip }, (t) => {
 });
 
 function deployJob(workflow, job) {
-  return (
-    workflow.match(
-      new RegExp(`^ {2}${job}:\\n(?:(?: {4}.*)?\\n)+`, "m"),
-    )?.[0] ?? ""
-  );
+  return workflowJob(workflow, job) ?? "";
 }
 
 const recordingStepName = "Record the planned changeset files";
@@ -4431,6 +4490,55 @@ test("targets build sites without uploading them", { skip }, (t) => {
   ]);
 });
 
+test(
+  "targets accept a site output of regular files and directories",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "build-static-sites", {
+      env: { SITES: nonalphabeticalSites },
+      pnpmBody:
+        "mkdir -p apps/site/dist/assets apps/docs/dist/guide; echo x > apps/site/dist/assets/app.js; echo x > apps/docs/dist/guide/index.html",
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.calls, [
+      "pnpm exec turbo run build --filter=@apps/site",
+      "pnpm exec turbo run build --filter=@apps/docs",
+    ]);
+  },
+);
+
+test(
+  "targets reject a site output with a symlink or special file before the next build",
+  { skip },
+  (t) => {
+    const entries = [
+      ["a nested symlink", "ln -s /etc/hostname apps/site/dist/assets/link"],
+      ["a FIFO", "mkfifo apps/site/dist/assets/pipe"],
+    ];
+    for (const [label, create] of entries) {
+      const entry = label === "a FIFO" ? "pipe" : "link";
+      const result = runTargets(t, "build-static-sites", {
+        env: { SITES: nonalphabeticalSites },
+        pnpmBody: `mkdir -p apps/site/dist/assets; echo x > apps/site/dist/assets/app.js; ${create}`,
+      });
+      assert.equal(result.status, 1, label);
+      assert.match(
+        result.stdout + result.stderr,
+        new RegExp(
+          `::error::The build output of @apps/site contains entries that are not regular files or directories: .*apps/site/dist/assets/${entry}`,
+        ),
+        label,
+      );
+      // The later site does not build.
+      assert.deepEqual(
+        result.calls,
+        ["pnpm exec turbo run build --filter=@apps/site"],
+        label,
+      );
+    }
+  },
+);
+
 // Sites whose `deploy.buildEnv` maps build variables to repository variables.
 const sitesWithBuildEnv = JSON.stringify([
   {
@@ -4921,10 +5029,12 @@ function assertOnlyReplacementCleanup(calls, predecessors) {
 }
 
 const vpsDeploy = join(root, "scripts/ci/vps-deploy.sh");
+// The script's route checks call `str.removesuffix`, so these fixtures need
+// Python 3.9 or newer, not only a `python3` on PATH.
 const skipVps =
   skip ||
   (!realFlock && "flock is not installed") ||
-  (!hasPython && "python3 is not installed") ||
+  pythonSkipReason() ||
   deadlineSkipReason();
 // configure-docker-logs.sh edits the Docker daemon configuration with python3
 // and exits 1 with "needs python3" without it, so its fixtures need python3.
@@ -6136,6 +6246,21 @@ function assertSandrunPendingRejected(result, diagnostic, probe) {
     ),
     result.calls.join("\n"),
   );
+  // The exact replacement that was created is stopped and removed after the
+  // rejecting probe, so no unused container stays behind.
+  const creates = result.calls.filter((call) =>
+    call.startsWith("docker create "),
+  );
+  assert.equal(creates.length, 1, result.calls.join("\n"));
+  const replacement = creates[0].match(/--name (sandrun-api-\S+)/)?.[1];
+  assert.ok(replacement, creates[0]);
+  const probed = result.calls.findIndex((call) =>
+    call.endsWith(`ownsand-rollback ${probe}`),
+  );
+  const stopped = result.calls.indexOf(`docker stop --time 80 ${replacement}`);
+  const removed = result.calls.indexOf(`docker rm ${replacement}`);
+  assert.ok(stopped > probed, result.calls.join("\n"));
+  assert.ok(removed > stopped, result.calls.join("\n"));
   assert.ok(
     !result.calls.some(
       (call) =>
@@ -9494,7 +9619,8 @@ test(
       {
         name: "backup",
         message: /could not back up the route file/,
-        stubs: { cp: "exit 1" },
+        // The copy fails after it wrote a part of the backup.
+        stubs: { cp: `printf partial > "\${@: -1}"\nexit 1` },
       },
       {
         name: "write",
@@ -9522,6 +9648,14 @@ test(
       assert.match(result.stderr, /route of api was not switched/, name);
       // The proxy still has the original route and nothing reloaded it.
       assert.equal(result.read("caddy/sites/api.caddy"), previous, name);
+      // The attempt leaves no backup, not even a partial one.
+      assert.equal(
+        result.read(
+          `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
+        ),
+        undefined,
+        name,
+      );
       assert.ok(
         !result.calls.some((call) => call.startsWith("docker exec")),
         name,
@@ -12043,7 +12177,7 @@ test(
 
 test(
   "start-caddy preserves the container on inspect failure and reloads it on rerun",
-  { skip },
+  caddyReloadFixture,
   (t) => {
     const run = setupCaddy(t, {
       inspect: `${caddyImage} true`,
@@ -12816,6 +12950,8 @@ test(
 // Run a selection of this file's fixtures as a child `node --test` whose PATH
 // has the tools the fixtures need but no python3. The python3-dependent
 // fixtures must skip with a dependency diagnostic and the others must run.
+// Then add a python3 that behaves like 3.8: the VPS deployment fixtures must
+// skip with the required version.
 test(
   "fixtures that need python3 skip without it and the others still run",
   { skip: skipProvision },
@@ -12871,25 +13007,29 @@ test(
     // instead of printing TAP.
     const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
     const env = { ...inherited, PATH: bin };
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-reporter=tap",
-        ...[...needPython, ...independent].flatMap((name) => [
-          "--test-name-pattern",
-          `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-        ]),
-        fileURLToPath(import.meta.url),
-      ],
-      { encoding: "utf8", env },
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const outcomes = new Map();
-    for (const line of result.stdout.split("\n")) {
-      const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
-      if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
-    }
+    const runFixtures = (names) => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--test",
+          "--test-reporter=tap",
+          ...names.flatMap((name) => [
+            "--test-name-pattern",
+            `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          ]),
+          fileURLToPath(import.meta.url),
+        ],
+        { encoding: "utf8", env },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const outcomes = new Map();
+      for (const line of result.stdout.split("\n")) {
+        const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
+        if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
+      }
+      return outcomes;
+    };
+    const outcomes = runFixtures([...needPython, ...independent]);
     for (const name of needPython) {
       const outcome = outcomes.get(name);
       assert.ok(outcome, `${name} was not reported`);
@@ -12902,6 +13042,16 @@ test(
       assert.equal(outcome.status, "ok", name);
       assert.equal(outcome.skip, undefined, name);
     }
+
+    // Python 3.8 prints its version, then fails on `"".removesuffix`.
+    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho 3.8\nexit 1\n", {
+      mode: 0o755,
+    });
+    const vpsFixture = "vps deploy accepts only a 2xx health status";
+    const oldPython = runFixtures([vpsFixture]).get(vpsFixture);
+    assert.ok(oldPython, `${vpsFixture} was not reported`);
+    assert.equal(oldPython.status, "ok");
+    assert.match(oldPython.skip ?? "", /Python 3\.9 or newer.*found 3\.8/);
   },
 );
 
@@ -13199,7 +13349,7 @@ test(
 
 test(
   "start-caddy keeps the maximum and leading-zero readiness timeouts",
-  { skip },
+  caddyReadiness,
   (t) => {
     for (const timeout of ["90000000000000000", "0090000000000000000", "007"]) {
       const result = runCaddy(t, {

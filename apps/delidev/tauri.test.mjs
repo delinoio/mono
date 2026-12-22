@@ -53,6 +53,7 @@ function fixture(
     "tauri.mjs",
     "cef-notices.mjs",
     "mobile-icons.mjs",
+    "notice-destinations.mjs",
     "process-group.mjs",
   ])
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, file));
@@ -175,6 +176,7 @@ if (launcher && existsSync(launcher)) {
     launcher: readFileSync(launcher, "utf8"),
     pathHead: process.env.PATH.split(require("node:path").delimiter)[0],
     callerHook: process.env.DELIDEV_CEF_CALLER_HOOK,
+    callerResources: process.env.DELIDEV_CEF_CALLER_RESOURCES,
   };
 }
 console.log(JSON.stringify(result));
@@ -782,6 +784,195 @@ test("keeps caller Windows resource maps and rejects resource lists", (t) => {
   assert.doesNotMatch(list.stdout, /"cli"/);
 });
 
+test("clears inherited Windows resources for an empty resource list", (t) => {
+  const notices = ["licenses/cef/CREDITS.html", "licenses/cef/LICENSE.txt"];
+  const bundleSettings = { active: true, targets: "all" };
+  const inherited = { "old.txt": "old.txt" };
+  for (const source of ["base", "platform"]) {
+    const { root, run } = fixture(t, "win32");
+    const configDir = join(root, "src-tauri");
+    const base = {
+      bundle: {
+        ...bundleSettings,
+        ...(source === "base" && { resources: inherited }),
+      },
+    };
+    const platform =
+      source === "platform" ? { bundle: { resources: inherited } } : {};
+    writeFileSync(join(configDir, "tauri.conf.json"), JSON.stringify(base));
+    writeFileSync(
+      join(configDir, "tauri.windows.conf.json"),
+      JSON.stringify(platform),
+    );
+    const platformConfig = mergeFixtureConfig(base, platform, true);
+    const effectiveResources = (args) => {
+      const overrides = args.reduce(
+        (merged, arg, index) =>
+          arg === "--config"
+            ? mergeFixtureConfig(merged, JSON.parse(args[index + 1]), false)
+            : merged,
+        {},
+      );
+      return mergeFixtureConfig(platformConfig, overrides, true).bundle
+        .resources;
+    };
+
+    for (const format of ["msi", "nsis"]) {
+      const bundle = ["bundle", "--bundles", format];
+      const cleared = run(...bundle, "--config", '{"bundle":{"resources":[]}}');
+      assert.deepEqual(
+        Object.values(effectiveResources(cleared.args)).sort(),
+        notices,
+        `${source} ${format}`,
+      );
+      // Without a clear, inherited map entries stay beside the notices.
+      const kept = effectiveResources(run(...bundle).args);
+      assert.equal(kept["old.txt"], "old.txt", `${source} ${format}`);
+      assert.deepEqual(
+        Object.values(kept).sort(),
+        [...notices, "old.txt"].sort(),
+      );
+    }
+  }
+});
+
+// Write files relative to src-tauri, where the bundler resolves sources.
+function writeResources(root, ...files) {
+  for (const file of files) {
+    const path = join(root, "src-tauri", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, file);
+  }
+}
+
+function resourceConfig(resources) {
+  return JSON.stringify({ bundle: { resources } });
+}
+
+test("rejects Windows resources that conflict with a CEF notice", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeResources(
+    root,
+    "my.txt",
+    "flat/license.TXT",
+    "tree/cef/CREDITS.html",
+    "cef-file/cef",
+    "dot-dir/.hidden/CREDITS.html",
+  );
+  const license = "licenses/cef/LICENSE.txt";
+  const credits = "licenses/cef/CREDITS.html";
+  for (const [resources, destination] of [
+    [{ "my.txt": license }, license],
+    [{ "my.txt": credits }, credits],
+    [{ "my.txt": "Licenses\\CEF\\license.TXT" }, license],
+    [{ "my.txt": "./licenses//cef/./CREDITS.html. " }, credits],
+    // A file in place of a parent directory, or content below a notice.
+    [{ "my.txt": "licenses/cef" }, license],
+    [{ "my.txt": "licenses/cef/" }, license],
+    [{ "my.txt": "licenses" }, license],
+    [{ "my.txt": `${license}/extra.txt` }, license],
+    // A source that does not exist yet still has a conflicting target.
+    [{ "missing.txt": license }, license],
+    // Directory and glob sources put their files below the target.
+    [{ flat: "licenses/cef/" }, license],
+    [{ tree: "licenses" }, credits],
+    [{ "flat/*": "licenses/cef/" }, license],
+    [{ "tree/**/*": "licenses/cef" }, credits],
+    [{ "cef-file/*": "licenses" }, license],
+    // Like the bundler, wildcards match names that start with a dot.
+    [{ "dot-dir/**/*": "licenses/cef" }, credits],
+    [{ "dot-dir/*/*": "licenses/cef" }, credits],
+    [{ "flat/?icense.[!a]*": "licenses/cef" }, license],
+  ]) {
+    for (const format of ["msi", "nsis"]) {
+      const result = invoke([
+        "bundle",
+        "--config",
+        resourceConfig(resources),
+        "--bundles",
+        format,
+      ]);
+      const label = `${format} ${JSON.stringify(resources)}`;
+      assert.equal(result.status, 1, label);
+      assert.ok(
+        result.stderr.includes(`CEF notice destination ${destination};`),
+        `${label}: ${result.stderr}`,
+      );
+      assert.doesNotMatch(result.stdout, /"cli"/);
+      assert.equal(existsSync(join(root, "src-tauri", "target")), false);
+    }
+  }
+});
+
+test("rejects a conflicting Windows resource from a platform file", (t) => {
+  const { root, invoke } = fixture(t, "win32");
+  writeFileSync(
+    join(root, "src-tauri", "tauri.windows.conf.json"),
+    resourceConfig({ "my.txt": "licenses/cef/CREDITS.html" }),
+  );
+  const result = invoke(["build", "--bundles", "nsis"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  assert.doesNotMatch(result.stdout, /"cli"/);
+});
+
+test(
+  "rejects a Windows resource glob that reaches a notice through a link",
+  unixOnly,
+  (t) => {
+    const { root, invoke } = fixture(t, "win32");
+    writeResources(root, "outside/inner/CREDITS.html", "linked/other.txt");
+    const source = join(root, "src-tauri", "linked");
+    symlinkSync(join(root, "src-tauri", "outside"), join(source, "link"));
+    // A link cycle must not make the check run without end.
+    symlinkSync(source, join(source, "cycle"));
+    const result = invoke([
+      "bundle",
+      "--config",
+      resourceConfig({ "linked/**/*": "licenses/cef" }),
+      "--bundles",
+      "nsis",
+    ]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /licenses\/cef\/CREDITS\.html; remove/);
+  },
+);
+
+test("accepts Windows resources beside the CEF notices", (t) => {
+  const { root, run } = fixture(t, "win32");
+  writeResources(root, "my.txt", "flat/other.txt", "tree/cef/other.txt");
+  const resources = {
+    "my.txt": "licenses/cef/OTHER.txt",
+    "flat/other.txt": "",
+    "flat/*": "licenses/cef/",
+    "flat/": "licenses",
+    tree: "licenses",
+    "tree/**/*": "",
+    "missing/": "licenses",
+    "absent.txt": "licenses-extra/cef/LICENSE.txt",
+    "up.txt": "../licenses/cef/LICENSE.txt",
+    "root.txt": "/licenses/cef/LICENSE.txt",
+  };
+  for (const format of ["msi", "nsis"]) {
+    const result = run(
+      "bundle",
+      "--config",
+      resourceConfig(resources),
+      "--bundles",
+      format,
+    );
+    assert.deepEqual(Object.values(lastConfig(result).bundle.resources), [
+      "licenses/cef/LICENSE.txt",
+      "licenses/cef/CREDITS.html",
+    ]);
+    assert.deepEqual(
+      JSON.parse(result.windows.callerResources),
+      resources,
+      format,
+    );
+  }
+});
+
 // Run the notice helper the way the Windows launcher does.
 function runWindowsHelper(root, noticeDir, env) {
   return spawnSync(process.execPath, [join(root, "cef-notices.mjs")], {
@@ -791,6 +982,7 @@ function runWindowsHelper(root, noticeDir, env) {
       ...process.env,
       CEF_PATH: undefined,
       DELIDEV_CEF_CALLER_HOOK: undefined,
+      DELIDEV_CEF_CALLER_RESOURCES: undefined,
       DELIDEV_CEF_NOTICE_DIR: noticeDir,
       TAURI_ENV_TARGET_TRIPLE: windowsTriple,
       ...env,
@@ -933,6 +1125,9 @@ if (mode === "marker") {
   fs.writeFileSync("called", fs.realpathSync(process.cwd()));
 } else if (mode === "ran") {
   fs.writeFileSync("ran", "");
+} else if (mode === "generate") {
+  fs.mkdirSync("src-tauri/generated/cef", { recursive: true });
+  fs.writeFileSync("src-tauri/generated/cef/LICENSE.txt", "");
 } else {
   process.exit(Number(code));
 }
@@ -949,6 +1144,20 @@ if (mode === "marker") {
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(readFileSync(join(root, "called"), "utf8"), realpathSync(root));
   assert.equal(hook("exit", "7").status, 7);
+
+  // A source that the hook fills is checked after the hook.
+  const resources = {
+    DELIDEV_CEF_CALLER_RESOURCES: '{"generated":"licenses"}',
+  };
+  const before = runWindowsHelper(root, noticeDir, { ...env, ...resources });
+  assert.equal(before.status, 0, before.stderr);
+  Object.assign(env, resources);
+  const generated = hook("generate");
+  assert.equal(generated.status, 1);
+  assert.match(
+    generated.stderr,
+    /"generated": "licenses" conflicts with the CEF notice destination licenses\/cef\/LICENSE\.txt/,
+  );
 
   // The caller's hook does not run when staging fails.
   rmSync(join(distribution, "CREDITS.html"));
@@ -2077,6 +2286,113 @@ test("process group stop does not escalate for a group that is already gone", as
   assert.deepEqual(state.signals, ["SIGTERM"]);
 });
 
+test("Windows tree stop is verified only when taskkill succeeds", async () => {
+  for (const [error, verified] of [
+    [null, true],
+    [Object.assign(new Error("not found"), { code: 128 }), false],
+    [Object.assign(new Error("access denied"), { code: 255 }), false],
+    [
+      Object.assign(new Error("spawn taskkill ENOENT"), { code: "ENOENT" }),
+      false,
+    ],
+  ]) {
+    const calls = [];
+    const operations = {
+      platform: () => "win32",
+      execFile: (file, args, options, callback) => {
+        calls.push([file, ...args]);
+        callback(error);
+      },
+    };
+    assert.equal(await stopProcessGroup(4242, "SIGINT", operations), verified);
+    assert.deepEqual(calls, [["taskkill", "/PID", "4242", "/T", "/F"]]);
+  }
+});
+
+// Run the wrapper as win32 on every host. The CLI starts a hook that stays
+// active. The preload interrupts the wrapper once the hook runs, and replaces
+// taskkill with a stand-in that ends only the direct CLI child.
+function cancelWindowsBuild(t, env) {
+  const { root, invoke } = fixture(t, "win32", {
+    preloads: ["windows-cancel.cjs"],
+  });
+  const hookPid = join(root, "hook.pid");
+  t.after(() => {
+    if (!existsSync(hookPid)) return;
+    try {
+      process.kill(Number(readFileSync(hookPid, "utf8")), "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  });
+  writeFileSync(
+    stockCliPath(root),
+    `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const hook = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+  // Windows cannot remove a directory that is the cwd of a live process.
+  cwd: require("node:path").dirname(process.execPath),
+  detached: true,
+  stdio: "ignore",
+});
+hook.unref();
+writeFileSync(${JSON.stringify(hookPid)}, String(hook.pid));
+setInterval(() => {}, 1000);
+`,
+  );
+  writeFileSync(
+    join(root, "windows-cancel.cjs"),
+    `const childProcess = require("node:child_process");
+const { existsSync } = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const execFile = childProcess.execFile;
+childProcess.execFile = (file, args, options, callback) => {
+  if (file !== "taskkill") return execFile(file, args, options, callback);
+  process.kill(Number(args[1]));
+  const error = process.env.DELIDEV_TEST_TASKKILL_FAILS
+    ? Object.assign(new Error("taskkill failed"), { code: 128 })
+    : null;
+  setImmediate(callback, error);
+};
+syncBuiltinESMExports();
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(hookPid)})) return;
+  clearInterval(timer);
+  process.emit("SIGINT", "SIGINT");
+}, 20);
+`,
+  );
+  const result = invoke(
+    ["build", "--config", embedCef, "--bundles", "msi"],
+    env,
+  );
+  const targetDir = join(root, "src-tauri", "target");
+  const retained = readdirSync(targetDir).map((name) => join(targetDir, name));
+  // Signal 0 throws when the hook no longer runs.
+  process.kill(Number(readFileSync(hookPid, "utf8")), 0);
+  return { result, retained };
+}
+
+test("keeps Windows notice staging when taskkill fails", (t) => {
+  const { result, retained } = cancelWindowsBuild(t, {
+    DELIDEV_TEST_TASKKILL_FAILS: "1",
+  });
+  assert.equal(result.status, 130, result.stderr);
+  assert.equal(retained.length, 1);
+  assert.ok(existsSync(join(retained[0], "delidev-cef-notices.cmd")));
+  assert.match(
+    result.stderr,
+    /Could not verify that the Tauri CLI process tree ended.*Kept the staging directory/,
+  );
+});
+
+test("removes Windows notice staging after taskkill succeeds", (t) => {
+  const { result, retained } = cancelWindowsBuild(t, {});
+  assert.equal(result.status, 130, result.stderr);
+  assert.deepEqual(retained, []);
+  assert.doesNotMatch(result.stderr, /Could not verify/);
+});
+
 // Install the real Linux CLI builder with offline crates and stub Rust tools.
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
@@ -2542,6 +2858,45 @@ test("keeps the icons of an existing mobile host unless a refresh is requested",
   );
   assert.equal(existsSync(join(root, "src-tauri", "gen", "android")), true);
 });
+
+for (const [platform, relative] of [
+  ["android", join("android", "mipmap-xhdpi", "ic_launcher.png")],
+  ["ios", join("ios", "AppIcon-60x60@3x.png")],
+]) {
+  test(`retries a failed ${platform} icon refresh on the next plain init`, (t) => {
+    const { invoke, root, icons, res, appiconset } = mobileIconFixture(t);
+    const marker = join(
+      root,
+      "src-tauri",
+      "gen",
+      `.delidev-pending-icons-${platform}`,
+    );
+    const installed =
+      platform === "ios"
+        ? join(appiconset, "AppIcon-60x60@3x.png")
+        : join(res, "mipmap-xhdpi", "ic_launcher.png");
+    const tracked = join(icons, relative);
+    const original = readFileSync(tracked);
+    assert.equal(invoke([platform, "init"]).status, 0);
+    assert.equal(existsSync(marker), false);
+    writeFileSync(installed, "custom");
+
+    rmSync(tracked);
+    const failed = invoke([platform, "init"], {
+      DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+    });
+    assert.equal(failed.status, 1);
+    assert.ok(failed.stderr.includes(tracked), failed.stderr);
+    assert.equal(existsSync(marker), true);
+
+    writeFileSync(tracked, original);
+    const retried = invoke([platform, "init"]);
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.match(retried.stderr, /Applied/);
+    assert.equal(readFileSync(installed, "utf8"), original.toString("utf8"));
+    assert.equal(existsSync(marker), false);
+  });
+}
 
 test("initializes only the requested platform's host", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);

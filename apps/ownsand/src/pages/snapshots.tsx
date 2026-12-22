@@ -38,7 +38,11 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatBytes, formatTime, labels } from "../format.ts";
-import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
+import {
+  DisplayNameError,
+  displayNameError,
+  MAX_DISPLAY_NAME_BYTES,
+} from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
@@ -147,7 +151,8 @@ export function SnapshotsPage() {
     unavailable: boolean;
   }>();
   const [templateName, setTemplateName] = useState("");
-  const [templateNameTooLong, setTemplateNameTooLong] = useState(false);
+  const [templateNameError, setTemplateNameError] =
+    useState<DisplayNameError>();
   const [deletingSnapshot, setDeletingSnapshot] = useState<Snapshot>();
   const [deletingTemplate, setDeletingTemplate] = useState<Template>();
   // The template id shown for the template of the open confirmation, or
@@ -221,7 +226,7 @@ export function SnapshotsPage() {
     if (templateFrom) {
       setTemplateFrom(undefined);
       setTemplateName("");
-      setTemplateNameTooLong(false);
+      setTemplateNameError(undefined);
     }
     if (deletingSnapshot) setDeletingSnapshot(undefined);
   } else if (templateFrom && templateFrom.unavailable !== sourceUnavailable) {
@@ -483,7 +488,7 @@ export function SnapshotsPage() {
           if (!open) {
             setTemplateFrom(undefined);
             setTemplateName("");
-            setTemplateNameTooLong(false);
+            setTemplateNameError(undefined);
           }
         }}
         title={t("templates.createDialog.title")}
@@ -514,8 +519,9 @@ export function SnapshotsPage() {
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.
           const trimmedName = templateName.trim();
-          if (isDisplayNameTooLong(trimmedName)) {
-            setTemplateNameTooLong(true);
+          const invalid = displayNameError(trimmedName);
+          if (invalid) {
+            setTemplateNameError(invalid);
             return;
           }
           await createTemplate.mutateAsync({
@@ -528,7 +534,7 @@ export function SnapshotsPage() {
           if (!opening.isCurrent()) return;
           setTemplateFrom(undefined);
           setTemplateName("");
-          setTemplateNameTooLong(false);
+          setTemplateNameError(undefined);
         }}
       >
         <TextField
@@ -536,14 +542,16 @@ export function SnapshotsPage() {
           value={templateName}
           onValueChange={(value) => {
             setTemplateName(value);
-            setTemplateNameTooLong(false);
+            setTemplateNameError(undefined);
           }}
           error={
-            templateNameTooLong
-              ? t("organizations.createDialog.nameTooLong", {
-                  max: MAX_DISPLAY_NAME_BYTES,
-                })
-              : undefined
+            templateNameError === DisplayNameError.Required
+              ? t("templates.createDialog.nameRequired")
+              : templateNameError === DisplayNameError.TooLong
+                ? t("organizations.createDialog.nameTooLong", {
+                    max: MAX_DISPLAY_NAME_BYTES,
+                  })
+                : undefined
           }
           autoFocus
           required
@@ -612,7 +620,10 @@ function ShowMore({
   const { t } = useI18n();
   const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage } = list;
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
-  if (!hasNextPage) return <MorePagesNotice noun={noun} pages={pages} />;
+  // Show more would send a rejected token again, so only the restart remains.
+  if (!hasNextPage || pages.isContinuationRejected) {
+    return <MorePagesNotice noun={noun} pages={pages} />;
+  }
 
   return (
     <>

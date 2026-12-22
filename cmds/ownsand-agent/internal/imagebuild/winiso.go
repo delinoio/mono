@@ -27,6 +27,21 @@ import (
 // not know to detach it.
 const isoMountTimeout = 2 * time.Minute
 
+// isoSettleTimeout bounds the watch of the attach state after a mount command
+// that ended without reporting a result, for example because it timed out. The
+// killed command does not stop the attach, so one read of a detached image
+// does not show that the image stays detached. The watch is not a guarantee:
+// an attach that completes after it is not detected.
+const isoSettleTimeout = 2 * time.Minute
+
+// isoSettleInterval is the pause between the reads of that watch.
+const isoSettleInterval = 2 * time.Second
+
+// isoMountFailedExitCode is the exit code of isoMountScript when
+// Mount-DiskImage reported an error itself, so the outcome of the mount is
+// known. PowerShell ends a killed or interrupted command with another code.
+const isoMountFailedExitCode = 3
+
 // isoProbeTimeout bounds each re-read of the attach state while the build
 // reconciles an ambiguous mount or detaches after a failure. These reads run
 // on a fresh context, because the build context is often canceled already.
@@ -40,8 +55,9 @@ const isoDismountTimeout = time.Minute
 const (
 	// isoQueryScript reads whether the ISO file is attached.
 	isoQueryScript = `[pscustomobject]@{ attached = [bool](Get-DiskImage -ImagePath $env:OWNSAND_ISO).Attached } | ConvertTo-Json -Compress`
-	// isoMountScript attaches the ISO read-only.
-	isoMountScript = `Mount-DiskImage -ImagePath $env:OWNSAND_ISO -StorageType ISO -Access ReadOnly | Out-Null`
+	// isoMountScript attaches the ISO read-only. It exits with
+	// isoMountFailedExitCode when Mount-DiskImage reports an error.
+	isoMountScript = `try { Mount-DiskImage -ImagePath $env:OWNSAND_ISO -StorageType ISO -Access ReadOnly | Out-Null } catch { [Console]::Error.WriteLine(($_ | Out-String)); exit 3 }`
 	// isoVolumeScript reads the drive letter of the attached ISO.
 	isoVolumeScript = `$v = @(Get-DiskImage -ImagePath $env:OWNSAND_ISO | Get-Volume | Where-Object { $_.DriveLetter } | Select-Object -First 1)
 [pscustomobject]@{ letter = if ($v.Count -gt 0) { [string]$v[0].DriveLetter } else { '' } } | ConvertTo-Json -Compress`
@@ -54,6 +70,21 @@ const (
 type isoRunner func(ctx context.Context, script string, env ...string) ([]byte, error)
 
 type isoLocker func(ctx context.Context, path string) (func(), error)
+
+// isoSettle is how a build watches the attach state after a mount command that
+// ended without reporting a result. Production uses isoSettleTimeout and
+// isoSettleInterval; tests use shorter values.
+type isoSettle struct {
+	timeout, interval time.Duration
+	logger            *slog.Logger
+}
+
+// reportedMountFailure tells whether err is the exit of isoMountScript after
+// Mount-DiskImage reported an error.
+func reportedMountFailure(err error) bool {
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == isoMountFailedExitCode
+}
 
 // tail returns the last n bytes of s without surrounding space.
 func tail(s string, n int) string {
@@ -127,14 +158,16 @@ func (m *mountedISO) driveLetter(ctx context.Context) (string, error) {
 // already, through run.
 //
 // The build owns the attachment (ours) from before the mount command is
-// issued, so no failure after that point can leak it: when the mount command
-// fails in an ambiguous way, the attach state is read again, and when drive
-// letter discovery fails, is canceled or reads a bad letter, the build
+// issued. When the mount command fails, the attach state is read again. When
+// the command ended without reporting a result, the build watches the attach
+// state as settle says, because the attach can still complete; see
+// reconcileMount. When drive letter discovery fails, is canceled or reads a
+// bad letter, or the ISO is attached after a failed mount command, the build
 // detaches the ISO on a fresh bounded context. The error of such a failure
 // joins the primary error with the error of the detach, if any. The caller
 // receives the attachment, and the duty to release it, only after the drive
 // letter is known.
-func mountISOWith(ctx context.Context, path string, run isoRunner, lock isoLocker) (*mountedISO, error) {
+func mountISOWith(ctx context.Context, path string, run isoRunner, lock isoLocker, settle isoSettle) (*mountedISO, error) {
 	unlock, err := lock(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("imagebuild: wait for another build of the ISO: %w", err)
@@ -162,16 +195,27 @@ func mountISOWith(ctx context.Context, path string, run isoRunner, lock isoLocke
 		m.ours = true
 		mountCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), isoMountTimeout)
 		_, err := run(mountCtx, isoMountScript, "OWNSAND_ISO="+path)
+		// A command that ran into the timeout did not report a result,
+		// whatever its exit code is.
+		reported := mountCtx.Err() == nil && reportedMountFailure(err)
 		cancel()
 		if err != nil {
 			err = fmt.Errorf("imagebuild: mount the ISO: %w", err)
-			// The command may have attached the image before it failed. Keep
-			// ours unless the attach state is read and shows a detached image.
-			probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), isoProbeTimeout)
-			now, qerr := m.queryAttached(probeCtx)
-			cancel()
-			if qerr == nil && !now {
-				m.ours = false
+			// The command may have attached the image before it failed, or
+			// the attach may still be running when its outcome is unknown.
+			var watch time.Duration
+			if !reported {
+				watch = settle.timeout
+				settle.logger.Warn("the ISO mount ended without a result; watching the attach state", "iso", path, "watch", watch, "error", err)
+			}
+			m.reconcileMount(ctx, watch, settle.interval)
+			switch {
+			case reported:
+			case m.ours:
+				settle.logger.Warn("detaching the ISO after the mount ended without a result", "iso", path)
+			default:
+				settle.logger.Warn("the ISO stayed detached after the mount ended without a result", "iso", path, "watch", watch)
+				err = errors.Join(err, fmt.Errorf("imagebuild: the ISO stayed detached for %s after the mount ended without a result; if it attaches later, run Dismount-DiskImage for %q before the next build", watch, path))
 			}
 			return nil, m.abort(err)
 		}
@@ -183,6 +227,34 @@ func mountISOWith(ctx context.Context, path string, run isoRunner, lock isoLocke
 	}
 	m.Root = letter + `:\`
 	return m, nil
+}
+
+// reconcileMount reads the attach state after a failed mount command until it
+// shows an attached image or watch ends. A zero watch reads once. It clears
+// m.ours only when the last read shows a detached image, so an attached image
+// and an unknown state both lead to a detach. It runs on a context that the
+// build cancellation does not reach.
+//
+// The reads cannot tell the attach of this build from an attach that another
+// process made during the watch without the path lock.
+func (m *mountedISO) reconcileMount(ctx context.Context, watch, interval time.Duration) {
+	deadline := time.Now().Add(watch)
+	for {
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), isoProbeTimeout)
+		attached, err := m.queryAttached(probeCtx)
+		cancel()
+		if err == nil && attached {
+			return
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if err == nil {
+				m.ours = false
+			}
+			return
+		}
+		time.Sleep(min(interval, remaining))
+	}
 }
 
 // abort detaches an ISO that the build owns after a failed mount, on a fresh

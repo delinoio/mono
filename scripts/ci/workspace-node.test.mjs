@@ -154,3 +154,48 @@ Object.defineProperty(process.versions, "node", { value: "18.13.0" });`;
     assert.match(result.stderr, /requires Node\.js 24\.8\.0 or newer/, entry);
   }
 });
+
+test("old runtimes without node:util parseArgs still print the diagnostic", () => {
+  // Simulate Node.js 18.0 to 18.2, which lack the `parseArgs` export. The hook
+  // replaces node:util with a module that re-exports every other built-in
+  // export, so a static named import of `parseArgs` fails at link time before
+  // the version guard can run.
+  const hooks = `import { createRequire } from "node:module";
+export async function load(url, context, next) {
+  if (url === "node:util") {
+    const names = Object.keys(createRequire(process.cwd() + "/")("node:util"))
+      .filter((name) => name !== "parseArgs" && /^[A-Za-z_$][\\w$]*$/.test(name));
+    return {
+      format: "module",
+      shortCircuit: true,
+      source:
+        "import { createRequire } from 'node:module';" +
+        "const util = createRequire(process.cwd() + '/')('util');" +
+        names.map((name) => "export const " + name + " = util." + name + ";").join(""),
+    };
+  }
+  return next(url, context);
+}`;
+  const hooksUrl = `data:text/javascript,${encodeURIComponent(hooks)}`;
+  const preload = `import { register } from "node:module";
+register(${JSON.stringify(hooksUrl)});
+Object.defineProperty(process.versions, "node", { value: "18.0.0" });`;
+  const preloadUrl = `data:text/javascript,${encodeURIComponent(preload)}`;
+  for (const entry of [
+    "scripts/ci/format-changed.mjs",
+    "scripts/ci/comparison.mjs",
+    "scripts/ci/plan.mjs",
+    "scripts/ci/imported-skills.mjs",
+    "scripts/dev/with-infisical.mjs",
+  ]) {
+    const result = runCli(["--import", preloadUrl, entry, "--help"]);
+    assert.equal(result.status, 1, entry);
+    assert.equal(result.stdout, "", entry);
+    assert.match(result.stderr, /^Node\.js 18\.0\.0 is unsupported\./, entry);
+    assert.match(result.stderr, /requires Node\.js 24\.8\.0 or newer/, entry);
+    assert.match(result.stderr, /\.nvmrc/, entry);
+    assert.match(result.stderr, /nvm install/, entry);
+    assert.match(result.stderr, /nvm use/, entry);
+    assert.doesNotMatch(result.stderr, /SyntaxError|\n\s+at /, entry);
+  }
+});

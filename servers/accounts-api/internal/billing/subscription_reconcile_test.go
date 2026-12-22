@@ -5,6 +5,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -311,26 +312,48 @@ func TestNewServiceCancellationReconcileDefaults(t *testing.T) {
 
 // When the pass context has a deadline, the budget is a part of the time that
 // remains, so a pass that is short on time still leaves time for later tasks.
+// The deadline gives a budget of 35 seconds, and the configured budget is far
+// larger, so only the pass share can stop the pass. The budget is spent on the
+// virtual clock, so runner scheduling does not change how many attempts fit.
+// The real deadline is far enough away that the time before the pass computes
+// its budget does not matter.
 func TestReconcileCancellationsBudgetIsAPartOfTheRemainingPass(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.s.subscriptionCancellationTimeout = 300 * time.Millisecond
-	ids := []string{"sub_c1", "sub_c2", "sub_c3", "sub_c4"}
-	for _, id := range ids {
-		f.pendingCancellation(id)
-	}
-	f.lockSubscriptions(ids...)
+	for _, tc := range []struct {
+		name     string
+		step     time.Duration
+		attempts int
+		cursor   string
+	}{
+		// The pass reads the clock at its start, before the candidate-list
+		// query and before each candidate.
+		{name: "second attempt fits", step: cancelTestStep, attempts: 2, cursor: "sub_c2"},
+		{name: "budget spent before second attempt", step: 15 * time.Second, attempts: 1, cursor: "sub_c1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := cancellationFixture(t)
+			clock := &stepClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC), step: tc.step}
+			f.s.elapsed = clock.Now
+			f.s.subscriptionCancellationBudget = time.Hour
+			f.s.subscriptionCancellationTimeout = 300 * time.Millisecond
+			ids := []string{"sub_c1", "sub_c2", "sub_c3", "sub_c4"}
+			for _, id := range ids {
+				f.pendingCancellation(id)
+			}
+			f.lockSubscriptions(ids...)
 
-	// The budget is a quarter of 2 seconds, 500 ms: the first attempt ends
-	// after 300 ms, the second after 600 ms, and no third attempt starts.
-	passCtx, cancel := context.WithTimeout(ctx(), 2*time.Second)
-	defer cancel()
-	err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
-	if err == nil || !strings.Contains(err.Error(), "2 pending subscription cancellations failed") {
-		t.Fatalf("pass error = %v, want two failed attempts", err)
-	}
-	if got := f.cursor(); got != "sub_c2" {
-		t.Fatalf("cursor = %q, want sub_c2", got)
+			passCtx, cancel := context.WithTimeout(ctx(), subscriptionCancellationPassShare*cancelTestBudget)
+			defer cancel()
+			err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
+			want := fmt.Sprintf("%d pending subscription cancellations failed", tc.attempts)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("pass error = %v, want %q", err, want)
+			}
+			if got := f.cursor(); got != tc.cursor {
+				t.Fatalf("cursor = %q, want %s", got, tc.cursor)
+			}
+		})
 	}
 }
 

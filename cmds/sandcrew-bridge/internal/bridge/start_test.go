@@ -143,7 +143,7 @@ func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 	pinned, _ := h.cfg.Pins.Vendor(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	want := &sandcrewv1.BridgeHello{
 		BridgeVersion:   "1.2.3+abc",
-		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: 0},
+		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: 1},
 		Vendor:          sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
 		AgentVersion:    pinned.Agent.Version,
 		AdapterVersion:  pinned.Adapter.Version,
@@ -388,6 +388,71 @@ func TestStopDuringStartOptionChange(t *testing.T) {
 				t.Fatalf("agent_exited signal %q, want killed", signal)
 			}
 			h.checkLog()
+		})
+	}
+}
+
+func TestVendorCredentialNameCase(t *testing.T) {
+	const (
+		apiKey = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY
+		oauth  = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN
+		linux  = sandcrewv1.GuestOs_GUEST_OS_LINUX
+		macos  = sandcrewv1.GuestOs_GUEST_OS_MACOS
+		win    = sandcrewv1.GuestOs_GUEST_OS_WINDOWS
+	)
+	cases := []struct {
+		name    string
+		guestOS sandcrewv1.GuestOs
+		kind    sandcrewv1.VendorCredentialKind
+		entries []string
+		// want is the credential that the agent receives. Empty means
+		// CREDENTIAL_MISSING.
+		want string
+	}{
+		{"windows lower-case API key", win, apiKey, []string{"sandcrew_vendor_credential=fixture"}, "fixture"},
+		{"windows mixed-case OAuth token", win, oauth, []string{"SandCrew_Vendor_Credential=fixture"}, "fixture"},
+		{"windows last entry wins", win, apiKey, []string{"SANDCREW_VENDOR_CREDENTIAL=first", "sandcrew_vendor_credential=last"}, "last"},
+		{"windows absent", win, apiKey, nil, ""},
+		{"windows empty", win, oauth, []string{"sandcrew_vendor_credential="}, ""},
+		{"linux upper-case", linux, apiKey, []string{"SANDCREW_VENDOR_CREDENTIAL=fixture"}, "fixture"},
+		{"linux lower-case", linux, apiKey, []string{"sandcrew_vendor_credential=fixture"}, ""},
+		{"macos lower-case", macos, oauth, []string{"sandcrew_vendor_credential=fixture"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) {
+				h.cfg.GuestOS = tc.guestOS
+				h.cfg.Environ = append([]string{"PATH=/usr/bin"}, tc.entries...)
+				start.CredentialKind = tc.kind
+			})
+			h.run()
+			if tc.want == "" {
+				if code := h.wait(); code != ExitStartFailed {
+					t.Fatalf("exit code %d, want %d", code, ExitStartFailed)
+				}
+				events := h.events()
+				if got := events[len(events)-1].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING {
+					t.Fatalf("error kind %s, want CREDENTIAL_MISSING; events: %v", got, kinds(events))
+				}
+				if len(h.launches) != 0 {
+					t.Fatalf("the agent started %d times, want 0", len(h.launches))
+				}
+				return
+			}
+			h.waitIdle()
+			name := "ANTHROPIC_API_KEY"
+			if tc.kind == oauth {
+				name = "CLAUDE_CODE_OAUTH_TOKEN"
+			}
+			env := h.launches[0].Env
+			if !slices.Contains(env, name+"="+tc.want) {
+				t.Fatalf("the agent environment has no %s with the expected value", name)
+			}
+			if slices.ContainsFunc(env, func(entry string) bool {
+				return strings.HasPrefix(strings.ToUpper(entry), "SANDCREW_VENDOR_CREDENTIAL=")
+			}) {
+				t.Fatal("the agent inherited the bridge credential variable")
+			}
 		})
 	}
 }

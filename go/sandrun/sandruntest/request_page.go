@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -77,9 +78,15 @@ func compareListRequests(a, b *sandrunv1.Request) int {
 // queued_at field is empty when the request has no queue time. The timestamp
 // travels as Unix seconds plus nanoseconds because a single Unix nanosecond
 // count overflows int64 outside the years 1678 to 2262, which would wrap the
-// boundary and misplace the next page. The prefix names this payload shape, so
-// a token with the earlier nanosecond shape is rejected as invalid.
+// boundary and misplace the next page. The prefix names this payload shape.
 const activeRequestTokenPrefix = "q2:"
+
+// legacyActiveRequestTokenPrefix marks the earlier token shape
+// "<priority>,<unix nanoseconds>,<id>", which the fake no longer emits. It stays
+// accepted so that a caller that holds a token from an earlier version can
+// resume. Its nanosecond count is only exact inside the int64 range, so a
+// legacy token resumes after the same boundary as it did before.
+const legacyActiveRequestTokenPrefix = "q1:"
 
 func activeRequestToken(r *sandrunv1.Request) string {
 	queued := ""
@@ -99,6 +106,11 @@ func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool
 		return nil, false, nil
 	}
 	value, found := strings.CutPrefix(string(raw), activeRequestTokenPrefix)
+	legacy := false
+	if !found {
+		value, found = strings.CutPrefix(string(raw), legacyActiveRequestTokenPrefix)
+		legacy = true
+	}
 	if !found {
 		return nil, false, nil
 	}
@@ -119,7 +131,13 @@ func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool
 		State:     sandrunv1.RequestState_REQUEST_STATE_QUEUED,
 		Priority:  sandrunv1.Priority(p),
 	}
-	if queued != "" {
+	if queued != "" && legacy {
+		n, nerr := strconv.ParseInt(queued, 10, 64)
+		if nerr != nil {
+			return nil, true, invalid
+		}
+		boundary.QueuedAt = timestamppb.New(time.Unix(0, n).UTC())
+	} else if queued != "" {
 		seconds, nanos, split := strings.Cut(queued, ":")
 		if !split {
 			return nil, true, invalid

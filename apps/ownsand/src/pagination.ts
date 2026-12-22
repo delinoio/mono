@@ -44,7 +44,9 @@ const repeatedContinuationError = new Error("Repeated list continuation token");
  * `ErrorNotice` offers **Try again**: the rejected token is stale, and the
  * retry starts from the first page instead of sending it again.
  */
-const rejectedContinuationError = new Error("Rejected list continuation token");
+export const rejectedContinuationError = new Error(
+  "Rejected list continuation token",
+);
 
 function isInvalidArgumentError(error: unknown): boolean {
   return error instanceof ConnectError && error.code === Code.InvalidArgument;
@@ -138,9 +140,50 @@ export function cancelUncachedList(
   });
 }
 
+/** The part of an infinite query result that `useRejectedContinuation` reads. */
+interface ContinuationRequestState {
+  data: unknown;
+  dataUpdatedAt: number;
+  error: Error | null;
+  isFetchNextPageError: boolean;
+}
+
+/**
+ * The `invalid_argument` error with which the server rejected the continuation
+ * token of the loaded pages, or null. The same token fails the same way, so the
+ * caller must not send it again and offers a restart from the first page
+ * instead. The rejection lasts until a request succeeds: a restart that fails
+ * resets which request failed and keeps the pages that hold the rejected token.
+ */
+export function useRejectedContinuation({
+  data,
+  dataUpdatedAt,
+  error,
+  isFetchNextPageError,
+}: ContinuationRequestState): Error | null {
+  const [rejection, setRejection] = useState<{
+    data: unknown;
+    dataUpdatedAt: number;
+    error: Error;
+  } | null>(null);
+  const fresh =
+    isFetchNextPageError && isInvalidArgumentError(error) ? error : null;
+  if (fresh !== null && fresh !== rejection?.error) {
+    setRejection({ data, dataUpdatedAt, error: fresh });
+  }
+  if (fresh !== null) return fresh;
+  // A success replaces the update time, and another cached list has other data.
+  return rejection !== null &&
+    rejection.data === data &&
+    rejection.dataUpdatedAt === dataUpdatedAt
+    ? rejection.error
+    : null;
+}
+
 /** The part of an infinite query result that `useFollowAllPages` reads. */
 export interface PagedQuery {
   data: PagedData | undefined;
+  dataUpdatedAt: number;
   error: Error | null;
   hasNextPage: boolean;
   isFetching: boolean;
@@ -158,6 +201,11 @@ export interface FollowedPages {
   isIncomplete: boolean;
   /** Whether the console is loading a later page now. */
   isLoadingMore: boolean;
+  /**
+   * Whether the server rejected the continuation token of the loaded pages, so
+   * a control that requests the next page must not send it again.
+   */
+  isContinuationRejected: boolean;
   /**
    * A transient later-page failure, a repeated continuation token or a
    * continuation token that the server rejected.
@@ -237,20 +285,8 @@ export function useFollowAllPages(
   const terminalLoadMoreError = isTerminalError(continuationError)
     ? continuationError
     : null;
-  // The retry of a rejected token is a refetch, and a refetch resets which
-  // request failed, while the query keeps the rejected error until the
-  // refetch succeeds. Without this memory, the console would show that stale
-  // error as a failed refresh of the loaded rows during the retry.
-  const [rejectedError, setRejectedError] = useState<Error | null>(null);
-  const freshRejectedError = isInvalidArgumentError(continuationError)
-    ? continuationError
-    : null;
-  if (freshRejectedError !== null && freshRejectedError !== rejectedError) {
-    setRejectedError(freshRejectedError);
-  }
-  const rejectedContinuation =
-    freshRejectedError !== null ||
-    (isFetching && rejectedError !== null && query.error === rejectedError);
+  const rejection = useRejectedContinuation(query);
+  const rejectedContinuation = rejection !== null;
   const loadMoreError = hasTerminalError
     ? null
     : repeatedContinuation
@@ -260,10 +296,13 @@ export function useFollowAllPages(
         : continuationError;
   const restartsFromFirstPage = repeatedContinuation || rejectedContinuation;
   // Only the failed request decides what stays out of the full-list error. A
-  // continuation notice does not: a restart after a repeated token can fail on
-  // the first page while the cached pages still repeat that token.
+  // continuation notice does not: a restart after a repeated or rejected token
+  // can fail on the first page while the cached pages still hold that token.
+  // The query keeps the rejected error while the restart is in flight, so that
+  // error is not a failed refresh either.
   const laterPageFailed =
-    !hasTerminalError && (isFetchNextPageError || rejectedContinuation);
+    !hasTerminalError &&
+    (isFetchNextPageError || (rejection !== null && query.error === rejection));
 
   const retryLoadMore = useCallback(() => {
     if (loadMoreError === null) return;
@@ -280,6 +319,7 @@ export function useFollowAllPages(
       data !== undefined &&
       (hasNextPage || repeatedContinuation),
     isLoadingMore: query.isFetchingNextPage,
+    isContinuationRejected: !hasTerminalError && rejectedContinuation,
     loadMoreError,
     terminalLoadMoreError,
     retryLoadMore,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -501,11 +502,21 @@ func TestDirectTransitionReconcilesLostReply(t *testing.T) {
 						return nil, io.ErrUnexpectedEOF
 					}
 					if deadline, ok := req.Context().Deadline(); !ok || time.Until(deadline) > stateRecoveryRequestTimeout {
-						t.Error("readback lacks its own bounded deadline")
+						// Return at once: with a bad deadline, waiting on the
+						// context would hold the test until a longer timeout.
+						err := errors.New("fixture: readback lacks its own bounded deadline")
+						t.Error(err)
+						return nil, err
 					}
 					if tc.stall {
-						<-req.Context().Done()
-						return nil, req.Context().Err()
+						// The timer bounds the stall even when the request
+						// context does not end.
+						select {
+						case <-req.Context().Done():
+							return nil, req.Context().Err()
+						case <-time.After(2 * stateRecoveryRequestTimeout):
+							return nil, errors.New("fixture: stalled readback context did not end")
+						}
 					}
 					body := `{"state":"` + string(live) + `"}`
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -1157,11 +1168,18 @@ func TestExplicitResumeAfterSnapshotResumeFailure(t *testing.T) {
 	}
 }
 
-// newHandshakeListener serves a vsockListener on a unix socket in a new
-// directory and returns the listener with the socket path.
+// handshakeListenerCount makes the fixture listener names of one test
+// process distinct.
+var handshakeListenerCount atomic.Uint64
+
+// newHandshakeListener serves a vsockListener on a unix socket and returns
+// the listener with the socket address. The address is an abstract name (a
+// leading @), because a path under t.TempDir() can exceed the 108-byte limit
+// of unix socket paths. The process ID and the counter keep the names of
+// parallel tests and test processes distinct.
 func newHandshakeListener(t *testing.T, timeout time.Duration) (*vsockListener, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "v.sock")
+	path := fmt.Sprintf("@ownsand-fcrt-hs-%d-%d", os.Getpid(), handshakeListenerCount.Add(1))
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
@@ -1275,7 +1293,19 @@ func TestVsockListenerCompleteHandshakeReachesHandler(t *testing.T) {
 	const timeout = 100 * time.Millisecond
 	vl, path := newHandshakeListener(t, timeout)
 	got := make(chan string, 1)
+	done := make(chan struct{})
+	// The client socket closes before this cleanup runs. Together with the
+	// listener close, that releases the handler from Accept or from its read.
+	t.Cleanup(func() {
+		vl.Close()
+		select {
+		case <-done:
+		case <-time.After(fixtureHandshakeTimeout):
+			t.Error("the handler goroutine did not exit")
+		}
+	})
 	go func() {
+		defer close(done)
 		c, err := vl.Accept()
 		if err != nil {
 			got <- "accept: " + err.Error()
@@ -1298,12 +1328,17 @@ func TestVsockListenerCompleteHandshakeReachesHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	// Bound the handshake exchange on the client side only. A new deadline on
+	// the accepted connection would hide a leftover handshake deadline.
+	if err := c.SetDeadline(time.Now().Add(fixtureHandshakeTimeout)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.Write([]byte("CONNECT 1\n")); err != nil {
 		t.Fatal(err)
 	}
 	reply := make([]byte, len("OK 1\n"))
 	if _, err := io.ReadFull(c, reply); err != nil {
-		t.Fatal(err)
+		t.Fatalf("read handshake reply: %v", err)
 	}
 	if string(reply) != "OK 1\n" {
 		t.Fatalf("handshake reply = %q", reply)

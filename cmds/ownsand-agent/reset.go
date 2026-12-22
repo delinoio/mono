@@ -24,6 +24,12 @@ var cleanupHost = netpolicy.CleanupHost
 // enrollment lock wait that expires.
 var resetState = resetLocalState
 
+// stopForReset verifies and stops the Firecracker VMs of the reset; tests
+// replace it to control the process source (boot ID) of the launch record
+// check, so that a fixture does not depend on the procfs of the host that
+// runs it.
+var stopForReset = fcrt.StopForReset
+
 // resetStopError marks a reset that kept the local data because it could not
 // verify or stop a Firecracker VM. The VM may still use its tap device and
 // the nftables rules, so the host network clean-up must not run.
@@ -34,6 +40,16 @@ func (e *resetStopError) Error() string {
 }
 
 func (e *resetStopError) Unwrap() error { return e.err }
+
+// resetUnverifiedError marks a Firecracker reset that failed before it
+// checked the launch records, for example at an enrollment lock that cannot
+// be opened or taken. A recorded VM may still run, so the host network
+// clean-up must not run.
+type resetUnverifiedError struct{ err error }
+
+func (e *resetUnverifiedError) Error() string { return e.err.Error() }
+
+func (e *resetUnverifiedError) Unwrap() error { return e.err }
 
 // resetHost removes host resources that the Firecracker runtime creates
 // outside the state directory: the sandbox tap devices and the nftables
@@ -59,13 +75,27 @@ func resetLocalState(cfg config.Config) error {
 		root, err = cfg.StateDir, nil
 	}
 	if err != nil {
-		return fmt.Errorf("resolve state directory: %w", err)
+		return &resetUnverifiedError{err: fmt.Errorf("resolve state directory: %w", err)}
 	}
-	return store.ResetDirBeforeWipe(root, func() error {
+	checked := false
+	err = store.ResetDirBeforeWipe(root, func() error {
 		logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-		if err := fcrt.StopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
+		if err := stopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
 			return &resetStopError{err: err}
 		}
+		checked = true
 		return nil
 	})
+	var stopErr *resetStopError
+	if err == nil || checked || errors.As(err, &stopErr) || isRegularFile(root) {
+		return err
+	}
+	return &resetUnverifiedError{err: err}
+}
+
+// isRegularFile reports whether path is a regular file. Such a state path
+// holds no launch records, so there is no VM to check.
+func isRegularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }

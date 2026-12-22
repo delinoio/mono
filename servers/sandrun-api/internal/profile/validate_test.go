@@ -3,6 +3,7 @@
 package profile
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,12 @@ func TestValidateResourceLimits(t *testing.T) {
 		{"zero disk", func(r *Resources) { r.DiskGiB = 0 }, "invalid resources.disk_gib: must be greater than zero"},
 		{"negative disk", func(r *Resources) { r.DiskGiB = -1 }, "invalid resources.disk_gib: must be greater than zero"},
 		{"over disk limit", func(r *Resources) { r.DiskGiB = 1048577 }, "invalid resources.disk_gib: must be at most 1048576"},
+		// Two invalid resources: vCPU is reported before memory, and memory
+		// before disk.
+		{"zero vCPU before zero memory", func(r *Resources) { r.VCPUCount, r.MemoryMiB = 0, 0 }, "invalid resources.vcpu_count: must be greater than zero"},
+		{"over vCPU limit before zero memory", func(r *Resources) { r.VCPUCount, r.MemoryMiB = 1025, 0 }, "invalid resources.vcpu_count: must be at most 1024"},
+		{"zero memory before zero disk", func(r *Resources) { r.MemoryMiB, r.DiskGiB = 0, 0 }, "invalid resources.memory_mib: must be greater than zero"},
+		{"over memory limit before zero disk", func(r *Resources) { r.MemoryMiB, r.DiskGiB = 16777217, 0 }, "invalid resources.memory_mib: must be at most 16777216"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := devProfile()
@@ -84,9 +91,55 @@ func TestValidateResourceLimits(t *testing.T) {
 	}
 
 	p := devProfile()
+	p.Resources = Resources{VCPUCount: 1, MemoryMiB: 1, DiskGiB: 1}
+	if err := Validate(p, 0); err != nil {
+		t.Fatalf("Validate() at the resource minima: %v", err)
+	}
 	p.Resources = Resources{VCPUCount: 1024, MemoryMiB: 16777216, DiskGiB: 1048576}
 	if err := Validate(p, 0); err != nil {
 		t.Fatalf("Validate() at the resource limits: %v", err)
+	}
+}
+
+// TestValidateDurationBoundaries uses millisecond offsets, so a comparison
+// that truncates a duration to whole seconds fails.
+func TestValidateDurationBoundaries(t *testing.T) {
+	const (
+		waitErr      = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 24h0m0s"
+		codexWaitErr = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 5m0s"
+		ttlErr       = "invalid_argument: invalid ttl: invalid max_ttl: must be at most 7 days"
+	)
+	codexRules := Rules{CodexGuestOSes: []sandrunv1.GuestOs{linux}}
+	for _, tc := range []struct {
+		name   string
+		codex  bool
+		mutate func(*Profile)
+		// wantErr is empty for an accepted row.
+		wantErr string
+	}{
+		{"1ms queue wait", false, func(p *Profile) { p.MaxQueueWait = time.Millisecond }, ""},
+		{"queue wait 1ms over a day", false, func(p *Profile) { p.MaxQueueWait = 24*time.Hour + time.Millisecond }, waitErr},
+		{"Codex queue wait 1ms over 5 minutes", true, func(p *Profile) { p.MaxQueueWait = 5*time.Minute + time.Millisecond }, codexWaitErr},
+		{"max ttl of 7 days", false, func(p *Profile) { p.MaxTTL = 7 * 24 * time.Hour }, ""},
+		{"max ttl 1ms over 7 days", false, func(p *Profile) { p.MaxTTL = 7*24*time.Hour + time.Millisecond }, ttlErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, rules, vendor := devProfile(), DefaultRules(), sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED
+			if tc.codex {
+				p, rules, vendor = agentProfile(linux), codexRules, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+			}
+			tc.mutate(p)
+			err := rules.Validate(p, vendor)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("Validate() = %v, want %s", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -292,9 +345,9 @@ func TestWorkspacePaths(t *testing.T) {
 		{linux, `C:\work`, false},
 		{linux, "/a//b", false},
 		{linux, "/a/./b", false},
-		// TestWorkspacePathByteLimits covers the 1024-byte total limit with a
-		// short final segment, so that it does not depend on the final segment
-		// limit.
+		// TestWorkspacePathByteLimits covers the total limits (1024 bytes, and
+		// 959 bytes on macOS) with a short final segment, so that they do not
+		// depend on the final segment limit.
 		{0, "/a", false},
 		// The final segment leaves room for the longest sibling name.
 		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
@@ -343,9 +396,9 @@ func TestWorkspacePaths(t *testing.T) {
 		{macos, "/" + strings.Repeat("\U0001F600", 127) + "a/work", true},
 		{macos, "/" + strings.Repeat("\U0001F600", 127) + "ab/work", false},
 		{macos, "/" + strings.Repeat("\U0001F600", 128) + "/work", false},
-		// 255 emoji are 510 units, so APFS rejects them. With "/w" the path
-		// is 1,023 bytes, so the total limit of 1,024 bytes does not reject it.
-		{macos, "/" + strings.Repeat("\U0001F600", 255) + "/w", false},
+		// 200 emoji are 400 units, so APFS rejects them. With "/w" the path is
+		// 802 bytes, so the total limit of 959 bytes does not reject it.
+		{macos, "/" + strings.Repeat("\U0001F600", 200) + "/w", false},
 		{macos, "/" + strings.Repeat("e\u0301", 127) + "/work", true},
 		{macos, "/" + strings.Repeat("e\u0301", 128) + "/work", false},
 		// 150 two-byte characters are 300 bytes but only 150 code units.
@@ -387,28 +440,32 @@ func workspacePathOfLength(prefix, sep string, total, final int) string {
 	return b.String()
 }
 
-// TestWorkspacePathByteLimits checks the total limit of 1024 bytes and the
-// final segment limit of 191 bytes independently. The limits are literals,
-// not the exported constant, so that raising the constant fails the test. A
-// total-limit case has a short final segment and a final-segment case stays
-// under the total limit, so removing either clause fails its own cases.
+// TestWorkspacePathByteLimits checks the total limit (1024 bytes, and 959
+// bytes on macOS) and the final segment limit of 191 bytes independently. The
+// limits are literals, not the exported constants, so that raising a constant
+// fails the test. A total-limit case has a short final segment and a
+// final-segment case stays under the total limit, so removing either clause
+// fails its own cases.
 func TestWorkspacePathByteLimits(t *testing.T) {
 	const (
 		totalLimit        = 1024
+		macOSTotalLimit   = 959
 		finalSegmentLimit = 191
 		shortFinal        = 8
 	)
-	if MaxWorkspaceFinalSegment != finalSegmentLimit || maxWorkspacePath != totalLimit {
-		t.Errorf("limits = %d total, %d final segment, want %d and %d", maxWorkspacePath, MaxWorkspaceFinalSegment, totalLimit, finalSegmentLimit)
+	if MaxWorkspaceFinalSegment != finalSegmentLimit || maxWorkspacePath != totalLimit || MaxMacOSWorkspacePath != macOSTotalLimit {
+		t.Errorf("limits = %d total, %d macOS total, %d final segment, want %d, %d and %d",
+			maxWorkspacePath, MaxMacOSWorkspacePath, MaxWorkspaceFinalSegment, totalLimit, macOSTotalLimit, finalSegmentLimit)
 	}
 	for _, g := range []struct {
 		guest  sandrunv1.GuestOs
 		prefix string
 		sep    string
+		total  int
 	}{
-		{linux, "", "/"},
-		{macos, "", "/"},
-		{windows, "C:", `\`},
+		{linux, "", "/", totalLimit},
+		{macos, "", "/", macOSTotalLimit},
+		{windows, "C:", `\`, totalLimit},
 	} {
 		check := func(name, path string, want bool) {
 			t.Helper()
@@ -416,18 +473,18 @@ func TestWorkspacePathByteLimits(t *testing.T) {
 				t.Errorf("%v %s (%d bytes, final segment %d bytes) = %v, want %v", g.guest, name, len(path), len(path)-strings.LastIndex(path, g.sep)-1, got, want)
 			}
 		}
-		at := workspacePathOfLength(g.prefix, g.sep, totalLimit, shortFinal)
-		over := workspacePathOfLength(g.prefix, g.sep, totalLimit+1, shortFinal)
-		if len(at) != totalLimit || len(over) != totalLimit+1 {
+		at := workspacePathOfLength(g.prefix, g.sep, g.total, shortFinal)
+		over := workspacePathOfLength(g.prefix, g.sep, g.total+1, shortFinal)
+		if len(at) != g.total || len(over) != g.total+1 {
 			t.Fatalf("fixture lengths %d and %d", len(at), len(over))
 		}
-		check("1024 total bytes", at, true)
-		check("1025 total bytes", over, false)
+		check(fmt.Sprintf("%d total bytes", g.total), at, true)
+		check(fmt.Sprintf("%d total bytes", g.total+1), over, false)
 		check("191 byte final segment", workspacePathOfLength(g.prefix, g.sep, 400, finalSegmentLimit), true)
 		check("192 byte final segment", workspacePathOfLength(g.prefix, g.sep, 400, finalSegmentLimit+1), false)
 		// The final segment limit also holds at the total limit.
-		check("191 byte final segment at 1024 total bytes", workspacePathOfLength(g.prefix, g.sep, totalLimit, finalSegmentLimit), true)
-		check("192 byte final segment at 1024 total bytes", workspacePathOfLength(g.prefix, g.sep, totalLimit, finalSegmentLimit+1), false)
+		check("191 byte final segment at the total limit", workspacePathOfLength(g.prefix, g.sep, g.total, finalSegmentLimit), true)
+		check("192 byte final segment at the total limit", workspacePathOfLength(g.prefix, g.sep, g.total, finalSegmentLimit+1), false)
 		// The limit counts UTF-8 bytes, not characters: 95 two-byte characters
 		// and one ASCII byte are 191 bytes, and 96 two-byte characters are 192.
 		prefix := g.prefix + g.sep + "work" + g.sep
@@ -435,6 +492,73 @@ func TestWorkspacePathByteLimits(t *testing.T) {
 		check("192 byte multibyte final segment", prefix+strings.Repeat("é", 96), false)
 		check("191 byte three-byte final segment", prefix+strings.Repeat("€", 63)+"aa", true)
 		check("192 byte three-byte final segment", prefix+strings.Repeat("€", 64), false)
+	}
+}
+
+// macOSSyncWorkspacePath returns the workspace path of the macOS guest
+// pathname limit tests: `/System/Volumes/Data/private/tmp` (32 bytes), four
+// 228-byte ASCII parents and the leaf, with one slash before each component.
+// A 10-byte leaf makes 959 bytes, the macOS limit.
+func macOSSyncWorkspacePath(leaf string) string {
+	path := "/System/Volumes/Data/private/tmp"
+	for _, c := range "abcd" {
+		path += "/" + strings.Repeat(string(c), 228)
+	}
+	return path + "/" + leaf
+}
+
+// TestValidateMacOSWorkspacePathLimit: the macOS guest looks a path up in a
+// buffer of PATH_MAX (1,024) bytes that includes the NUL, and sync appends up
+// to 64 bytes of sibling suffix to the workspace path. A macOS DEV_SESSION
+// workspace of 959 UTF-8 bytes is valid, 960 bytes returns invalid_argument
+// for workspace_path that names the limit, and Linux keeps 1,024 bytes.
+func TestValidateMacOSWorkspacePathLimit(t *testing.T) {
+	// The 9 ASCII bytes and "é" are 11 bytes but 10 UTF-16 code units and 10
+	// code points, so 960 bytes distinguishes bytes from the other units.
+	leaf959 := strings.Repeat("l", 10)
+	leaf960 := strings.Repeat("l", 11)
+	leaf960Accent := strings.Repeat("l", 9) + "é"
+	if n := len(macOSSyncWorkspacePath(leaf959)); n != 959 {
+		t.Fatalf("959 byte fixture has %d bytes", n)
+	}
+	if n := len(macOSSyncWorkspacePath(leaf960)); n != 960 {
+		t.Fatalf("960 byte fixture has %d bytes", n)
+	}
+	if n := len(macOSSyncWorkspacePath(leaf960Accent)); n != 960 {
+		t.Fatalf("960 byte accent fixture has %d bytes", n)
+	}
+	for _, tc := range []struct {
+		name  string
+		guest sandrunv1.GuestOs
+		path  string
+		ok    bool
+	}{
+		{"macOS 959 bytes", macos, macOSSyncWorkspacePath(leaf959), true},
+		{"macOS 960 bytes", macos, macOSSyncWorkspacePath(leaf960), false},
+		{"macOS 960 bytes with a 2-byte leaf character", macos, macOSSyncWorkspacePath(leaf960Accent), false},
+		{"macOS 959 bytes with a 2-byte leaf character", macos, macOSSyncWorkspacePath(strings.Repeat("l", 8) + "é"), true},
+		{"macOS 1008 bytes", macos, "/" + strings.Repeat("a", 249) + "/" + strings.Repeat("b", 249) + "/" + strings.Repeat("c", 249) + "/" + strings.Repeat("d", 249) + "/project", false},
+		{"Linux 959 bytes", linux, macOSSyncWorkspacePath(leaf959), true},
+		{"Linux 960 bytes", linux, macOSSyncWorkspacePath(leaf960), true},
+		{"Linux 1024 bytes", linux, macOSSyncWorkspacePath(strings.Repeat("l", 75)), true},
+		{"Linux 1025 bytes", linux, macOSSyncWorkspacePath(strings.Repeat("l", 76)), false},
+	} {
+		p := devProfile()
+		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
+		err := Validate(p, 0)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil ||
+			!strings.Contains(err.Error(), "invalid workspace_path") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if tc.guest == macos && !strings.Contains(err.Error(), "at most 959 UTF-8 bytes in total") {
+			t.Errorf("%s: error does not name the 959 byte limit: %v", tc.name, err)
+		}
 	}
 }
 

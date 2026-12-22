@@ -48,7 +48,7 @@ import {
   formatUsdMicros,
   labels,
 } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
@@ -419,6 +419,8 @@ function LinkBillingDialog({
   const { organizationId, name } = useOrg();
   const i18n = useI18n();
   const { t, rich } = i18n;
+  // The success toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const accounts = useQuery(
     BillingService.method.listLinkableBillingAccounts,
@@ -597,7 +599,9 @@ function LinkBillingDialog({
         // stays; only the close of a later opening is guarded.
         if (opening.isCurrent()) onOpenChange(false);
         toast.success(
-          t("billing.linkDialog.linked", { name: res.billingAccountName }),
+          latestT("billing.linkDialog.linked", {
+            name: res.billingAccountName,
+          }),
         );
       }}
     >
