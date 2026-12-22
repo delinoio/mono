@@ -47,6 +47,15 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("acp: JSON-RPC error %d: %s", e.Code, e.Message)
 }
 
+// ReportedError is a protocol failure of a reply that the connection already
+// passed to Handler.HandleMalformed. A call returns it so that its caller does
+// not report the same failure a second time.
+type ReportedError struct{ Err error }
+
+func (e *ReportedError) Error() string { return e.Err.Error() }
+
+func (e *ReportedError) Unwrap() error { return e.Err }
+
 // ErrClosed is returned by calls when the connection is closed.
 var ErrClosed = errors.New("acp: connection closed")
 
@@ -509,7 +518,7 @@ func (c *Conn) resolve(m incomingMessage, sequence Sequence, forcedErr error) {
 	c.mu.Unlock()
 	if protocolErr != nil {
 		c.handler.HandleMalformed(protocolErr)
-		reply.err = protocolErr
+		reply.err = &ReportedError{Err: protocolErr}
 	} else if !known {
 		c.handler.HandleMalformed(fmt.Errorf("acp: response to unknown request %s", id))
 	}

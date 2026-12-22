@@ -43,6 +43,10 @@ export function fakeServer(
   const calls: RecordedCall[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const original = new Request(input, init);
+    // Like Fetch, reject with the abort reason before anything happens when
+    // the effective signal (request or init) is already aborted, so no call is
+    // recorded and no handler runs.
+    original.signal.throwIfAborted();
     const url = new URL(original.url);
     const call = {
       url: original.url,

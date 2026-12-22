@@ -892,4 +892,217 @@ describe("watchedRelayStream activity at the idle cutoff", () => {
     );
     await clock.settle();
   });
+  /**
+   * A receive that does not observe the call signal, like a response body read
+   * that was already in progress when the SDK cancelled the call: it yields
+   * what `rest` yields after `gate` settles.
+   */
+  async function deaf(
+    ctx: OperationContext,
+    rest: string[],
+    options: { caller?: AbortSignal; terminal?: string } = {},
+  ) {
+    const seen: { signal?: AbortSignal; activityId?: string } = {};
+    const gate = Promise.withResolvers<void>();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      options.caller,
+      (call) => {
+        seen.signal = call.signal;
+        seen.activityId = new Headers(call.headers).get(ACTIVITY_HEADER) ?? "";
+        return (async function* () {
+          yield "first";
+          await gate.promise;
+          yield* rest;
+        })();
+      },
+      undefined,
+      undefined,
+      (value) => value === options.terminal,
+    );
+    expect((await stream.next()).value).toBe("first");
+    return { seen, gate, stream };
+  }
+
+  test.each([{ late: 0 }, { late: 1 }, { late: 5_000 }])(
+    "a frame whose bytes arrive $late ms past the cutoff is discarded",
+    async ({ late }) => {
+      const { ctx, skew } = skewed();
+      const { seen, gate, stream } = await deaf(ctx, ["late"]);
+      const next = stream.next().catch((error) => error);
+      skew.ms = Timing.streamIdleMs + late;
+      ctx.activity.notify(seen.activityId!);
+      gate.resolve();
+      expect(await next).toBeInstanceOf(StreamIdleError);
+    },
+  );
+
+  test("a frame whose bytes arrive one millisecond before the cutoff is delivered", async () => {
+    const { ctx, skew } = skewed();
+    const { seen, gate, stream } = await deaf(ctx, ["timely"]);
+    const next = stream.next();
+    skew.ms = Timing.streamIdleMs - 1;
+    ctx.activity.notify(seen.activityId!);
+    gate.resolve();
+    expect(await next).toEqual({ done: false, value: "timely" });
+    expect(seen.signal?.aborted).toBe(false);
+    await stream.return(undefined);
+  });
+
+  test.each([{ trigger: "bytes" }, { trigger: "timer" }])(
+    "a clean end after the idle limit cancelled the call ($trigger) is an idle error",
+    async ({ trigger }) => {
+      const { clock, ctx, skew } = skewed();
+      const { seen, gate, stream } = await deaf(ctx, []);
+      const next = stream.next().catch((error) => error);
+      if (trigger === "bytes") {
+        skew.ms = Timing.streamIdleMs;
+        ctx.activity.notify(seen.activityId!);
+      } else {
+        await clock.advance(Timing.streamIdleMs);
+      }
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      gate.resolve();
+      expect(await next).toBeInstanceOf(StreamIdleError);
+    },
+  );
+
+  test("a clean end after a delivered terminal event stays a normal end", async () => {
+    const { clock, ctx } = skewed();
+    const seen: { signal?: AbortSignal } = {};
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      (call) => {
+        seen.signal = call.signal;
+        return (async function* () {
+          yield "terminal";
+        })();
+      },
+      undefined,
+      hold,
+      () => true,
+    );
+    expect((await stream.next()).value).toBe("terminal");
+    hold.release();
+    await clock.advance(Timing.streamIdleMs);
+    expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+    expect(await stream.next()).toEqual({ done: true, value: undefined });
+  });
+
+  test.each([{ rest: ["late"] }, { rest: [] }])(
+    "caller cancellation keeps precedence over the idle limit for $rest",
+    async ({ rest }) => {
+      const { ctx, skew } = skewed();
+      const caller = new AbortController();
+      const reason = new Error("caller stop");
+      const { seen, gate, stream } = await deaf(ctx, rest, {
+        caller: caller.signal,
+      });
+      const next = stream.next().catch((error) => error);
+      caller.abort(reason);
+      skew.ms = Timing.streamIdleMs;
+      ctx.activity.notify(seen.activityId!);
+      gate.resolve();
+      const outcome = await next;
+      // A clean end stays a clean end; the operation checks its own signal.
+      if (rest.length === 0) {
+        expect(outcome).toEqual({ done: true, value: undefined });
+      } else {
+        expect(outcome).toBe(reason);
+      }
+      expect(seen.signal?.reason).toBe(reason);
+    },
+  );
+
+  describe("the first claim of an unclaimed hold", () => {
+    /** A stream that yielded its first item ahead of any reader. */
+    async function unread() {
+      const harness = skewed();
+      const { seen, open } = silentAfterFirst();
+      const hold = new ConsumerHold({ claimed: false });
+      const stream = watchedRelayStream(
+        harness.ctx,
+        "g",
+        undefined,
+        open,
+        undefined,
+        hold,
+      );
+      expect((await stream.next()).value).toBe(0);
+      return { ...harness, seen, hold, stream };
+    }
+
+    test.each([{ late: 0 }, { late: 1 }, { late: 5_000 }])(
+      "a claim $late ms past the cutoff ends the attempt before the timer callback runs",
+      async ({ late }) => {
+        const { clock, seen, hold, stream, skew } = await unread();
+        skew.ms = Timing.streamIdleMs + late;
+        hold.claim();
+        expect(seen.signal?.aborted).toBe(true);
+        expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+        // The watcher must not sleep another idle period for the claimed event.
+        // Resuming does not restart the idle clock, so the read reports the
+        // idle end at once.
+        expect(await stream.next().catch((error) => error)).toBeInstanceOf(
+          StreamIdleError,
+        );
+        await clock.settle();
+      },
+    );
+
+    test("a claim one millisecond before the cutoff pauses the idle clock", async () => {
+      const { clock, ctx, seen, hold, stream, skew } = await unread();
+      skew.ms = Timing.streamIdleMs - 1;
+      hold.claim();
+      expect(seen.signal?.aborted).toBe(false);
+      await clock.advance(10 * Timing.streamIdleMs);
+      expect(seen.signal?.aborted).toBe(false);
+      // Resuming restarts the idle clock from the resume.
+      const resumed = stream.next().catch((error) => error);
+      await clock.settle();
+      skew.ms += Timing.streamIdleMs - 1;
+      ctx.activity.notify(seen.activityId!);
+      expect(seen.signal?.aborted).toBe(false);
+      skew.ms += Timing.streamIdleMs;
+      ctx.activity.notify(seen.activityId!);
+      expect(seen.signal?.aborted).toBe(true);
+      expect(await resumed).toBeInstanceOf(StreamIdleError);
+    });
+
+    test("a claim after the watcher ended the attempt keeps the idle error", async () => {
+      const { clock, seen, hold, stream } = await unread();
+      await clock.advance(Timing.streamIdleMs + 1);
+      expect(seen.signal?.aborted).toBe(true);
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      hold.claim();
+      expect(await stream.next().catch((error) => error)).toBeInstanceOf(
+        StreamIdleError,
+      );
+    });
+
+    test("a claim of a hold that was claimed at creation changes nothing", async () => {
+      const { clock, ctx, skew } = skewed();
+      const { seen, open } = silentAfterFirst();
+      const hold = new ConsumerHold();
+      const stream = watchedRelayStream(
+        ctx,
+        "g",
+        undefined,
+        open,
+        undefined,
+        hold,
+      );
+      expect((await stream.next()).value).toBe(0);
+      skew.ms = 10 * Timing.streamIdleMs;
+      hold.claim();
+      expect(seen.signal?.aborted).toBe(false);
+      await clock.advance(10 * Timing.streamIdleMs);
+      expect(seen.signal?.aborted).toBe(false);
+      await stream.return(undefined);
+    });
+  });
 });

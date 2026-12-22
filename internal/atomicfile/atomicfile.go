@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -183,9 +184,13 @@ var syncFile = func(f *os.File) error { return f.Sync() }
 // behind (on Windows, a reader that holds it open without FILE_SHARE_DELETE
 // causes this). WriteFile then returns an error that wraps both the first
 // error and the cause of the failed removal, so errors.Is and errors.As find
-// each of them, and its message names the failed removal. The message and the
-// wrapped removal error carry the system error only and never the path of the
-// temporary file. A removal that fails because the file is already gone (for
+// each of them, and its message names the failed removal. The wrapped removal
+// error carries the system error only, without the path of the temporary file.
+// The message omits that path too: where the text of the first error contains
+// it (for example the *os.LinkError of a failed rename), the message shows a
+// placeholder instead. Only the text changes: the wrapped first error keeps its
+// fields, so a caller that formats what errors.As returns still sees the path.
+// A removal that fails because the file is already gone (for
 // example, a Replace hook moved it) is not a failure, and the first error is
 // returned unchanged. WriteFile does not retry the removal.
 func WriteFile(path string, data []byte, opts Options) (err error) {
@@ -252,11 +257,29 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 	return ReplaceObserved(context.Background(), name, path, opts.ReplaceRetryTimeout, opts.ObserveReplace)
 }
 
+// tempPathPlaceholder stands for the path of the temporary file in the message
+// of a cleanupError.
+const tempPathPlaceholder = "<temporary file>"
+
+// cleanupError reports a failed write together with the failed removal of its
+// temporary file. It wraps both errors, and its message omits the path of the
+// temporary file.
+type cleanupError struct {
+	message string
+	cause   error
+	removal error
+}
+
+func (e *cleanupError) Error() string   { return e.message }
+func (e *cleanupError) Unwrap() []error { return []error{e.cause, e.removal} }
+
 // reportCleanupFailure removes the temporary file name after the write failed
 // with cause. It returns cause unchanged when the file is removed or already
 // absent. Otherwise it returns an error that wraps cause and the system error
-// of the failed removal. The *fs.PathError of os.Remove is unwrapped first so
-// that the error does not expose the local path of the temporary file.
+// of the failed removal. The *fs.PathError of os.Remove is unwrapped first, and
+// name is replaced in the message of cause (a failed rename or a failed file
+// operation names it), so that the message does not expose the local path of
+// the temporary file.
 func reportCleanupFailure(cause error, name string) error {
 	rmErr := os.Remove(name)
 	if rmErr == nil || errors.Is(rmErr, fs.ErrNotExist) {
@@ -266,7 +289,12 @@ func reportCleanupFailure(cause error, name string) error {
 	if errors.As(rmErr, &pathErr) {
 		rmErr = pathErr.Err
 	}
-	return fmt.Errorf("%w; atomicfile: the temporary file was not removed: %w", cause, rmErr)
+	return &cleanupError{
+		message: strings.ReplaceAll(cause.Error(), name, tempPathPlaceholder) +
+			"; atomicfile: the temporary file was not removed: " + rmErr.Error(),
+		cause:   cause,
+		removal: rmErr,
+	}
 }
 
 func createTemp(path, dir, tempPath string) (*os.File, error) {

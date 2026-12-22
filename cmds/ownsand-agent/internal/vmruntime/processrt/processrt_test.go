@@ -433,6 +433,58 @@ func longSandboxDir(t *testing.T) string {
 // maxTestSocketPath is the longest unix socket path that macOS accepts.
 const maxTestSocketPath = 103
 
+// shortTMPDIRRoot is the fixed short directory that holds the private TMPDIR
+// of a test. It does not depend on the TMPDIR of the process: a TMPDIR that an
+// earlier test (or an earlier pass of one test) set would nest the new
+// directory inside the old one and make the socket path longer on every pass.
+func shortTMPDIRRoot() string {
+	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
+		return "/tmp"
+	}
+	return os.TempDir()
+}
+
+// privateShortTMPDIR creates a short private directory below a fixed short
+// root, makes it the TMPDIR of the test and returns it. t.Setenv restores the
+// previous TMPDIR when the test or subtest that calls it ends, and the
+// directory is removed then. t.TempDir() is not used: it embeds the test name,
+// which pushes the socket path (TMPDIR/osb-*/g.sock) over the 103-byte unix
+// socket path limit of macOS. Not for parallel tests: t.Setenv forbids them.
+func privateShortTMPDIR(t *testing.T) string {
+	t.Helper()
+	tmp, err := os.MkdirTemp(shortTMPDIRRoot(), "pt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+	return tmp
+}
+
+// A repeated call in one test must not nest the private TMPDIR and must keep
+// the socket path far below the limit (the margin covers the random suffixes
+// that os.MkdirTemp and newSocket add, and a longer root such as a macOS
+// /private/tmp).
+func TestPrivateShortTMPDIRStaysShort(t *testing.T) {
+	// Not parallel: privateShortTMPDIR sets TMPDIR.
+	const margin = 20
+	for pass := 0; pass < 3; pass++ {
+		t.Run(strconv.Itoa(pass), func(t *testing.T) {
+			first := privateShortTMPDIR(t)
+			second := privateShortTMPDIR(t)
+			if filepath.Dir(second) != filepath.Dir(first) {
+				t.Errorf("second private TMPDIR %s is nested below %s's root %s", second, first, filepath.Dir(first))
+			}
+			// The longest socket path: a 10-digit MkdirTemp suffix for each
+			// directory, as in "pt1234567890/osb-1234567890/g.sock".
+			socket := filepath.Join(second, socketDirPrefix+"1234567890", "g.sock")
+			if len(socket) > maxTestSocketPath-margin {
+				t.Errorf("socket path %s has %d bytes; want at most %d", socket, len(socket), maxTestSocketPath-margin)
+			}
+		})
+	}
+}
+
 func newRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	rt, err := New(guestBinary, slog.New(slog.NewJSONHandler(io.Discard, nil)))
@@ -1670,6 +1722,90 @@ echo "$$" > "$SILENT_HELPER_PID_FILE.tmp" && mv "$SILENT_HELPER_PID_FILE.tmp" "$
 exec sleep 600
 `
 
+// createJoinBudget bounds how long a fixture waits for a Create that it
+// canceled to return.
+const createJoinBudget = 30 * time.Second
+
+// createResult is the outcome of one Create call.
+type createResult struct {
+	vm  vmruntime.VM
+	err error
+}
+
+// createRun is one Create call that runs in a goroutine of its own. The result
+// channel carries the outcome and may be consumed or ignored; finished closes
+// when Create has returned and so tells a join whether the call still owns the
+// sandbox directories, whether or not a test consumed the result.
+type createRun struct {
+	cancel   context.CancelFunc
+	result   chan createResult
+	finished chan struct{}
+}
+
+// startCreateRun runs create in a goroutine with a context that the run owns
+// and registers a cleanup that cancels the context, calls release (which wakes
+// whatever holds create back, such as a closed gate) and joins the goroutine.
+// Cleanups run last to first, so call it after every cleanup that frees a
+// resource that create uses (the runtime cleanup that newRuntime registers and
+// the removal of a private TMPDIR): the join then runs before them and no
+// teardown races a Create that is still pending. release must be safe to call
+// more than once. afterJoin, when set, runs in the cleanup once Create has
+// returned and before the cleanups that free the resources.
+func startCreateRun(t *testing.T, create func(context.Context) (vmruntime.VM, error), release, afterJoin func()) *createRun {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &createRun{cancel: cancel, result: make(chan createResult, 1), finished: make(chan struct{})}
+	t.Cleanup(func() {
+		if !run.stop(release, createJoinBudget) {
+			t.Errorf("Create was still running %v after the test canceled it and released its hold; its sandbox directories stay owned by it", createJoinBudget)
+			return
+		}
+		if afterJoin != nil {
+			afterJoin()
+		}
+	})
+	go func() {
+		defer close(run.finished)
+		m, err := create(ctx)
+		run.result <- createResult{m, err}
+	}()
+	return run
+}
+
+// stop cancels the run, calls release and waits up to budget for Create to
+// return. It reports whether Create returned.
+func (r *createRun) stop(release func(), budget time.Duration) bool {
+	r.cancel()
+	if release != nil {
+		release()
+	}
+	select {
+	case <-r.finished:
+		return true
+	case <-time.After(budget):
+		return false
+	}
+}
+
+// returned reports whether Create has returned.
+func (r *createRun) returned() bool {
+	select {
+	case <-r.finished:
+		return true
+	default:
+		return false
+	}
+}
+
+// timeoutDiagnostic reports that what did not happen within budget and, when
+// stop did not see Create return in time, the delayed join.
+func timeoutDiagnostic(what string, budget time.Duration, joined bool, joinBudget time.Duration) error {
+	if joined {
+		return fmt.Errorf("%s within %v", what, budget)
+	}
+	return fmt.Errorf("%s within %v; Create was still pending %v after cancellation", what, budget, joinBudget)
+}
+
 // failedReadinessFixture is the outcome of a Create whose helper started but
 // never became ready and whose context was canceled after the helper started.
 type failedReadinessFixture struct {
@@ -1680,6 +1816,25 @@ type failedReadinessFixture struct {
 	listCalls  int
 	rt         *Runtime
 	helperGone bool
+	run        *createRun
+}
+
+// failedReadinessOptions tunes runFailedReadinessFixture. The zero value runs
+// the real Create with the production budgets.
+type failedReadinessOptions struct {
+	// startBudget is how long the helper has to publish its PID.
+	startBudget time.Duration
+	// joinBudget is how long Create has to return after the startup timeout.
+	joinBudget time.Duration
+	// create replaces rt.Create, to hold the call back before the helper
+	// starts. It receives the context that the fixture cancels.
+	create func(ctx context.Context, rt *Runtime, spec vmruntime.Spec) (vmruntime.VM, error)
+	// release wakes whatever create holds back. The cleanup calls it before
+	// it joins Create, and it may run more than once.
+	release func()
+	// afterJoin runs in the cleanup once Create has returned, before the
+	// runtime is closed and the private TMPDIR is removed.
+	afterJoin func(f *failedReadinessFixture)
 }
 
 // runFailedReadinessFixture runs Create against a runtime whose helper binary
@@ -1688,17 +1843,27 @@ type failedReadinessFixture struct {
 // not satisfy the fixture.
 func runFailedReadinessFixture(t *testing.T, binary string) (*failedReadinessFixture, error) {
 	t.Helper()
+	return runFailedReadinessFixtureWith(t, binary, failedReadinessOptions{})
+}
+
+// runFailedReadinessFixtureWith is runFailedReadinessFixture with budgets and
+// holds that a test controls. The fixture is returned together with an error
+// whenever one was created, so that a test can inspect what the failed run
+// left behind.
+func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadinessOptions) (*failedReadinessFixture, error) {
+	t.Helper()
+	if opts.startBudget == 0 {
+		opts.startBudget = 10 * time.Second
+	}
+	if opts.joinBudget == 0 {
+		opts.joinBudget = createJoinBudget
+	}
 	pidFile := filepath.Join(t.TempDir(), "helper.pid")
 	t.Setenv("SILENT_HELPER_PID_FILE", pidFile)
 	// A private, short TMPDIR receives the socket directory, so that the
 	// check below does not see the socket directories of other test packages
 	// that run at the same time.
-	tmp, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
-	t.Setenv("TMPDIR", tmp)
+	tmp := privateShortTMPDIR(t)
 
 	rt := newRuntime(t)
 	rt.guestBinary = binary
@@ -1718,22 +1883,31 @@ func runFailedReadinessFixture(t *testing.T, binary string) (*failedReadinessFix
 	}
 	f.spec = vmruntime.Spec{SandboxID: id, Dir: longSandboxDir(t), GuestOS: hostGuestOS, BaseImage: hostBaseImage}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := rt.Create(ctx, f.spec)
-		done <- err
-	}()
-	deadline := time.After(10 * time.Second)
+	create := func(ctx context.Context) (vmruntime.VM, error) {
+		if opts.create != nil {
+			return opts.create(ctx, rt, f.spec)
+		}
+		return rt.Create(ctx, f.spec)
+	}
+	// Register the join cleanup now, after the cleanups that free the
+	// runtime and the private TMPDIR: it runs before them, on every return
+	// below, so a Create that outlives its fixture still owns both.
+	run := startCreateRun(t, create, opts.release, func() {
+		if opts.afterJoin != nil {
+			opts.afterJoin(f)
+		}
+	})
+	f.run = run
+	deadline := time.After(opts.startBudget)
 	for f.helperPID == 0 {
 		select {
-		case err := <-done:
-			return nil, fmt.Errorf("Create returned before the helper started: %v", err)
+		case res := <-run.result:
+			return f, fmt.Errorf("Create returned before the helper started: %v", res.err)
 		case <-deadline:
-			cancel()
-			<-done
-			return nil, errors.New("the helper did not start within 10s")
+			// Cancel only: the hold stays in place, so a Create that cannot
+			// be interrupted is reported as pending. The cleanup releases it.
+			joined := run.stop(nil, opts.joinBudget)
+			return f, timeoutDiagnostic("the helper did not start", opts.startBudget, joined, opts.joinBudget)
 		case <-time.After(10 * time.Millisecond):
 		}
 		if data, err := os.ReadFile(pidFile); err == nil {
@@ -1743,10 +1917,11 @@ func runFailedReadinessFixture(t *testing.T, binary string) (*failedReadinessFix
 		}
 	}
 	// The helper started and has not reported readiness: cancel now.
-	cancel()
+	run.cancel()
 	select {
-	case f.createErr = <-done:
-	case <-time.After(30 * time.Second):
+	case res := <-run.result:
+		f.createErr = res.err
+	case <-time.After(createJoinBudget):
 		t.Fatal("Create did not return after its context was canceled")
 	}
 	f.helperGone = errors.Is(syscall.Kill(f.helperPID, 0), syscall.ESRCH)
@@ -1795,6 +1970,159 @@ func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
 func TestFailedStartCleanupFixtureRejectsPreLaunchFailure(t *testing.T) {
 	if _, err := runFailedReadinessFixture(t, filepath.Join(t.TempDir(), "missing-guest")); err == nil {
 		t.Fatal("the fixture accepted a Create that failed before the helper started")
+	}
+}
+
+// stalledHelperScript is a test-owned stand-in for the guest binary that
+// stalls before it publishes its PID. It records that it launched in the file
+// that $STALL_HELPER_LAUNCHED_FILE names, waits until the file that
+// $STALL_HELPER_GATE_FILE names exists, and then behaves like silentHelperScript.
+const stalledHelperScript = `#!/bin/sh
+echo "$$" > "$STALL_HELPER_LAUNCHED_FILE"
+while [ ! -e "$STALL_HELPER_GATE_FILE" ]; do
+	sleep 0.02
+done
+echo "$$" > "$SILENT_HELPER_PID_FILE.tmp" && mv "$SILENT_HELPER_PID_FILE.tmp" "$SILENT_HELPER_PID_FILE"
+exec sleep 600
+`
+
+// stalledHelper writes stalledHelperScript, whose gate is never opened, and
+// returns its path and the file in which it records that it launched.
+func stalledHelper(t *testing.T) (script, launchedFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	script = filepath.Join(dir, "stalled-guest")
+	launchedFile = filepath.Join(dir, "launched")
+	t.Setenv("STALL_HELPER_LAUNCHED_FILE", launchedFile)
+	t.Setenv("STALL_HELPER_GATE_FILE", filepath.Join(dir, "gate"))
+	if err := os.WriteFile(script, []byte(stalledHelperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script, launchedFile
+}
+
+// waitHelperGone reports whether the process whose PID launchedFile records, if
+// any, exits. It checks the process itself and not the runtime's view of it,
+// because the supervisor can still be reaping when Create returns.
+func waitHelperGone(t *testing.T, launchedFile string) {
+	t.Helper()
+	data, err := os.ReadFile(launchedFile)
+	if err != nil {
+		return // the helper stand-in never launched
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Errorf("helper launch record %q: %v", data, err)
+		return
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("helper PID %d is still alive after the failed Create", pid)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// assertCreateLeftNothing checks that a Create that did not become ready has
+// left no helper, tracked sandbox, sandbox directory or socket directory
+// behind. tmp is the private TMPDIR that received the socket directory.
+//
+// An abandoned start returns before its background cleanup has proof that the
+// helper exited, and that cleanup keeps the tracking and the directories until
+// it has the proof. The check therefore waits for that cleanup to finish.
+func assertCreateLeftNothing(t *testing.T, rt *Runtime, spec vmruntime.Spec, tmp, launchedFile string) {
+	t.Helper()
+	waitHelperGone(t, launchedFile)
+	cleaned := func() bool {
+		if _, err := rt.lookup(spec.SandboxID); err == nil {
+			return false
+		}
+		if _, err := os.Stat(spec.Dir); !os.IsNotExist(err) {
+			return false
+		}
+		entries, err := os.ReadDir(tmp)
+		return err == nil && len(entries) == 0
+	}
+	for deadline := time.Now().Add(supervisorReapGrace + 5*time.Second); !cleaned() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := rt.lookup(spec.SandboxID); err == nil {
+		t.Error("sandbox is still tracked after the failed Create")
+	}
+	if _, err := os.Stat(spec.Dir); !os.IsNotExist(err) {
+		t.Errorf("sandbox directory after the failed Create: %v; want it removed", err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Errorf("socket directory entries after the failed Create: %v, %v; want none", entries, err)
+	}
+}
+
+// assertFailedCreateLeftNothing is assertCreateLeftNothing for the failed
+// readiness fixture, which also checks that the cleanup listed no process.
+func assertFailedCreateLeftNothing(t *testing.T, f *failedReadinessFixture, launchedFile string) {
+	t.Helper()
+	assertCreateLeftNothing(t, f.rt, f.spec, f.tmp, launchedFile)
+	if f.listCalls != 0 {
+		t.Errorf("process listing calls during the failed start cleanup = %d; want 0", f.listCalls)
+	}
+}
+
+// TestFailedStartFixtureReportsStartupTimeout stalls the helper before it
+// publishes its PID, so that the startup timer fires while Create waits for
+// readiness. Create returns after the cancellation, so the fixture reports the
+// startup timeout alone, and the failed start leaves nothing behind.
+func TestFailedStartFixtureReportsStartupTimeout(t *testing.T) {
+	script, launched := stalledHelper(t)
+	f, err := runFailedReadinessFixtureWith(t, script, failedReadinessOptions{
+		startBudget: 300 * time.Millisecond,
+		afterJoin: func(f *failedReadinessFixture) {
+			assertFailedCreateLeftNothing(t, f, launched)
+		},
+	})
+	if want := "the helper did not start within 300ms"; err == nil || err.Error() != want {
+		t.Fatalf("fixture error = %v; want %q", err, want)
+	}
+	if !f.run.returned() {
+		t.Error("the fixture returned its timeout while Create was still pending")
+	}
+}
+
+// TestFailedStartFixtureReportsPendingCreate holds Create back before it
+// starts the helper, ignoring cancellation, so that the startup timer fires
+// and Create is still pending after the join budget. The fixture reports both
+// the startup timeout and the pending Create, keeps the runtime and the
+// private TMPDIR owned until Create has finished, and then finds nothing left.
+func TestFailedStartFixtureReportsPendingCreate(t *testing.T) {
+	script, launched := stalledHelper(t)
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	f, err := runFailedReadinessFixtureWith(t, script, failedReadinessOptions{
+		startBudget: 100 * time.Millisecond,
+		joinBudget:  100 * time.Millisecond,
+		create: func(ctx context.Context, rt *Runtime, spec vmruntime.Spec) (vmruntime.VM, error) {
+			<-hold // the stall: not interruptible by ctx
+			return rt.Create(ctx, spec)
+		},
+		release: release,
+		afterJoin: func(f *failedReadinessFixture) {
+			if _, err := os.Stat(f.tmp); err != nil {
+				t.Errorf("private TMPDIR when Create finished: %v; want it still owned by the fixture", err)
+			}
+			assertFailedCreateLeftNothing(t, f, launched)
+		},
+	})
+	want := "the helper did not start within 100ms; Create was still pending 100ms after cancellation"
+	if err == nil || err.Error() != want {
+		t.Fatalf("fixture error = %v; want %q", err, want)
+	}
+	if f.run.returned() {
+		t.Error("Create returned although the stall was not released")
+	}
+	if _, err := os.Stat(f.tmp); err != nil {
+		t.Errorf("private TMPDIR while Create is pending: %v; want it kept", err)
 	}
 }
 
@@ -1880,12 +2208,7 @@ func TestCanceledSnapshotRestoreStartsNoHelper(t *testing.T) {
 			// A private, short TMPDIR receives the socket directory. It is
 			// set after the fixtures above, which live in the test's own
 			// temporary directory.
-			tmp, err := os.MkdirTemp("", "pt")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.RemoveAll(tmp) })
-			t.Setenv("TMPDIR", tmp)
+			tmp := privateShortTMPDIR(t)
 			_, err = rt.Create(&errAfterContext{Context: context.Background(), left: tc.calls}, spec)
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Create error = %v; want context.Canceled", err)
@@ -1956,19 +2279,12 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 		rt.guestBinary = missingHelper
 	}
 
-	socketBase, err := os.MkdirTemp("", "pt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	socketBase := privateShortTMPDIR(t)
 	t.Cleanup(func() {
 		if err := os.Chmod(socketBase, 0o700); err != nil {
 			t.Error(err)
 		}
-		if err := os.RemoveAll(socketBase); err != nil {
-			t.Error(err)
-		}
 	})
-	t.Setenv("TMPDIR", socketBase)
 
 	ctx := t.Context()
 	record := filepath.Join(spec.Dir, socketDirFile)
@@ -1994,7 +2310,7 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 		}
 		return ctx.Err()
 	}}
-	_, err = rt.Create(restoreCtx, spec)
+	_, err := rt.Create(restoreCtx, spec)
 	if socketDir == "" {
 		t.Fatalf("Create did not record a socket directory: %v", err)
 	}
@@ -2048,12 +2364,18 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 }
 
 // gatedHelperScript is a test-owned stand-in for the guest binary. It records
-// that it started in the file that $GATED_HELPER_STARTED_FILE names, waits until
+// its PID in the file that $GATED_HELPER_LAUNCHED_FILE names, waits until the
+// file that $GATED_HELPER_HOLD_FILE names exists, records that it started in the
+// file that $GATED_HELPER_STARTED_FILE names (the startup marker), waits until
 // the file that $GATED_HELPER_GATE_FILE names exists, and then replaces itself
 // with the real guest helper that $OWNSAND_TEST_REAL_GUEST names. The helper
 // listens on the socket, and so answers the readiness probe of the runtime,
 // only after the gate opens.
 const gatedHelperScript = `#!/bin/sh
+echo "$$" > "$GATED_HELPER_LAUNCHED_FILE"
+while [ ! -e "$GATED_HELPER_HOLD_FILE" ]; do
+	sleep 0.02
+done
 : > "$GATED_HELPER_STARTED_FILE"
 while [ ! -e "$GATED_HELPER_GATE_FILE" ]; do
 	sleep 0.02
@@ -2061,97 +2383,278 @@ done
 exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 `
 
+// restoreBudgets are the waits of a snapshot restore test.
+type restoreBudgets struct {
+	// start is how long the helper has to record the startup marker.
+	start time.Duration
+	// result is how long Create has to return after the gate opens.
+	result time.Duration
+	// join is how long Create has to return after the test canceled it.
+	join time.Duration
+}
+
+var defaultRestoreBudgets = restoreBudgets{start: 10 * time.Second, result: 30 * time.Second, join: createJoinBudget}
+
+// restoreFixture is a snapshot restore that runs against the gated helper
+// stand-in. Create runs in a goroutine of its own, and the cleanup of the
+// fixture cancels it, opens the gate and joins it before the runtime cleanup
+// that newRuntime registered takes either of its snapshots, whether or not a
+// test consumed the result.
+type restoreFixture struct {
+	rt           *Runtime
+	spec         vmruntime.Spec
+	tmp          string
+	launchedFile string
+	startedFile  string
+	openHold     func()
+	openGate     func()
+	run          *createRun
+}
+
+// newRestoreFixture prepares a restore of a snapshot with files files and
+// starts Create. The helper stand-in waits for openHold before it records the
+// startup marker and for openGate before it becomes the real helper. afterJoin,
+// when set, runs in the cleanup once Create has returned.
+func newRestoreFixture(t *testing.T, files int, afterJoin func(*restoreFixture)) *restoreFixture {
+	t.Helper()
+	workDir := t.TempDir()
+	fx := &restoreFixture{
+		launchedFile: filepath.Join(workDir, "launched"),
+		startedFile:  filepath.Join(workDir, "started"),
+	}
+	holdFile := filepath.Join(workDir, "hold")
+	gateFile := filepath.Join(workDir, "gate")
+	wrapper := filepath.Join(workDir, "guest")
+	t.Setenv("OWNSAND_TEST_REAL_GUEST", guestBinary)
+	t.Setenv("GATED_HELPER_LAUNCHED_FILE", fx.launchedFile)
+	t.Setenv("GATED_HELPER_HOLD_FILE", holdFile)
+	t.Setenv("GATED_HELPER_STARTED_FILE", fx.startedFile)
+	t.Setenv("GATED_HELPER_GATE_FILE", gateFile)
+	if err := os.WriteFile(wrapper, []byte(gatedHelperScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	openFile := func(name string) func() {
+		return sync.OnceFunc(func() {
+			if err := os.WriteFile(name, nil, 0o600); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	fx.openHold = openFile(holdFile)
+	fx.openGate = openFile(gateFile)
+	// A private, short TMPDIR receives the socket directory, so that a test
+	// sees only the socket directory of its own sandbox.
+	tmp := privateShortTMPDIR(t)
+	fx.tmp = tmp
+
+	fx.rt = newRuntime(t)
+	fx.rt.guestBinary = wrapper
+	id, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.spec = vmruntime.Spec{
+		SandboxID: id,
+		Dir:       longSandboxDir(t),
+		GuestOS:   hostGuestOS,
+		BaseImage: hostBaseImage,
+		Snapshot:  snapshotSource(t, files),
+	}
+	// The cleanup registers after newRuntime, so it runs before the runtime
+	// cleanup. Opening both files lets a stand-in that waits for them exit or
+	// become the real helper, which the canceled Create then stops.
+	fx.run = startCreateRun(t, func(ctx context.Context) (vmruntime.VM, error) {
+		return fx.rt.Create(ctx, fx.spec)
+	}, func() { fx.openHold(); fx.openGate() }, func() {
+		if afterJoin != nil {
+			afterJoin(fx)
+		}
+	})
+	return fx
+}
+
+// awaitStarted waits for the startup marker of the helper stand-in. On a
+// timeout it cancels Create, waits for it and reports the startup-marker phase.
+func (fx *restoreFixture) awaitStarted(b restoreBudgets) error {
+	deadline := time.After(b.start)
+	for {
+		if _, err := os.Stat(fx.startedFile); err == nil {
+			return nil
+		}
+		select {
+		case res := <-fx.run.result:
+			return fmt.Errorf("Create returned before the helper started: %v", res.err)
+		case <-deadline:
+			joined := fx.run.stop(nil, b.join)
+			return timeoutDiagnostic("startup-marker phase: the helper did not start", b.start, joined, b.join)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// awaitResult waits for the result of Create after the gate opened. On a
+// timeout it cancels Create, waits for it and reports the post-gate phase.
+func (fx *restoreFixture) awaitResult(b restoreBudgets) (createResult, error) {
+	select {
+	case res := <-fx.run.result:
+		return res, nil
+	case <-time.After(b.result):
+		joined := fx.run.stop(nil, b.join)
+		return createResult{}, timeoutDiagnostic("post-gate phase: Create did not return after the gate opened", b.result, joined, b.join)
+	}
+}
+
 // TestSnapshotRestoreStartsAndWaitsForGuest checks that an uncanceled restore
 // copies the snapshot disk, starts the helper and returns only when the helper
 // is ready: Create stays blocked while the helper has started but does not
 // answer readiness, and succeeds after it does.
 func TestSnapshotRestoreStartsAndWaitsForGuest(t *testing.T) {
-	workDir := t.TempDir()
-	startedFile := filepath.Join(workDir, "started")
-	gateFile := filepath.Join(workDir, "gate")
-	wrapper := filepath.Join(workDir, "guest")
-	t.Setenv("OWNSAND_TEST_REAL_GUEST", guestBinary)
-	t.Setenv("GATED_HELPER_STARTED_FILE", startedFile)
-	t.Setenv("GATED_HELPER_GATE_FILE", gateFile)
-	if err := os.WriteFile(wrapper, []byte(gatedHelperScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	rt := newRuntime(t)
-	rt.guestBinary = wrapper
-	id, err := uuidv7.NewString()
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := vmruntime.Spec{
-		SandboxID: id,
-		Dir:       longSandboxDir(t),
-		GuestOS:   hostGuestOS,
-		BaseImage: hostBaseImage,
-		Snapshot:  snapshotSource(t, 5),
-	}
-	// Open the gate when the test ends, so that a failed test does not leave
-	// a helper stand-in that waits for it. The runtime cleanup that newRuntime
-	// registered stops the helper itself.
-	openGate := sync.OnceFunc(func() {
-		if err := os.WriteFile(gateFile, nil, 0o600); err != nil {
-			t.Error(err)
-		}
-	})
-	t.Cleanup(openGate)
-
-	type createResult struct {
-		vm  vmruntime.VM
-		err error
-	}
-	done := make(chan createResult, 1)
-	go func() {
-		m, err := rt.Create(context.Background(), spec)
-		done <- createResult{m, err}
-	}()
+	fx := newRestoreFixture(t, 5, nil)
+	fx.openHold()
 
 	// The helper stand-in started, so the readiness wait of Create is pending.
-	startDeadline := time.After(10 * time.Second)
-	for {
-		if _, err := os.Stat(startedFile); err == nil {
-			break
-		}
-		select {
-		case res := <-done:
-			t.Fatalf("Create returned before the helper started: %v", res.err)
-		case <-startDeadline:
-			t.Fatal("the helper did not start within 10s")
-		case <-time.After(10 * time.Millisecond):
-		}
+	if err := fx.awaitStarted(defaultRestoreBudgets); err != nil {
+		t.Fatal(err)
 	}
 	// Create must not complete while the helper holds readiness. This bounded
 	// wait can only miss a Create that returns later than the window, so it
 	// never fails a correct Create.
 	select {
-	case res := <-done:
+	case res := <-fx.run.result:
 		t.Fatalf("Create returned (%v) while the helper had not answered readiness", res.err)
 	case <-time.After(500 * time.Millisecond):
 	}
 
-	openGate()
-	select {
-	case res := <-done:
-		if res.err != nil {
-			t.Fatalf("Create after the helper became ready: %v", res.err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("Create did not return within 30s after the helper became ready")
-	}
-
-	if _, err := os.Stat(filepath.Join(spec.Dir, rootDir, "f4")); err != nil {
-		t.Errorf("snapshot file missing from the restored root: %v", err)
-	}
-	if lines := helperProcessesOf(t, spec.Dir); len(lines) == 0 {
-		t.Error("no helper process runs after the restore")
-	}
-	if err := rt.Delete(context.Background(), id); err != nil {
+	fx.openGate()
+	res, err := fx.awaitResult(defaultRestoreBudgets)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if res.err != nil {
+		t.Fatalf("Create after the helper became ready: %v", res.err)
+	}
+
+	if _, err := os.Stat(filepath.Join(fx.spec.Dir, rootDir, "f4")); err != nil {
+		t.Errorf("snapshot file missing from the restored root: %v", err)
+	}
+	if lines := helperProcessesOf(t, fx.spec.Dir); len(lines) == 0 {
+		t.Error("no helper process runs after the restore")
+	}
+	if err := fx.rt.Delete(context.Background(), fx.spec.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fx.spec.Dir); !os.IsNotExist(err) {
+		t.Errorf("sandbox directory after Delete: %v; want it removed", err)
+	}
+}
+
+// TestSnapshotRestoreTimeoutBeforeStartMarkerJoinsCreate holds the helper
+// before its startup marker and lets the startup deadline expire. The fixture
+// reports the startup-marker phase, and its cleanup waits for Create and finds
+// no helper, tracked sandbox or socket directory.
+func TestSnapshotRestoreTimeoutBeforeStartMarkerJoinsCreate(t *testing.T) {
+	fx := newRestoreFixture(t, 2, func(fx *restoreFixture) {
+		assertCreateLeftNothing(t, fx.rt, fx.spec, fx.tmp, fx.launchedFile)
+	})
+	b := restoreBudgets{start: 300 * time.Millisecond, result: time.Second, join: defaultRestoreBudgets.join}
+	err := fx.awaitStarted(b)
+	if want := "startup-marker phase: the helper did not start within 300ms"; err == nil || err.Error() != want {
+		t.Fatalf("awaitStarted = %v; want %q", err, want)
+	}
+	if !fx.run.returned() {
+		t.Error("the timeout was reported while Create was still pending")
+	}
+}
+
+// TestSnapshotRestoreJoinsCreateThatRegistersLate delays the registration of
+// the sandbox after the helper launched, opens the gate and lets the result
+// deadline expire. The fixture reports the post-gate phase and the delayed
+// join, keeps the runtime owned until Create has registered and failed, and
+// then finds no helper, tracked sandbox or socket directory. It retries the
+// scenario a few times, because it can hold the registration only if it takes
+// the runtime lock before Create reaches it.
+func TestSnapshotRestoreJoinsCreateThatRegistersLate(t *testing.T) {
+	const attempts = 5
+	for attempt := 1; attempt <= attempts; attempt++ {
+		late := false
+		t.Run(fmt.Sprintf("attempt-%d", attempt), func(t *testing.T) {
+			late = lateRegistrationAttempt(t)
+		})
+		if late || t.Failed() {
+			return
+		}
+	}
+	t.Fatalf("Create registered its sandbox before the test could delay the registration in %d attempts", attempts)
+}
+
+// lateRegistrationAttempt runs the late-registration scenario once. It
+// returns false, after a clean teardown, when Create had registered the
+// sandbox before the test took the runtime lock.
+func lateRegistrationAttempt(t *testing.T) (late bool) {
+	t.Helper()
+	fx := newRestoreFixture(t, 2, func(fx *restoreFixture) {
+		assertCreateLeftNothing(t, fx.rt, fx.spec, fx.tmp, fx.launchedFile)
+	})
+	fx.openHold()
+	// The runtime lock is the only lock between the helper launch and the
+	// registration of the sandbox: hold it from the moment that Create
+	// starts to restore the sandbox root, which precedes the helper launch,
+	// until the test has seen the helper. Unlock before the join cleanup runs.
+	unlock := sync.OnceFunc(fx.rt.mu.Unlock)
+	restoring := filepath.Join(fx.spec.Dir, rootDir)
+	locked := false
+	deadline := time.Now().Add(10 * time.Second)
+	for !locked {
+		if time.Now().After(deadline) {
+			t.Fatal("Create did not start to restore the sandbox root within 10s")
+		}
+		if _, err := os.Stat(restoring); err == nil && fx.rt.mu.TryLock() {
+			locked = true
+		}
+	}
+	t.Cleanup(unlock)
+
+	_, registered := fx.rt.vms[fx.spec.SandboxID]
+	if registered {
+		return false
+	}
+	// Create launches the helper and then blocks on the runtime lock.
+	if err := fx.awaitStarted(defaultRestoreBudgets); err != nil {
+		t.Fatal(err)
+	}
+	fx.openGate()
+	b := restoreBudgets{start: defaultRestoreBudgets.start, result: 200 * time.Millisecond, join: 200 * time.Millisecond}
+	_, err := fx.awaitResult(b)
+	want := "post-gate phase: Create did not return after the gate opened within 200ms; Create was still pending 200ms after cancellation"
+	if err == nil || err.Error() != want {
+		t.Fatalf("awaitResult = %v; want %q", err, want)
+	}
+	if fx.run.returned() {
+		t.Fatal("Create returned although the registration was held")
+	}
+	if _, registered := fx.rt.vms[fx.spec.SandboxID]; registered {
+		t.Fatal("the sandbox registered although the test held the runtime lock")
+	}
+	// The helper runs, untracked by the runtime, while Create is pending.
+	if data, err := os.ReadFile(fx.launchedFile); err != nil {
+		t.Errorf("helper launch record: %v", err)
+	} else if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err != nil || syscall.Kill(pid, 0) != nil {
+		t.Errorf("helper %q is not running while Create is pending: %v", data, err)
+	}
+
+	// Let Create register the sandbox. Its context is canceled, so the
+	// readiness wait fails and the failed start cleanup removes everything.
+	unlock()
+	if !fx.run.stop(nil, defaultRestoreBudgets.join) {
+		t.Fatal("Create did not return after the registration was released")
+	}
+	res := <-fx.run.result
+	if !errors.Is(res.err, context.Canceled) {
+		t.Errorf("Create error = %v; want one that wraps context.Canceled", res.err)
+	}
+	// The cleanup of the fixture repeats the check after its own join.
+	assertCreateLeftNothing(t, fx.rt, fx.spec, fx.tmp, fx.launchedFile)
+	return true
 }
 
 // TestRelativeSandboxDirectoryKeepsHelperRecordsOutsideRoot checks that a

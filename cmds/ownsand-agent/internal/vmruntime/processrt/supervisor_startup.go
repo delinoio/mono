@@ -25,7 +25,7 @@ const supervisorStartTimeout = 10 * time.Second
 var supervisorSignalTimeout = 5 * time.Second
 
 // supervisorCleanupBudget bounds the supervisor's cleanup of the helper's exec
-// workers: the stop confirmations and the process listing share it. When it
+// workers: the stop confirmations and the process listings share it. When it
 // ends, the supervisor still kills and reaps the helper.
 const supervisorCleanupBudget = helperStopTimeout
 
@@ -51,6 +51,9 @@ type supervisorReply struct {
 	PID   int
 	Errno syscall.Errno
 	Error string
+	// Start is the start time of the helper that the process table reports
+	// (see identifiedProcess), or "" when the supervisor could not read it.
+	Start string
 }
 
 // awaitSupervisorReply waits for the first supervisor reply. It returns when

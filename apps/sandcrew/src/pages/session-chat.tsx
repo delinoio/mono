@@ -49,6 +49,7 @@ import {
   QueryBoundary,
   useActionSignInNotice,
 } from "../components/ui.tsx";
+import { useCreationRequestIds } from "../creation-request.ts";
 import {
   formatTime,
   guestOsName,
@@ -165,6 +166,20 @@ function OwnerChat({ session }: { session: Session }) {
   );
   const ended = session.state === SessionState.ENDED;
   const composerRef = useRef<HTMLFormElement>(null);
+  // Whether the restart field takes focus when the ended panel mounts. Direct
+  // entry to an ended session focuses it. A live ENDED transition keeps the
+  // focus and the scroll position of a user who reads the transcript, and
+  // focuses the field only when the composer that unmounts held the focus
+  // (the browser then moves it to `body`), so keyboard users keep their place.
+  const enteredEnded = useState(ended)[0];
+  const restartFocus = useRef<boolean>(undefined);
+  if (ended && restartFocus.current === undefined) {
+    // Read during the render that ends the session, before React removes the
+    // composer: the DOM still shows the focus of the last commit.
+    restartFocus.current =
+      enteredEnded ||
+      (composerRef.current?.contains(document.activeElement) ?? false);
+  }
   const [deleting, setDeleting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   // An expired login fails these actions while the page and its stream stay
@@ -264,7 +279,11 @@ function OwnerChat({ session }: { session: Session }) {
         }
       />
       {ended ? (
-        <EndedPanel session={session} transcript={transcript} />
+        <EndedPanel
+          session={session}
+          transcript={transcript}
+          autoFocus={restartFocus.current === true}
+        />
       ) : (
         <Composer
           ref={composerRef}
@@ -611,9 +630,12 @@ function Composer({
 function EndedPanel({
   session,
   transcript,
+  autoFocus,
 }: {
   session: Session;
   transcript: Transcript;
+  /** Whether the first-message field takes focus when the panel mounts. */
+  autoFocus: boolean;
 }) {
   const { organizationId } = useOrg();
   const { navigate, isCurrentVisit } = useRouter();
@@ -630,6 +652,7 @@ function EndedPanel({
       onSuccess: () => invalidateServices(queryClient, SessionService),
     },
   );
+  const requestIds = useCreationRequestIds();
   const installFailed =
     session.endReason === SessionEndReason.START_FAILED &&
     transcript.agentInstallFailed;
@@ -646,11 +669,15 @@ function EndedPanel({
     // The user can leave the chat while the new session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
+    const request = {
+      organizationId,
+      sessionId: session.sessionId,
+      firstMessage: message,
+    };
     try {
       const res = await restart.mutateAsync({
-        organizationId,
-        sessionId: session.sessionId,
-        firstMessage: message,
+        ...request,
+        clientRequestId: requestIds.idFor(request),
       });
       if (!stillHere()) return;
       const sessionId = res.session?.sessionId;
@@ -677,7 +704,7 @@ function EndedPanel({
       <form className="form" onSubmit={submit} noValidate>
         <Textarea
           label={t("chat.ended.firstMessage")}
-          autoFocus
+          autoFocus={autoFocus}
           description={t("chat.ended.firstMessageHelp")}
           value={text}
           onValueChange={(v: string) => {

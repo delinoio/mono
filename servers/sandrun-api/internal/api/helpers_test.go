@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,22 +63,48 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 
 // auditActions returns the actions of the organization's audit events, newest
 // first. It orders like the audit API: later create_time first, then the larger
-// audit_event_id.
+// audit_event_id. It reads under the fixture budget; a test that already has a
+// scenario deadline uses auditActionsCtx so that the read stays inside it.
 func auditActions(t *testing.T, env *testenv.Env, orgID string) []sandrunv1.AuditAction {
 	t.Helper()
 	ctx, cancel := boundedTestContext(t)
 	defer cancel()
-	rows, err := env.DB.Pool.Query(ctx, "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
+	return auditActionsCtx(t, ctx, env, orgID, "read audit actions")
+}
+
+// auditActionsCtx is auditActions under the caller's context. ctx stays active
+// through pool checkout, the query, row iteration and close, so a stalled step
+// fails when ctx ends and the test still reaches its cleanup. stage names the
+// read in the failure message and the failure keeps the underlying error.
+func auditActionsCtx(t *testing.T, ctx context.Context, env *testenv.Env, orgID, stage string) []sandrunv1.AuditAction {
+	t.Helper()
+	actions, err := readAuditActions(ctx, env.DB.Pool, orgID, stage)
 	if err != nil {
-		t.Fatalf("read audit actions: %v", err)
+		t.Fatal(err)
+	}
+	return actions
+}
+
+// auditQuerier is the part of the connection pool that readAuditActions uses.
+type auditQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// readAuditActions queries the audit actions of one organization, newest
+// first. Each error names stage and wraps the underlying error, so callers
+// can match a deadline with errors.Is.
+func readAuditActions(ctx context.Context, q auditQuerier, orgID, stage string) ([]sandrunv1.AuditAction, error) {
+	rows, err := q.Query(ctx, "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: query audit actions: %w", stage, err)
 	}
 	defer rows.Close()
 
 	actions, err := collectAuditActions(rows)
 	if err != nil {
-		t.Fatalf("read audit actions: %v", err)
+		return nil, fmt.Errorf("%s: read audit action rows: %w", stage, err)
 	}
-	return actions
+	return actions, nil
 }
 
 func collectAuditActions(rows pgx.Rows) ([]sandrunv1.AuditAction, error) {
@@ -107,6 +134,8 @@ type auditActionRows struct {
 	exhausted    bool
 	iterationErr error
 }
+
+func (r *auditActionRows) Close() {}
 
 func (r *auditActionRows) Next() bool {
 	if r.next == len(r.rows) {
@@ -157,6 +186,53 @@ func TestCollectAuditActions(t *testing.T) {
 			got, err := collectAuditActions(&auditActionRows{rows: tc.rows, iterationErr: tc.iterationErr})
 			if err != tc.wantErr || !slices.Equal(got, tc.want) {
 				t.Fatalf("collectAuditActions = %v, %v, want %v, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+// auditQuery is a fake auditQuerier: Query returns rows and err.
+type auditQuery struct {
+	rows pgx.Rows
+	err  error
+	ctx  context.Context
+}
+
+func (q *auditQuery) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	q.ctx = ctx
+	return q.rows, q.err
+}
+
+func TestReadAuditActionsNamesStageAndKeepsError(t *testing.T) {
+	t.Parallel()
+	const stage = "post-acceptance MEMBER_JOINED audit read"
+	queryErr := errors.New("audit query failed")
+	scanErr := errors.New("audit row scan failed")
+	iterationErr := errors.New("audit row iteration failed")
+	for _, tc := range []struct {
+		name    string
+		q       *auditQuery
+		wantErr error
+		wantMsg string
+	}{
+		{name: "query fails", q: &auditQuery{err: queryErr}, wantErr: queryErr, wantMsg: stage + ": query audit actions: "},
+		{name: "deadline during query", q: &auditQuery{err: context.DeadlineExceeded}, wantErr: context.DeadlineExceeded, wantMsg: stage + ": query audit actions: "},
+		{name: "scan fails", q: &auditQuery{rows: &auditActionRows{rows: []auditActionRow{{err: scanErr}}}}, wantErr: scanErr, wantMsg: stage + ": read audit action rows: "},
+		{name: "iteration fails", q: &auditQuery{rows: &auditActionRows{iterationErr: iterationErr}}, wantErr: iterationErr, wantMsg: stage + ": read audit action rows: "},
+		{name: "deadline during iteration", q: &auditQuery{rows: &auditActionRows{iterationErr: context.DeadlineExceeded}}, wantErr: context.DeadlineExceeded, wantMsg: stage + ": read audit action rows: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			got, err := readAuditActions(ctx, tc.q, "org", stage)
+			if !errors.Is(err, tc.wantErr) || got != nil {
+				t.Fatalf("readAuditActions = %v, %v, want nil and an error wrapping %v", got, err, tc.wantErr)
+			}
+			if !strings.HasPrefix(err.Error(), tc.wantMsg) {
+				t.Fatalf("error = %q, want prefix %q", err, tc.wantMsg)
+			}
+			if tc.q.ctx != ctx {
+				t.Fatal("readAuditActions did not query under the caller's context")
 			}
 		})
 	}
@@ -232,6 +308,10 @@ const lockHolderPoolCapacity = 2
 type heldTx struct {
 	pid    uint32
 	commit func()
+	// release rolls the transaction back and so frees its locks. It is safe to call more than
+	// once and after commit. A staged wait calls it on failure, before it joins the workers
+	// that wait on the lock.
+	release func()
 }
 
 // holdTx runs SQL in a transaction that stays open until the test commits it.
@@ -245,6 +325,11 @@ func holdTx(t *testing.T, env *testenv.Env, sql string, args ...any) heldTx {
 	}
 	return heldTx{
 		pid: tx.Conn().PgConn().PID(),
+		release: func() {
+			ctx, cancel := context.WithTimeout(context.Background(), lockWaitTimeout)
+			defer cancel()
+			_ = tx.Rollback(ctx)
+		},
 		commit: func() {
 			t.Helper()
 			ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
@@ -426,4 +511,144 @@ func (wait lockWait) simpleProtocolPattern() string {
 func (wait lockWait) failure(err error) error {
 	return fmt.Errorf("observe PostgreSQL lock held by PID %d (waiter PID %d, SQL prefix %q): %w",
 		wait.blockerPID, wait.waiterPID, wait.queryPrefix, err)
+}
+
+// rpcWatch is an RPC that a test started and expects to stay pending until the test releases
+// its lock holder. waitForLockWaiterOrResult watches it, so a result that arrives early is
+// reported with its own error and not as a missing lock observation.
+type rpcWatch interface {
+	name() string
+	// finished is closed when the RPC has returned. Reading it does not consume the result.
+	finished() <-chan struct{}
+	// outcome returns the RPC error. It is valid after finished is closed.
+	outcome() error
+	// cancel cancels the RPC's context.
+	cancel()
+	// join waits until the RPC goroutine has returned, or until limit ends.
+	join(limit time.Duration) bool
+}
+
+// stagedCall runs one RPC in a goroutine. Its result stays readable until the test reads it
+// with wait, so a staged wait can inspect it without taking it from the test.
+type stagedCall[T any] struct {
+	rpcName  string
+	cancelFn context.CancelFunc
+	done     chan struct{}
+	value    T
+	err      error
+}
+
+// startStagedCall runs call on a goroutine under a context that cancel ends. rpcName names the
+// RPC in a failure message.
+func startStagedCall[T any](parent context.Context, rpcName string, call func(context.Context) (T, error)) *stagedCall[T] {
+	ctx, cancel := context.WithCancel(parent)
+	c := &stagedCall[T]{rpcName: rpcName, cancelFn: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(c.done)
+		c.value, c.err = call(ctx)
+	}()
+	return c
+}
+
+func (c *stagedCall[T]) name() string              { return c.rpcName }
+func (c *stagedCall[T]) finished() <-chan struct{} { return c.done }
+func (c *stagedCall[T]) outcome() error            { return c.err }
+func (c *stagedCall[T]) cancel()                   { c.cancelFn() }
+
+func (c *stagedCall[T]) join(limit time.Duration) bool {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-c.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// wait returns the RPC result. It blocks until the RPC has returned.
+func (c *stagedCall[T]) wait() (T, error) {
+	<-c.done
+	return c.value, c.err
+}
+
+// waitForLockWaiterOrResult waits like waitForLockWaiter and also watches rpcs. It fails the
+// test as soon as a watched RPC returns, because every watched RPC must stay pending until the
+// test releases the holder. The failure names the stage and the RPC and wraps the RPC error.
+// When no watched RPC returns, a missing waiter still ends in the bounded observer failure.
+// On failure it cancels the RPCs, releases the holder and only then joins the RPC goroutines,
+// because a worker that waits on the holder's lock cannot return before the release.
+func waitForLockWaiterOrResult(t *testing.T, ctx context.Context, env *testenv.Env, holder heldTx, wait lockWait, stage string, rpcs ...rpcWatch) uint32 {
+	t.Helper()
+	pid, err := awaitLockOrResult(ctx, func(ctx context.Context) (uint32, error) {
+		return observeLockWaiter(ctx, env.DB.ConnectSession, wait)
+	}, stage, rpcs...)
+	if err != nil {
+		teardownLockStage(holder.release, rpcs...)
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// awaitLockOrResult runs observe on a goroutine and returns its waiter PID once it finds one
+// while every rpc is still pending. When an rpc returns first, it cancels the observer, joins
+// it and reports the RPC result. When the observer fails, it reports the RPC result in
+// preference to the observer failure if an RPC has returned by then, because the observer
+// failure would hide that result. It always joins the observer before it returns.
+func awaitLockOrResult(ctx context.Context, observe func(context.Context) (uint32, error), stage string, rpcs ...rpcWatch) (uint32, error) {
+	observerCtx, cancelObserver := context.WithCancel(ctx)
+	defer cancelObserver()
+	type observed struct {
+		pid uint32
+		err error
+	}
+	found := make(chan observed, 1)
+	go func() {
+		pid, err := observe(observerCtx)
+		found <- observed{pid: pid, err: err}
+	}()
+
+	cases := make([]reflect.SelectCase, 0, 1+len(rpcs))
+	cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(found)})
+	for _, rpc := range rpcs {
+		cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(rpc.finished())})
+	}
+	chosen, received, _ := reflect.Select(cases)
+	var result observed
+	if chosen == 0 {
+		result = received.Interface().(observed)
+	} else {
+		cancelObserver()
+		<-found
+	}
+	// A result that arrives while the holder still holds its lock means the fixture ordering
+	// is invalid, even if the observer also finished.
+	for _, rpc := range rpcs {
+		select {
+		case <-rpc.finished():
+			return 0, earlyResultError(stage, rpc)
+		default:
+		}
+	}
+	return result.pid, result.err
+}
+
+func earlyResultError(stage string, rpc rpcWatch) error {
+	if err := rpc.outcome(); err != nil {
+		return fmt.Errorf("%s: %s returned before it reached its lock wait: %w", stage, rpc.name(), err)
+	}
+	return fmt.Errorf("%s: %s succeeded before it reached its lock wait, so the staging is invalid", stage, rpc.name())
+}
+
+// teardownLockStage cancels every RPC, releases the lock holder and then joins the RPC
+// goroutines, each under its own bound. The release comes before the joins, because an RPC
+// that waits on the holder's lock may not return before the lock is free.
+func teardownLockStage(release func(), rpcs ...rpcWatch) {
+	for _, rpc := range rpcs {
+		rpc.cancel()
+	}
+	release()
+	for _, rpc := range rpcs {
+		rpc.join(lockWaitTimeout)
+	}
 }

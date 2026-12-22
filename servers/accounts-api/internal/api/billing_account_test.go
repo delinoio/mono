@@ -852,6 +852,13 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 	if revoked := auditLogRecords(t, logs, api.AuditInvitationRevoked); len(revoked) != 1 || revoked[0]["reason"] != "delivery_failed" {
 		t.Errorf("invitation_revoked log records after a failed send = %v, want one with reason delivery_failed", revoked)
 	}
+	// The counts above prove that both records exist. The creation record must
+	// also come first.
+	createdAt := strings.Index(logs, `"msg":"billing_audit_event","kind":"`+string(api.AuditInvitationCreated)+`"`)
+	revokedAt := strings.Index(logs, `"msg":"billing_audit_event","kind":"`+string(api.AuditInvitationRevoked)+`"`)
+	if createdAt > revokedAt {
+		t.Errorf("invitation_revoked was logged before invitation_created:\n%s", logs)
+	}
 	var reason string
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT details->>'reason' FROM billing_audit_events
 		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(api.AuditInvitationRevoked)).Scan(&reason); err != nil || reason != "delivery_failed" {
@@ -1019,8 +1026,29 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 	}
 }
 
+// failCommitOfAudit makes every transaction that inserts an audit event of kind
+// fail at commit, after the event is staged, and returns a function that
+// removes the fault.
+func failCommitOfAudit(t *testing.T, env *testenv.Env, kind api.AuditKind) (restore func()) {
+	t.Helper()
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := env.DB.Pool.Exec(ctx(), stmt); err != nil {
+			t.Fatalf("change the failing trigger: %v", err)
+		}
+	}
+	exec(`CREATE OR REPLACE FUNCTION fail_audit_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'forced audit commit failure'; END $$`)
+	exec(fmt.Sprintf(`CREATE CONSTRAINT TRIGGER fail_audit_commit AFTER INSERT ON billing_audit_events
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = '%s') EXECUTE FUNCTION fail_audit_commit()`, kind))
+	return func() {
+		t.Helper()
+		exec(`DROP TRIGGER fail_audit_commit ON billing_audit_events`)
+	}
+}
+
 // Handlers that commit write one billing_audit_event record per change, and
-// none for a call that changes nothing or fails.
+// none for a call that changes nothing, is denied or fails to commit.
 func TestAuditEventsLoggedAfterCommit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -1034,7 +1062,47 @@ func TestAuditEventsLoggedAfterCommit(t *testing.T) {
 		return err
 	}
 	count := func(kind api.AuditKind) int { return auditRecordCount(env.Logs.String(), kind) }
+	// failedCommit runs call with its commit failing and requires that it
+	// leaves no audit row and no audit log record of kind.
+	failedCommit := func(kind api.AuditKind, call func() error) {
+		t.Helper()
+		restore := failCommitOfAudit(t, env, kind)
+		offset := len(env.Logs.String())
+		wantCode(t, call(), connect.CodeInternal)
+		logs := env.Logs.String()[offset:]
+		if !strings.Contains(logs, "forced audit commit failure") {
+			t.Fatalf("the call did not fail on the forced commit failure: %s", logs)
+		}
+		if n := count(kind); n != 0 {
+			t.Fatalf("%d %s records after a failed commit, want 0", n, kind)
+		}
+		if n := auditRowCount(t, env, f.AccountID, kind); n != 0 {
+			t.Fatalf("%d %s rows after a failed commit, want 0", n, kind)
+		}
+		restore()
+	}
+	accountName := func() string {
+		t.Helper()
+		var name string
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT name FROM billing_accounts WHERE billing_account_id = $1`, f.AccountID).Scan(&name); err != nil {
+			t.Fatalf("read the account name: %v", err)
+		}
+		return name
+	}
+	memberRole := func() string {
+		t.Helper()
+		var role string
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT role FROM billing_account_members WHERE billing_account_id = $1 AND user_id = $2`,
+			f.AccountID, f.Viewer2.ID).Scan(&role); err != nil {
+			t.Fatalf("read the member role: %v", err)
+		}
+		return role
+	}
 
+	failedCommit(api.AuditBillingAccountRenamed, func() error { return rename(f.Owner, "Renamed") })
+	if got := accountName(); got != "Fixture" {
+		t.Fatalf("account name after a failed commit = %q, want %q", got, "Fixture")
+	}
 	if err := rename(f.Owner, "Renamed"); err != nil {
 		t.Fatalf("UpdateBillingAccount: %v", err)
 	}
@@ -1054,8 +1122,15 @@ func TestAuditEventsLoggedAfterCommit(t *testing.T) {
 		t.Fatalf("%d billing_account_renamed rows, want 1", n)
 	}
 
+	failedCommit(api.AuditMemberRoleChanged, func() error { return setRole(f.Owner, roleAdmin) })
+	if got := memberRole(); got != "viewer" {
+		t.Fatalf("member role after a failed commit = %q, want %q", got, "viewer")
+	}
 	if err := setRole(f.Owner, roleAdmin); err != nil {
 		t.Fatalf("UpdateMemberRole: %v", err)
+	}
+	if n := count(api.AuditMemberRoleChanged); n != 1 {
+		t.Fatalf("%d member_role_changed records after a role change, want 1", n)
 	}
 	if err := setRole(f.Owner, roleAdmin); err != nil {
 		t.Fatalf("UpdateMemberRole: %v", err)

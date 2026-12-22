@@ -69,7 +69,7 @@ describe("development mock work pagination", () => {
     });
   });
 
-  test("follows an emitted history offset and rejects non-decimal offsets", async ({
+  test("follows an emitted history token and rejects malformed tokens", async ({
     app,
     browser,
   }) => {

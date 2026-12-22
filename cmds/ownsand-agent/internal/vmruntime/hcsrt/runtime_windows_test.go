@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -38,11 +39,18 @@ func failOpenSystem(t *testing.T, err error) {
 // newDeleteTestRuntime returns a runtime without a Hyper-V VM and a VM
 // directory with a file, and skips the test where the HCS DLL does not load,
 // because Delete then skips the orphan stop.
-func newDeleteTestRuntime(t *testing.T, sandboxID string) (*Runtime, string) {
+// skipWithoutHCS skips the test when the HCS DLL or one of its functions is
+// not available on the host.
+func skipWithoutHCS(t *testing.T) {
 	t.Helper()
 	if err := hcsLoad(); err != nil {
 		t.Skipf("the HCS is not available: %v", err)
 	}
+}
+
+func newDeleteTestRuntime(t *testing.T, sandboxID string) (*Runtime, string) {
+	t.Helper()
+	skipWithoutHCS(t)
 	r := &Runtime{
 		opts:   Options{VMsDir: t.TempDir()},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -179,7 +187,6 @@ var terminalHCSResults = [...]struct {
 }
 
 func TestStopSystemNeedsConfirmedExit(t *testing.T) {
-	shortStopTimeout(t)
 	termErr := errors.New("terminate failed")
 	statusErr := errors.New("status unavailable")
 	disconnectDuringTerminate := func(s *system) error {
@@ -212,30 +219,36 @@ func TestStopSystemNeedsConfirmedExit(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-			sys := fakeSystem(tc.terminate)
-			registerFakeCallback(t, sys)
-			if tc.verify != nil {
-				sys.verifyExitFn = func(string, time.Time) (bool, error) { return tc.verify() }
-			}
-			err := r.stopSystem("sb", sys)
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("stopSystem = %v, want %v", err, tc.wantErr)
-			}
-			if tc.wantTerm && !errors.Is(err, termErr) {
-				t.Errorf("stopSystem = %v, want it to wrap the terminate error", err)
-			}
-			waitForSignal(t, sys.closed, "handle closed")
-			select {
-			case <-sys.exited:
-				if tc.wantErr != nil {
-					t.Error("an unconfirmed stop marked the system as exited")
+			// The fake clock of the bubble moves only when each goroutine of the
+			// case is blocked. A delay of the test worker therefore cannot make
+			// stopSystem reach its timeout before the scripted status arrives, and
+			// an unconfirmed case reaches that timeout without a real wait.
+			synctest.Test(t, func(t *testing.T) {
+				r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+				sys := fakeSystem(tc.terminate)
+				registerFakeCallback(t, sys)
+				if tc.verify != nil {
+					sys.verifyExitFn = func(string, time.Time) (bool, error) { return tc.verify() }
 				}
-			default:
-				if tc.wantErr == nil {
-					t.Error("a confirmed stop left the system not exited")
+				err := r.stopSystem("sb", sys)
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("stopSystem = %v, want %v", err, tc.wantErr)
 				}
-			}
+				if tc.wantTerm && !errors.Is(err, termErr) {
+					t.Errorf("stopSystem = %v, want it to wrap the terminate error", err)
+				}
+				waitForSignal(t, sys.closed, "handle closed")
+				select {
+				case <-sys.exited:
+					if tc.wantErr != nil {
+						t.Error("an unconfirmed stop marked the system as exited")
+					}
+				default:
+					if tc.wantErr == nil {
+						t.Error("a confirmed stop left the system not exited")
+					}
+				}
+			})
 		})
 	}
 }
@@ -762,6 +775,7 @@ func TestDiskPreparationCancellation(t *testing.T) {
 		windows  = ownsandv1.GuestOs_GUEST_OS_WINDOWS
 		copyDisk = "copy disk"
 		growDisk = "grow disk"
+		typeDisk = "Windows type check"
 		copyMeta = "copy metadata"
 	)
 	for _, tc := range []struct {
@@ -775,7 +789,8 @@ func TestDiskPreparationCancellation(t *testing.T) {
 		{"Linux growth in progress", linux, []string{copyDisk, growDisk}, false},
 		{"Windows copy interrupted", windows, []string{copyDisk}, true},
 		{"Windows copy finishes as cancellation arrives", windows, []string{copyDisk}, false},
-		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, growDisk}, false},
+		{"Windows type check in progress", windows, []string{copyDisk, copyMeta, typeDisk}, false},
+		{"Windows growth in progress", windows, []string{copyDisk, copyMeta, typeDisk, growDisk}, false},
 		{"Windows metadata copy interrupted", windows, []string{copyDisk, copyMeta}, true},
 		{"Windows metadata finishes as cancellation arrives", windows, []string{copyDisk, copyMeta}, false},
 	} {
@@ -844,6 +859,10 @@ func TestDiskPreparationCancellation(t *testing.T) {
 					return grow(path, size)
 				},
 				growVHDX: grow,
+				vhdxSubtype: func(string) (uint32, error) {
+					record(typeDisk)
+					return uint32(vhdProviderSubtypeDynamic), nil
+				},
 				grantVM: func(string, string) error {
 					t.Fatal("attempted to grant disk access after cancellation")
 					return nil

@@ -15,14 +15,44 @@ export type { AccordionController } from "@ui-sdk/react/accordion";
 export type AccordionProps = React.ComponentProps<typeof AccordionRoot>;
 
 /**
- * Sections that open and close from their headings, built from UI SDK
- * `Accordion`. One section opens at a time unless `multiple` is set. The
- * value is always an array of open item values.
+ * Keeps the first entry of an open-values array in single mode. An omitted
+ * array, an empty array and a one-item array stay as they are, and `multiple`
+ * keeps every entry.
+ *
+ * Workaround: UI SDK applies `setValue`'s single-mode rule (keep the first
+ * entry) only to user and controller changes. Its initial `defaultValue` and
+ * its controlled `value` synchronization use every entry, so a caller array
+ * with several IDs opens several panels in single mode. Scope: the `value`
+ * and `defaultValue` props of `Accordion`. Remove this when UI SDK applies the
+ * single-mode rule to those props itself.
  */
-export function Accordion({ className, ...props }: AccordionProps) {
+function normalizeOpenValues(
+  values: string[] | undefined,
+  multiple: boolean | undefined,
+) {
+  if (multiple === true || values === undefined || values.length <= 1) {
+    return values;
+  }
+  return values.slice(0, 1);
+}
+
+/**
+ * Sections that open and close from their headings, built from UI SDK
+ * `Accordion`. One section opens at a time unless `multiple` is set. A
+ * `value` or `defaultValue` with several items opens only the first item
+ * unless `multiple` is set. The value is always an array of open item values.
+ */
+export function Accordion({
+  className,
+  value,
+  defaultValue,
+  ...props
+}: AccordionProps) {
   return (
     <AccordionRoot
       className={mergeClassName("dui-accordion", className)}
+      value={normalizeOpenValues(value, props.multiple)}
+      defaultValue={normalizeOpenValues(defaultValue, props.multiple)}
       {...props}
     />
   );

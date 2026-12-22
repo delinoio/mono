@@ -198,6 +198,17 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)
 		return
 	}
+	// A delivery that carries a timestamp and a signature but no delivery ID
+	// is malformed, not unauthenticated: the contract answers it with 400.
+	// The check runs after the integration and secret lookups, so an unknown
+	// integration still answers 401, and before the verification, which
+	// rejects a missing ID as a signature failure. A request without any
+	// webhook header keeps the 401 of the verification.
+	if deliveryID == "" && r.Header.Get("webhook-timestamp") != "" && r.Header.Get("webhook-signature") != "" {
+		o.detail = "missing webhook-id"
+		answer(http.StatusBadRequest, webhook.ResultInvalidPayload)
+		return
+	}
 	if err := VerifySignature(key, r.Header, body, svc.NowUTC()); err != nil {
 		answer(http.StatusUnauthorized, webhook.ResultInvalidSignature)
 		return
@@ -384,11 +395,11 @@ func (v *Vendor) sessionFailed(ctx context.Context, tx pgx.Tx, in integration.In
 		WHERE sender = $1 AND delivery_id = $2`, int16(webhook.SenderOpenAI), deliveryID, in.OrganizationID, sess.ID); err != nil {
 		return err
 	}
-	c, req, err := v.hub.LatestClaim(ctx, tx, in, sess.ID)
+	c, req, err := v.hub.OpenClaim(ctx, tx, in, sess.ID)
 	if err != nil {
 		return err
 	}
-	if c == nil || work.RequestTerminal(req.State) {
+	if c == nil {
 		o.detail = "confirmed failure with no open request"
 		return nil
 	}

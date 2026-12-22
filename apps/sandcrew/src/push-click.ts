@@ -166,16 +166,28 @@ export async function openNotifiedChat(
     .filter((client) => new URL(client.url).origin === origin)
     .map((client) => ({ client, probe: probeTab(client, url, timeoutMs) }));
   try {
-    const pending = new Map(
-      probes.map((entry) => [
-        entry,
-        entry.probe.ready.then((port) => ({ entry, port })),
-      ]),
-    );
-    while (pending.size > 0) {
-      const { entry, port } = await Promise.race(pending.values());
-      pending.delete(entry);
-      if (port === undefined) continue;
+    // `then` callbacks run in the order the promises settle, so this queue keeps
+    // the reply order, also for replies that arrive while another tab is tried.
+    const answered: { entry: (typeof probes)[number]; port: MessagePort }[] =
+      [];
+    let unanswered = probes.length;
+    let wake = () => {};
+    for (const entry of probes) {
+      void entry.probe.ready.then((port) => {
+        unanswered -= 1;
+        if (port !== undefined) answered.push({ entry, port });
+        wake();
+      });
+    }
+    while (unanswered > 0 || answered.length > 0) {
+      const next = answered.shift();
+      if (next === undefined) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        continue;
+      }
+      const { entry, port } = next;
       try {
         await entry.client.focus();
       } catch {

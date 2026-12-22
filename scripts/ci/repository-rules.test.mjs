@@ -194,6 +194,29 @@ test("app and server package names match their workspace paths", (t) => {
   ]);
 });
 
+test("the root and every app pin the same e2e version", (t) => {
+  const manifest = (name, e2e) =>
+    JSON.stringify({ name, devDependencies: e2e ? { e2e } : {} });
+  const apps = {
+    "apps/demo/package.json": manifest("@apps/demo", "1.0.0"),
+    "apps/other/package.json": manifest("@apps/other", "2.0.0"),
+    "apps/plain/package.json": manifest("@apps/plain"),
+    "docs/project-demo.md":
+      "# Demo\n\nOwns `apps/demo/`, `apps/other/`, `apps/plain/` and `internal/util/`.\n",
+  };
+  const pinned = fixture(t, {
+    ...apps,
+    "package.json": manifest("root", "1.0.0"),
+  });
+  assert.deepEqual(rulesOf(pinned), [
+    `${RuleKind.E2eVersion} apps/other/package.json`,
+  ]);
+  assert.deepEqual(rulesOf(fixture(t, apps)).sort(), [
+    `${RuleKind.E2eVersion} apps/demo/package.json`,
+    `${RuleKind.E2eVersion} apps/other/package.json`,
+  ]);
+});
+
 test("Markdown links must resolve to a file and heading", (t) => {
   assert.deepEqual(
     [
@@ -237,6 +260,48 @@ test("explicit-only skills set both invocation policies", (t) => {
   assert.deepEqual(rulesOf(root), [
     `${RuleKind.SkillInvocationPolicy} .agents/skills/demo`,
   ]);
+});
+
+test("invocation policies are read with LF and CRLF line endings", (t) => {
+  const skillText = (name, explicit) =>
+    `---\nname: ${name}\n${explicit ? "disable-model-invocation: true\n" : ""}---\nBody.\n`;
+  const policyText = (explicit) =>
+    `policy:\n  allow_implicit_invocation: ${!explicit}\n`;
+  // Each skill sets explicit-only in SKILL.md, in openai.yaml, in both or in
+  // neither.
+  const settings = {
+    both: [true, true],
+    neither: [false, false],
+    "claude-only": [true, false],
+    "codex-only": [false, true],
+  };
+  for (const ending of ["\n", "\r\n"]) {
+    const files = {};
+    for (const [name, [claude, codex]] of Object.entries(settings)) {
+      const directory = `.agents/skills/${name}`;
+      files[`${directory}/SKILL.md`] = skillText(name, claude).replaceAll(
+        "\n",
+        ending,
+      );
+      files[`${directory}/agents/openai.yaml`] = policyText(codex).replaceAll(
+        "\n",
+        ending,
+      );
+    }
+    // Without the symbolic link, this test also runs on Windows checkouts that
+    // cannot create one.
+    const root = fixture(t, files, { claudeLink: false });
+    assert.deepEqual(
+      rulesOf(root).filter((problem) =>
+        problem.startsWith(`${RuleKind.SkillInvocationPolicy} `),
+      ),
+      [
+        `${RuleKind.SkillInvocationPolicy} .agents/skills/claude-only`,
+        `${RuleKind.SkillInvocationPolicy} .agents/skills/codex-only`,
+      ],
+      `line ending ${JSON.stringify(ending)}`,
+    );
+  }
 });
 
 test("SPDX headers match the license zone", (t) => {

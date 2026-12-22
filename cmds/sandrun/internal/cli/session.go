@@ -60,7 +60,7 @@ func (a *app) sessionCreate(ctx context.Context, name string, args []string) err
 	label := fs.String("label", "", "label for display (at most 100 characters)")
 	var wait stringFlag
 	fs.Var(&wait, "wait", "positive duration to wait for the session to run or end, for example 10m")
-	rest, err := a.positional(fs, args, "profile-name")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (a *app) sessionWait(ctx context.Context, name string, args []string) error
 	fs := a.newFlags(name)
 	var timeout stringFlag
 	fs.Var(&timeout, "timeout", "positive duration after which to stop waiting (default: no limit)")
-	rest, err := a.positional(fs, args, "session-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func (a *app) sessionList(ctx context.Context, name string, args []string) error
 
 func (a *app) sessionGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "session-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (a *app) sessionGet(ctx context.Context, name string, args []string) error 
 
 func (a *app) sessionDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "session-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

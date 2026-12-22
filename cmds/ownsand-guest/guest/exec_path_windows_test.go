@@ -39,7 +39,8 @@ func unsetenv(t *testing.T, name string) {
 	}
 }
 
-func TestLookPathInWindows(t *testing.T) {
+// Not parallel: subtests use t.Chdir, which changes the process working directory.
+func TestLookPathInWindows(t *testing.T) { //nolint:paralleltest // Changes the process working directory.
 	dir := t.TempDir()
 	touch(t, dir, "mytool.cmd", "mytool.exe", "plain.txt", "dotted.name.exe")
 	if err := os.Mkdir(filepath.Join(dir, "adir.exe"), 0o700); err != nil {
@@ -356,7 +357,10 @@ func TestExecExtensionlessSelectionWindows(t *testing.T) { //nolint:paralleltest
 // a unique program name in a directory that the helper PATH does not hold and runs it
 // by its bare name with a request "Path" (a spelling that differs from the
 // "Path" or "PATH" of the helper environment).
-func TestExecBareNameUsesRequestPathWindows(t *testing.T) {
+//
+// Not parallel: t.Setenv and os.Unsetenv change the process environment, and t.Chdir
+// changes the process working directory.
+func TestExecBareNameUsesRequestPathWindows(t *testing.T) { //nolint:paralleltest // Changes process environment and directory.
 	dir := t.TempDir()
 	self, err := os.Open(os.Args[0])
 	if err != nil {

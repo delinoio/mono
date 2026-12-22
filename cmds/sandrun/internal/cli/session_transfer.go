@@ -35,7 +35,7 @@ func (a *app) sessionSync(ctx context.Context, name string, args []string) error
 		return err
 	}
 	if len(rest) < 1 || len(rest) > 2 {
-		return usageErr("usage: sandrun session sync [flags] <session-id> [<local-dir>]")
+		return usageErr("usage: %s", commandUsage(name))
 	}
 	var dir string
 	if len(rest) == 2 {
@@ -71,7 +71,7 @@ func (a *app) sessionSync(ctx context.Context, name string, args []string) error
 
 func (a *app) sessionDownload(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, sessionDownloadOperands...)
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

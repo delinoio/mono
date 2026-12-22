@@ -44,28 +44,7 @@ import (
 var guestBinary string
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "ownsand-ops-test-")
-	if err != nil {
-		panic(err)
-	}
-	guestBinary = filepath.Join(dir, "ownsand-guest")
-	out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput()
-	if err != nil {
-		os.RemoveAll(dir)
-		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
-	}
-	// The process runtime starts the helper with the environment of this test
-	// binary, and the helper exits before it listens when its inherited
-	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
-	// runs, so a log level in the caller's shell cannot stop the fixtures
-	// before their assertions. The helper still validates its level.
-	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
-		os.RemoveAll(dir)
-		panic(err)
-	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
+	os.Exit(run(m))
 }
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
@@ -1011,27 +990,71 @@ func awaitOutcome(done <-chan ops.Outcome, bound time.Duration) (ops.Outcome, bo
 	}
 }
 
-func TestWaitHelpersAreBounded(t *testing.T) {
-	const bound = 50 * time.Millisecond
+// checkRequestedTimeout runs a wait whose condition or outcome never arrives
+// and reports a failure unless it gives up after exactly bound. It must run in a
+// synctest bubble. A watchdog calls release when the wait is still blocked at
+// twice the bound, so a helper without a timeout fails its own test instead of
+// running into the cutoff of the test binary. release must make wait return.
+func checkRequestedTimeout(t *testing.T, bound time.Duration, wait func() bool, release func()) {
+	t.Helper()
+	type result struct {
+		succeeded bool
+		elapsed   time.Duration
+	}
+	finished := make(chan result, 1)
 	begin := time.Now()
-	if waitUntil(bound, func() bool { return false }) {
-		t.Fatal("waitUntil reported a condition that never holds")
+	go func() {
+		succeeded := wait()
+		finished <- result{succeeded: succeeded, elapsed: time.Since(begin)}
+	}()
+	watchdog := time.NewTimer(2 * bound)
+	defer watchdog.Stop()
+	select {
+	case got := <-finished:
+		if got.succeeded || got.elapsed != bound {
+			t.Fatalf("succeeded=%v after %v, want a timeout after exactly %v", got.succeeded, got.elapsed, bound)
+		}
+	case <-watchdog.C:
+		release()
+		<-finished
+		t.Fatalf("no timeout within %v for a %v bound", 2*bound, bound)
 	}
-	if _, ok := awaitOutcome(make(chan ops.Outcome), bound); ok {
-		t.Fatal("awaitOutcome reported an outcome that never came")
-	}
-	if elapsed := time.Since(begin); elapsed > 5*time.Second {
-		t.Fatalf("the bounded waits took %v", elapsed)
-	}
-	calls := 0
-	if !waitUntil(bound, func() bool { calls++; return calls == 3 }) {
-		t.Fatal("waitUntil missed a condition that holds")
-	}
-	done := make(chan ops.Outcome, 1)
-	done <- ops.Outcome{Finished: true}
-	if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
-		t.Fatalf("awaitOutcome: %+v %v", out, ok)
-	}
+}
+
+func TestWaitHelpersAreBounded(t *testing.T) {
+	t.Parallel()
+	const bound = 50 * time.Millisecond
+	// The cases run in virtual time, so each helper's requested duration is
+	// checked exactly and on its own.
+	t.Run("waitUntil times out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var released atomic.Bool
+			checkRequestedTimeout(t, bound,
+				func() bool { return waitUntil(bound, released.Load) },
+				func() { released.Store(true) })
+		})
+	})
+	t.Run("awaitOutcome times out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan ops.Outcome, 1)
+			checkRequestedTimeout(t, bound,
+				func() bool { _, ok := awaitOutcome(done, bound); return ok },
+				func() { done <- ops.Outcome{} })
+		})
+	})
+	t.Run("success", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			if !waitUntil(bound, func() bool { calls++; return calls == 3 }) {
+				t.Fatal("waitUntil missed a condition that holds")
+			}
+			done := make(chan ops.Outcome, 1)
+			done <- ops.Outcome{Finished: true}
+			if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
+				t.Fatalf("awaitOutcome: %+v %v", out, ok)
+			}
+		})
+	})
 }
 
 func TestWaitUntilRejectsLateSuccess(t *testing.T) {
@@ -1942,40 +1965,145 @@ func (s *holdFileReadSink) Send(ctx context.Context, _ *ownsandv1.DataFrame) err
 	}
 }
 
+// heldRead is a read handler that runs while its sink holds the stream open.
+// Every wait on it is bounded, so that a handler that ignores cancellation
+// fails its test instead of stalling it until the package timeout.
+type heldRead struct {
+	sink   *holdFileReadSink
+	cancel context.CancelFunc
+	done   chan struct{}
+	// out is valid only after done is closed.
+	out ops.Outcome
+}
+
+// startHeldRead runs handle and waits up to bound for its first response. It
+// returns a non-nil heldRead even on failure, so that the caller can stop it.
+func startHeldRead(handle func(context.Context, *holdFileReadSink) ops.Outcome, bound time.Duration) (*heldRead, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	h := &heldRead{
+		sink:   &holdFileReadSink{started: make(chan struct{}), release: make(chan struct{})},
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(h.done)
+		h.out = handle(ctx, h.sink)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-h.sink.started:
+		// The request ran far enough for the guest to send a response.
+		return h, nil
+	case <-h.done:
+		return h, fmt.Errorf("read ended before the first response: %+v", h.out)
+	case <-timer.C:
+		return h, fmt.Errorf("no first read response within %v", bound)
+	}
+}
+
+// join waits up to bound for the handler to return.
+func (h *heldRead) join(bound time.Duration) bool {
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-h.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// release lets the held stream continue and waits for the read to finish.
+func (h *heldRead) release(bound time.Duration) error {
+	close(h.sink.release)
+	if !h.join(bound) {
+		return fmt.Errorf("released read did not return within %v", bound)
+	}
+	if !h.out.Finished {
+		return fmt.Errorf("released read did not finish: %+v", h.out)
+	}
+	return nil
+}
+
+// stop cancels the read and waits for the handler to return.
+func (h *heldRead) stop(bound time.Duration) error {
+	h.cancel()
+	if !h.join(bound) {
+		return fmt.Errorf("canceled read did not return within %v", bound)
+	}
+	return nil
+}
+
 // holdFileRead waits for the first response and holds the stream open until
 // the returned function releases it and waits for completion.
 func (e *env) holdFileRead(req *ownsandv1.ReadFileRequest) func() {
 	e.t.Helper()
-	s := &holdFileReadSink{started: make(chan struct{}), release: make(chan struct{})}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	done := make(chan struct{})
-	var out ops.Outcome
-	go func() {
-		defer close(done)
-		out = e.d.Handle(ctx, ops.Request{
+	h, err := startHeldRead(func(ctx context.Context, s *holdFileReadSink) ops.Outcome {
+		return e.d.Handle(ctx, ops.Request{
 			Frame: datapath.MustNewFrame(7, req.GetSandboxId(), req), SandboxID: req.GetSandboxId(),
 		}, s)
-	}()
+	}, waitBound)
 	e.t.Cleanup(func() {
-		cancel()
-		<-done
+		if err := h.stop(waitBound); err != nil {
+			e.t.Error(err)
+		}
 	})
-	select {
-	case <-s.started:
-		// The request ran far enough for the guest to send a response.
-	case <-done:
-		e.t.Fatalf("read ended before the first response: %+v", out)
-	case <-ctx.Done():
-		e.t.Fatal("timed out waiting for the first read response")
+	if err != nil {
+		e.t.Fatal(err)
 	}
 	return func() {
 		e.t.Helper()
-		close(s.release)
-		<-done
-		if !out.Finished {
-			e.t.Fatalf("released read did not finish: %+v", out)
+		if err := h.release(waitBound); err != nil {
+			e.t.Fatal(err)
 		}
 	}
+}
+
+// The controls below use handlers that ignore cancellation.
+func TestHeldReadJoinsAreBounded(t *testing.T) {
+	const stallBound = 50 * time.Millisecond
+	expect := func(t *testing.T, err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %v, want %q", err, want)
+		}
+	}
+	// unstall lets the stalled handler return before the subtest ends.
+	unstall := func(t *testing.T, h *heldRead, stalled chan struct{}) {
+		close(stalled)
+		if !h.join(waitBound) {
+			t.Errorf("handler did not return within %v", waitBound)
+		}
+		h.cancel()
+	}
+
+	t.Run("before-first-response", func(t *testing.T) {
+		stalled := make(chan struct{})
+		h, err := startHeldRead(func(context.Context, *holdFileReadSink) ops.Outcome {
+			<-stalled
+			return ops.Outcome{}
+		}, stallBound)
+		defer unstall(t, h, stalled)
+		expect(t, err, "no first read response")
+		expect(t, h.stop(stallBound), "canceled read did not return")
+	})
+
+	t.Run("after-release", func(t *testing.T) {
+		stalled := make(chan struct{})
+		h, err := startHeldRead(func(_ context.Context, s *holdFileReadSink) ops.Outcome {
+			// The send ignores cancellation, so only release ends it.
+			_ = s.Send(context.Background(), nil)
+			<-stalled
+			return ops.Outcome{Finished: true}
+		}, waitBound)
+		defer unstall(t, h, stalled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, h.release(stallBound), "released read did not return")
+		expect(t, h.stop(stallBound), "canceled read did not return")
+	})
 }
 
 func TestFileOpHeldLimitRejectsWhenAllOpen(t *testing.T) {

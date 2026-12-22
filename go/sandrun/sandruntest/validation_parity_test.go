@@ -3,13 +3,18 @@
 package sandruntest
 
 import (
+	"context"
 	"net/http"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -464,4 +469,106 @@ func TestListDevSessionsOwnerNUL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecWorkingDirectoryValidation(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{executable, "-test.run=^$"}
+	const invalidPath = "invalid path: must be valid UTF-8 without NUL"
+
+	t.Run("NUL is rejected before admission", func(t *testing.T) {
+		s := New()
+		t.Cleanup(s.Close)
+		var hookCalls atomic.Int32
+		s.BeforeExec = func(*sandrunv1.ExecDevSessionRequest) { hookCalls.Add(1) }
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		workspace := t.TempDir()
+		client, ds := createExecTestSession(t, ctx, s, workspace)
+		req := &sandrunv1.ExecDevSessionRequest{
+			OrganizationId:   ds.GetOrganizationId(),
+			DevSessionId:     ds.GetDevSessionId(),
+			ExecId:           s.newID(),
+			Command:          command,
+			WorkingDirectory: "a\x00b",
+		}
+		stream, err := client.ExecDevSession(ctx, listTestRequest(req))
+		requireExecStreamError(t, stream, err, connect.CodeInvalidArgument, invalidPath)
+		if hooks, history := hookCalls.Load(), len(s.ExecRequests()); hooks != 0 || history != 0 {
+			t.Fatalf("rejected exec left %d hook calls and %d history entries, want zero", hooks, history)
+		}
+
+		// The rejected request must leave the exec ID available.
+		req.WorkingDirectory = workspace
+		stream, err = client.ExecDevSession(ctx, listTestRequest(req))
+		events := receiveExecEvents(t, stream, err)
+		if len(events) == 0 || !hasExplicitZeroExitCode(events[len(events)-1]) {
+			t.Fatalf("retry with a valid working directory ended with %v, want exit code 0", events)
+		}
+		if hooks, history := hookCalls.Load(), len(s.ExecRequests()); hooks != 1 || history != 1 {
+			t.Errorf("retry left %d hook calls and %d history entries, want one each", hooks, history)
+		}
+	})
+
+	t.Run("NUL is checked before the timeout", func(t *testing.T) {
+		s := New()
+		t.Cleanup(s.Close)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+		stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId:   ds.GetOrganizationId(),
+			DevSessionId:     ds.GetDevSessionId(),
+			ExecId:           s.newID(),
+			Command:          command,
+			WorkingDirectory: "a\x00b",
+			Timeout:          &durationpb.Duration{},
+		}))
+		requireExecStreamError(t, stream, err, connect.CodeInvalidArgument, invalidPath)
+	})
+
+	t.Run("empty and valid directories run", func(t *testing.T) {
+		workspace := t.TempDir()
+		for _, dir := range []string{"", workspace} {
+			s := New()
+			t.Cleanup(s.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			client, ds := createExecTestSession(t, ctx, s, workspace)
+			stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+				OrganizationId:   ds.GetOrganizationId(),
+				DevSessionId:     ds.GetDevSessionId(),
+				ExecId:           s.newID(),
+				Command:          command,
+				WorkingDirectory: dir,
+			}))
+			events := receiveExecEvents(t, stream, err)
+			if len(events) == 0 || !hasExplicitZeroExitCode(events[len(events)-1]) {
+				t.Errorf("working directory %q ended with %v, want exit code 0", dir, events)
+			}
+		}
+	})
+
+	t.Run("missing directory still starts and fails", func(t *testing.T) {
+		s := New()
+		t.Cleanup(s.Close)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+		stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+			OrganizationId:   ds.GetOrganizationId(),
+			DevSessionId:     ds.GetDevSessionId(),
+			ExecId:           s.newID(),
+			Command:          command,
+			WorkingDirectory: "missing",
+		}))
+		events := receiveExecEvents(t, stream, err)
+		if len(events) != 2 || events[0].GetStarted() == nil ||
+			events[1].GetFailed().GetReason() != sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID {
+			t.Fatalf("missing working directory sent %v, want Started then Failed with WORKING_DIRECTORY_INVALID", events)
+		}
+	})
 }

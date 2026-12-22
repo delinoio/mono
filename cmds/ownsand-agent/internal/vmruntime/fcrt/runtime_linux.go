@@ -492,6 +492,18 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 	return c, nil
 }
 
+// checkSnapshotDisk rejects a request below the logical size of the snapshot
+// disk at path and logs the required and requested capacities.
+func (r *Runtime) checkSnapshotDisk(path string, spec vmruntime.Spec) error {
+	err := vmruntime.CheckSnapshotRawDiskSize(path, spec.Resources.GetDiskGib())
+	if sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err); ok {
+		r.logger.Warn("restore rejected: the requested disk is below the snapshot disk capacity",
+			"sandbox_id", spec.SandboxID, "snapshot_id", spec.Snapshot.SnapshotID,
+			"required_disk_gib", sizeErr.RequiredGiB, "requested_disk_gib", sizeErr.RequestedGiB)
+	}
+	return err
+}
+
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
 // Create boots a microVM for the sandbox. Close and Delete cancel ctx and
@@ -519,6 +531,11 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, diskGiB); err != nil {
 			return nil, err
 		}
+	} else if err := r.checkSnapshotDisk(filepath.Join(spec.Snapshot.Dir, snapDisk), spec); err != nil {
+		// A legacy snapshot can hold a disk that is larger than its recorded
+		// size. Reject a smaller request before any VM, disk copy or memory
+		// restore exists.
+		return nil, err
 	}
 	if err := os.RemoveAll(spec.Dir); err != nil {
 		return nil, err
@@ -549,7 +566,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		}
 		r.mu.Unlock()
 		v.dirFile.Close()
-		os.RemoveAll(spec.Dir)
+		if err := r.removeVMDirectory(spec.Dir); err != nil {
+			r.logger.Warn("remove VM directory of a failed create failed", "sandbox_id", v.id, "error", err)
+		}
 	}
 
 	memoryRestore := vmruntime.MemoryRestoreEligible(spec, true)
@@ -568,6 +587,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			cleanup()
 			return nil, fmt.Errorf("fcrt: check copied disk: %w", err)
 		}
+	} else if err := r.checkSnapshotDisk(disk, spec); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("fcrt: check copied disk: %w", err)
 	}
 	if !memoryRestore {
 		if err := growDisk(ctx, disk, diskGiB<<30); err != nil {
@@ -1139,8 +1161,20 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		v.dirFile.Close()
 	}
 	if r.opts.VMsDir != "" {
-		return os.RemoveAll(r.vmDir(sandboxID))
+		return r.removeVMDirectory(r.vmDir(sandboxID))
 	}
+	return nil
+}
+
+// removeVMDirectory removes the directory of a VM whose firecracker process
+// ended, and so whose log writer closed. Only after the removal succeeded does
+// it release the cap-event entry of firecracker.log: a directory that stays
+// keeps its log and its entry.
+func (r *Runtime) removeVMDirectory(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	vmruntime.ForgetCappedLog(filepath.Join(dir, logFile))
 	return nil
 }
 

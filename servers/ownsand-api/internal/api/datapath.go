@@ -117,6 +117,8 @@ type DataPlane struct {
 	limiter *ratelimit.Limiter
 	// failures limits relay RPCs that fail the grant check.
 	failures *ratelimit.Limiter
+	// metrics records the data path metrics; nil records nothing.
+	metrics *dataPathMetrics
 
 	// signalingMu keeps recording receipt and delivering an answer atomic
 	// with respect to the timeout's check for a buffered answer.
@@ -136,6 +138,10 @@ type DataPlane struct {
 	// status: after the first billing check and after the wait for the
 	// stream's turn and for outbound queue room. It is nil in production.
 	beforeRelayAdmission atomic.Pointer[func(ctx context.Context)]
+	// duringRelayGateRelease is a test hook that releaseGate calls with the
+	// gate after it claimed the gate and before it closes the stream. It is
+	// nil in production.
+	duringRelayGateRelease atomic.Pointer[func(g *relayGate)]
 	// afterOpenSession is a test hook that OpenSession calls with the session
 	// ID as its last step, after every cleanup of an abandoned session. It is
 	// nil in production.
@@ -712,9 +718,14 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	if !timely {
 		return abandon("signaling_timeout", errUnavailable("the agent did not answer the offer"))
 	}
+	// The final decision also requires the agent channel to be live and
+	// current. The channel closes before the hub unregisters it, so a
+	// disconnect after the earlier checks leaves the hub entry and the
+	// session entry in place until the writer drain ends.
 	h.mu.Lock()
 	_, alive := h.sessions[sess.id]
-	if alive {
+	channelLive := conn.Context().Err() == nil && h.S.Hub.Get(conn.DeviceID) == conn
+	if alive && channelLive {
 		// The agent starts the advertised duration before it answers.
 		// Keep the monotonic reading for this local deadline.
 		sess.retainUntil = h.S.Now().Add(remaining)
@@ -723,6 +734,10 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	if !alive {
 		return fail(errUnavailable("the session ended before it opened"))
 	}
+	if !channelLive {
+		return fail(errUnavailable("the agent channel closed"))
+	}
+	h.metrics.recordSignaling(ctx, dataPathRPCOpenSession, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER)
 	h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER.String()))
 	return connect.NewResponse(&ownsandv1.OpenSessionResponse{SessionId: sess.id, SdpAnswer: result.answer.GetSdp(), ExpireTime: ts(sess.expireAt),
@@ -886,6 +901,7 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	now := h.S.now()
+	h.metrics.recordSignaling(ctx, dataPathRPCAuthorizeRelay, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
 		slog.String("operation_kind", g.Kind.String()), slog.Bool("retry", existing), slog.Bool("replacement", m.ReplacesGrantId != nil),
 		slog.String("transport", ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY.String()))

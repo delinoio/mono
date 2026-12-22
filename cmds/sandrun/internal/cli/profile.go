@@ -32,7 +32,8 @@ type profileFlags struct {
 //
 // Workaround: OwnSand creates Windows guests only with NONE networking, but
 // SandRun requires OUTBOUND for every runner. Remove the wording about the
-// limitation when the API accepts Windows runner profiles.
+// limitation, here and in the --os and --template help, when the API accepts
+// Windows runner profiles.
 var errWindowsBaseImage = usageErr("no Windows base image is available, and Windows guest profiles cannot currently be saved, with a base image or with --template: OwnSand Windows guests require NONE networking but SandRun requires OUTBOUND; use --os linux or --os macos")
 
 func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
@@ -49,7 +50,7 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (a windows guest profile cannot currently be saved, even with a template)")
 	} else {
 		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (omit --image and --template to keep the current source)")
-		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (omit --image and --template to keep the current source)")
+		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (a windows guest profile cannot currently be saved, even with a template; omit --image and --template to keep the current source)")
 	}
 	fs.Var(&f.vcpu, "vcpu", "vCPU count")
 	fs.Var(&f.memory, "memory-mib", "memory in MiB")
@@ -223,7 +224,7 @@ func (a *app) profileList(ctx context.Context, name string, args []string) error
 
 func (a *app) profileGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -241,7 +242,7 @@ func (a *app) profileGet(ctx context.Context, name string, args []string) error 
 func (a *app) profileUpdate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	f := addProfileFlags(fs, false)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -268,7 +269,7 @@ func (a *app) profileUpdate(ctx context.Context, name string, args []string) err
 
 func (a *app) profileDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

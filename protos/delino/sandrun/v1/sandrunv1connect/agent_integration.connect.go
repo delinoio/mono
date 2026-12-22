@@ -64,7 +64,9 @@ type AgentIntegrationServiceClient interface {
 	// Change the name or settings, or replace credentials.
 	UpdateAgentIntegration(context.Context, *connect.Request[v1.UpdateAgentIntegrationRequest]) (*connect.Response[v1.UpdateAgentIntegrationResponse], error)
 	// Delete an integration. Fails with `failed_precondition` while a runner
-	// profile names it or while SandRun holds a vendor claim of it.
+	// profile names it, while SandRun holds a vendor claim of it, or while a
+	// claim reservation for it is pending, including before the vendor accepts
+	// the claim.
 	DeleteAgentIntegration(context.Context, *connect.Request[v1.DeleteAgentIntegrationRequest]) (*connect.Response[v1.DeleteAgentIntegrationResponse], error)
 }
 
@@ -158,7 +160,9 @@ type AgentIntegrationServiceHandler interface {
 	// Change the name or settings, or replace credentials.
 	UpdateAgentIntegration(context.Context, *connect.Request[v1.UpdateAgentIntegrationRequest]) (*connect.Response[v1.UpdateAgentIntegrationResponse], error)
 	// Delete an integration. Fails with `failed_precondition` while a runner
-	// profile names it or while SandRun holds a vendor claim of it.
+	// profile names it, while SandRun holds a vendor claim of it, or while a
+	// claim reservation for it is pending, including before the vendor accepts
+	// the claim.
 	DeleteAgentIntegration(context.Context, *connect.Request[v1.DeleteAgentIntegrationRequest]) (*connect.Response[v1.DeleteAgentIntegrationResponse], error)
 }
 

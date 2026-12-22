@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -319,15 +320,104 @@ func TestProbeMacOSImageReportsInstalledGenerationAndModel(t *testing.T) {
 	}
 }
 
+// lockReleaser is the part of images.Lock that a fixture needs to give up a
+// lock it acquired.
+type lockReleaser interface{ Release() error }
+
+// ownedLock is a lock that a test fixture holds. holdLock registers a cleanup
+// right after the fixture acquires the lock, so a t.Fatalf before the explicit
+// release cannot leave the lock file open. release clears the ownership before
+// it calls Release, so the cleanup never releases the same handle twice, even
+// when the explicit Release returns an error.
+type ownedLock struct {
+	lock lockReleaser
+}
+
+func holdLock(t testing.TB, lock lockReleaser) *ownedLock {
+	t.Helper()
+	owned := &ownedLock{lock: lock}
+	t.Cleanup(func() {
+		if err := owned.release(); err != nil {
+			t.Errorf("release the fixture lock: %v", err)
+		}
+	})
+	return owned
+}
+
+func (o *ownedLock) release() error {
+	lock := o.lock
+	o.lock = nil
+	if lock == nil {
+		return nil
+	}
+	return lock.Release()
+}
+
+type countingReleaser struct {
+	calls int
+	err   error
+}
+
+func (r *countingReleaser) Release() error {
+	r.calls++
+	return r.err
+}
+
+func TestOwnedLockReleasesOnceWhenTheFixtureEndsEarly(t *testing.T) {
+	t.Parallel()
+	stub := &countingReleaser{}
+	// The subtest returns before its explicit release, as a first-probe
+	// failure does; its cleanup runs when the subtest ends.
+	t.Run("early exit", func(t *testing.T) {
+		holdLock(t, stub)
+		if stub.calls != 0 {
+			t.Fatalf("release calls while the fixture holds the lock = %d, want 0", stub.calls)
+		}
+	})
+	if stub.calls != 1 {
+		t.Fatalf("release calls after the fixture ended early = %d, want 1", stub.calls)
+	}
+}
+
+func TestOwnedLockReleasesOnceAfterAnExplicitRelease(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "release succeeds"},
+		{name: "release fails", err: errors.New("close failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &countingReleaser{err: tc.err}
+			var owned *ownedLock
+			t.Run("fixture", func(t *testing.T) {
+				owned = holdLock(t, stub)
+				if err := owned.release(); !errors.Is(err, tc.err) {
+					t.Fatalf("explicit release error = %v, want %v", err, tc.err)
+				}
+			})
+			if stub.calls != 1 {
+				t.Fatalf("release calls after the explicit release and cleanup = %d, want 1", stub.calls)
+			}
+			if err := owned.release(); err != nil || stub.calls != 1 {
+				t.Fatalf("repeat release = %v with %d calls, want no error and 1 call", err, stub.calls)
+			}
+		})
+	}
+}
+
 func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	t.Parallel()
 	base := filepath.Join(t.TempDir(), images.MacOSDir)
 	// An install that ended between its renames: only the backup is complete.
 	writeMacOSGeneration(t, images.OldDir(base), "A", 1, 2048, 1)
-	build, err := images.TryLock(base)
+	lock, err := images.TryLock(base)
 	if err != nil {
 		t.Fatal(err)
 	}
+	build := holdLock(t, lock)
 	got := probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
 	if got.state != images.ProbeDeferred || !errors.Is(got.cause, images.ErrLocked) || got.model != nil {
 		t.Fatalf("probe while a builder holds the build lock = %+v, want deferred with ErrLocked and no model", got)
@@ -335,7 +425,7 @@ func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	if !strings.Contains(got.detail, "not sampled") {
 		t.Errorf("detail = %q, want the not-sampled text", got.detail)
 	}
-	if err := build.Release(); err != nil {
+	if err := build.release(); err != nil {
 		t.Fatal(err)
 	}
 	got = probeMacOSImage(t.Context(), base, supportAnyMacOSModel)
@@ -400,5 +490,54 @@ func TestProbeMacOSImageCancellationNeverReportsMissingImage(t *testing.T) {
 	got := probeMacOSImage(ctx, base, supportAnyMacOSModel)
 	if got.state != images.ProbeDeferred || !errors.Is(got.cause, context.Canceled) {
 		t.Fatalf("probe with a canceled context = %+v, want deferred with context.Canceled", got)
+	}
+}
+
+// A legacy macOS snapshot can hold a disk image that is larger than the
+// size that its record carries. A request below the image capacity fails as
+// an unsupported resource before the sandbox directory exists, and a request
+// at or above the capacity prepares the snapshot copies.
+func TestMacOSSnapshotRejectsRequestBelowDiskCapacity(t *testing.T) {
+	root := t.TempDir()
+	snapshot := filepath.Join(root, "snapshot")
+	writeMacOSGeneration(t, snapshot, "A", 1, 2048, 2)
+	spec := vmruntime.Spec{
+		SandboxID: "sandbox",
+		Dir:       filepath.Join(root, "sandbox"),
+		Resources: &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: 1},
+		Snapshot: &vmruntime.SnapshotSource{SnapshotID: "snap", Dir: snapshot,
+			Resources: &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: 1}},
+	}
+	supportsModel := func(model []byte) bool { return string(model) == "A" }
+	_, err := prepareMacOSSource(t.Context(), spec, "", supportsModel, func(context.Context, string, string) error {
+		t.Fatal("prepare copied a snapshot disk that the request cannot hold")
+		return nil
+	})
+	sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err)
+	if !ok || !errors.Is(err, vmruntime.ErrUnsupported) || sizeErr.RequiredGiB != 2 || sizeErr.RequestedGiB != 1 {
+		t.Fatalf("prepare = %v, want an ErrUnsupported DiskSizeError for 2 GiB required and 1 GiB requested", err)
+	}
+	if _, err := os.Lstat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sandbox directory after the rejected restore: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(snapshot, images.MacOSDisk)); err != nil || info.Size() != 2<<30 {
+		t.Fatalf("snapshot disk after the rejection = %v, %v; want it kept at 2 GiB", info, err)
+	}
+
+	var logs strings.Builder
+	logSnapshotDiskRejected(slog.New(slog.NewTextHandler(&logs, nil)), spec, err)
+	for _, want := range []string{"required_disk_gib=2", "requested_disk_gib=1", "snapshot_id=snap"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log lacks %q: %s", want, logs.String())
+		}
+	}
+
+	for _, gib := range []int64{2, 3} {
+		spec.Resources = &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: gib}
+		model, err := prepareMacOSSource(t.Context(), spec, "", supportsModel, copyMacOSMarker)
+		if err != nil {
+			t.Fatalf("%d GiB request: %v", gib, err)
+		}
+		checkMacOSGeneration(t, spec, model, "A")
 	}
 }

@@ -57,7 +57,7 @@ func (a *app) memberInvite(ctx context.Context, name string, args []string) erro
 
 func (a *app) memberRevokeInvite(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "invitation-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func (a *app) memberRevokeInvite(ctx context.Context, name string, args []string
 func (a *app) memberSetRole(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	role := fs.String("role", "", "role: admin or member")
-	rest, err := a.positional(fs, args, "user-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func (a *app) memberSetRole(ctx context.Context, name string, args []string) err
 
 func (a *app) memberRemove(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "user-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

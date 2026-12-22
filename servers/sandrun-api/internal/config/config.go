@@ -311,7 +311,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("%s is required: one or more <key ID>:<base64 of 32 random bytes> entries, separated by commas", EnvSecretKeys)
 	}
 	if cfg.SecretKeys, err = secrets.ParseKeys(keys); err != nil {
-		// The secrets package names entries by position or key ID only.
+		// The secrets package names entries by position only.
 		return Config{}, fmt.Errorf("%s: %w", EnvSecretKeys, err)
 	}
 

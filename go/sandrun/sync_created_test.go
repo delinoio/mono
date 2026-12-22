@@ -131,7 +131,7 @@ func (f *createdFixture) record(t *testing.T) createdRecord {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := parseCreatedRecord(body)
+	record, err := parseCreatedRecord(body, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,11 +493,11 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	record.add("dir/new.txt", a)
 	record.add("another", a)
 	record.add("dir/ünïcode-ファイル.txt", a)
-	got, err := parseCreatedRecord(record.encode())
+	got, err := parseCreatedRecord(record.encode(), sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil || !maps.EqualFunc(record, got, func(x, y map[string]struct{}) bool { return maps.Equal(x, y) }) {
 		t.Fatalf("round trip = %v, %v", got, err)
 	}
-	if got, err := parseCreatedRecord(nil); err != nil || len(got) != 0 {
+	if got, err := parseCreatedRecord(nil, sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || len(got) != 0 {
 		t.Fatalf("empty record = %v, %v", got, err)
 	}
 	for name, body := range map[string]string{
@@ -511,7 +511,7 @@ func TestCreatedRecordEncoding(t *testing.T) {
 		"invalid UTF-8 path": "dir/\xff.txt\x00" + a + "\x00",
 		"truncated UTF-8":    "dir/\xe3\x83.txt\x00" + a + "\x00",
 	} {
-		if _, err := parseCreatedRecord([]byte(body)); !errors.Is(err, errInvalidCreatedRecord) {
+		if _, err := parseCreatedRecord([]byte(body), sandrunv1.GuestOs_GUEST_OS_LINUX); !errors.Is(err, errInvalidCreatedRecord) {
 			t.Errorf("%s: error = %v", name, err)
 		}
 	}

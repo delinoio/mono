@@ -74,6 +74,20 @@ func newExecCommand(ctx context.Context, args []string, requestEnv map[string]st
 		// CommandContext uses the host PATH for bare names. Resolve the name
 		// first so each request can supply its own search path.
 		program, err = lookupRequestProgram(program, searchPath, pathExt, noCurrentDirectoryLookup(env))
+		// Workaround: on Windows, CommandContext runs its own extension lookup
+		// on an absolute path, with the PATHEXT of the test process and not of
+		// the request. A selected file without an extension (possible when the
+		// request PATHEXT lists no extension) then makes the start fail as not
+		// found, or runs a sibling such as "tool.exe" instead. A final dot
+		// makes the empty extension explicit, and the Win32 path normalization
+		// drops it, so the process starts from the selected file, as in the
+		// OwnSand guest. This applies only to a successful request lookup
+		// (always absolute on Windows), never to explicit command paths. Remove
+		// it when os/exec offers a public way to start a resolved path without
+		// a second lookup.
+		if err == nil && runtime.GOOS == "windows" && filepath.Ext(program) == "" {
+			program += "."
+		}
 	}
 	cmd := exec.CommandContext(ctx, program, args[1:]...)
 	cmd.Args[0] = args[0]
@@ -137,6 +151,12 @@ func lookupRequestProgram(name, searchPath, pathExt string, noCurrentDir bool) (
 	}
 	var relative string
 	for _, dir := range dirs {
+		// The Windows guest skips empty PATH entries. Joining one with name
+		// would search the current directory even when noCurrentDir is set.
+		// An empty POSIX entry means the current directory, so keep it there.
+		if dir == "" && runtime.GOOS == "windows" {
+			continue
+		}
 		candidate := filepath.Join(dir, name)
 		path := findRequestProgram(candidate, extensions)
 		if path == "" {

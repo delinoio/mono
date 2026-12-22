@@ -94,6 +94,51 @@ func verifyStateLockInode(fd int, before *unix.Stat_t) error {
 	return nil
 }
 
+// syncStateFileSystem flushes the file system that holds path; tests replace it
+// to count or fail the flush.
+var syncStateFileSystem = syncFileSystemOf
+
+// syncUnopenableDirectory makes the entry of child in dir durable when openErr
+// shows that the helper may not open dir, for example because dir grants write
+// and search access but no read access.
+//
+// The helper could have created child only if it may write and search dir, so
+// any other dir is skipped: a search-only ancestor such as a mode 0711 /home is
+// common and holds nothing that the helper created. A child on another device
+// is a mount point, whose mounted file system the helper did not create, so it
+// is skipped too. Otherwise the flush of the whole file system, through the
+// flushed directory opened below dir, stands in for the flush of dir. It fails
+// with openErr when no such flush exists, or when opened is on another file
+// system.
+func syncUnopenableDirectory(dir, child, opened string, openErr error) error {
+	if err := unix.Faccessat(unix.AT_FDCWD, dir, unix.W_OK|unix.X_OK, unix.AT_EACCESS); err != nil {
+		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EROFS) {
+			return nil
+		}
+		return err
+	}
+	var dirInfo, childInfo, openedInfo unix.Stat_t
+	if err := unix.Stat(dir, &dirInfo); err != nil {
+		return err
+	}
+	if err := unix.Stat(child, &childInfo); err != nil {
+		return err
+	}
+	if childInfo.Dev != dirInfo.Dev {
+		return nil
+	}
+	if err := unix.Stat(opened, &openedInfo); err != nil {
+		return err
+	}
+	if openedInfo.Dev != dirInfo.Dev {
+		return openErr
+	}
+	if err := syncStateFileSystem(opened); !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	return openErr
+}
+
 // tryLockFile takes an exclusive flock without blocking. It reports false
 // when another open file description holds the lock.
 func tryLockFile(f *os.File) (bool, error) {

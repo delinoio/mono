@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -68,44 +69,68 @@ var errSandboxGone = errors.New("sandboxes: sandbox is gone or no longer live")
 // errSandboxGone. A caller can use the guard to verify that the sandbox is
 // still the one in m.sandboxes, so it cannot recreate a dropped record.
 func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
-	return m.updateIfRecheck(sb, guard, false, change)
+	return m.updateIfRecheck(sb, guard, nil, change)
 }
 
-// updateIfRechecked is updateIf for a change that must not publish after the
-// guard stopped holding while the record was saved. The guard depends on the
-// clock, which moves while the store writes under m.mu. When the guard no
-// longer accepts after a successful save, updateIfRechecked sends no update
-// and returns errSandboxGone. The saved record stays unpublished, so that the
-// end that took precedence supersedes it with a newer revision.
-func (m *Manager) updateIfRechecked(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
-	return m.updateIfRecheck(sb, guard, true, change)
+// updateIfRechecked is updateIf for a change to the state of vm that must not
+// publish after vm exited or the guard stopped holding while the record was
+// saved. The exit watcher waits for the command lock that the caller holds, so
+// only this check observes the exit before publication. It is checked before
+// and after the save. After an exit, the previous record is restored and saved
+// again, so the exit watcher derives the end reason from the state before the
+// change and no report shows the rejected state.
+//
+// The guard depends on the clock, which moves while the store writes under
+// m.mu. When the guard no longer accepts after a successful save,
+// updateIfRechecked sends no update. The saved record stays unpublished, so
+// that the end that took precedence supersedes it with a newer revision.
+// Every rejection returns errSandboxGone.
+func (m *Manager) updateIfRechecked(sb *sandbox, vm vmruntime.VM, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
+	return m.updateIfRecheck(sb, guard, vm, change)
 }
 
-func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
+// updateIfRecheck applies change. A nil recheckVM skips the checks that
+// updateIfRechecked describes.
+func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheckVM vmruntime.VM, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
+	if recheckVM != nil && vmExited(recheckVM) {
+		m.logger.Error("sandbox VM exited before the state change was saved", "sandbox_id", sb.rec.SandboxID)
+		m.mu.Unlock()
+		return nil, errSandboxGone
+	}
 	if !guard() {
 		m.mu.Unlock()
 		return nil, errSandboxGone
 	}
 	before := sb.rec.State
+	previous, uncertain := sb.rec, sb.runtimeStateUncertain
 	published := *sb.reportedRecordLocked()
-	err := m.commitLocked(&sb.rec, change)
-	if err == nil {
-		if recheck {
-			if m.afterPauseResumeSave != nil {
-				m.afterPauseResumeSave()
-			}
-			if !guard() {
-				// Keep pauseResumeSavePending as the change set it: the
-				// saved record is not published, and the Tick that ends the
-				// sandbox does not save it again. Reports to the control
-				// plane keep the last published record until that end
-				// commits a newer revision.
-				sb.withheld = &withheldRecord{revision: sb.rec.Revision, published: published}
-				m.mu.Unlock()
-				return nil, errSandboxGone
-			}
+	stage, err := m.commitRecordLocked(&sb.rec, change)
+	if recheckVM != nil {
+		if m.afterPauseResumeSave != nil {
+			m.afterPauseResumeSave()
 		}
+		// A failed save also leaves the changed record in memory, so the exit
+		// is checked whether or not the save worked.
+		if vmExited(recheckVM) {
+			m.logger.Error("sandbox VM exited while the state change was saved", "sandbox_id", sb.rec.SandboxID)
+			if stage != recordCommitRevision {
+				m.restoreRecordLocked(sb, previous, uncertain)
+			}
+			m.mu.Unlock()
+			return nil, errSandboxGone
+		}
+		if err == nil && !guard() {
+			// Keep pauseResumeSavePending as the change set it: the saved
+			// record is not published, and the Tick that ends the sandbox
+			// does not save it again. Reports to the control plane keep the
+			// last published record until that end commits a newer revision.
+			sb.withheld = &withheldRecord{revision: sb.rec.Revision, published: published}
+			m.mu.Unlock()
+			return nil, errSandboxGone
+		}
+	}
+	if err == nil {
 		sb.pauseResumeSavePending = false
 	}
 	entry := sb.rec.Entry(m.epoch)
@@ -116,6 +141,26 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, 
 	}
 	m.sendUpdate(outbox, before, entry)
 	return entry, nil
+}
+
+// restoreRecordLocked takes back a pause or resume that was not published. A
+// failed save stays pending, so that a later Tick retries it.
+func (m *Manager) restoreRecordLocked(sb *sandbox, previous Record, uncertain bool) {
+	sb.rec, sb.runtimeStateUncertain = previous, uncertain
+	sb.pauseResumeSavePending = true
+	if err := m.saveCurrentRecordLocked(sb); err != nil {
+		m.logger.Warn("restore of the record before a rejected state change failed", "sandbox_id", sb.rec.SandboxID, "error", err)
+	}
+}
+
+// vmExited reports whether the runtime confirmed that vm ended.
+func vmExited(vm vmruntime.VM) bool {
+	select {
+	case <-vm.Exited():
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) sendUpdate(outbox Outbox, before ownsandv1.SandboxState, entry *ownsandv1.SandboxStateEntry) {

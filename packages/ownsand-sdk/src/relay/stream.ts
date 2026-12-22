@@ -97,6 +97,7 @@ export class ConsumerHold {
   #released = false;
   #claimed: boolean;
   readonly #listeners = new Set<() => void>();
+  readonly #claimListeners = new Set<() => void>();
 
   /**
    * A hold starts claimed. An exec handle that starts its stream before the
@@ -117,9 +118,20 @@ export class ConsumerHold {
     return this.#claimed && !this.#released;
   }
 
-  /** The first reader takes the event that the stream yielded ahead of it. */
+  /**
+   * The first reader takes the event that the stream yielded ahead of it.
+   * The claim listeners run after the hold is active, once per claim, so the
+   * stream can still end an attempt whose idle limit passed while nobody held
+   * the event.
+   */
   claim(): void {
+    if (this.#claimed) {
+      return;
+    }
     this.#claimed = true;
+    for (const listener of [...this.#claimListeners]) {
+      listener();
+    }
   }
 
   release(): void {
@@ -130,6 +142,14 @@ export class ConsumerHold {
     for (const listener of [...this.#listeners]) {
       listener();
     }
+  }
+
+  /** Registers a claim listener and returns the function that removes it. */
+  onClaim(listener: () => void): () => void {
+    this.#claimListeners.add(listener);
+    return () => {
+      this.#claimListeners.delete(listener);
+    };
   }
 
   /** Registers a release listener and returns the function that removes it. */
@@ -151,7 +171,11 @@ export class ConsumerHold {
  * pauses the idle clock: the call is aborted after the idle limit and the
  * stream's timers and listeners are released even if nobody resumes the
  * generator. A caller abort releases them the same way while an event is
- * held.
+ * held. The first claim of an unclaimed `hold` at or after the idle cutoff
+ * ends the attempt with the idle error instead of pausing the clock. After the
+ * idle limit cancelled the call, the stream delivers no further frame and does
+ * not report a clean end as normal, unless a terminal event was already
+ * delivered: it throws `StreamIdleError`.
  */
 export async function* watchedRelayStream<T>(
   ctx: OperationContext,
@@ -170,6 +194,8 @@ export async function* watchedRelayStream<T>(
   let idleFired = false;
   // The last event that the stream yielded was a terminal event.
   let terminalYielded = false;
+  // The consumer received a terminal event and resumed the stream.
+  let terminalDelivered = false;
   // The idle clock is paused while the consumer holds an event.
   const isHeld = () => holding && (hold === undefined || hold.active);
   // Ends the attempt with the idle error. Both the watcher and the activity
@@ -199,6 +225,21 @@ export async function* watchedRelayStream<T>(
       return;
     }
     lastActivity = clock.now();
+  });
+  // The first reader of an unclaimed hold takes an event that nobody held, so
+  // the idle limit ran while it waited. A claim at or after the cutoff,
+  // before the watcher's overdue timer callback has run, must not pause the
+  // clock: the claim would make the watcher sleep another full idle period
+  // and the silent attempt would outlive its limit. The attempt ends now and
+  // the reader continues through the relay recovery path.
+  const offClaim = hold?.onClaim(() => {
+    if (
+      holding &&
+      !idleFired &&
+      clock.now() >= lastActivity + Timing.streamIdleMs
+    ) {
+      expireIdle();
+    }
   });
   // A release wakes the watcher's sleep so that it recomputes its wait.
   let wake = new AbortController();
@@ -317,6 +358,12 @@ export async function* watchedRelayStream<T>(
           call.abort(expired);
           throw expired;
         }
+        // A receive that was already in progress when the idle limit cancelled
+        // the call can still end cleanly. That end is not a rotation. A caller
+        // that already has the terminal event lost nothing.
+        if (idleFired && !terminalDelivered && !callerSignal?.aborted) {
+          throw new StreamIdleError("relay stream idle limit reached");
+        }
         return;
       }
       // A frame that arrives after the caller cancelled is discarded for
@@ -335,6 +382,14 @@ export async function* watchedRelayStream<T>(
           call.abort(error);
           throw error;
         }
+      }
+      // The receive can also resolve with a frame after the idle limit
+      // cancelled the call. The attempt has ended, so the frame is discarded,
+      // also a terminal event: recovery continues from the delivered offsets.
+      if (idleFired) {
+        throw new StreamIdleError("relay stream idle limit reached");
+      }
+      if (acceptanceBound && !stopDeadline.signal.aborted) {
         if (acceptanceBound.isAccepted(result.value)) {
           // Pause the recovery clock at the check that proved acceptance was
           // timely. The consumer's own `pause()` runs after an unknown
@@ -346,19 +401,22 @@ export async function* watchedRelayStream<T>(
       holding = true;
       terminalYielded = isTerminal?.(result.value) === true;
       yield result.value;
+      terminalDelivered ||= terminalYielded;
       terminalYielded = false;
       holding = false;
       // A consumer that released the hold already restarted the idle clock at
       // the release. Resuming later (for example `wait()` after an early
       // loop exit) must not restart it again without new response bytes; the
-      // activity registration still extends the clock when bytes arrive.
-      if (!hold?.released) {
+      // activity registration still extends the clock when bytes arrive. An
+      // attempt that already reached its idle limit has no clock to restart.
+      if (!hold?.released && !idleFired) {
         lastActivity = clock.now();
       }
     }
   } finally {
     stopWatch.abort();
     offRelease?.();
+    offClaim?.();
     stopDeadline.abort();
     registration.dispose();
     // A consumer that returns right after the terminal event has the outcome
@@ -379,12 +437,30 @@ export async function* watchedRelayStream<T>(
 }
 
 /** Runs one unary relay call with the grant header and a deadline. */
-export async function relayCallWithDeadline<T>(
+export function relayCallWithDeadline<T>(
   ctx: OperationContext,
   grantId: string,
   callerSignal: AbortSignal | undefined,
   deadlineMs: number,
   call: (options: CallOptions) => Promise<T>,
+): Promise<T> {
+  return writeAttemptWithDeadline(ctx, callerSignal, deadlineMs, (signal) =>
+    call({ signal, headers: { [RELAY_GRANT_HEADER]: grantId } }),
+  );
+}
+
+/**
+ * Runs one WriteFile attempt, on either transport, with a deadline on the
+ * monotonic clock. The signal that `attempt` receives aborts with the caller
+ * signal's reason or, at the deadline, with `AttemptDeadlineError`. A response
+ * that is handled at or after the deadline is discarded, also when the timer
+ * has not run yet, and the caller's cancellation takes precedence.
+ */
+export async function writeAttemptWithDeadline<T>(
+  ctx: OperationContext,
+  callerSignal: AbortSignal | undefined,
+  deadlineMs: number,
+  attempt: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const { controller, dispose: unlink } = linkedController(callerSignal);
   const stopTimer = new AbortController();
@@ -397,10 +473,7 @@ export async function relayCallWithDeadline<T>(
   let response: T;
   try {
     try {
-      response = await call({
-        signal: controller.signal,
-        headers: { [RELAY_GRANT_HEADER]: grantId },
-      });
+      response = await attempt(controller.signal);
     } catch (error) {
       if (
         !callerSignal?.aborted &&

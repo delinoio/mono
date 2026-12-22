@@ -651,10 +651,20 @@ func newGatheringPlane(w *world, stunURL string) *DataPlane {
 // and returns its caller, its session ID and the channel of its answer.
 func (w *world) startOffer(t *testing.T, dp *DataPlane, ch *fakeChannel) (*caller, string, <-chan *ownsandv1.SignalingAnswer) {
 	t.Helper()
+	c, id, answers, _ := w.startOfferWithCompletion(t, dp, ch)
+	return c, id, answers
+}
+
+// startOfferWithCompletion is startOffer with a fourth result: a channel that
+// closes after the dp.Offer call has returned and the producer goroutine has
+// delivered its answer. It closes whether or not the test has consumed the
+// answer, so a cleanup can join the offer worker without reading the answer.
+func (w *world) startOfferWithCompletion(t *testing.T, dp *DataPlane, ch *fakeChannel) (*caller, string, <-chan *ownsandv1.SignalingAnswer, <-chan struct{}) {
+	t.Helper()
 	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[0].set(time.Hour))
 	answers := make(chan *ownsandv1.SignalingAnswer, 1)
 	go func() { answers <- (<-run.results).answer }()
-	return run.caller, run.id, answers
+	return run.caller, run.id, answers, run.done
 }
 
 // timedOfferResult is the answer of an offer with the instants that the
@@ -679,6 +689,9 @@ type timedOffer struct {
 	caller  *caller
 	id      string
 	results <-chan timedOfferResult
+	// done closes after dp.Offer has returned and the result is buffered in
+	// results. It does not depend on a reader of results.
+	done <-chan struct{}
 }
 
 // startTimedOffer builds the offer and its caller first. The local gathering
@@ -694,14 +707,16 @@ func (w *world) startTimedOffer(t *testing.T, dp *DataPlane, ch *fakeChannel, pr
 	id := newID(t)
 	offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp}
 	results := make(chan timedOfferResult, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		time.Sleep(preDelivery)
 		delivered := time.Now()
 		setLifetime(offer, delivered)
 		answer := dp.Offer(context.Background(), ch, offer)
 		results <- timedOfferResult{answer: answer, delivered: delivered, answeredAt: time.Now()}
 	}()
-	return &timedOffer{caller: c, id: id, results: results}
+	return &timedOffer{caller: c, id: id, results: results, done: done}
 }
 
 // waitGathering waits until the offer of the session ID gathers candidates

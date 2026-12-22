@@ -45,7 +45,7 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "name")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -73,30 +73,49 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	}
 	// With Logto tokens, check that the organization exists for the user.
 	// A personal API key cannot read organizations.
+	checkDeparture := func(string) error { return nil }
 	if a.getenv(EnvAPIKey) == "" {
 		c, err := a.sdk()
 		if err != nil {
 			return err
 		}
+		// A delete or leave of this organization can finish while the lookup
+		// runs, which holds no lock. Read its record before the lookup and
+		// compare it again when saving.
+		before, err := a.departureOf(rest[0])
+		if err != nil {
+			return err
+		}
+		checkDeparture = func(dir string) error {
+			d, err := loadDepartures(dir)
+			if err != nil {
+				return err
+			}
+			if d.Organizations[strings.ToLower(rest[0])] != before {
+				a.logger.Debug("sandrun org use discarded a lookup older than a departure", "organization_id", rest[0])
+				return errDeparted
+			}
+			return nil
+		}
 		if _, err := c.Organizations().GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: rest[0]})); err != nil {
 			return err
 		}
 	}
-	// Save under the settings lock so that it cannot interleave with the
-	// cleanup of a concurrent leave or delete.
-	if err := a.updateSettings(func(s *settings) bool {
-		s.OrganizationID = rest[0]
-		return true
-	}); err != nil {
+	if err := a.saveSelection(rest[0], checkDeparture); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.env.Stderr, "Commands now use the organization %s.\n", rest[0])
+	fmt.Fprintf(a.env.Stderr, "Saved the organization %s as the default.\n", rest[0])
+	// SANDRUN_ORG outranks the saved ID, so name the organization that later
+	// commands without --org really use. IDs are UUIDs: ignore letter case.
+	if override := a.getenv(EnvOrganization); override != "" && !strings.EqualFold(override, rest[0]) {
+		fmt.Fprintf(a.env.Stderr, "%s is set, so commands without --org use the organization %s.\n", EnvOrganization, override)
+	}
 	return nil
 }
 
 func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -162,7 +181,7 @@ func (a *app) updateDevSessionLimit(ctx context.Context, limit *int32) error {
 
 func (a *app) orgSettingsSetLimit(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "limit")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

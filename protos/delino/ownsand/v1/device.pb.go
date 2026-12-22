@@ -429,8 +429,14 @@ type Device struct {
 	// that the scheduler uses for placement. It is 0 for a device with zero
 	// limits.
 	EffectiveVcpuLimitCount int64 `protobuf:"varint,16,opt,name=effective_vcpu_limit_count,json=effectiveVcpuLimitCount,proto3" json:"effective_vcpu_limit_count,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The revision of the limits. The server increments it in the same
+	// transaction that changes the limits, so a larger value was committed
+	// after a smaller one for the same device. A client compares the values of
+	// two responses for one device to find the newer limits; the value has no
+	// other meaning. It is absent when an older server sent the message.
+	LimitsRevision *int64 `protobuf:"varint,17,opt,name=limits_revision,json=limitsRevision,proto3,oneof" json:"limits_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Device) Reset() {
@@ -571,6 +577,13 @@ func (x *Device) GetPendingIdleSince() *timestamppb.Timestamp {
 func (x *Device) GetEffectiveVcpuLimitCount() int64 {
 	if x != nil {
 		return x.EffectiveVcpuLimitCount
+	}
+	return 0
+}
+
+func (x *Device) GetLimitsRevision() int64 {
+	if x != nil && x.LimitsRevision != nil {
+		return *x.LimitsRevision
 	}
 	return 0
 }
@@ -1739,7 +1752,7 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\bdisk_gib\x18\x03 \x01(\x03R\adiskGib\x12*\n" +
 	"\x11macos_guest_count\x18\x04 \x01(\x05R\x0fmacosGuestCount\x12-\n" +
 	"\x10vcpu_total_count\x18\x05 \x01(\x03H\x00R\x0evcpuTotalCount\x88\x01\x01B\x13\n" +
-	"\x11_vcpu_total_count\"\xe7\x06\n" +
+	"\x11_vcpu_total_count\"\xa9\a\n" +
 	"\x06Device\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12\x12\n" +
@@ -1760,7 +1773,9 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"createTime\x12@\n" +
 	"\x0elast_seen_time\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\flastSeenTime\x12H\n" +
 	"\x12pending_idle_since\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x10pendingIdleSince\x12;\n" +
-	"\x1aeffective_vcpu_limit_count\x18\x10 \x01(\x03R\x17effectiveVcpuLimitCount\"t\n" +
+	"\x1aeffective_vcpu_limit_count\x18\x10 \x01(\x03R\x17effectiveVcpuLimitCount\x12,\n" +
+	"\x0flimits_revision\x18\x11 \x01(\x03H\x00R\x0elimitsRevision\x88\x01\x01B\x12\n" +
+	"\x10_limits_revision\"t\n" +
 	"\x1cCreateEnrollmentTokenRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12+\n" +
 	"\x03ttl\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\"\x84\x01\n" +
@@ -1968,6 +1983,7 @@ func file_delino_ownsand_v1_device_proto_init() {
 	}
 	file_delino_ownsand_v1_common_proto_init()
 	file_delino_ownsand_v1_device_proto_msgTypes[3].OneofWrappers = []any{}
+	file_delino_ownsand_v1_device_proto_msgTypes[4].OneofWrappers = []any{}
 	file_delino_ownsand_v1_device_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

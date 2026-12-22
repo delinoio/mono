@@ -3,9 +3,11 @@
 package layers_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -37,8 +39,12 @@ import (
 )
 
 const (
-	devinAPIToken     = "apk_devin_service_user_token_0123"
-	devinOutpostToken = "dot_devin_outpost_token_4567"
+	devinAPIToken = "apk_devin_service_user_token_0123"
+	// devinWatcherAPIToken is the API token of the watcher integration in the
+	// cross-integration renewal tests. It differs from devinAPIToken, so the
+	// token on a vendor call shows which integration made it.
+	devinWatcherAPIToken = "apk_devin_watcher_user_token_8901"
+	devinOutpostToken    = "dot_devin_outpost_token_4567"
 )
 
 type devinWorld struct {
@@ -696,6 +702,14 @@ func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.T
 func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devinWorld, string, time.Time) {
 	t.Helper()
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	requestID, endedAt := w.completeDevinRequest(t, sid, started)
+	return w, requestID, endedAt
+}
+
+// completeDevinRequest admits sid and ends its request COMPLETED with the
+// claim still held, for a release that the test drives.
+func (w *devinWorld) completeDevinRequest(t *testing.T, sid string, started bool) (string, time.Time) {
+	t.Helper()
 	w.full()
 	w.devin.AddSession(sid, true)
 	requestID := w.requestBySource(t, sid).GetRequestId()
@@ -713,7 +727,7 @@ func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devin
 		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, startTime); err != nil {
 		t.Fatal(err)
 	}
-	return w, requestID, endedAt
+	return requestID, endedAt
 }
 
 // TestDevinCompletedWithoutStartIsServed: a request that ended COMPLETED
@@ -813,6 +827,110 @@ func TestDevinReleaseRetriesAfterUnresolvedRedirect(t *testing.T) {
 	w.assertClaim(t, requestID, agent.ClaimReleased)
 	if attempts, releases := w.devin.ReleaseAttempts(sid), w.devin.Releases(sid); attempts != 2 || releases != 1 {
 		t.Fatalf("release attempts = %d and successes = %d, want 2 and 1", attempts, releases)
+	}
+}
+
+// TestDevinReleaseMethodChangingRedirect: net/http turns a 301, 302 or 303 of
+// the release POST into a GET. SandRun does not follow it, so a 200 from the
+// destination cannot confirm a release that never happened. A 307 or 308 sends
+// the same POST and body to the destination, which can confirm the release.
+func TestDevinReleaseMethodChangingRedirect(t *testing.T) {
+	t.Parallel()
+
+	const sid = "ses-release-moved"
+	releasePath := "/opbeta/outposts/devins/" + sid + "/release"
+	for _, tc := range []struct {
+		status  int
+		follows bool
+	}{
+		{http.StatusMovedPermanently, false},
+		{http.StatusFound, false},
+		{http.StatusSeeOther, false},
+		{http.StatusTemporaryRedirect, true},
+		{http.StatusPermanentRedirect, true},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			t.Parallel()
+
+			var redirect atomic.Bool
+			var mu sync.Mutex
+			var destination []string
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			serveFake := fake.Server.Config.Handler
+			// The front serves the fake and can answer the release with a
+			// redirect to a destination on the same origin.
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == releasePath && redirect.Load():
+					w.Header().Set("Location", "/moved")
+					w.WriteHeader(tc.status)
+				case r.URL.Path == "/moved":
+					body, err := io.ReadAll(r.Body)
+					mu.Lock()
+					destination = append(destination, r.Method+" "+string(body))
+					mu.Unlock()
+					if err != nil || r.Method != http.MethodPost {
+						// A GET success is what made SandRun record a
+						// release that Devin never received.
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					r.URL.Path = releasePath
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					serveFake.ServeHTTP(w, r)
+				default:
+					serveFake.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(front.Close)
+
+			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+				layers.Options{Devin: devin.Options{BaseURL: front.URL, ReleaseGrace: time.Minute}})
+			eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+			requestID, endedAt := w.completeDevinRequest(t, sid, true)
+			ctx := t.Context()
+			if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+				t.Fatal(err)
+			}
+			// The test world configures one minute of release grace.
+			w.env.Clock.Advance(time.Minute)
+
+			redirect.Store(true)
+			w.l.Agents.Poll(ctx)
+			mu.Lock()
+			got := slices.Clone(destination)
+			mu.Unlock()
+			if tc.follows {
+				claim, err := w.l.Agents.Claim(ctx, requestID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{fmt.Sprintf(`POST {"acceptor_id":%q}`, claim.WorkerID)}
+				if !slices.Equal(got, want) {
+					t.Fatalf("redirect destination received %q, want %q", got, want)
+				}
+				w.assertClaim(t, requestID, agent.ClaimReleased)
+				if releases := fake.Releases(sid); releases != 1 {
+					t.Fatalf("releases = %d, want 1", releases)
+				}
+				return
+			}
+			if len(got) != 0 {
+				t.Errorf("redirect destination received %q, want no request", got)
+			}
+			w.assertClaim(t, requestID, agent.ClaimHeld)
+			logs := w.env.Logs.String()
+			if !strings.Contains(logs, "agent_claim_release_failed") || !strings.Contains(logs, fmt.Sprintf("DEVIN release: HTTP %d", tc.status)) {
+				t.Fatal("the poller did not report the redirect")
+			}
+
+			redirect.Store(false)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, requestID, agent.ClaimReleased)
+			if releases := fake.Releases(sid); releases != 1 {
+				t.Fatalf("releases = %d, want 1", releases)
+			}
+		})
 	}
 }
 
@@ -1290,6 +1408,104 @@ func TestDevinWatchReconnect(t *testing.T) {
 	}
 }
 
+// observeDevinPolls records each pending list on lists and each queue watch on
+// watches before next serves the request. A test reads only the observations
+// that it expects, so extra requests can fill a channel. A send to a full
+// channel ends with its request; without that, the handler stays blocked and
+// the server cannot close after a fixture failure.
+func observeDevinPolls(lists, watches chan<- time.Time, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var observations chan<- time.Time
+		if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" {
+			switch query := r.URL.Query(); {
+			case query.Get("phase") == "pending":
+				observations = lists
+			case query.Get("watch") == "true":
+				observations = watches
+			}
+		}
+		if observations != nil {
+			select {
+			case observations <- time.Now():
+			case <-r.Context().Done():
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// TestObserveDevinPollsCancelWithFullChannel: a canceled request leaves a full
+// observation channel, so the fake server can close.
+func TestObserveDevinPollsCancelWithFullChannel(t *testing.T) {
+	t.Parallel()
+	const bound = 5 * time.Second
+	for _, tc := range []struct{ name, query string }{
+		{"list", "phase=pending"},
+		{"watch", "watch=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lists, watches := make(chan time.Time, 1), make(chan time.Time, 1)
+			observations := lists
+			if tc.name == "watch" {
+				observations = watches
+			}
+			observations <- time.Time{}
+			var forwarded atomic.Bool
+			handler := observeDevinPolls(lists, watches, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				forwarded.Store(true)
+			}))
+			entered, returned := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				defer close(returned)
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(func() {
+				// Release a handler that ignored the cancellation.
+				select {
+				case <-observations:
+				default:
+				}
+				server.Close()
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/opbeta/outposts/devins?"+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := server.Client()
+			go func() {
+				if resp, err := client.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			receiveDevinWatchObservation(t, entered, "the request at the fixture")
+			cancel()
+			select {
+			case <-returned:
+			case <-time.After(bound):
+				t.Fatalf("the handler did not return within %s after the request was canceled", bound)
+			}
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				server.Close()
+			}()
+			select {
+			case <-closed:
+			case <-time.After(bound):
+				t.Fatalf("the fake server did not close within %s", bound)
+			}
+			if forwarded.Load() || len(observations) != 1 {
+				t.Fatalf("the canceled request was forwarded (%t) or observed (%d entries)", forwarded.Load(), len(observations))
+			}
+		})
+	}
+}
+
 // TestDevinWatchRotationBoundsHeldAdmission holds the claim call of a pending
 // event until the scheduled rotation deadline. The next list must start at the
 // deadline instead of waiting for the admission, and the interrupted admission
@@ -1313,11 +1529,9 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	var gateList atomic.Bool
 	gatedLists := make(chan struct{}, 1)
 	relistGo := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
+	server := httptest.NewServer(observeDevinPolls(lists, watches, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("phase") == "pending":
-			lists <- time.Now()
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && r.URL.Query().Get("phase") == "pending":
 			if gateList.CompareAndSwap(true, false) {
 				gatedLists <- struct{}{}
 				select {
@@ -1325,8 +1539,6 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 				case <-r.Context().Done():
 				}
 			}
-		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("watch") == "true":
-			watches <- time.Now()
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") && hold.CompareAndSwap(true, false):
 			// Hold the admission until the rotation cancels the handler's context.
 			heldClaims <- struct{}{}
@@ -1337,7 +1549,7 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 			return
 		}
 		fake.Server.Config.Handler.ServeHTTP(w, r)
-	}))
+	})))
 	t.Cleanup(server.Close)
 	timing := fastAgentTiming()
 	opts := layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: server.URL, WatchRefreshInterval: refresh}}
@@ -1872,8 +2084,12 @@ func TestDevinOutpostPagination(t *testing.T) {
 		lastCursor string
 		hasNext    bool
 		match      bool
+		// delay holds back the response that fails the lookup.
+		delay time.Duration
 	}{
 		{name: "unmatched cycle retries", lastCursor: "page-1", hasNext: true},
+		// Control: a response slower than the backoff must not count toward it.
+		{name: "slow unmatched cycle retries", lastCursor: "page-1", hasNext: true, delay: 200 * time.Millisecond},
 		{name: "match on the page that repeats a cursor", lastCursor: "page-1", hasNext: true, match: true},
 		{name: "match on the final page", lastCursor: "page-3", match: true},
 	} {
@@ -1893,10 +2109,13 @@ func TestDevinOutpostPagination(t *testing.T) {
 				}
 				cursor := r.URL.Query().Get("cursor")
 				n := count.Add(1)
-				if n <= 4 {
-					lookups <- lookup{cursor: cursor, at: time.Now()}
+				record := func() {
+					if n <= 4 {
+						lookups <- lookup{cursor: cursor, at: time.Now()}
+					}
 				}
 				if n == 4 && cursor == "" && !tc.match {
+					record()
 					// Hold the retry before it can list the pending queue.
 					<-r.Context().Done()
 					return
@@ -1905,8 +2124,15 @@ func TestDevinOutpostPagination(t *testing.T) {
 				if cursor == "page-2" && tc.match {
 					items = fmt.Sprintf(`[{"metadata":{"outpost_id":%q},"spec":{"name":%q}}]`, fake.OutpostID, fake.OutpostName)
 				}
+				if cursor == "page-2" {
+					time.Sleep(tc.delay)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprintf(w, `{"items":%s,"cursor":%q,"has_next_page":%t}`, items, cursors[cursor], cursor != "page-2" || tc.hasNext)
+				// Record after the response is produced, so its latency cannot
+				// satisfy the retry backoff. The small body stays buffered until
+				// the handler returns, so the client cannot retry before this.
+				record()
 			}))
 			t.Cleanup(server.Close)
 
@@ -2139,7 +2365,16 @@ func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
 	if n := w.devin.ReleaseAttempts(sid); n != 0 {
 		t.Fatalf("release attempts = %d before the grace, want 0", n)
 	}
-	w.env.Clock.Advance(devin.DefaultReleaseGrace)
+	// The fixture configures a one-minute grace, below the two-minute default.
+	// Observe just before and exactly at the configured cutoff, so that a
+	// fallback to the default grace fails the test.
+	w.env.Clock.Advance(time.Minute - time.Second)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if n := w.devin.ReleaseAttempts(sid); n != 0 {
+		t.Fatalf("release attempts = %d before the grace, want 0", n)
+	}
+	w.env.Clock.Advance(time.Second)
 	w.l.Agents.Poll(ctx)
 	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
 	if r := w.devin.Releases(sid); r != 1 {

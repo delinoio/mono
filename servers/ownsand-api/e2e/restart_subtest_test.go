@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,12 @@ import (
 )
 
 const envRestartStandIn = "OWNSAND_E2E_RESTART_STAND_IN"
+
+// envRestartStandInOwnerPipe is set by the launcher of a serving stand-in
+// when it gave the stand-in a stdin pipe that only the launching process
+// holds (see launchProcessEnviron). The stand-in stops serving when that
+// pipe reaches end of file. Without the variable, stdin means nothing to it.
+const envRestartStandInOwnerPipe = "OWNSAND_E2E_RESTART_STAND_IN_OWNER_PIPE"
 
 // runRestartStandIn runs before test flag parsing. The real launchers pass
 // the API no arguments and pass "run" to the agent.
@@ -49,6 +56,17 @@ func runRestartStandIn() {
 			os.Exit(1)
 		}
 		fmt.Printf("{\"msg\":\"server_started\",\"addr\":%q}\n", ln.Addr().String())
+		if os.Getenv(envRestartStandInOwnerPipe) == "1" {
+			// The owner's end of the pipe closes when the owner exits, also
+			// when it is killed before its cleanup can stop this process.
+			// Then no test can use this server, and it must not keep the
+			// loopback address until something else stops it.
+			go func() {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				fmt.Println("{\"msg\":\"stand_in_owner_gone\"}")
+				_ = ln.Close()
+			}()
+		}
 		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))

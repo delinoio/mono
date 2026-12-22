@@ -74,7 +74,7 @@ func (a *app) apiKeyList(ctx context.Context, name string, args []string) error 
 
 func (a *app) apiKeyRevoke(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "api-key-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

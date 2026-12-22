@@ -95,7 +95,9 @@ func TestDevSessionStalledResponse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			expired := make(chan error, 1)
-			finished := make(chan struct{})
+			// The handler reports its own return time, so that a late
+			// observation by the test cannot satisfy the lower bound.
+			finished := make(chan time.Time, 1)
 			w.fake.SetExec(func(ctx context.Context, _ string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 				if !tc.wantRelayExpiry {
 					return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
@@ -115,7 +117,7 @@ func TestDevSessionStalledResponse(t *testing.T) {
 			handler := w.env.App.Handler()
 			client, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == tc.procedure {
-					defer close(finished)
+					defer func() { finished <- time.Now() }()
 				}
 				handler.ServeHTTP(w, r)
 			}), tc.window)
@@ -169,8 +171,8 @@ func TestDevSessionStalledResponse(t *testing.T) {
 				}
 			}
 			select {
-			case <-finished:
-				if elapsed := time.Since(start); elapsed < relayLimit+writeGrace {
+			case returned := <-finished:
+				if elapsed := returned.Sub(start); elapsed < relayLimit+writeGrace {
 					t.Fatalf("stalled handler returned after %s, before the write deadline", elapsed)
 				}
 			case <-ctx.Done():

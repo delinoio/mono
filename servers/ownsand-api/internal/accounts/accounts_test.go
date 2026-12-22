@@ -836,12 +836,51 @@ func reportUsageWithin(t *testing.T, client accountsv1connect.UsageServiceClient
 	return err
 }
 
+// followUpBudget is the deadline of a follow-up that the fake API holds. It
+// leaves room for the request to reach the handler before it expires.
+const followUpBudget = time.Second
+
+// heldCallError waits until the fake API announces a held call on arrived and
+// then returns the RPC error of that call. It returns a fixture error instead
+// when the call returned without reaching the handler, because such a result
+// says nothing about the gate. Each wait is bounded by timeout.
+func heldCallError(arrived <-chan struct{}, result <-chan error, timeout time.Duration) (rpcErr, fixtureErr error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-arrived:
+	case err := <-result:
+		// Both channels can be ready when this goroutine runs late.
+		select {
+		case <-arrived:
+			return err, nil
+		default:
+			return nil, fmt.Errorf("missing arrival: the call returned before the fake API received it: %v", err)
+		}
+	case <-timer.C:
+		return nil, fmt.Errorf("missing arrival: the fake API did not receive the call within %s", timeout)
+	}
+
+	select {
+	case err := <-result:
+		return err, nil
+	case <-timer.C:
+		return nil, fmt.Errorf("the held call did not return within %s", timeout)
+	}
+}
+
 func TestUsageClientFollowUpOnTheGatedTokenFailsWithinTheBound(t *testing.T) {
 	f := newLateRejectionFixture(t)
 	// The cache still holds token-1, so this follow-up reaches the gate and is
 	// held until its own timeout ends it.
 	start := time.Now()
-	err := reportUsageWithin(t, f.client, 50*time.Millisecond)
+	result := make(chan error, 1)
+	go func() { result <- reportUsageWithin(t, f.client, followUpBudget) }()
+	err, fixtureErr := heldCallError(f.h.arrived, result, followUpTimeout)
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
+	}
 	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		t.Fatalf("follow-up on the gated token: %v, want a deadline error", err)
 	}
@@ -849,6 +888,17 @@ func TestUsageClientFollowUpOnTheGatedTokenFailsWithinTheBound(t *testing.T) {
 		t.Fatalf("follow-up on the gated token took %v, want less than %v", elapsed, followUpTimeout)
 	}
 	// Cleanup closes the gate; the held calls must not block fixture shutdown.
+}
+
+func TestUsageClientFollowUpThatExpiresBeforeEntryIsReportedAsMissingArrival(t *testing.T) {
+	f := newLateRejectionFixture(t)
+	// A spent budget ends the call before it can reach the handler.
+	result := make(chan error, 1)
+	result <- reportUsageWithin(t, f.client, 0)
+	rpcErr, fixtureErr := heldCallError(f.h.arrived, result, followUpTimeout)
+	if rpcErr != nil || fixtureErr == nil || !strings.Contains(fixtureErr.Error(), "missing arrival: the call returned before the fake API received it") {
+		t.Fatalf("RPC error = %v, fixture error = %v", rpcErr, fixtureErr)
+	}
 }
 
 func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {

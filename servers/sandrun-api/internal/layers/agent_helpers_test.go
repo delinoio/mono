@@ -49,7 +49,26 @@ type guestRecorder struct {
 	// programAttach, when set, replaces the wait of an attach for the program
 	// result, so a test can deliver a failure on the matching AttachExec stream.
 	programAttach func(ctx context.Context, sandboxID, execID string) (*ownsand.ExecResult, error)
+	// admitOnly, when set and true for a program exec, makes the exec report
+	// Started without a guest start time, as OwnSand does for an admitted exec
+	// in a paused sandbox.
+	admitOnly func(sandboxID string) bool
+	// attachStart, when set, chooses the Started event that an attach reports
+	// before it waits for the program result.
+	attachStart func(sandboxID, execID string) attachStartEvent
 }
+
+// attachStartEvent is the Started event of an attach to a program exec.
+type attachStartEvent int
+
+const (
+	// attachNoStart reports no Started event.
+	attachNoStart attachStartEvent = iota
+	// attachAdmitted reports Started without a guest start time.
+	attachAdmitted
+	// attachStarted reports Started with a guest start time.
+	attachStarted
+)
 
 func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 	g := &guestRecorder{programs: map[string]chan int64{}, started: map[string]string{}}
@@ -80,8 +99,15 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 			}
 			// A real guest start carries its start time; a reserved exec
 			// stays pending without it.
-			now := time.Now()
-			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID, StartTime: &now}); err != nil {
+			started := ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID}
+			g.mu.Lock()
+			admitOnly := g.admitOnly != nil && g.admitOnly(sandboxID)
+			g.mu.Unlock()
+			if !admitOnly {
+				now := time.Now()
+				started.StartTime = &now
+			}
+			if err := p.OnEvent(started); err != nil {
 				return nil, err
 			}
 		}
@@ -90,7 +116,23 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 		g.mu.Lock()
 		ch := g.programs[sandboxID]
 		attach := g.programAttach
+		attachStart := g.attachStart
 		g.mu.Unlock()
+		if attachStart != nil {
+			started := ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID}
+			switch attachStart(sandboxID, execID) {
+			case attachAdmitted:
+				if err := p.OnEvent(started); err != nil {
+					return nil, err
+				}
+			case attachStarted:
+				now := time.Now()
+				started.StartTime = &now
+				if err := p.OnEvent(started); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if attach != nil {
 			return attach(ctx, sandboxID, execID)
 		}
@@ -135,6 +177,20 @@ func (g *guestRecorder) exitProgram(sandboxID string, code int64) error {
 	default:
 		return fmt.Errorf("exit program of sandbox %q: %w", sandboxID, errProgramExitQueued)
 	}
+}
+
+// programStarts returns the exec IDs of the runner program starts that the
+// guest received, in order.
+func (g *guestRecorder) programStarts() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var ids []string
+	for _, p := range g.execs {
+		if strings.Contains(p.Command[len(p.Command)-1], agent.LogFile) {
+			ids = append(ids, p.ExecID)
+		}
+	}
+	return ids
 }
 
 func (g *guestRecorder) startScript(sandboxID string) string {
@@ -217,13 +273,22 @@ func (w *agentWorld) requestsCtx(ctx context.Context) ([]*sandrunv1.Request, err
 	return listRequests(ctx, w.env.User(w.org.Owner).Work, w.org.ID)
 }
 
-// listRequests lists the requests of an organization, including ended ones.
+// listRequests lists the requests of an organization, including ended ones. It
+// reads every page and returns no requests when a page fails.
 func listRequests(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID string) ([]*sandrunv1.Request, error) {
-	resp, err := work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: organizationID, IncludeEnded: true}))
-	if err != nil {
-		return nil, err
+	var requests []*sandrunv1.Request
+	req := &sandrunv1.ListRequestsRequest{OrganizationId: organizationID, IncludeEnded: true}
+	for {
+		resp, err := work.ListRequests(ctx, connect.NewRequest(req))
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, resp.Msg.GetRequests()...)
+		req.PageToken = resp.Msg.GetNextPageToken()
+		if req.PageToken == "" {
+			return requests, nil
+		}
 	}
-	return resp.Msg.GetRequests(), nil
 }
 
 func (w *agentWorld) assertNoRequestsOrClaims(t *testing.T) {

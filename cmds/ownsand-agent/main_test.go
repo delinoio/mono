@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/identity"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/version"
@@ -119,6 +120,39 @@ func TestRunUsageErrorUsesConfigErrorHandler(t *testing.T) {
 			t.Fatalf("status = %d, stderr = %q", code, stderr.String())
 		}
 	})
+}
+
+func TestCommandUsageOmitsServiceManagerFlag(t *testing.T) {
+	clearAgentEnv(t)
+	hidden := strings.TrimPrefix(service.ManagerFlag, "--")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"run help", []string{"run", "--help"}},
+		{"run flag error", []string{"run", "--unknown-flag"}},
+		{"run flag error after a set flag", []string{"run", "--state-dir", "set-before-error", "--unknown-flag"}},
+		{"run error after the service manager", []string{"run", "--service-manager", "launchd", "--unknown-flag"}},
+		{"status help", []string{"status", "--help"}},
+		{"service print flag error", []string{"service", "print", "--unknown-flag"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := run(tc.args, nil, &out, &errb); code != exitUsage {
+				t.Fatalf("exit code = %d, want %d; stderr:\n%s", code, exitUsage, errb.String())
+			}
+			text := errb.String()
+			if !strings.Contains(text, "Usage of ownsand-agent ") || !strings.Contains(text, "-state-dir") {
+				t.Fatalf("usage missing:\n%s", text)
+			}
+			if strings.Contains(text, hidden) {
+				t.Errorf("usage names the internal flag:\n%s", text)
+			}
+			if strings.Contains(text, `(default "set-before-error")`) {
+				t.Errorf("usage shows a parsed value as the default:\n%s", text)
+			}
+		})
+	}
 }
 
 func TestCLIEnrollStatusReset(t *testing.T) {
@@ -1455,14 +1489,14 @@ func TestReadOnlyCommandOperands(t *testing.T) {
 	}
 }
 
-// TestStatefulCommandOperands covers `enroll`, `service install`, `run` and
-// `service launch run`: a stray operand before flags, after flags or after `--`
+// TestStatefulCommandOperands covers `enroll`, `service install`, `service
+// migrate`, `service prepare`, `run` and `service launch run`: a stray operand before flags, after flags or after `--`
 // is a usage error before the handler touches the state directory, the
-// enrollment token or the service manager, and a flag after the operand is not
+// enrollment token, the service manager or the Windows launcher, and a flag after the operand is not
 // silently ignored.
 func TestStatefulCommandOperands(t *testing.T) {
 	clearAgentEnv(t)
-	for _, cmd := range [][]string{{"enroll"}, {"service", "install"}, {"run"}, {"service", "launch", "run"}} {
+	for _, cmd := range [][]string{{"enroll"}, {"service", "install"}, {"service", "migrate"}, {"service", "prepare"}, {"run"}, {"service", "launch", "run"}} {
 		name := strings.Join(cmd, " ")
 		wantName := name
 		if len(cmd) == 3 {
@@ -1533,6 +1567,23 @@ func TestStatefulCommandOperands(t *testing.T) {
 		code := run([]string{"enroll", "--no-color", "--"}, strings.NewReader("\n"), &stdout, &stderr)
 		if strings.Contains(stderr.String(), "unexpected argument") || !strings.Contains(stderr.String(), "the enrollment token is empty") {
 			t.Errorf("enroll = %d, stderr = %q; want the command to run", code, stderr.String())
+		}
+	})
+	t.Run("valid launcher setup", func(t *testing.T) {
+		// On Windows these commands change the host, so only the stub of the
+		// other platforms shows that valid arguments reach the handler.
+		if runtime.GOOS == "windows" {
+			t.Skip("launcher setup changes the host on Windows")
+		}
+		const want = "ownsand-agent: service launcher setup is available on Windows\n"
+		for _, cmd := range []string{"migrate", "prepare"} {
+			for _, args := range [][]string{{"service", cmd}, {"service", cmd, "--no-color", "--"}} {
+				var stdout, stderr bytes.Buffer
+				code := run(args, nil, &stdout, &stderr)
+				if code != exitUsage || stdout.Len() != 0 || stderr.String() != want {
+					t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want the handler to run", args, code, stdout.String(), stderr.String())
+				}
+			}
 		}
 	})
 }

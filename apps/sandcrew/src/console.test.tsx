@@ -57,7 +57,9 @@ import {
 } from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -88,12 +90,13 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider, useRouter } from "./router.tsx";
+import { RouterProvider, sessionPath, useRouter } from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
 } from "./storage.ts";
 import { STREAM_IDLE_TIMEOUT_MS, usePageVisible } from "./streams.ts";
+import { QueryClientTracker } from "./testing/query-client-teardown.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -118,13 +121,20 @@ function auth(signedIn = true): Auth {
   };
 }
 
+const queryClients = new QueryClientTracker();
+
+/** The client of the latest `renderConsole`, for the teardown test. */
+let renderedClient: QueryClient | undefined;
+
 function testQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
+  return queryClients.track(
+    new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    }),
+  );
 }
 
 /**
@@ -208,12 +218,13 @@ function renderConsole(
   const transport =
     options.transport ??
     createMockTransport({ agentStepMs: 5, ...options.mock });
+  renderedClient = queryClients.track(options.queryClient ?? testQueryClient());
   render(
     <AuthContextProvider value={auth(options.signedIn)}>
       <Console
         config={config}
         transport={transport}
-        queryClient={options.queryClient ?? testQueryClient()}
+        queryClient={renderedClient}
       />
     </AuthContextProvider>,
   );
@@ -252,6 +263,12 @@ function storedText(): string {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
+});
+
+afterEach(async () => {
+  // Unmount first, so that no observer starts a fetch or a GC timer again.
+  cleanup();
+  await queryClients.dispose();
 });
 
 /** A ListOrganizations response with the given rows and continuation token. */
@@ -437,12 +454,14 @@ describe("organization route with a cached membership list", () => {
         )) as never;
       },
     };
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, staleTime: 60_000 },
-        mutations: { retry: false },
-      },
-    });
+    const queryClient = queryClients.track(
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: 60_000 },
+          mutations: { retry: false },
+        },
+      }),
+    );
     queryClient.setQueryData(
       allPagesKey(OrganizationService.method.listOrganizations, {}, transport),
       [
@@ -856,7 +875,9 @@ describe("session list", () => {
     expect(within(list).getByText("Ended: The agent exited")).toBeTruthy();
     expect(within(list).getByText("Disconnected")).toBeTruthy();
     expect(
-      within(list).getByText(/^Deleted on .* unless it resumes$/),
+      within(list).getByText(
+        /^The sandbox is deleted on .* unless the session resumes\./,
+      ),
     ).toBeTruthy();
     expect(within(list).queryByText("Refactor the billing module")).toBeNull();
   });
@@ -1218,7 +1239,9 @@ describe("session list", () => {
         token = page.nextPageToken;
       } while (token !== "");
       expect(remaining).not.toContain(firstSessionId);
-      expect(loaded).toHaveLength(remaining.length);
+      expect(loaded.map((link) => link.getAttribute("href")).sort()).toEqual(
+        remaining.map((id) => sessionPath(ACME, id)).sort(),
+      );
     } finally {
       releaseContinuation();
     }
@@ -1229,6 +1252,7 @@ describe("session list", () => {
     const client = createClient(SessionService, base);
     const queryClient = testQueryClient();
     const held = holdResponse();
+    const watchEvent = holdResponse();
     let continuationStarted = false;
     const transport: Transport = {
       ...base,
@@ -1243,6 +1267,21 @@ describe("session list", () => {
         }
         return response;
       },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        // Only the first response arrives before the test releases the rest.
+        return {
+          ...response,
+          message: (async function* () {
+            let delivered = 0;
+            for await (const message of response.message) {
+              if (delivered++ > 0) await watchEvent.promise;
+              yield message;
+            }
+          })(),
+        };
+      },
     };
     const queryKey = createConnectQueryKey({
       schema: SessionService.method.listSessions,
@@ -1250,9 +1289,9 @@ describe("session list", () => {
       transport,
       cardinality: "infinite",
     });
-    const fetchStatus = () =>
-      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
-        .fetchStatus;
+    const listState = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state;
+    const fetchStatus = () => listState()?.fetchStatus;
     try {
       renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
       const list = await screen.findByRole("list", { name: "Sessions" });
@@ -1271,7 +1310,20 @@ describe("session list", () => {
           vendor: AgentVendor.CLAUDE_CODE,
         });
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Control: the change is not delivered yet, so nothing reconciled.
+      await settle();
+      expect(listState()).toMatchObject({
+        isInvalidated: false,
+        fetchStatus: "fetching",
+      });
+      await act(async () => watchEvent.resolve());
+      // The reconciliation met the continuation while it was still held.
+      await waitFor(() =>
+        expect(listState()).toMatchObject({
+          isInvalidated: true,
+          fetchStatus: "fetching",
+        }),
+      );
       await act(async () => held.resolve());
       await waitFor(() => expect(fetchStatus()).toBe("idle"));
       await waitFor(() =>
@@ -1286,6 +1338,7 @@ describe("session list", () => {
         ),
       ).toHaveLength(2);
     } finally {
+      watchEvent.resolve();
       held.resolve();
     }
   });
@@ -1294,6 +1347,7 @@ describe("session list", () => {
     const base = createMockTransport({ singleRowListPages: true });
     const queryClient = testQueryClient();
     const held = holdResponse();
+    const watchResponse = holdResponse();
     let continuationStarted = false;
     let watches = 0;
     const transport: Transport = {
@@ -1316,7 +1370,16 @@ describe("session list", () => {
           if (watches === 1)
             throw new ConnectError("unavailable", Code.Unavailable);
         }
-        return base.stream(method, ...rest);
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        // The replacement responds only when the test releases it.
+        return {
+          ...response,
+          message: (async function* () {
+            await watchResponse.promise;
+            yield* response.message;
+          })(),
+        };
       },
     };
     const queryKey = createConnectQueryKey({
@@ -1325,9 +1388,9 @@ describe("session list", () => {
       transport,
       cardinality: "infinite",
     });
-    const fetchStatus = () =>
-      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
-        .fetchStatus;
+    const listState = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state;
+    const fetchStatus = () => listState()?.fetchStatus;
     try {
       renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
       const list = await screen.findByRole("list", { name: "Sessions" });
@@ -1336,11 +1399,23 @@ describe("session list", () => {
 
       await click(screen.getByRole("button", { name: "Show more" }));
       await waitFor(() => expect(continuationStarted).toBe(true));
-      // The replacement stream confirms its subscription while the page loads.
       await waitFor(() => expect(watches).toBeGreaterThan(1), {
         timeout: 5_000,
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Control: the replacement has not responded, so nothing reconciled.
+      await settle();
+      expect(listState()).toMatchObject({
+        isInvalidated: false,
+        fetchStatus: "fetching",
+      });
+      // The replacement stream confirms its subscription while the page loads.
+      await act(async () => watchResponse.resolve());
+      await waitFor(() =>
+        expect(listState()).toMatchObject({
+          isInvalidated: true,
+          fetchStatus: "fetching",
+        }),
+      );
       await act(async () => held.resolve());
       await waitFor(() => expect(fetchStatus()).toBe("idle"));
       await waitFor(() =>
@@ -1351,6 +1426,7 @@ describe("session list", () => {
         ).toHaveLength(2),
       );
     } finally {
+      watchResponse.resolve();
       held.resolve();
     }
   });
@@ -1597,6 +1673,188 @@ describe("session list", () => {
     } finally {
       releaseWatch();
     }
+  });
+
+  describe("live row changes keep list failures", () => {
+    /**
+     * A transport that fails the Show more request or a refresh on demand and
+     * publishes one watch change for the first row once released.
+     */
+    function failingSessionList(change: "update" | "delete") {
+      const base = createMockTransport({ singleRowListPages: true });
+      const publish = holdResponse();
+      const state = {
+        failContinuation: false,
+        failRefresh: false,
+        firstRow: undefined as Session | undefined,
+        firstPages: 0,
+        tokens: [] as string[],
+      };
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          const response = await base.unary(method, ...rest);
+          if (method.name !== "ListSessions") return response;
+          const token =
+            (rest[3] as Partial<ListSessionsRequest>).pageToken ?? "";
+          if (token) {
+            state.tokens.push(token);
+            if (state.failContinuation) {
+              throw new ConnectError("continuation failed", Code.Unavailable);
+            }
+          } else {
+            state.firstPages++;
+            if (state.failRefresh) {
+              throw new ConnectError("refresh failed", Code.Unavailable);
+            }
+            state.firstRow ??= (
+              response.message as ListSessionsResponse
+            ).sessions[0];
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          const response = await base.stream(method, ...args);
+          if (method.name !== "WatchSessions") return response;
+          return {
+            ...response,
+            message: (async function* () {
+              let delivered = false;
+              for await (const keepalive of response.message) {
+                yield keepalive;
+                await publish.promise;
+                if (delivered) continue;
+                delivered = true;
+                const row = state.firstRow!;
+                yield create(WatchSessionsResponseSchema, {
+                  event:
+                    change === "update"
+                      ? {
+                          case: "session",
+                          value: create(SessionSchema, {
+                            ...row,
+                            label: "Live renamed row",
+                          }),
+                        }
+                      : {
+                          case: "sessionDeleted",
+                          value: { sessionId: row.sessionId },
+                        },
+                }) as unknown as typeof keepalive;
+              }
+            })(),
+          };
+        },
+      };
+      return { transport, publish, state };
+    }
+
+    async function openFailingList(change: "update" | "delete") {
+      const script = failingSessionList(change);
+      const queryClient = testQueryClient();
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport: script.transport,
+        cardinality: "infinite",
+      });
+      renderConsole(`/orgs/${ACME}/sessions`, {
+        transport: script.transport,
+        queryClient,
+      });
+      await screen.findByRole("list", { name: "Sessions" });
+      // The first change stream reloads the list once; wait for that.
+      await waitFor(() => expect(script.state.firstPages).toBeGreaterThan(1));
+      const idle = () =>
+        queryClient.getQueryCache().find({ queryKey, exact: false })!.state
+          .fetchStatus === "idle";
+      await waitFor(() => expect(idle()).toBe(true));
+      return { ...script, queryClient, queryKey, idle };
+    }
+
+    const listText = () =>
+      screen.getByRole("list", { name: "Sessions" }).textContent;
+
+    test.each(["update", "delete"] as const)(
+      "keeps a failed Show more and its retry after a watched row %s",
+      async (change) => {
+        const { state, publish, idle } = await openFailingList(change);
+        const rowLabel = state.firstRow!.label;
+        // Load a second page first, so that deleting the first row leaves rows.
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await waitFor(() => expect(state.tokens).toHaveLength(1));
+        await waitFor(() => expect(idle()).toBe(true));
+        state.failContinuation = true;
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await screen.findByRole("button", { name: "Try again" });
+        expect(state.tokens).toHaveLength(2);
+        const rowsBefore = within(
+          screen.getByRole("list", { name: "Sessions" }),
+        ).getAllByRole("link").length;
+        const requestsBefore = state.firstPages + state.tokens.length;
+
+        await act(async () => publish.resolve());
+        if (change === "update") {
+          await waitFor(() => expect(listText()).toContain("Live renamed row"));
+        } else {
+          await waitFor(() => expect(listText()).not.toContain(rowLabel));
+        }
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+
+        state.failContinuation = false;
+        await click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() => expect(idle()).toBe(true));
+        // The retry asked for the page that failed and appended it.
+        expect(state.tokens).toHaveLength(3);
+        expect(state.tokens[2]).toBe(state.tokens[1]);
+        expect(state.tokens[1]).not.toBe(state.tokens[0]);
+        await waitFor(() =>
+          expect(
+            within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+              "link",
+            ),
+          ).toHaveLength(change === "update" ? rowsBefore + 1 : rowsBefore),
+        );
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      },
+    );
+
+    test("keeps a failed background refresh and its retry after a watched row update", async () => {
+      const { state, publish, queryClient, queryKey, idle } =
+        await openFailingList("update");
+      state.failRefresh = true;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey });
+      });
+      await screen.findByText(/refresh failed/i);
+      const requestsBefore = state.firstPages;
+
+      await act(async () => publish.resolve());
+      await waitFor(() => expect(listText()).toContain("Live renamed row"));
+      expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(state.firstPages).toBe(requestsBefore);
+
+      state.failRefresh = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(state.firstPages).toBe(requestsBefore + 1);
+      await waitFor(() =>
+        expect(screen.queryByText(/refresh failed/i)).toBeNull(),
+      );
+    });
+
+    test("clears no failure of a healthy list after a watched row update", async () => {
+      const { state, publish } = await openFailingList("update");
+      const requestsBefore = state.firstPages;
+      await act(async () => publish.resolve());
+      await waitFor(() => expect(listText()).toContain("Live renamed row"));
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+      expect(state.firstPages).toBe(requestsBefore);
+    });
   });
 
   test("marks KPI summary cards as loaded sessions only while more pages exist", async () => {
@@ -2459,6 +2717,105 @@ describe("new-session form", () => {
           }) as HTMLButtonElement
         ).disabled,
       ).toBe(false);
+    },
+  );
+});
+
+describe("session creation retry identity", () => {
+  const UUID_V7 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const forms = [
+    {
+      form: "new-session",
+      path: `/orgs/${ACME}/sessions/new`,
+      method: "CreateSession",
+      field: "First message",
+      button: "Start session",
+    },
+    {
+      form: "restart",
+      path: `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`,
+      method: "RestartSessionFromTranscript",
+      field: "First message of the new session",
+      button: "Start new session from transcript",
+    },
+  ];
+
+  test.each(
+    forms.flatMap((form) => [
+      { ...form, failure: "is unavailable" },
+      { ...form, failure: "lacks the session" },
+    ]),
+  )(
+    "the $form form keeps the request ID while the reply $failure",
+    async ({ path, method, field, button, failure }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let failing = true;
+      const failingTransport: Transport =
+        failure === "is unavailable"
+          ? {
+              ...base,
+              async unary(descriptor, ...rest) {
+                if (descriptor.name === method && failing) {
+                  throw new ConnectError("unavailable", Code.Unavailable);
+                }
+                return base.unary(descriptor, ...rest);
+              },
+            }
+          : {
+              ...base,
+              async unary(descriptor, ...rest) {
+                const response = await base.unary(descriptor, ...rest);
+                if (descriptor.name !== method || !failing) return response;
+                return {
+                  ...response,
+                  message: {
+                    ...(response.message as object),
+                    session: undefined,
+                  },
+                } as never;
+              },
+            };
+      const { transport, calls } = recording(failingTransport);
+      const requests = () =>
+        calls
+          .filter((call) => call.method === method)
+          .map((call) => call.input as { clientRequestId: string });
+      const submit = async (message: string) => {
+        const sent = requests().length;
+        const textbox = await screen.findByRole("textbox", { name: field });
+        await type(textbox, message);
+        const start = screen.getByRole("button", {
+          name: button,
+        }) as HTMLButtonElement;
+        await waitFor(() => expect(start.disabled).toBe(false));
+        await click(start);
+        await waitFor(() => expect(requests()).toHaveLength(sent + 1));
+        await settle();
+      };
+
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await submit("Continue");
+      // A changed draft is another action; the first draft keeps its ID.
+      await submit("Continue with the tests");
+      await submit("Continue");
+      // A newly opened form is a new action, even with the same values.
+      cleanup();
+      failing = false;
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await waitFor(() => expect(window.location.pathname).not.toBe(path));
+
+      const ids = requests().map((request) => request.clientRequestId);
+      expect(ids).toHaveLength(5);
+      for (const id of ids) expect(id).toMatch(UUID_V7);
+      const [first, retry, changed, reverted, fresh] = ids;
+      expect(retry).toBe(first);
+      expect(changed).not.toBe(first);
+      expect(reverted).toBe(first);
+      expect(fresh).not.toBe(first);
+      expect(fresh).not.toBe(changed);
     },
   );
 });
@@ -3574,7 +3931,7 @@ describe("chat view", () => {
       transport,
     });
     const banner = await screen.findByRole("status", { name: "Session state" });
-    expect(within(banner).getByText(/Deleted on/)).toBeTruthy();
+    expect(within(banner).getByText(/The sandbox is deleted on/)).toBeTruthy();
     await click(within(banner).getByRole("button", { name: "Resume again" }));
     expect(calls.some((c) => c.method === "ResumeSession")).toBe(true);
     await waitFor(() =>
@@ -4376,14 +4733,29 @@ describe("chat view", () => {
   });
 
   test("replaces the composer of an ended session with a restart from the transcript", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
+    const base = createMockTransport({ agentStepMs: 5 });
+    let restartedId: string | undefined;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "RestartSessionFromTranscript") {
+          restartedId = (response.message as { session?: Session }).session
+            ?.sessionId;
+        }
+        return response;
+      },
+    });
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
       transport,
     });
     const ended = await screen.findByRole("region", { name: "Session ended" });
     expect(within(ended).getByText("The agent exited.")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      }),
+    );
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(await screen.findByText("The notes are in NOTES.md.")).toBeTruthy();
     await type(
@@ -4403,12 +4775,15 @@ describe("chat view", () => {
       sessionId: MOCK_IDS.endedSession,
       firstMessage: "Continue",
     });
+    await waitFor(() => expect(restartedId).toBeTruthy());
+    expect(restartedId).not.toBe(MOCK_IDS.endedSession);
     await waitFor(() =>
-      expect(window.location.pathname).not.toContain(MOCK_IDS.endedSession),
+      expect(window.location.pathname).toBe(sessionPath(ACME, restartedId!)),
     );
   });
 
-  test("focuses the restart message when an open chat ends and keeps later focus", async () => {
+  /** Delivers an ENDED state to the open chat of the active session. */
+  async function endOpenChat() {
     const queryClient = testQueryClient();
     const { transport, calls } = recording(createMockTransport());
     renderConsole(chatPath, { queryClient, transport });
@@ -4426,16 +4801,26 @@ describe("chat view", () => {
       expect(queryClient.getQueryState(sessionKey)?.fetchStatus).toBe("idle");
     });
     const response = queryClient.getQueryData<GetSessionResponse>(sessionKey)!;
-    await act(async () => {
-      queryClient.setQueryData<GetSessionResponse>(sessionKey, {
-        ...response,
-        session: {
-          ...response.session!,
-          state: SessionState.ENDED,
-          endReason: SessionEndReason.AGENT_EXITED,
-        },
+    return async () => {
+      await act(async () => {
+        queryClient.setQueryData<GetSessionResponse>(sessionKey, {
+          ...response,
+          session: {
+            ...response.session!,
+            state: SessionState.ENDED,
+            endReason: SessionEndReason.AGENT_EXITED,
+          },
+        });
       });
-    });
+    };
+  }
+
+  test("focuses the restart message when the composer that held the focus unmounts at the end of an open chat", async () => {
+    const deliverEnded = await endOpenChat();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    await deliverEnded();
     const ended = await screen.findByRole("region", { name: "Session ended" });
     const restartMessage = within(ended).getByRole("textbox", {
       name: "First message of the new session",
@@ -4451,6 +4836,43 @@ describe("chat view", () => {
       within(ended).getByText("Enter the first message of the new session."),
     ).toBeTruthy();
     expect(document.activeElement).toBe(restart);
+  });
+
+  test("keeps the transcript focus and scroll position when an open chat ends", async () => {
+    const deliverEnded = await endOpenChat();
+    const control = document.querySelector<HTMLElement>(
+      ".chat button, .chat a[href]",
+    );
+    expect(control).not.toBeNull();
+    control!.focus();
+    expect(document.activeElement).toBe(control);
+    // The user scrolled up: the end of the transcript is far below the window.
+    const scrolledUp = 480;
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: scrolledUp,
+    });
+    const focused: Element[] = [];
+    const originalFocus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...args) {
+      focused.push(this);
+      return originalFocus.apply(this, args);
+    };
+    try {
+      await deliverEnded();
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      const restartMessage = within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      });
+      expect(document.activeElement).toBe(control);
+      expect(focused).not.toContain(restartMessage);
+      expect(window.scrollY).toBe(scrolledUp);
+    } finally {
+      HTMLElement.prototype.focus = originalFocus;
+      Reflect.deleteProperty(window, "scrollY");
+    }
   });
 
   test("stays on another page when a restart finishes after the user left", async () => {
@@ -6125,6 +6547,49 @@ describe("settings", () => {
     ).toHaveProperty("disabled", true);
   });
 
+  test("retries a settings reply without settings", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let omit = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (
+          omit &&
+          isMessage(response.message, GetOrganizationSettingsResponseSchema)
+        ) {
+          response.message.settings = undefined;
+        }
+        return response;
+      },
+    };
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText(/\(internal\)/)).toBeTruthy();
+    expect(
+      screen.queryByRole("textbox", { name: "Pause delay in minutes" }),
+    ).toBeNull();
+
+    omit = false;
+    await click(retry);
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    expect(delay).toHaveProperty("value", "10");
+
+    // A later reply without settings keeps the form and the unsaved edit.
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    omit = true;
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+  });
+
   test("requires a pause delay", async () => {
     renderConsole(`/orgs/${ACME}/settings/organization`);
     const delay = await screen.findByRole("textbox", {
@@ -6675,5 +7140,57 @@ describe("notification click routing in the router", () => {
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
     expect(events).toEqual([{ ready: true }, { committed: true }]);
+  });
+});
+
+// The two tests run in order: the second one reads what the `afterEach` hook
+// did after the first one.
+describe("console fixture teardown", () => {
+  /** The delay of a cache GC timer with React Query's default `gcTime`. */
+  const GC_DELAY_MS = 5 * 60 * 1_000;
+
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const pendingGcTimers = new Set<unknown>();
+  const clients: QueryClient[] = [];
+
+  beforeAll(() => {
+    globalThis.setTimeout = ((handler: () => void, delay?: number) => {
+      const id = realSetTimeout(handler, delay);
+      if (delay === GC_DELAY_MS) pendingGcTimers.add(id);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      pendingGcTimers.delete(id);
+      realClearTimeout(id);
+    }) as typeof clearTimeout;
+  });
+
+  afterAll(() => {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  });
+
+  test("loads queries with a default and a supplied client", async () => {
+    for (const queryClient of [undefined, testQueryClient()]) {
+      renderConsole(`/orgs/${ACME}/sessions`, { queryClient });
+      await screen.findByRole("list", { name: "Sessions" });
+      clients.push(renderedClient!);
+      cleanup();
+    }
+    expect(clients[0]).not.toBe(clients[1]);
+    for (const client of clients) {
+      expect(client.getQueryCache().getAll().length).toBeGreaterThan(0);
+    }
+    expect(pendingGcTimers.size).toBeGreaterThan(0);
+  });
+
+  test("retains no cache entries or GC timers after teardown", () => {
+    expect(clients).toHaveLength(2);
+    for (const client of clients) {
+      expect(client.getQueryCache().getAll()).toHaveLength(0);
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+    }
+    expect(pendingGcTimers.size).toBe(0);
   });
 });

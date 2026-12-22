@@ -149,6 +149,14 @@ func TestFileReadFIFOLargeDownloadUsesBoundedChunks(t *testing.T) {
 	r := newRunner(t)
 	want := largeFIFOReadSource(r)
 	fifo := makeFIFO(t)
+	// Hold the relay response after its first chunk. A receiver that buffers
+	// the whole transfer before it writes the FIFO cannot deliver the first
+	// chunk while the sender is held.
+	hold := newFakeReadHold(largeFIFOReadPath)
+	t.Cleanup(hold.Release)
+	r.f.mu.Lock()
+	r.f.readHold = hold
+	r.f.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan result, 1)
@@ -165,15 +173,41 @@ func TestFileReadFIFOLargeDownloadUsesBoundedChunks(t *testing.T) {
 	if err := unix.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)
 	}
-	got, err := io.ReadAll(testFIFOReader{ctx: ctx, fd: fd})
+	fifoReader := testFIFOReader{ctx: ctx, fd: fd}
+	first := make([]byte, datapath.MaxFileChunkSize)
+	if _, err := io.ReadFull(fifoReader, first); err != nil {
+		t.Fatalf("read the first chunk from the FIFO while the response is held: %v", err)
+	}
+	select {
+	case <-hold.held:
+	case <-ctx.Done():
+		t.Fatalf("the relay fake never reached the hold after the first chunk: %v", ctx.Err())
+	}
+	select {
+	case <-hold.finished:
+		t.Fatal("the relay response finished before the first chunk reached the FIFO")
+	default:
+	}
+	if !bytes.Equal(first, want[:datapath.MaxFileChunkSize]) {
+		t.Fatal("the first FIFO chunk differs from the source")
+	}
+	hold.Release()
+	rest, err := io.ReadAll(fifoReader)
 	if err != nil {
 		t.Fatalf("drain FIFO through EOF: %v", err)
 	}
+	got := append(first, rest...)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("FIFO contents differ: got %d bytes, want %d", len(got), len(want))
 	}
-	if res := <-done; res.code != 0 {
-		t.Fatalf("read --to FIFO: %+v", res)
+	// EOF shows only that the command closed the FIFO, not that it returned.
+	select {
+	case res := <-done:
+		if res.code != 0 {
+			t.Fatalf("read --to FIFO: %+v", res)
+		}
+	case <-ctx.Done():
+		t.Fatalf("the command did not end after the FIFO reached EOF: %v", ctx.Err())
 	}
 
 	r.f.mu.Lock()

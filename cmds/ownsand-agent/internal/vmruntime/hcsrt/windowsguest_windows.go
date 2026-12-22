@@ -4,13 +4,13 @@ package hcsrt
 
 import (
 	"context"
+	"debug/pe"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -43,30 +43,32 @@ func readWindowsImage(dir string) (images.Metadata, error) {
 	return m, nil
 }
 
-// windowsGuestHostArch is the architecture of this agent process
-// (runtime.GOARCH). Tests replace it to exercise the Arm64 constraint on any
-// host. An x64 agent that runs emulated on an Arm64 host is not detected here.
-var windowsGuestHostArch = runtime.GOARCH
+// windowsHostMachine reports the native machine type of the host. Tests replace
+// it to exercise other hosts.
+var windowsHostMachine = NativeMachine
 
-// windowsGuestHostArchSupported reports whether this host can run a Windows
-// guest. The Windows guest implementation boots only x64 images (the image
-// build rejects any other architecture), so an Arm64 host cannot run it even
-// when the HCS is reachable and an image directory exists.
-func windowsGuestHostArchSupported() bool { return windowsGuestHostArch == "amd64" }
-
-// windowsGuestArchDetail is the text of the Windows image check on a host
-// whose architecture cannot run a Windows guest.
-func windowsGuestArchDetail() string {
-	return fmt.Sprintf("Windows guests need an x64 (amd64) host in this version; this agent runs on %s, so no Windows guest or Windows base image is offered", windowsGuestHostArch)
-}
-
-// checkWindowsGuestHost rejects a Windows guest on a host architecture that
-// cannot run it. Create calls it before any disk preparation.
+// checkWindowsGuestHost rejects a Windows guest on a host that cannot run it.
+// The Windows guest implementation boots only x64 images (the image build
+// rejects any other architecture), so an Arm64 host cannot run it, even for an
+// x64 agent under emulation and even when the HCS is reachable and an image
+// directory exists. A failed probe also rejects the guest; it is an ordinary
+// error, not vmruntime.ErrUnsupported, because the host is unknown. Create
+// calls this before any disk preparation.
 func checkWindowsGuestHost() error {
-	if !windowsGuestHostArchSupported() {
-		return fmt.Errorf("%w: Windows guests need an x64 (amd64) host in this version, not %s", vmruntime.ErrUnsupported, windowsGuestHostArch)
+	machine, err := windowsHostMachine()
+	if err != nil {
+		return fmt.Errorf("hcsrt: detect the native architecture of the Windows host: %w", err)
 	}
-	return nil
+	var host string
+	switch machine {
+	case pe.IMAGE_FILE_MACHINE_AMD64:
+		return nil
+	case pe.IMAGE_FILE_MACHINE_ARM64:
+		host = "arm64"
+	default:
+		host = fmt.Sprintf("machine type %#04x", machine)
+	}
+	return fmt.Errorf("%w: Windows guests need an x64 (amd64) host in this version; this Windows host is %s", vmruntime.ErrUnsupported, host)
 }
 
 // windowsImageState is the result of one probe of the Windows base image.
@@ -202,6 +204,24 @@ func (r *Runtime) prepareWindowsDisk(ctx context.Context, spec vmruntime.Spec, o
 	copied := time.Now()
 	if err := ctx.Err(); err != nil {
 		return vmSpec{}, 0, err
+	}
+	// An imported snapshot supplies disk.vhdx. A differencing disk names its
+	// parent in the file, and opening it without NO_PARENTS would make the
+	// agent open that path (for example a UNC path) with its own account.
+	// Check the type, without opening parents, before anything else opens the
+	// copy.
+	subtype, err := ops.vhdxSubtype(disk)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return vmSpec{}, 0, ctxErr
+	}
+	if err != nil {
+		return vmSpec{}, 0, fmt.Errorf("hcsrt: check the Windows disk type: %w", err)
+	}
+	if st := vhdProviderSubtype(subtype); st != vhdProviderSubtypeFixed && st != vhdProviderSubtypeDynamic {
+		r.logger.Warn("Windows disk type rejected", "sandbox_id", spec.SandboxID, "from_snapshot", spec.Snapshot != nil,
+			"provider_subtype", subtype)
+		return vmSpec{}, 0, fmt.Errorf("%w: the Windows disk must be a fixed or dynamic VHDX, not provider subtype %d",
+			vmruntime.ErrUnsupported, subtype)
 	}
 	size, err := ops.growVHDX(disk, spec.Resources.GetDiskGib()<<30)
 	if ctxErr := ctx.Err(); ctxErr != nil {

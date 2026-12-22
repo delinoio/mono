@@ -17,10 +17,16 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { POLL_INTERVAL_MS } from "./api.ts";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
-import { renderConsole } from "./test-support.tsx";
+import { renderConsole, TEST_SETUP_MS } from "./test-support.tsx";
 
 /** The longest wait for one condition; a loaded CI runner needs more than one second. */
 const WAIT = { timeout: 10_000 };
+
+/** Each terminal-recovery case awaits five request counts in series. */
+const TERMINAL_RECOVERY_TIMEOUT_MS = 5 * WAIT.timeout + TEST_SETUP_MS;
+
+/** Each transient-recovery case awaits three request counts in series. */
+const TRANSIENT_RECOVERY_TIMEOUT_MS = 3 * WAIT.timeout + TEST_SETUP_MS;
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -82,48 +88,56 @@ for (const [name, rpc, path] of [
 ] as const) {
   describe(`${name} polling after a failed refresh`, () => {
     for (const code of TERMINAL_CODES) {
-      test(`stops on ${Code[code]} and resumes when a retry restores the sandbox`, async () => {
-        rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-        const { transport, state } = settlingTransport(rpc);
-        const queryClient = new QueryClient({
-          defaultOptions: { queries: { retry: false } },
-        });
-        renderConsole(path, { transport, queryClient });
-        await waitFor(() => expect(state.calls).toBe(1), WAIT);
+      test(
+        `stops on ${Code[code]} and resumes when a retry restores the sandbox`,
+        async () => {
+          rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+          const { transport, state } = settlingTransport(rpc);
+          const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+          });
+          renderConsole(path, { transport, queryClient });
+          await waitFor(() => expect(state.calls).toBe(1), WAIT);
 
-        // A settling sandbox polls on the interval.
-        await advance(POLL_INTERVAL_MS);
-        await waitFor(() => expect(state.calls).toBe(2), WAIT);
+          // A settling sandbox polls on the interval.
+          await advance(POLL_INTERVAL_MS);
+          await waitFor(() => expect(state.calls).toBe(2), WAIT);
 
-        // The next poll fails terminally and the stale data stays cached.
-        state.code = code;
-        await advance(POLL_INTERVAL_MS);
-        await waitFor(() => expect(state.calls).toBe(3), WAIT);
-        await advance(3 * POLL_INTERVAL_MS);
-        expect(state.calls).toBe(3);
+          // The next poll fails terminally and the stale data stays cached.
+          state.code = code;
+          await advance(POLL_INTERVAL_MS);
+          await waitFor(() => expect(state.calls).toBe(3), WAIT);
+          await advance(3 * POLL_INTERVAL_MS);
+          expect(state.calls).toBe(3);
 
-        // A retry that restores the settling sandbox restores polling.
-        state.code = undefined;
-        await act(async () => {
-          await queryClient.refetchQueries();
-        });
-        await waitFor(() => expect(state.calls).toBe(4), WAIT);
-        await advance(POLL_INTERVAL_MS);
-        await waitFor(() => expect(state.calls).toBe(5), WAIT);
-      }, 20_000);
+          // A retry that restores the settling sandbox restores polling.
+          state.code = undefined;
+          await act(async () => {
+            await queryClient.refetchQueries();
+          });
+          await waitFor(() => expect(state.calls).toBe(4), WAIT);
+          await advance(POLL_INTERVAL_MS);
+          await waitFor(() => expect(state.calls).toBe(5), WAIT);
+        },
+        TERMINAL_RECOVERY_TIMEOUT_MS,
+      );
     }
 
-    test("keeps polling after a transient error", async () => {
-      rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-      const { transport, state } = settlingTransport(rpc);
-      renderConsole(path, { transport });
-      await waitFor(() => expect(state.calls).toBe(1), WAIT);
+    test(
+      "keeps polling after a transient error",
+      async () => {
+        rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        const { transport, state } = settlingTransport(rpc);
+        renderConsole(path, { transport });
+        await waitFor(() => expect(state.calls).toBe(1), WAIT);
 
-      state.code = Code.Unavailable;
-      await advance(POLL_INTERVAL_MS);
-      await waitFor(() => expect(state.calls).toBe(2), WAIT);
-      await advance(POLL_INTERVAL_MS);
-      await waitFor(() => expect(state.calls).toBe(3), WAIT);
-    }, 20_000);
+        state.code = Code.Unavailable;
+        await advance(POLL_INTERVAL_MS);
+        await waitFor(() => expect(state.calls).toBe(2), WAIT);
+        await advance(POLL_INTERVAL_MS);
+        await waitFor(() => expect(state.calls).toBe(3), WAIT);
+      },
+      TRANSIENT_RECOVERY_TIMEOUT_MS,
+    );
   });
 }

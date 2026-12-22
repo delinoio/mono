@@ -136,7 +136,8 @@ func TestConn(t *testing.T) {
 	malformed := append([]error(nil), handler.malformed...)
 	handler.malformed = nil
 	handler.mu.Unlock()
-	if err == nil || len(malformed) != 1 || malformed[0] != err {
+	var reported *ReportedError
+	if !errors.As(err, &reported) || len(malformed) != 1 || malformed[0] != reported.Err {
 		t.Fatalf("%s: Call error = %v, malformed errors = %v", incompleteResponse, err, malformed)
 	}
 
@@ -309,7 +310,9 @@ func TestCallDiscardsReplyBufferedAfterCancellation(t *testing.T) {
 }
 
 func TestBlockedWritesEndWithTheContext(t *testing.T) {
-	agentOut, connIn := io.Pipe()
+	// net.Pipe supports write deadlines, so a reply write cannot outlive the
+	// follow-up deadline if the connection reader stops consuming.
+	agentOut, connIn := net.Pipe()
 	t.Cleanup(func() { _ = agentOut.Close() })
 	t.Cleanup(func() { _ = connIn.Close() })
 	// Nobody reads the agent stdin, so every write blocks.
@@ -386,13 +389,20 @@ func TestBlockedWritesEndWithTheContext(t *testing.T) {
 			t.Fatal("agent did not receive both newline-delimited messages")
 		}
 	}
-	for _, reply := range []string{
+	followUpDeadline, ok := followUpCtx.Deadline()
+	if !ok {
+		t.Fatal("follow-up context has no deadline")
+	}
+	if err := connIn.SetWriteDeadline(followUpDeadline); err != nil {
+		t.Fatalf("set reply write deadline: %v", err)
+	}
+	for i, reply := range []string{
 		`{"jsonrpc":"2.0","id":2,"result":null}`,
 		`{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"bad"}}`,
 		`{"jsonrpc":"2.0","id":"1","error":{"code":-32602,"message":"bad"}}`,
 	} {
 		if _, err := io.WriteString(connIn, reply+"\n"); err != nil {
-			t.Fatalf("send response: %v", err)
+			t.Fatalf("send response %d: %v", i, err)
 		}
 	}
 	_ = connIn.Close()

@@ -57,6 +57,21 @@ async function click(dialog: HTMLElement, name: string) {
   await settle(60);
 }
 
+/** Implicit submission, as the browser does for Enter in a text field. */
+async function pressEnter(dialog: HTMLElement, label: string) {
+  const input = within(dialog).getByRole("textbox", { name: label });
+  await act(async () => {
+    fireEvent.submit(input.closest("form")!);
+  });
+  await settle(60);
+}
+
+function expectFieldError(dialog: HTMLElement, label: string, error: string) {
+  const input = within(dialog).getByRole("textbox", { name: label });
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(within(dialog).getByText(error)).toBeTruthy();
+}
+
 describe("API key name byte limit", () => {
   async function openDialog(transport: Transport) {
     renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
@@ -157,4 +172,83 @@ describe("template name byte limit", () => {
     await type(dialog, "Template name", KOREAN_33);
     expect(within(dialog).queryByText(TOO_LONG)).toBeNull();
   });
+
+  test.each(["", "   "])(
+    "rejects the blank name %j with a field error and no request",
+    async (value) => {
+      const { transport, requests } = recordingTransport();
+      const dialog = await openDialog(transport);
+      await type(dialog, "Template name", value);
+      await click(dialog, "Create template");
+      expectFieldError(dialog, "Template name", "Enter a template name.");
+      expect(requests.CreateTemplate).toBeUndefined();
+      await type(dialog, "Template name", "base");
+      expect(within(dialog).queryByText("Enter a template name.")).toBeNull();
+    },
+  );
+
+  test("rejects a blank name submitted with Enter", async () => {
+    const { transport, requests } = recordingTransport();
+    const dialog = await openDialog(transport);
+    await type(dialog, "Template name", "  ");
+    await pressEnter(dialog, "Template name");
+    expectFieldError(dialog, "Template name", "Enter a template name.");
+    expect(requests.CreateTemplate).toBeUndefined();
+  });
+
+  test("sends a padded name trimmed on Enter", async () => {
+    const { transport, requests } = recordingTransport();
+    const dialog = await openDialog(transport);
+    await type(dialog, "Template name", "  base  ");
+    await pressEnter(dialog, "Template name");
+    expect(requests.CreateTemplate).toHaveLength(1);
+    expect(requests.CreateTemplate![0]).toMatchObject({ name: "base" });
+  });
+});
+
+describe("organization name validation", () => {
+  async function openDialog(transport: Transport) {
+    renderConsole("/", { transport });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Create organization" }),
+      );
+    });
+    await settle(60);
+    return screen.findByRole("dialog", { name: "Create an organization" });
+  }
+
+  test.each(["", "   "])(
+    "rejects the blank name %j with a field error and no request",
+    async (value) => {
+      const { transport, requests } = recordingTransport();
+      const dialog = await openDialog(transport);
+      await type(dialog, "Organization name", value);
+      await click(dialog, "Create");
+      expectFieldError(
+        dialog,
+        "Organization name",
+        "Enter an organization name.",
+      );
+      expect(requests.CreateOrganization).toBeUndefined();
+      await pressEnter(dialog, "Organization name");
+      expect(requests.CreateOrganization).toBeUndefined();
+    },
+  );
+
+  test.each(["click", "enter"])(
+    "sends a padded name trimmed (%s)",
+    async (how) => {
+      const { transport, requests } = recordingTransport();
+      const dialog = await openDialog(transport);
+      await type(dialog, "Organization name", "  Initech  ");
+      if (how === "click") await click(dialog, "Create");
+      else await pressEnter(dialog, "Organization name");
+      expect(requests.CreateOrganization).toHaveLength(1);
+      expect(requests.CreateOrganization![0]).toMatchObject({
+        name: "Initech",
+      });
+    },
+  );
 });

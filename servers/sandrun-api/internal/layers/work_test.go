@@ -1067,6 +1067,27 @@ func renameWarmProfile(t *testing.T, w *workWorld, profileID string) {
 	}
 }
 
+// profileRunnerCountCtx counts the runners of a profile in a state under ctx.
+// A poll passes the observation context so a blocked connection checkout or
+// SQL read returns an error when the wait deadline ends.
+func profileRunnerCountCtx(ctx context.Context, w *workWorld, profileID string, state sandrunv1.RunnerState) (int, error) {
+	var n int
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1 AND state = $2", profileID, int16(state)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting %s runners of profile %s: %w", state, profileID, err)
+	}
+	return n, nil
+}
+
+// profileWarmFailuresCtx reads the warm failure count of a profile under ctx.
+func profileWarmFailuresCtx(ctx context.Context, w *workWorld, profileID string) (int, error) {
+	var failures int
+	if err := w.env.DB.Pool.QueryRow(ctx,
+		"SELECT warm_failures FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&failures); err != nil {
+		return 0, fmt.Errorf("reading warm failures of profile %s: %w", profileID, err)
+	}
+	return failures, nil
+}
+
 func profileRunnerCount(t *testing.T, w *workWorld, profileID string, state sandrunv1.RunnerState) int {
 	t.Helper()
 	var n int
@@ -1198,7 +1219,7 @@ func TestWorkService(t *testing.T) {
 
 	// Pagination with ended requests: open first, then ended.
 	all, err := owner.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true, PageSize: 2}))
-	if err != nil || len(all.Msg.GetRequests()) != 2 || all.Msg.GetNextPageToken() != requestPageToken("o1:2") {
+	if err != nil || len(all.Msg.GetRequests()) != 2 || all.Msg.GetNextPageToken() == "" {
 		t.Fatalf("page 1 %v %v", all, err)
 	}
 	page2, err := owner.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: w.org.ID, IncludeEnded: true, PageSize: 2, PageToken: all.Msg.GetNextPageToken()}))
@@ -1374,12 +1395,32 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 			requestPage{nil, ""},
 		)
 	}
-	// Every state: the open rows in queue order, then all ended rows newest first.
+	// Every state: the open rows in queue order, then all ended rows newest
+	// first. The token carries the sort key of the last row in either part.
+	mixedOpen := func(id string) string {
+		return requestPageToken(fmt.Sprintf("m1:o,%d,%s,%s", priority, queuedAt.UTC().Format(time.RFC3339Nano), id))
+	}
+	mixedEnded := func(id string, endAfter time.Duration) string {
+		return requestPageToken(fmt.Sprintf("m1:e,%s,%s", queuedAt.Add(endAfter).UTC().Format(time.RFC3339Nano), id))
+	}
 	walk("IncludeEnded all states", &sandrunv1.ListRequestsRequest{PageSize: 5, IncludeEnded: true},
-		requestPage{open[:5], requestPageToken("o1:5")},
-		requestPage{[]string{runningID, endedID, failedID, canceledNewID, expiredID}, requestPageToken("o1:10")},
+		requestPage{open[:5], mixedOpen(open[4])},
+		requestPage{[]string{runningID, endedID, failedID, canceledNewID, expiredID}, mixedEnded(expiredID, 2*time.Second)},
 		requestPage{[]string{canceledOldID}, ""},
 	)
+	walk("explicit open and ended states", &sandrunv1.ListRequestsRequest{PageSize: 3, States: []sandrunv1.RequestState{queued, ended}},
+		requestPage{ids[:3], mixedOpen(ids[2])},
+		requestPage{[]string{ids[3], canceledNewID, canceledOldID}, mixedEnded(canceledOldID, time.Second)},
+		requestPage{nil, ""},
+	)
+	// An existing offset token keeps its offset traversal on a mixed list.
+	walk("legacy offset on a mixed list", &sandrunv1.ListRequestsRequest{PageSize: 100, IncludeEnded: true},
+		requestPage{append(slices.Clone(open), endedID, failedID, canceledNewID, expiredID, canceledOldID), ""},
+	)
+	legacyMixed := &sandrunv1.ListRequestsRequest{PageSize: 2, IncludeEnded: true, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:5")}
+	if got := listRequestPage(t, env, org, legacyMixed, []string{runningID, endedID}); got != requestPageToken("o1:7") {
+		t.Fatalf("legacy mixed continuation returned token %q, want offset 7", got)
+	}
 
 	req := &sandrunv1.ListRequestsRequest{PageSize: 1, RunnerProfileId: profileID, Kind: kind, PageToken: requestPageToken("o1:2")}
 	if got := listRequestPage(t, env, org, req, open[2:3]); got != requestPageToken("o1:3") {
@@ -1387,6 +1428,7 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 	}
 	req.PageToken = ""
 	queueToken := listRequestPage(t, env, org, req, open[:1])
+	mixedToken := mixedOpen(open[0])
 	for _, tc := range []struct {
 		name         string
 		token        string
@@ -1403,11 +1445,64 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 		{name: "all states", token: queueToken, includeEnded: true},
 		{name: "explicit ended state", token: queueToken, states: []sandrunv1.RequestState{ended}},
 		{name: "active and ended states", token: queueToken, states: []sandrunv1.RequestState{queued, ended}},
+		{name: "mixed token on an active list", token: mixedToken},
+		{name: "mixed token on an ended list", token: mixedToken, states: []sandrunv1.RequestState{ended}},
+		{name: "mixed token without a section", token: requestPageToken("m1:"), includeEnded: true},
+		{name: "mixed token with an unknown section", token: requestPageToken("m1:x,2026-01-01T00:00:00Z," + open[0]), includeEnded: true},
+		{name: "mixed open token with a bad priority", token: requestPageToken("m1:o,x,2026-01-01T00:00:00Z," + open[0]), includeEnded: true},
+		{name: "mixed open token with a bad time", token: requestPageToken("m1:o,2,x," + open[0]), includeEnded: true},
+		{name: "mixed ended token with a bad time", token: requestPageToken("m1:e,x," + open[0]), includeEnded: true},
+		{name: "mixed ended token with a bad ID", token: requestPageToken("m1:e,2026-01-01T00:00:00Z,x"), includeEnded: true},
+		{name: "mixed ended token with an extra field", token: requestPageToken("m1:e,2026-01-01T00:00:00Z," + open[0] + ",x"), includeEnded: true},
 	} {
 		_, err := env.User(org.Member).Work.ListRequests(t.Context(), connect.NewRequest(&sandrunv1.ListRequestsRequest{
 			OrganizationId: org.ID, PageToken: tc.token, IncludeEnded: tc.includeEnded, States: tc.states,
 		}))
 		wantCode(t, tc.name, err, connect.CodeInvalidArgument)
+	}
+}
+
+// TestWorkServiceRequestMixedHistoryBoundary ends a returned request between
+// two pages of a list with open and ended requests. The open request that the
+// first page did not return must stay reachable.
+func TestWorkServiceRequestMixedHistoryBoundary(t *testing.T) {
+	t.Parallel()
+	for _, cancelAt := range []int{0, 49} {
+		t.Run(fmt.Sprintf("cancel row %d", cancelAt+1), func(t *testing.T) {
+			t.Parallel()
+			var services layers.Layers
+			env := testenv.New(t, testenv.WithLayers(ownsandfake.New(), &services))
+			org := env.NewOrg("history")
+			queuedAt := env.Clock.Now().Truncate(time.Second)
+			profileID := "0193b000-0000-7000-8000-000000000100"
+			const (
+				kind     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
+				priority = sandrunv1.Priority_PRIORITY_NORMAL
+			)
+			ids := make([]string, 51)
+			for i := range ids {
+				ids[i] = seedListRequest(t, env, org.ID, profileID, i+1, kind, priority, queuedAt)
+			}
+			oldID := seedListRequestState(t, env, org.ID, profileID, 100, kind, priority, queuedAt,
+				sandrunv1.RequestState_REQUEST_STATE_ENDED, ptr(queuedAt.Add(-time.Hour)))
+
+			first := listRequestPage(t, env, org, &sandrunv1.ListRequestsRequest{IncludeEnded: true}, ids[:50])
+			if first == "" {
+				t.Fatal("first page has no continuation")
+			}
+			_, err := env.User(org.Admin).Work.CancelRequest(t.Context(), connect.NewRequest(&sandrunv1.CancelRequestRequest{
+				OrganizationId: org.ID, RequestId: ids[cancelAt],
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The canceled request is shown again with its terminal state.
+			next := listRequestPage(t, env, org, &sandrunv1.ListRequestsRequest{IncludeEnded: true, PageToken: first},
+				[]string{ids[50], ids[cancelAt], oldID})
+			if next != "" {
+				t.Fatalf("next token = %q, want none", next)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import {
   expectTransportInterruption,
   expectUnacceptedStreamEnd,
   expectWindowExhausted,
+  windowRetries,
   totalBackoffMs,
 } from "./recovery-assert.ts";
 
@@ -53,6 +54,15 @@ describe("expectTransportInterruption", () => {
   test("rejects another Connect error", () => {
     const error = new ConnectError("gone", Code.Unavailable);
     expect(() => expectTransportInterruption(error)).toThrow();
+  });
+});
+
+describe("windowRetries", () => {
+  test("is the retry count at which the window is exhausted", () => {
+    const retries = windowRetries();
+    expect(() =>
+      expectWindowExhausted(totalBackoffMs(retries), retries),
+    ).not.toThrow();
   });
 });
 

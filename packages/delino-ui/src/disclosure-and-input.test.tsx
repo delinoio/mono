@@ -13,7 +13,8 @@ import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
 import { createRef } from "react";
 import type * as React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
   Accordion,
   AccordionHeadingLevel,
@@ -173,6 +174,276 @@ describe("Accordion", () => {
     expect(returns.getAttribute("aria-expanded")).toBe("true");
     expect(shipping.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("Return items within 30 days.")).toBeTruthy();
+  });
+
+  /** An accordion with the two items of `Example`, for the open-value tests. */
+  function TwoItems(props: React.ComponentProps<typeof Accordion>) {
+    return (
+      <Accordion {...props}>
+        <AccordionItem value="shipping" title="Shipping">
+          Orders arrive in five days.
+        </AccordionItem>
+        <AccordionItem value="returns" title="Returns">
+          Return items within 30 days.
+        </AccordionItem>
+      </Accordion>
+    );
+  }
+
+  const SHIPPING_PANEL = "Orders arrive in five days.";
+  const RETURNS_PANEL = "Return items within 30 days.";
+  const singleModeCases: Array<
+    [string, "value" | "defaultValue", { multiple?: false }]
+  > = [
+    ["defaultValue with multiple omitted", "defaultValue", {}],
+    ["defaultValue with multiple false", "defaultValue", { multiple: false }],
+    ["value with multiple omitted", "value", {}],
+    ["value with multiple false", "value", { multiple: false }],
+  ];
+
+  describe.each(singleModeCases)(
+    "single mode with %s and two open values",
+    (_name, prop, extra) => {
+      const props = { ...extra, [prop]: ["shipping", "returns"] };
+
+      test("opens only the first item when mounted", () => {
+        render(<TwoItems {...props} />);
+
+        expect(
+          screen
+            .getByRole("button", { name: "Shipping" })
+            .getAttribute("aria-expanded"),
+        ).toBe("true");
+        expect(
+          screen
+            .getByRole("button", { name: "Returns" })
+            .getAttribute("aria-expanded"),
+        ).toBe("false");
+        expect(screen.getByText(SHIPPING_PANEL)).toBeTruthy();
+        expect(screen.queryByText(RETURNS_PANEL)).toBeNull();
+      });
+
+      test("opens only the first item in server markup", () => {
+        const markup = renderToStaticMarkup(<TwoItems {...props} />);
+
+        expect(markup.match(/aria-expanded="true"/g)?.length).toBe(1);
+        expect(markup).toContain(SHIPPING_PANEL);
+        expect(markup).not.toContain(RETURNS_PANEL);
+      });
+    },
+  );
+
+  test("opens both items in multiple mode", () => {
+    render(<TwoItems multiple defaultValue={["shipping", "returns"]} />);
+
+    expect(
+      screen
+        .getByRole("button", { name: "Shipping" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Returns" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(screen.getByText(SHIPPING_PANEL)).toBeTruthy();
+    expect(screen.getByText(RETURNS_PANEL)).toBeTruthy();
+
+    const markup = renderToStaticMarkup(
+      <TwoItems multiple value={["shipping", "returns"]} />,
+    );
+    expect(markup.match(/aria-expanded="true"/g)?.length).toBe(2);
+  });
+
+  test("keeps the first value of a controlled update in single mode", () => {
+    const onValueChange = rs.fn();
+    const { rerender } = render(
+      <TwoItems value={["shipping"]} onValueChange={onValueChange} />,
+    );
+    const shipping = screen.getByRole("button", { name: "Shipping" });
+    const returns = screen.getByRole("button", { name: "Returns" });
+    expect(shipping.getAttribute("aria-expanded")).toBe("true");
+    expect(returns.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(
+      <TwoItems
+        value={["returns", "shipping"]}
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(returns.getAttribute("aria-expanded")).toBe("true");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+
+    rerender(<TwoItems value={[]} onValueChange={onValueChange} />);
+    expect(returns.getAttribute("aria-expanded")).toBe("false");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+    // Normalizing a prop is not a user change, so it reports nothing.
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  test("reports the clicked item after a normalized default", async () => {
+    const onValueChange = rs.fn();
+    render(
+      <TwoItems
+        defaultValue={["shipping", "returns"]}
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    const shipping = screen.getByRole("button", { name: "Shipping" });
+    const returns = screen.getByRole("button", { name: "Returns" });
+    await act(async () => {
+      fireEvent.click(returns);
+    });
+    expect(returns.getAttribute("aria-expanded")).toBe("true");
+    expect(shipping.getAttribute("aria-expanded")).toBe("false");
+    expect(onValueChange).toHaveBeenCalledTimes(1);
+    expect(onValueChange.mock.calls[0]?.[0]).toEqual(["returns"]);
+  });
+
+  /** What one trigger and its panel report in the page. */
+  type TriggerLink = {
+    controls: string | null;
+    expanded: string | null;
+    panelId: string | null;
+    labelledBy: string | null;
+  };
+
+  /**
+   * Reads, for each trigger, its `aria-controls` and `aria-expanded` values and
+   * the ID and `aria-labelledby` value of the panel that names it as its label.
+   */
+  function readLinks(container: Element) {
+    const links: Record<string, TriggerLink> = {};
+    for (const trigger of container.querySelectorAll("button")) {
+      const panel = container.querySelector(
+        `[aria-labelledby="${trigger.id}"]`,
+      );
+      links[trigger.textContent ?? ""] = {
+        controls: trigger.getAttribute("aria-controls"),
+        expanded: trigger.getAttribute("aria-expanded"),
+        panelId: panel?.getAttribute("id") ?? null,
+        labelledBy: panel?.getAttribute("aria-labelledby") ?? null,
+      };
+    }
+    return links;
+  }
+
+  /** Renders the server markup into a container and hydrates it. */
+  async function hydrateServerMarkup(
+    props: React.ComponentProps<typeof Accordion>,
+  ) {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    container.innerHTML = renderToString(<TwoItems {...props} />);
+    const before = readLinks(container);
+    const onRecoverableError = rs.fn();
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => {
+      root = hydrateRoot(container, <TwoItems {...props} />, {
+        onRecoverableError,
+      });
+    });
+    return {
+      container,
+      before,
+      onRecoverableError,
+      unmount: () => {
+        act(() => root.unmount());
+        container.remove();
+      },
+    };
+  }
+
+  const serverLinkCases: Array<
+    [
+      string,
+      React.ComponentProps<typeof Accordion>,
+      { shipping: boolean; returns: boolean },
+    ]
+  > = [
+    [
+      "an open item",
+      { defaultValue: ["shipping"] },
+      { shipping: true, returns: false },
+    ],
+    ["keepMounted", { keepMounted: true }, { shipping: true, returns: true }],
+    [
+      "hiddenUntilFound",
+      { hiddenUntilFound: true },
+      { shipping: true, returns: true },
+    ],
+  ];
+
+  describe.each(serverLinkCases)(
+    "server markup with %s",
+    (_name, props, present) => {
+      test("links each trigger to its present panel", () => {
+        const container = document.createElement("div");
+        container.innerHTML = renderToString(<TwoItems {...props} />);
+        const links = readLinks(container);
+
+        for (const [title, hasPanel] of Object.entries({
+          Shipping: present.shipping,
+          Returns: present.returns,
+        })) {
+          const link = links[title];
+          if (hasPanel) {
+            expect(link?.panelId).toBeTruthy();
+            expect(link?.controls).toBe(link?.panelId);
+          } else {
+            expect(link?.panelId).toBeNull();
+            expect(link?.controls).toBeNull();
+          }
+        }
+      });
+
+      test("keeps the links and the expanded state through hydration", async () => {
+        const hydrated = await hydrateServerMarkup(props);
+        try {
+          expect(hydrated.onRecoverableError).not.toHaveBeenCalled();
+          expect(readLinks(hydrated.container)).toEqual(hydrated.before);
+        } finally {
+          hydrated.unmount();
+        }
+      });
+    },
+  );
+
+  test("follows the panel after hydration when nothing is kept mounted", async () => {
+    const hydrated = await hydrateServerMarkup({});
+    try {
+      expect(hydrated.onRecoverableError).not.toHaveBeenCalled();
+      for (const link of Object.values(hydrated.before)) {
+        expect(link.panelId).toBeNull();
+        expect(link.controls).toBeNull();
+      }
+
+      const shipping = hydrated.container.querySelector("button");
+      expect(shipping?.textContent).toBe("Shipping");
+      await act(async () => {
+        fireEvent.click(shipping!);
+      });
+      const opened = readLinks(hydrated.container).Shipping;
+      expect(opened?.expanded).toBe("true");
+      expect(opened?.panelId).toBeTruthy();
+      expect(opened?.controls).toBe(opened?.panelId);
+      expect(readLinks(hydrated.container).Returns?.controls).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(shipping!);
+      });
+      // The panel stays until its exit ends, then the reference goes with it.
+      await waitFor(() => {
+        const closed = readLinks(hydrated.container).Shipping;
+        expect(closed?.panelId).toBeNull();
+        expect(closed?.controls).toBeNull();
+      });
+      expect(shipping?.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      hydrated.unmount();
+    }
   });
 });
 
@@ -2855,6 +3126,95 @@ describe("SegmentedControl", () => {
     expect(list.getAttribute("aria-checked")).toBe("false");
   });
 
+  // The patched UI SDK radio handler must not run implicit form submission
+  // from a focused item once its group is disabled.
+  describe("Enter in a form", () => {
+    function Fixture({
+      disabled,
+      onSubmit,
+    }: {
+      disabled: boolean;
+      onSubmit: () => void;
+    }) {
+      return (
+        <form
+          aria-label="View form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit();
+          }}
+        >
+          <SegmentedControl
+            aria-label="View"
+            name="view"
+            defaultValue="list"
+            disabled={disabled}
+          >
+            <SegmentedControlItem value="list">List</SegmentedControlItem>
+            <SegmentedControlItem value="grid">Grid</SegmentedControlItem>
+          </SegmentedControl>
+          <button type="submit">Save</button>
+        </form>
+      );
+    }
+
+    const pressEnter = async (target: HTMLElement) => {
+      await act(async () => {
+        fireEvent.keyDown(target, { key: "Enter" });
+      });
+    };
+
+    test("submits once when enabled and never when the group is disabled", async () => {
+      const onSubmit = rs.fn();
+      const { rerender } = render(
+        <Fixture disabled={false} onSubmit={onSubmit} />,
+      );
+      const form = screen.getByRole("form", { name: "View form" });
+      const list = screen.getByRole("radio", { name: "List" });
+      const grid = screen.getByRole("radio", { name: "Grid" });
+
+      list.focus();
+      await act(async () => {
+        fireEvent.keyDown(list, { key: "ArrowRight" });
+      });
+      expect(grid.getAttribute("aria-checked")).toBe("true");
+      expect(new FormData(form as HTMLFormElement).getAll("view")).toEqual([
+        "grid",
+      ]);
+      await pressEnter(screen.getByRole("radio", { name: "Grid" }));
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+
+      // Return the selection and focus to List, then disable the group while
+      // List keeps focus.
+      onSubmit.mockClear();
+      await act(async () => {
+        fireEvent.keyDown(grid, { key: "ArrowLeft" });
+      });
+      const focused = screen.getByRole("radio", { name: "List" });
+      focused.focus();
+      rerender(<Fixture disabled={true} onSubmit={onSubmit} />);
+      await act(async () => {});
+      const disabledList = screen.getByRole("radio", { name: "List" });
+      expect(document.activeElement).toBe(disabledList);
+      expect(disabledList.getAttribute("aria-disabled")).toBe("true");
+      expect(disabledList.getAttribute("tabindex")).toBe("-1");
+      expect(Array.from(new FormData(form as HTMLFormElement))).toEqual([]);
+      await pressEnter(disabledList);
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      // Enabling the group again restores Enter submission.
+      rerender(<Fixture disabled={false} onSubmit={onSubmit} />);
+      await act(async () => {});
+      const reenabled = screen.getByRole("radio", { name: "List" });
+      reenabled.focus();
+      await pressEnter(reenabled);
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(new FormData(form as HTMLFormElement).getAll("view")).toEqual([
+        "list",
+      ]);
+    });
+  });
+
   // happy-dom does not compute the cascade, so this checks the stylesheet
   // text. Reset the optional UI SDK borders to keep the track and indicator
   // sizes when the selection uses an inset shadow.
@@ -3209,6 +3569,24 @@ describe("Skeleton", () => {
       expect(skeleton.getAttribute("aria-hidden")).toBe("true");
       expect(skeleton.getAttribute("data-testid")).not.toBeNull();
     }
+  });
+
+  test("stays out of the tab order when a caller passes tabIndex", () => {
+    // The type rejects `tabIndex`; an untyped spread still reaches the render.
+    const untypedProps: Record<string, unknown> = {
+      tabIndex: 0,
+      "data-testid": "loading",
+    };
+    const { container } = render(
+      <Skeleton width="120px" circle {...untypedProps} />,
+    );
+
+    const skeleton = container.firstElementChild as HTMLElement;
+    expect(skeleton.hasAttribute("tabindex")).toBe(false);
+    expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+    expect(skeleton.getAttribute("data-testid")).toBe("loading");
+    expect(skeleton.style.width).toBe("120px");
+    expect(skeleton.hasAttribute("data-circle")).toBe(true);
   });
 
   test("draws a 1em circle when a circle has no dimension", () => {

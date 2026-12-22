@@ -53,23 +53,45 @@ export class TokenRefreshError extends Error {
 }
 
 /**
+ * Reads the HTTP status of the response that the SDK error keeps in `cause`.
+ * Read it defensively: the value must be an object with a numeric `status`.
+ */
+function responseStatus(cause: unknown): number | undefined {
+  if (typeof cause !== "object" || cause === null) return undefined;
+  const { status } = cause as { status?: unknown };
+  return typeof status === "number" ? status : undefined;
+}
+
+/** Throttling (429) and server errors (5xx) can succeed on a later request. */
+function isTransientHttpStatus(status: number | undefined): boolean {
+  return (
+    status !== undefined && (status === 429 || (status >= 500 && status <= 599))
+  );
+}
+
+/**
  * Tells a transient token refresh failure from an ended session. The SDK
- * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
- * `AbortError` or `TimeoutError` when the request times out, and with a
- * `LogtoRequestError` whose code is `http_error_<status>` or `rate_limited`
- * for a response without an OAuth error body. Server errors and rate limits
- * are transient. A missing refresh token (`LogtoClientError`) and an OAuth
- * rejection such as `invalid_grant` mean that the session ended.
+ * rejects with a `TypeError` when `fetch` cannot reach the provider and with an
+ * `AbortError` or `TimeoutError` when the request times out. For a response
+ * that is not OK it rejects with a `LogtoRequestError`, or with a `LogtoError`
+ * when the body is JSON without a string `code` and `message`, such as an
+ * OAuth `{error}` body. Both keep the response in `cause` (the pinned SDK patch
+ * adds it to `LogtoError`), so the HTTP status decides: a rate limit (429) and
+ * a server error (5xx) are transient, whatever the body says. A plain-text
+ * answer also has the code `rate_limited` or `http_error_<status>`. A missing
+ * refresh token (`LogtoClientError`) and an OAuth rejection such as
+ * `invalid_grant` (HTTP 400 or 401) mean that the session ended.
  */
 export function isTransientTokenError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   // `@logto/react` does not export the SDK's error guard, so match the
-  // documented error name. Replace this with the guard when it is exported.
-  if (error.name === "LogtoRequestError") {
+  // documented error names. Replace this with the guard when it is exported.
+  if (error.name === "LogtoRequestError" || error.name === "LogtoError") {
     const { code } = error as Error & { code?: unknown };
     return (
       code === "rate_limited" ||
-      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code)) ||
+      isTransientHttpStatus(responseStatus(error.cause))
     );
   }
   return (
@@ -125,17 +147,20 @@ export enum SignInSessionState {
 export function logtoSignInSessionState(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage?: Pick<Storage, "getItem">,
 ): SignInSessionState {
   let stored: string | null;
   try {
+    // A denied `window.sessionStorage` getter or key read throws. The SDK
+    // hook would reject on it too, so classify it as unreadable, not idle.
+    const store = storage ?? window.sessionStorage;
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      store.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      store.getItem(key) ??
       null;
   } catch {
-    return SignInSessionState.None;
+    return SignInSessionState.Invalid;
   }
   if (stored === null || stored === "") return SignInSessionState.None;
   let session: unknown;
@@ -161,14 +186,6 @@ export function logtoSignInSessionState(
   return redirectUri === `${location.origin}${location.pathname}`
     ? SignInSessionState.Pending
     : SignInSessionState.None;
-}
-
-function browserSessionStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 const SIGN_IN_DESTINATION_KEY = "sandcrew.sign-in-destination";

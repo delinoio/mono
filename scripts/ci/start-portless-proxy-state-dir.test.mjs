@@ -40,6 +40,9 @@ const stubProxyPid = 12345;
 // The version check reads the proxy command with `ps`, which Windows lacks.
 const psSkip =
   process.platform === "win32" ? "needs POSIX proxy lookup" : false;
+const windowsOnly = {
+  skip: process.platform !== "win32" && "covers the Windows netstat lookup",
+};
 
 // A fake portless CLI that records its arguments, cwd and state override.
 const fakeCli = `
@@ -240,6 +243,8 @@ function run(
     portless,
     proxyStatus = 0,
     probe = "refused",
+    netstat = {},
+    stubProbe = true,
     mode,
     psOptions,
     infisical,
@@ -264,6 +269,7 @@ function run(
     FAKE_PORTLESS_PROBE: JSON.stringify(
       typeof probe === "string" ? { 443: probe } : probe,
     ),
+    FAKE_PORTLESS_NETSTAT: JSON.stringify(netstat),
     ...mode,
     ...ps.env,
   };
@@ -271,7 +277,11 @@ function run(
   if (stateDir !== undefined) env.PORTLESS_STATE_DIR = stateDir;
   const result = spawnSync(
     process.execPath,
-    [...probeImportArgs(dir), join(dir, "scripts", "dev", script), ...args],
+    [
+      ...(stubProbe ? probeImportArgs(dir) : []),
+      join(dir, "scripts", "dev", script),
+      ...args,
+    ],
     { encoding: "utf8", env, cwd: dir },
   );
   const calls = existsSync(record)
@@ -693,34 +703,30 @@ test("root dev forwards both explicit concurrency spellings", (t) => {
   }
 });
 
-test(
-  "root dev rejects a Portless listener with no matching default state",
-  { skip: psSkip },
-  async (t) => {
-    for (const stateDir of [undefined, ""]) {
-      await t.test(
-        stateDir === undefined ? "unset override" : "empty override",
-        (t) => {
-          const { dir } = fixture(t);
-          const result = run(dir, {
-            stateDir,
-            script: launcher,
-            probe: "portless",
-          });
-          assert.equal(result.status, 1, result.stderr);
-          assert.deepEqual(result.calls, []);
-          assert.deepEqual(JSON.parse(result.stderr), {
-            event: "portless_proxy_state_mismatch",
-            address: "127.0.0.1",
-            port: 443,
-            expectedStateDir: join(dir, ".portless"),
-            hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, then rerun `pnpm dev`.",
-          });
-        },
-      );
-    }
-  },
-);
+test("root dev rejects a Portless listener with no matching default state", async (t) => {
+  for (const stateDir of [undefined, ""]) {
+    await t.test(
+      stateDir === undefined ? "unset override" : "empty override",
+      (t) => {
+        const { dir } = fixture(t);
+        const result = run(dir, {
+          stateDir,
+          script: launcher,
+          probe: "portless",
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.deepEqual(result.calls, []);
+        assert.deepEqual(JSON.parse(result.stderr), {
+          event: "portless_proxy_state_mismatch",
+          address: "127.0.0.1",
+          port: 443,
+          expectedStateDir: join(dir, ".portless"),
+          hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, then rerun `pnpm dev`.",
+        });
+      },
+    );
+  }
+});
 
 test(
   "root dev ignores PID files from writable or linked default state",
@@ -890,55 +896,51 @@ function assertCustomStateRejection(result, { port, stateDir }) {
   return error;
 }
 
-test(
-  "root dev rejects a Portless proxy that the custom state does not record",
-  { skip: psSkip },
-  async (t) => {
-    for (const { name, mode, modePort } of customStateModes) {
-      for (const record of ["no state", "other port", "stale start time"]) {
-        await t.test(`${name}, ${record}`, (t) => {
-          const { dir } = fixture(t);
-          const stateDir = join(dir, "state");
-          let pid = null;
-          if (record === "no state") {
-            mkdirSync(stateDir, { mode: 0o700 });
-          } else {
-            ({ pid } = recordLiveProxy(
-              t,
-              stateDir,
-              record === "other port" ? 15443 : modePort,
-              record === "stale start time" ? "stale" : undefined,
-            ));
-          }
-          const before =
-            pid === null
-              ? null
-              : readFileSync(join(stateDir, "proxy.pid"), "utf8");
-          const result = run(dir, {
-            script: launcher,
+test("root dev rejects a Portless proxy that the custom state does not record", async (t) => {
+  for (const { name, mode, modePort } of customStateModes) {
+    for (const record of ["no state", "other port", "stale start time"]) {
+      await t.test(`${name}, ${record}`, (t) => {
+        const { dir } = fixture(t);
+        const stateDir = join(dir, "state");
+        let pid = null;
+        if (record === "no state") {
+          mkdirSync(stateDir, { mode: 0o700 });
+        } else {
+          ({ pid } = recordLiveProxy(
+            t,
             stateDir,
-            mode,
-            probe: { [modePort]: "portless" },
-            psOptions: pid === null ? undefined : { pid },
-          });
-          const error = assertCustomStateRejection(result, {
-            port: modePort,
-            stateDir,
-          });
-          assert.match(error.reason, /does not match the state directory/);
-          // The listener and its recorded state stay untouched.
-          if (pid !== null) {
-            assert.equal(
-              readFileSync(join(stateDir, "proxy.pid"), "utf8"),
-              before,
-            );
-            assert.doesNotThrow(() => process.kill(pid, 0));
-          }
+            record === "other port" ? 15443 : modePort,
+            record === "stale start time" ? "stale" : undefined,
+          ));
+        }
+        const before =
+          pid === null
+            ? null
+            : readFileSync(join(stateDir, "proxy.pid"), "utf8");
+        const result = run(dir, {
+          script: launcher,
+          stateDir,
+          mode,
+          probe: { [modePort]: "portless" },
+          psOptions: pid === null ? undefined : { pid },
         });
-      }
+        const error = assertCustomStateRejection(result, {
+          port: modePort,
+          stateDir,
+        });
+        assert.match(error.reason, /does not match the state directory/);
+        // The listener and its recorded state stay untouched.
+        if (pid !== null) {
+          assert.equal(
+            readFileSync(join(stateDir, "proxy.pid"), "utf8"),
+            before,
+          );
+          assert.doesNotThrow(() => process.kill(pid, 0));
+        }
+      });
     }
-  },
-);
+  }
+});
 
 test(
   "root dev reuses a Portless proxy that the custom state records",
@@ -1768,3 +1770,217 @@ for (const { signal, group } of [
     },
   );
 }
+
+// Records a proxy as Portless does on Windows: no process start time.
+function recordWindowsProxy(stateDir, port, pid = stubProxyPid) {
+  writeProxyPid(stateDir, pid);
+  writeFileSync(join(stateDir, "proxy.port"), String(port));
+}
+
+function assertReuse(result, { appDir, siblingDir }, stateDir) {
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+  assert.deepEqual(result.calls, [
+    ...startOnly(appDir, stateDir),
+    ...appCalls(appDir, siblingDir, stateDir),
+  ]);
+}
+
+test(
+  "root dev reuses a custom-state proxy whose listening PID is recorded",
+  windowsOnly,
+  async (t) => {
+    for (const { name, mode, modePort } of customStateModes) {
+      for (const address of ["127.0.0.1", "0.0.0.0"]) {
+        await t.test(`${name} on ${address}`, (t) => {
+          const repo = fixture(t);
+          const stateDir = join(repo.dir, "state");
+          recordWindowsProxy(stateDir, modePort);
+          const result = run(repo.dir, {
+            script: launcher,
+            stateDir,
+            mode,
+            probe: { [modePort]: "portless" },
+            netstat: { [`${address}:${modePort}`]: stubProxyPid },
+          });
+          assertReuse(result, repo, stateDir);
+        });
+      }
+    }
+  },
+);
+
+test(
+  "root dev rejects a custom-state proxy that another process serves",
+  windowsOnly,
+  async (t) => {
+    for (const [name, netstat] of [
+      ["another listening PID", { "127.0.0.1:443": 777 }],
+      ["no listening row", {}],
+      [
+        "another process on 127.0.0.1 ahead of the recorded one",
+        { "127.0.0.1:443": 777, "0.0.0.0:443": stubProxyPid },
+      ],
+    ]) {
+      await t.test(name, (t) => {
+        const { dir } = fixture(t);
+        const stateDir = join(dir, "state");
+        recordWindowsProxy(stateDir, 443);
+        const result = run(dir, {
+          script: launcher,
+          stateDir,
+          probe: "portless",
+          netstat,
+        });
+        assertCustomStateRejection(result, { port: 443, stateDir });
+        assert.equal(
+          readFileSync(join(stateDir, "proxy.pid"), "utf8"),
+          String(stubProxyPid),
+        );
+        assert.equal(readFileSync(join(stateDir, "proxy.port"), "utf8"), "443");
+      });
+    }
+  },
+);
+
+test("root dev fails closed when netstat fails", windowsOnly, (t) => {
+  const { dir } = fixture(t);
+  recordWindowsProxy(join(dir, ".portless"), 443);
+  const result = run(dir, {
+    script: launcher,
+    probe: "portless",
+    netstat: "failing",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(
+    result.stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).event),
+    ["portless_proxy_listener_lookup_failed", "portless_proxy_state_mismatch"],
+  );
+});
+
+test(
+  "root dev reuses a default-state proxy whose listening PID is recorded",
+  windowsOnly,
+  async (t) => {
+    for (const { name, port, probe } of [
+      { name: "on port 443", port: 443, probe: "portless" },
+      {
+        name: "on port 80 next to an unrelated Portless on port 443",
+        port: 80,
+        probe: { 80: "portless", 443: "portless" },
+      },
+    ]) {
+      await t.test(name, (t) => {
+        const repo = fixture(t);
+        recordWindowsProxy(join(repo.dir, ".portless"), port);
+        const result = run(repo.dir, {
+          script: launcher,
+          probe,
+          netstat: { [`127.0.0.1:${port}`]: stubProxyPid },
+        });
+        assertReuse(result, repo, null);
+      });
+    }
+  },
+);
+
+test(
+  "root dev rejects a default-state record that does not own port 443",
+  windowsOnly,
+  async (t) => {
+    for (const { name, port, netstat } of [
+      {
+        name: "stale PID",
+        port: 443,
+        netstat: { "127.0.0.1:443": 777 },
+      },
+      {
+        name: "another recorded port",
+        port: 1355,
+        netstat: { "127.0.0.1:443": stubProxyPid },
+      },
+    ]) {
+      await t.test(name, (t) => {
+        const { dir } = fixture(t);
+        const stateDir = join(dir, ".portless");
+        recordWindowsProxy(stateDir, port);
+        const result = run(dir, {
+          script: launcher,
+          probe: "portless",
+          netstat,
+        });
+        assertCustomStateRejection(result, { port: 443, stateDir });
+      });
+    }
+  },
+);
+
+test(
+  "root dev reuses a proxy that the state CA verifies on Windows",
+  windowsOnly,
+  (t) => {
+    const repo = fixture(t);
+    const stateDir = join(repo.dir, ".portless");
+    recordWindowsProxy(stateDir, 443);
+    writeFileSync(join(stateDir, "ca.pem"), "fixture CA");
+    // The netstat table does not show the recorded PID.
+    const result = run(repo.dir, { script: launcher, probe: "portless" });
+    assertReuse(result, repo, null);
+  },
+);
+
+// Uses the real netstat. The preflight reaches only the port of this listener.
+test(
+  "root dev reads the listening PID from netstat",
+  windowsOnly,
+  async (t) => {
+    const listener = spawn(
+      process.execPath,
+      [
+        "-e",
+        `require("node:http")
+          .createServer((request, response) => {
+            response.setHeader("x-portless", "1");
+            response.end();
+          })
+          .listen(0, "127.0.0.1", function () {
+            console.log(this.address().port);
+          });`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    t.after(() => listener.kill());
+    const [line] = await once(
+      createInterface({ input: listener.stdout }),
+      "line",
+    );
+    const port = Number(line);
+
+    await t.test("the recorded PID", (t) => {
+      const repo = fixture(t);
+      const stateDir = join(repo.dir, "state");
+      recordWindowsProxy(stateDir, port, listener.pid);
+      const result = run(repo.dir, {
+        script: launcher,
+        stateDir,
+        stubProbe: false,
+      });
+      assertReuse(result, repo, stateDir);
+    });
+    await t.test("another PID", (t) => {
+      const { dir } = fixture(t);
+      const stateDir = join(dir, "state");
+      recordWindowsProxy(stateDir, port, process.pid);
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        stubProbe: false,
+      });
+      assertCustomStateRejection(result, { port, stateDir });
+    });
+  },
+);

@@ -260,6 +260,59 @@ async function reconcileSessionLists(
   await Promise.all(pending);
 }
 
+/**
+ * Applies one watched row change to every cached session list that holds the
+ * row. `setQueriesData` writes the data as a success, which clears a settled
+ * failure of the same query: a failed Show more (its retry notice and Try
+ * again action) or a failed background refresh. The write changes only rows,
+ * so it does not answer either failure. Restore the failure of each query that
+ * the write changed, with the fetch metadata that marks a forward-page error,
+ * so the loaded rows stay current and the retry still requests the same page.
+ *
+ * Scope: only queries that were settled in error with loaded data; lists
+ * without a failure, and lists that do not hold the row, are unchanged.
+ * Remove this when TanStack Query offers a data write that keeps the error
+ * state of a query.
+ */
+function patchSessionLists(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  sessionId: string,
+  next: Session | undefined,
+): void {
+  const failures = queryClient
+    .getQueryCache()
+    .findAll({ queryKey })
+    .filter(
+      (query) =>
+        query.state.status === "error" &&
+        query.state.fetchStatus === "idle" &&
+        query.state.data !== undefined,
+    )
+    .map((query) => ({
+      query,
+      data: query.state.data,
+      failure: {
+        status: query.state.status,
+        error: query.state.error,
+        errorUpdatedAt: query.state.errorUpdatedAt,
+        errorUpdateCount: query.state.errorUpdateCount,
+        fetchFailureCount: query.state.fetchFailureCount,
+        fetchFailureReason: query.state.fetchFailureReason,
+        fetchMeta: query.state.fetchMeta,
+      },
+    }));
+  queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
+    const result = updateSessionPages(data, sessionId, next);
+    return result.found ? result.data : undefined;
+  });
+  for (const { query, data, failure } of failures) {
+    // An unchanged cache entry kept its error: the row was not in this list.
+    if (query.state.data === data) continue;
+    query.setState(failure);
+  }
+}
+
 /** Resolves once `query` is no longer fetching or paused. */
 function settled(cache: QueryCache, query: Query): Promise<void> {
   return new Promise((resolve) => {
@@ -356,10 +409,7 @@ function useWatchSessions(
           sessionId,
           next,
         ).found;
-        queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
-          const result = updateSessionPages(data, sessionId, next);
-          return result.found ? result.data : undefined;
-        });
+        patchSessionLists(queryClient, queryKey, sessionId, next);
         if (
           !inActiveList &&
           next !== undefined &&

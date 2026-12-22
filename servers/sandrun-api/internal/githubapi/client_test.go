@@ -870,15 +870,23 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	t.Parallel()
 	const message = "You have exceeded a secondary rate limit. Private response detail."
 	const response = `{"message":"` + message + `"}`
+	// The client classifies at most 8 KiB of a 403 body.
+	const classificationCap = 8 << 10
+	padded := func(body string, size int) string { return body + strings.Repeat(" ", size-len(body)) }
+	const ordinary = `{"message":"Resource not accessible by integration"}`
 	for _, tc := range []struct {
-		name        string
-		body        string
-		rateLimited bool
+		name         string
+		body         string
+		rateLimited  bool
+		unclassified bool
 	}{
 		{name: "message", body: response, rateLimited: true},
 		{name: "nested message", body: `{"errors":[` + response + `]}`},
 		{name: "malformed JSON", body: response + " trailing data"},
-		{name: "oversized body", body: response + strings.Repeat(" ", 64<<10)},
+		{name: "ordinary refusal", body: ordinary},
+		{name: "body at the cap", body: padded(ordinary, classificationCap)},
+		{name: "body one byte over the cap", body: padded(ordinary, classificationCap+1), unclassified: true},
+		{name: "oversized body", body: response + strings.Repeat(" ", 64<<10), unclassified: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := githubfake.New(nil)
@@ -904,6 +912,9 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 			}
 			if got := githubapi.IsRateLimited(err); got != tc.rateLimited {
 				t.Errorf("rate limited = %t, want %t", got, tc.rateLimited)
+			}
+			if got := githubapi.IsUnclassifiedForbidden(err); got != tc.unclassified {
+				t.Errorf("unclassified = %t, want %t", got, tc.unclassified)
 			}
 			if err.Error() != "github delete_runner: HTTP 403" || strings.Contains(logs.String(), "Private response detail") {
 				t.Fatal("unexpected diagnostics for GitHub 403")
@@ -1563,6 +1574,9 @@ func TestListDeliveriesPagination(t *testing.T) {
 		{name: "cutoff", wantPages: 1, wantIDs: []int64{1}},
 		{name: "foreign origin", wantPages: 1, wantIDs: []int64{1}},
 		{name: "empty page with cursor", wantPages: 2, wantIDs: []int64{2}},
+		{name: "empty later page", wantPages: 2, wantIDs: []int64{1}},
+		{name: "null page", wantPages: 1},
+		{name: "null later page", wantPages: 2},
 		{name: "cycle", wantPages: 2},
 		{name: "http error", wantPages: 2},
 		{name: "canceled", wantPages: 2},
@@ -1628,7 +1642,9 @@ func TestListDeliveriesPagination(t *testing.T) {
 					case "empty page with cursor":
 						items = []githubapi.Delivery{}
 						next = "cursor=2"
-					case "cycle", "http error", "canceled":
+					case "null page":
+						items = nil // encodes as null
+					case "cycle", "http error", "canceled", "empty later page", "null later page":
 						next = "cursor=2"
 					}
 				} else {
@@ -1642,6 +1658,10 @@ func TestListDeliveriesPagination(t *testing.T) {
 						t.Errorf("requested raw query %q, want %q", r.URL.RawQuery, wantRawQuery)
 					}
 					switch tt.name {
+					case "empty later page":
+						items = []githubapi.Delivery{}
+					case "null later page":
+						items = nil // encodes as null
 					case "cycle":
 						next = "per_page=100"
 					case "http error":
@@ -1679,6 +1699,13 @@ func TestListDeliveriesPagination(t *testing.T) {
 			list, err := c.ListDeliveries(callCtx, since)
 
 			switch tt.name {
+			case "null page", "null later page":
+				if err == nil || !strings.Contains(err.Error(), "invalid response body") {
+					t.Errorf("null page error = %v", err)
+				}
+				if list != nil {
+					t.Errorf("null page returned %d deliveries, want none", len(list))
+				}
 			case "cycle":
 				if err == nil || !strings.Contains(err.Error(), "pagination cycle") {
 					t.Errorf("cycle error = %v", err)

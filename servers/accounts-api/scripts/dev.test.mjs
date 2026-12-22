@@ -189,6 +189,11 @@ function startLauncher(
   delete childEnv.LOGTO_MANAGEMENT_RESOURCE;
   delete childEnv.USAGE_SERVICE_CLIENTS;
   delete childEnv.DIRECT_DATABASE_URL;
+  // pgx reads the profile that PGSERVICE names, from PGSERVICEFILE, even for a
+  // fully explicit DATABASE_URL, so an inherited missing service would stop the
+  // server while it parses the fixture URL.
+  delete childEnv.PGSERVICE;
+  delete childEnv.PGSERVICEFILE;
   // Keep the fixture independent of the host's telemetry configuration.
   for (const name of Object.keys(childEnv)) {
     if (
@@ -555,6 +560,32 @@ test(
     // The real server must start although the parent holds invalid values.
     const run = startLauncher(t);
     await waitReady(run);
+  },
+);
+
+test(
+  "an inherited PostgreSQL service does not reach the server",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const inherited = {
+      PGSERVICE: "accounts_missing",
+      PGSERVICEFILE: join(tmpdir(), "accounts-api-missing-pg-service.conf"),
+    };
+    for (const [name, value] of Object.entries(inherited)) {
+      const previous = process.env[name];
+      t.after(() => {
+        if (previous === undefined) delete process.env[name];
+        else process.env[name] = previous;
+      });
+      process.env[name] = value;
+    }
+
+    const run = startLauncher(t);
+    const { port } = await waitReady(run);
+    process.kill(run.child.pid, "SIGTERM");
+    assert.equal((await run.exited).code, StatusSigterm, run.stderr);
+    assert.match(run.stdout, /"server_shutdown_completed"/);
+    await assertNoListener(port);
   },
 );
 

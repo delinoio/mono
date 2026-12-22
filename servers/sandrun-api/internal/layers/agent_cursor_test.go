@@ -526,12 +526,70 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	}
 }
 
+// The worker can exit before a status poll sees it connected, so the request
+// never records a start time. A zero exit still ran the session and releases
+// the claim; any other exit gave up before a worker served it and fails it.
+func TestCursorClaimEndsWithoutObservedStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		code   int64
+		state  sandrunv1.RequestState
+		reason sandrunv1.RequestEndReason
+		failed bool
+	}{
+		{"completed", 0, sandrunv1.RequestState_REQUEST_STATE_ENDED, sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, false},
+		{"runner lost", 1, sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			w.cursor.AddRequest("bc-unobserved", true)
+			req := w.requestBySource(t, "bc-unobserved")
+			var runner *sandrunv1.Runner
+			eventually(t, "runner waits for work", func() bool {
+				r := w.request(t, req.GetRequestId())
+				if r.GetRunnerId() == "" {
+					return false
+				}
+				runner = w.runner(t, r.GetRunnerId())
+				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+			})
+			if err := w.guest.exitProgram(runner.GetOwnsandSandboxId(), tc.code); err != nil {
+				t.Fatalf("exit the program: %v", err)
+			}
+			ended := w.waitRequest(t, req.GetRequestId(), tc.state)
+			if ended.GetEndReason() != tc.reason || ended.GetStartedAt() != nil {
+				t.Fatalf("request %v, want %v without a start time", ended, tc.reason)
+			}
+			eventually(t, "claim released", func() bool {
+				c, err := w.l.Agents.Claim(context.Background(), req.GetRequestId())
+				return err == nil && c.State == agent.ClaimReleased
+			})
+			wantFail, wantRelease := 0, 1
+			if tc.failed {
+				wantFail, wantRelease = 1, 0
+			}
+			if got, gotRelease := w.cursor.FailAttempts("bc-unobserved"), w.cursor.ReleaseAttempts("bc-unobserved"); got != wantFail || gotRelease != wantRelease {
+				t.Fatalf("fail calls %d, release calls %d, want %d and %d", got, gotRelease, wantFail, wantRelease)
+			}
+		})
+	}
+}
+
 // Keep a successful Exec's outcome from committing until the old lease holder
 // stops. The worker command and credential write use the real driver path.
 func failCursorStartCommits(t *testing.T, w *cursorWorld) func() {
 	t.Helper()
+	return failStartCommits(t, w.env)
+}
+
+// failStartCommits makes PostgreSQL abort the transaction that saves the exec
+// ID of a started program, for any source with a reserved start.
+func failStartCommits(t *testing.T, env *testenv.Env) func() {
+	t.Helper()
 	ctx := t.Context()
-	if _, err := w.env.DB.Pool.Exec(ctx, `
+	if _, err := env.DB.Pool.Exec(ctx, `
 		CREATE FUNCTION fail_cursor_start() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			RAISE EXCEPTION 'injected Cursor start commit failure' USING ERRCODE = '40001';
@@ -545,7 +603,7 @@ func failCursorStartCommits(t *testing.T, w *cursorWorld) func() {
 	}
 	return func() {
 		t.Helper()
-		if _, err := w.env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_cursor_start ON runners; DROP FUNCTION fail_cursor_start();"); err != nil {
+		if _, err := env.DB.Pool.Exec(ctx, "DROP TRIGGER fail_cursor_start ON runners; DROP FUNCTION fail_cursor_start();"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1120,7 +1178,7 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 			if legacy {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
-				// Version 28 is unused here, and the last migration is 31. A migration that
+				// Version 28 is unused here, and the last migration is 32. A migration that
 				// takes a later version must also be reversed below, with its schema
 				// change, before it merges.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1138,7 +1196,7 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					ALTER TABLE organizations DROP COLUMN settings_revision;
 					ALTER TABLE agent_claims DROP COLUMN operator_message_time, DROP COLUMN operator_message_uncertain_time;
 					ALTER TABLE requests DROP COLUMN dev_workspace_path, DROP COLUMN dev_guest_os, DROP COLUMN dev_profile_name;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31);`); err != nil {
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1582,14 +1640,30 @@ func TestCursorClaimExpiresAtRunnerBinding(t *testing.T) {
 				w.env.Clock.Advance(time.Hour)
 				resume()
 				bindingPID := waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: query})
+				// A failed check must not leave the pass running, and a
+				// stalled pass must not hold the test until the package
+				// timeout.
+				passCtx, cancelPass := context.WithCancel(ctx)
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					w.l.Engine.Pass(ctx, w.org.ID)
+					w.l.Engine.Pass(passCtx, w.org.ID)
 				}()
+				t.Cleanup(func() {
+					cancelPass()
+					select {
+					case <-done:
+					case <-time.After(lockWaitTimeout):
+						t.Errorf("competing sweep pass did not exit within %s after cancellation", lockWaitTimeout)
+					}
+				})
 				waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: query, earlierWaiterPID: bindingPID})
 				holder.commit()
-				<-done
+				select {
+				case <-done:
+				case <-time.After(lockWaitTimeout):
+					t.Fatalf("competing sweep pass did not finish within %s after the holder committed", lockWaitTimeout)
+				}
 			} else {
 				w.env.Clock.Advance(time.Hour)
 				resume()

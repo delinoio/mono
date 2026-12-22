@@ -54,10 +54,13 @@ import {
   text,
 } from "./testing/harness.ts";
 import {
+  attemptDisconnectMessage,
   expectTransportInterruption,
   expectUnacceptedStreamEnd,
   expectWindowExhausted,
+  windowRetries,
 } from "./testing/recovery-assert.ts";
+import { backoffMs } from "./relay/recovery.ts";
 import { UuidV7Generator } from "./uuidv7.ts";
 
 const MIN = 60_000;
@@ -1003,14 +1006,41 @@ describe("exec over the relay", () => {
     });
   }
 
-  test("a stream that ends without accepted is a failure, not a rotation", async () => {
+  test("an Exec stream that ends without accepted is a failure, not a rotation", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", async function* () {
       yield execMsg(ev.keepalive());
       // OK end without `accepted`.
     });
     h.api.stream(RelayService, "AttachExec", async function* () {
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.started());
+      yield attachMsg(ev.exited(0));
+    });
+    await h.clock.run(
+      h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait(),
+    );
+    // A rotation continues at once; a failure waits one back-off delay.
+    expect(h.clock.now()).toBe(backoffMs(0));
+  });
+
+  test("a continuation that ends without accepted at the window end is the reported failure", async () => {
+    const h = setup();
+    // Only the last attempt ends without `accepted`. The earlier ones
+    // disconnect, so that an earlier failure cannot pass for the last one.
+    const lastAttach = windowRetries() - 1;
+    h.api.stream(RelayService, "Exec", async function* () {
+      yield new Disconnect();
+    });
+    h.api.stream(RelayService, "AttachExec", async function* (_req, call) {
       yield attachMsg(ev.keepalive());
+      if (call.index !== lastAttach) {
+        yield new Disconnect();
+      }
+      // Otherwise an OK end without `accepted`.
     });
     const started = h.clock.now();
     const error = await h.clock
@@ -1027,6 +1057,7 @@ describe("exec over the relay", () => {
     // The Exec call and every AttachExec call fail; each failure but the
     // last one waits one back-off delay.
     const attaches = h.api.callsOf("AttachExec").length;
+    expect(attaches).toBe(lastAttach + 1);
     expect(attaches).toBeGreaterThan(2);
     expectWindowExhausted(h.clock.now() - started, attaches);
     expect(h.api.callsOf("Exec")).toHaveLength(1);
@@ -1375,9 +1406,11 @@ describe("exec over the relay", () => {
       yield execMsg(ev.started());
       yield new Disconnect();
     });
-    h.api.stream(RelayService, "AttachExec", async function* () {
+    h.api.stream(RelayService, "AttachExec", async function* (_req, call) {
       yield attachMsg(ev.accepted());
-      yield new Disconnect();
+      yield new Disconnect(
+        attemptDisconnectMessage(`AttachExec ${call.index}`),
+      );
     });
     const error = await h.clock
       .run(
@@ -1389,10 +1422,13 @@ describe("exec over the relay", () => {
       .catch((e) => e);
     // The operation ends with the last transport interruption, not with a
     // helper error such as the virtual clock's deadlock.
-    expectTransportInterruption(error);
+    const attaches = h.api.callsOf("AttachExec").length;
+    expectTransportInterruption(
+      error,
+      attemptDisconnectMessage(`AttachExec ${attaches - 1}`),
+    );
     // The Exec call and every AttachExec call end in a disconnect; each
     // failure but the last one waits one back-off delay.
-    const attaches = h.api.callsOf("AttachExec").length;
     expect(attaches).toBeGreaterThanOrEqual(2);
     expectWindowExhausted(h.clock.now(), attaches);
   });
@@ -2123,7 +2159,10 @@ describe("exec over the relay", () => {
     h2.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
       if (call.index > 0) {
         denyTimes.push(h2.clock.now());
-        throw ownsandError(Code.Unavailable, "sandbox unreachable");
+        throw ownsandError(
+          Code.Unavailable,
+          `sandbox unreachable (attempt ${call.index})`,
+        );
       }
       return { grantId: "g", expiresIn: { seconds: 900n } };
     });
@@ -2137,6 +2176,9 @@ describe("exec over the relay", () => {
       .catch((e) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect(error.code).toBe(Code.Unavailable);
+    expect(error.rawMessage).toBe(
+      `sandbox unreachable (attempt ${denyTimes.length})`,
+    );
     // Back-off: 500 ms doubling to a 5 s cap. The last attempt is the one
     // after which less than one more back-off (5 s) fits in the 60 s window,
     // so the retry stops there and rethrows that attempt's Unavailable error.
@@ -2434,6 +2476,40 @@ describe("exec over the relay", () => {
     expect(h.api.calls).toHaveLength(0);
   });
 
+  test.each([
+    ["a leading hole", () => new Array<string>(1), "needs a program"],
+    [
+      "a hole after a valid program",
+      () => {
+        const command = ["x"];
+        command.length = 2;
+        return command;
+      },
+      "elements must be strings",
+    ],
+    [
+      "a non-string element",
+      () => ["x", 1 as unknown as string],
+      "elements must be strings",
+    ],
+  ])(
+    "rejects %s in a command synchronously with a validation error and no request",
+    (_name, makeCommand, rule) => {
+      const h = setup();
+      const command = makeCommand();
+      let error: unknown;
+      try {
+        h.client.sandbox(SANDBOX).exec({ command });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(OwnSandValidationError);
+      expect((error as OwnSandValidationError).field).toBe("command");
+      expect((error as OwnSandValidationError).message).toContain(rule);
+      expect(h.api.calls).toHaveLength(0);
+    },
+  );
+
   test("rejects a timeout above the protobuf Duration maximum before sending", async () => {
     const h = setup();
     const sandbox = h.client.sandbox(SANDBOX);
@@ -2449,6 +2525,7 @@ describe("exec over the relay", () => {
   test("accepts a timeout of exactly the protobuf Duration maximum", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
@@ -2464,6 +2541,7 @@ describe("exec over the relay", () => {
   test("accepts a timeout within the last second of the protobuf Duration maximum", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
@@ -2479,6 +2557,7 @@ describe("exec over the relay", () => {
   test("sends a fractional millisecond timeout at nanosecond precision", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
       yield execMsg(ev.started());
       yield execMsg(ev.exited(0));
     });
@@ -2694,6 +2773,67 @@ describe("exec handle iteration that ends early", () => {
     await h.clock.advance(Timing.streamIdleMs + 1_000);
     expect(seen.signal?.aborted).toBe(true);
   });
+});
+
+describe("an exec attempt that the idle limit cancelled", () => {
+  /**
+   * A relay exec that delivers one output byte. Then the monotonic reading
+   * passes the idle cutoff, without the virtual timers, and the stream still
+   * produces `late`: a terminal frame or, when empty, its clean end.
+   */
+  function lateSetup(late: Parameters<typeof execMsg>[0][]) {
+    const skew = { ms: 0 };
+    const h = setup((clock) => ({
+      clock: {
+        now: () => clock.now() + skew.ms,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+      },
+    }));
+    h.api.stream(RelayService, "Exec", async function* (req) {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started(req.execId));
+      yield execMsg(ev.stdout(0, "a"));
+      // The SDK waits for the next frame when the cutoff passes.
+      yield new Sleep(1);
+      skew.ms = Timing.streamIdleMs;
+      yield* late.map(execMsg);
+    });
+    h.api.stream(RelayService, "AttachExec", async function* () {
+      yield attachMsg(ev.accepted());
+      yield attachMsg(ev.stdout(1, "b"));
+      yield attachMsg(ev.exited(0));
+    });
+    return h;
+  }
+
+  test.each([
+    { name: "a late terminal frame", late: [ev.exited(7)] },
+    { name: "a late output frame", late: [ev.stdout(1, "x")] },
+    { name: "a clean end", late: [] },
+  ])(
+    "$name is not used; AttachExec continues from the delivered offsets",
+    async ({ late }) => {
+      const h = lateSetup(late);
+      const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+      const events = await h.clock.run(collect(handle));
+      expect(stdoutText(events)).toBe("ab");
+      expect(await handle.wait()).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+        complete: true,
+      });
+      const attaches = h.api.callsOf("AttachExec");
+      expect(attaches).toHaveLength(1);
+      expect(attaches[0]!.request).toMatchObject({
+        stdoutOffset: 1n,
+        stderrOffset: 0n,
+      });
+      // The stalled attempt is a recovery failure and not a rotation, so the
+      // grant is renewed.
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+    },
+  );
 });
 
 describe("a pending accessToken callback", () => {

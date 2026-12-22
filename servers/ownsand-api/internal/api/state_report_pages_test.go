@@ -3,6 +3,8 @@
 package api
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -75,20 +77,53 @@ func TestStateReportAssembly(t *testing.T) {
 func TestStateReportAssemblyPageLimit(t *testing.T) {
 	t.Parallel()
 
-	var assembly stateReportAssembly
-	first := &ownsandv1.StateReport{StateEpoch: "019ae714-8010-7000-8000-000000000001"}
-	if env, err := assembly.receive(reportPageEnvelope(0, false, first), false); env != nil || err != nil {
-		t.Fatalf("first page returned envelope %v, error %v", env, err)
-	}
-	for i := uint32(1); i < maxStateReportPages; i++ {
-		page := reportPageEnvelope(i, false, &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{}}})
-		env, err := assembly.receive(page, false)
-		if i == maxStateReportPages-1 {
-			if env != nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
-				t.Fatalf("too many pages returned envelope %v, error %v", env, err)
+	// The last allowed index accepts a final page and rejects a nonfinal page.
+	for _, tc := range []struct {
+		name      string
+		lastFinal bool
+	}{
+		{name: "final page at the limit", lastFinal: true},
+		{name: "nonfinal page at the limit", lastFinal: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			const epoch = "019ae714-8010-7000-8000-000000000001"
+			var assembly stateReportAssembly
+			var wantIDs []string
+			for i := uint32(0); i < maxStateReportPages; i++ {
+				id := fmt.Sprintf("snapshot-%02d", i)
+				wantIDs = append(wantIDs, id)
+				report := &ownsandv1.StateReport{Snapshots: []*ownsandv1.SnapshotStateEntry{{SnapshotId: id}}}
+				if i == 0 {
+					report.StateEpoch = epoch
+					report.ReportSequence = 7
+				}
+				last := i == maxStateReportPages-1
+				env, err := assembly.receive(reportPageEnvelope(i, last && tc.lastFinal, report), false)
+				switch {
+				case !last:
+					if env != nil || err != nil {
+						t.Fatalf("page %d returned envelope %v, error %v", i, env, err)
+					}
+				case !tc.lastFinal:
+					if env != nil || connect.CodeOf(err) != connect.CodeResourceExhausted {
+						t.Fatalf("too many pages returned envelope %v, error %v", env, err)
+					}
+				default:
+					full := env.GetStateReport()
+					if err != nil || full.GetReportSequence() != 7 || full.GetStateEpoch() != epoch {
+						t.Fatalf("assembled report = %v, error %v", full, err)
+					}
+					var gotIDs []string
+					for _, snapshot := range full.GetSnapshots() {
+						gotIDs = append(gotIDs, snapshot.GetSnapshotId())
+					}
+					if !slices.Equal(gotIDs, wantIDs) {
+						t.Fatalf("assembled snapshot IDs = %v, want %v", gotIDs, wantIDs)
+					}
+				}
 			}
-		} else if env != nil || err != nil {
-			t.Fatalf("page %d returned envelope %v, error %v", i, env, err)
-		}
+		})
 	}
 }

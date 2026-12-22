@@ -678,6 +678,79 @@ func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
 	}
 }
 
+// TestEndStreamsDeliversEventsOfReleasedGate releases the gate and ends the
+// streams before the handler waits at the gate, so both are ready when it
+// does. The handler must still deliver the replay and then the queued events.
+func TestEndStreamsDeliversEventsOfReleasedGate(t *testing.T) {
+	t.Parallel()
+
+	// A handler that lets select choose between the gate and the stream end
+	// passes one attempt in two, so repeat to make such a failure certain.
+	for range 32 {
+		fake := New(t, "token", "outpost")
+		fake.AddSession("ses-replay-1", true)
+		fake.AddSession("ses-replay-2", true)
+		ready := make(chan struct{})
+		fake.GateNextWatch(ready)
+		fake.beforeGateWait = func() {
+			fake.AddSession("ses-queued-1", true)
+			fake.AddSession("ses-queued-2", true)
+			close(ready)
+			fake.EndStreams()
+		}
+
+		// The cursor of a list taken before the replayed events.
+		resp, cancel := openGatedWatch(t, fake, "page-0@0")
+		var got []string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var event struct {
+				Object struct {
+					Metadata struct {
+						SessionID string `json:"session_id"`
+					} `json:"metadata"`
+				} `json:"object"`
+			}
+			if err := json.Unmarshal([]byte(payload), &event); err != nil {
+				t.Fatalf("decode watch event: %v", err)
+			}
+			got = append(got, event.Object.Metadata.SessionID)
+		}
+		// A nil error means that the body ended with EOF.
+		if err := scanner.Err(); err != nil {
+			t.Fatalf("read watch events: %v", err)
+		}
+		want := []string{"ses-replay-1", "ses-replay-2", "ses-queued-1", "ses-queued-2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("watch delivered %v, want %v", got, want)
+		}
+		cancel()
+		resp.Body.Close()
+	}
+}
+
+// TestCloseUnblocksGatedWatch checks that close ends a watch whose gate is
+// never released, without delivering the events held at that gate.
+func TestCloseUnblocksGatedWatch(t *testing.T) {
+	t.Parallel()
+
+	fake, _, resp := newGatedWatch(t)
+	fake.AddSession("ses-1", true)
+	fake.close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read watch body: %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("watch delivered %q through a gate that stayed closed", body)
+	}
+}
+
 // newGatedWatch gates the next watch of a fresh fake and opens it through
 // openGatedWatch, whose request deadline makes a missing first event fail the
 // test instead of blocking until the package timeout. It returns the fake, the
@@ -1059,5 +1132,41 @@ func TestGateLookupsHoldsOnlyGatedEntryLookups(t *testing.T) {
 	}
 	if status, err := lookup(t.Context(), "ses-gated"); err != nil || status != http.StatusOK {
 		t.Fatalf("lookup after release = %d, %v", status, err)
+	}
+}
+
+// TestAddedTokenAuthenticatesAndIsRecorded covers a second API token: the fake
+// accepts it besides Token, rejects any other token, and records which token
+// made each claim.
+func TestAddedTokenAuthenticatesAndIsRecorded(t *testing.T) {
+	t.Parallel()
+	fake := New(t, "primary", "outpost")
+	fake.AddToken("secondary")
+	fake.AddSession("ses-1", false)
+	claim := func(token string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.Server.URL+"/opbeta/outposts/devins/ses-1/claim",
+			strings.NewReader(`{"acceptor_id":"acceptor"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := fake.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{{"primary", http.StatusOK}, {"secondary", http.StatusOK}, {"unknown", http.StatusUnauthorized}, {"", http.StatusUnauthorized}} {
+		if got := claim(tc.token); got != tc.want {
+			t.Fatalf("claim with token %q: status = %d, want %d", tc.token, got, tc.want)
+		}
+	}
+	if got, want := fake.ClaimTokens("ses-1"), []string{"primary", "secondary"}; !slices.Equal(got, want) {
+		t.Fatalf("claim tokens = %v, want %v", got, want)
 	}
 }

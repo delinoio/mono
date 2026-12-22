@@ -328,7 +328,6 @@ func TestOperandHelp(t *testing.T) {
 		{name: "exec short", args: []string{"session", "exec", "-h"}, prefix: "Usage: sandrun session exec [flags] <session-id> -- <command> [arguments]\n\nFlags:\n"},
 		{name: "download", args: []string{"session", "download", "--help"}, prefix: "Usage: sandrun session download [flags] <session-id> <guest-path> <local-path>\n\nFlags:\n"},
 		{name: "unchanged without operands", args: []string{"session", "list", "--help"}, prefix: "Usage: sandrun session list [flags]\n\nFlags:\n"},
-		{name: "unchanged sync", args: []string{"session", "sync", "--help"}, prefix: "Usage: sandrun session sync [flags]\n\nFlags:\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -341,24 +340,91 @@ func TestOperandHelp(t *testing.T) {
 	}
 }
 
-// The operand synopsis of a usage error is the one that the help shows.
-func TestOperandUsageErrorsMatchHelp(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want string
-	}{
-		{args: []string{"session", "exec"}, want: "usage: sandrun session exec [flags] <session-id> -- <command> [arguments]"},
-		{args: []string{"session", "download", "only-one"}, want: "usage: sandrun session download [flags] <session-id> <guest-path> <local-path>"},
-	} {
-		f := newFixture(t)
-		r := f.run("", tc.args...)
-		if r.code != ExitUsage || !strings.Contains(r.stderr, tc.want+"\n") {
-			t.Errorf("sandrun %v: exit = %d, stderr = %q, want exit %d and %q", tc.args, r.code, r.stderr, ExitUsage, tc.want)
+// Every command shows its operands in its help, and the usage error for
+// missing or extra operands shows the same synopsis.
+func TestOperandUsageMatchesHelp(t *testing.T) {
+	synopses := map[string]string{
+		"api-key revoke":                     "<api-key-id>",
+		"github runner-groups":               "<installation-id>",
+		"github set-runner-group":            "<installation-id> <github-runner-group-id>",
+		"github unlink":                      "<installation-id>",
+		"integration delete":                 "<integration-id>",
+		"integration get":                    "<integration-id>",
+		"integration update":                 "<integration-id>",
+		"member remove":                      "<user-id>",
+		"member revoke-invite":               "<invitation-id>",
+		"member set-role":                    "<user-id>",
+		"org create":                         "<name>",
+		"org delete":                         "<organization-id>",
+		"org use":                            "<organization-id>",
+		"org-settings set-dev-session-limit": "<limit>",
+		"profile delete":                     "<profile-id>",
+		"profile get":                        "<profile-id>",
+		"profile update":                     "<profile-id>",
+		"request cancel":                     "<request-id>",
+		"request get":                        "<request-id>",
+		"runner delete":                      "<runner-id>",
+		"runner get":                         "<runner-id>",
+		"session attach":                     "<session-id> <exec-id>",
+		"session create":                     "<profile-name>",
+		"session delete":                     "<session-id>",
+		"session download":                   "<session-id> <guest-path> <local-path>",
+		"session exec":                       "<session-id> -- <command> [arguments]",
+		"session get":                        "<session-id>",
+		"session sync":                       "<session-id> [<local-dir>]",
+		"session wait":                       "<session-id>",
+	}
+	var names []string
+	for name := range singleCommands {
+		names = append(names, name)
+	}
+	for group, subs := range commandTable {
+		for sub := range subs {
+			names = append(names, group+" "+sub)
 		}
-		help := f.run("", append(tc.args[:2:2], "--help")...)
-		if !strings.HasPrefix(help.stdout, "U"+strings.TrimPrefix(tc.want, "u")+"\n") {
-			t.Errorf("sandrun %v --help: stdout = %q, want the usage line %q", tc.args[:2], help.stdout, tc.want)
+	}
+	found := 0
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			synopsis, takesOperands := synopses[name]
+			want := "sandrun " + name + " [flags]"
+			if takesOperands {
+				want += " " + synopsis
+			}
+			f := newFixture(t)
+			args := strings.Fields(name)
+			// "help --help" prints the root usage.
+			if name != helpFlagSetName {
+				for _, flagName := range []string{"--help", "-h"} {
+					r := f.run("", append(args[:len(args):len(args)], flagName)...)
+					if r.code != ExitOK || r.stderr != "" || !strings.HasPrefix(r.stdout, "Usage: "+want+"\n\n") {
+						t.Errorf("sandrun %v %s: exit = %d, stderr = %q, stdout = %q, want the usage line %q",
+							args, flagName, r.code, r.stderr, r.stdout, want)
+					}
+				}
+			}
+			if !takesOperands {
+				return
+			}
+			// Run with no operand and with more operands than any command
+			// takes. "session exec" passes extra operands to the guest.
+			invalid := [][]string{args}
+			if name != "session exec" {
+				invalid = append(invalid, append(args[:len(args):len(args)], "a", "b", "c", "d"))
+			}
+			for _, a := range invalid {
+				r := f.run("", a...)
+				if r.code != ExitUsage || !strings.Contains(r.stderr, "usage: "+want+"\n") {
+					t.Errorf("sandrun %v: exit = %d, stderr = %q, want exit %d and usage %q", a, r.code, r.stderr, ExitUsage, want)
+				}
+			}
+		})
+		if _, ok := synopses[name]; ok {
+			found++
 		}
+	}
+	if found != len(synopses) {
+		t.Errorf("found %d of %d commands with operands in the command tables", found, len(synopses))
 	}
 }
 
@@ -395,10 +461,24 @@ func TestCredentialPrecedenceAndErrors(t *testing.T) {
 	if r.code != ExitError || !strings.Contains(r.stderr, "not_found") {
 		t.Fatalf("server error = %d %s", r.code, r.stderr)
 	}
-	// A network error exits 1.
-	f.env[EnvAPIURL] = "http://127.0.0.1:1"
-	if r := f.run("", "org", "list"); r.code != ExitError {
-		t.Fatalf("network error = %d %s", r.code, r.stderr)
+	// A transport error exits 1 and reports its cause. The injected transport
+	// fails the request deterministically, so no network connection is made.
+	const transportMessage = "injected transport failure"
+	var listOrganizationsRequests int
+	f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/ListOrganizations") {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			return nil, errors.New("unexpected request " + r.URL.Path)
+		}
+		listOrganizationsRequests++
+		return nil, errors.New(transportMessage)
+	})}
+	r = f.run("", "org", "list")
+	if r.code != ExitError || !strings.Contains(r.stderr, transportMessage) || r.stdout != "" {
+		t.Fatalf("transport error = %d stdout=%q stderr=%q", r.code, r.stdout, r.stderr)
+	}
+	if listOrganizationsRequests != 1 {
+		t.Fatalf("ListOrganizations requests = %d, want 1", listOrganizationsRequests)
 	}
 }
 

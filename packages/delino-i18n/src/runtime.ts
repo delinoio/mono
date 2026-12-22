@@ -45,6 +45,21 @@ const placeholder = /\{([A-Za-z_][\w.]*)\}/gu;
 const sourcePluralRules = new Intl.PluralRules("en");
 
 /**
+ * Returns true when `object` has `key` as an own property. It works on
+ * null-prototype objects and ignores inherited keys.
+ *
+ * Workaround: this replaces `Object.hasOwn`, which iOS WebKit added in 15.4,
+ * while Tauri iOS apps target iOS 15.0. A missing built-in made the first
+ * render of DeliDev throw on iOS 15.0 to 15.3. The scope is every own-key
+ * check of the catalogs and placeholder values in this package. Remove it,
+ * and use `Object.hasOwn` again, when no supported app targets an iOS
+ * version older than 15.4.
+ */
+export function hasOwnKey(object: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+/**
  * Replaces each `{name}` placeholder with its value. A placeholder without a
  * value stays unchanged, so a missing value is visible instead of silently
  * removed.
@@ -52,7 +67,7 @@ const sourcePluralRules = new Intl.PluralRules("en");
 export function interpolate(template: string, values?: FormatValues): string {
   if (!values) return template;
   return template.replace(placeholder, (match, name: string) =>
-    Object.hasOwn(values, name) ? String(values[name]) : match,
+    hasOwnKey(values, name) ? String(values[name]) : match,
   );
 }
 
@@ -109,7 +124,7 @@ export function isRegistered(registry: LocaleRegistry, lang: string): boolean {
 }
 
 function ownText(catalog: Messages, key: string): string | undefined {
-  if (!Object.hasOwn(catalog, key)) return undefined;
+  if (!hasOwnKey(catalog, key)) return undefined;
   const value = catalog[key];
   return typeof value === "string" ? value : undefined;
 }

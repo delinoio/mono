@@ -4,6 +4,7 @@ import { GuestOs, Priority } from "@delino/sandrun-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 describe("mock runner profile update masks", () => {
   test("rejects absent and empty masks and accepts a name-only mask", async ({
@@ -147,6 +148,7 @@ describe("runner profile source edits", () => {
         await browser.keyboard.type(savedTemplateId);
         await setup.getByRole("button", "Save changes").tap();
         await expect(setup).toBeHidden();
+        await waitForDialogExit(browser);
         await browser.evaluate(() => {
           window.sandrunProfileUpdates?.splice(0);
           return null;

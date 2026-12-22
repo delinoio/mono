@@ -30,10 +30,12 @@ func pendingSandboxCommands(ctx context.Context, conn *pgx.Conn, orgID, sandboxI
 }
 
 // undispatchedResumes remembers, per sandbox, the ID of an automatic resume
-// attempt whose marker write returned an error before the attempt reached
-// dispatch. The error can hide a committed write, for example when the
-// connection fails after COMMIT. The attempt never called send, so no agent
-// can hold its command ID, and no result or fence can ever settle it.
+// attempt that never reached an agent: either its marker write returned an
+// error before dispatch (the error can hide a committed write, for example
+// when the connection fails after COMMIT), or the queue rejected the command
+// and the exact-ID clear of the marker failed. The attempt never delivered
+// the command, so no agent can hold its command ID, and no result or fence can
+// ever settle it.
 //
 // The record is process-local. It is lost when the instance restarts or the
 // lease moves; a marker that outlives it follows the ordinary result and
@@ -86,7 +88,8 @@ func (s *Service) retireUndispatchedResume(ctx context.Context, conn *pgx.Conn, 
 // A crash before queueing also leaves the attempt unresolved until the agent
 // fences it. Only a definite queue rejection allows immediate cleanup. When
 // the marker write itself fails with an unknown outcome, the attempt never
-// dispatched, so the ID is recorded and the next pass retires it.
+// dispatched, so the ID is recorded and the next pass retires it. The same
+// holds when the queue rejects the command and the cleanup write fails.
 func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, period *lease.Period, t billingTarget, commandID string, send func() error) error {
 	err := s.withBillingWrite(ctx, conn, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
 		tag, err := q.Exec(ctx, `UPDATE sandboxes s SET billing_resume_command_id = $2
@@ -121,6 +124,10 @@ func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, peri
 			WHERE sandbox_id = $1 AND billing_resume_command_id = $2`, t.sandboxID, commandID); cleanupErr != nil {
 			s.Logger.WarnContext(cleanupCtx, "billing_resume_queue_rejection_cleanup_failed",
 				slog.String("sandbox_id", t.sandboxID), slog.String("command_id", commandID), slog.Any("error", cleanupErr))
+			// The queue rejected the command, so no agent holds its ID and
+			// no result or fence can settle it. Remember the exact ID so
+			// that the next eligible pass retires the marker.
+			s.undispatchedResumes.record(t.sandboxID, commandID)
 		}
 		return err
 	}
@@ -142,23 +149,19 @@ func (s *Service) sendSandboxFence(ctx context.Context, conn *hub.Conn, period *
 // settleBillingResume accepts only results from the device that owns the
 // command ID. A result with a valid sandbox entry applies the revision and
 // clears the ID in one transaction. A definitive result without state only
-// clears the ID, leaving the billing mark for the next eligible command.
-func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, completedWithoutState bool) (bool, error) {
+// clears the ID, leaving the billing mark for the next eligible command. It
+// records what it found and the side effects of the entry in settlement,
+// which the caller runs.
+func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, commandID string, entry *ownsandv1.SandboxStateEntry, completedWithoutState bool, settlement *commandSettlement) error {
 	if !uuidv7.Valid(commandID) {
-		return false, nil
+		return nil
 	}
-	if entry == nil && completedWithoutState {
-		tag, err := s.DB.Pool.Exec(ctx, "UPDATE sandboxes SET billing_resume_command_id = NULL WHERE billing_resume_command_id = $1 AND device_id = $2", commandID, conn.DeviceID)
-		return tag.RowsAffected() > 0, err
+	if (entry != nil || !completedWithoutState) && !uuidv7.Valid(entry.GetSandboxId()) {
+		return nil
 	}
-	if !uuidv7.Valid(entry.GetSandboxId()) {
-		return false, nil
-	}
-	sandboxID := canonicalUUID(entry.GetSandboxId())
-	var matched bool
+	var owner string
 	var applied entryResult
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		var owner string
 		err := tx.QueryRow(ctx, `SELECT sandbox_id::text FROM sandboxes
 			WHERE billing_resume_command_id = $1 AND device_id = $2 FOR UPDATE`, commandID, conn.DeviceID).Scan(&owner)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -167,25 +170,19 @@ func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, comma
 		if err != nil {
 			return err
 		}
-		matched = true
-		if owner != sandboxID {
-			return nil
-		}
-		applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
-		if err != nil || !applied.known {
-			return err
+		settlement.matched = true
+		if entry != nil {
+			if owner != canonicalUUID(entry.GetSandboxId()) {
+				return nil
+			}
+			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
+			if err != nil || !applied.known {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE sandboxes SET billing_resume_command_id = NULL WHERE sandbox_id = $1`, owner)
 		return err
 	})
-	if err != nil {
-		return matched, err
-	}
-	if applied.applied {
-		s.watch.fire(sandboxID)
-	}
-	if applied.delete != nil {
-		s.sendDelete(ctx, conn, conn.OrganizationID, *applied.delete)
-	}
-	return matched, nil
+	settlement.record(owner, applied)
+	return err
 }

@@ -190,8 +190,20 @@ export interface MockBillingAccount {
   name: string;
   /** The mock user's role in the billing account. */
   role: BillingAccountRole;
+  /** Creation time in Unix microseconds, the precision of the page token. */
+  createTimeUnixMicros: bigint;
   balanceUsdMicros: bigint;
   subscriptionActive: boolean;
+}
+
+/**
+ * The sort and continuation key of ListLinkableBillingAccounts. Like
+ * delino-accounts, it orders by creation time and then by account ID. The
+ * time has a fixed width, so the string order is the tuple order.
+ */
+function billingAccountPageKey(account: MockBillingAccount): string {
+  const time = account.createTimeUnixMicros.toString().padStart(19, "0");
+  return `${time}:${account.billingAccountId.toLowerCase()}`;
 }
 
 /** Whether an account has an active subscription and a positive balance. */
@@ -209,6 +221,7 @@ export const MOCK_BILLING_ACCOUNTS: readonly MockBillingAccount[] = [
     billingAccountId: MOCK_IDS.acmeBillingAccount,
     name: "Acme Robotics billing",
     role: BillingAccountRole.OWNER,
+    createTimeUnixMicros: 1_736_000_000_000_000n,
     balanceUsdMicros: 42_517_300n,
     subscriptionActive: true,
   },
@@ -216,6 +229,7 @@ export const MOCK_BILLING_ACCOUNTS: readonly MockBillingAccount[] = [
     billingAccountId: MOCK_IDS.labBillingAccount,
     name: "Research lab credits",
     role: BillingAccountRole.ADMIN,
+    createTimeUnixMicros: 1_740_000_000_000_000n,
     // Debt: a balance below zero.
     balanceUsdMicros: -1_234_567n,
     subscriptionActive: true,
@@ -475,8 +489,10 @@ interface OrgState {
     billingAccountId: string | undefined;
     /** Start of the non-payment in ms, if the organization is in one. */
     blockedSinceMs: number | undefined;
-    /** Usage this month, one entry per meter in BillingMeter order. */
+    /** Usage of the month below, one entry per meter in BillingMeter order. */
     usage: BillingMeterUsage[];
+    /** Start of the UTC month, in ms, that `usage` belongs to. */
+    usageMonthStartMs: number;
   };
 }
 
@@ -488,6 +504,12 @@ function zeroUsage(): BillingMeterUsage[] {
       amountUsdMicros: 0n,
     }),
   );
+}
+
+/** Start of the current UTC month in ms. */
+function utcMonthStartMs(): number {
+  const today = new Date(now());
+  return Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1);
 }
 
 function seededUsage(): BillingMeterUsage[] {
@@ -504,6 +526,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.acmeBillingAccount,
         blockedSinceMs: undefined,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedUnlinked:
@@ -511,6 +534,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: undefined,
         blockedSinceMs: now() - DAY_MS,
         usage: zeroUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.BlockedLinked:
@@ -518,6 +542,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       return;
     case MockBillingState.Suspended:
@@ -525,6 +550,7 @@ function applyBillingState(org: OrgState, state: MockBillingState): void {
         billingAccountId: MOCK_IDS.labBillingAccount,
         blockedSinceMs: now() - 4 * DAY_MS,
         usage: seededUsage(),
+        usageMonthStartMs: utcMonthStartMs(),
       };
       pauseSandboxesForSuspension(org);
       return;
@@ -594,6 +620,7 @@ function emptyOrg(
       billingAccountId: undefined,
       blockedSinceMs,
       usage: zeroUsage(),
+      usageMonthStartMs: utcMonthStartMs(),
     },
   };
 }
@@ -665,6 +692,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 24,
       effectiveVcpuLimitCount: 24n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 10,
         vcpuTotalCount: 10n,
@@ -698,6 +726,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
       },
       effectiveVcpuLimit: 0,
       effectiveVcpuLimitCount: 0n,
+      limitsRevision: 0n,
       allocation: {
         vcpuCount: 2,
         vcpuTotalCount: 2n,
@@ -1123,14 +1152,18 @@ function placeSandbox(
 const PAGE_TOKEN_PREFIX = "v1:";
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const BILLING_ACCOUNT_PAGE_KEY = new RegExp(
+  `^[0-9]{19}:${UUID_V7.source.replace(/^\^/, "")}`,
+  UUID_V7.flags,
+);
 
 /**
- * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device or filter
- * ID: an empty or malformed value is an InvalidArgument error, never a
- * not-found result. A valid ID in either hex case that names nothing stays the
- * caller's not-found or empty-result case.
+ * Mirrors `validate.UUIDv7` in `go/ownsand/validate`: an empty or malformed
+ * value is an InvalidArgument error, never a not-found result. A valid ID in
+ * either hex case that names no record stays the caller's not-found or
+ * empty-result case.
  */
-function requireDeviceId(value: string, field: string): void {
+function requireUuidV7(value: string, field: string): void {
   if (value === "") {
     throw new ConnectError(
       `invalid ${field}: is required`,
@@ -1191,8 +1224,14 @@ function pageOf<T>(
   idOf: (row: T) => string,
   {
     tokenPrefix = PAGE_TOKEN_PREFIX,
+    keyPattern = UUID_V7,
     requireMoreRows = false,
-  }: { tokenPrefix?: string; requireMoreRows?: boolean } = {},
+  }: {
+    tokenPrefix?: string;
+    /** The form of the keys that idOf returns and that a token carries. */
+    keyPattern?: RegExp;
+    requireMoreRows?: boolean;
+  } = {},
 ): { page: T[]; nextPageToken: string } {
   if (req.pageSize < 0) {
     throw new ConnectError("invalid page_size", Code.InvalidArgument);
@@ -1201,7 +1240,7 @@ function pageOf<T>(
   const limit = requireMoreRows ? pageSize + 1 : pageSize;
   let after = "";
   if (req.pageToken !== "") {
-    after = decodePageToken(req.pageToken, tokenPrefix);
+    after = decodePageToken(req.pageToken, tokenPrefix, keyPattern);
   }
   const page = rows
     .filter((row) => after === "" || idOf(row).toLowerCase() > after)
@@ -1230,7 +1269,11 @@ function encodePageToken(id: string, prefix: string): string {
   );
 }
 
-function decodePageToken(token: string, prefix: string): string {
+function decodePageToken(
+  token: string,
+  prefix: string,
+  keyPattern: RegExp,
+): string {
   const invalid = new ConnectError("invalid page_token", Code.InvalidArgument);
   if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalid;
   let raw: string;
@@ -1244,7 +1287,7 @@ function decodePageToken(token: string, prefix: string): string {
   }
   if (!raw.startsWith(prefix)) throw invalid;
   const after = raw.slice(prefix.length);
-  if (!UUID_V7.test(after)) throw invalid;
+  if (!keyPattern.test(after)) throw invalid;
   return after.toLowerCase();
 }
 
@@ -1670,6 +1713,8 @@ function createMockTransportFor(
     const effective = effectiveVcpuLimit(l.vcpuCount, p);
     device.effectiveVcpuLimitCount = BigInt(effective);
     device.effectiveVcpuLimit = Math.min(effective, MAX_INT32);
+    // Like the server: every save increments the ordering token of the limits.
+    device.limitsRevision = (device.limitsRevision ?? 0n) + 1n;
     return device;
   };
   // Snapshot IDs are stored in canonical lowercase; like the server, match a
@@ -1828,6 +1873,7 @@ function createMockTransportFor(
       revokeInvitation(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.invitationId, "invitation_id");
         // Invitation IDs are stored in canonical lowercase; like the server,
         // match a caller's spelling case-insensitively.
         const invitationId = req.invitationId.toLowerCase();
@@ -2014,6 +2060,7 @@ function createMockTransportFor(
       revokeEnrollmentToken(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.enrollmentTokenId, "enrollment_token_id");
         // Enrollment token IDs are stored in canonical lowercase; like the
         // server, match a caller's spelling case-insensitively.
         const enrollmentTokenId = req.enrollmentTokenId.toLowerCase();
@@ -2056,20 +2103,20 @@ function createMockTransportFor(
       },
       getDevice(req) {
         const { org } = membership(req.organizationId);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         return { device: findDevice(org, req.deviceId) };
       },
       updateDeviceLimits(req) {
         // Legacy RPC: a missing value reads as zero.
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         return { device: applyDeviceLimits(org, req.deviceId, req.limits) };
       },
       replaceDeviceLimits(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         const l = req.limits;
         // Explicit zero counts as present. Check capacities before overcommit.
         const missing =
@@ -2117,7 +2164,7 @@ function createMockTransportFor(
       removeDevice(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        requireDeviceId(req.deviceId, "device_id");
+        requireUuidV7(req.deviceId, "device_id");
         const previous = findDevice(org, req.deviceId);
         const device = create(DeviceSchema, {
           deviceId: previous.deviceId,
@@ -2125,6 +2172,8 @@ function createMockTransportFor(
           createTime: previous.createTime,
           state: DeviceState.REMOVED,
           limits: { vcpuOvercommitPercent: 100 },
+          // Like the server, the scrub keeps the revision of the row.
+          limitsRevision: previous.limitsRevision,
           allocation: { vcpuTotalCount: 0n },
         });
         org.devices[org.devices.indexOf(previous)] = device;
@@ -2208,7 +2257,14 @@ function createMockTransportFor(
           organizationId: org.organization.organizationId,
           mode: req.mode,
           pinnedVersion: req.pinnedVersion,
-          updateTime: ts(),
+          // Like the server, never go back to before the previous update, even
+          // after a backward clock step.
+          updateTime: timestampFromMs(
+            Math.max(
+              now(),
+              org.policy.updateTime ? timestampMs(org.policy.updateTime) : 0,
+            ),
+          ),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
         });
         return { policy: org.policy };
@@ -2248,6 +2304,7 @@ function createMockTransportFor(
       revokeApiKey(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireUuidV7(req.apiKeyId, "api_key_id");
         // API key IDs are stored in canonical lowercase; like the server,
         // match a caller's spelling case-insensitively.
         const apiKeyId = req.apiKeyId.toLowerCase();
@@ -2305,7 +2362,7 @@ function createMockTransportFor(
         // any state change, so a rejected request leaves no allocation and the
         // same idempotency key stays usable.
         if (req.placement?.deviceId !== undefined) {
-          requireDeviceId(req.placement.deviceId, "placement.device_id");
+          requireUuidV7(req.placement.deviceId, "placement.device_id");
         }
         // Like the real API, reject labels that break the label rules before the
         // replay lookup and any state change, so a rejected request leaves no
@@ -2406,7 +2463,7 @@ function createMockTransportFor(
           );
         }
         if (req.deviceId !== undefined) {
-          requireDeviceId(req.deviceId, "device_id");
+          requireUuidV7(req.deviceId, "device_id");
         }
         const projected = org.sandboxes.map((s) => shownSandbox(org, s));
         const ended = (s: Sandbox) =>
@@ -2539,11 +2596,11 @@ function createMockTransportFor(
         // A present filter must be a UUID v7, like the control plane requires;
         // then match it case-insensitively against canonical lowercase IDs.
         if (req.sandboxId !== undefined) {
-          requireDeviceId(req.sandboxId, "sandbox_id");
+          requireUuidV7(req.sandboxId, "sandbox_id");
         }
         const sandboxFilter = req.sandboxId?.toLowerCase();
         if (req.deviceId !== undefined) {
-          requireDeviceId(req.deviceId, "device_id");
+          requireUuidV7(req.deviceId, "device_id");
         }
         const deviceFilter = req.deviceId?.toLowerCase();
         const filtered = org.snapshots
@@ -2661,15 +2718,17 @@ function createMockTransportFor(
             Code.FailedPrecondition,
           );
         }
-        const today = new Date(now());
+        const monthStartMs = utcMonthStartMs();
         return {
           billingAccountId: account.billingAccountId,
           billingAccountName: account.name,
           balanceUsdMicros: account.balanceUsdMicros,
-          monthStart: timestampFromMs(
-            Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1),
-          ),
-          meterUsages: org.billing.usage,
+          monthStart: timestampFromMs(monthStartMs),
+          // Seeded usage belongs to its own month; a later month has none.
+          meterUsages:
+            org.billing.usageMonthStartMs === monthStartMs
+              ? org.billing.usage
+              : zeroUsage(),
         };
       },
       listLinkableBillingAccounts(req) {
@@ -2678,9 +2737,10 @@ function createMockTransportFor(
         const { page, nextPageToken } = pageOf(
           linkable,
           req,
-          (a) => a.billingAccountId,
+          billingAccountPageKey,
           {
             tokenPrefix: `v1:ListLinkableBillingAccounts:${encodeURIComponent(userId)}:`,
+            keyPattern: BILLING_ACCOUNT_PAGE_KEY,
             requireMoreRows: true,
           },
         );

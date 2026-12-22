@@ -198,7 +198,9 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	// Hidden flag (not in the usage text): the launchd daemon definition
 	// passes it so that `run` maps its exit codes to the launchd KeepAlive
 	// predicate. See service.LaunchdExitCode.
-	manager := fs.String(strings.TrimPrefix(service.ManagerFlag, "--"), "", "service manager that starts run (launchd)")
+	managerFlag := strings.TrimPrefix(service.ManagerFlag, "--")
+	manager := fs.String(managerFlag, "", "service manager that starts run (launchd)")
+	hideFlagFromUsage(fs, managerFlag)
 	parseErr := fs.Parse(rest)
 	var explicitStateDir string
 	if parseErr == nil {
@@ -286,6 +288,27 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	}
 	fmt.Fprint(stderr, usage)
 	return exitUsage
+}
+
+// hideFlagFromUsage replaces the usage of fs with the default usage of the
+// flag package without the flag called hidden, which fs still parses. The flag
+// package has no hidden flags of its own.
+func hideFlagFromUsage(fs *flag.FlagSet, hidden string) {
+	fs.Usage = func() {
+		visible := flag.NewFlagSet(fs.Name(), flag.ContinueOnError)
+		visible.SetOutput(fs.Output())
+		fs.VisitAll(func(f *flag.Flag) {
+			if f.Name == hidden {
+				return
+			}
+			visible.Var(f.Value, f.Name, f.Usage)
+			// Var takes the current value as the default. A parse error
+			// prints the usage after earlier flags already set their values.
+			visible.Lookup(f.Name).DefValue = f.DefValue
+		})
+		fmt.Fprintf(visible.Output(), "Usage of %s:\n", visible.Name())
+		visible.PrintDefaults()
+	}
 }
 
 func newLogger(cfg config.Config) *slog.Logger {
@@ -629,15 +652,19 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// The host clean-up runs after the local reset, and not when the reset
 	// kept the local data because a Firecracker stop was not confirmed or
 	// never ran: a VM that may still run needs its tap device and firewall
-	// rules. That covers an unconfirmed stop and an enrollment lock wait that
-	// expired before the launch records were verified. An absent or damaged
-	// state directory has no VM to confirm, so the clean-up still runs. A
-	// failed host clean-up does not undo the local deletion; it makes the
-	// reset fail, and running reset again deletes the remaining host
-	// resources.
+	// rules. That covers an unconfirmed stop and every failure before the
+	// launch records were checked, such as an enrollment lock that cannot be
+	// opened or taken. An absent state directory, a state path that is a file
+	// and a damaged layout without launch records have no VM to confirm, so
+	// the clean-up still runs. A failed host clean-up does not undo the local
+	// deletion; it makes the reset fail, and running reset again deletes the
+	// remaining host resources.
 	code := exitOK
 	var stopErr *resetStopError
-	if !errors.As(stateErr, &stopErr) && !errors.Is(stateErr, store.ErrEnrollmentBusy) {
+	var unverifiedErr *resetUnverifiedError
+	unverified := errors.As(stateErr, &unverifiedErr)
+	busy := errors.Is(stateErr, store.ErrEnrollmentBusy)
+	if !errors.As(stateErr, &stopErr) && !unverified && !busy {
 		if err := resetHost(cfg); err != nil {
 			fmt.Fprintln(stderr, "ownsand-agent: reset host resources:", err)
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again, as an operator with CAP_NET_ADMIN, to delete the remaining host resources")
@@ -646,8 +673,11 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	}
 	if stateErr != nil {
 		fmt.Fprintln(stderr, "ownsand-agent:", stateErr)
-		if errors.Is(stateErr, store.ErrEnrollmentBusy) {
+		switch {
+		case busy:
 			fmt.Fprintln(stderr, "ownsand-agent: run reset again after enrollment, image builds or other cleanup ends")
+		case unverified:
+			fmt.Fprintln(stderr, "ownsand-agent: local data and host network resources kept; resolve the failure and run reset again")
 		}
 		return exitError
 	}
@@ -676,7 +706,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "version":
+	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "service migrate", "service prepare", "version":
 		return true
 	}
 	return false

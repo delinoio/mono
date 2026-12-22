@@ -81,7 +81,11 @@ export function isExpiredRead(error: unknown): error is ConnectError {
 /**
  * Applies the relay recovery rules to a failure: a terminal failure is
  * thrown; a retryable one starts or resumes the recovery window and waits
- * the back-off. The last error is thrown when the window has no time left.
+ * the back-off. The last error is thrown when the window has no time left,
+ * before the back-off and again when the back-off wakes at or after expiry:
+ * the next grant renewal would then end with an authorization timeout that
+ * replaces the failure, and no relay RPC may start after the window ended.
+ * Caller cancellation takes precedence over that failure.
  */
 export async function recoverOrThrow(
   ctx: OperationContext,
@@ -107,6 +111,10 @@ export async function recoverOrThrow(
     code: failure instanceof ConnectError ? Code[failure.code] : undefined,
   });
   await ctx.clock.sleep(delay, signal);
+  signal?.throwIfAborted();
+  if (window.remainingMs() <= 0) {
+    throw failure;
+  }
 }
 
 /** The result of waiting for a paused sandbox. */
@@ -178,10 +186,19 @@ export async function sandboxStateWithin(
   const deadline = new RecoveryDeadlineError(
     "the sandbox state lookup outlasted the recovery window",
   );
-  ctx.clock.sleep(remaining, stop.signal).then(
-    () => controller.abort(deadline),
-    () => {},
-  );
+  // A timer can wake early (an injected clock or a truncated delay), so each
+  // wake re-reads the window and aborts the lookup only when no time is left.
+  // Otherwise the same lookup stays live and the timer waits for the rest.
+  void (async () => {
+    let left = remaining;
+    while (left > 0) {
+      await ctx.clock.sleep(left, stop.signal);
+      left = window.remainingMs();
+      // A window that ended while the lookup was pending bounds nothing.
+      if (!Number.isFinite(left)) return;
+    }
+    controller.abort(deadline);
+  })().catch(() => {});
   let current;
   try {
     current = await readSandboxState(ctx, controller.signal);

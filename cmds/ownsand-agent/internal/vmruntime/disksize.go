@@ -12,6 +12,9 @@ const (
 	DiskSizeLinuxBase DiskSizeKind = iota + 1
 	// DiskSizeWindows is the Windows guest disk (the image or snapshot VHDX).
 	DiskSizeWindows
+	// DiskSizeSnapshot is the disk of a snapshot that a new sandbox starts
+	// from (local, imported or template restore).
+	DiskSizeSnapshot
 )
 
 // DiskSizeError reports a requested disk that is smaller than the disk the
@@ -29,6 +32,10 @@ type DiskSizeError struct {
 func (e *DiskSizeError) Error() string {
 	if e.Kind == DiskSizeWindows {
 		return fmt.Sprintf("%v: the Windows disk needs at least %d GiB, not the requested %d GiB",
+			ErrUnsupported, e.RequiredGiB, e.RequestedGiB)
+	}
+	if e.Kind == DiskSizeSnapshot {
+		return fmt.Sprintf("%v: the snapshot disk needs at least %d GiB, not the requested %d GiB",
 			ErrUnsupported, e.RequiredGiB, e.RequestedGiB)
 	}
 	return fmt.Sprintf("%v: the Linux base image needs at least %d GiB of disk (requested %d GiB)",

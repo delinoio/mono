@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,39 +54,109 @@ func init() {
 	os.Exit(0)
 }
 
-func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
+// supervisorWaitDelay bounds how long the reap of the supervisor waits for the
+// output pipes of the supervisor and its helper to close; see startHelper.
+const supervisorWaitDelay = time.Second
+
+// supervisorDeathKillsHelper reports whether the kernel kills the helper when
+// its supervisor dies, whatever the supervisor was doing. Linux sets a
+// parent-death signal on the helper (see configureGuestHelper). macOS has no
+// equivalent, so a supervisor that was killed there can leave the helper
+// running.
+const supervisorDeathKillsHelper = runtime.GOOS == "linux"
+
+// supervisorCleanedUp reports whether the supervisor ended by its own exit,
+// after its deferred cleanup reaped the helper or before any helper started.
+// The supervisor exits with status 0 or 1 only on those paths (see init). A
+// supervisor that a signal ended, including the agent's fallback kill, skipped
+// that cleanup, and any other status (for example a Go runtime failure, which
+// exits with 2) does not show that the cleanup ran.
+func supervisorCleanedUp(state *os.ProcessState) bool {
+	if state == nil || !state.Exited() {
+		return false
+	}
+	code := state.ExitCode()
+	return code == 0 || code == 1
+}
+
+// verifyHelperExit decides the verdict after a supervisor that did not clean
+// up. A known identity is verified in the process table (see
+// confirmHelperExit). Without one, only the kernel backstop on Linux shows
+// that the helper ended; macOS proves nothing and keeps the verdict
+// unconfirmed.
+func verifyHelperExit(ctx context.Context, id identifiedProcess, check helperExitCheck) helperExit {
+	if !id.known() {
+		if supervisorDeathKillsHelper {
+			return helperExitVerified
+		}
+		return helperExitUnconfirmed
+	}
+	return confirmHelperExit(ctx, id, check)
+}
+
+// defaultHelperExitCheck verifies through the process table and kills through
+// the helper's session, the same cleanup the supervisor runs.
+func defaultHelperExitCheck() helperExitCheck {
+	cleanup := guestCleanup{budget: supervisorCleanupBudget, list: listProcesses}
+	return helperExitCheck{probe: probeProcess, kill: cleanup.killSession, poll: stopPoll}
+}
+
+// processStart returns the start time that identifies the process pid.
+func processStart(ctx context.Context, pid int) (string, error) {
+	probe, err := probeProcess(ctx, pid)
+	if err != nil {
+		return "", err
+	}
+	if !probe.exists {
+		return "", fmt.Errorf("process %d does not exist", pid)
+	}
+	return probe.start, nil
+}
+
+func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helperProcess, helperEnd, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return helperProcess{}, nil, err
+		return helperProcess{}, neverStartedEnd(), err
 	}
 	controlRead, controlWrite, err := os.Pipe()
 	if err != nil {
-		return helperProcess{}, nil, err
+		return helperProcess{}, neverStartedEnd(), err
 	}
 	defer controlRead.Close()
 	replyRead, replyWrite, err := os.Pipe()
 	if err != nil {
 		controlWrite.Close()
-		return helperProcess{}, nil, err
+		return helperProcess{}, neverStartedEnd(), err
 	}
 	defer replyWrite.Close()
 
 	supervisor := exec.Command(self, append([]string{supervisorArg}, cmd.Args...)...)
 	supervisor.Dir, supervisor.Env = cmd.Dir, cmd.Env
 	supervisor.Stdout, supervisor.Stderr = cmd.Stdout, cmd.Stderr
+	// A writer that is not an *os.File makes os/exec copy the output through a
+	// pipe that the helper inherits, and Wait blocks until every holder of the
+	// pipe is gone. A helper that outlived a killed supervisor holds it on
+	// macOS (no parent-death signal), so the reap would wait for the helper and
+	// the identity check that kills it would never run. WaitDelay bounds that
+	// wait. Remove it when the helper can no longer outlive its supervisor.
+	supervisor.WaitDelay = supervisorWaitDelay
 	supervisor.ExtraFiles = []*os.File{controlRead, replyWrite}
 	// Keep the supervisor out of both the agent's and helper's process
 	// groups. It must survive their signals long enough to reap the helper.
 	procgroup.Set(supervisor)
 	if err := supervisor.Start(); err != nil {
+		// No supervisor started, so no helper did.
 		controlWrite.Close()
 		replyRead.Close()
-		return helperProcess{}, nil, err
+		return helperProcess{}, neverStartedEnd(), err
 	}
 	// The agent retains only the control writer and reply reader. EOF on
 	// the control pipe then reports an agent exit, including SIGKILL.
 	controlRead.Close()
 	replyWrite.Close()
+	// observed is the supervisor's first reply, kept even when it arrives after
+	// the start was abandoned: it carries the identity of the helper.
+	var observed atomic.Pointer[supervisorReply]
 	// supervisorExited ends when wait has reaped the supervisor.
 	supervisorExited := make(chan struct{})
 	wait := func() {
@@ -94,18 +165,62 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 		replyRead.Close()
 		close(supervisorExited)
 	}
+	// verdict is the proof that the original helper exited, for the reaped
+	// supervisor. It needs the exit status of the supervisor, so call it after
+	// supervisorExited ended.
+	verdict := func(ctx context.Context) helperExit {
+		if supervisorCleanedUp(supervisor.ProcessState) {
+			return helperExitVerified
+		}
+		var id identifiedProcess
+		if reply := observed.Load(); reply != nil {
+			id = identifiedProcess{pid: reply.PID, start: reply.Start}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), supervisorCleanupBudget)
+		defer cancel()
+		result := verifyHelperExit(ctx, id, defaultHelperExitCheck())
+		if result == helperExitUnconfirmed {
+			logger.Error("guest supervisor ended without proof that the guest helper exited", "supervisor_status", supervisor.ProcessState.String(), "helper_pid", id.pid, "helper_identity_known", id.known())
+		}
+		return result
+	}
+	done := make(chan helperExit, 1)
+	go func() {
+		wait()
+		done <- verdict(context.Background())
+	}()
+	end := helperEnd{done: done, reconfirm: func(ctx context.Context) helperExit {
+		select {
+		case <-supervisorExited:
+			return verdict(ctx)
+		default:
+			// A supervisor that still runs owns the helper.
+			return helperExitUnconfirmed
+		}
+	}}
+	// settled returns the end of a start that failed after the supervisor
+	// started and is already over, for the caller to decide at once.
+	settled := func() helperEnd {
+		ready := make(chan helperExit, 1)
+		ready <- <-done
+		return helperEnd{done: ready, reconfirm: end.reconfirm}
+	}
 
 	channel := newSupervisorChannel(controlWrite, replyRead, supervisorSignalTimeout, func() {
 		// The supervisor stopped answering signals. Treat it like a supervisor
 		// that never answered startup: EOF on the control pipe makes a live
 		// supervisor kill the helper, and SIGKILL covers a stuck one. Either
-		// way wait reaps it and the runtime sees the helper exit, so Delete
-		// only has to remove the sandbox files.
+		// way the runtime learns how the supervisor ended and what that proves
+		// about the helper; a killed supervisor leaves the helper's exit to be
+		// verified by its identity.
 		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
 	})
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
 		var reply supervisorReply
 		err := channel.decoder.Decode(&reply)
+		if err == nil && reply.PID > 0 {
+			observed.Store(&reply)
+		}
 		return reply, err
 	})
 	if err != nil {
@@ -113,31 +228,30 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 			// The supervisor may never reply. Return now and let a goroutine
 			// own its cleanup: EOF on the control pipe makes a live
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
-			// wait closes replyRead, which also ends the blocked decode.
-			go wait()
+			// wait closes replyRead, which also ends the blocked decode. The
+			// caller keeps the sandbox until end.done shows proof.
 			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
-			return helperProcess{}, nil, err
+			return helperProcess{}, end, err
 		}
 		controlWrite.Close()
-		wait()
-		return helperProcess{}, nil, fmt.Errorf("read guest supervisor startup: %w", err)
+		return helperProcess{}, settled(), fmt.Errorf("read guest supervisor startup: %w", err)
 	}
 	if ready.PID <= 0 {
 		controlWrite.Close()
-		wait()
+		end = settled()
 		if ready.Error == "" {
-			return helperProcess{}, nil, errors.New("guest supervisor did not report a helper PID")
+			return helperProcess{}, end, errors.New("guest supervisor did not report a helper PID")
 		}
-		return helperProcess{}, nil, fmt.Errorf("guest supervisor startup: %s", ready.Error)
+		return helperProcess{}, end, fmt.Errorf("guest supervisor startup: %s", ready.Error)
 	}
 
-	helper := helperProcess{pid: ready.PID, signal: channel.signal}
+	helper := helperProcess{pid: ready.PID, identity: identifiedProcess{pid: ready.PID, start: ready.Start}, signal: channel.signal}
 	if runtime.GOOS == "linux" {
 		// A Linux pause stops the helper alone before its group; see
 		// vm.signalHelper. macOS has no such deadlock.
 		helper.signalLeader = channel.signalLeader
 	}
-	return helper, wait, nil
+	return helper, end, nil
 }
 
 // guestEvent is what a guestWatch reports.
@@ -164,23 +278,33 @@ type guestWatch interface {
 func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	procgroup.Set(cmd)
+	// The helper leads a session of its own, and so also a process group of
+	// its own (procgroup.Signal relies on that). Exec workers move to other
+	// process groups but stay in the session, which identifies them after
+	// the helper exited and their parent links are gone; see killSession.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	configureGuestHelper(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	exited := false
 	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), cleanup.budget)
+		defer cancel()
 		var workerErr error
 		if !exited {
-			workerErr = cleanup.killWorkers(cmd.Process.Pid)
+			workerErr = cleanup.killWorkers(ctx, cmd.Process.Pid)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
 		}
+		// Runs on every path, because the helper can also die while the
+		// supervisor handles the control pipe. The helper is not reaped yet,
+		// so its PID, which names its session, cannot be reused.
+		sessionErr := cleanup.killSession(ctx, cmd.Process.Pid)
 		_ = cmd.Wait()
-		if workerErr != nil {
-			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "error", workerErr)
+		if err := errors.Join(workerErr, sessionErr); err != nil {
+			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
 		}
 	}()
 
@@ -190,7 +314,21 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 	}
 	defer watch.close()
 	encoder := json.NewEncoder(replies)
-	if err := encoder.Encode(supervisorReply{PID: cmd.Process.Pid}); err != nil {
+	// Report the identity of the helper with its PID. The helper is not reaped
+	// yet, so the PID cannot belong to another process. Without a start time
+	// the agent cannot verify the exit of this helper after the supervisor is
+	// gone, and keeps the sandbox for a later check.
+	reply := supervisorReply{PID: cmd.Process.Pid}
+	if cleanup.start != nil {
+		startCtx, cancelStart := context.WithTimeout(context.Background(), cleanup.budget)
+		start, err := cleanup.start(startCtx, cmd.Process.Pid)
+		cancelStart()
+		if err != nil {
+			slog.Warn("guest supervisor could not read the start time of the guest helper", "helper_pid", cmd.Process.Pid, "error", err)
+		}
+		reply.Start = start
+	}
+	if err := encoder.Encode(reply); err != nil {
 		return nil // The agent closed its reply reader.
 	}
 
@@ -238,7 +376,7 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 // workers. Production uses defaultGuestCleanup; tests inject slow or failing
 // steps to check that the helper is killed whatever happens to the workers.
 type guestCleanup struct {
-	// budget bounds the stop confirmations and the process listing together.
+	// budget bounds the stop confirmations and the process listings together.
 	// The agent's reaper (supervisorReapGrace) gives the supervisor longer
 	// than this budget before it kills the supervisor.
 	budget time.Duration
@@ -246,20 +384,21 @@ type guestCleanup struct {
 	observeStopped func(ctx context.Context, pid int) (bool, error)
 	// list lists the process table (listProcesses).
 	list func(context.Context) ([]process, error)
+	// start reads the start time of the helper (processStart). A nil start
+	// reports no start time.
+	start func(ctx context.Context, pid int) (string, error)
 }
 
 func defaultGuestCleanup() guestCleanup {
-	return guestCleanup{budget: supervisorCleanupBudget, observeStopped: processStopped, list: listProcesses}
+	return guestCleanup{budget: supervisorCleanupBudget, observeStopped: processStopped, list: listProcesses, start: processStart}
 }
 
 // killWorkers runs while the supervisor still owns the unreaped helper.
 // Stop the helper before listing its descendants so it cannot start an exec
-// between the listing and its death. Every step runs under one deadline of
-// c.budget, so the cleanup ends within that budget (plus the signals, which
-// do not block) and the caller always reaches the helper-group SIGKILL.
-func (c guestCleanup) killWorkers(pid int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.budget)
-	defer cancel()
+// between the listing and its death. The caller bounds ctx with c.budget,
+// so the cleanup ends within that budget (plus the signals, which do not
+// block) and the caller always reaches the helper-group SIGKILL.
+func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 	if runtime.GOOS == "linux" {
 		// A group-wide SIGSTOP can deadlock a helper that is inside a
 		// vfork-style clone (see vm.signalHelper). Stop the helper alone
@@ -283,4 +422,69 @@ func (c guestCleanup) killWorkers(pid int) error {
 		return fmt.Errorf("list guest exec process groups: %w", err)
 	}
 	return signalExecGroups(groups, sigKill)
+}
+
+// killSession kills every process that is still in the session of the helper:
+// the helper's group and the exec worker groups, whether or not the helper is
+// alive to be their ancestor. Call it only while the helper is not reaped.
+//
+// Membership of the session proves ownership. A process enters a session only
+// by being born into it or by starting a new one, so neither the agent nor the
+// supervisor can be a member, and a process group of a member holds only
+// members. A worker that started a new session (setsid) is not found.
+//
+// A worker can move to a new process group between a listing and the signal,
+// so the listing repeats until it shows no group that was not signaled.
+func (c guestCleanup) killSession(ctx context.Context, helperPID int) error {
+	// The helper's group needs no listing. The error is not evidence: macOS
+	// reports EPERM for a group that holds only the exited helper. A member
+	// that survives this signal is signaled again from the listing below.
+	_ = signalGroupID(helperPID, sigKill)
+	signaled := map[int]bool{}
+	var errs []error
+	var inspectErr error
+	// Each further pass needs a group that was not signaled, so the loop ends.
+	for found := true; found; {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, inspectErr, fmt.Errorf("kill guest session: %w", err))...)
+		}
+		procs, err := c.list(ctx)
+		if err != nil {
+			return errors.Join(append(errs, inspectErr, fmt.Errorf("list guest session processes: %w", err))...)
+		}
+		found = false
+		for _, p := range procs {
+			if p.pid <= 1 || p.pid == helperPID {
+				continue
+			}
+			// Read the session and the group now, not from the listing, so
+			// that a PID that was reused since the listing is not signaled.
+			// Neither call needs the process details that a hidden /proc
+			// entry withholds.
+			sid, err := unix.Getsid(p.pid)
+			if err == nil && sid != helperPID {
+				continue
+			}
+			var pgid int
+			if err == nil {
+				pgid, err = unix.Getpgid(p.pid)
+			}
+			if err != nil {
+				if !errors.Is(err, syscall.ESRCH) && inspectErr == nil {
+					inspectErr = fmt.Errorf("inspect session of PID %d: %w", p.pid, err)
+				}
+				continue
+			}
+			// kill(-0) and kill(-1) would reach unrelated processes.
+			if pgid <= 1 || signaled[pgid] {
+				continue
+			}
+			signaled[pgid] = true
+			found = true
+			if err := signalGroupID(pgid, sigKill); err != nil {
+				errs = append(errs, fmt.Errorf("kill guest session process group %d: %w", pgid, err))
+			}
+		}
+	}
+	return errors.Join(append(errs, inspectErr)...)
 }

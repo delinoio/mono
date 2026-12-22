@@ -137,6 +137,10 @@ type Options struct {
 	// AfterStopTimeout schedules the shared shutdown deadline and returns a
 	// function that stops the timer. Nil uses time.AfterFunc.
 	AfterStopTimeout func(time.Duration, func()) func() bool
+	// BeforeStart observes a watcher that finished its local setup (the run
+	// directory and the hook socket) and has not started the orchestrator.
+	// Tests use it to cancel the watch at this point.
+	BeforeStart func(ctx context.Context, runDir string)
 	// OnHookAccepted observes a validated peer before the watcher reads its request.
 	OnHookAccepted func(net.Addr)
 }
@@ -281,6 +285,16 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		}
 	}()
 
+	if v.opts.BeforeStart != nil {
+		v.opts.BeforeStart(ctx, dir)
+	}
+	// The local setup takes time and does not observe ctx. A watch that
+	// ended meanwhile must not launch an orchestrator only to drain it. The
+	// deferred cleanups close the listener and remove the run directory.
+	if err := ctx.Err(); err != nil {
+		w.Logger.InfoContext(context.WithoutCancel(ctx), "claude_orchestrator_start_canceled")
+		return err
+	}
 	out := newLogWriter(ctx, w.Logger)
 	p, err := v.opts.Start(ProcessSpec{Path: v.opts.ClaudePath, Args: v.OrchestratorArgs(hooks), Env: orchestratorEnv(key, socket), Stdout: out, Stderr: out})
 	if err != nil {
@@ -554,9 +568,16 @@ var errWorkOrderUsed = errors.New("the work order of the request was handed to a
 //     until here keeps the stored work order, and the engine returns the
 //     request to the queue.
 //  3. The stored work order is deleted. At the deadline, the request expires.
-//     Before the deadline, the runner program starts. A launch failure ends
-//     the request with FAILED and RUNNER_START_FAILED.
+//     Before the deadline, the runner program starts under the exec ID that
+//     the engine reserved before Start. A launch failure ends the request
+//     with FAILED and RUNNER_START_FAILED. A start whose outcome is uncertain
+//     (OwnSand admitted the exec without a guest start time, or the data path
+//     failed) ends nothing: the engine follows the same exec and never sends
+//     the program, or the consumed work order, again.
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, c *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Claude Code program exec ID must be reserved before start")
+	}
 	svc := v.hub.Service()
 	req := g.Request
 	end := func(state sandrunv1.RequestState, reason sandrunv1.RequestEndReason, err error) (work.StartResult, error) {
@@ -606,6 +627,12 @@ func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integr
 		return expire()
 	}
 	res, err := agent.StartProgram(ctx, g, Program(dir, g, now))
+	if err != nil && (ctx.Err() != nil || work.StartUncertain(err)) {
+		// The exec may still start, so the request stays STARTING. The engine
+		// keeps the reserved exec ID pending and follows that exec, which is
+		// the only holder of the consumed work order.
+		return work.StartResult{}, err
+	}
 	if err != nil {
 		return end(sandrunv1.RequestState_REQUEST_STATE_FAILED, sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED, err)
 	}

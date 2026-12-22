@@ -245,17 +245,19 @@ func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
 				}
 				return srv.AccessToken, nil
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-			defer cancel()
-			got, err := c.WaitDevSession(ctx, WaitDevSessionParams{OrganizationID: org, DevSessionID: session.GetDevSessionId()})
+			waitCtx, cancelWait := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancelWait()
+			got, err := c.WaitDevSession(waitCtx, WaitDevSessionParams{OrganizationID: org, DevSessionID: session.GetDevSessionId()})
 			if err != nil || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || calls != 2 {
-				t.Fatalf("wait: state = %v, error = %v, token calls = %d", got.GetState(), err, calls)
+				t.Fatalf("wait: state = %v, error = %v, token calls = %d, wait context error = %v", got.GetState(), err, calls, waitCtx.Err())
 			}
 
 			calls = 0
 			stop := errors.New("snapshot received")
 			gaps := 0
-			err = c.WatchQueue(ctx, org, func(ev QueueEvent) error {
+			watchCtx, cancelWatch := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancelWatch()
+			err = c.WatchQueue(watchCtx, org, func(ev QueueEvent) error {
 				switch ev.Kind {
 				case QueueEventGap:
 					gaps++
@@ -268,7 +270,7 @@ func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
 				return nil
 			})
 			if err != stop || calls != 2 || gaps != 1 {
-				t.Fatalf("watch: error = %v, token calls = %d, gaps = %d", err, calls, gaps)
+				t.Fatalf("watch: error = %v, token calls = %d, gaps = %d, watch context error = %v", err, calls, gaps, watchCtx.Err())
 			}
 		})
 	}
