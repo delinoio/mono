@@ -1599,6 +1599,188 @@ describe("session list", () => {
     }
   });
 
+  describe("live row changes keep list failures", () => {
+    /**
+     * A transport that fails the Show more request or a refresh on demand and
+     * publishes one watch change for the first row once released.
+     */
+    function failingSessionList(change: "update" | "delete") {
+      const base = createMockTransport({ singleRowListPages: true });
+      const publish = holdResponse();
+      const state = {
+        failContinuation: false,
+        failRefresh: false,
+        firstRow: undefined as Session | undefined,
+        firstPages: 0,
+        tokens: [] as string[],
+      };
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          const response = await base.unary(method, ...rest);
+          if (method.name !== "ListSessions") return response;
+          const token =
+            (rest[3] as Partial<ListSessionsRequest>).pageToken ?? "";
+          if (token) {
+            state.tokens.push(token);
+            if (state.failContinuation) {
+              throw new ConnectError("continuation failed", Code.Unavailable);
+            }
+          } else {
+            state.firstPages++;
+            if (state.failRefresh) {
+              throw new ConnectError("refresh failed", Code.Unavailable);
+            }
+            state.firstRow ??= (
+              response.message as ListSessionsResponse
+            ).sessions[0];
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          const response = await base.stream(method, ...args);
+          if (method.name !== "WatchSessions") return response;
+          return {
+            ...response,
+            message: (async function* () {
+              let delivered = false;
+              for await (const keepalive of response.message) {
+                yield keepalive;
+                await publish.promise;
+                if (delivered) continue;
+                delivered = true;
+                const row = state.firstRow!;
+                yield create(WatchSessionsResponseSchema, {
+                  event:
+                    change === "update"
+                      ? {
+                          case: "session",
+                          value: create(SessionSchema, {
+                            ...row,
+                            label: "Live renamed row",
+                          }),
+                        }
+                      : {
+                          case: "sessionDeleted",
+                          value: { sessionId: row.sessionId },
+                        },
+                }) as unknown as typeof keepalive;
+              }
+            })(),
+          };
+        },
+      };
+      return { transport, publish, state };
+    }
+
+    async function openFailingList(change: "update" | "delete") {
+      const script = failingSessionList(change);
+      const queryClient = testQueryClient();
+      const queryKey = createConnectQueryKey({
+        schema: SessionService.method.listSessions,
+        input: { organizationId: ACME },
+        transport: script.transport,
+        cardinality: "infinite",
+      });
+      renderConsole(`/orgs/${ACME}/sessions`, {
+        transport: script.transport,
+        queryClient,
+      });
+      await screen.findByRole("list", { name: "Sessions" });
+      // The first change stream reloads the list once; wait for that.
+      await waitFor(() => expect(script.state.firstPages).toBeGreaterThan(1));
+      const idle = () =>
+        queryClient.getQueryCache().find({ queryKey, exact: false })!.state
+          .fetchStatus === "idle";
+      await waitFor(() => expect(idle()).toBe(true));
+      return { ...script, queryClient, queryKey, idle };
+    }
+
+    const listText = () =>
+      screen.getByRole("list", { name: "Sessions" }).textContent;
+
+    test.each(["update", "delete"] as const)(
+      "keeps a failed Show more and its retry after a watched row %s",
+      async (change) => {
+        const { state, publish, idle } = await openFailingList(change);
+        const rowLabel = state.firstRow!.label;
+        // Load a second page first, so that deleting the first row leaves rows.
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await waitFor(() => expect(state.tokens).toHaveLength(1));
+        await waitFor(() => expect(idle()).toBe(true));
+        state.failContinuation = true;
+        await click(screen.getByRole("button", { name: "Show more" }));
+        await screen.findByRole("button", { name: "Try again" });
+        expect(state.tokens).toHaveLength(2);
+        const rowsBefore = within(
+          screen.getByRole("list", { name: "Sessions" }),
+        ).getAllByRole("link").length;
+        const requestsBefore = state.firstPages + state.tokens.length;
+
+        await act(async () => publish.resolve());
+        if (change === "update") {
+          await waitFor(() => expect(listText()).toContain("Live renamed row"));
+        } else {
+          await waitFor(() => expect(listText()).not.toContain(rowLabel));
+        }
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(state.firstPages + state.tokens.length).toBe(requestsBefore);
+
+        state.failContinuation = false;
+        await click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() => expect(idle()).toBe(true));
+        // The retry asked for the page that failed and appended it.
+        expect(state.tokens).toHaveLength(3);
+        expect(state.tokens[2]).toBe(state.tokens[1]);
+        expect(state.tokens[1]).not.toBe(state.tokens[0]);
+        await waitFor(() =>
+          expect(
+            within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+              "link",
+            ),
+          ).toHaveLength(change === "update" ? rowsBefore + 1 : rowsBefore),
+        );
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      },
+    );
+
+    test("keeps a failed background refresh and its retry after a watched row update", async () => {
+      const { state, publish, queryClient, queryKey, idle } =
+        await openFailingList("update");
+      state.failRefresh = true;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey });
+      });
+      await screen.findByText(/refresh failed/i);
+      const requestsBefore = state.firstPages;
+
+      await act(async () => publish.resolve());
+      await waitFor(() => expect(listText()).toContain("Live renamed row"));
+      expect(screen.getByText(/refresh failed/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(state.firstPages).toBe(requestsBefore);
+
+      state.failRefresh = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(state.firstPages).toBe(requestsBefore + 1);
+      await waitFor(() =>
+        expect(screen.queryByText(/refresh failed/i)).toBeNull(),
+      );
+    });
+
+    test("clears no failure of a healthy list after a watched row update", async () => {
+      const { state, publish } = await openFailingList("update");
+      const requestsBefore = state.firstPages;
+      await act(async () => publish.resolve());
+      await waitFor(() => expect(listText()).toContain("Live renamed row"));
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
+      expect(state.firstPages).toBe(requestsBefore);
+    });
+  });
+
   test("marks KPI summary cards as loaded sessions only while more pages exist", async () => {
     const transport = createMockTransport({ singleRowListPages: true });
     renderConsole(`/orgs/${ACME}/sessions`, { transport });
