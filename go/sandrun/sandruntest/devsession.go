@@ -99,7 +99,7 @@ func (d *devSessionService) ListDevSessionProfiles(_ context.Context, req *conne
 			})
 		}
 	}
-	items, next, err := page(mine, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	items, next, err := pageByID(mine, (*sandrunv1.DevSessionProfile).GetRunnerProfileId, req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +377,9 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		return cmp.Compare(a.GetDevSessionId(), b.GetDevSessionId())
 	})
 	res := &sandrunv1.ListDevSessionsResponse{}
-	if len(mine) > limit {
+	// Like sandrun-api, every full page has a next token, so the page after an
+	// exactly full final page is empty.
+	if len(mine) >= limit {
 		mine = mine[:limit]
 		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(mine[limit-1].GetDevSessionId()))
 	}

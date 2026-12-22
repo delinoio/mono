@@ -24,8 +24,9 @@ export type PageRequest<Schema extends DescMessage> = Omit<
  * including getters that a class prototype defines, as the unary call does.
  * Changes the caller makes to the request before that first `next()` apply,
  * and later changes to the request object, its arrays or its `oneof`
- * selector have no effect on any page. The caller's request object is never
- * modified. Errors of a page end the iteration with the `ConnectError` of
+ * selector have no effect on any page. Each page call receives its own deep
+ * copy of that message, so writes by `call` or a client interceptor do not
+ * change later pages. The caller's request object is never modified. Errors of a page end the iteration with the `ConnectError` of
  * the call. A server that returns the same page token twice ends the
  * iteration with a `SandRunError` instead of looping forever.
  */
@@ -56,8 +57,10 @@ export async function* paginate<
   const seen = new Set<string>();
   let pageToken = "";
   for (;;) {
+    // A new deep copy for each page: `call` and client interceptors can write
+    // into nested arrays and selectors, which must not reach the snapshot.
     const response = await call(
-      { ...snapshot, pageToken } as MessageInitShape<Schema> & {
+      { ...clone(schema, snapshot), pageToken } as MessageInitShape<Schema> & {
         pageToken: string;
       },
       options,

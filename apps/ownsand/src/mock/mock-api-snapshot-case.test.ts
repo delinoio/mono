@@ -63,6 +63,29 @@ describe("mock snapshot UUID case variants", () => {
     expect(await ids({ deviceId: upper(MOCK_IDS.studioMac) })).toEqual([]);
   });
 
+  test("list validates a present source sandbox filter", async () => {
+    const client = newClient();
+    const ids = async (sandboxId?: string) =>
+      (await client.listSnapshots({ organizationId, sandboxId })).snapshots.map(
+        (s) => s.snapshotId,
+      );
+    // Omission and both spellings of the source sandbox list the snapshot.
+    expect(await ids()).toContain(MOCK_IDS.snapshot);
+    expect(await ids(MOCK_IDS.runningSandbox)).toEqual([MOCK_IDS.snapshot]);
+    expect(await ids(upper(MOCK_IDS.runningSandbox))).toEqual([
+      MOCK_IDS.snapshot,
+    ]);
+    // A valid ID that is not a source sandbox lists nothing.
+    expect(await ids("0193a000-0000-7000-8000-00000000ffff")).toEqual([]);
+    // An empty or malformed ID is rejected, like the control plane does.
+    for (const bad of ["", "not-a-uuid"]) {
+      await expect(ids(bad)).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: expect.stringContaining("sandbox_id"),
+      });
+    }
+  });
+
   test("export names the same snapshot in either spelling", async () => {
     const client = newClient();
     const { snapshot } = await client.exportSnapshot({

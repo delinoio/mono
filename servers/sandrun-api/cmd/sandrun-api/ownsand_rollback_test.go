@@ -356,6 +356,36 @@ func TestOwnSandRollbackPendingStateProbes(t *testing.T) {
 			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
 		},
 		{
+			name:       "pending exec reservation of a deleting runner",
+			seed:       "UPDATE runners SET state = 6, pending_program_exec_id = gen_random_uuid()",
+			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "retained deleted runner with an exec reservation",
+			seed:       "UPDATE runners SET state = 7, pending_program_exec_id = gen_random_uuid()",
+			wantCursor: "clear", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "retained deleted runner with a legacy start",
+			seed:       "UPDATE runners SET state = 7, legacy_cursor_start = true",
+			wantCursor: "clear", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "retained failed runner without cleanup",
+			seed:       "UPDATE runners SET state = 8, legacy_cursor_start = true",
+			wantCursor: "clear", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "failed runner with pending cleanup",
+			seed:       "UPDATE runners SET state = 8, sandbox_cleanup = true, pending_program_exec_id = gen_random_uuid()",
+			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "deleted runner with pending cleanup",
+			seed:       "UPDATE runners SET state = 7, sandbox_cleanup = true, legacy_cursor_start = true",
+			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
 			name: "retained surplus claim",
 			seed: `UPDATE github_surplus_checks
 				SET claimed_runner_id = gen_random_uuid(), claimed_registration_id = 42`,

@@ -65,7 +65,7 @@ func (p *profileService) ListRunnerProfiles(_ context.Context, req *connect.Requ
 			mine = append(mine, it)
 		}
 	}
-	items, next, err := page(mine, req.Msg.GetPageSize(), req.Msg.GetPageToken())
+	items, next, err := pageByID(mine, (*sandrunv1.RunnerProfile).GetRunnerProfileId, req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
 	}

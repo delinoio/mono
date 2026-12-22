@@ -45,7 +45,7 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "name")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -104,13 +104,18 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	if err := a.saveSelection(rest[0], checkDeparture); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.env.Stderr, "Commands now use the organization %s.\n", rest[0])
+	fmt.Fprintf(a.env.Stderr, "Saved the organization %s as the default.\n", rest[0])
+	// SANDRUN_ORG outranks the saved ID, so name the organization that later
+	// commands without --org really use. IDs are UUIDs: ignore letter case.
+	if override := a.getenv(EnvOrganization); override != "" && !strings.EqualFold(override, rest[0]) {
+		fmt.Fprintf(a.env.Stderr, "%s is set, so commands without --org use the organization %s.\n", EnvOrganization, override)
+	}
 	return nil
 }
 
 func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -176,7 +181,7 @@ func (a *app) updateDevSessionLimit(ctx context.Context, limit *int32) error {
 
 func (a *app) orgSettingsSetLimit(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "limit")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

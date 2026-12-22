@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // Hyper-V attaches VHD and VHDX files only, and the host has no tool that
@@ -161,6 +163,47 @@ func parseVHDFooter(f []byte) (int64, error) {
 		return 0, fmt.Errorf("hcsrt: VHD size %d is invalid", size)
 	}
 	return int64(size), nil
+}
+
+// fixedVHDCapacity returns the virtual capacity of the fixed VHD at path: the
+// data size of its footer, which excludes the footer itself. It fails when
+// the footer is invalid or does not match the file size.
+func fixedVHDCapacity(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !st.Mode().IsRegular() || st.Size() < vhdFooterSize {
+		return 0, errors.New("hcsrt: VHD is not a regular file with a footer")
+	}
+	footer := make([]byte, vhdFooterSize)
+	if _, err := f.ReadAt(footer, st.Size()-vhdFooterSize); err != nil {
+		return 0, err
+	}
+	n, err := parseVHDFooter(footer)
+	if err != nil {
+		return 0, err
+	}
+	if n != st.Size()-vhdFooterSize {
+		return 0, fmt.Errorf("hcsrt: VHD footer size %d does not match the file size %d", n, st.Size())
+	}
+	return n, nil
+}
+
+// checkSnapshotVHDCapacity rejects a request below the virtual capacity of
+// the snapshot VHD at path with a *vmruntime.DiskSizeError, because a restore
+// keeps the larger virtual size (makeFixedVHD only grows it).
+func checkSnapshotVHDCapacity(path string, requestedGiB int64) error {
+	capacity, err := fixedVHDCapacity(path)
+	if err != nil {
+		return fmt.Errorf("hcsrt: check the snapshot disk: %w", err)
+	}
+	return vmruntime.CheckSnapshotDiskBytes(capacity, requestedGiB)
 }
 
 // makeFixedVHD turns the disk image at path into a fixed VHD of at least

@@ -5,12 +5,14 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -100,4 +102,75 @@ func TestOwnSandRemovalRollbackFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, "unlink after admission resumed with the legacy mark intact", unlinkOwnSand(ctx, w.env, w.org), connect.CodeFailedPrecondition)
+}
+
+// TestDeletedRunnerRetiresProgramStartMarks: a runner that is being deleted
+// still blocks a rollback to an image without start reservations. The
+// confirmed sandbox deletion retires its reservation or legacy start mark.
+func TestDeletedRunnerRetiresProgramStartMarks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// mark changes the stored mark of the DELETING runner.
+		mark string
+	}{
+		{name: "pending exec reservation"},
+		{
+			name: "legacy start backfilled by a migration",
+			mark: "UPDATE runners SET pending_program_exec_id = NULL, legacy_cursor_start = true WHERE runner_id = $1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newReservedCodexWorld(t)
+			ctx := t.Context()
+			// The guest never confirms the start, so the reservation stays.
+			w.guest.mu.Lock()
+			w.guest.admitOnly = func(string) bool { return true }
+			w.guest.attachStart = func(string, string) attachStartEvent { return attachAdmitted }
+			w.guest.mu.Unlock()
+			var deleted atomic.Bool
+			w.fake.SetDeleteHook(func(context.Context) error {
+				if !deleted.Load() {
+					return connect.NewError(connect.CodeUnavailable, errors.New("sandbox deletion is pending"))
+				}
+				return nil
+			})
+
+			runnerID := w.runnerOf(t, w.submit(t))
+			eventually(t, "a pending program start", func() bool {
+				pending, _ := w.execIDs(t, runnerID)
+				return pending != "" && len(w.guest.programStarts()) > 0
+			})
+			if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+				OrganizationId: w.org.ID, RunnerId: runnerID,
+			})); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mark != "" {
+				if _, err := w.env.DB.Pool.Exec(ctx, tc.mark, runnerID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_DELETING {
+				t.Fatalf("runner state = %v, want DELETING", got)
+			}
+			if pending, err := w.env.DB.PendingCursorStarts(ctx); err != nil || !pending {
+				t.Fatalf("pending starts of a deleting runner = %t, %v, want true", pending, err)
+			}
+			deleted.Store(true)
+			w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+			var marked bool
+			if err := w.env.DB.Pool.QueryRow(ctx,
+				"SELECT pending_program_exec_id IS NOT NULL OR legacy_cursor_start FROM runners WHERE runner_id = $1", runnerID).Scan(&marked); err != nil {
+				t.Fatal(err)
+			}
+			if marked {
+				t.Fatal("the deleted runner keeps a program start mark")
+			}
+			if pending, err := w.env.DB.PendingCursorStarts(ctx); err != nil || pending {
+				t.Fatalf("pending starts after deletion = %t, %v, want false", pending, err)
+			}
+		})
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -101,7 +102,7 @@ func init() {
 	launch := strings.Count(string(prior), "launch ") + 1
 	note(fmt.Sprintf("launch %d pid %d", launch, os.Getpid()))
 	if loadMode == loadResumeAndDrop && launch > 1 {
-		disk, err := os.ReadFile(diskFile)
+		disk, err := readDiskHead(diskFile)
 		if err != nil {
 			os.Exit(4)
 		}
@@ -165,6 +166,24 @@ func init() {
 	os.Exit(0)
 }
 
+// readDiskHead returns the first bytes of the disk at path, as many as the
+// content of the captured snapshot disk. The working disk of a cold boot is
+// grown to a sparse file of the requested size, so reading it whole would
+// read the whole hole.
+func readDiskHead(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	head := make([]byte, len(capturedDisk))
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return head[:n], nil
+}
+
 type createFixture struct {
 	r    *Runtime
 	spec vmruntime.Spec
@@ -222,13 +241,14 @@ func newCreateFixture(t *testing.T, loadMode string) *createFixture {
 	t.Setenv(createAPILoadEnv, loadMode)
 
 	snap := t.TempDir()
-	// The snapshot and the spec both request a disk of 0 GiB, so the sizes
-	// match (a memory-state restore needs equal sizes) and the cold boot has
-	// nothing to grow. A larger sparse disk would only slow the copy.
+	// The snapshot and the spec both request a disk of 1 GiB, the smallest
+	// size that covers the snapshot disk, so the sizes match (a memory-state
+	// restore needs equal sizes). The cold boot grows the working disk to a
+	// sparse 1 GiB file, so tests read only its head (see readDiskHead).
 	if err := os.WriteFile(filepath.Join(snap, snapDisk), []byte(capturedDisk), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res := &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 128}
+	res := &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 128, DiskGib: 1}
 	vmsDir := t.TempDir()
 	r := bareRuntime(Options{Binary: bin, VMsDir: vmsDir})
 	logs := &syncBuffer{}
@@ -691,7 +711,7 @@ func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
 			f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
 				attempts++
 				if attempts == 2 {
-					disk, err := os.ReadFile(filepath.Join(cmd.Dir, diskFile))
+					disk, err := readDiskHead(filepath.Join(cmd.Dir, diskFile))
 					if err != nil || string(disk) != capturedDisk {
 						t.Errorf("fallback working disk = %q, err = %v", disk, err)
 					}

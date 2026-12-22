@@ -29,6 +29,11 @@ type WaitDevSessionParams struct {
 	// Interval is the pause between GetDevSession calls. Zero means 2
 	// seconds.
 	Interval time.Duration
+	// RoundUpTimeout advertises the time that remains until the ctx deadline
+	// to the server in whole milliseconds rounded up instead of down, so the
+	// server does not end a lookup before that deadline. The local deadline
+	// does not change.
+	RoundUpTimeout bool
 }
 
 // WaitDevSession calls GetDevSession repeatedly until the dev session is
@@ -55,6 +60,9 @@ func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*s
 	interval := p.Interval
 	if interval <= 0 {
 		interval = c.timing.waitInterval
+	}
+	if p.RoundUpTimeout {
+		ctx = context.WithValue(ctx, roundUpTimeoutKey{}, true)
 	}
 	var last *sandrunv1.DevSession
 	for {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -162,6 +163,65 @@ func TestSuperviseGuestKillsHelperWhenCleanupStepFails(t *testing.T) {
 			}
 			s.requireHelperGone(t)
 		})
+	}
+}
+
+// TestSuperviseGuestKillsWorkerGroupWithUnreadableMember checks that an
+// unreadable member of a discovered worker group does not keep the cleanup
+// from killing that group. The stop of the unreadable member cannot be
+// confirmed, which is an error for a pause, but the supervisor must still
+// signal the discovered group before it kills the helper, or the workers stay
+// orphaned with no retry.
+func TestSuperviseGuestKillsWorkerGroupWithUnreadableMember(t *testing.T) {
+	t.Parallel()
+	startWorker := func(pgid int) (*exec.Cmd, chan struct{}) {
+		cmd := exec.Command("sleep", "60")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: pgid}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		exited := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(exited)
+		}()
+		return cmd, exited
+	}
+	readable, readableExited := startWorker(0)
+	workerGroup := readable.Process.Pid
+	// The second worker shares the group, and its listing entry is unreadable.
+	unreadable, unreadableExited := startWorker(workerGroup)
+
+	const budget = 2 * time.Second
+	var helperPID atomic.Int32
+	list := func(context.Context) ([]process, error) {
+		return []process{
+			{pid: readable.Process.Pid, ppid: int(helperPID.Load()), pgid: workerGroup},
+			{pid: unreadable.Process.Pid, ppid: -1, pgid: -1, unreadable: true},
+		}, nil
+	}
+	// The listing reports the workers below the helper, so the test enumerates
+	// the groups itself to check the inventory that the cleanup uses.
+	s := startSupervisedHelper(t, guestCleanup{
+		budget:         budget,
+		observeStopped: func(context.Context, int) (bool, error) { return true, nil },
+		list:           list,
+	})
+	helperPID.Store(int32(s.helperPID))
+	groups, err := descendantGroups(t.Context(), s.helperPID, list)
+	if err == nil || !slices.Equal(groups, []int{workerGroup}) {
+		t.Fatalf("descendantGroups = %v, %v; want [%d] with an error for the unreadable member", groups, err, workerGroup)
+	}
+
+	s.closeAndWait(t, budget+supervisorReapMargin)
+	s.requireHelperGone(t)
+	for name, exited := range map[string]chan struct{}{"readable": readableExited, "unreadable": unreadableExited} {
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			t.Errorf("the %s worker of the discovered group survived the supervisor cleanup", name)
+		}
 	}
 }
 

@@ -85,6 +85,22 @@ index c779e644be509861cb92a50518f8152c4e508aed..b9a80a78199f3c225b0aa14a2fbbda69
          report("loading", "src-change");
        }
      };
+diff --git a/dist/components/radio/radio-api.js b/dist/components/radio/radio-api.js
+index 953cda6467abdfbd54fb958309570509db1440be..8f8fc0209389d41454e7d01e3709575db1c46fa4 100644
+--- a/dist/components/radio/radio-api.js
++++ b/dist/components/radio/radio-api.js
+@@ -157,7 +157,10 @@ function radioGroupApiBody(context, slots = { group: "group", item: "root" }) {
+         }
+         if (event.key === "Enter") {
+           event.preventDefault();
+-          if (!event.repeat) {
++          // A disabled group or item keeps focus when it becomes disabled while focused. It must not submit the form.
++          // Remove this guard when the SDK stops implicit submission from a disabled radio group or item.
++          const disabled = isDisabled(store.get()) || el.hasAttribute("data-disabled") || el.getAttribute("aria-disabled") === "true" || el.matches(":disabled");
++          if (!event.repeat && !disabled) {
+             submitImplicitly(api.form());
+           }
+           return;
 diff --git a/dist/components/slider/slider-api.js b/dist/components/slider/slider-api.js
 index 184d3fe81e8a77c619b476d6cdb43ec4c85a0571..1fe4aeeda9068cf639b8e1ec555a3a8b92a4253d 100644
 --- a/dist/components/slider/slider-api.js

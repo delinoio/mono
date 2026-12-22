@@ -22,6 +22,25 @@ func checkBaseDiskCapacity(sourceBytes, requestedBytes int64) error {
 	return nil
 }
 
+// checkSnapshotDiskImage rejects a request below the logical size of the
+// snapshot disk image at path. A missing or irregular image is a damaged
+// snapshot and does not report ErrUnsupported.
+func checkSnapshotDiskImage(path string, requestedGiB int64) error {
+	return vmruntime.CheckSnapshotRawDiskSize(path, requestedGiB)
+}
+
+// logSnapshotDiskRejected logs the required and requested capacities of a
+// restore that checkSnapshotDiskImage rejected. Other errors are not logged.
+func logSnapshotDiskRejected(logger *slog.Logger, spec vmruntime.Spec, err error) {
+	sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err)
+	if !ok || spec.Snapshot == nil {
+		return
+	}
+	logger.Warn("restore rejected: the requested disk is below the snapshot disk capacity",
+		"sandbox_id", spec.SandboxID, "snapshot_id", spec.Snapshot.SnapshotID, "guest_os", spec.GuestOS.String(),
+		"required_disk_gib", sizeErr.RequiredGiB, "requested_disk_gib", sizeErr.RequestedGiB)
+}
+
 func checkMacOSBaseImage(dir string, spec vmruntime.Spec) error {
 	meta, err := images.ReadMetadata(dir)
 	if err != nil {
@@ -54,6 +73,14 @@ func prepareMacOSSource(ctx context.Context, spec vmruntime.Spec, baseDir string
 		}
 		if !supportsModel(model) {
 			return nil, fmt.Errorf("%w: this Mac does not support the hardware model of the macOS guest", vmruntime.ErrUnsupported)
+		}
+		if spec.Snapshot != nil {
+			// A legacy snapshot can hold a disk image that is larger than its
+			// recorded disk size. The check precedes the directory reset and
+			// the copies, so a rejected request leaves nothing behind.
+			if err := checkSnapshotDiskImage(filepath.Join(src, images.MacOSDisk), spec.Resources.GetDiskGib()); err != nil {
+				return nil, err
+			}
 		}
 		if err := os.RemoveAll(spec.Dir); err != nil {
 			return nil, err

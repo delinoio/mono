@@ -184,7 +184,7 @@ func (a *app) integrationList(ctx context.Context, name string, args []string) e
 
 func (a *app) integrationGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "integration-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func (a *app) integrationGet(ctx context.Context, name string, args []string) er
 func (a *app) integrationUpdate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	f := addIntegrationFlags(fs, false)
-	rest, err := a.positional(fs, args, "integration-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 
 func (a *app) integrationDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "integration-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

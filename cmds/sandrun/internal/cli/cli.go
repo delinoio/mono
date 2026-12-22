@@ -116,6 +116,10 @@ type globals struct {
 	apiURLSet bool
 	orgSet    bool
 	outputSet bool
+
+	// outputErr is the format error of the first unsupported --output
+	// occurrence, so that a later valid value does not hide it.
+	outputErr error
 }
 
 type app struct {
@@ -280,15 +284,26 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	strictHelp := fs.Name() == helpFlagSetName || fs.Name() == versionFlagSetName
 	var helpRequested bool
 	for {
-		if err := fs.Parse(args); err != nil {
+		err := fs.Parse(args)
+		rest := fs.Args()
+		outputs, endedByTerminator := scanConsumed(fs, args[:len(args)-len(rest)])
+		for _, v := range outputs {
+			if a.g.outputErr == nil {
+				_, a.g.outputErr = parseFormat(v)
+			}
+		}
+		if err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				if strictHelp {
 					// The flag package stops at the help flag and leaves
 					// the tokens after it in fs.Args(). Keep parsing them
 					// and print the usage after all of them are validated.
 					helpRequested = true
-					args = fs.Args()
+					args = rest
 					continue
+				}
+				if a.g.outputErr != nil {
+					return nil, false, usageErr("%v", a.g.outputErr)
 				}
 				if err := a.printFlags(fs); err != nil {
 					return nil, false, err
@@ -297,8 +312,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 			}
 			return nil, false, usageErr("%s: %v", fs.Name(), err)
 		}
-		rest := fs.Args()
-		terminated = endedWithTerminator(fs, args[:len(args)-len(rest)])
+		terminated = endedByTerminator
 		if len(rest) == 0 || terminated {
 			if terminated && len(positional) > 0 && stopAfter >= 0 {
 				positional = append(positional, "--")
@@ -318,7 +332,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	if helpRequested {
 		if len(positional) > 0 {
-			return nil, false, usageErr("usage: %s", commandUsage(fs.Name(), nil))
+			return nil, false, usageErr("usage: %s", commandUsage(fs.Name()))
 		}
 		if err := a.printFlags(fs); err != nil {
 			return nil, false, err
@@ -338,26 +352,35 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	return positional, terminated, nil
 }
 
-// endedWithTerminator reports whether the tokens that fs.Parse consumed
-// end with a "--" terminator (and not with "--" as a flag value).
-func endedWithTerminator(fs *flag.FlagSet, consumed []string) bool {
+// scanConsumed reads the tokens that fs.Parse consumed. It returns the value
+// of every --output occurrence, because the flag set keeps only the last one,
+// and reports whether the tokens end with a "--" terminator (and not with "--"
+// as a flag value). A custom flag.Value is not used for --output, because it
+// would change the flag list that help prints.
+func scanConsumed(fs *flag.FlagSet, consumed []string) (outputs []string, terminated bool) {
 	for i := 0; i < len(consumed); i++ {
 		tok := consumed[i]
 		if tok == "--" {
-			return true
+			return outputs, true
 		}
-		name := strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-")
-		if strings.Contains(name, "=") {
-			continue
-		}
-		if f := fs.Lookup(name); f != nil {
-			if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
-				continue
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-"), "=")
+		if !hasValue {
+			if f := fs.Lookup(name); f != nil {
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+					continue
+				}
 			}
+			i++
+			if i >= len(consumed) {
+				break
+			}
+			value = consumed[i]
 		}
-		i++
+		if name == "output" {
+			outputs = append(outputs, value)
+		}
 	}
-	return false
+	return outputs, false
 }
 
 const (
@@ -373,7 +396,7 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// PrintDefaults has no error return. Capture the first write error
 	// across the header and flag list.
 	w := &stickyWriter{w: a.env.Stdout}
-	fmt.Fprintf(w, "Usage: %s\n\n", commandUsage(fs.Name(), nil))
+	fmt.Fprintf(w, "Usage: %s\n\n", commandUsage(fs.Name()))
 	if fs.Name() == "github install-url" {
 		fmt.Fprintf(w, "%s\n\n", githubInstallBrowserSignIn)
 	}
@@ -386,6 +409,9 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 }
 
 func (a *app) applyGlobals() error {
+	if a.g.outputErr != nil {
+		return usageErr("%v", a.g.outputErr)
+	}
 	f, err := parseFormat(a.g.output)
 	if err != nil {
 		return usageErr("%v", err)

@@ -62,7 +62,7 @@ func (a *app) requestList(ctx context.Context, name string, args []string) error
 
 func (a *app) requestGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "request-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func (a *app) requestGet(ctx context.Context, name string, args []string) error 
 
 func (a *app) requestCancel(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "request-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ func (a *app) runnerList(ctx context.Context, name string, args []string) error 
 
 func (a *app) runnerGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "runner-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (a *app) runnerGet(ctx context.Context, name string, args []string) error {
 
 func (a *app) runnerDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "runner-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

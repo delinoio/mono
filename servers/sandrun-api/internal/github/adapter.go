@@ -120,6 +120,12 @@ func (a *Adapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, e
 	}
 	res, err := g.Exec(ctx, ownsand.ExecParams{ExecID: execID, Command: StartCommand(r.GuestOS), OnEvent: func(ev ownsand.ExecEvent) error {
 		if ev.Kind == ownsand.ExecEventStarted {
+			if ev.StartTime == nil && g.ReserveProgramExec != nil {
+				// A paused attach can acknowledge an admitted exec before
+				// the guest starts it. The reserved exec stays pending
+				// until the pending follower sees a timestamped start.
+				return work.ErrStartUnconfirmed
+			}
 			return errStarted
 		}
 		return nil

@@ -162,10 +162,11 @@ func LockDirectDemand(ctx context.Context, tx pgx.Tx, in integration.Integration
 	return err
 }
 
-// LatestClaim returns the newest claim of a vendor request of an
-// integration's organization and its request, or nil.
-func (h *Hub) LatestClaim(ctx context.Context, q db.Querier, in integration.Integration, vendorRequestID string) (*Claim, *work.Request, error) {
-	return h.latestClaim(ctx, q, in.OrganizationID, in.Vendor, vendorRequestID)
+// OpenClaim returns the claim of the open request of a vendor request of an
+// integration's organization and that request, or nil. The claim creation
+// times do not decide it; see openClaim.
+func (h *Hub) OpenClaim(ctx context.Context, q db.Querier, in integration.Integration, vendorRequestID string) (*Claim, *work.Request, error) {
+	return h.openClaim(ctx, q, in.OrganizationID, in.Vendor, vendorRequestID)
 }
 
 // Integrations returns the integration store.

@@ -137,6 +137,10 @@ type Options struct {
 	// AfterStopTimeout schedules the shared shutdown deadline and returns a
 	// function that stops the timer. Nil uses time.AfterFunc.
 	AfterStopTimeout func(time.Duration, func()) func() bool
+	// BeforeStart observes a watcher that finished its local setup (the run
+	// directory and the hook socket) and has not started the orchestrator.
+	// Tests use it to cancel the watch at this point.
+	BeforeStart func(ctx context.Context, runDir string)
 	// OnHookAccepted observes a validated peer before the watcher reads its request.
 	OnHookAccepted func(net.Addr)
 }
@@ -281,6 +285,16 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		}
 	}()
 
+	if v.opts.BeforeStart != nil {
+		v.opts.BeforeStart(ctx, dir)
+	}
+	// The local setup takes time and does not observe ctx. A watch that
+	// ended meanwhile must not launch an orchestrator only to drain it. The
+	// deferred cleanups close the listener and remove the run directory.
+	if err := ctx.Err(); err != nil {
+		w.Logger.InfoContext(context.WithoutCancel(ctx), "claude_orchestrator_start_canceled")
+		return err
+	}
 	out := newLogWriter(ctx, w.Logger)
 	p, err := v.opts.Start(ProcessSpec{Path: v.opts.ClaudePath, Args: v.OrchestratorArgs(hooks), Env: orchestratorEnv(key, socket), Stdout: out, Stderr: out})
 	if err != nil {

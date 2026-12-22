@@ -2975,11 +2975,12 @@ func TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock(t *testing.T) 
 	}
 
 	ctx := t.Context()
-	lockTx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = lockTx.Rollback(context.Background()) }()
+	// The barrier and the observer run on their own connections, so a
+	// pool_max_conns=1 test URL leaves the only application connection to the
+	// delivery under test.
+	observer := newGitHubLockObserver(t, ctx, w)
+	lockTx := beginGitHubTestBarrier(t, ctx, w, "runner barrier")
+	defer rollbackGitHubTestBarrier(t, lockTx)
 	var lockPID int32
 	if err := lockTx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&lockPID); err != nil {
 		t.Fatal(err)
@@ -2999,7 +3000,7 @@ func TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock(t *testing.T) 
 			t.Fatalf("repeated in_progress: status %d", got)
 		}
 	case <-time.After(10 * time.Second):
-		pid, query := waitForGitHubTestLockMatchingSQL(t, ctx, w.env.DB.Pool, []int32{lockPID}, "%")
+		pid, query := waitForGitHubTestLockMatchingSQL(t, ctx, observer, []int32{lockPID}, "%")
 		t.Fatalf("repeated in_progress waits on the runner lock held by backend %d: backend %d runs %s", lockPID, pid, query)
 	}
 	var n int

@@ -13,6 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -669,6 +671,73 @@ fi
 printf '%s\n' "$dir"
 `
 
+// stageCreationStub is a helper run that has called the stub mktemp. The stub
+// holds the helper in the stage creation until the test writes the release file.
+type stageCreationStub struct {
+	cmd     *exec.Cmd
+	fixture *imageFixtureProcess
+	output  *bytes.Buffer
+	stage   string // the directory that mktemp created
+	release string // the file whose creation lets mktemp return
+}
+
+// startStageCreationStub starts the helper with the stub mktemp and returns
+// once mktemp has created the stage. extraEnv holds more environment variables
+// for the stub; extraFiles reach the helper and its children from descriptor 3.
+//
+// From the moment the stage path arrives, the stub polls files under the
+// test's temporary directory for about a minute and the marker names no PID,
+// so a failing test could not stop it by PID. The fixture therefore stops the
+// whole process group of the helper and joins the helper before the temporary
+// directory cleanup runs, and the original test failure stays the reported one.
+func startStageCreationStub(t *testing.T, f *fill, extraEnv []string, extraFiles ...*os.File) *stageCreationStub {
+	t.Helper()
+	mktemp, err := exec.LookPath("mktemp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(f.stub, "stage-ready")
+	release := filepath.Join(f.stub, "stage-release")
+	env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}
+	env = append(env, extraEnv...)
+	output := new(bytes.Buffer)
+	cmd := f.command("", env...)
+	cmd.Stdout, cmd.Stderr = output, output
+	cmd.ExtraFiles = extraFiles
+	cmd.WaitDelay = time.Second
+	fixture := startImageFixtureProcess(t, cmd)
+
+	const deadline = 5 * time.Second
+	timeout := time.NewTimer(deadline)
+	defer timeout.Stop()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	var stage string
+	for stage == "" {
+		data, err := os.ReadFile(ready)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if line, ok := strings.CutSuffix(string(data), "\n"); ok {
+			stage = line
+			break
+		}
+		select {
+		case <-fixture.done:
+			t.Fatalf("helper exited before mktemp created the stage: %v\n%s", fixture.waitErr, output)
+		case <-timeout.C:
+			t.Fatal("mktemp did not create the stage")
+		case <-poll.C:
+		}
+	}
+	fixture.ready = true
+	fixture.stopGroup = true
+	return &stageCreationStub{cmd: cmd, fixture: fixture, output: output, stage: stage, release: release}
+}
+
 // A signal that arrives while mktemp is creating the stage must not leave the
 // stage behind. The helper installs its handlers before it creates the stage,
 // so Bash runs the EXIT cleanup once mktemp returns.
@@ -688,16 +757,7 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFill(t)
-			mktemp, err := exec.LookPath("mktemp")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			ready := filepath.Join(f.stub, "stage-ready")
-			release := filepath.Join(f.stub, "stage-release")
-			env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}
+			var env []string
 			stale := []byte("a stale archive")
 			if tc.seed {
 				f.seed(stale)
@@ -705,36 +765,10 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 			if tc.mkdir {
 				env = append(env, "STUB_MKTEMP_MKDIR="+f.archive())
 			}
-			var output bytes.Buffer
-			cmd := f.command("", env...)
-			cmd.Stdout, cmd.Stderr = &output, &output
-			cmd.WaitDelay = time.Second
-			fixture := startImageFixtureProcess(t, cmd)
-
+			stub := startStageCreationStub(t, f, env)
+			cmd, fixture, release, stage := stub.cmd, stub.fixture, stub.release, stub.stage
+			output := stub.output
 			const deadline = 5 * time.Second
-			timeout := time.NewTimer(deadline)
-			defer timeout.Stop()
-			poll := time.NewTicker(10 * time.Millisecond)
-			defer poll.Stop()
-			var stage string
-			for stage == "" {
-				data, err := os.ReadFile(ready)
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
-					t.Fatal(err)
-				}
-				if line, ok := strings.CutSuffix(string(data), "\n"); ok {
-					stage = line
-					break
-				}
-				select {
-				case <-fixture.done:
-					t.Fatalf("helper exited before mktemp created the stage: %v\n%s", fixture.waitErr, &output)
-				case <-timeout.C:
-					t.Fatal("mktemp did not create the stage")
-				case <-poll.C:
-				}
-			}
-			fixture.ready = true
 			if info, err := os.Stat(stage); err != nil || !info.IsDir() {
 				t.Fatalf("the stage %q is missing before the signal: %v", stage, err)
 			}
@@ -751,7 +785,7 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 			case <-fixture.done:
 				var exit *exec.ExitError
 				if !errors.As(fixture.waitErr, &exit) || exit.ExitCode() != tc.code {
-					t.Fatalf("helper exit = %v, want status %d\n%s", fixture.waitErr, tc.code, &output)
+					t.Fatalf("helper exit = %v, want status %d\n%s", fixture.waitErr, tc.code, output)
 				}
 			case <-time.After(deadline):
 				t.Fatalf("helper did not exit after %v", tc.signal)
@@ -774,6 +808,82 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 				f.requireNoLeftovers()
 			}
 		})
+	}
+}
+
+// A failure after the stage marker arrives must stop the stub that holds the
+// stage creation, and the fixture must join the helper before the temporary
+// directory is removed. The release path is a directory, so the release write
+// fails as the setup failure of the signal cases would. A pipe that the test
+// opens independently of the fixture is open in the helper and every child of
+// it, so its EOF shows that the whole group has exited.
+func TestImageFixtureCleanupAfterStageMarkerStopsTheStub(t *testing.T) {
+	alive, aliveWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alive.Close()
+	defer aliveWrite.Close()
+
+	var stub *stageCreationStub
+	var joinedBeforeTempDirCleanup bool
+	var stubStopped error
+	if !t.Run("setup", func(t *testing.T) {
+		f := newFill(t)
+		// Cleanups run last-in first-out, so this one runs after the fixture
+		// cleanup and before the TempDir cleanup that newFill registered.
+		t.Cleanup(func() {
+			if stub == nil {
+				// startStageCreationStub failed before it returned: it has
+				// reported the failure and its own cleanup stops and joins the
+				// helper, and nothing here may hide that failure with a nil
+				// dereference.
+				return
+			}
+			select {
+			case <-stub.fixture.done:
+				joinedBeforeTempDirCleanup = true
+			default:
+			}
+			if err := alive.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				stubStopped = err
+				return
+			}
+			if n, err := alive.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+				stubStopped = fmt.Errorf("read %d bytes, error %v, want EOF", n, err)
+			}
+		})
+		stub = startStageCreationStub(t, f, nil, aliveWrite)
+		if err := aliveWrite.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(stub.release, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stub.release, nil, 0o644); err == nil {
+			t.Fatal("writing the release file into a directory succeeded")
+		}
+		// Ending the subtest runs the cleanups, as a Fatal call would.
+	}) {
+		return
+	}
+	if stub == nil {
+		// newFill skipped the setup subtest because a prerequisite is missing
+		// (Windows, bash, or a coreutils tool). A skipped subtest makes t.Run
+		// return true, so the parent has to follow it; the assertions below
+		// need a started stub.
+		t.Skip("the setup subtest was skipped: a prerequisite of the fixture is missing")
+	}
+
+	if !joinedBeforeTempDirCleanup {
+		t.Error("the helper was still running when the TempDir cleanup started")
+	}
+	if stubStopped != nil {
+		t.Errorf("the stage creation stub did not exit during the cleanup: %v", stubStopped)
+	}
+	var exit *exec.ExitError
+	if !errors.As(stub.fixture.waitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Errorf("helper exit = %v, want SIGKILL\n%s", stub.fixture.waitErr, stub.output)
 	}
 }
 

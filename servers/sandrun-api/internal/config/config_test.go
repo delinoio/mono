@@ -5,6 +5,7 @@ package config
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -320,6 +321,21 @@ func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
 	}
 	if want := []string{"https://xn--bcher-kva.example"}; !slices.Equal(cfg.CORSOrigins, want) {
 		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
+	}
+}
+
+func TestLoadInvalidSecretKeysOmitEntryFields(t *testing.T) {
+	env := baseEnv(t)
+	env[EnvSecretKeys] = "placeholder-id:placeholder-material"
+	_, err := Load(lookup(env))
+	const want = "SANDRUN_SECRET_KEYS: secrets: entry 1: the key must be 32 bytes in base64"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if strings.Contains(err.Error(), "placeholder") {
+			t.Errorf("error chain contains an entry field: %v", err)
+		}
 	}
 }
 

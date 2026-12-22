@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -489,5 +490,54 @@ func TestProbeMacOSImageCancellationNeverReportsMissingImage(t *testing.T) {
 	got := probeMacOSImage(ctx, base, supportAnyMacOSModel)
 	if got.state != images.ProbeDeferred || !errors.Is(got.cause, context.Canceled) {
 		t.Fatalf("probe with a canceled context = %+v, want deferred with context.Canceled", got)
+	}
+}
+
+// A legacy macOS snapshot can hold a disk image that is larger than the
+// size that its record carries. A request below the image capacity fails as
+// an unsupported resource before the sandbox directory exists, and a request
+// at or above the capacity prepares the snapshot copies.
+func TestMacOSSnapshotRejectsRequestBelowDiskCapacity(t *testing.T) {
+	root := t.TempDir()
+	snapshot := filepath.Join(root, "snapshot")
+	writeMacOSGeneration(t, snapshot, "A", 1, 2048, 2)
+	spec := vmruntime.Spec{
+		SandboxID: "sandbox",
+		Dir:       filepath.Join(root, "sandbox"),
+		Resources: &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: 1},
+		Snapshot: &vmruntime.SnapshotSource{SnapshotID: "snap", Dir: snapshot,
+			Resources: &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: 1}},
+	}
+	supportsModel := func(model []byte) bool { return string(model) == "A" }
+	_, err := prepareMacOSSource(t.Context(), spec, "", supportsModel, func(context.Context, string, string) error {
+		t.Fatal("prepare copied a snapshot disk that the request cannot hold")
+		return nil
+	})
+	sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err)
+	if !ok || !errors.Is(err, vmruntime.ErrUnsupported) || sizeErr.RequiredGiB != 2 || sizeErr.RequestedGiB != 1 {
+		t.Fatalf("prepare = %v, want an ErrUnsupported DiskSizeError for 2 GiB required and 1 GiB requested", err)
+	}
+	if _, err := os.Lstat(spec.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sandbox directory after the rejected restore: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(snapshot, images.MacOSDisk)); err != nil || info.Size() != 2<<30 {
+		t.Fatalf("snapshot disk after the rejection = %v, %v; want it kept at 2 GiB", info, err)
+	}
+
+	var logs strings.Builder
+	logSnapshotDiskRejected(slog.New(slog.NewTextHandler(&logs, nil)), spec, err)
+	for _, want := range []string{"required_disk_gib=2", "requested_disk_gib=1", "snapshot_id=snap"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log lacks %q: %s", want, logs.String())
+		}
+	}
+
+	for _, gib := range []int64{2, 3} {
+		spec.Resources = &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2048, DiskGib: gib}
+		model, err := prepareMacOSSource(t.Context(), spec, "", supportsModel, copyMacOSMarker)
+		if err != nil {
+			t.Fatalf("%d GiB request: %v", gib, err)
+		}
+		checkMacOSGeneration(t, spec, model, "A")
 	}
 }
