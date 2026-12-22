@@ -85,9 +85,9 @@ function requestsCustomPngSizes(options) {
 // The pinned CLI's mobile init leaves the Tauri template artwork in the
 // generated projects, and its `icon` command writes an iOS marketing icon with
 // an alpha channel that Apple rejects. Apply the tracked DeliDev icons after a
-// successful init of a newly created host, of a host whose earlier init did not
-// finish installing them (a pending marker, set before the CLI creates the host
-// and cleared after the verified install), or of any host with
+// successful init of a newly created host, of a host whose earlier install did
+// not finish (a pending marker, set before the CLI creates the host or a
+// refresh runs and cleared after the verified install), or of any host with
 // DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
 // `icon` that writes it (not `icon --png`, which only writes custom sizes).
 // Remove this when the pinned CLI does both itself.
@@ -640,9 +640,14 @@ try {
       await runPatchedCli(cli, args, { stdio: "inherit" })
     ).status;
   } else {
-    if (isMobileInit() && !isHelpRequest() && !mobileHostExisted) {
-      // Record the pending install before the stock CLI creates the host, so a
-      // failed init or icon install leaves a retryable state.
+    if (
+      isMobileInit() &&
+      !isHelpRequest() &&
+      shouldInstallMobileIcons(mobileHostExisted)
+    ) {
+      // Record the pending install before the stock CLI creates the host or a
+      // refresh changes an existing one, so a failed init or icon install
+      // leaves a retryable state.
       markIconInstallPending(command, tauriSourceDir);
     }
     await run(args, "pnpm tauri");

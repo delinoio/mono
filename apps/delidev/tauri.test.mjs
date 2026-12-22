@@ -2595,6 +2595,45 @@ test("keeps the icons of an existing mobile host unless a refresh is requested",
   assert.equal(existsSync(join(root, "src-tauri", "gen", "android")), true);
 });
 
+for (const [platform, relative] of [
+  ["android", join("android", "mipmap-xhdpi", "ic_launcher.png")],
+  ["ios", join("ios", "AppIcon-60x60@3x.png")],
+]) {
+  test(`retries a failed ${platform} icon refresh on the next plain init`, (t) => {
+    const { invoke, root, icons, res, appiconset } = mobileIconFixture(t);
+    const marker = join(
+      root,
+      "src-tauri",
+      "gen",
+      `.delidev-pending-icons-${platform}`,
+    );
+    const installed =
+      platform === "ios"
+        ? join(appiconset, "AppIcon-60x60@3x.png")
+        : join(res, "mipmap-xhdpi", "ic_launcher.png");
+    const tracked = join(icons, relative);
+    const original = readFileSync(tracked);
+    assert.equal(invoke([platform, "init"]).status, 0);
+    assert.equal(existsSync(marker), false);
+    writeFileSync(installed, "custom");
+
+    rmSync(tracked);
+    const failed = invoke([platform, "init"], {
+      DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+    });
+    assert.equal(failed.status, 1);
+    assert.ok(failed.stderr.includes(tracked), failed.stderr);
+    assert.equal(existsSync(marker), true);
+
+    writeFileSync(tracked, original);
+    const retried = invoke([platform, "init"]);
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.match(retried.stderr, /Applied/);
+    assert.equal(readFileSync(installed, "utf8"), original.toString("utf8"));
+    assert.equal(existsSync(marker), false);
+  });
+}
+
 test("initializes only the requested platform's host", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);
   const result = invoke(["android", "init"]);
