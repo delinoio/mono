@@ -234,6 +234,50 @@ func TestToolCallTerminalRequiresTerminalID(t *testing.T) {
 	}
 }
 
+func TestToolCallDiffRequiresPathAndNewText(t *testing.T) {
+	t.Parallel()
+	const complete = `{"type":"diff","path":"a.go","oldText":"o","newText":"n"}`
+	for _, diff := range []string{
+		`{"type":"diff","oldText":"o","newText":"n"}`,
+		`{"type":"diff","path":null,"newText":"n"}`,
+		`{"type":"diff","path":5,"newText":"n"}`,
+		`{"type":"diff","path":"a.go","oldText":"o"}`,
+		`{"type":"diff","path":"a.go","oldText":"o","newText":null}`,
+		`{"type":"diff","path":"a.go","newText":5}`,
+		`{"type":"diff"}`,
+	} {
+		for _, variant := range []string{"tool_call", "tool_call_update"} {
+			for name, content := range map[string]string{
+				"alone":  `[` + diff + `]`,
+				"after":  `[` + complete + `,` + diff + `]`,
+				"before": `[` + diff + `,` + complete + `]`,
+			} {
+				update := `{"sessionUpdate":"` + variant + `","toolCallId":"t1","title":"T","content":` + content + `}`
+				if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+					t.Fatalf("SessionUpdate(%s) %s = %v, want error", update, name, got)
+				}
+			}
+		}
+	}
+
+	// Explicit empty strings are present, and a missing or null oldText is a
+	// new file.
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"diff","path":"","oldText":"o","newText":""},{"type":"diff","path":"b.go","newText":"n"},{"type":"diff","path":"c.go","oldText":null,"newText":"n"}]}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(valid diffs): %v", err)
+	}
+	content := update.Event.GetToolCallUpdate().GetContent().GetItems()
+	if len(content) != 3 {
+		t.Fatalf("content = %v, want three diffs", content)
+	}
+	empty, added, nulled := content[0].GetDiff(), content[1].GetDiff(), content[2].GetDiff()
+	if empty.GetPath() != "" || empty.OldText == nil || empty.GetOldText() != "o" || empty.GetNewText() != "" ||
+		added.GetPath() != "b.go" || added.OldText != nil || added.GetNewText() != "n" ||
+		nulled.GetPath() != "c.go" || nulled.OldText != nil || nulled.GetNewText() != "n" {
+		t.Fatalf("content = %v, want the empty values and new files kept", content)
+	}
+}
+
 func TestPlanRequiresEveryEntryField(t *testing.T) {
 	t.Parallel()
 	const complete = `{"content":"Step","priority":"high","status":"pending"}`

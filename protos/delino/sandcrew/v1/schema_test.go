@@ -8,8 +8,10 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -34,6 +36,45 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 	})
 	if count == 0 {
 		t.Fatal("no enums registered for the package")
+	}
+}
+
+// The session creation requests keep their retry identity and the other fields
+// through the binary encoding.
+func TestSessionCreationRequestsRoundTripClientRequestID(t *testing.T) {
+	const clientRequestID = "0190f3c4-0000-7000-8000-000000000001"
+	for name, request := range map[string]proto.Message{
+		"create": &sandcrewv1.CreateSessionRequest{
+			OrganizationId:   "0190f3c4-0000-7000-8000-000000000002",
+			Vendor:           sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
+			RunnerProfileId:  "0190f3c4-0000-7000-8000-000000000003",
+			FirstMessage:     "Clone the repository",
+			Label:            "Clone",
+			SessionSecretIds: []string{"0190f3c4-0000-7000-8000-000000000004"},
+			ModeId:           "plan",
+			ConfigOptions:    []*sandcrewv1.ConfigOptionSelection{{ConfigOptionId: "model", ValueId: "opus"}},
+			ClientRequestId:  clientRequestID,
+		},
+		"restart": &sandcrewv1.RestartSessionFromTranscriptRequest{
+			OrganizationId:  "0190f3c4-0000-7000-8000-000000000002",
+			SessionId:       "0190f3c4-0000-7000-8000-000000000005",
+			FirstMessage:    "Continue",
+			ClientRequestId: clientRequestID,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := proto.Marshal(request)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			decoded := request.ProtoReflect().New().Interface()
+			if err := proto.Unmarshal(data, decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if !proto.Equal(request, decoded) {
+				t.Fatalf("round trip changed the request:\n got %v\nwant %v", decoded, request)
+			}
+		})
 	}
 }
 
@@ -341,5 +382,54 @@ func TestBridgeEventCasePayloadsDecodeAsTranscriptEvents(t *testing.T) {
 				t.Errorf("TranscriptEvent.time = %v, want unset: a conversion must copy the timestamp explicitly", transcript.GetTime())
 			}
 		})
+	}
+}
+
+// A reader of protocol 1.0 has no AgentExited.exit_code_unsigned. It must
+// still read the fields that it knows from an event of a newer minor version.
+func TestAgentExitedReadsWithTheOriginalSchema(t *testing.T) {
+	t.Parallel()
+
+	file := protodesc.ToFileDescriptorProto(sandcrewv1.File_delino_sandcrew_v1_bridge_proto)
+	removed := false
+	for _, message := range file.GetMessageType() {
+		if message.GetName() != "AgentExited" {
+			continue
+		}
+		fields := message.Field[:0]
+		for _, field := range message.GetField() {
+			if field.GetName() == "exit_code_unsigned" {
+				removed = true
+				// The synthetic oneof of the optional field goes with it.
+				message.OneofDecl = message.OneofDecl[:field.GetOneofIndex()]
+				continue
+			}
+			fields = append(fields, field)
+		}
+		message.Field = fields
+	}
+	if !removed {
+		t.Fatal("AgentExited has no exit_code_unsigned field")
+	}
+	original, err := protodesc.NewFile(file, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := original.Messages().ByName("AgentExited")
+
+	unsigned := uint32(3221225477)
+	data, err := proto.Marshal(&sandcrewv1.AgentExited{
+		Result:           &sandcrewv1.AgentExited_ExitCode{ExitCode: -1073741819},
+		ExitCodeUnsigned: &unsigned,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := dynamicpb.NewMessage(descriptor)
+	if err := proto.Unmarshal(data, decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Get(descriptor.Fields().ByName("exit_code")).Int(); got != -1073741819 {
+		t.Fatalf("exit_code = %d, want -1073741819", got)
 	}
 }

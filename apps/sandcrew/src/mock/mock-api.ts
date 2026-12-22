@@ -853,7 +853,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 0 },
+      protocolVersion: { major: 1, minor: 1 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
