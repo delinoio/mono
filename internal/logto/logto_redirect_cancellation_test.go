@@ -90,6 +90,10 @@ type redirectCancellationFixture struct {
 	result     chan error
 	workerDone chan struct{}
 
+	// closeServer closes the destination server. A test replaces it to model
+	// a server shutdown that stalls.
+	closeServer func()
+
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
@@ -111,6 +115,7 @@ func newRedirectCancellationFixture(t *testing.T, client *http.Client, stall red
 	}
 	f.ctx, f.cancel = context.WithCancel(context.Background())
 	f.server = httptest.NewServer(http.HandlerFunc(f.handle))
+	f.closeServer = f.server.Close
 	if stall != redirectStallNone {
 		f.base = http.DefaultTransport.(*http.Transport).Clone()
 		client = &http.Client{
@@ -196,21 +201,24 @@ func (f *redirectCancellationFixture) shutdown() error {
 		if f.base != nil {
 			f.base.CloseIdleConnections()
 		}
-		budget := time.NewTimer(f.deadline)
-		defer budget.Stop()
+		// One deadline context bounds both waits. Its Done channel stays
+		// closed after expiry, so the server wait cannot outlive a budget
+		// that the worker wait already used up.
+		budget, stop := context.WithTimeout(context.Background(), f.deadline)
+		defer stop()
 		select {
 		case <-f.workerDone:
-		case <-budget.C:
+		case <-budget.Done():
 			failures = append(failures, fmt.Sprintf("the worker did not exit within %v after the release", f.deadline))
 		}
 		closed := make(chan struct{})
 		go func() {
 			defer close(closed)
-			f.server.Close()
+			f.closeServer()
 		}()
 		select {
 		case <-closed:
-		case <-budget.C:
+		case <-budget.Done():
 			failures = append(failures, fmt.Sprintf("the server did not shut down within %v after the release", f.deadline))
 		}
 		if len(failures) > 0 {
@@ -268,4 +276,50 @@ func TestLogtoRedirectCancellationFixtureStalls(t *testing.T) {
 			t.Fatalf("got %v, want the early result diagnostic", err)
 		}
 	})
+}
+
+// TestRedirectCancellationFixtureShutdownSharesDeadline checks that one
+// deadline bounds the worker wait and the server wait together. The worker
+// never exits and the server shutdown stalls, so cleanup must report both
+// failures after about one deadline, and not wait for the server without a
+// bound.
+func TestRedirectCancellationFixtureShutdownSharesDeadline(t *testing.T) {
+	t.Parallel()
+	const deadline = 200 * time.Millisecond
+	server := httptest.NewServer(http.NotFoundHandler())
+	unblock := make(chan struct{})
+	f := &redirectCancellationFixture{
+		t:              t,
+		deadline:       deadline,
+		server:         server,
+		releaseHandler: make(chan struct{}),
+		releaseClient:  make(chan struct{}),
+		// workerDone is never closed, so the worker wait uses the budget.
+		workerDone: make(chan struct{}),
+		cancel:     func() {},
+		closeServer: func() {
+			<-unblock
+			server.Close()
+		},
+	}
+	// Release the stalled server shutdown goroutine and the server, so the
+	// test leaks neither.
+	t.Cleanup(func() { close(unblock) })
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- f.shutdown() }()
+	select {
+	case err := <-done:
+		if elapsed := time.Since(start); elapsed > 5*deadline {
+			t.Errorf("shutdown took %v, want about one deadline of %v", elapsed, deadline)
+		}
+		if err == nil ||
+			!strings.Contains(err.Error(), "the worker did not exit") ||
+			!strings.Contains(err.Error(), "the server did not shut down") {
+			t.Fatalf("got %v, want both the worker and the server failure", err)
+		}
+	case <-time.After(10 * deadline):
+		t.Fatal("shutdown waited for the stalled server without a deadline")
+	}
 }
