@@ -314,16 +314,19 @@ export function validateExec(input: {
 /**
  * Reports whether a non-empty path is absolute for either guest OS: a POSIX
  * path, a Windows drive path (`C:\` or `C:/`), a UNC path that starts with two
- * separators (mixed separators allowed) or a root local device path (`\??\`).
- * A single leading backslash (`\file.txt`) is root-relative on Windows, so it
- * is not absolute. Mirrors the Go validator.
+ * separators (mixed separators allowed) or a root local device path with a
+ * rooted suffix (`\??\C:\`). A single leading backslash (`\file.txt`) is
+ * root-relative on Windows, so it is not absolute. Mirrors the Go validator.
  */
 function isAbsoluteGuestPath(path: string): boolean {
   if (path[0] === "/") {
     return true;
   }
   if (path[0] === "\\") {
-    return path[1] === "\\" || path[1] === "/" || path.startsWith("\\??\\");
+    if (path.startsWith("\\??\\")) {
+      return hasRootedSuffix(path.slice(4));
+    }
+    return path[1] === "\\" || path[1] === "/";
   }
   return (
     path.length >= 3 &&
@@ -331,6 +334,17 @@ function isAbsoluteGuestPath(path: string): boolean {
     path[1] === ":" &&
     (path[2] === "\\" || path[2] === "/")
   );
+}
+
+/**
+ * Reports whether the part of a root local device path after `\??\` has a
+ * separator after the volume. The volume is the first component (`C:`), or
+ * `UNC` with a host and a share. A path that is all volume, such as `\??\foo`,
+ * is not absolute for the Windows guest. Mirrors the Go validator.
+ */
+function hasRootedSuffix(rest: string): boolean {
+  const need = /^unc(?:[\\/]|$)/i.test(rest) ? 3 : 1;
+  return rest.split(/[\\/]/).length > need;
 }
 
 /** Checks that a path is absolute for some guest OS. */
