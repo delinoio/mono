@@ -6178,6 +6178,49 @@ describe("settings", () => {
     ).toHaveProperty("disabled", true);
   });
 
+  test("retries a settings reply without settings", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let omit = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (
+          omit &&
+          isMessage(response.message, GetOrganizationSettingsResponseSchema)
+        ) {
+          response.message.settings = undefined;
+        }
+        return response;
+      },
+    };
+    const queryClient = testQueryClient();
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText(/\(internal\)/)).toBeTruthy();
+    expect(
+      screen.queryByRole("textbox", { name: "Pause delay in minutes" }),
+    ).toBeNull();
+
+    omit = false;
+    await click(retry);
+    const delay = await screen.findByRole("textbox", {
+      name: "Pause delay in minutes",
+    });
+    expect(delay).toHaveProperty("value", "10");
+
+    // A later reply without settings keeps the form and the unsaved edit.
+    await type(delay, "20");
+    await act(async () => fireEvent.blur(delay));
+    omit = true;
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+    expect(delay).toHaveProperty("value", "20");
+  });
+
   test("requires a pause delay", async () => {
     renderConsole(`/orgs/${ACME}/settings/organization`);
     const delay = await screen.findByRole("textbox", {
