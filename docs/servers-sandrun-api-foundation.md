@@ -669,6 +669,8 @@ GitHub Actions runner (recorded implementation, `servers/sandrun-api/internal/gi
 
 `GetCapacity` returns, for each device of the linked OwnSand organization, the data that OwnSand `ListDevices` returns about state, limits, the effective vCPU limit and allocation, together with the number of SandRun runners on the device by state. The console uses it to show how the device pool is used.
 
+The runner counts include only runners of the organization that are assigned to the device and are in a non-terminal state: `CREATING`, `PREPARING`, `WARM`, `WAITING_FOR_WORK`, `BUSY` or `DELETING`. Runners in `DELETED` or `FAILED` do not count. A state with no matching runners is omitted from the list, so a device with no matching runners has an empty list.
+
 If OwnSand rejects the API key used by a capacity request, `GetCapacity` returns `failed_precondition` with the message “OwnSand rejected the API key used for this capacity request.” Use `GetOwnSandLink` to read the current link state.
 
 For the effective vCPU limit, `GetCapacity` uses the [exact OwnSand limit](protos-ownsand-api-contract.md#device-limits). If the exact limit is zero and the legacy limit is positive, SandRun widens the legacy limit to `int64`. A device with both limits at zero reports zero.
