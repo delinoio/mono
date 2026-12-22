@@ -351,7 +351,7 @@ describe("search", () => {
       const textbox = screen.getByRole("combobox", label, { exact: true });
       await expect(textbox).toBeFocused();
       await textbox.fill(query);
-      await expect(screen.getByRole("link", new RegExp(title))).toBeVisible();
+      await expect(screen.getByRole("option", new RegExp(title))).toBeVisible();
     });
   }
 });
