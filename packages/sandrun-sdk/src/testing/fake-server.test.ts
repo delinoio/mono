@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { createConnectTransport } from "@connectrpc/connect-web";
 import { describe, expect, test } from "@rstest/core";
+import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { FAKE_ORIGIN, fakeServer } from "./fake-server.ts";
 
@@ -197,5 +200,103 @@ describe("fakeServer response body", () => {
     await secondReader.cancel();
     expect(await settlesWithin(secondPending, 1000)).toBe(true);
     expect(events).toEqual({ started: 2, aborted: 2, cleanups: 2 });
+  });
+});
+
+describe("fakeServer pre-aborted requests", () => {
+  const LIST_URL = `${FAKE_ORIGIN}/${OrganizationService.typeName}/ListOrganizations`;
+
+  /** A unary server that counts handler invocations. */
+  function countingServer() {
+    const invocations = { count: 0 };
+    const server = fakeServer((router) => {
+      router.service(OrganizationService, {
+        listOrganizations: () => {
+          invocations.count++;
+          return {};
+        },
+      });
+    });
+    return { server, invocations };
+  }
+
+  const unaryInit = {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  };
+
+  test("rejects with the caller's reason for a pre-aborted input Request", async () => {
+    const { server, invocations } = countingServer();
+    const reason = new Error("aborted before dispatch");
+    const request = new Request(LIST_URL, {
+      ...unaryInit,
+      signal: AbortSignal.abort(reason),
+    });
+    await expect(server.fetch(request)).rejects.toBe(reason);
+    expect(server.calls).toHaveLength(0);
+    expect(invocations.count).toBe(0);
+  });
+
+  test("rejects with the caller's reason for a pre-aborted init signal", async () => {
+    const { server, invocations } = countingServer();
+    const reason = new Error("aborted before dispatch");
+    await expect(
+      server.fetch(LIST_URL, {
+        ...unaryInit,
+        signal: AbortSignal.abort(reason),
+      }),
+    ).rejects.toBe(reason);
+    expect(server.calls).toHaveLength(0);
+    expect(invocations.count).toBe(0);
+  });
+
+  test("checks the abort before a simulated fetch failure", async () => {
+    let failChecks = 0;
+    const server = fakeServer(() => {}, {
+      failFetch: () => {
+        failChecks++;
+        return true;
+      },
+    });
+    const reason = new Error("aborted before dispatch");
+    await expect(
+      server.fetch(LIST_URL, {
+        ...unaryInit,
+        signal: AbortSignal.abort(reason),
+      }),
+    ).rejects.toBe(reason);
+    expect(failChecks).toBe(0);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  test("a bare Connect-Web unary client reports cancellation", async () => {
+    const { server, invocations } = countingServer();
+    const client = createClient(
+      OrganizationService,
+      createConnectTransport({ baseUrl: FAKE_ORIGIN, fetch: server.fetch }),
+    );
+    const error = await client
+      .listOrganizations({}, { signal: AbortSignal.abort() })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(ConnectError.from(error).code).toBe(Code.Canceled);
+    expect(server.calls).toHaveLength(0);
+    expect(invocations.count).toBe(0);
+  });
+
+  test("a live signal still dispatches the call", async () => {
+    const { server, invocations } = countingServer();
+    const caller = new AbortController();
+    const client = createClient(
+      OrganizationService,
+      createConnectTransport({ baseUrl: FAKE_ORIGIN, fetch: server.fetch }),
+    );
+    await client.listOrganizations({}, { signal: caller.signal });
+    expect(server.calls).toHaveLength(1);
+    expect(invocations.count).toBe(1);
   });
 });
