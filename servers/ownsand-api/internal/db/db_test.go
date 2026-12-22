@@ -1588,18 +1588,18 @@ func TestFlushReceiptMigrationKeepsUsageRows(t *testing.T) {
 	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
 		t.Fatal(err)
 	}
-	var counter, sealed, receipts int64
+	var counter, sealed, charge, receipts int64
 	if err := d.Pool.QueryRow(ctx, "SELECT quantity FROM usage_counters WHERE organization_id = $1", org).Scan(&counter); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Pool.QueryRow(ctx, "SELECT quantity FROM usage_outbox WHERE organization_id = $1", org).Scan(&sealed); err != nil {
+	if err := d.Pool.QueryRow(ctx, "SELECT quantity, amount_usd_micros FROM usage_outbox WHERE organization_id = $1", org).Scan(&sealed, &charge); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM usage_flush_receipts").Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
-	if counter != 7 || sealed != 5 || receipts != 0 {
-		t.Fatalf("after the upgrade: counter %d, outbox %d, receipts %d; want 7, 5, 0", counter, sealed, receipts)
+	if counter != 7 || sealed != 5 || charge != 23 || receipts != 0 {
+		t.Fatalf("after the upgrade: counter %d, outbox %d, amount %d, receipts %d; want 7, 5, 23, 0", counter, sealed, charge, receipts)
 	}
 	// The previous release adds to the counters without a receipt.
 	if _, err := d.Pool.Exec(ctx, `INSERT INTO usage_counters (organization_id, meter, window_start, quantity) VALUES ($1, 1, $2, 2)
