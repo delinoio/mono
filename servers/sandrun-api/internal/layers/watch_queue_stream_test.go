@@ -1528,3 +1528,66 @@ func TestWatchQueueRotationStopsBatch(t *testing.T) {
 		})
 	}
 }
+
+// TestWatchQueueRotationCutoffWithPendingTimer moves the send clock to the
+// rotation cutoff while the context timer is still pending: the lifetime is an
+// hour of wall-clock time. No batch row, snapshot_complete or keepalive may
+// start after that.
+func TestWatchQueueRotationCutoffWithPendingTimer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		rows int
+		// gateFlush is the 1-based Flush that moves the clock to the cutoff.
+		gateFlush int
+		keepalive time.Duration
+	}{
+		{name: "rest of a batch", rows: 3, gateFlush: 1, keepalive: time.Hour},
+		{name: "snapshot_complete", rows: 1, gateFlush: 1, keepalive: time.Hour},
+		{name: "keepalive", gateFlush: 1, keepalive: 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var offset atomic.Int64
+			timing := work.WatchQueueTiming{
+				Lifetime: time.Hour, Poll: 20 * time.Millisecond, Keepalive: tc.keepalive,
+				Now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) },
+			}
+			env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
+				OwnSand: ownsandfake.New(), WatchQueueTiming: timing,
+			}, &layers.Layers{}))
+			org := env.NewOrg("alice")
+			for range tc.rows {
+				seedQueueWatchRow(t, env, org.ID, false)
+			}
+			var flushes atomic.Int64
+			handler := env.App.Handler()
+			client, baseURL := startStreamH2C(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler.ServeHTTP(watchFlushObserver{w, func() {
+					if flushes.Add(1) == int64(tc.gateFlush) {
+						offset.Store(int64(timing.Lifetime))
+					}
+				}}, r)
+			}), 1<<20)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			req := connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID})
+			req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+org.Member)
+			watch, err := sandrunv1connect.NewWorkServiceClient(client, baseURL).WatchQueue(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer watch.Close()
+			var events []*sandrunv1.WatchQueueResponse
+			for watch.Receive() {
+				events = append(events, watch.Msg())
+			}
+			if err := watch.Err(); err != nil {
+				t.Fatalf("watch ended with %v, want OK", err)
+			}
+			if len(events) != tc.gateFlush {
+				t.Fatalf("client received %v, want %d event before the cutoff", events, tc.gateFlush)
+			}
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -57,6 +58,10 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 		Lifetime:       cmp.Or(watch.Lifetime, watchLifetime),
 		WriteGrace:     cmp.Or(watch.WriteGrace, watchWriteGrace),
 		Poll:           cmp.Or(watch.Poll, watchPoll),
+		Now:            watch.Now,
+	}
+	if watch.Now == nil {
+		watch.Now = time.Now
 	}
 	h := &Handler{e: e, watch: watch}
 	opts := r.HandlerOptions()
