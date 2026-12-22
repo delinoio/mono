@@ -387,20 +387,43 @@ var errReadinessTimeout = errors.New("timed out waiting for readiness")
 
 // pollUntilDeadline calls poll until it returns true or timeout elapses. Every
 // call gets a context bounded by the same deadline, so a stalled call is
-// cancelled when the deadline expires. A call that returns after the deadline
-// counts as a failed poll even when it returns true. The shared
+// cancelled when the deadline expires. A call that returns at or after the
+// deadline counts as a failed poll even when it returns true, and no call
+// starts once the deadline has passed or the context is done. The cutoff is
+// exclusive: a result observed exactly at the deadline is rejected. The
+// deadline is compared with the clock, not only with ctx.Err(), because the
+// context's timer can run after the deadline has elapsed (or never run, when
+// a parent advertises an earlier deadline without a timer). The shared
 // testenv.Eventually only checks its deadline between calls, so it cannot bound
 // a stalled call; this helper does not change its behavior for other callers.
 func pollUntilDeadline(parent context.Context, timeout, interval time.Duration, poll func(ctx context.Context) bool) error {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	for {
-		ok := poll(ctx)
-		if ctx.Err() != nil {
-			if parent.Err() != nil {
-				return parent.Err()
-			}
+	// The derived context always has a deadline. A parent can shorten it, so
+	// read the effective deadline once and use it for the whole loop.
+	deadline, _ := ctx.Deadline()
+	// expired reports why the poll must stop, or nil while it may continue. An
+	// observed parent error takes precedence over the fixture timeout.
+	expired := func() error {
+		if err := parent.Err(); err != nil {
+			return err
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return errReadinessTimeout
+		}
+		return nil
+	}
+	for {
+		// Check before dispatch so that an expired or cancelled context, or a
+		// retry that fires at the cutoff, starts no further call.
+		if err := expired(); err != nil {
+			return err
+		}
+		ok := poll(ctx)
+		// Check again before using the result, so that a late true is rejected
+		// even when ctx.Err() is still nil.
+		if err := expired(); err != nil {
+			return err
 		}
 		if ok {
 			return nil
