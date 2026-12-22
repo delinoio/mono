@@ -88,9 +88,10 @@ performance.now = () =>
   (frozenMonotonic ?? realPerformanceNow()) + monotonicOffset;
 
 // Timers longer than one hour are the retry-expiry timers. Capture them so a
-// test can hold their callbacks and run them at a chosen moment. The real
-// timer is never started because it could not fire within the test.
-const expiryTimers = new Map<number, () => void>();
+// test can check their delays, hold their callbacks and run them at a chosen
+// moment, which may be earlier than the delay. The real timer is never started
+// because it could not fire within the test.
+const expiryTimers = new Map<number, { delay: number; run: () => void }>();
 let nextExpiryTimer = 1_000_000_000;
 const realSetTimeout = window.setTimeout.bind(window);
 const realClearTimeout = window.clearTimeout.bind(window);
@@ -99,9 +100,13 @@ window.setTimeout = ((
   delay?: number,
   ...args: unknown[]
 ) => {
-  if (typeof handler === "function" && (delay ?? 0) > 60 * 60 * 1000) {
+  if (
+    typeof handler === "function" &&
+    delay !== undefined &&
+    delay > 60 * 60 * 1000
+  ) {
     const id = nextExpiryTimer++;
-    expiryTimers.set(id, () => handler(...args));
+    expiryTimers.set(id, { delay, run: () => handler(...args) });
     return id;
   }
   return realSetTimeout(handler, delay, ...args);
@@ -431,7 +436,9 @@ const fixture = {
    */
   freezeClocks() {
     frozenWall ??= realNow();
-    frozenMonotonic ??= realPerformanceNow();
+    // A whole number keeps the remaining time, and so the captured timer
+    // delays, free of floating-point error.
+    frozenMonotonic ??= Math.floor(realPerformanceNow());
     return null;
   },
   /** Shifts the wall clock and the monotonic clock independently, in ms. */
@@ -444,11 +451,12 @@ const fixture = {
   runExpiryTimers() {
     const due = [...expiryTimers];
     expiryTimers.clear();
-    for (const callback of due.map(([, run]) => run)) callback();
+    for (const [, { run }] of due) run();
     return due.length;
   },
-  expiryTimerCount() {
-    return expiryTimers.size;
+  /** The delays, in ms, that the pending long timers were scheduled with. */
+  expiryTimerDelays() {
+    return Array.from(expiryTimers.values(), ({ delay }) => delay);
   },
   balanceReadCount() {
     return api.calls.filter(({ method }) => method === "GetBalance").length;

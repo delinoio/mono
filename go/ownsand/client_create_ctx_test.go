@@ -124,22 +124,26 @@ func TestCreateSandboxReturnsCallerContextErrorAfterFailedAttempt(t *testing.T) 
 	})
 
 	t.Run("retry attempt past the caller deadline", func(t *testing.T) {
-		ctx := newExpiringContext()
-		// Attempt 1 fails while the context is live, so the SDK retries
-		// with the same key. The deadline passes during attempt 2.
-		c, f := newFailingCreateClient(t, func(attempt int) {
-			if attempt == 2 {
-				ctx.expire()
+		// The fake clock keeps a scheduler pause from spending the retry
+		// window before the second attempt.
+		synctest.Test(t, func(t *testing.T) {
+			ctx := newExpiringContext()
+			// Attempt 1 fails while the context is live, so the SDK retries
+			// with the same key. The deadline passes during attempt 2.
+			c, f := newFailingCreateClient(t, func(attempt int) {
+				if attempt == 2 {
+					ctx.expire()
+				}
+			})
+			sb, err := c.CreateSandbox(ctx, validParams())
+			if sb != nil || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("CreateSandbox returned %v and an error that is not the caller's context.DeadlineExceeded (unavailable: %v)", sb, connect.CodeOf(err) == connect.CodeUnavailable)
+			}
+			keys := f.idempotencyKeys()
+			if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+				t.Fatalf("keys %q, want 2 attempts with one idempotency key", keys)
 			}
 		})
-		sb, err := c.CreateSandbox(ctx, validParams())
-		if sb != nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("CreateSandbox returned %v and an error that is not the caller's context.DeadlineExceeded (unavailable: %v)", sb, connect.CodeOf(err) == connect.CodeUnavailable)
-		}
-		keys := f.idempotencyKeys()
-		if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
-			t.Fatalf("keys %q, want 2 attempts with one idempotency key", keys)
-		}
 	})
 }
 
@@ -179,19 +183,23 @@ func TestCreateSandboxRetryWindowEndsWithLastFailureForLiveCaller(t *testing.T) 
 // error.
 func TestCreateSandboxRetriesWithOneKeyWithinWindow(t *testing.T) {
 	t.Parallel()
-	c, _ := newFailingCreateClient(t, nil)
-	f := &succeedingAfterCreateClient{failures: 2}
-	c.sandboxes = f
-	sb, err := c.CreateSandbox(context.Background(), validParams())
-	if err != nil || sb == nil {
-		t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
-	}
-	f.mu.Lock()
-	keys := append([]string(nil), f.keys...)
-	f.mu.Unlock()
-	if len(keys) != 3 || keys[0] == "" || keys[0] != keys[1] || keys[1] != keys[2] {
-		t.Fatalf("keys %q, want 3 attempts with one idempotency key", keys)
-	}
+	// The fake clock keeps a scheduler pause from spending the retry window
+	// before the second or third attempt.
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newFailingCreateClient(t, nil)
+		f := &succeedingAfterCreateClient{failures: 2}
+		c.sandboxes = f
+		sb, err := c.CreateSandbox(context.Background(), validParams())
+		if err != nil || sb == nil {
+			t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
+		}
+		f.mu.Lock()
+		keys := append([]string(nil), f.keys...)
+		f.mu.Unlock()
+		if len(keys) != 3 || keys[0] == "" || keys[0] != keys[1] || keys[1] != keys[2] {
+			t.Fatalf("keys %q, want 3 attempts with one idempotency key", keys)
+		}
+	})
 }
 
 // succeedingAfterCreateClient fails CreateSandbox with a retryable error
@@ -441,17 +449,21 @@ func TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC(t *testing.T) {
 // and that a lost response is still retried with one key.
 func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
 	t.Parallel()
-	c, _ := newFailingCreateClient(t, nil)
-	f := &succeedingAfterCreateClient{failures: 1}
-	c.sandboxes = f
-	p := validParams()
-	p.Labels = map[string]string{"ké�": "v\U0001F600�"}
-	if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
-		t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
-		t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
-	}
+	// The fake clock keeps a scheduler pause from spending the retry window
+	// before the retry.
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newFailingCreateClient(t, nil)
+		f := &succeedingAfterCreateClient{failures: 1}
+		c.sandboxes = f
+		p := validParams()
+		p.Labels = map[string]string{"ké�": "v\U0001F600�"}
+		if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
+			t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
+			t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
+		}
+	})
 }

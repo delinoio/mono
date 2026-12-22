@@ -3,6 +3,7 @@
 package dbtest
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,6 +11,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -373,4 +376,203 @@ func serveTLSProxyConn(client net.Conn, serverTLS *tls.Config, upNetwork, upAddr
 	_ = upstream.Close()
 	_ = client.Close()
 	<-done
+}
+
+// backendMessage encodes a PostgreSQL backend message: the type byte, the
+// length that counts itself and the body.
+func backendMessage(typ byte, body ...byte) []byte {
+	msg := []byte{typ, 0, 0, 0, 0}
+	binary.BigEndian.PutUint32(msg[1:], uint32(4+len(body)))
+	return append(msg, body...)
+}
+
+func commandComplete(tag string) []byte { return backendMessage('C', append([]byte(tag), 0)...) }
+
+func readyForQuery(status byte) []byte { return backendMessage('Z', status) }
+
+func errorResponse(sqlstate, message string) []byte {
+	var body []byte
+	for _, field := range []struct {
+		code byte
+		text string
+	}{{'S', "ERROR"}, {'C', sqlstate}, {'M', message}} {
+		body = append(body, field.code)
+		body = append(body, field.text...)
+		body = append(body, 0)
+	}
+	return backendMessage('E', append(body, 0)...)
+}
+
+func noticeResponse(message string) []byte {
+	return backendMessage('N', append(append([]byte{'M'}, message...), 0, 0)...)
+}
+
+func concat(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+
+// commitReplyCases are the replies to a COMMIT that the fixture must classify.
+var commitReplyCases = []struct {
+	name          string
+	reply         []byte
+	wantCommitted bool
+}{
+	{name: "commit", reply: concat(commandComplete("COMMIT"), readyForQuery('I')), wantCommitted: true},
+	{name: "commit after notice", reply: concat(noticeResponse("note"), commandComplete("COMMIT"), readyForQuery('I')), wantCommitted: true},
+	{name: "rollback tag", reply: concat(commandComplete("ROLLBACK"), readyForQuery('I'))},
+	{name: "deferred unique violation", reply: concat(errorResponse("23505", "duplicate key"), readyForQuery('I'))},
+	{name: "error after commit tag", reply: concat(commandComplete("COMMIT"), errorResponse("40001", "serialization"), readyForQuery('I'))},
+	{name: "commit tag in an open transaction", reply: concat(commandComplete("COMMIT"), readyForQuery('T'))},
+	{name: "commit tag in a failed transaction", reply: concat(commandComplete("COMMIT"), readyForQuery('E'))},
+	{name: "lowercase tag", reply: concat(commandComplete("commit"), readyForQuery('I'))},
+	{name: "tag with a suffix", reply: concat(commandComplete("COMMIT 1"), readyForQuery('I'))},
+	{name: "two completions", reply: concat(commandComplete("COMMIT"), commandComplete("COMMIT"), readyForQuery('I'))},
+	{name: "no completion", reply: readyForQuery('I')},
+}
+
+// splitReads returns reply cut into the reads of one strategy.
+func splitReads(reply []byte, strategy string) [][]byte {
+	switch strategy {
+	case "coalesced":
+		return [][]byte{reply}
+	case "byte by byte":
+		var reads [][]byte
+		for i := range reply {
+			reads = append(reads, reply[i:i+1])
+		}
+		return reads
+	default: // "mid-message": cut inside the header and the body of each message
+		var reads [][]byte
+		for len(reply) > 0 {
+			for _, size := range []int{3, 4} {
+				cut := min(size, len(reply))
+				if cut == 0 {
+					break
+				}
+				reads = append(reads, reply[:cut])
+				reply = reply[cut:]
+			}
+		}
+		return reads
+	}
+}
+
+// TestCommitReplyClassifier checks that the classifier confirms a commit only
+// for a complete COMMIT reply, whatever the sizes of the reads that carry it.
+func TestCommitReplyClassifier(t *testing.T) {
+	t.Parallel()
+	for _, tc := range commitReplyCases {
+		for _, strategy := range []string{"coalesced", "byte by byte", "mid-message"} {
+			t.Run(tc.name+"/"+strategy, func(t *testing.T) {
+				t.Parallel()
+				var r commitReply
+				reads := splitReads(tc.reply, strategy)
+				for i, read := range reads {
+					done := r.feed(read)
+					if last := i == len(reads)-1; done != last {
+						t.Fatalf("feed after read %d of %d = %v, want %v", i+1, len(reads), done, last)
+					}
+				}
+				if got := r.committed(); got != tc.wantCommitted {
+					t.Fatalf("committed = %v, want %v", got, tc.wantCommitted)
+				}
+				if !bytes.Equal(r.raw, tc.reply) {
+					t.Fatalf("the classifier kept %x, want the original reply %x", r.raw, tc.reply)
+				}
+			})
+		}
+	}
+	t.Run("invalid length", func(t *testing.T) {
+		t.Parallel()
+		var r commitReply
+		if !r.feed([]byte{'C', 0, 0, 0, 2, 'x'}) || r.committed() {
+			t.Fatalf("done/committed for an invalid message length, want done and not committed")
+		}
+	})
+	t.Run("incomplete reply is not committed", func(t *testing.T) {
+		t.Parallel()
+		var r commitReply
+		reply := concat(commandComplete("COMMIT"), readyForQuery('I'))
+		if r.feed(reply[:len(reply)-1]) || r.committed() {
+			t.Fatal("a reply without its ReadyForQuery was complete or committed")
+		}
+	})
+}
+
+// scriptedFaultConn returns a faultConn that is armed in mode for a marked
+// COMMIT. The server side of its connection reads the COMMIT and answers with
+// the reads of reply, one at a time.
+func scriptedFaultConn(t *testing.T, mode CommitFaultMode, reads [][]byte) (*CommitFault, *faultConn) {
+	t.Helper()
+	client, server := net.Pipe()
+	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+	go func() {
+		buf := make([]byte, 64)
+		if _, err := server.Read(buf); err != nil {
+			return
+		}
+		for _, read := range reads {
+			if _, err := server.Write(read); err != nil {
+				return
+			}
+		}
+		// Read what the client sends next, so that its writes do not block.
+		_, _ = io.Copy(io.Discard, server)
+	}()
+	fault := NewCommitFault(faultTestMarker)
+	fault.Arm(mode)
+	return fault, &faultConn{Conn: client, f: fault, marked: true}
+}
+
+// TestFaultConnLoseReply checks the connection states of CommitFaultLoseReply:
+// only a confirmed COMMIT is dropped and counted; every rejection reaches the
+// client unchanged, leaves the connection open and does not count.
+func TestFaultConnLoseReply(t *testing.T) {
+	t.Parallel()
+	commit := []byte{'Q', 0, 0, 0, 11, 'C', 'O', 'M', 'M', 'I', 'T', 0}
+	for _, tc := range commitReplyCases {
+		for _, strategy := range []string{"coalesced", "byte by byte", "mid-message"} {
+			t.Run(tc.name+"/"+strategy, func(t *testing.T) {
+				t.Parallel()
+				fault, fc := scriptedFaultConn(t, CommitFaultLoseReply, splitReads(tc.reply, strategy))
+				if _, err := fc.Write(commit); err != nil {
+					t.Fatalf("write COMMIT: %v", err)
+				}
+				if tc.wantCommitted {
+					buf := make([]byte, 4096)
+					n, err := fc.Read(buf)
+					if !errors.Is(err, net.ErrClosed) || n != 0 {
+						t.Fatalf("read = (%d, %v), want (0, %v)", n, err, net.ErrClosed)
+					}
+					if fault.Fired() != 1 {
+						t.Fatalf("fired = %d, want 1", fault.Fired())
+					}
+					if _, err := fc.Write(commit); !errors.Is(err, net.ErrClosed) {
+						t.Fatalf("write after the drop = %v, want %v", err, net.ErrClosed)
+					}
+					return
+				}
+				got := make([]byte, 0, len(tc.reply))
+				buf := make([]byte, 5)
+				for len(got) < len(tc.reply) {
+					n, err := fc.Read(buf)
+					if err != nil {
+						t.Fatalf("read after %d of %d reply bytes: %v", len(got), len(tc.reply), err)
+					}
+					got = append(got, buf[:n]...)
+				}
+				if !bytes.Equal(got, tc.reply) {
+					t.Fatalf("client received %x, want the original reply %x", got, tc.reply)
+				}
+				if fault.Fired() != 0 {
+					t.Fatalf("fired = %d for a rejected COMMIT, want 0", fault.Fired())
+				}
+				// The rejected COMMIT consumed the arm, and the connection works.
+				if mode := CommitFaultMode(fault.mode.Load()); mode != CommitFaultOff {
+					t.Fatalf("mode = %d after the COMMIT, want off", mode)
+				}
+				if _, err := fc.Write([]byte{'Q', 0, 0, 0, 13, 'S', 'E', 'L', 'E', 'C', 'T', ' ', '1', 0}); err != nil {
+					t.Fatalf("write after the rejection: %v", err)
+				}
+			})
+		}
+	}
 }

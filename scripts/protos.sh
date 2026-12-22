@@ -67,8 +67,8 @@ scratch_dir=""
 # user can recover them.
 keep_scratch=0
 # The directory that guards `generate` against a concurrent run in the same
-# checkout. It is empty until this process creates it, so the EXIT trap never
-# removes a lock that another run owns.
+# checkout. It is empty until this process creates it or takes it over, so the
+# EXIT trap never removes a lock that another run owns.
 lock_dir=""
 # Publication state of `generate`. publication_active is 1 from the first
 # deletion of a committed binding until the last staged file is written or a
@@ -128,7 +128,7 @@ cleanup() {
     rm -rf -- "$scratch_dir"
   fi
   if [[ -n "$lock_dir" ]]; then
-    rm -rf -- "$lock_dir"
+    release_generate_lock
   fi
   exit "$status"
 }
@@ -140,32 +140,74 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Sets lock_owner to the PID that holds the lock directory $1 (empty when the
+# directory does not record one) and lock_generation to the number of the next
+# takeover. The `pid` file records the process that created the lock. A takeover
+# from a dead owner is a symbolic link named `takeover.<number>.<dead PID>` whose
+# target is the PID of the new owner. The links form a chain from the `pid` file,
+# and the last link names the current owner.
+read_lock_owner() {
+  local dir="$1"
+  lock_owner="$(cat -- "$dir/pid" 2>/dev/null || true)"
+  lock_generation=1
+  while [[ -L "$dir/takeover.$lock_generation.$lock_owner" ]]; do
+    lock_owner="$(readlink "$dir/takeover.$lock_generation.$lock_owner" 2>/dev/null || true)"
+    lock_generation=$((lock_generation + 1))
+  done
+}
+
 # Takes the per-checkout lock for `generate`. Two overlapping runs would
 # otherwise delete and restore the same bindings, so the run that fails could
 # roll back the files that the other run just published. The lock is a
 # directory in the Git directory of this checkout (a linked worktree has its
 # own), created with mkdir because mkdir is atomic and portable, unlike flock.
-# Its `pid` file names the owner. A lock whose owner is gone is stale and is
-# taken over once.
+# A lock whose owner is gone is stale. A run takes it over without removing the
+# directory: it creates the next takeover link, which fails when another run
+# created it first, so only one run can succeed a given owner. A run that dies
+# after its takeover is a dead owner too, and the next run succeeds it.
 acquire_generate_lock() {
-  local dir git_dir pid
+  local dir git_dir previous claim
   git_dir="$(git -C "$root" rev-parse --absolute-git-dir)" || return 1
   dir="$git_dir/protos-generate.lock"
-  if ! mkdir -- "$dir" 2>/dev/null; then
-    pid="$(cat -- "$dir/pid" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+  if mkdir -- "$dir" 2>/dev/null; then
+    if ! echo "$$" > "$dir/pid"; then
       rm -rf -- "$dir"
-      if ! mkdir -- "$dir" 2>/dev/null; then
-        echo "protos: another scripts/protos.sh generate holds the lock at $dir" >&2
-        return 1
-      fi
-    else
-      echo "protos: another scripts/protos.sh generate is running (lock: $dir${pid:+, pid $pid}); wait for it, or remove the lock directory when no run is active" >&2
       return 1
     fi
+    lock_dir="$dir"
+    return 0
   fi
-  lock_dir="$dir"
-  echo "$$" > "$dir/pid" || return 1
+  read_lock_owner "$dir"
+  if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_owner" 2>/dev/null; then
+    previous="$lock_owner"
+    claim="$dir/takeover.$lock_generation.$previous"
+    if ln -s "$$" "$claim" 2>/dev/null; then
+      # The lock can be released and created again after the read above. The
+      # link then belongs to no chain, so take the lock only when the chain
+      # still ends at this process. The owner check covers a reused PID.
+      read_lock_owner "$dir"
+      if [[ "$lock_owner" == "$$" ]] && ! kill -0 "$previous" 2>/dev/null; then
+        lock_dir="$dir"
+        return 0
+      fi
+      rm -f -- "$claim"
+    fi
+    # Name the run that won in the diagnostic.
+    read_lock_owner "$dir"
+  fi
+  echo "protos: another scripts/protos.sh generate is running (lock: $dir${lock_owner:+, pid $lock_owner}); wait for it, or remove the lock directory when no run is active" >&2
+  return 1
+}
+
+# Removes the lock only while it records this process. The rename takes the
+# whole lock away in one step, so that another run never reads a partly removed
+# lock and mistakes an earlier dead owner for the current one.
+release_generate_lock() {
+  local released="$lock_dir.released.$$"
+  read_lock_owner "$lock_dir"
+  if [[ "$lock_owner" == "$$" ]] && mv -- "$lock_dir" "$released"; then
+    rm -rf -- "$released"
+  fi
 }
 
 # Keep the public delino/gateway/v1 import paths when the schemas live

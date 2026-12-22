@@ -510,7 +510,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			if d.ID == id {
 				writeJSON(w, http.StatusAccepted, map[string]any{})
 				// Deliver after the answer, without the lock.
-				go f.deliver(d.Event, d.GUID, d.body, true)
+				go f.deliver(context.Background(), d.Event, d.GUID, d.body, true)
 				return
 			}
 		}
@@ -711,12 +711,21 @@ func randomHex(n int) string {
 // Send delivers a signed webhook event to Target and records it. It returns
 // the HTTP status of the receiver (0 when it could not be reached).
 func (f *Fake) Send(event string, payload any) (string, int) {
+	return f.SendContext(context.Background(), event, payload)
+}
+
+// SendContext is Send with a context that controls the delivery request. When
+// ctx ends before the receiver answers, the request is canceled, the call
+// returns status 0 and the delivery is recorded as a 502 failure like any
+// unreachable receiver. Use it where a test has a deadline, so that a receiver
+// that never answers cannot outlive the test.
+func (f *Fake) SendContext(ctx context.Context, event string, payload any) (string, int) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		panic(err)
 	}
 	guid := randomHex(16)
-	return guid, f.deliver(event, guid, body, false)
+	return guid, f.deliver(ctx, event, guid, body, false)
 }
 
 // SendRaw delivers a body with explicit headers (for signature tests)
@@ -724,7 +733,16 @@ func (f *Fake) Send(event string, payload any) (string, int) {
 // redirects: the first response of the target is the delivery result, so a
 // 302 is reported as 302 and the redirect destination receives no request.
 func (f *Fake) SendRaw(headers map[string]string, body []byte) int {
-	req, _ := http.NewRequest(http.MethodPost, f.Target, bytes.NewReader(body))
+	return f.SendRawContext(context.Background(), headers, body)
+}
+
+// SendRawContext is SendRaw with a context that controls the request. It
+// returns 0 when the request fails, including when ctx ends first.
+func (f *Fake) SendRawContext(ctx context.Context, headers map[string]string, body []byte) int {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.Target, bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -761,8 +779,8 @@ func (f *Fake) SendLost(event string, payload any) string {
 	return guid
 }
 
-func (f *Fake) deliver(event, guid string, body []byte, redelivery bool) int {
-	status := f.SendRaw(f.Headers(event, guid, body), body)
+func (f *Fake) deliver(ctx context.Context, event, guid string, body []byte, redelivery bool) int {
+	status := f.SendRawContext(ctx, f.Headers(event, guid, body), body)
 	code := status
 	if code == 0 {
 		code = 502

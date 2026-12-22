@@ -1356,7 +1356,10 @@ type WriteFileFinish struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Total file size. The written ranges must cover exactly [0, size_bytes).
 	SizeBytes int64 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	// File mode bits, for example 0644. Ignored on Windows guests.
+	// File mode bits, for example 0644. The value must be at most 07777 for
+	// every guest, including Windows guests; a larger value is invalid. A valid
+	// value affects permissions only where the guest applies the mode. Windows
+	// guests ignore it.
 	Mode          uint32 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

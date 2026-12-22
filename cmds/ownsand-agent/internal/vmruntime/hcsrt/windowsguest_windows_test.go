@@ -4,6 +4,7 @@ package hcsrt
 
 import (
 	"context"
+	"debug/pe"
 	"errors"
 	"io"
 	"log/slog"
@@ -468,13 +469,15 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 	}
 }
 
-// withWindowsGuestHostArch sets the host architecture that Windows guest
-// support is gated on, so a test covers x64 and Arm64 on any host.
-func withWindowsGuestHostArch(t *testing.T, arch string) {
+// withWindowsHostMachine replaces the native machine probe that Windows guest
+// support is gated on, so a test covers x64 and Arm64 hosts on any host. The
+// test process stays amd64, so an Arm64 machine stands for an x64 agent under
+// emulation.
+func withWindowsHostMachine(t *testing.T, machine uint16, probeErr error) {
 	t.Helper()
-	orig := windowsGuestHostArch
-	windowsGuestHostArch = arch
-	t.Cleanup(func() { windowsGuestHostArch = orig })
+	orig := windowsHostMachine
+	windowsHostMachine = func() (uint16, error) { return machine, probeErr }
+	t.Cleanup(func() { windowsHostMachine = orig })
 }
 
 // capabilityChecks returns the hypervisor check with id.
@@ -496,8 +499,8 @@ func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) {
 	writeWindowsGeneration(t, dir, images.WindowsDisk, "x64-image", 2, 2048)
 	r := &Runtime{opts: Options{WindowsImage: dir}}
 
-	t.Run("amd64 advertises the Windows guest and image", func(t *testing.T) {
-		withWindowsGuestHostArch(t, "amd64")
+	t.Run("amd64 host advertises the Windows guest and image", func(t *testing.T) {
+		withWindowsHostMachine(t, pe.IMAGE_FILE_MACHINE_AMD64, nil)
 		caps := r.Capabilities(t.Context())
 		if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) || !slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
 			t.Errorf("GuestOSes %v, BaseImages %v, want Windows in both", caps.GuestOSes, caps.BaseImages)
@@ -506,45 +509,71 @@ func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) {
 			t.Errorf("Windows image check = %v, want a passing check", c)
 		}
 	})
-	t.Run("arm64 advertises neither and names the constraint", func(t *testing.T) {
-		withWindowsGuestHostArch(t, "arm64")
-		caps := r.Capabilities(t.Context())
-		if slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) || slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
-			t.Errorf("GuestOSes %v, BaseImages %v, want no Windows guest or image", caps.GuestOSes, caps.BaseImages)
-		}
-		if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_LINUX) {
-			t.Errorf("GuestOSes = %v, want the Linux guest kept", caps.GuestOSes)
-		}
-		c := capabilityCheck(caps, checkWindowsImage)
-		if c == nil || c.GetPassed() || !strings.Contains(c.GetDetail(), "x64") || !strings.Contains(c.GetDetail(), "arm64") {
-			t.Errorf("Windows image check = %v, want a failing check that names the x64 constraint", c)
-		}
-		if len(caps.Deferred) != 0 {
-			t.Errorf("Deferred = %+v, want none", caps.Deferred)
-		}
-	})
+	for _, tc := range []struct {
+		name     string
+		machine  uint16
+		probeErr error
+		detail   string
+	}{
+		{name: "Arm64 host", machine: pe.IMAGE_FILE_MACHINE_ARM64, detail: "arm64"},
+		{name: "failed probe", probeErr: errors.New("probe broke"), detail: "probe broke"},
+	} {
+		t.Run(tc.name+" advertises neither and names the cause", func(t *testing.T) {
+			withWindowsHostMachine(t, tc.machine, tc.probeErr)
+			caps := r.Capabilities(t.Context())
+			if slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) || slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+				t.Errorf("GuestOSes %v, BaseImages %v, want no Windows guest or image", caps.GuestOSes, caps.BaseImages)
+			}
+			if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_LINUX) {
+				t.Errorf("GuestOSes = %v, want the Linux guest kept", caps.GuestOSes)
+			}
+			c := capabilityCheck(caps, checkWindowsImage)
+			if c == nil || c.GetPassed() || !strings.Contains(c.GetDetail(), tc.detail) {
+				t.Errorf("Windows image check = %v, want a failing check that contains %q", c, tc.detail)
+			}
+			if len(caps.Deferred) != 0 {
+				t.Errorf("Deferred = %+v, want none", caps.Deferred)
+			}
+		})
+	}
 }
 
-func TestCreateWindowsOnArm64IsUnsupportedBeforeDiskPreparation(t *testing.T) {
+func TestCreateWindowsOnUnsupportedHostStopsBeforeDiskPreparation(t *testing.T) {
+	probeErr := errors.New("probe broke")
 	for _, tc := range []struct {
-		arch    string
-		wantErr bool
-	}{{"arm64", true}, {"386", true}, {"amd64", false}} {
-		t.Run(tc.arch, func(t *testing.T) {
-			withWindowsGuestHostArch(t, tc.arch)
+		name        string
+		machine     uint16
+		probeErr    error
+		rejected    bool
+		unsupported bool
+	}{
+		{name: "Arm64 host", machine: pe.IMAGE_FILE_MACHINE_ARM64, rejected: true, unsupported: true},
+		{name: "x86 host", machine: pe.IMAGE_FILE_MACHINE_I386, rejected: true, unsupported: true},
+		// A failed probe leaves the host unknown, so it is not ErrUnsupported.
+		{name: "failed probe", probeErr: probeErr, rejected: true},
+		{name: "amd64 host", machine: pe.IMAGE_FILE_MACHINE_AMD64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withWindowsHostMachine(t, tc.machine, tc.probeErr)
 			dir := t.TempDir()
 			// No Windows image exists: an x64 host fails later, in disk
-			// preparation, with a different error; an Arm64 host stops first.
+			// preparation, with a different error; other hosts stop first.
 			r := &Runtime{opts: Options{WindowsImage: filepath.Join(dir, "windows"), VMsDir: filepath.Join(dir, "vms")}}
 			_, err := r.Create(t.Context(), vmruntime.Spec{
 				SandboxID: "sb", Dir: filepath.Join(dir, "vms", "sb"), GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS,
 				NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_NONE,
 			})
-			unsupportedHost := err != nil && errors.Is(err, vmruntime.ErrUnsupported) && strings.Contains(err.Error(), "x64")
-			if unsupportedHost != tc.wantErr {
-				t.Fatalf("Create = %v, want an x64 host constraint error: %v", err, tc.wantErr)
+			if err == nil {
+				t.Fatal("Create succeeded without a Windows image")
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, "vms", "sb")); tc.wantErr && !os.IsNotExist(statErr) {
+			rejected := strings.Contains(err.Error(), "x64 (amd64) host") || errors.Is(err, probeErr)
+			if rejected != tc.rejected {
+				t.Fatalf("Create = %v, want a host rejection: %v", err, tc.rejected)
+			}
+			if tc.rejected && errors.Is(err, vmruntime.ErrUnsupported) != tc.unsupported {
+				t.Errorf("errors.Is(%v, ErrUnsupported) = %v, want %v", err, !tc.unsupported, tc.unsupported)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "vms", "sb")); tc.rejected && !os.IsNotExist(statErr) {
 				t.Errorf("the VM directory exists after the rejected create: %v", statErr)
 			}
 		})

@@ -26,6 +26,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestJITRegistrationRollback(t *testing.T) {
@@ -44,7 +45,9 @@ func TestJITRegistrationRollback(t *testing.T) {
 		{name: "commit uncertain", onCommit: true, commitUncertain: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{})
+			// The gated JIT request keeps one application connection while the test
+			// needs another.
+			w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 
@@ -496,6 +499,8 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 	} {
 		t.Run(http.StatusText(tc.recoveryStatus), func(t *testing.T) {
 			nextRetention := make(chan struct{})
+			// The gated JIT request keeps one application connection while the test
+			// needs another.
 			w := newGHWorld(t, worldOpts{}, func(o *app.Options) {
 				o.DailyJobInterval = 50 * time.Millisecond
 				o.Extensions = append(o.Extensions, func(r *app.Registry) error {
@@ -511,7 +516,7 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 					}})
 					return nil
 				})
-			})
+			}, testenv.WithPoolCapacityAtLeast(t, 2))
 			runNextRetention := func() {
 				t.Helper()
 				select {

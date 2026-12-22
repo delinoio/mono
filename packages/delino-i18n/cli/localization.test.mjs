@@ -3163,13 +3163,24 @@ test("identity-only login --new keeps the authorized active profile and a later 
   grant.name = "new";
   grant.scope = IDENTITY_ONLY;
   let newId;
+  let retryId;
   await loginFixture(directory, grant).run(async (auth) => {
     await assert.rejects(
       auth.login("--new", loginOptions("issued-new")),
-      /Signed in, but ChatGPT plan usage was not granted\. Run i18n:login and enable it\./u,
+      ({ message }) => {
+        const printed =
+          /^Signed in, but ChatGPT plan usage was not granted for registration (\S+)\. Run pnpm i18n:login (\S+) and enable it\.$/u.exec(
+            message,
+          );
+        assert.ok(printed, message);
+        assert.equal(printed[2], printed[1]);
+        retryId = printed[2];
+        return true;
+      },
     );
     newId = Object.keys(auth.state.profiles).find((key) => key !== oldId);
     assert.ok(newId);
+    assert.equal(retryId, newId);
     assert.equal(auth.state.active, oldId);
   });
 
@@ -3183,7 +3194,7 @@ test("identity-only login --new keeps the authorized active profile and a later 
 
   grant.scope = PLAN_USAGE;
   await reloaded.run(async (auth) => {
-    await auth.login(newId, loginOptions("issued-new"));
+    await auth.login(retryId, loginOptions("issued-new"));
     assert.equal(auth.state.active, newId);
     assert.equal(await auth.accessToken(), "access-new");
   });

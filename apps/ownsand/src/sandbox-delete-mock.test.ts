@@ -51,7 +51,10 @@ test("a pending deletion is DELETING before ListSandboxes filters and pages", as
   expect(first.sandboxes[0]?.state).toBe(SandboxState.DELETING);
   expect(first.nextPageToken).not.toBe("");
   const second = await list(undefined, first.nextPageToken);
-  expect(second.sandboxes[0]?.sandboxId).not.toBe(MOCK_IDS.runningSandbox);
+  expect(second.sandboxes.map((s) => s.sandboxId)).toEqual([
+    MOCK_IDS.pausedSandbox,
+  ]);
+  expect(second.sandboxes[0]?.state).toBe(SandboxState.PAUSED);
 
   // The allocation stays while pending and drops once the deletion settles.
   expect(await vcpus(transport)).toBe(10n);

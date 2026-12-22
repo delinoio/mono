@@ -4,6 +4,7 @@ package pins
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -36,11 +37,8 @@ func TestEmbeddedPinsAreComplete(t *testing.T) {
 			if !sha256Pattern.MatchString(archive.SHA256) {
 				t.Errorf("runtime %s %s: malformed SHA-256", name, target)
 			}
-			if !strings.HasPrefix(archive.URL, "https://nodejs.org/dist/v"+runtime.Version+"/") || !strings.Contains(archive.URL, archive.Root) {
-				t.Errorf("runtime %s %s: URL %s does not match version %s and root %s", name, target, archive.URL, runtime.Version, archive.Root)
-			}
-			if archive.Format != ArchiveTarGz && archive.Format != ArchiveZip {
-				t.Errorf("runtime %s %s: unknown format %q", name, target, archive.Format)
+			for _, problem := range archiveTargetProblems(name, runtime.Version, target, archive) {
+				t.Error(problem)
 			}
 			if archive.Executable == "" || archive.NpmCli == "" || archive.GlobalModules == "" {
 				t.Errorf("runtime %s %s: incomplete layout", name, target)
@@ -59,6 +57,120 @@ func TestEmbeddedPinsAreComplete(t *testing.T) {
 			}
 		}
 	}
+}
+
+// nodeArchiveSuffixes and nodeArchiveFormats state, independently of the
+// embedded entries, which official Node.js archive each release target must
+// install: the platform suffix of the archive name and its format. They are
+// test data on purpose: deriving them from pins.json would accept an entry
+// that is complete but belongs to another target.
+var (
+	nodeArchiveSuffixes = map[Target]string{
+		TargetLinuxAMD64:   "linux-x64",
+		TargetLinuxARM64:   "linux-arm64",
+		TargetDarwinARM64:  "darwin-arm64",
+		TargetWindowsAMD64: "win-x64",
+		TargetWindowsARM64: "win-arm64",
+	}
+	nodeArchiveFormats = map[Target]ArchiveFormat{
+		TargetLinuxAMD64:   ArchiveTarGz,
+		TargetLinuxARM64:   ArchiveTarGz,
+		TargetDarwinARM64:  ArchiveTarGz,
+		TargetWindowsAMD64: ArchiveZip,
+		TargetWindowsARM64: ArchiveZip,
+	}
+)
+
+// archiveTargetProblems returns one message for each field of archive that
+// differs from the official Node.js archive of release target target at
+// version. Each message names the runtime, the release target and the
+// mismatched field. It returns nil when the archive matches.
+func archiveTargetProblems(runtime RuntimeName, version string, target Target, archive RuntimeArchive) []string {
+	if runtime != RuntimeNode {
+		return []string{fmt.Sprintf("runtime %s %s: no archive expectation for this runtime", runtime, target)}
+	}
+	suffix, ok := nodeArchiveSuffixes[target]
+	format, formatOK := nodeArchiveFormats[target]
+	if !ok || !formatOK {
+		return []string{fmt.Sprintf("runtime %s %s: no archive expectation for this release target", runtime, target)}
+	}
+	wantRoot := "node-v" + version + "-" + suffix
+	wantURL := "https://nodejs.org/dist/v" + version + "/" + wantRoot + "." + string(format)
+	var problems []string
+	if archive.URL != wantURL {
+		problems = append(problems, fmt.Sprintf("runtime %s %s: field url is %q, want %q", runtime, target, archive.URL, wantURL))
+	}
+	if archive.Root != wantRoot {
+		problems = append(problems, fmt.Sprintf("runtime %s %s: field root is %q, want %q", runtime, target, archive.Root, wantRoot))
+	}
+	if archive.Format != format {
+		problems = append(problems, fmt.Sprintf("runtime %s %s: field format is %q, want %q", runtime, target, archive.Format, format))
+	}
+	return problems
+}
+
+// Every supported target resolves to its own versioned archive, and an
+// archive entry that belongs to another target is rejected even when it is
+// complete and uses the same format.
+func TestArchiveTargetProblems(t *testing.T) {
+	t.Parallel()
+	p, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, ok := p.Runtimes[RuntimeNode]
+	if !ok {
+		t.Fatal("no node runtime pin")
+	}
+	for _, target := range Targets {
+		archive, ok := node.Targets[target]
+		if !ok {
+			t.Fatalf("node has no archive for %s", target)
+		}
+		if problems := archiveTargetProblems(RuntimeNode, node.Version, target, archive); len(problems) != 0 {
+			t.Errorf("committed %s entry is rejected: %s", target, strings.Join(problems, "; "))
+		}
+	}
+	tests := []struct {
+		name string
+		// from is the target whose committed entry is copied under to.
+		from, to Target
+		// wantFields are the archive fields that the rejection names.
+		wantFields []string
+	}{
+		{name: "linux-amd64 entry under linux-arm64", from: TargetLinuxAMD64, to: TargetLinuxARM64, wantFields: []string{"url", "root"}},
+		{name: "windows-amd64 entry under windows-arm64 with the same zip format", from: TargetWindowsAMD64, to: TargetWindowsARM64, wantFields: []string{"url", "root"}},
+		{name: "linux-amd64 entry under windows-amd64 with another format", from: TargetLinuxAMD64, to: TargetWindowsAMD64, wantFields: []string{"url", "root", "format"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mutated := node.Targets[tc.from]
+			problems := archiveTargetProblems(RuntimeNode, node.Version, tc.to, mutated)
+			if len(problems) == 0 {
+				t.Fatalf("%s entry under %s is accepted", tc.from, tc.to)
+			}
+			message := strings.Join(problems, "; ")
+			for _, want := range append([]string{string(RuntimeNode), string(tc.to)}, tc.wantFields...) {
+				if !strings.Contains(message, want) {
+					t.Errorf("rejection %q does not contain %q", message, want)
+				}
+			}
+			// Restoring the original entry passes.
+			if restored := archiveTargetProblems(RuntimeNode, node.Version, tc.to, node.Targets[tc.to]); len(restored) != 0 {
+				t.Errorf("committed %s entry is rejected: %s", tc.to, strings.Join(restored, "; "))
+			}
+		})
+	}
+	t.Run("other format fields are checked on their own", func(t *testing.T) {
+		t.Parallel()
+		archive := node.Targets[TargetLinuxARM64]
+		archive.Format = ArchiveZip
+		problems := archiveTargetProblems(RuntimeNode, node.Version, TargetLinuxARM64, archive)
+		if len(problems) != 1 || !strings.Contains(problems[0], "field format") || !strings.Contains(problems[0], string(TargetLinuxARM64)) {
+			t.Fatalf("problems = %q, want one problem naming %s and field format", problems, TargetLinuxARM64)
+		}
+	})
 }
 
 // npmLockfile is the part of an npm lockfile (version 3) that the pin checks

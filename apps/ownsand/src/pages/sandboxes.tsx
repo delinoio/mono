@@ -1123,7 +1123,12 @@ function CreateSandboxDialog({
           </SelectOption>
           {devices.map((d) => (
             <SelectOption key={d.deviceId} value={d.deviceId}>
-              {deviceOptionLabels.get(d.deviceId)}
+              {/* A locked attempt retries the original request, so its device
+              keeps the submitted text while the live inventory changes. */}
+              {d.deviceId === attempt?.request.placement?.deviceId &&
+              attempt.deviceLabel
+                ? attempt.deviceLabel
+                : deviceOptionLabels.get(d.deviceId)}
             </SelectOption>
           ))}
           {!selectedDevice && attempt?.deviceLabel ? (

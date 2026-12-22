@@ -2190,6 +2190,7 @@ describe("mock linkable billing account pagination", () => {
       billingAccountId: `0193a000-0000-7000-8000-${index.toString(16).padStart(12, "0")}`,
       name: `Billing fixture ${index}`,
       role,
+      createTimeUnixMicros: BigInt(index),
       balanceUsdMicros: 1_000_000n,
       subscriptionActive: true,
     };
@@ -2202,7 +2203,7 @@ describe("mock linkable billing account pagination", () => {
     );
   }
 
-  test("orders eligible accounts by ID and resumes after the last account", async () => {
+  test("orders eligible accounts by creation time and resumes after the last account", async () => {
     const owner = account(1);
     const admin = account(3, BillingAccountRole.ADMIN);
     const billing = client([
@@ -2226,6 +2227,41 @@ describe("mock linkable billing account pagination", () => {
       { billingAccountId: admin.billingAccountId, role: admin.role },
     ]);
     expect(last.nextPageToken).toBe("");
+  });
+
+  test("orders by creation time and then ID across small pages", async () => {
+    const created = (index: number, createTimeUnixMicros: bigint) => ({
+      ...account(index),
+      createTimeUnixMicros,
+    });
+    // ID order differs from creation order, and three accounts share a time.
+    const oldest = created(5, 1n);
+    const tiedFirst = created(2, 2n);
+    const tiedSecond = created(4, 2n);
+    const tiedThird = created(6, 2n);
+    const newest = created(1, 10n);
+    const billing = client([newest, tiedThird, tiedFirst, oldest, tiedSecond]);
+    const expected = [oldest, tiedFirst, tiedSecond, tiedThird, newest].map(
+      (a) => a.billingAccountId,
+    );
+
+    for (const pageSize of [1, 2]) {
+      const rows = await walkFixturePages(
+        expected.length,
+        pageSize,
+        async (request) => {
+          const page = await billing.listLinkableBillingAccounts({
+            organizationId,
+            ...request,
+          });
+          return {
+            rows: page.billingAccounts,
+            nextPageToken: page.nextPageToken,
+          };
+        },
+      );
+      expect(rows.map((a) => a.billingAccountId)).toEqual(expected);
+    }
   });
 
   test("defaults to 50 and caps the page at 200", async () => {
@@ -2877,6 +2913,10 @@ describe("mock display name control characters", () => {
 });
 
 describe("mock billing", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
   const organizationId = MOCK_IDS.acme;
   const ADMIN = "user-admin-jun";
   const MEMBER = "user-member-ada";
@@ -2980,12 +3020,19 @@ describe("mock billing", () => {
   });
 
   test("links, rejects another link and unlinks into a block at once", async () => {
+    // Distinct times for setup, link and unlink, so that a block start copied
+    // from an earlier step, or cut to whole seconds, cannot pass.
+    const setupTime = 1_750_000_000_111;
+    const linkTime = setupTime + 60_000;
+    const unlinkTime = linkTime + 60_456;
+    rs.useFakeTimers({ toFake: ["Date"] });
+    rs.setSystemTime(setupTime);
     const client = billing(MockBillingState.BlockedUnlinked);
-    const before = await client.getBillingStatus({ organizationId });
     const { billingAccounts } = await client.listLinkableBillingAccounts({
       organizationId,
     });
     expect(billingAccounts.length).toBeGreaterThan(0);
+    rs.setSystemTime(linkTime);
     const linked = await client.linkBillingAccount({
       organizationId,
       billingAccountId: MOCK_IDS.acmeBillingAccount,
@@ -3000,13 +3047,12 @@ describe("mock billing", () => {
         }),
       ),
     ).toBe(Code.AlreadyExists);
+    rs.setSystemTime(unlinkTime);
     const unlinked = await client.unlinkBillingAccount({ organizationId });
     expect(unlinked.billing?.phase).toBe(BillingPhase.BLOCKED);
     expect(unlinked.billing?.reason).toBe(BillingReason.ACCOUNT_REQUIRED);
     // The new block starts at the unlink, after the earlier one ended.
-    expect(unlinked.billing!.blockedSince!.seconds).toBeGreaterThan(
-      before.billing!.blockedSince!.seconds,
-    );
+    expect(unlinked.billing?.blockedSince).toEqual(timestampFromMs(unlinkTime));
   });
 
   test("keeps an earlier block start when a blocked organization unlinks", async () => {

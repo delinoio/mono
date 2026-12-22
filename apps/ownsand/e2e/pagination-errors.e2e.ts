@@ -166,15 +166,24 @@ describe("sandbox pagination errors", () => {
       await expect(error).toHaveCount(0);
       await expect(more).toHaveCount(0);
       await app.screenshot("sandbox-continuation-recovered");
+      const recoveredRequests = [
+        ...failedRequests,
+        "e2e-next-page",
+        "e2e-next-page",
+        "",
+        "e2e-next-page",
+      ];
+      // The sandbox stays Creating, so polling continues after the first
+      // resumed refresh and the log keeps growing. Wait for a second refresh,
+      // then compare only the requests through the first one.
       await expect
-        .poll(() => pagedList.tokens(), { timeout: 5_000 })
-        .toEqual([
-          ...failedRequests,
-          "e2e-next-page",
-          "e2e-next-page",
-          "",
-          "e2e-next-page",
-        ]);
+        .poll(async () => (await pagedList.tokens()).length, {
+          timeout: 10_000,
+        })
+        .toBeGreaterThanOrEqual(recoveredRequests.length + 2);
+      expect(
+        (await pagedList.tokens()).slice(0, recoveredRequests.length),
+      ).toEqual(recoveredRequests);
       await expect(list.getByRole("link")).toHaveCount(3);
     },
   );

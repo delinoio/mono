@@ -944,7 +944,9 @@ func TestSurplusWhileStarting(t *testing.T) {
 		}
 	})
 	t.Run("not registered", func(t *testing.T) {
-		w := newGHWorld(t, worldOpts{})
+		// The gated JIT request keeps one application connection while the test
+		// needs another.
+		w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 		w.link(t, 501, "acme")
 		w.createProfile(t, ghProfile("linux", 0))
 		release, entered := make(chan struct{}), make(chan string, 1)

@@ -578,7 +578,10 @@ export type WriteFileFinish = Message<"delino.ownsand.v1.WriteFileFinish"> & {
   sizeBytes: bigint;
 
   /**
-   * File mode bits, for example 0644. Ignored on Windows guests.
+   * File mode bits, for example 0644. The value must be at most 07777 for
+   * every guest, including Windows guests; a larger value is invalid. A valid
+   * value affects permissions only where the guest applies the mode. Windows
+   * guests ignore it.
    *
    * @generated from field: uint32 mode = 2;
    */

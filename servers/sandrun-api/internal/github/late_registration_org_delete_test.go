@@ -12,6 +12,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
@@ -22,7 +23,9 @@ import (
 // after the registration is removed.
 func TestOrganizationDeletionKeepsLateRegistrationCleanup(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	// The gated JIT request keeps one application connection while the test
+	// needs another.
+	w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 0))
 

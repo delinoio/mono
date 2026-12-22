@@ -400,9 +400,67 @@ func (p *principals) keepACE(a aceInfo, keepWorker bool) bool {
 	}
 }
 
+// openResetEntry is openStateEntry for the walk that also opens an entry whose
+// DACL has no entries. CreateFile always requests SYNCHRONIZE, which such a
+// DACL grants to nobody, so it fails even for the owner. Any other failure is
+// returned unchanged.
+func openResetEntry(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
+	h, info, err := openStateEntry(path, access)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return h, info, err
+	}
+	empty, emptyInfo, emptyErr := openEmptyDACLEntry(path, access)
+	if emptyErr != nil {
+		slog.Debug("cannot open the state entry as one with an empty access control list", "path", path, "error", emptyErr)
+		return 0, info, err
+	}
+	return empty, emptyInfo, nil
+}
+
+// openEmptyDACLEntry opens the entry itself, relative to its parent, and fails
+// unless its DACL is present and has no entries. NtCreateFile requests only the
+// given access: the owner keeps READ_CONTROL and WRITE_DAC, and the parent
+// directory gives FILE_READ_ATTRIBUTES.
+func openEmptyDACLEntry(path string, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
+	var info windows.ByHandleFileInformation
+	parent, _, err := openStateEntry(filepath.Dir(path), 0)
+	if err != nil {
+		return 0, info, err
+	}
+	defer windows.CloseHandle(parent)
+	name, err := windows.NewNTUnicodeString(filepath.Base(path))
+	if err != nil {
+		return 0, info, err
+	}
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	var h windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	if err := windows.NtCreateFile(&h, access|windows.FILE_READ_ATTRIBUTES, &attrs, &iosb, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT, 0, 0); err != nil {
+		return 0, info, err
+	}
+	aces, _, nullDACL, release, err := readHandleDACL(path, h)
+	if err == nil {
+		release()
+		if nullDACL || len(aces) != 0 {
+			err = errors.New("the access control list is not empty")
+		}
+	}
+	if err == nil {
+		err = windows.GetFileInformationByHandle(h, &info)
+	}
+	if err != nil {
+		windows.CloseHandle(h)
+		return 0, info, err
+	}
+	return h, info, nil
+}
+
 // resetChild reports a reparse point so the caller can avoid descending.
 func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
-	h, info, err := openStateEntry(path, windows.READ_CONTROL)
+	h, info, err := openResetEntry(path, windows.READ_CONTROL)
 	if err != nil {
 		return false, err
 	}
@@ -419,7 +477,9 @@ func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
 		return false, err
 	}
 	defer release()
-	dirty := protected || nullDACL
+	// A DACL without entries denies all access, and no rejected entry marks it.
+	emptyDACL := !nullDACL && len(aces) == 0
+	dirty := protected || nullDACL || emptyDACL
 	var keep []windows.EXPLICIT_ACCESS
 	var removedGroup bool
 	for _, a := range aces {
@@ -446,7 +506,7 @@ func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
 	}
 	// Keep the checked entry open without delete sharing while opening it
 	// with write access. The second handle also opens the entry itself.
-	writable, current, err := openStateEntry(path, stateDACLWriteAccess)
+	writable, current, err := openResetEntry(path, stateDACLWriteAccess)
 	if err != nil {
 		return false, err
 	}
@@ -460,6 +520,9 @@ func resetChild(path string, p *principals, keepWorker bool) (bool, error) {
 		nil, nil, acl, nil)
 	if err != nil {
 		return false, fmt.Errorf("reset the ACL of %s: %w", path, err)
+	}
+	if emptyDACL {
+		slog.Info("restored inherited access on a state entry with an empty access control list", "path", path)
 	}
 	if removedGroup {
 		slog.Info("removed Hyper-V worker group access entry", "path", path, "sid", vmacl.GroupSID)

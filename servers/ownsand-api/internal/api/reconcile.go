@@ -482,27 +482,6 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 			}
 			continue
 		}
-		if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && sn.exportDevice != "" && sn.exportDevice != deviceID {
-			// The export runs on an imported copy of another device (a retry
-			// after a failed verification, while this device was offline) and
-			// this device no longer lists the original. The copy keeps the
-			// snapshot usable, so the record, the templates, the copy
-			// registration and the active export stay and nothing is queued
-			// for clean-up: only the missing original is detached, as the
-			// removal of the original device does. A snapshot that the copy
-			// device does not hold a registered copy of falls through to the
-			// deletion below, like a snapshot that exists only on this device.
-			var held bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2)", sn.id, sn.exportDevice).Scan(&held); err != nil {
-				return snapshotReconcileResult{}, err
-			}
-			if held {
-				if _, err := tx.Exec(ctx, "UPDATE snapshots SET device_id = NULL WHERE snapshot_id = $1", sn.id); err != nil {
-					return snapshotReconcileResult{}, err
-				}
-				continue
-			}
-		}
 		if ownsandv1.SnapshotState(sn.state) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED {
 			// A failed create never produced a local copy, so the report has
 			// nothing to omit: the record stays in FAILED, as the outcome of
@@ -514,6 +493,35 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 			// A snapshot that the agent never reported has failed; its record
 			// stays in FAILED so callers see the outcome.
 			if _, err := tx.Exec(ctx, "UPDATE snapshots SET state = $2 WHERE snapshot_id = $1", sn.id, int16(ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED)); err != nil {
+				return snapshotReconcileResult{}, err
+			}
+			continue
+		}
+		// Another device with a registered imported copy keeps the snapshot
+		// usable (for example after its export verification failed), so only
+		// the missing original is detached, as the removal of the original
+		// device does: the record, the templates and the copy rows stay and
+		// nothing is queued for clean-up. A copy row of the reporting device
+		// does not count, because the pass below judges it. The caller holds
+		// the snapshot row lock, so the holders cannot change until commit.
+		var held, ownerHolds bool
+		if err := tx.QueryRow(ctx, `SELECT count(*) > 0, COALESCE(bool_or(device_id::text = $3), false)
+			FROM snapshot_copies WHERE snapshot_id = $1 AND device_id <> $2`, sn.id, deviceID, sn.exportDevice).Scan(&held, &ownerHolds); err != nil {
+			return snapshotReconcileResult{}, err
+		}
+		if held {
+			// An export that runs on a surviving copy continues. One whose
+			// owner holds no other copy (the reporting device itself, also as
+			// the implicit owner of a row without export_device_id) lost its
+			// source: fail the attempt, so an explicit retry picks a holder.
+			if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && !ownerHolds {
+				failure, err := s.failExportTx(ctx, tx, sn.org, sn.id, sn.command, "owner_snapshot_omitted")
+				if err != nil {
+					return snapshotReconcileResult{}, err
+				}
+				result.exportFailures = append(result.exportFailures, *failure)
+			}
+			if _, err := tx.Exec(ctx, "UPDATE snapshots SET device_id = NULL WHERE snapshot_id = $1", sn.id); err != nil {
 				return snapshotReconcileResult{}, err
 			}
 			continue

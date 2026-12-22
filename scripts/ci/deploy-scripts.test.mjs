@@ -10865,6 +10865,9 @@ const caddyImage = `caddy:2.11.9@sha256:${"c".repeat(64)}`;
 //   STUB_RACING_CONTAINER claims the name just before the run command.
 //   STUB_WGET_FAILS  the number of readiness probes that fail before one
 //                 succeeds, or `always`.
+//   wgetMessages  one diagnostic for each failed probe, in order. An empty
+//                 string, and each probe after the last one, prints a blank
+//                 line. Without it, each failure prints STUB_WGET_MESSAGE.
 //   STUB_STATE_DELAY stalls the state read.
 //   STUB_WGET_DELAY delays the admin probe.
 //   STUB_WGET_IGNORES_TERM makes the probe and its sleep ignore SIGTERM.
@@ -10881,6 +10884,7 @@ function setupCaddy(
     state,
     gone,
     wgetFails,
+    wgetMessages,
     allowLateProbe,
     shortCheckLimit,
     endpoint,
@@ -11008,8 +11012,12 @@ case "$1" in
       count="$(cat "$STUB_DIR/wget.count" 2> /dev/null || echo 0)"
       echo $((count + 1)) > "$STUB_DIR/wget.count"
       if [[ "\${STUB_WGET_FAILS:-0}" == always ]] || (( count < \${STUB_WGET_FAILS:-0} )); then
-        message="\${STUB_WGET_MESSAGE:-}"
-        if [[ -z "$message" ]]; then message="wget: can't connect to remote host"; fi
+        if [[ -f "$STUB_DIR/wget.messages" ]]; then
+          message="$(sed -n "$((count + 1))p" "$STUB_DIR/wget.messages")"
+        else
+          message="\${STUB_WGET_MESSAGE:-}"
+          if [[ -z "$message" ]]; then message="wget: can't connect to remote host"; fi
+        fi
         printf '%b\\n' "$message" >&2
         exit 1
       fi
@@ -11029,6 +11037,8 @@ esac`,
   if (state !== undefined) env.STUB_STATE = state;
   if (gone) env.STUB_STATE_GONE = "1";
   if (wgetFails !== undefined) env.STUB_WGET_FAILS = String(wgetFails);
+  if (wgetMessages !== undefined)
+    writeFileSync(join(dir, "wget.messages"), `${wgetMessages.join("\n")}\n`);
   env.START_CADDY_READY_TIMEOUT = "2";
   env.START_CADDY_READY_INTERVAL = "0.1";
   if (shortCheckLimit) {
@@ -12966,13 +12976,17 @@ test(
   (t) => {
     const result = runCaddy(t, {
       wgetFails: "always",
-      env: {
-        STUB_WGET_MESSAGE:
-          "OCI runtime exec failed: \\033[31mcannot exec in a stopped container\\033[0m\\r\\nsecond line " +
+      wgetMessages: [
+        "wget: first probe error",
+        "OCI runtime exec failed: \\033[31mcannot exec in a stopped container\\033[0m\\r\\nsecond line " +
           "x".repeat(600),
-      },
+        "",
+      ],
     });
     assert.equal(result.status, 1, result.stderr);
+    // The third and later probes print a blank diagnostic.
+    const probes = Number(readFileSync(join(result.dir, "wget.count"), "utf8"));
+    assert.ok(probes >= 3, `${probes} failed probes`);
     const line = result.stderr
       .split("\n")
       .find((entry) => entry.startsWith("Last probe error: "));
@@ -12981,6 +12995,7 @@ test(
       line,
       /OCI runtime exec failed: .*cannot exec in a stopped container/,
     );
+    assert.doesNotMatch(line, /first probe error/);
     // eslint-disable-next-line no-control-regex
     assert.doesNotMatch(line, /[\u0000-\u001f\u007f]/);
     assert.ok(

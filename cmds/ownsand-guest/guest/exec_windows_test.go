@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,10 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func TestProcessChildren(t *testing.T) {
@@ -59,602 +64,6 @@ func TestProcessChildren(t *testing.T) {
 				t.Fatalf("children[%d] = %v, want %v", parent, children[parent], tc.want)
 			}
 		})
-	}
-}
-
-// treeFixture is a cmd.exe root with a ping child. The cleanup does not depend
-// on the assertion under test: it ends the tree with taskkill, which the
-// job-object path of terminateTree does not use, kills the root and reaps it
-// exactly once, so that a failure between Start and the termination (tree
-// discovery, handle setup or the job operation) leaves no child running.
-type treeFixture struct {
-	cmd         *exec.Cmd
-	releaseOnce sync.Once
-	// waits counts the cmd.Wait calls; the cleanup must make exactly one.
-	waits int
-}
-
-// startTreeFixture starts the tree and registers its cleanup on t.
-func startTreeFixture(t *testing.T) *treeFixture {
-	t.Helper()
-	f := &treeFixture{cmd: exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")}
-	if err := f.cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(f.release)
-	return f
-}
-
-// release ends the tree and reaps the root. It is safe to call more than once;
-// only the first call acts.
-func (f *treeFixture) release() {
-	f.releaseOnce.Do(func() {
-		// taskkill walks the tree while the unreaped root still holds its
-		// PID, so the walk cannot hit a reused ID.
-		taskkillTree(context.Background(), f.cmd.Process.Pid)
-		_ = f.cmd.Process.Kill()
-		f.waits++
-		_ = f.cmd.Wait()
-	})
-}
-
-// waitForTree polls discover until the root has a child.
-func (f *treeFixture) waitForTree(discover func(root uint32) ([]uint32, error)) ([]uint32, error) {
-	var tree []uint32
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var err error
-		tree, err = discover(uint32(f.cmd.Process.Pid))
-		if err != nil {
-			return nil, err
-		}
-		if len(tree) >= 2 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if len(tree) < 2 {
-		return nil, fmt.Errorf("process tree %v has no child", tree)
-	}
-	return tree, nil
-}
-
-// openTreeHandles opens a SYNCHRONIZE handle for every process; the caller
-// closes them with closeHandles.
-func openTreeHandles(tree []uint32) ([]windows.Handle, error) {
-	var handles []windows.Handle
-	for _, pid := range tree {
-		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
-		if err != nil {
-			closeHandles(handles)
-			return nil, fmt.Errorf("open process %d: %w", pid, err)
-		}
-		handles = append(handles, h)
-	}
-	return handles, nil
-}
-
-func closeHandles(handles []windows.Handle) {
-	for _, h := range handles {
-		_ = windows.CloseHandle(h)
-	}
-}
-
-// verifyTerminated finds the tree with discover, runs the job-based
-// termination terminate on the root and returns an error unless terminate
-// reports success and every process of the tree is signaled. An error from
-// terminate fails the check even when the processes ended anyway, as they do
-// after the cleanup or a fallback, because the job path is what the check
-// covers.
-func (f *treeFixture) verifyTerminated(discover func(root uint32) ([]uint32, error), terminate func(root uint32) error) error {
-	tree, err := f.waitForTree(discover)
-	if err != nil {
-		return fmt.Errorf("find the process tree: %w", err)
-	}
-	handles, err := openTreeHandles(tree)
-	if err != nil {
-		return err
-	}
-	defer closeHandles(handles)
-	if err := terminate(uint32(f.cmd.Process.Pid)); err != nil {
-		return fmt.Errorf("terminate the process tree %v: %w", tree, err)
-	}
-	for i, h := range handles {
-		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
-			return fmt.Errorf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
-		}
-	}
-	return nil
-}
-
-// TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
-// checks that terminateTree, called directly, ends both through the job
-// object without reporting an error and without the taskkill fallback that
-// terminate adds.
-func TestTerminateEndsTheProcessTree(t *testing.T) {
-	t.Parallel()
-	f := startTreeFixture(t)
-	if err := f.verifyTerminated(processTree, terminateTree); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestTreeFixtureFailsOnJobTerminationError is the negative control of
-// TestTerminateEndsTheProcessTree: a job operation that reports a failure
-// fails the check although the processes end, because the job really
-// terminates before the injected error.
-func TestTreeFixtureFailsOnJobTerminationError(t *testing.T) {
-	t.Parallel()
-	f := startTreeFixture(t)
-	errJob := errors.New("injected job termination failure")
-	jobTerminated := false
-	ops := nativeTreeOps
-	ops.terminateJob = func(job windows.Handle) error {
-		if err := nativeTreeOps.terminateJob(job); err != nil {
-			return err
-		}
-		jobTerminated = true
-		return errJob
-	}
-	err := f.verifyTerminated(processTree, func(root uint32) error { return terminateTreeWith(ops, root) })
-	if !jobTerminated {
-		t.Fatalf("the job was not terminated, so the control did not reach the injected failure: %v", err)
-	}
-	if !errors.Is(err, errJob) {
-		t.Fatalf("verifyTerminated error = %v, want it to wrap the job failure %v", err, errJob)
-	}
-}
-
-// TestTreeFixtureEndsTheTreeOnEarlyFailure checks the cleanup of the fixture:
-// when the setup fails after the child exists and before the termination, the
-// check reports the original error, the cleanup ends both processes, and the
-// root is reaped exactly once however often the cleanup runs.
-func TestTreeFixtureEndsTheTreeOnEarlyFailure(t *testing.T) {
-	t.Parallel()
-	f := startTreeFixture(t)
-	errDiscover := errors.New("injected tree discovery failure")
-	var handles []windows.Handle
-	defer func() { closeHandles(handles) }()
-	// The discovery succeeds until the child exists, keeps a handle on every
-	// process to watch it, and then fails as a failing enumeration would.
-	discover := func(root uint32) ([]uint32, error) {
-		tree, err := processTree(root)
-		if err != nil || len(tree) < 2 {
-			return tree, err
-		}
-		opened, err := openTreeHandles(tree)
-		if err != nil {
-			return nil, err
-		}
-		handles = opened
-		return nil, errDiscover
-	}
-	err := f.verifyTerminated(discover, func(uint32) error {
-		t.Error("the termination ran after the tree discovery failed")
-		return nil
-	})
-	if !errors.Is(err, errDiscover) {
-		t.Fatalf("verifyTerminated error = %v, want the original failure %v", err, errDiscover)
-	}
-	if len(handles) < 2 {
-		t.Fatalf("the control did not reach the failure after the child existed (%d handles)", len(handles))
-	}
-	// Without the cleanup, the processes would still run here.
-	for _, h := range handles {
-		if ev, err := windows.WaitForSingleObject(h, 0); err != nil || ev != uint32(windows.WAIT_TIMEOUT) {
-			t.Fatalf("a process of the tree ended before the cleanup (%#x, %v)", ev, err)
-		}
-	}
-	f.release()
-	f.release()
-	for i, h := range handles {
-		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
-			t.Fatalf("process %d of the tree still runs after the cleanup (%#x, %v)", i, ev, err)
-		}
-	}
-	if f.waits != 1 {
-		t.Fatalf("the root was waited for %d times, want once", f.waits)
-	}
-}
-
-// fakeTree is a treeOps double: processes are numbered like their handles,
-// and the maps select the failure of each call per process ID.
-type fakeTree struct {
-	tree         []uint32
-	treeErr      error
-	openErr      map[uint32]error
-	assignErr    map[uint32]error
-	terminateErr map[uint32]error
-	ended        map[uint32]bool
-	jobErr       error
-
-	opened        []uint32
-	assigned      []uint32
-	terminated    []uint32
-	closed        []windows.Handle
-	jobTerminated int
-}
-
-const fakeJob = windows.Handle(1 << 20)
-
-func (f *fakeTree) ops() treeOps {
-	return treeOps{
-		createJob:   func() (windows.Handle, error) { return fakeJob, nil },
-		processTree: func(uint32) ([]uint32, error) { return f.tree, f.treeErr },
-		openProcess: func(pid uint32) (windows.Handle, error) {
-			f.opened = append(f.opened, pid)
-			if err := f.openErr[pid]; err != nil {
-				return 0, err
-			}
-			return windows.Handle(pid), nil
-		},
-		assignToJob: func(job, process windows.Handle) error {
-			if job != fakeJob {
-				return errors.New("assigned to an unknown job")
-			}
-			f.assigned = append(f.assigned, uint32(process))
-			return f.assignErr[uint32(process)]
-		},
-		terminateProcess: func(process windows.Handle) error {
-			f.terminated = append(f.terminated, uint32(process))
-			return f.terminateErr[uint32(process)]
-		},
-		processEnded: func(process windows.Handle) bool { return f.ended[uint32(process)] },
-		terminateJob: func(job windows.Handle) error {
-			if job != fakeJob {
-				return errors.New("terminated an unknown job")
-			}
-			f.jobTerminated++
-			return f.jobErr
-		},
-		closeHandle: func(h windows.Handle) { f.closed = append(f.closed, h) },
-	}
-}
-
-// TestTerminateTreeReportsUnresolvedProcesses checks that terminateTree
-// returns an error, which selects the taskkill fallback, for a process that
-// is neither in the job nor ended, also when terminating the job succeeds,
-// and that a process which exited meanwhile is no error.
-func TestTerminateTreeReportsUnresolvedProcesses(t *testing.T) {
-	t.Parallel()
-
-	const root, child, grandchild = 10, 11, 12
-	errAssign := errors.New("assign failed")
-	errTerminate := errors.New("terminate failed")
-	errJob := errors.New("job failed")
-	errEnumerate := errors.New("enumerate failed")
-	for _, tc := range []struct {
-		name string
-		fake fakeTree
-		// wantErrs lists the errors that the result must wrap; none means
-		// that terminateTree must succeed.
-		wantErrs []error
-		// wantJobTerminated is whether the job terminates; the tree
-		// enumeration error returns before.
-		wantJobTerminated bool
-	}{
-		{
-			name:              "every process joins the job",
-			fake:              fakeTree{tree: []uint32{root, child, grandchild}},
-			wantJobTerminated: true,
-		},
-		{
-			name: "process exited before it opened",
-			fake: fakeTree{
-				tree:    []uint32{root, child, grandchild},
-				openErr: map[uint32]error{child: windows.ERROR_INVALID_PARAMETER},
-			},
-			wantJobTerminated: true,
-		},
-		{
-			name: "process not found when it opened",
-			fake: fakeTree{
-				tree:    []uint32{root, child},
-				openErr: map[uint32]error{child: windows.ERROR_NOT_FOUND},
-			},
-			wantJobTerminated: true,
-		},
-		{
-			name: "open fails and the process may run",
-			fake: fakeTree{
-				tree:    []uint32{root, child, grandchild},
-				openErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
-			},
-			wantErrs:          []error{windows.ERROR_ACCESS_DENIED},
-			wantJobTerminated: true,
-		},
-		{
-			name: "job refuses the process and terminate ends it",
-			fake: fakeTree{
-				tree:      []uint32{root, child},
-				assignErr: map[uint32]error{child: errAssign},
-			},
-			wantJobTerminated: true,
-		},
-		{
-			name: "job refuses the process and terminate fails after it exited",
-			fake: fakeTree{
-				tree:         []uint32{root, child},
-				assignErr:    map[uint32]error{child: errAssign},
-				terminateErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
-				ended:        map[uint32]bool{child: true},
-			},
-			wantJobTerminated: true,
-		},
-		{
-			name: "job refuses the process and terminate fails while it runs",
-			fake: fakeTree{
-				tree:         []uint32{root, child, grandchild},
-				assignErr:    map[uint32]error{child: errAssign},
-				terminateErr: map[uint32]error{child: errTerminate},
-			},
-			wantErrs:          []error{errAssign, errTerminate},
-			wantJobTerminated: true,
-		},
-		{
-			name: "job termination fails",
-			fake: fakeTree{
-				tree:   []uint32{root, child},
-				jobErr: errJob,
-			},
-			wantErrs:          []error{errJob},
-			wantJobTerminated: true,
-		},
-		{
-			name: "unresolved process and job termination failure",
-			fake: fakeTree{
-				tree:    []uint32{root, child},
-				openErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
-				jobErr:  errJob,
-			},
-			wantErrs:          []error{windows.ERROR_ACCESS_DENIED, errJob},
-			wantJobTerminated: true,
-		},
-		{
-			name:     "tree enumeration fails",
-			fake:     fakeTree{treeErr: errEnumerate},
-			wantErrs: []error{errEnumerate},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			fake := tc.fake
-			err := terminateTreeWith(fake.ops(), root)
-			if len(tc.wantErrs) == 0 && err != nil {
-				t.Fatalf("terminateTree error = %v, want none", err)
-			}
-			for _, want := range tc.wantErrs {
-				if !errors.Is(err, want) {
-					t.Fatalf("terminateTree error = %v, want it to wrap %v", err, want)
-				}
-			}
-			if got := fake.jobTerminated == 1; got != tc.wantJobTerminated {
-				t.Fatalf("job terminated %d times, want terminated = %v", fake.jobTerminated, tc.wantJobTerminated)
-			}
-			// A failure of one process does not stop the walk: every
-			// process of the tree is still opened.
-			if tc.fake.treeErr == nil && !slices.Equal(fake.opened, tc.fake.tree) {
-				t.Fatalf("opened processes %v, want %v", fake.opened, tc.fake.tree)
-			}
-			if !slices.Contains(fake.closed, fakeJob) {
-				t.Fatal("the job handle is not closed")
-			}
-		})
-	}
-}
-
-// TestTerminateTreeWalksNewProcesses checks that a later round picks up a
-// process that an earlier round could not see, within treeRounds, also after
-// an unresolved process in an earlier round.
-func TestTerminateTreeWalksNewProcesses(t *testing.T) {
-	t.Parallel()
-
-	const root, denied, late = 10, 11, 12
-	rounds := 0
-	fake := fakeTree{openErr: map[uint32]error{denied: windows.ERROR_ACCESS_DENIED}}
-	ops := fake.ops()
-	ops.processTree = func(uint32) ([]uint32, error) {
-		rounds++
-		if rounds == 1 {
-			return []uint32{root, denied}, nil
-		}
-		return []uint32{root, denied, late}, nil
-	}
-	err := terminateTreeWith(ops, root)
-	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		t.Fatalf("terminateTree error = %v, want it to wrap %v", err, windows.ERROR_ACCESS_DENIED)
-	}
-	if want := []uint32{root, late}; !slices.Equal(fake.assigned, want) {
-		t.Fatalf("assigned processes %v, want %v", fake.assigned, want)
-	}
-	if fake.jobTerminated != 1 {
-		t.Fatalf("job terminated %d times, want once", fake.jobTerminated)
-	}
-}
-
-// TestCleanupTreeRunsTaskkillOnError checks which result of the job cleanup
-// selects the taskkill fallback.
-func TestCleanupTreeRunsTaskkillOnError(t *testing.T) {
-	t.Parallel()
-
-	const pid = 4242
-	for _, tc := range []struct {
-		name     string
-		result   error
-		wantKill bool
-	}{
-		{name: "job cleanup succeeded"},
-		{name: "job cleanup left a process", result: errors.New("open process 7: access denied"), wantKill: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var killed []int
-			cleanupTree(pid, func(root uint32) error {
-				if root != pid {
-					t.Fatalf("cleaned up root %d, want %d", root, pid)
-				}
-				return tc.result
-			}, func(_ context.Context, p int) { killed = append(killed, p) }, time.Minute)
-			if got := len(killed) == 1 && killed[0] == pid; got != tc.wantKill || (!tc.wantKill && len(killed) != 0) {
-				t.Fatalf("taskkill ran for %v, want run = %v", killed, tc.wantKill)
-			}
-		})
-	}
-}
-
-// TestCleanupTreeBoundsStalledTaskkill checks that a taskkill fallback that
-// never returns stops delaying the caller when the cleanup window ends, with
-// a fallback that honors its context and one that ignores it.
-func TestCleanupTreeBoundsStalledTaskkill(t *testing.T) {
-	t.Parallel()
-
-	const pid = 4242
-	const window = 100 * time.Millisecond
-	failedJob := func(uint32) error { return errors.New("terminate job: access denied") }
-	for _, tc := range []struct {
-		name string
-		// stall blocks until the context ends (cooperative) or until the
-		// test releases it (ignores the context).
-		stall func(ctx context.Context, release <-chan struct{})
-	}{
-		{name: "fallback honors its context", stall: func(ctx context.Context, release <-chan struct{}) {
-			select {
-			case <-ctx.Done():
-			case <-release:
-			}
-		}},
-		{name: "fallback ignores its context", stall: func(_ context.Context, release <-chan struct{}) { <-release }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			release := make(chan struct{})
-			started := make(chan struct{})
-			finished := make(chan struct{})
-			t.Cleanup(func() {
-				close(release)
-				<-finished
-			})
-			returned := make(chan struct{})
-			go func() {
-				defer close(returned)
-				cleanupTree(pid, failedJob, func(ctx context.Context, p int) {
-					defer close(finished)
-					if p != pid {
-						t.Errorf("taskkill ran for %d, want %d", p, pid)
-					}
-					close(started)
-					tc.stall(ctx, release)
-				}, window)
-			}()
-			select {
-			case <-returned:
-			case <-time.After(execFixtureBound):
-				t.Fatal("cleanupTree still waits for a stalled taskkill after its window")
-			}
-			select {
-			case <-started:
-			default:
-				t.Fatal("the taskkill fallback never ran")
-			}
-		})
-	}
-}
-
-// TestCleanupTreeWaitsForPromptTaskkill checks that a fallback that ends
-// within the window, with or without an error, takes the normal path: the
-// caller returns only after the fallback returned and nothing waits for the
-// window to end.
-func TestCleanupTreeWaitsForPromptTaskkill(t *testing.T) {
-	t.Parallel()
-
-	var finished bool
-	start := time.Now()
-	cleanupTree(7, func(uint32) error { return errors.New("job cleanup failed") },
-		func(ctx context.Context, _ int) {
-			time.Sleep(50 * time.Millisecond)
-			if ctx.Err() != nil {
-				t.Error("the fallback context ended before the window")
-			}
-			finished = true
-		}, time.Minute)
-	if !finished {
-		t.Fatal("cleanupTree returned before the fallback finished")
-	}
-	if elapsed := time.Since(start); elapsed > execFixtureBound {
-		t.Fatalf("cleanupTree took %v for a prompt fallback", elapsed)
-	}
-}
-
-// TestTaskkillTreeEndsWithContext runs the native fallback with a context
-// that has ended and checks that it neither blocks nor panics.
-func TestTaskkillTreeEndsWithContext(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		taskkillTree(ctx, 0x7fffffff)
-	}()
-	select {
-	case <-done:
-	case <-time.After(execFixtureBound):
-		t.Fatal("taskkillTree ignored its ended context")
-	}
-}
-
-// TestExecTimeoutWithStalledTaskkillFallback runs a real exec whose timeout
-// starts a cleanup with a failed job cleanup and a taskkill fallback that
-// stalls. The exec must still end after the cleanup window, with its direct
-// child killed and timed_out set.
-//
-// Not parallel: the test replaces the package-level cleanup selection that
-// every exec timeout on Windows reads.
-//
-//nolint:paralleltest // Not parallel: see the comment above.
-func TestExecTimeoutWithStalledTaskkillFallback(t *testing.T) {
-	const window = 300 * time.Millisecond
-	release := make(chan struct{})
-	started := make(chan struct{})
-	var startedOnce sync.Once
-	var taskkillRuns sync.WaitGroup
-	prev := nativeTreeCleanup
-	nativeTreeCleanup = treeCleanup{
-		tree: func(uint32) error { return errors.New("injected job cleanup failure") },
-		taskkill: func(_ context.Context, _ int) {
-			taskkillRuns.Add(1)
-			defer taskkillRuns.Done()
-			startedOnce.Do(func() { close(started) })
-			<-release
-		},
-		window: window,
-	}
-	t.Cleanup(func() { nativeTreeCleanup = prev })
-
-	h := newHarness(t, nil)
-	// Registered after the harness so that it runs first: the harness cleanup
-	// waits for the exec, which a stalled fallback would hold forever.
-	t.Cleanup(func() {
-		close(release)
-		taskkillRuns.Wait()
-	})
-	collect := h.startExecWithin(helperExecReq(t, "sleep", "", 300*time.Millisecond))
-	begin := time.Now()
-	evs := collect()
-	select {
-	case <-started:
-	default:
-		t.Fatal("the taskkill fallback never ran")
-	}
-	ex := evs[len(evs)-1].GetExited()
-	if ex == nil || !ex.GetTimedOut() {
-		t.Fatalf("terminal event %v, want exited with timed_out set", evs[len(evs)-1])
-	}
-	// The helper sleeps for helperLifetime, so only the direct-child kill
-	// after the window can have ended it before that.
-	if elapsed := time.Since(begin); elapsed < window || elapsed > helperLifetime/2 {
-		t.Fatalf("exec ended after %v, want it to end after the %v cleanup window", elapsed, window)
 	}
 }
 
@@ -969,86 +378,719 @@ func TestProcessTreeFromReportsUnexpectedLookupFailures(t *testing.T) {
 	}
 }
 
-// TestStartTimeClassifiesLookupErrors checks the native lookup: a live process
-// has a creation time, and an ID that no process holds is confirmed gone
-// without an error.
-func TestStartTimeClassifiesLookupErrors(t *testing.T) {
+// TestStartedAtClassifiesLookupErrors checks the native identity calls: a live
+// process has a creation time, and an ID that no process holds is confirmed
+// gone.
+func TestStartedAtClassifiesLookupErrors(t *testing.T) {
 	t.Parallel()
-	if got, err := startTime(uint32(os.Getpid())); err != nil || got == 0 {
-		t.Fatalf("startTime(self) = %d, %v; want a creation time", got, err)
+	h, err := nativeTreeOps.openProcess(uint32(os.Getpid()), windows.PROCESS_QUERY_LIMITED_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nativeTreeOps.closeHandle(h)
+	if got, err := nativeTreeOps.createdAt(h); err != nil || got == 0 {
+		t.Fatalf("createdAt(self) = %d, %v; want a creation time", got, err)
 	}
 	// Process IDs are multiples of four and far below this value.
-	if got, err := startTime(0xFFFFFFF0); err != nil || got != 0 {
-		t.Fatalf("startTime(unused ID) = %d, %v; want zero without an error", got, err)
+	if _, err := nativeTreeOps.openProcess(0xFFFFFFF0, windows.PROCESS_QUERY_LIMITED_INFORMATION); !processGone(err) {
+		t.Fatalf("open of an unused ID = %v, want a gone process", err)
 	}
 }
 
-// TestTerminateTreeCleansVerifiedTreeOnLookupFailure checks that an identity
-// lookup failure reported with a partial tree keeps the verified processes
-// cleaned up (assigned to the job, job terminated), never opens or terminates
-// the unverified process, and still returns the error that selects the
-// taskkill fallback. The confirmed-exit control returns no error.
-func TestTerminateTreeCleansVerifiedTreeOnLookupFailure(t *testing.T) {
+// TestCleanupTreeReportsOutcome checks which results of the two cleanups run
+// the fallback and what the report carries.
+func TestCleanupTreeReportsOutcome(t *testing.T) {
 	t.Parallel()
 
-	const root, child, unverified = 10, 11, 12
-	errLookup := errors.New("lookup failed")
+	errPrimary := errors.New("job cleanup failed")
+	errFallback := errors.New("fallback failed")
 	for _, tc := range []struct {
-		name    string
-		lookup  error
-		wantErr bool
+		name           string
+		primary        error
+		fallback       error
+		wantFallback   bool
+		wantRecovered  bool
+		wantUnresolved bool
 	}{
-		{name: "unexpected lookup failure", lookup: errLookup, wantErr: true},
-		{name: "confirmed exit control"},
+		{name: "primary succeeds"},
+		{name: "fallback succeeds", primary: errPrimary, wantFallback: true, wantRecovered: true},
+		{name: "both fail", primary: errPrimary, fallback: errFallback, wantFallback: true, wantUnresolved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fake := fakeTree{tree: []uint32{root, child}}
-			ops := fake.ops()
-			ops.processTree = func(uint32) ([]uint32, error) { return fake.tree, tc.lookup }
-			err := terminateTreeWith(ops, root)
-			if (err != nil) != tc.wantErr || (tc.wantErr && !errors.Is(err, errLookup)) {
-				t.Fatalf("terminateTree error = %v, want error = %v wrapping %v", err, tc.wantErr, errLookup)
+			ran := false
+			report := cleanupTree(func() error { return tc.primary }, func(context.Context) error {
+				ran = true
+				return tc.fallback
+			}, time.Minute)
+			if ran != tc.wantFallback {
+				t.Fatalf("fallback ran = %v, want %v", ran, tc.wantFallback)
 			}
-			if want := []uint32{root, child}; !slices.Equal(fake.assigned, want) {
-				t.Fatalf("assigned processes %v, want %v", fake.assigned, want)
+			if got := errors.Is(report.recovered, errPrimary); got != tc.wantRecovered {
+				t.Fatalf("recovered = %v, want set = %v", report.recovered, tc.wantRecovered)
 			}
-			if slices.Contains(fake.opened, unverified) || slices.Contains(fake.terminated, unverified) {
-				t.Fatalf("the unverified process was opened %v or terminated %v", fake.opened, fake.terminated)
-			}
-			if fake.jobTerminated != 1 {
-				t.Fatalf("job terminated %d times, want once", fake.jobTerminated)
+			if tc.wantUnresolved {
+				if !errors.Is(report.unresolved, errPrimary) || !errors.Is(report.unresolved, errFallback) {
+					t.Fatalf("unresolved = %v, want both failures", report.unresolved)
+				}
+			} else if report.unresolved != nil {
+				t.Fatalf("unresolved = %v, want none", report.unresolved)
 			}
 		})
 	}
 }
 
-// TestCleanupTreeRunsTaskkillOnLookupFailure checks the whole chain: an
-// identity lookup failure in the tree walk makes cleanupTree run the taskkill
-// fallback after the verified processes were cleaned up.
-func TestCleanupTreeRunsTaskkillOnLookupFailure(t *testing.T) {
+// TestCleanupTreeBoundsStalledFallback checks that a fallback that never
+// returns stops delaying the caller when the window ends and is reported, with
+// a fallback that honors its context and one that ignores it.
+func TestCleanupTreeBoundsStalledFallback(t *testing.T) {
 	t.Parallel()
 
-	const root, child = 10, 11
-	errLookup := errors.New("lookup failed")
-	children := map[uint32][]uint32{root: {child}}
-	fake := fakeTree{}
-	ops := fake.ops()
-	ops.processTree = func(r uint32) ([]uint32, error) {
-		return processTreeFrom(r, children, func(pid uint32) (int64, error) {
-			if pid == child {
-				return 0, errLookup
+	const window = 100 * time.Millisecond
+	for _, tc := range []struct {
+		name  string
+		stall func(ctx context.Context, release <-chan struct{}) error
+	}{
+		{name: "fallback honors its context", stall: func(ctx context.Context, release <-chan struct{}) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-release:
+				return nil
 			}
-			return 100, nil
+		}},
+		{name: "fallback ignores its context", stall: func(_ context.Context, release <-chan struct{}) error {
+			<-release
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			returned := make(chan cleanupReport, 1)
+			go func() {
+				returned <- cleanupTree(func() error { return errors.New("terminate job: access denied") },
+					func(ctx context.Context) error { return tc.stall(ctx, release) }, window)
+			}()
+			select {
+			case report := <-returned:
+				if report.unresolved == nil {
+					t.Fatalf("report %+v, want unresolved cleanup", report)
+				}
+			case <-time.After(execFixtureBound):
+				t.Fatal("cleanupTree still waits for a stalled fallback after its window")
+			}
 		})
 	}
-	taskkills := 0
-	cleanupTree(root, func(r uint32) error { return terminateTreeWith(ops, r) },
-		func(context.Context, int) { taskkills++ }, time.Second)
-	if taskkills != 1 {
-		t.Fatalf("taskkill ran %d times, want once", taskkills)
+}
+
+// fakeProcesses is a treeOps double. An identity or termination handle of a
+// process is its ID, plus fakeEndAccess for a handle that can terminate.
+type fakeProcesses struct {
+	running map[uint32]bool
+	created map[uint32]int64
+	// members are the running processes that the job lists; inJob denies
+	// the ones in outsiders, which models a reused ID.
+	members   []uint32
+	outsiders map[uint32]bool
+	// snapshots are returned in order; the last one repeats.
+	snapshots []map[uint32][]uint32
+
+	openErr      map[uint32]error
+	terminateErr map[uint32]error
+	listErr      error
+
+	opened     []uint32
+	terminated []uint32
+	open       map[windows.Handle]int
+	// onTerminate runs after a process was terminated.
+	onTerminate func(pid uint32)
+}
+
+const (
+	fakeJob       = windows.Handle(1 << 20)
+	fakeRoot      = windows.Handle(1 << 21)
+	fakeEndAccess = windows.Handle(1 << 16)
+)
+
+func (f *fakeProcesses) pid(h windows.Handle) uint32 {
+	if h == fakeRoot {
+		return fakeRootPID
 	}
-	if want := []uint32{root}; !slices.Equal(fake.assigned, want) || fake.jobTerminated != 1 {
-		t.Fatalf("assigned %v, job terminated %d times; want %v and once", fake.assigned, fake.jobTerminated, want)
+	return uint32(h &^ fakeEndAccess)
+}
+
+const fakeRootPID = 100
+
+func (f *fakeProcesses) ops() treeOps {
+	f.open = map[windows.Handle]int{}
+	snapshots := 0
+	return treeOps{
+		openProcess: func(pid, access uint32) (windows.Handle, error) {
+			f.opened = append(f.opened, pid)
+			if err := f.openErr[pid]; err != nil {
+				return 0, err
+			}
+			if !f.running[pid] {
+				return 0, windows.ERROR_INVALID_PARAMETER
+			}
+			h := windows.Handle(pid)
+			if access&windows.PROCESS_TERMINATE != 0 {
+				h |= fakeEndAccess
+			}
+			f.open[h]++
+			return h, nil
+		},
+		closeHandle: func(h windows.Handle) { f.open[h]-- },
+		createdAt:   func(h windows.Handle) (int64, error) { return f.created[f.pid(h)], nil },
+		snapshot: func() (map[uint32][]uint32, error) {
+			s := f.snapshots[min(snapshots, len(f.snapshots)-1)]
+			snapshots++
+			return s, nil
+		},
+		jobProcesses: func(windows.Handle) ([]uint32, error) {
+			var live []uint32
+			for _, pid := range f.members {
+				if f.running[pid] {
+					live = append(live, pid)
+				}
+			}
+			return live, f.listErr
+		},
+		inJob: func(h, _ windows.Handle) (bool, error) { return !f.outsiders[f.pid(h)], nil },
+		terminateProcess: func(h windows.Handle) error {
+			pid := f.pid(h)
+			if err := f.terminateErr[pid]; err != nil {
+				return err
+			}
+			f.terminated = append(f.terminated, pid)
+			delete(f.running, pid)
+			if f.onTerminate != nil {
+				f.onTerminate(pid)
+			}
+			return nil
+		},
+		processEnded: func(h windows.Handle) bool { return !f.running[f.pid(h)] },
+	}
+}
+
+// requireClosed fails when a handle that the cleanup opened stays open.
+func (f *fakeProcesses) requireClosed(t *testing.T) {
+	t.Helper()
+	for h, n := range f.open {
+		if n != 0 {
+			t.Errorf("handle %#x of process %d stays open (%d)", h, f.pid(h), n)
+		}
+	}
+}
+
+// TestEndJobMembers checks the fallback of a job cleanup: it signals only a
+// process that its handle shows in the job, and reports what it cannot end.
+func TestEndJobMembers(t *testing.T) {
+	t.Parallel()
+
+	errRefused := errors.New("terminate refused")
+	errList := errors.New("list failed")
+	for _, tc := range []struct {
+		name     string
+		setup    func(f *fakeProcesses)
+		wantTerm []uint32
+		wantErr  []error
+	}{
+		{name: "ends every member", wantTerm: []uint32{100, 11}},
+		{
+			name: "leaves a process that reuses the id of a member",
+			setup: func(f *fakeProcesses) {
+				f.outsiders = map[uint32]bool{11: true}
+				// The job stops listing the ended member after the check.
+				f.onTerminate = func(uint32) { f.members = nil }
+			},
+			wantTerm: []uint32{100},
+		},
+		{
+			name: "member exited before it opened",
+			setup: func(f *fakeProcesses) {
+				f.openErr = map[uint32]error{11: windows.ERROR_INVALID_PARAMETER}
+				f.onTerminate = func(uint32) { f.members = nil }
+			},
+			wantTerm: []uint32{100},
+		},
+		{
+			name:     "member cannot be opened",
+			setup:    func(f *fakeProcesses) { f.openErr = map[uint32]error{11: windows.ERROR_ACCESS_DENIED} },
+			wantTerm: []uint32{100},
+			wantErr:  []error{windows.ERROR_ACCESS_DENIED},
+		},
+		{
+			name:     "member refuses termination",
+			setup:    func(f *fakeProcesses) { f.terminateErr = map[uint32]error{11: errRefused} },
+			wantTerm: []uint32{100},
+			wantErr:  []error{errRefused},
+		},
+		{
+			name: "member appears during the cleanup",
+			setup: func(f *fakeProcesses) {
+				f.onTerminate = func(pid uint32) {
+					if pid == 11 {
+						f.running[12] = true
+						f.members = append(f.members, 12)
+					}
+				}
+			},
+			wantTerm: []uint32{100, 11, 12},
+		},
+		{name: "job cannot be listed", setup: func(f *fakeProcesses) { f.listErr = errList }, wantErr: []error{errList}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeProcesses{running: map[uint32]bool{100: true, 11: true}, members: []uint32{100, 11}}
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			tree := &commandTree{ops: f.ops(), pid: fakeRootPID, job: fakeJob}
+			err := tree.endProcesses(t.Context())
+			for _, want := range tc.wantErr {
+				if !errors.Is(err, want) {
+					t.Fatalf("error = %v, want it to wrap %v", err, want)
+				}
+			}
+			if len(tc.wantErr) == 0 && err != nil {
+				t.Fatalf("error = %v, want none", err)
+			}
+			if !slices.Equal(f.terminated, tc.wantTerm) {
+				t.Fatalf("terminated %v, want %v", f.terminated, tc.wantTerm)
+			}
+			f.requireClosed(t)
+		})
+	}
+}
+
+// TestEndDescendants checks the fallback without a job against simulated
+// process identities: it uses the held handle for the command and never
+// signals a process that only reuses an ID of the tree.
+func TestEndDescendants(t *testing.T) {
+	t.Parallel()
+
+	const root, child, grandchild = fakeRootPID, 11, 12
+	links := map[uint32][]uint32{root: {child}, child: {grandchild}}
+	errRefused := errors.New("terminate refused")
+	for _, tc := range []struct {
+		name     string
+		setup    func(f *fakeProcesses)
+		wantTerm []uint32
+		wantErr  []error
+	}{
+		{name: "ends the linked tree", wantTerm: []uint32{root, child, grandchild}},
+		{
+			// The child is older than the command: its parent ID is left
+			// from an earlier process that had the ID of the command.
+			name:     "leaves a child of an earlier holder of an id",
+			setup:    func(f *fakeProcesses) { f.created[child] = 50 },
+			wantTerm: []uint32{root},
+		},
+		{
+			// The ID of the child names another process when its handle
+			// opens, which the second snapshot shows.
+			name: "leaves a process that took the id of a child",
+			setup: func(f *fakeProcesses) {
+				f.snapshots = []map[uint32][]uint32{links, {root: nil, 999: {child}, child: {grandchild}}}
+			},
+			wantTerm: []uint32{root},
+		},
+		{
+			name: "command exited before the walk",
+			setup: func(f *fakeProcesses) {
+				delete(f.running, root)
+				f.terminateErr = map[uint32]error{root: windows.ERROR_ACCESS_DENIED}
+			},
+			wantTerm: []uint32{child, grandchild},
+		},
+		{
+			name:     "child cannot be identified",
+			setup:    func(f *fakeProcesses) { f.openErr = map[uint32]error{child: windows.ERROR_ACCESS_DENIED} },
+			wantTerm: []uint32{root},
+			wantErr:  []error{windows.ERROR_ACCESS_DENIED},
+		},
+		{
+			name:     "child refuses termination",
+			setup:    func(f *fakeProcesses) { f.terminateErr = map[uint32]error{child: errRefused} },
+			wantTerm: []uint32{root, grandchild},
+			wantErr:  []error{errRefused},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeProcesses{
+				running:   map[uint32]bool{root: true, child: true, grandchild: true},
+				created:   map[uint32]int64{root: 100, child: 200, grandchild: 300},
+				snapshots: []map[uint32][]uint32{maps.Clone(links)},
+			}
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			tree := &commandTree{ops: f.ops(), pid: root, handle: fakeRoot}
+			start := time.Now()
+			err := tree.endProcesses(t.Context())
+			for _, want := range tc.wantErr {
+				if !errors.Is(err, want) {
+					t.Fatalf("error = %v, want it to wrap %v", err, want)
+				}
+			}
+			if len(tc.wantErr) == 0 && err != nil {
+				t.Fatalf("error = %v, want none", err)
+			}
+			if !slices.Equal(f.terminated, tc.wantTerm) {
+				t.Fatalf("terminated %v, want %v", f.terminated, tc.wantTerm)
+			}
+			if slices.Contains(f.opened, uint32(root)) {
+				t.Fatal("the command was opened by its ID instead of its held handle")
+			}
+			// A refused termination is not waited for.
+			if elapsed := time.Since(start); elapsed >= jobDrainTimeout {
+				t.Fatalf("the cleanup took %v", elapsed)
+			}
+			f.requireClosed(t)
+		})
+	}
+}
+
+func TestEndDescendantsNeedsTheCommandHandle(t *testing.T) {
+	t.Parallel()
+	f := &fakeProcesses{}
+	tree := &commandTree{ops: f.ops(), pid: fakeRootPID}
+	if err := tree.endProcesses(t.Context()); err == nil {
+		t.Fatal("a cleanup without a handle of the command reports success")
+	}
+	if len(f.opened) != 0 || len(f.terminated) != 0 {
+		t.Fatalf("opened %v and terminated %v without the command handle", f.opened, f.terminated)
+	}
+}
+
+// replaceTreeOps changes the production calls for one test. The caller must not
+// run in parallel: every exec with a timeout reads them.
+func replaceTreeOps(t *testing.T, mutate func(*treeOps)) {
+	t.Helper()
+	prev := nativeTreeOps
+	t.Cleanup(func() { nativeTreeOps = prev })
+	mutate(&nativeTreeOps)
+}
+
+const (
+	msgUnresolved  = "exec timeout cleanup unresolved"
+	msgFallback    = "exec timeout cleanup used the fallback"
+	msgUncontained = "exec command is not in a job"
+)
+
+// TestExecTimeoutCleanupDiagnostics runs real execs and checks the terminal
+// event and what the helper logs about the cleanup, for successful and failed
+// cleanups and for a command that ended before its timeout.
+//
+//nolint:paralleltest // Not parallel: replaces the package-level tree calls.
+func TestExecTimeoutCleanupDiagnostics(t *testing.T) {
+	denied := func(uint32, uint32) (windows.Handle, error) { return 0, windows.ERROR_ACCESS_DENIED }
+	failJob := func(windows.Handle) error { return errors.New("injected job termination failure") }
+	failAssign := func(_, _ windows.Handle) error { return errors.New("injected assignment failure") }
+	for _, tc := range []struct {
+		name       string
+		mode       string
+		timeout    time.Duration
+		mutate     func(*treeOps)
+		wantTimed  bool
+		wantLogs   []string
+		absentLogs []string
+	}{
+		{
+			name: "job cleanup succeeds", mode: "sleep", timeout: 500 * time.Millisecond,
+			mutate: func(*treeOps) {}, wantTimed: true,
+			absentLogs: []string{msgUnresolved, msgFallback, msgUncontained},
+		},
+		{
+			name: "fallback succeeds", mode: "sleep", timeout: 500 * time.Millisecond,
+			mutate: func(o *treeOps) { o.terminateJob = failJob }, wantTimed: true,
+			wantLogs: []string{msgFallback}, absentLogs: []string{msgUnresolved},
+		},
+		{
+			name: "command not in a job", mode: "sleep", timeout: 500 * time.Millisecond,
+			mutate: func(o *treeOps) { o.assignToJob = failAssign }, wantTimed: true,
+			wantLogs: []string{msgUncontained, msgFallback}, absentLogs: []string{msgUnresolved},
+		},
+		{
+			name: "both cleanups fail", mode: "sleep", timeout: 500 * time.Millisecond,
+			mutate: func(o *treeOps) {
+				o.terminateJob = failJob
+				o.openProcess = denied
+			},
+			wantTimed: true, wantLogs: []string{msgUnresolved, "Access is denied"}, absentLogs: []string{msgFallback},
+		},
+		{
+			name: "command ends before the timeout", mode: "exit", timeout: time.Minute,
+			mutate: func(o *treeOps) {
+				o.terminateJob = failJob
+				o.openProcess = denied
+			},
+			absentLogs: []string{msgUnresolved, msgFallback, "exec timeout reached"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replaceTreeOps(t, tc.mutate)
+			out := &syncBuffer{}
+			h := newHarness(t, func(cfg *Config) { cfg.Logger = slog.New(slog.NewTextHandler(out, nil)) })
+			req := helperExecReq(t, tc.mode, "", tc.timeout)
+			evs := h.runExec(req)
+			ex := evs[len(evs)-1].GetExited()
+			if ex == nil || ex.GetTimedOut() != tc.wantTimed {
+				t.Fatalf("terminal event %v, want exited with timed_out = %v", evs[len(evs)-1], tc.wantTimed)
+			}
+			// The exit record is the last one of an exec.
+			h.srv.execs.wg.Wait()
+			deadline := time.Now().Add(execFixtureBound)
+			for !strings.Contains(out.String(), "exec exited") && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			logs := out.String()
+			for _, want := range tc.wantLogs {
+				if !strings.Contains(logs, want) {
+					t.Errorf("logs do not contain %q:\n%s", want, logs)
+				}
+			}
+			for _, absent := range tc.absentLogs {
+				if strings.Contains(logs, absent) {
+					t.Errorf("logs contain %q:\n%s", absent, logs)
+				}
+			}
+			if len(tc.wantLogs) > 0 && !strings.Contains(logs, "exec_id="+req.GetExecId()) {
+				t.Errorf("logs do not name the exec:\n%s", logs)
+			}
+		})
+	}
+}
+
+// TestExecTimeoutWithStalledFallback runs a real exec whose job cleanup fails
+// and whose fallback stalls. The exec ends after the cleanup window with its
+// direct child killed, and the job handle stays open while the fallback uses
+// it.
+//
+//nolint:paralleltest // Not parallel: replaces the package-level tree calls.
+func TestExecTimeoutWithStalledFallback(t *testing.T) {
+	const window = 300 * time.Millisecond
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var job windows.Handle
+	jobClosed := make(chan struct{})
+	replaceTreeOps(t, func(o *treeOps) {
+		create, closeHandle := o.createJob, o.closeHandle
+		o.fallbackWindow = window
+		o.createJob = func() (windows.Handle, error) {
+			h, err := create()
+			mu.Lock()
+			defer mu.Unlock()
+			job = h
+			return h, err
+		}
+		o.closeHandle = func(h windows.Handle) {
+			mu.Lock()
+			defer mu.Unlock()
+			closeHandle(h)
+			if h == job {
+				close(jobClosed)
+				job = 0
+			}
+		}
+		o.terminateJob = func(windows.Handle) error { return errors.New("injected job cleanup failure") }
+		o.jobProcesses = func(windows.Handle) ([]uint32, error) {
+			<-release
+			return nil, nil
+		}
+	})
+
+	h := newHarness(t, nil)
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	collect := h.startExecWithin(helperExecReq(t, "sleep", "", 300*time.Millisecond))
+	begin := time.Now()
+	evs := collect()
+	ex := evs[len(evs)-1].GetExited()
+	if ex == nil || !ex.GetTimedOut() {
+		t.Fatalf("terminal event %v, want exited with timed_out set", evs[len(evs)-1])
+	}
+	// The helper sleeps for helperLifetime, so only the direct-child kill
+	// after the window can have ended it before that.
+	if elapsed := time.Since(begin); elapsed < window || elapsed > helperLifetime/2 {
+		t.Fatalf("exec ended after %v, want it to end after the %v cleanup window", elapsed, window)
+	}
+	h.srv.execs.wg.Wait()
+	select {
+	case <-jobClosed:
+		t.Fatal("the job handle closed while the fallback still used it")
+	default:
+	}
+	releaseOnce()
+	select {
+	case <-jobClosed:
+	case <-time.After(execFixtureBound):
+		t.Fatal("the job handle stays open after the fallback ended")
+	}
+}
+
+// TestExecReportsFailedResume checks that a command that cannot be resumed
+// is a start failure and leaves no process.
+//
+//nolint:paralleltest // Not parallel: replaces the package-level tree calls.
+func TestExecReportsFailedResume(t *testing.T) {
+	var pid uint32
+	replaceTreeOps(t, func(o *treeOps) {
+		o.resume = func(p uint32) error {
+			pid = p
+			return windows.ERROR_ACCESS_DENIED
+		}
+	})
+	h := newHarness(t, nil)
+	evs := h.runExec(helperExecReq(t, "sleep", "", time.Minute))
+	failed := evs[len(evs)-1].GetFailed()
+	if failed.GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER {
+		t.Fatalf("terminal event %v, want a failed event with reason OTHER", evs[len(evs)-1])
+	}
+	if pid == 0 || !processEnded(t, pid, 10*time.Second) {
+		t.Fatalf("the suspended process %d still exists", pid)
+	}
+}
+
+const (
+	treeHelperEnv = "OWNSAND_GUEST_TEST_TREE_HELPER"
+	// treeHelperPidFileEnv names the file where "orphan" records its own ID.
+	treeHelperPidFileEnv = "OWNSAND_GUEST_TEST_TREE_HELPER_PID_FILE"
+	// treeHelperOrphan starts a "spawn" helper, which starts a "sleep"
+	// grandchild and exits, and then stays alive.
+	treeHelperOrphan = "orphan"
+	// treeHelperBreakaway checks that it cannot start a process outside its
+	// job.
+	treeHelperBreakaway = "breakaway"
+)
+
+// TestTreeHelperProcess runs in a separate test process, as TestHelperProcess.
+func TestTreeHelperProcess(t *testing.T) {
+	t.Parallel()
+	if !isHelperChild() {
+		return
+	}
+	switch os.Getenv(treeHelperEnv) {
+	case treeHelperOrphan:
+		if err := os.WriteFile(os.Getenv(treeHelperPidFileEnv), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(4)
+		}
+		middle := exec.Command(helperCommand()[0], helperCommand()[1:]...)
+		middle.Env = append(os.Environ(), helperModeEnv+"=spawn")
+		if err := middle.Run(); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(helperLifetime)
+	case treeHelperBreakaway:
+		cmd := exec.Command(helperCommand()[0], helperCommand()[1:]...)
+		cmd.Env = append(os.Environ(), helperModeEnv+"=exit")
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+		if err := cmd.Run(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			os.Exit(3)
+		}
+	}
+	os.Exit(0)
+}
+
+func treeHelperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *ownsandv1.ExecRequest {
+	t.Helper()
+	req := helperExecReq(t, "", pidFile, timeout)
+	req.Command = helperCommandFor(os.Args[0], "TestTreeHelperProcess")
+	req.Env[treeHelperEnv] = mode
+	return req
+}
+
+// orphanExec starts a command that stays alive and whose grandchild lost its
+// parent, and returns the handles of the command and the grandchild.
+func orphanExec(t *testing.T, h *harness) (collect func() []*ownsandv1.ExecEvent, commandPID uint32, grandchild windows.Handle, armed <-chan func() bool) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile, middleFile := filepath.Join(dir, "grandchild.pid"), filepath.Join(dir, "middle.pid")
+	req := treeHelperExecReq(t, treeHelperOrphan, pidFile, time.Minute)
+	req.Env[helperLeaderPidFileEnv] = middleFile
+	commandFile := filepath.Join(dir, "command.pid")
+	req.Env[treeHelperPidFileEnv] = commandFile
+	armed = controlExecTimeout(h)
+	collect = h.startExecWithin(req)
+	middle := waitForPidFile(t, middleFile)
+	pid := waitForPidFile(t, pidFile)
+	grandchild, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = windows.TerminateProcess(grandchild, 1)
+		_ = windows.CloseHandle(grandchild)
+	})
+	if !processEnded(t, middle, 30*time.Second) {
+		t.Fatal("the intermediate process did not end")
+	}
+	return collect, waitForPidFile(t, commandFile), grandchild, armed
+}
+
+func requireTimedOutAndEnded(t *testing.T, evs []*ownsandv1.ExecEvent, grandchild windows.Handle) {
+	t.Helper()
+	if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() {
+		t.Fatalf("terminal event %v, want exited with timed_out set", evs[len(evs)-1])
+	}
+	if ev, err := windows.WaitForSingleObject(grandchild, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
+		t.Fatalf("the grandchild still runs after the timeout (%#x, %v)", ev, err)
+	}
+}
+
+// TestExecTimeoutEndsOrphanedDescendant checks that the timeout ends a
+// descendant whose intermediate parent exited before it.
+func TestExecTimeoutEndsOrphanedDescendant(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	collect, _, grandchild, armed := orphanExec(t, h)
+	deliverExecTimeout(t, armed)
+	requireTimedOutAndEnded(t, collect(), grandchild)
+}
+
+// TestExecTimeoutEndsDescendantWhenCommandExitsDuringCleanup covers a command
+// that runs when the timeout checks it and exits before the cleanup reaches
+// it.
+//
+//nolint:paralleltest // Not parallel: replaces the package-level tree calls.
+func TestExecTimeoutEndsDescendantWhenCommandExitsDuringCleanup(t *testing.T) {
+	var command windows.Handle
+	replaceTreeOps(t, func(o *treeOps) {
+		terminate := o.terminateJob
+		o.terminateJob = func(job windows.Handle) error {
+			if err := windows.TerminateProcess(command, 0); err != nil {
+				t.Errorf("end the command: %v", err)
+			}
+			_, _ = windows.WaitForSingleObject(command, 10000)
+			return terminate(job)
+		}
+	})
+	h := newHarness(t, nil)
+	collect, pid, grandchild, armed := orphanExec(t, h)
+	command, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, pid)
+	if err != nil {
+		t.Fatalf("open the command %d: %v", pid, err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(command) })
+	deliverExecTimeout(t, armed)
+	evs := collect()
+	requireTimedOutAndEnded(t, evs, grandchild)
+	if code := evs[len(evs)-1].GetExited().GetExitCode(); code != 0 {
+		t.Fatalf("exit code %d, want the code of the exit before the cleanup", code)
+	}
+}
+
+// TestExecWithTimeoutCannotBreakAway pins that the job of a command allows no
+// process outside it.
+func TestExecWithTimeoutCannotBreakAway(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	evs := h.runExec(treeHelperExecReq(t, treeHelperBreakaway, "", time.Minute))
+	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+		t.Fatal(err)
 	}
 }

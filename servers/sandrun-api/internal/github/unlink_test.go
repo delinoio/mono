@@ -16,13 +16,16 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestUnlinkWaitsForJITRegistration(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusNoContent, http.StatusUnprocessableEntity, http.StatusServiceUnavailable, http.StatusNotFound} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{})
+			// The gated JIT request keeps one application connection while the test
+			// needs another.
+			w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 			inst := w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 			// While the JIT request and the unlink are staged they can hold
@@ -149,7 +152,9 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	t.Parallel()
 	// Dispatch runs only on demand so a background pass cannot race the
 	// unlink under test. The reconciler still runs, as in unlinkWorld.
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// The paused unlink and the second JIT start keep application connections
+	// while the test continues to use the pool.
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 	ctx, cancel := context.WithCancel(t.Context())
 	reconcilerDone := make(chan struct{})
 	go func() {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -504,23 +505,19 @@ func TestSendWindow(t *testing.T) {
 	if err := w.Consume(ctx, 50); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Consume without credit: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- w.Consume(context.Background(), 50) }()
-	time.Sleep(10 * time.Millisecond)
-	if err := w.Add(10); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		if err := exerciseSendWindowWakeup(false); err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("consumer not woken by a window update")
-	}
-	if w.Available() != 0 {
-		t.Fatalf("available %d after consume", w.Available())
-	}
+	})
+	// Control: withholding the window update must be reported as a missing
+	// update, and the blocked consumer must still be canceled and joined.
+	synctest.Test(t, func(t *testing.T) {
+		err := exerciseSendWindowWakeup(true)
+		if err == nil || !strings.Contains(err.Error(), "window update") {
+			t.Fatalf("control without a window update: %v", err)
+		}
+	})
 	for _, bad := range []int64{0, -1} {
 		if err := w.Add(bad); !errors.Is(err, ErrInvalidWindowUpdate) {
 			t.Fatalf("Add(%d): %v", bad, err)
@@ -532,6 +529,64 @@ func TestSendWindow(t *testing.T) {
 	if _, err := NewSendWindow(-1); err == nil {
 		t.Fatal("negative initial window accepted")
 	}
+}
+
+// exerciseSendWindowWakeup runs the wakeup scenario of TestSendWindow and
+// must run inside a synctest bubble so that the window's channels belong to
+// the bubble. It leaves 40 credits, starts a consumer that requests 50 and
+// waits until that consumer is durably blocked. Unless withhold is set, it
+// then adds 10 credits and expects the consumer to finish with nil error and
+// zero credits left. It returns an error that describes the first violation.
+// On every return it cancels the consumer's context and joins the consumer
+// goroutine, so a missed wake-up never leaves a goroutine running.
+func exerciseSendWindowWakeup(withhold bool) error {
+	w, err := NewSendWindow(100)
+	if err != nil {
+		return err
+	}
+	if !w.TryConsume(60) || w.Available() != 40 {
+		return fmt.Errorf("available %d, want 40", w.Available())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	var worker sync.WaitGroup
+	worker.Add(1)
+	go func() {
+		defer worker.Done()
+		done <- w.Consume(ctx, 50)
+	}()
+	defer func() {
+		cancel()
+		worker.Wait()
+	}()
+
+	// Every goroutine in the bubble is blocked after Wait, so the consumer
+	// has reached its wait for credit and has not returned.
+	synctest.Wait()
+	select {
+	case err := <-done:
+		return fmt.Errorf("consumer returned before the window update: %v", err)
+	default:
+	}
+	if withhold {
+		return errors.New("consumer not woken: window update withheld")
+	}
+	if err := w.Add(10); err != nil {
+		return err
+	}
+	synctest.Wait()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("consumer failed after the window update: %w", err)
+		}
+	default:
+		return errors.New("consumer not woken by a window update")
+	}
+	if got := w.Available(); got != 0 {
+		return fmt.Errorf("available %d after consume, want 0", got)
+	}
+	return nil
 }
 
 func TestSendWindowAddRejectsOverflowingIncrement(t *testing.T) {

@@ -838,12 +838,21 @@ func TestLowBalanceAlertOncePerCrossing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
+	// Each step checks the queued low-balance rows and the alert flag before
+	// delivery, so a notice queued one deduction late fails at its own step
+	// instead of passing through the final email count.
 	f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.wantLowBalance(acct, 0, false)
 	f.deduct(acct, 10*usd) // 15: above the default 10 USD threshold
-	f.deduct(acct, 10*usd) // 5: below
-	f.deduct(acct, usd)    // 4: still below, no second alert
-	f.grant(acct, LedgerManualTopUp, 25*usd)
-	f.deduct(acct, 25*usd) // 4 again after reaching the threshold
+	f.wantLowBalance(acct, 0, false)
+	f.deduct(acct, 10*usd) // 5: below, first notice queued and alert set
+	f.wantLowBalance(acct, 1, true)
+	f.deduct(acct, usd) // 4: still below, no second alert
+	f.wantLowBalance(acct, 1, true)
+	f.grant(acct, LedgerManualTopUp, 25*usd) // 29: above the threshold, alert rearmed
+	f.wantLowBalance(acct, 1, false)
+	f.deduct(acct, 25*usd) // 4 again after reaching the threshold: second notice
+	f.wantLowBalance(acct, 2, true)
 	if err := f.s.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)
 	}
