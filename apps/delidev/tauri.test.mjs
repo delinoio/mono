@@ -1314,6 +1314,7 @@ console.log(JSON.stringify({ noticeDir, cliPid: process.pid }));
 
 const READINESS_TIMEOUT_MS = 3000;
 const CLEANUP_TIMEOUT_MS = 2000;
+const PS_PROBE_TIMEOUT_MS = 2000;
 
 // Reject when the next fixture line does not arrive before the deadline, so a
 // held hook fails the test instead of hanging it until the test timeout.
@@ -1358,9 +1359,12 @@ function isAliveProcfs(pid, read = readFileSync) {
 // `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
 // It prints nothing and exits 1 for an absent one. The runner is a parameter
 // so tests can feed outcomes that a real host cannot produce on demand.
-function isAlivePs(pid, run = spawnSync) {
+// spawnSync also blocks the test timeout, so the probe needs its own.
+function isAlivePs(pid, run = spawnSync, timeout = PS_PROBE_TIMEOUT_MS) {
   const result = run("ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
+    timeout,
+    killSignal: "SIGKILL",
   });
   if (result.error) throw result.error;
   const state = String(result.stdout ?? "").trim();
@@ -1859,6 +1863,22 @@ test("ps liveness probe throws when the probe cannot answer", () => {
 });
 
 test(
+  "ps liveness probe fails within its timeout when ps stalls",
+  { ...unixOnly, timeout: 10000 },
+  () => {
+    // Replace ps with a real process that never answers, under the options
+    // that the probe passes.
+    const stalled = (_command, _args, options) =>
+      spawnSync(
+        process.execPath,
+        ["-e", "setInterval(() => {}, 1000)"],
+        options,
+      );
+    assert.throws(() => isAlivePs(1, stalled, 200), /ETIMEDOUT/);
+  },
+);
+
+test(
   "ps liveness probe sees a real process until it exits",
   { ...unixOnly, timeout: 10000 },
   async () => {
@@ -1883,8 +1903,9 @@ test(
 );
 
 // Simulate a process group for stopProcessGroup. The clock only advances
-// through delay(), so the one-second escalation and the bounded verification
-// phase run instantly. `diesOn` lists the signals that end the group.
+// through delay() and through a ps probe that times out, so the one-second
+// escalation and the bounded verification phase run instantly. `diesOn` lists
+// the signals that end the group.
 function groupDoubles({
   diesOn = ["SIGKILL"],
   diesAfterMs,
@@ -1894,7 +1915,13 @@ function groupDoubles({
   presence = "readable",
 } = {}) {
   const group = 4242;
-  const state = { time: 0, alive: true, signals: [] };
+  const state = {
+    time: 0,
+    alive: true,
+    signals: [],
+    killedAt: undefined,
+    psTimeouts: [],
+  };
   const end = () => {
     state.alive = false;
   };
@@ -1914,9 +1941,13 @@ function groupDoubles({
       if (pid === "1") return "1 (init) S 0 1 1 0";
       return `${pid} (node) ${live() ? "S" : "Z"} 1 ${group} ${group} 0`;
     },
-    psTable: () => {
+    psTable: (timeout) => {
+      state.psTimeouts.push(timeout);
       if (ps === "unavailable") throw new Error("ENOENT: ps");
       if (ps === "timeout") {
+        // Like execFileSync, block for the whole timeout. A caller that gives
+        // none gets the two-second maximum, so the clock stays a number.
+        state.time += timeout ?? 2000;
         throw Object.assign(new Error("spawnSync ps ETIMEDOUT"), {
           code: "ETIMEDOUT",
         });
@@ -1929,7 +1960,10 @@ function groupDoubles({
         if (presence === "forbidden") {
           throw Object.assign(new Error("EPERM"), { code: "EPERM" });
         }
-      } else state.signals.push(signal);
+      } else {
+        state.signals.push(signal);
+        if (signal === "SIGKILL") state.killedAt ??= state.time;
+      }
       if (!state.alive || (signal === 0 && !live())) {
         throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
       }
@@ -1982,8 +2016,8 @@ for (const [name, doubles] of [
     const { group, state, operations } = groupDoubles(doubles);
     assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
     assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
-    assert.ok(state.time >= 1000, `escalated after ${state.time} ms`);
-    assert.ok(state.time < 1100, `escalated after ${state.time} ms`);
+    assert.ok(state.killedAt >= 1000, `escalated after ${state.killedAt} ms`);
+    assert.ok(state.killedAt < 1100, `escalated after ${state.killedAt} ms`);
   });
 }
 
@@ -1998,6 +2032,36 @@ test("process group stop reports an unverified group after the bounded phase", a
   assert.equal(await stopProcessGroup(group, "SIGINT", operations), false);
   assert.deepEqual(state.signals, ["SIGINT", "SIGKILL"]);
   assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+});
+
+test("process group stop stays bounded when every ps probe stalls", async () => {
+  const { group, state, operations } = groupDoubles({
+    platform: "darwin",
+    ps: "timeout",
+    presence: "forbidden",
+  });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(state.killedAt, 1000);
+  assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+});
+
+test("process group stop gives ps only timeouts that Node accepts", async () => {
+  const { group, state, operations } = groupDoubles({
+    platform: "darwin",
+    diesOn: [],
+  });
+  // A real clock is fractional. execFileSync rejects a fractional timeout and
+  // treats 0 as no timeout.
+  operations.delay = async (milliseconds) => {
+    state.time += milliseconds + 0.3;
+  };
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.ok(state.psTimeouts.length > 0);
+  for (const timeout of state.psTimeouts) {
+    assert.ok(Number.isInteger(timeout), `timeout ${timeout}`);
+    assert.ok(timeout >= 1 && timeout <= 2000, `timeout ${timeout}`);
+  }
 });
 
 test("process group stop reports a group that survives SIGKILL", async () => {
