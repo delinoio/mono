@@ -224,7 +224,7 @@ func (a *app) profileList(ctx context.Context, name string, args []string) error
 
 func (a *app) profileGet(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -242,7 +242,7 @@ func (a *app) profileGet(ctx context.Context, name string, args []string) error 
 func (a *app) profileUpdate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	f := addProfileFlags(fs, false)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (a *app) profileUpdate(ctx context.Context, name string, args []string) err
 
 func (a *app) profileDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "profile-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}

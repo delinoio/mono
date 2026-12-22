@@ -45,7 +45,7 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "name")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func (a *app) orgCreate(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 
 func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "organization-id")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
@@ -176,7 +176,7 @@ func (a *app) updateDevSessionLimit(ctx context.Context, limit *int32) error {
 
 func (a *app) orgSettingsSetLimit(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "limit")
+	rest, err := a.positional(fs, args)
 	if err != nil {
 		return err
 	}
