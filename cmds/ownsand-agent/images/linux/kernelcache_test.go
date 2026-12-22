@@ -860,6 +860,13 @@ func TestImageFixtureCleanupAfterStageMarkerStopsTheStub(t *testing.T) {
 	}) {
 		return
 	}
+	if stub == nil {
+		// newFill skipped the setup subtest because a prerequisite is missing
+		// (Windows, bash, or a coreutils tool). A skipped subtest makes t.Run
+		// return true, so the parent has to follow it; the assertions below
+		// need a started stub.
+		t.Skip("the setup subtest was skipped: a prerequisite of the fixture is missing")
+	}
 
 	if !joinedBeforeTempDirCleanup {
 		t.Error("the helper was still running when the TempDir cleanup started")
