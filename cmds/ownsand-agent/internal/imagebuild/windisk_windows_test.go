@@ -158,12 +158,15 @@ func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 	readErr := errors.New("injected mask failure")
 	started := make(chan struct{})
 	finished := make(chan struct{})
+	// TempDir calls Fatal on failure, which ends only the calling goroutine,
+	// so the scratch directory is made before the worker starts.
+	scratch := t.TempDir()
 	var firstErr error
 	go func() {
 		defer close(finished)
 		// The mask failure returns before the fake DiskPart callback exists
 		// to be called, as every setup error before DiskPart does.
-		firstErr = (&attachedDisk{number: 5}).partitionWith(context.Background(), t.TempDir(), name,
+		firstErr = (&attachedDisk{number: 5}).partitionWith(context.Background(), scratch, name,
 			func() (uint32, error) { return 0, readErr },
 			func(context.Context, string, ...string) (string, bool, error) {
 				close(started)
