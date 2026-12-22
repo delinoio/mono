@@ -300,7 +300,8 @@ for (const [label, prefix] of [
 
 test("sanitizedGitEnvironment copies without GIT_* and LEFTHOOK* and leaves the input intact", () => {
   const input = { PATH: "/bin", GIT_TRACE: "/x", Lefthook: "0", KEEP: "1" };
-  assert.deepEqual(sanitizedGitEnvironment(input), {
+  // Both matching policies are asserted on any host, so never use the default.
+  assert.deepEqual(sanitizedGitEnvironment(input, "linux"), {
     PATH: "/bin",
     Lefthook: "0",
     KEEP: "1",
@@ -309,5 +310,10 @@ test("sanitizedGitEnvironment copies without GIT_* and LEFTHOOK* and leaves the 
     PATH: "/bin",
     KEEP: "1",
   });
-  assert.equal(input.GIT_TRACE, "/x");
+  assert.deepEqual(input, {
+    PATH: "/bin",
+    GIT_TRACE: "/x",
+    Lefthook: "0",
+    KEEP: "1",
+  });
 });
