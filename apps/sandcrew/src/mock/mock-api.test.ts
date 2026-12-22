@@ -3561,3 +3561,15 @@ test("RestartSessionFromTranscript keeps the vendor of an ended session", async 
     rawMessage: "the session has not ended",
   });
 });
+
+test("mock bridge hello announces protocol 1.1", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const { events } = await client.listSessionEvents({
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  });
+  const hello = events.find((event) => event.event.case === "hello");
+  expect(hello?.event.value).toMatchObject({
+    protocolVersion: { major: 1, minor: 1 },
+  });
+});
