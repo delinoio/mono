@@ -932,7 +932,7 @@ test("the repeat job runs both test groups against the planned comparison", () =
   assert.match(job, /^ +fail-fast: true$/m);
   assert.ok(
     job.includes(
-      "batch: ${{ fromJSON((contains(inputs.flakyRunners, 'e2e') || contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'rust')) && '[1,2,3,4,5,6,7,8,9,10]' || contains(inputs.flakyRunners, 'go') && '[1,2,3,4]' || '[1]') }}",
+      "batch: ${{ fromJSON((contains(inputs.flakyRunners, 'e2e') || contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'node') || contains(inputs.flakyRunners, 'rust')) && '[1,2,3,4,5,6,7,8,9,10]' || contains(inputs.flakyRunners, 'go') && '[1,2,3,4]' || '[1]') }}",
     ),
   );
   assert.ok(

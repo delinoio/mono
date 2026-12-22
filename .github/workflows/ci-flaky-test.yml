@@ -25,11 +25,13 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        # Split the repetitions of even a single large browser, rstest or Rust
-        # test file, because one runner needs more than an hour for 20 rounds
-        # of a large console test file. Go tests are cheaper per round, so
-        # four runners are enough. The Node.js test runner alone stays on one.
-        batch: ${{ fromJSON((contains(inputs.flakyRunners, 'e2e') || contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'rust')) && '[1,2,3,4,5,6,7,8,9,10]' || contains(inputs.flakyRunners, 'go') && '[1,2,3,4]' || '[1]') }}
+        # Split the repetitions of even a single large browser, rstest, Node.js
+        # test runner or Rust test file, because one runner needs more than an
+        # hour for 20 rounds of a large console test file, and 45 minutes for
+        # 20 rounds of one large tooling test file. Go tests are cheaper per
+        # round, so four runners are enough. A selection always includes at
+        # least one runner, so the final fallback never runs one runner.
+        batch: ${{ fromJSON((contains(inputs.flakyRunners, 'e2e') || contains(inputs.flakyRunners, 'rstest') || contains(inputs.flakyRunners, 'node') || contains(inputs.flakyRunners, 'rust')) && '[1,2,3,4,5,6,7,8,9,10]' || contains(inputs.flakyRunners, 'go') && '[1,2,3,4]' || '[1]') }}
     timeout-minutes: ${{ contains(inputs.flakyRunners, 'e2e') && 360 || 60 }}
     outputs:
       result: ${{ job.status }}
