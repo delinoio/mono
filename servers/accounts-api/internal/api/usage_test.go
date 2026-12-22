@@ -10,7 +10,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -682,6 +681,96 @@ func TestReportUsageReplayRechecksSuspensionAfterLockWait(t *testing.T) {
 	}
 }
 
+// concurrentReportTimeout bounds the ReportUsage calls that one concurrent
+// fixture starts together. The calls wait for each other on the account lock and
+// answer much sooner, so the bound only turns a stalled call into a local
+// failure.
+const concurrentReportTimeout = time.Minute
+
+// runConcurrentFixtureCalls runs calls at the same time with one context that
+// the fixture owns: it ends after timeout, when this function returns or when
+// the test finishes. It returns the error of each call, in call order. A stalled
+// call that honors its context returns the deadline error at timeout. A call
+// that ignores it is reported to report after timeout+stopTimeout, and ok is
+// false. The result of each call is then incomplete.
+func runConcurrentFixtureCalls(t *testing.T, report fixtureReporter, timeout, stopTimeout time.Duration, calls []func(ctx context.Context) error) (errs []error, ok bool) {
+	t.Helper()
+	callCtx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	type result struct {
+		index int
+		err   error
+	}
+	// The buffer holds every result, so a call that returns late does not block.
+	results := make(chan result, len(calls))
+	for i, call := range calls {
+		go func() { results <- result{index: i, err: call(callCtx)} }()
+	}
+	bound := time.NewTimer(timeout + stopTimeout)
+	defer bound.Stop()
+	errs = make([]error, len(calls))
+	for answered := range len(calls) {
+		select {
+		case r := <-results:
+			errs[r.index] = r.err
+		case <-bound.C:
+			report.Errorf("concurrent fixture: %d of %d calls did not return within %s; each call must pass its context to the RPC",
+				len(calls)-answered, len(calls), timeout+stopTimeout)
+			return errs, false
+		}
+	}
+	return errs, true
+}
+
+// TestReportUsageConcurrentFixtureBoundsStalledCall covers one call that stalls
+// next to one that answers: the fixture must fail within its deadline and keep
+// the result of the other call.
+func TestReportUsageConcurrentFixtureBoundsStalledCall(t *testing.T) {
+	t.Parallel()
+	const timeout = time.Second
+	answers := func(context.Context) error { return nil }
+	run := func(t *testing.T, report fixtureReporter, stopTimeout time.Duration, stalled func(ctx context.Context) error) ([]error, bool) {
+		t.Helper()
+		begin := time.Now()
+		errs, ok := runConcurrentFixtureCalls(t, report, timeout, stopTimeout, []func(context.Context) error{answers, stalled})
+		// Generous, so a loaded machine does not fail it.
+		if elapsed := time.Since(begin); elapsed > timeout+10*time.Second {
+			t.Fatalf("the fixture took %s with a deadline of %s", elapsed, timeout)
+		}
+		return errs, ok
+	}
+	t.Run("call that honors its context", func(t *testing.T) {
+		t.Parallel()
+		report := &recordingReporter{}
+		// The long stop timeout leaves a loaded machine time to deliver the
+		// result of the canceled call.
+		errs, ok := run(t, report, fixtureStopTimeout, func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if !ok || errs[0] != nil || !errors.Is(errs[1], context.DeadlineExceeded) {
+			t.Fatalf("errs = %v, ok = %t, want [nil, deadline exceeded] and ok", errs, ok)
+		}
+		if failures := report.recorded(); len(failures) != 0 {
+			t.Fatalf("reported %q", failures)
+		}
+	})
+	t.Run("call that ignores its context", func(t *testing.T) {
+		t.Parallel()
+		escape := make(chan struct{})
+		t.Cleanup(func() { close(escape) })
+		report := &recordingReporter{}
+		_, ok := run(t, report, 50*time.Millisecond, func(context.Context) error {
+			<-escape
+			return nil
+		})
+		failures := report.recorded()
+		if ok || len(failures) != 1 || !strings.Contains(failures[0], "1 of 2 calls did not return") {
+			t.Fatalf("ok = %t, reported %q, want one report of the stalled call", ok, failures)
+		}
+	})
+}
+
 func TestReportUsageConcurrentForOneBillingAccount(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -694,28 +783,30 @@ func TestReportUsageConcurrentForOneBillingAccount(t *testing.T) {
 	env.Clock.Advance(2 * time.Hour)
 	base := window(env.Clock.Now()).Add(-time.Hour)
 	const workers = 12
-	var wg sync.WaitGroup
-	errs := make(chan error, workers*2)
+	service := env.Service()
+	var calls []func(ctx context.Context) error
 	for i := range workers {
-		for range 2 { // every request is sent twice at the same time
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				var reports []*accountsv1.UsageReport
-				for j, org := range orgs {
-					reports = append(reports, report(org, meterEgress, base.Add(time.Duration(i)*billing.WindowLength), int64(j+1), 250_000))
-				}
-				_, err := env.Service().ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: reports}))
-				errs <- err
-			}()
+		call := func(ctx context.Context) error {
+			var reports []*accountsv1.UsageReport
+			for j, org := range orgs {
+				reports = append(reports, report(org, meterEgress, base.Add(time.Duration(i)*billing.WindowLength), int64(j+1), 250_000))
+			}
+			_, err := service.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: reports}))
+			return err
+		}
+		calls = append(calls, call, call) // every request is sent twice at the same time
+	}
+	errs, ok := runConcurrentFixtureCalls(t, t, concurrentReportTimeout, fixtureStopTimeout, calls)
+	if !ok {
+		t.FailNow()
+	}
+	for i, err := range errs {
+		if err != nil {
+			t.Errorf("ReportUsage call %d of %d (fixture deadline %s): %v", i+1, len(errs), concurrentReportTimeout, err)
 		}
 	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("ReportUsage: %v", err)
-		}
+	if t.Failed() {
+		t.FailNow()
 	}
 	// 12 windows of 3 organizations at $0.25 each: $9 from $10, once.
 	if b := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); b != usd {
