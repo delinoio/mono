@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -162,6 +163,35 @@ func TestCloseRuntimeAtCleanup(t *testing.T) {
 			reporter.cleanups[0]()
 			if closed != 1 || !slices.Equal(reporter.errors, tc.want) {
 				t.Fatalf("%d closes with errors %q, want 1 with %q", closed, reporter.errors, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckOutboundWindowsRejection(t *testing.T) {
+	t.Parallel()
+
+	const reason = "Windows sandboxes run only with network mode NONE in this version"
+	rejection := fmt.Errorf("%w: %s", vmruntime.ErrUnsupported, reason)
+	for _, tc := range []struct {
+		name string
+		vm   vmruntime.VM
+		err  error
+		ok   bool
+	}{
+		{name: "network-mode rejection", err: rejection, ok: true},
+		{name: "successful create"},
+		{name: "VM with the rejection", vm: struct{ vmruntime.VM }{}, err: rejection},
+		{name: "another unsupported failure", err: fmt.Errorf("%w: the Host Compute Service is not available", vmruntime.ErrUnsupported)},
+		{name: "disk size rejection", err: &vmruntime.DiskSizeError{RequiredGiB: 32, RequestedGiB: 1}},
+		{name: "ordinary startup failure", err: errors.New("hcsrt: start the compute system")},
+		{name: "same text without ErrUnsupported", err: errors.New(rejection.Error())},
+		{name: "manager error", err: &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "sandbox VM could not start"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := checkOutboundWindowsRejection(tc.vm, tc.err); (err == nil) != tc.ok {
+				t.Fatalf("checkOutboundWindowsRejection() = %v, want success %v", err, tc.ok)
 			}
 		})
 	}

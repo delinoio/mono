@@ -155,7 +155,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 
 	// OUTBOUND Windows sandboxes and resources below the image minimums are
 	// rejected before any VM starts.
-	if _, err := create("", ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND); err == nil || !strings.Contains(err.Error(), "could not start") {
+	outbound := &ownsandv1.Resources{VcpuCount: vcpus, MemoryMib: mem, DiskGib: diskGiB}
+	if err := checkOutboundWindowsCreate(context.Background(), rt, vmsDir, outbound); err != nil {
 		t.Fatalf("OUTBOUND Windows create: %v", err)
 	}
 	id, _ := uuidv7.NewString()
