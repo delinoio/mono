@@ -4,7 +4,11 @@ package billing_test
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -83,4 +87,47 @@ func (m *testMeter) counter(t *testing.T, name string, attrs ...attribute.KeyVal
 		}
 	}
 	return 0
+}
+
+// TestOutboxGaugeScope covers what the outbox depth and report lag gauges
+// measure and how their HELP text describes it: only rows of a supported
+// meter without a local acknowledgement. An older row of an unsupported meter
+// does not raise the lag.
+func TestOutboxGaugeScope(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(time.Hour))
+	_, client := newFakeAccounts(t)
+	reg := newTestMeter(t)
+	m := f.metering(client, func(o *billing.Options) { o.Metrics = reg })
+	f.seedOutbox(t, org1, unknownMeter, t0.Add(-time.Hour), 1)
+	f.seedOutbox(t, org1, relay, t0, 1)
+	if err := m.RefreshMetrics(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := gauge(t, reg, "ownsand_billing_usage_report_lag"); got != (55 * time.Minute).Seconds() {
+		t.Fatalf("report lag = %v, want the lag of the supported window", got)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reg.reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	help := map[string]string{}
+	for _, scope := range rm.ScopeMetrics {
+		for _, metric := range scope.Metrics {
+			help[metric.Name] = metric.Description
+		}
+	}
+	for name, wants := range map[string][]string{
+		"ownsand_billing_usage_outbox_depth": {"supported (OwnSand) meters", "local acknowledgement"},
+		"ownsand_billing_usage_report_lag": {
+			"supported (OwnSand) meter", "local acknowledgement", "ownsand_billing_usage_outbox_unsupported_depth",
+		},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(help[name], want) {
+				t.Errorf("HELP of %s = %q, want it to contain %q", name, help[name], want)
+			}
+		}
+	}
 }
