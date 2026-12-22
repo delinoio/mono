@@ -3698,6 +3698,19 @@ describe("Tabs", () => {
     );
   });
 
+  test("keeps inactive findable panels out of the vertical tab gap", () => {
+    // A zero-size flex item still adds the parent's gap.
+    const findable = block(
+      '.dui-tabs[data-orientation="vertical"]\n' +
+        '    > .dui-tabs-panel[hidden="until-found"]',
+    );
+    expect(findable).toContain("position: absolute");
+    expect(findable).not.toMatch(/display:\s*none/);
+    expect(block('.dui-tabs[data-orientation="vertical"]')).toContain(
+      "gap: 24px",
+    );
+  });
+
   test("mirrors vertical tabs with logical properties only", () => {
     const tabsRules = css.slice(
       css.indexOf("/* Tabs */"),

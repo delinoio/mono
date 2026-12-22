@@ -73,6 +73,12 @@ func TestValidateResourceLimits(t *testing.T) {
 		{"zero disk", func(r *Resources) { r.DiskGiB = 0 }, "invalid resources.disk_gib: must be greater than zero"},
 		{"negative disk", func(r *Resources) { r.DiskGiB = -1 }, "invalid resources.disk_gib: must be greater than zero"},
 		{"over disk limit", func(r *Resources) { r.DiskGiB = 1048577 }, "invalid resources.disk_gib: must be at most 1048576"},
+		// Two invalid resources: vCPU is reported before memory, and memory
+		// before disk.
+		{"zero vCPU before zero memory", func(r *Resources) { r.VCPUCount, r.MemoryMiB = 0, 0 }, "invalid resources.vcpu_count: must be greater than zero"},
+		{"over vCPU limit before zero memory", func(r *Resources) { r.VCPUCount, r.MemoryMiB = 1025, 0 }, "invalid resources.vcpu_count: must be at most 1024"},
+		{"zero memory before zero disk", func(r *Resources) { r.MemoryMiB, r.DiskGiB = 0, 0 }, "invalid resources.memory_mib: must be greater than zero"},
+		{"over memory limit before zero disk", func(r *Resources) { r.MemoryMiB, r.DiskGiB = 16777217, 0 }, "invalid resources.memory_mib: must be at most 16777216"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := devProfile()
@@ -84,9 +90,55 @@ func TestValidateResourceLimits(t *testing.T) {
 	}
 
 	p := devProfile()
+	p.Resources = Resources{VCPUCount: 1, MemoryMiB: 1, DiskGiB: 1}
+	if err := Validate(p, 0); err != nil {
+		t.Fatalf("Validate() at the resource minima: %v", err)
+	}
 	p.Resources = Resources{VCPUCount: 1024, MemoryMiB: 16777216, DiskGiB: 1048576}
 	if err := Validate(p, 0); err != nil {
 		t.Fatalf("Validate() at the resource limits: %v", err)
+	}
+}
+
+// TestValidateDurationBoundaries uses millisecond offsets, so a comparison
+// that truncates a duration to whole seconds fails.
+func TestValidateDurationBoundaries(t *testing.T) {
+	const (
+		waitErr      = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 24h0m0s"
+		codexWaitErr = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 5m0s"
+		ttlErr       = "invalid_argument: invalid ttl: invalid max_ttl: must be at most 7 days"
+	)
+	codexRules := Rules{CodexGuestOSes: []sandrunv1.GuestOs{linux}}
+	for _, tc := range []struct {
+		name   string
+		codex  bool
+		mutate func(*Profile)
+		// wantErr is empty for an accepted row.
+		wantErr string
+	}{
+		{"1ms queue wait", false, func(p *Profile) { p.MaxQueueWait = time.Millisecond }, ""},
+		{"queue wait 1ms over a day", false, func(p *Profile) { p.MaxQueueWait = 24*time.Hour + time.Millisecond }, waitErr},
+		{"Codex queue wait 1ms over 5 minutes", true, func(p *Profile) { p.MaxQueueWait = 5*time.Minute + time.Millisecond }, codexWaitErr},
+		{"max ttl of 7 days", false, func(p *Profile) { p.MaxTTL = 7 * 24 * time.Hour }, ""},
+		{"max ttl 1ms over 7 days", false, func(p *Profile) { p.MaxTTL = 7*24*time.Hour + time.Millisecond }, ttlErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, rules, vendor := devProfile(), DefaultRules(), sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED
+			if tc.codex {
+				p, rules, vendor = agentProfile(linux), codexRules, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+			}
+			tc.mutate(p)
+			err := rules.Validate(p, vendor)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("Validate() = %v, want %s", err, tc.wantErr)
+			}
+		})
 	}
 }
 

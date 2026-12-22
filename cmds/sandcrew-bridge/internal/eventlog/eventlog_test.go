@@ -23,6 +23,23 @@ func accepted(id string) *sandcrewv1.BridgeEvent {
 	return &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}
 }
 
+// closeOnCleanup registers a cleanup that closes the log when the test ends,
+// including after a fatal assertion. Windows cannot delete the TempDir while
+// the log file is open. The returned function closes the log once and returns
+// its result, so a test keeps its explicit close and error assertion while the
+// cleanup does not close the handle a second time.
+func closeOnCleanup(t *testing.T, log *Log) func() error {
+	t.Helper()
+	var once sync.Once
+	var err error
+	closeOnce := func() error {
+		once.Do(func() { err = log.Close() })
+		return err
+	}
+	t.Cleanup(func() { _ = closeOnce() })
+	return closeOnce
+}
+
 func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
@@ -30,26 +47,28 @@ func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog := closeOnCleanup(t, log)
 	// Enough events that the offset gains digits.
 	for i := range 120 {
 		if err := log.Append(accepted(strings.Repeat("x", i))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := log.Close(); err != nil {
+	if err := closeLog(); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(path, Options{Stdout: &stdout})
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeReopened := closeOnCleanup(t, reopened)
 	if reopened.LastSequence() != 120 || !reopened.HasInput(strings.Repeat("x", 7)) || reopened.HasInput("other") {
 		t.Fatalf("recovered sequence %d", reopened.LastSequence())
 	}
 	if err := reopened.Append(accepted("after")); err != nil {
 		t.Fatal(err)
 	}
-	reopened.Close()
+	closeReopened()
 	data, _ := os.ReadFile(path)
 	if !bytes.Equal(data, stdout.Bytes()) {
 		t.Fatal("stdout and the log differ")
@@ -112,10 +131,11 @@ func TestPartialLastLineIsTerminated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog := closeOnCleanup(t, log)
 	if err := log.Append(accepted("a")); err != nil {
 		t.Fatal(err)
 	}
-	log.Close()
+	closeLog()
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"sequence":"2","inpu`)
 	f.Close()
@@ -124,10 +144,11 @@ func TestPartialLastLineIsTerminated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog = closeOnCleanup(t, log)
 	if err := log.Append(accepted("b")); err != nil {
 		t.Fatal(err)
 	}
-	log.Close()
+	closeLog()
 	data, _ := os.ReadFile(path)
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	if len(lines) != 3 || lines[1] != `{"sequence":"2","inpu` {
@@ -145,10 +166,11 @@ func TestCompleteLastEventWithoutNewlineCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog := closeOnCleanup(t, log)
 	if err := log.Append(accepted("a")); err != nil {
 		t.Fatal(err)
 	}
-	log.Close()
+	closeLog()
 	// An interrupted append wrote the whole event but not its newline.
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"sequence":"2","inputAccepted":{"inputId":"b"}}`)
@@ -158,6 +180,7 @@ func TestCompleteLastEventWithoutNewlineCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog = closeOnCleanup(t, log)
 	if got := log.LastSequence(); got != 2 {
 		t.Fatalf("LastSequence() = %d, want 2", got)
 	}
@@ -167,7 +190,7 @@ func TestCompleteLastEventWithoutNewlineCounts(t *testing.T) {
 	if err := log.Append(accepted("c")); err != nil {
 		t.Fatal(err)
 	}
-	log.Close()
+	closeLog()
 	data, _ := os.ReadFile(path)
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	if len(lines) != 3 {
@@ -285,6 +308,7 @@ func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeLog := closeOnCleanup(t, log)
 	exit := &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentExited{AgentExited: &sandcrewv1.AgentExited{}}}
 	if err := log.Append(exit); err != nil {
 		t.Fatal(err)
@@ -299,7 +323,7 @@ func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
 	if err := log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := log.Close(); err != nil {
+	if err := closeLog(); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -313,7 +337,7 @@ func TestAgentExitedSealsBothOutputsUntilReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	closeOnCleanup(t, reopened)
 	if err := reopened.Append(accepted("reopened")); err != nil {
 		t.Fatal(err)
 	}

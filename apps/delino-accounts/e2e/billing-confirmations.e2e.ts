@@ -1129,6 +1129,85 @@ describe("subscription checkout launch", () => {
     });
   });
 
+  for (const scenario of [
+    "rearming before the release",
+    "waiting before rearming",
+  ] as const) {
+    test(`settles a held credit read when ${scenario}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open(`${FIXTURE}?checkout=response`);
+      await expect(
+        screen.getByRole("button", "Start subscription"),
+      ).toBeEnabled();
+      const balanceReads = () =>
+        browser.evaluate(
+          () => window.billingConfirmations.checkoutState().balanceReads,
+        );
+      const readsBefore = await balanceReads();
+      await browser.evaluate(async (scenario) => {
+        const fixture = window.billingConfirmations;
+        fixture.holdBalanceReads();
+        let started: Promise<void> | undefined;
+        if (scenario === "waiting before rearming") {
+          started = fixture.waitForHeldBalanceRead();
+          fixture.holdBalanceReads();
+        }
+        [...document.querySelectorAll("button")]
+          .find(
+            (button) => button.textContent?.trim() === "Start subscription",
+          )!
+          .click();
+        await fixture.waitForStartResponse();
+        fixture.releaseStartResponse();
+        await (started ?? fixture.waitForHeldBalanceRead());
+        return null;
+      }, scenario);
+      // A held read does not reach the fake API until its release.
+      expect(await balanceReads()).toBe(readsBefore);
+      await browser.evaluate((scenario) => {
+        if (scenario === "rearming before the release") {
+          window.billingConfirmations.holdBalanceReads();
+        }
+        window.billingConfirmations.releaseBalanceReads();
+        return null;
+      }, scenario);
+      await expect.poll(balanceReads).toBeGreaterThan(readsBefore);
+    });
+  }
+
+  test("holds a rejected start response until its release", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=response`);
+    const start = screen.getByRole("button", "Start subscription");
+    const error = screen.getByText(/Delino Accounts is not available/);
+    await expect(start).toBeEnabled();
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextSubscriptionStart();
+      return null;
+    });
+    await start.click();
+    await browser.evaluate(() =>
+      window.billingConfirmations.waitForStartResponse().then(() => null),
+    );
+    await expect(start).toBeDisabled();
+    await expect(error).toHaveCount(0);
+
+    await browser.evaluate(() => {
+      window.billingConfirmations.releaseStartResponse();
+      return null;
+    });
+    // The app shows this message for the injected `Unavailable` error.
+    await expect(error).toBeVisible();
+    await expect(start).toBeEnabled();
+    await app.screenshot("checkout-held-request-rejected");
+  });
+
   for (const [locale, language, delay] of [
     ["ko", "한국어", "the start request"],
     ["en", "English", "none"],

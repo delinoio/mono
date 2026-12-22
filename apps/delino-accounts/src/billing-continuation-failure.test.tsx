@@ -188,7 +188,13 @@ async function openList(
   {
     rolloverUsageMonth = false,
     queryClient,
-  }: { rolloverUsageMonth?: boolean; queryClient?: QueryClient } = {},
+    arm,
+  }: {
+    rolloverUsageMonth?: boolean;
+    queryClient?: QueryClient;
+    /** Runs on the fake API before the page renders and reads the first page. */
+    arm?: (api: FakeApi) => void;
+  } = {},
 ) {
   const usageMonth =
     entry.method === "ListUsageSummary" ? USAGE_MONTH : undefined;
@@ -197,6 +203,7 @@ async function openList(
   }
   const api = createFakeApi({ usageMonth });
   api.userId = OWNER;
+  arm?.(api);
   const expectedRows = entry.seed(accountOf(api));
   let releaseUsageResponse!: () => void;
   if (rolloverUsageMonth) {
@@ -320,12 +327,52 @@ for (const entry of lists) {
   });
 }
 
+/**
+ * A different opaque token for the same position. The fake reads the offset
+ * token `p<offset>` as a number, so a leading zero changes the string and not
+ * the offset. It decodes a tuple cursor (the ledger) as base64url JSON and
+ * ignores keys that it does not know, so an extra key changes the string and
+ * not the position. Both tokens stay valid for the fake.
+ */
+function alternateToken(token: string): string {
+  if (/^p\d+$/.test(token)) return `p0${token.slice(1)}`;
+  const decoded = JSON.parse(
+    atob(token.replace(/-/g, "+").replace(/_/g, "/")),
+  ) as Record<string, unknown>;
+  return btoa(JSON.stringify({ ...decoded, refresh: 1 }))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
 for (const entry of lists) {
   describe(`${entry.name}: a paused refresh`, () => {
     test("holds the button back until the refresh finishes, then reads on with the refreshed token", async () => {
       const queryClient = createQueryClient();
+      // The first read of the first page returns the token unchanged. Every
+      // later read of the first page returns another token for the same
+      // position, so that the token of the next request shows which response
+      // supplied it.
+      let cachedToken: string | undefined;
+      let refreshedToken: string | undefined;
+      let firstPageReads = 0;
       const { api, expectedRows } = await openList(entry, undefined, {
         queryClient,
+        arm(armed) {
+          armed.listNextToken.set(
+            entry.method as "ListInvoices",
+            (requestToken, token) => {
+              if (requestToken !== "" || token === "") return token;
+              firstPageReads += 1;
+              if (firstPageReads === 1) {
+                cachedToken = token;
+                return token;
+              }
+              refreshedToken = alternateToken(token);
+              return refreshedToken;
+            },
+          );
+        },
       });
       const firstPageRequests = pageTokens(api, entry.method);
       expect(firstPageRequests).toEqual([""]);
@@ -364,9 +411,16 @@ for (const entry of lists) {
         expect(rowCount(entry.list)).toBe(expectedRows.length),
       );
       const tokens = pageTokens(api, entry.method);
-      // The token is opaque; a continuation sends a nonempty one.
-      expect(tokens.at(-1)).toEqual(expect.any(String));
-      expect(tokens.at(-1)).not.toBe("");
+      // The first page was read twice: at the first render and by the resumed
+      // refresh. The refresh returned another token for the same position.
+      expect(firstPageReads).toBe(2);
+      expect(cachedToken).toEqual(expect.any(String));
+      expect(refreshedToken).toEqual(expect.any(String));
+      expect(refreshedToken).not.toBe(cachedToken);
+      // The next request sends exactly the refreshed token, not the cached
+      // one. The rows below still match, so only the token tells them apart.
+      expect(tokens).toEqual(["", "", refreshedToken]);
+      expect(tokens.at(-1)).not.toBe(cachedToken);
       expect(entry.readRowIdentities()).toEqual(expectedRows);
     });
   });

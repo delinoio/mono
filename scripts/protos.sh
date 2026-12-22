@@ -436,12 +436,16 @@ generate() {
   for schemas in "${targets[@]}"; do
     publication_targets+=("$schemas")
     if ! replace_bindings "$tmp/$schemas"; then
+      # Ignore further signals, as cleanup does, because an interrupted restore
+      # would leave the same partly replaced files. publication_active stays 1
+      # until the restore ends, so a stop before this line still restores.
+      trap '' HUP INT TERM
       echo "protos: cannot write the generated bindings; restoring the committed bindings" >&2
-      # The rollback below is the restore, so the EXIT trap must not repeat it.
-      publication_active=0
       if ! rollback_publication; then
         retain_publication_backup
       fi
+      # The restore ran here, so the EXIT trap must not repeat it.
+      publication_active=0
       exit 1
     fi
   done

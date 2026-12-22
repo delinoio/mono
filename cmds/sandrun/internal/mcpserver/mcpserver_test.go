@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -251,17 +252,6 @@ func TestWaitLimit(t *testing.T) {
 		t.Fatalf("wait_seconds -1 accepted: %q", text)
 	}
 	var r sessionResult
-	args := map[string]any{"session_id": id}
-	for _, wait := range []string{"0", "50", "50.0", "5e1", "50000e-3", "null"} {
-		args["wait_seconds"] = json.RawMessage(wait)
-		if text, isErr := h.call("wait_session", args, &r); isErr || r.Session.State != "running" {
-			t.Errorf("wait_seconds %s = %q %+v", wait, text, r)
-		}
-	}
-	delete(args, "wait_seconds")
-	if text, isErr := h.call("wait_session", args, &r); isErr || r.Session.State != "running" {
-		t.Errorf("omitted wait_seconds = %q %+v", text, r)
-	}
 
 	// A queued session returns its state when the wait passes.
 	h.srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -276,8 +266,77 @@ func TestWaitLimit(t *testing.T) {
 	if _, isErr := h.call("wait_session", map[string]any{"session_id": queued, "wait_seconds": 0}, &r); isErr || r.Session.State != "queued" {
 		t.Fatalf("zero wait = %+v", r)
 	}
-	if waitDur, err := h.server.waitDuration(nil); err != nil || waitDur != MaxWait {
-		t.Fatalf("default wait = %v %v", waitDur, err)
+}
+
+// TestWaitArguments checks which wait each wire value of wait_seconds selects.
+// The fake session stays QUEUED for most of the default wait, so only a call
+// that really waits that long observes RUNNING.
+func TestWaitArguments(t *testing.T) {
+	// The default SDK poll interval is 2 s, so this is the last poll before
+	// the 50 s deadline.
+	const runningAfter = MaxWait - 2*time.Second
+	for _, tc := range []struct {
+		name string
+		// wait is the raw JSON of wait_seconds. Empty omits the argument.
+		wait         string
+		singleLookup bool
+	}{
+		{name: "integer", wait: "50"},
+		{name: "decimal", wait: "50.0"},
+		{name: "scientific", wait: "5e1"},
+		{name: "scientific with negative exponent", wait: "50000e-3"},
+		{name: "null", wait: "null"},
+		{name: "omitted"},
+		{name: "zero", wait: "0", singleLookup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var lookups atomic.Int32
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					lookups.Add(1)
+					state := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+					if time.Since(start) >= runningAfter {
+						state = sandrunv1.RequestState_REQUEST_STATE_RUNNING
+					}
+					return waitSessionResponse("test-session", state)
+				})
+				s := New(Config{Client: func(context.Context) (*sandrun.Client, error) { return c, nil }})
+				defer s.Close()
+				serverTransport, clientTransport := mcp.NewInMemoryTransports()
+				if _, err := s.Connect(t.Context(), serverTransport); err != nil {
+					t.Fatal(err)
+				}
+				session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), clientTransport, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer session.Close()
+
+				args := map[string]any{"session_id": "test-session"}
+				if tc.wait != "" {
+					args["wait_seconds"] = json.RawMessage(tc.wait)
+				}
+				h := &harness{t: t, session: session}
+				var r sessionResult
+				text, isErr := h.call("wait_session", args, &r)
+
+				wantState, wantElapsed := "running", runningAfter
+				wantLookups := int32(runningAfter/(2*time.Second)) + 1
+				if tc.singleLookup {
+					wantState, wantElapsed, wantLookups = "queued", 0, 1
+				}
+				if isErr || r.Session.State != wantState {
+					t.Errorf("wait_session = %q (isError %v) %+v, want state %s", text, isErr, r, wantState)
+				}
+				if got := time.Since(start); got != wantElapsed {
+					t.Errorf("wait_session took %v, want %v", got, wantElapsed)
+				}
+				if got := lookups.Load(); got != wantLookups {
+					t.Errorf("GetDevSession calls = %d, want %d", got, wantLookups)
+				}
+			})
+		})
 	}
 }
 

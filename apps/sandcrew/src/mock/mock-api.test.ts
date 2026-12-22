@@ -549,7 +549,7 @@ test("keeps session list continuations stable when sessions are deleted", async 
   }
 });
 
-test("shortens paused-session deadlines in reads and watches after a retention update", async () => {
+test("shortens or keeps paused-session deadlines in reads and watches after a retention update", async () => {
   const controller = new AbortController();
   rs.useFakeTimers();
   try {
@@ -646,6 +646,25 @@ test("shortens paused-session deadlines in reads and watches after a retention u
     });
     await expect(deadlineInDetail()).resolves.toEqual(deadline);
     await expect(deadlineInList()).resolves.toEqual(deadline);
+
+    // A session that first pauses under unlimited gets no deletion time.
+    const { session: created } = await sessions.createSession({
+      organizationId,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Check continuation",
+    });
+    if (!created) throw new Error("Expected a created session");
+    // Past the turn of the new session and the default pause delay.
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    const { session: paused } = await sessions.getSession({
+      organizationId,
+      sessionId: created.sessionId,
+    });
+    expect(paused?.state).toBe(SessionState.PAUSED);
+    expect(paused?.pausedAt).toBeDefined();
+    expect(paused?.scheduledDeletionTime).toBeUndefined();
+    await expect(deadlineInDetail()).resolves.toEqual(deadline);
   } finally {
     controller.abort();
     rs.useRealTimers();
@@ -1641,6 +1660,126 @@ test("starts no idle timer for a seed that is already paused", async () => {
     rs.useRealTimers();
   }
 });
+
+test.each(["message", "permission answer"] as const)(
+  "finishes the pause before it resumes for a %s accepted while pausing",
+  async (input) => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const abort = new AbortController();
+    try {
+      const stepMs = 10;
+      const delayMs = 10 * 60_000;
+      const sessions = createClient(
+        SessionService,
+        createMockTransport({ agentStepMs: stepMs }),
+      );
+      const organizationId = MOCK_IDS.acme;
+      const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+      const stateOf = async () =>
+        (await sessions.getSession(target)).session?.state;
+      const transcript = async () =>
+        (await sessions.listSessionEvents(target)).events;
+      const permissionRequestId = (await transcript())
+        .flatMap(({ event }) =>
+          event.case === "permissionRequest"
+            ? [event.value.permissionRequestId]
+            : [],
+        )
+        .at(-1)!;
+      const answer = (clientMessageId: string) =>
+        sessions.answerPermission({
+          ...target,
+          clientMessageId,
+          permissionRequestId,
+          optionId: "allow",
+        });
+      // A message runs at once only without an open turn, so settle the
+      // seeded request first and start a new idle period.
+      if (input === "message") {
+        await answer("settle");
+        await rs.advanceTimersByTimeAsync(stepMs);
+      }
+      const submit = () =>
+        input === "message"
+          ? sessions.sendMessage({
+              ...target,
+              clientMessageId: "pausing",
+              text: "while pausing",
+            })
+          : answer("pausing");
+      const deliveries = async () =>
+        (await transcript()).filter(({ event }) =>
+          input === "message"
+            ? event.case === "userMessageChunk" &&
+              event.value.content?.block.case === "text" &&
+              event.value.content.block.value === "while pausing"
+            : event.case === "permissionResponse" &&
+              event.value.permissionRequestId === permissionRequestId,
+        ).length;
+
+      const listWatched: SessionState[] = [];
+      const transcriptWatched: SessionState[] = [];
+      const listWatch = (async () => {
+        for await (const response of sessions.watchSessions(
+          { organizationId },
+          { signal: abort.signal },
+        )) {
+          if (
+            response.event.case === "session" &&
+            response.event.value.sessionId === target.sessionId
+          ) {
+            listWatched.push(response.event.value.state);
+          }
+        }
+      })().catch(() => {});
+      const transcriptWatch = (async () => {
+        for await (const response of sessions.watchSession(target, {
+          signal: abort.signal,
+        })) {
+          if (response.event.case === "session") {
+            transcriptWatched.push(response.event.value.state);
+          }
+        }
+      })().catch(() => {});
+
+      await rs.advanceTimersByTimeAsync(delayMs);
+      expect(await stateOf()).toBe(SessionState.PAUSING);
+
+      const accepted = await submit();
+      expect(accepted.session?.state).toBe(SessionState.PAUSING);
+      expect(await submit()).toEqual(accepted);
+      await expect(sessions.resumeSession(target)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+      });
+      expect(await stateOf()).toBe(SessionState.PAUSING);
+      expect(await deliveries()).toBe(0);
+
+      await rs.advanceTimersByTimeAsync(stepMs);
+      expect(await stateOf()).toBe(SessionState.RESUMING);
+      expect(await deliveries()).toBe(0);
+
+      await rs.advanceTimersByTimeAsync(stepMs * 20);
+      expect(await deliveries()).toBe(1);
+      expect(await submit()).toEqual(accepted);
+      await rs.advanceTimersByTimeAsync(stepMs * 20);
+      expect(await deliveries()).toBe(1);
+      for (const watched of [listWatched, transcriptWatched]) {
+        const pausing = watched.indexOf(SessionState.PAUSING);
+        expect(watched.slice(pausing, pausing + 3)).toEqual([
+          SessionState.PAUSING,
+          SessionState.PAUSED,
+          SessionState.RESUMING,
+        ]);
+      }
+
+      abort.abort();
+      await Promise.all([listWatch, transcriptWatch]);
+    } finally {
+      abort.abort();
+      rs.useRealTimers();
+    }
+  },
+);
 
 test("keeps every accepted message pending while a paused session resumes", async () => {
   rs.useFakeTimers();
@@ -3559,5 +3698,17 @@ test("RestartSessionFromTranscript keeps the vendor of an ended session", async 
   ).rejects.toMatchObject({
     code: Code.FailedPrecondition,
     rawMessage: "the session has not ended",
+  });
+});
+
+test("mock bridge hello announces protocol 1.1", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const { events } = await client.listSessionEvents({
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  });
+  const hello = events.find((event) => event.event.case === "hello");
+  expect(hello?.event.value).toMatchObject({
+    protocolVersion: { major: 1, minor: 1 },
   });
 });

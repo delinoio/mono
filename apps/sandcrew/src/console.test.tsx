@@ -90,7 +90,7 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider, useRouter } from "./router.tsx";
+import { RouterProvider, sessionPath, useRouter } from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
@@ -1237,7 +1237,9 @@ describe("session list", () => {
         token = page.nextPageToken;
       } while (token !== "");
       expect(remaining).not.toContain(firstSessionId);
-      expect(loaded).toHaveLength(remaining.length);
+      expect(loaded.map((link) => link.getAttribute("href")).sort()).toEqual(
+        remaining.map((id) => sessionPath(ACME, id)).sort(),
+      );
     } finally {
       releaseContinuation();
     }
@@ -1248,6 +1250,7 @@ describe("session list", () => {
     const client = createClient(SessionService, base);
     const queryClient = testQueryClient();
     const held = holdResponse();
+    const watchEvent = holdResponse();
     let continuationStarted = false;
     const transport: Transport = {
       ...base,
@@ -1262,6 +1265,21 @@ describe("session list", () => {
         }
         return response;
       },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        // Only the first response arrives before the test releases the rest.
+        return {
+          ...response,
+          message: (async function* () {
+            let delivered = 0;
+            for await (const message of response.message) {
+              if (delivered++ > 0) await watchEvent.promise;
+              yield message;
+            }
+          })(),
+        };
+      },
     };
     const queryKey = createConnectQueryKey({
       schema: SessionService.method.listSessions,
@@ -1269,9 +1287,9 @@ describe("session list", () => {
       transport,
       cardinality: "infinite",
     });
-    const fetchStatus = () =>
-      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
-        .fetchStatus;
+    const listState = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state;
+    const fetchStatus = () => listState()?.fetchStatus;
     try {
       renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
       const list = await screen.findByRole("list", { name: "Sessions" });
@@ -1290,7 +1308,20 @@ describe("session list", () => {
           vendor: AgentVendor.CLAUDE_CODE,
         });
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Control: the change is not delivered yet, so nothing reconciled.
+      await settle();
+      expect(listState()).toMatchObject({
+        isInvalidated: false,
+        fetchStatus: "fetching",
+      });
+      await act(async () => watchEvent.resolve());
+      // The reconciliation met the continuation while it was still held.
+      await waitFor(() =>
+        expect(listState()).toMatchObject({
+          isInvalidated: true,
+          fetchStatus: "fetching",
+        }),
+      );
       await act(async () => held.resolve());
       await waitFor(() => expect(fetchStatus()).toBe("idle"));
       await waitFor(() =>
@@ -1305,6 +1336,7 @@ describe("session list", () => {
         ),
       ).toHaveLength(2);
     } finally {
+      watchEvent.resolve();
       held.resolve();
     }
   });
@@ -1313,6 +1345,7 @@ describe("session list", () => {
     const base = createMockTransport({ singleRowListPages: true });
     const queryClient = testQueryClient();
     const held = holdResponse();
+    const watchResponse = holdResponse();
     let continuationStarted = false;
     let watches = 0;
     const transport: Transport = {
@@ -1335,7 +1368,16 @@ describe("session list", () => {
           if (watches === 1)
             throw new ConnectError("unavailable", Code.Unavailable);
         }
-        return base.stream(method, ...rest);
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        // The replacement responds only when the test releases it.
+        return {
+          ...response,
+          message: (async function* () {
+            await watchResponse.promise;
+            yield* response.message;
+          })(),
+        };
       },
     };
     const queryKey = createConnectQueryKey({
@@ -1344,9 +1386,9 @@ describe("session list", () => {
       transport,
       cardinality: "infinite",
     });
-    const fetchStatus = () =>
-      queryClient.getQueryCache().find({ queryKey, exact: false })?.state
-        .fetchStatus;
+    const listState = () =>
+      queryClient.getQueryCache().find({ queryKey, exact: false })?.state;
+    const fetchStatus = () => listState()?.fetchStatus;
     try {
       renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
       const list = await screen.findByRole("list", { name: "Sessions" });
@@ -1355,11 +1397,23 @@ describe("session list", () => {
 
       await click(screen.getByRole("button", { name: "Show more" }));
       await waitFor(() => expect(continuationStarted).toBe(true));
-      // The replacement stream confirms its subscription while the page loads.
       await waitFor(() => expect(watches).toBeGreaterThan(1), {
         timeout: 5_000,
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Control: the replacement has not responded, so nothing reconciled.
+      await settle();
+      expect(listState()).toMatchObject({
+        isInvalidated: false,
+        fetchStatus: "fetching",
+      });
+      // The replacement stream confirms its subscription while the page loads.
+      await act(async () => watchResponse.resolve());
+      await waitFor(() =>
+        expect(listState()).toMatchObject({
+          isInvalidated: true,
+          fetchStatus: "fetching",
+        }),
+      );
       await act(async () => held.resolve());
       await waitFor(() => expect(fetchStatus()).toBe("idle"));
       await waitFor(() =>
@@ -1370,6 +1424,7 @@ describe("session list", () => {
         ).toHaveLength(2),
       );
     } finally {
+      watchResponse.resolve();
       held.resolve();
     }
   });
@@ -2478,6 +2533,105 @@ describe("new-session form", () => {
           }) as HTMLButtonElement
         ).disabled,
       ).toBe(false);
+    },
+  );
+});
+
+describe("session creation retry identity", () => {
+  const UUID_V7 =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const forms = [
+    {
+      form: "new-session",
+      path: `/orgs/${ACME}/sessions/new`,
+      method: "CreateSession",
+      field: "First message",
+      button: "Start session",
+    },
+    {
+      form: "restart",
+      path: `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`,
+      method: "RestartSessionFromTranscript",
+      field: "First message of the new session",
+      button: "Start new session from transcript",
+    },
+  ];
+
+  test.each(
+    forms.flatMap((form) => [
+      { ...form, failure: "is unavailable" },
+      { ...form, failure: "lacks the session" },
+    ]),
+  )(
+    "the $form form keeps the request ID while the reply $failure",
+    async ({ path, method, field, button, failure }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      let failing = true;
+      const failingTransport: Transport =
+        failure === "is unavailable"
+          ? {
+              ...base,
+              async unary(descriptor, ...rest) {
+                if (descriptor.name === method && failing) {
+                  throw new ConnectError("unavailable", Code.Unavailable);
+                }
+                return base.unary(descriptor, ...rest);
+              },
+            }
+          : {
+              ...base,
+              async unary(descriptor, ...rest) {
+                const response = await base.unary(descriptor, ...rest);
+                if (descriptor.name !== method || !failing) return response;
+                return {
+                  ...response,
+                  message: {
+                    ...(response.message as object),
+                    session: undefined,
+                  },
+                } as never;
+              },
+            };
+      const { transport, calls } = recording(failingTransport);
+      const requests = () =>
+        calls
+          .filter((call) => call.method === method)
+          .map((call) => call.input as { clientRequestId: string });
+      const submit = async (message: string) => {
+        const sent = requests().length;
+        const textbox = await screen.findByRole("textbox", { name: field });
+        await type(textbox, message);
+        const start = screen.getByRole("button", {
+          name: button,
+        }) as HTMLButtonElement;
+        await waitFor(() => expect(start.disabled).toBe(false));
+        await click(start);
+        await waitFor(() => expect(requests()).toHaveLength(sent + 1));
+        await settle();
+      };
+
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await submit("Continue");
+      // A changed draft is another action; the first draft keeps its ID.
+      await submit("Continue with the tests");
+      await submit("Continue");
+      // A newly opened form is a new action, even with the same values.
+      cleanup();
+      failing = false;
+      renderConsole(path, { transport });
+      await submit("Continue");
+      await waitFor(() => expect(window.location.pathname).not.toBe(path));
+
+      const ids = requests().map((request) => request.clientRequestId);
+      expect(ids).toHaveLength(5);
+      for (const id of ids) expect(id).toMatch(UUID_V7);
+      const [first, retry, changed, reverted, fresh] = ids;
+      expect(retry).toBe(first);
+      expect(changed).not.toBe(first);
+      expect(reverted).toBe(first);
+      expect(fresh).not.toBe(first);
+      expect(fresh).not.toBe(changed);
     },
   );
 });
@@ -4395,9 +4549,19 @@ describe("chat view", () => {
   });
 
   test("replaces the composer of an ended session with a restart from the transcript", async () => {
-    const { transport, calls } = recording(
-      createMockTransport({ agentStepMs: 5 }),
-    );
+    const base = createMockTransport({ agentStepMs: 5 });
+    let restartedId: string | undefined;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "RestartSessionFromTranscript") {
+          restartedId = (response.message as { session?: Session }).session
+            ?.sessionId;
+        }
+        return response;
+      },
+    });
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
       transport,
     });
@@ -4427,8 +4591,10 @@ describe("chat view", () => {
       sessionId: MOCK_IDS.endedSession,
       firstMessage: "Continue",
     });
+    await waitFor(() => expect(restartedId).toBeTruthy());
+    expect(restartedId).not.toBe(MOCK_IDS.endedSession);
     await waitFor(() =>
-      expect(window.location.pathname).not.toContain(MOCK_IDS.endedSession),
+      expect(window.location.pathname).toBe(sessionPath(ACME, restartedId!)),
     );
   });
 
