@@ -4,6 +4,7 @@ package linux
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1167,8 +1168,8 @@ func TestBuildKernelWithoutPlatformKeepsRunnableCachedImage(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build failed: %v\n%s", err, out)
 			}
-			if _, err := os.Stat(filepath.Join(b.logs, "docker.pull")); err == nil {
-				t.Fatal("the build pulled although the cached image is native")
+			if err := requireMarkerAbsent(filepath.Join(b.logs, "docker.pull")); err != nil {
+				t.Fatalf("want no pull because the cached image is native: %v", err)
 			}
 			if got := b.dockerArgText(); strings.Contains(got, "--platform") {
 				t.Fatalf("want no platform when none was requested and the image is native, got %q", got)
@@ -1207,11 +1208,45 @@ func TestBuildKernelPassesExplicitPlatformThroughUnchanged(t *testing.T) {
 	if got := b.dockerArgText(); !strings.Contains(got, "--platform linux/arm64 ") {
 		t.Fatalf("want the explicit platform, got %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(b.logs, "docker.pull")); err == nil {
-		t.Fatal("the build pulled although the explicit platform is cached")
+	if err := requireMarkerAbsent(filepath.Join(b.logs, "docker.pull")); err != nil {
+		t.Fatalf("want no pull because the explicit platform is cached: %v", err)
 	}
 	if strings.Contains(out, "using linux/amd64") {
 		t.Fatalf("the wrapper replaced an explicit platform:\n%s", out)
+	}
+}
+
+// requireMarkerAbsent returns nil only when the lookup proves that no file is
+// at path. A lookup that fails for another reason leaves the answer unknown.
+func requireMarkerAbsent(path string) error {
+	_, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err == nil:
+		return fmt.Errorf("the marker %s exists", path)
+	default:
+		return fmt.Errorf("cannot tell whether the marker exists: %w", err)
+	}
+}
+
+func TestRequireMarkerAbsent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present")
+	if err := os.WriteFile(present, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireMarkerAbsent(filepath.Join(dir, "missing")); err != nil {
+		t.Fatalf("an absent marker must pass: %v", err)
+	}
+	if err := requireMarkerAbsent(present); err == nil {
+		t.Fatal("a present marker must fail")
+	}
+	// A path below a regular file fails with an error other than "not exist".
+	err := requireMarkerAbsent(filepath.Join(present, "below"))
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("an inconclusive lookup must fail with its error, got %v", err)
 	}
 }
 
