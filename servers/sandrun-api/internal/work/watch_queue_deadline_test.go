@@ -3,6 +3,8 @@
 package work
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -59,4 +61,36 @@ func TestWatchQueueWriteDeadline(t *testing.T) {
 			t.Errorf("response status = %d, want %d", writer.Code, http.StatusNoContent)
 		}
 	})
+}
+
+// The contexts here carry no rotation timer, so the cases at and after the
+// cutoff model a timer notification that is still pending.
+func TestWatchQueueSendErr(t *testing.T) {
+	t.Parallel()
+	rotateAt := time.Now()
+	live := context.Background()
+	canceled, cancel := context.WithCancel(live)
+	cancel()
+	rotated, cancelRotated := context.WithCancelCause(live)
+	cancelRotated(errWatchQueueRotation)
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		offset time.Duration
+		want   error
+	}{
+		{name: "before the cutoff", ctx: live, offset: -time.Nanosecond},
+		{name: "at the cutoff", ctx: live, want: errWatchQueueRotation},
+		{name: "after the cutoff", ctx: live, offset: time.Second, want: errWatchQueueRotation},
+		{name: "rotation delivered", ctx: rotated, offset: -time.Nanosecond, want: errWatchQueueRotation},
+		{name: "caller canceled before the cutoff", ctx: canceled, offset: -time.Nanosecond},
+		{name: "caller canceled at the cutoff", ctx: canceled, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := watchQueueSendErr(tc.ctx, rotateAt, rotateAt.Add(tc.offset)); !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+				t.Fatalf("send error = %v, want %v", err, tc.want)
+			}
+		})
+	}
 }
