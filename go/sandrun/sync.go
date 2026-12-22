@@ -85,7 +85,9 @@ type SyncResult struct {
 //     paths with size, SHA-256 and mode; a missing or unreadable manifest
 //     counts as empty unless it exceeds the manifest size limit. If the
 //     lock command finds a missing workspace, sync replans against an
-//     empty manifest.
+//     empty manifest. Sync ignores a manifest path that is not a relative
+//     path on the guest; for a Windows guest, such paths include every
+//     path that the Windows rules of step 5 reject.
 //  3. New and changed files and selected pending updates are uploaded.
 //     Manifest paths no longer listed are deleted. Guest files that are
 //     not in the manifest stay, except regular files that an unsuccessful
@@ -710,9 +712,13 @@ func (c *Client) readManifest(ctx context.Context, s *sandrunv1.DevSession, mani
 			return manifest{}, err
 		}
 		c.logger.DebugContext(ctx, "sandrun sync manifest counts as empty", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-		return parseManifest(nil), nil
+		b.Reset()
 	}
-	return parseManifest(b.Bytes()), nil
+	m, dropped := parseManifest(b.Bytes(), s.GetGuestOs())
+	if dropped > 0 {
+		c.logger.DebugContext(ctx, "sandrun sync ignored invalid manifest paths", "dev_session_id", s.GetDevSessionId(), "paths", dropped)
+	}
+	return m, nil
 }
 
 // Pending updates use NUL-separated workspace-relative paths on every OS.
@@ -737,7 +743,7 @@ func (c *Client) readPendingUpdates(ctx context.Context, s *sandrunv1.DevSession
 	}
 	for name := range bytes.SplitSeq(body[:len(body)-1], []byte{0}) {
 		rel := string(name)
-		if !validRelPath(rel) {
+		if !validGuestRelPath(rel, s.GetGuestOs()) {
 			return nil, localError(connect.CodeFailedPrecondition, errors.New("invalid path in sync pending update list"))
 		}
 		pending[rel] = struct{}{}

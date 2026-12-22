@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,57 +29,68 @@ func assertNoOpenState(t *testing.T, c *Conn, grant string) {
 // queue (the decision between the first check and the final admission). The
 // check must run only after the wait, reject the stream, and leave no stream
 // open frame, stream close frame, stream slot or outbound token behind.
+// It runs in a synctest bubble so that synctest.Wait returns only when the
+// Open is durably blocked on the full queue: a check that runs before that
+// wait has already run by then.
 func TestOpenAdmissionRechecksAfterWaitingForQueueRoom(t *testing.T) {
-	c := NewConn(context.Background(), "device", 1, testLimits)
-	filler := fillOutbound(c)
-	var rejecting atomic.Bool
-	var calls atomic.Int32
-	ctx, cancel := context.WithCancel(context.Background())
-	var workers openWorkers
-	cleanupOpenWorkers(t, &workers, c, cancel)
-	result := make(chan openResult, 1)
-	workers.wg.Add(1)
-	go func() {
-		defer workers.wg.Done()
-		s, err := c.Open(ctx, "grant", "sandbox", WithAdmission(func(context.Context) error {
-			calls.Add(1)
-			if rejecting.Load() {
-				return errTestAdmission
-			}
-			return nil
-		}))
-		result <- openResult{s, err}
-	}()
-	waitStreams(t, c, 1)
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("admission check ran %d times while the Open waits for queue room, want 0", got)
-	}
-	// The billing state changes while the Open waits; then room appears.
-	rejecting.Store(true)
-	for i := 0; i < filler; i++ {
-		takeOut(c)
-	}
-	r := waitOpen(t, result, time.Second)
-	var ae *AdmissionError
-	if r.s != nil || !errors.As(r.err, &ae) || !errors.Is(r.err, errTestAdmission) {
-		t.Fatalf("Open = %v, %v, want nil and an AdmissionError that wraps the check error", r.s, r.err)
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("admission check ran %d times, want 1", got)
-	}
-	assertNoOpenState(t, c, "grant")
+	synctest.Test(t, func(t *testing.T) {
+		c := NewConn(context.Background(), "device", 1, testLimits)
+		filler := fillOutbound(c)
+		var rejecting atomic.Bool
+		var calls atomic.Int32
+		ctx, cancel := context.WithCancel(context.Background())
+		var workers openWorkers
+		cleanupOpenWorkers(t, &workers, c, cancel)
+		result := make(chan openResult, 1)
+		workers.wg.Add(1)
+		go func() {
+			defer workers.wg.Done()
+			s, err := c.Open(ctx, "grant", "sandbox", WithAdmission(func(context.Context) error {
+				calls.Add(1)
+				if rejecting.Load() {
+					return errTestAdmission
+				}
+				return nil
+			}))
+			result <- openResult{s, err}
+		}()
+		synctest.Wait()
+		if got := c.StreamCount(); got != 1 {
+			t.Fatalf("StreamCount while the Open waits for queue room = %d, want 1", got)
+		}
+		if len(c.slots) != cap(c.slots) || len(result) != 0 {
+			t.Fatalf("Open does not wait for queue room: slots=%d/%d results=%d", len(c.slots), cap(c.slots), len(result))
+		}
+		if got := calls.Load(); got != 0 {
+			t.Fatalf("admission check ran %d times while the Open waits for queue room, want 0", got)
+		}
+		// The billing state changes while the Open waits; then room appears.
+		rejecting.Store(true)
+		for i := 0; i < filler; i++ {
+			takeOut(c)
+		}
+		r := waitOpen(t, result, time.Second)
+		var ae *AdmissionError
+		if r.s != nil || !errors.As(r.err, &ae) || !errors.Is(r.err, errTestAdmission) {
+			t.Fatalf("Open = %v, %v, want nil and an AdmissionError that wraps the check error", r.s, r.err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("admission check ran %d times, want 1", got)
+		}
+		assertNoOpenState(t, c, "grant")
 
-	// The rejected stream_id stays used, and the connection admits again.
-	s, err := c.Open(context.Background(), "grant", "sandbox")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.ID != 2 {
-		t.Fatalf("stream ID after a rejected Open = %d, want 2", s.ID)
-	}
-	if f := takeOut(c); f.GetRelayStreamOpen() == nil || f.GetStreamId() != 2 {
-		t.Fatalf("first queued frame = %v, want the stream open of stream 2 and no frame of the rejected stream", f)
-	}
+		// The rejected stream_id stays used, and the connection admits again.
+		s, err := c.Open(context.Background(), "grant", "sandbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.ID != 2 {
+			t.Fatalf("stream ID after a rejected Open = %d, want 2", s.ID)
+		}
+		if f := takeOut(c); f.GetRelayStreamOpen() == nil || f.GetStreamId() != 2 {
+			t.Fatalf("first queued frame = %v, want the stream open of stream 2 and no frame of the rejected stream", f)
+		}
+	})
 }
 
 // TestOpenAdmissionRejectionKeepsOpenStreams checks that a rejected admission
