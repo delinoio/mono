@@ -552,21 +552,24 @@ type errRow struct{ err error }
 
 func (r errRow) Scan(...any) error { return r.err }
 
-// setupHolderBackends counts the backends that the holder setup of a test
-// opened, by application name.
-func setupHolderBackends(t *testing.T, env *testenv.Env, applicationName string) int {
+// waitForNoSetupHolderBackends waits until no backend with the application name
+// remains. The release function closes the connection, but pgx sends Terminate
+// and closes the socket without waiting for the server backend to exit, so one
+// immediate count can still see the backend of a released holder. A backend
+// that is still there when the observation deadline ends is a leak.
+func waitForNoSetupHolderBackends(t *testing.T, env *testenv.Env, applicationName string) {
 	t.Helper()
-	var n int
-	if err := env.DB.Pool.QueryRow(t.Context(),
-		`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`,
-		applicationName).Scan(&n); err != nil {
-		t.Fatalf("count the holder setup backends: %v", err)
+	observation := "observe the holder setup backends of " + applicationName + " (expected 0)"
+	const query = `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`
+	err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, observation, query,
+		func(remaining int) (bool, error) { return remaining == 0, nil }, applicationName)
+	if err != nil {
+		t.Fatalf("a holder backend remains after the setup failure: %v", err)
 	}
-	return n
 }
 
 // openNamedHolder opens the holder like holdAccountLock does, on a connection
-// that setupHolderBackends can find, and wraps the transaction with wrap.
+// that waitForNoSetupHolderBackends can find, and wraps the transaction with wrap.
 func openNamedHolder(env *testenv.Env, applicationName string, wrap func(pgx.Tx) holderSetupTx) openHolderFunc {
 	return func(ctx context.Context) (holderSetupTx, func(), error) {
 		config := env.DB.Pool.Config().ConnConfig.Copy()
@@ -638,9 +641,7 @@ func TestHoldAccountLockSetupFailureStages(t *testing.T) {
 			if failed.commitErr != nil {
 				t.Fatalf("rollback error = %v", failed.commitErr)
 			}
-			if n := setupHolderBackends(t, env, applicationName); n != 0 {
-				t.Fatalf("%d holder backends remain after the setup failure, want 0", n)
-			}
+			waitForNoSetupHolderBackends(t, env, applicationName)
 			requireAccountRowFree(t, env, accountID)
 		})
 	}
