@@ -328,6 +328,49 @@ func TestReadInheritedMarkerOutlastsAnAgentHeldCall(t *testing.T) {
 	requireResumeAborted(t, second, "held", src)
 }
 
+// A call that starts while a sweep removes an expired inherited marker waits
+// for the removal, so it never finds a marker that the sweep then deletes.
+func TestReadWaitsForInheritedMarkerRemoval(t *testing.T) {
+	t.Parallel()
+	r := newRestartableReads(t)
+	src := filepath.Join(t.TempDir(), "data")
+	writeVersion(t, src, "version-a")
+	seed := r.start()
+	seed.close(readCloseGrace)
+	r.seedMarker(seed, "due", []byte{markerStateIdle}, 0)
+
+	writeVersion(t, src, "version-b")
+	m := r.start()
+	gate := newMarkerGate(t)
+	m.removeMarker = func(path string) error {
+		gate.block("remove", path)
+		return os.Remove(path)
+	}
+	r.clock.Advance(inheritedMarkerRetention)
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		m.sweep(r.clock.Now())
+	}()
+	gate.waitStarted(t)
+
+	e, err := m.begin("due", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.ready:
+		t.Fatalf("the call did not wait for the marker removal: %v", e.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	gate.release()
+	waitClosed(t, e.ready)
+	waitClosed(t, swept)
+	requireSnapshotOf(t, e, "version-b")
+	requireMarker(t, m, "due", true)
+	m.end("due", e)
+}
+
 // Markers of the previous helper version are empty. They are supported like the
 // others: kept at start and removed after the inherited retention.
 func TestReadEmptyMarkerOfThePreviousVersionExpiresAfterStart(t *testing.T) {

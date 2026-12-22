@@ -125,8 +125,11 @@ type readManager struct {
 	// with the time from which its retention counts (see
 	// inheritedMarkerRetention). Guarded by mu.
 	inherited map[string]time.Time
-	entries   map[string]*readEntry
-	expired   map[string]time.Time
+	// removing holds a channel for each inherited marker path that a sweep
+	// reserved for removal, closed when the removal ends. Guarded by mu.
+	removing map[string]chan struct{}
+	entries  map[string]*readEntry
+	expired  map[string]time.Time
 	// pending tracks queued, active and failed removals independently of
 	// expired. After the read entry is gone, each sweep retries failed
 	// removals. Guarded by mu.
@@ -223,6 +226,7 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 		dir:         dir,
 		idDir:       idDir,
 		inherited:   inheritReadIDMarkers(idDir, now(), logger),
+		removing:    map[string]chan struct{}{},
 		entries:     map[string]*readEntry{},
 		expired:     map[string]time.Time{},
 		pending:     map[string]*readRemoval{},
@@ -363,7 +367,9 @@ func (m *readManager) markerOpsClosed() bool {
 // settleMarkerRemoval finishes the marker removal that expiry queued for
 // readID before the marker lookup, so that a read_id which expired and was
 // forgotten starts a fresh snapshot instead of failing with aborted because
-// the marker worker is behind. It runs in the preparation worker, off the call
+// the marker worker is behind. It also waits for a sweep that removes the
+// inherited marker of readID, so that no call finds a marker that is about to
+// disappear: the call would fail with aborted and then lose its marker. It runs in the preparation worker, off the call
 // path, and ends early with unavailable when the manager closes.
 func (m *readManager) settleMarkerRemoval(readID string) error {
 	m.mu.Lock()
@@ -377,13 +383,17 @@ func (m *readManager) settleMarkerRemoval(readID string) error {
 		delete(m.markerQueue, readID)
 	}
 	running := m.markerBusy[readID]
+	removing := m.removing[m.readIDMarker(readID)]
 	m.mu.Unlock()
 	if queued {
 		m.deleteReadIDMarker(readID)
 	}
-	if running != nil {
+	for _, done := range [...]chan struct{}{running, removing} {
+		if done == nil {
+			continue
+		}
 		select {
-		case <-running:
+		case <-done:
 		case <-m.stop:
 			return errReadsClosed()
 		}
@@ -548,8 +558,11 @@ func inheritReadIDMarkers(dir string, now time.Time, logger *slog.Logger) map[st
 
 // dueInheritedLocked takes the inherited markers whose retention has passed at
 // now out of m.inherited and returns their paths. A marker of a read_id with an
-// entry stays: a call for it is checking the marker. The caller holds m.mu and
-// removes the files without it. A removal that fails is left to the next start.
+// entry stays: a call for it is checking the marker. It reserves each returned
+// path in m.removing, so that a call that starts later waits for the removal
+// (see settleMarkerRemoval). The caller holds m.mu, and passes every returned
+// path to removeInheritedMarker without it. A removal that fails is left to the
+// next start.
 func (m *readManager) dueInheritedLocked(now time.Time) []string {
 	if len(m.inherited) == 0 {
 		return nil
@@ -563,15 +576,23 @@ func (m *readManager) dueInheritedLocked(now time.Time) []string {
 		if !held[path] && now.Sub(since) >= inheritedMarkerRetention {
 			due = append(due, path)
 			delete(m.inherited, path)
+			m.removing[path] = make(chan struct{})
 		}
 	}
 	return due
 }
 
-// removeInheritedMarker removes one expired inherited marker. It starts no
-// call after close, because a replacement helper can own the state directory.
-// It performs file system calls: never call it with m.mu held.
+// removeInheritedMarker removes one expired inherited marker and ends its
+// reservation. It starts no call after close, because a replacement helper can
+// own the state directory. It performs file system calls: never call it with
+// m.mu held.
 func (m *readManager) removeInheritedMarker(path string) {
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		close(m.removing[path])
+		delete(m.removing, path)
+	}()
 	release, ok := m.admitMarkerOp()
 	if !ok {
 		return
