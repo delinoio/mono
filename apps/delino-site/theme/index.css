@@ -34,6 +34,11 @@
     color-mix(in srgb, var(--rp-c-brand-darker) 35%, transparent);
 }
 
+/* Each line of the headline in `home-hero.tsx` is a block inside the `h1`. */
+.rp-home-hero__subtitle > span {
+  display: block;
+}
+
 /*
  * Dark-mode brand ramp. Rspress paints text directly with --rp-c-brand (active
  * navbar item, heading anchors, search panel, hovered feature cards), and the

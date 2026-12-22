@@ -409,6 +409,43 @@ async function checkNotFoundPages(outDir: string) {
   }
 }
 
+/** Returns the hero headline from the frontmatter of a home page source. */
+async function readHeroHeadline(lang: string) {
+  const page = await readFile(
+    join(appDirectory, "docs", lang, "index.md"),
+    "utf8",
+  );
+  const headline = page.match(/^hero:\n(?: {2}.*\n)*? {2}text: (.+)$/m)?.[1];
+  assert.ok(headline, `docs/${lang}/index.md must set hero.text`);
+  return headline.replace(/^(["'])(.*)\1$/, "$2");
+}
+
+/**
+ * Asserts that the home page of every registered language has one `main`
+ * landmark around the hero and the feature cards, one `h1` that is the
+ * localized hero headline and feature card titles that stay `h2`.
+ */
+async function checkHomeOutline(outDir: string) {
+  for (const lang of languages) {
+    const file = `${homeRoute(lang)}.html`;
+    const html = await readFile(join(outDir, file), "utf8");
+    assert.equal(html.match(/<main\b|\srole="main"/g)?.length, 1, file);
+    const main = html.match(/<main\b[^>]*>([\s\S]*)<\/main>/)?.[1] ?? "";
+    assert.match(main, /\sclass="rp-home-hero[\s"]/, file);
+    assert.match(main, /\sclass="rp-home-feature[\s"]/, file);
+    const headings = [...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/g)].map(
+      (match) => match[1].replace(/<[^>]*>/g, ""),
+    );
+    assert.deepEqual(headings, [await readHeroHeadline(lang)], file);
+    assert.match(main, /<h1\b/, `${file} must keep its h1 in main`);
+    assert.equal(
+      main.match(/<h2\b[^>]*\sclass="rp-home-feature__title"/g)?.length,
+      3,
+      `${file} must keep its feature card titles at level 2`,
+    );
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   await checkNotFoundPages(outDir);
 
@@ -660,6 +697,7 @@ describe("production Markdown discovery", () => {
       await checkMarkdownPreambles(outDir, ["index.md"]);
       await checkSitemap(outDir);
       await checkHomeSiblingLinks(outDir);
+      await checkHomeOutline(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }

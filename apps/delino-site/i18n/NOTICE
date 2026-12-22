@@ -7,7 +7,9 @@ RSPRESS-LICENSE.
 
 The Markdown home layout in ../theme/index.tsx is adapted from the Rspress
 2.1.3 HomeLayout and uses the MIT License in
-RSPRESS-LICENSE.
+RSPRESS-LICENSE. The HTML home layout in the same file and the home hero in
+../theme/home-hero.tsx are adapted from the Rspress 2.1.6 HomeLayout and
+HomeHero and use the same license.
 
 The other catalog entries and the translations of the pages in ../docs are
 licensed under the Apache License, Version 2.0; see the LICENSE-APACHE file at
