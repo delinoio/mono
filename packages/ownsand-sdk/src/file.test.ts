@@ -30,6 +30,7 @@ import {
 import { awaitFirstPull } from "./testing/first-pull.ts";
 import { file, SANDBOX, setup, text } from "./testing/harness.ts";
 import {
+  attemptDisconnectMessage,
   expectTransportInterruption,
   expectWindowExhausted,
 } from "./testing/recovery-assert.ts";
@@ -371,17 +372,20 @@ describe("file read", () => {
       if (call.index === 0) {
         yield file.chunk(0, "a");
       }
-      yield new Disconnect();
+      yield new Disconnect(attemptDisconnectMessage(`ReadFile ${call.index}`));
     });
     const error = await h.clock
       .run(h.client.sandbox(SANDBOX).readFileBytes("/data"))
       .catch((e) => e);
     // The operation ends with the last transport interruption, not with a
     // helper error such as the virtual clock's deadlock.
-    expectTransportInterruption(error);
+    const calls = h.api.callsOf("ReadFile");
+    expectTransportInterruption(
+      error,
+      attemptDisconnectMessage(`ReadFile ${calls.length - 1}`),
+    );
     // Every call ends in a failure and every failure but the last one waits
     // one back-off delay; the last one finds no time left in the window.
-    const calls = h.api.callsOf("ReadFile");
     expectWindowExhausted(h.clock.now(), calls.length - 1);
     const offsets = calls.slice(1).map((c) => (c.request as any).offset);
     expect(new Set(offsets)).toEqual(new Set([1n]));
