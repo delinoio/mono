@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestLateJITRegistrationCleanup(t *testing.T) {
@@ -35,7 +36,9 @@ func TestLateJITRegistrationCleanup(t *testing.T) {
 		{name: "deleted gives up", deleteStatus: http.StatusServiceUnavailable, giveUp: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{})
+			// The gated JIT request keeps one application connection while the test
+			// needs another.
+			w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 

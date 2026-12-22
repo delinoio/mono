@@ -94,7 +94,9 @@ func TestGitHubLabelReuse(t *testing.T) {
 
 func TestGitHubLabelReuseDuringPendingJIT(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	// The gated JIT request keeps one application connection while the test
+	// needs another.
+	w := newGHWorld(t, worldOpts{}, testenv.WithPoolCapacityAtLeast(t, 2))
 	w.link(t, 501, "acme")
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseJIT := sync.OnceFunc(func() { close(release) })
