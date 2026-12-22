@@ -334,11 +334,12 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 			if helpRequested && !a.validateOnly {
 				// The stop leaves the tokens after the group unparsed, but
 				// the help is written only after the later arguments parse.
+				format := a.g.format
 				if err := a.validateHelpTail(fs, positional, args); err != nil {
 					return nil, false, err
 				}
 				if fs.Name() == rootFlagSetName {
-					if err := a.validateHelpCommand(positional, args); err != nil {
+					if err := a.validateHelpCommand(positional, args, format); err != nil {
 						return nil, false, err
 					}
 				}
@@ -442,7 +443,12 @@ var errFlagsValidated = errors.New("flags validated")
 // reads its operands after the subcommand; sandbox exec stops after the
 // sandbox ID and the first word of the guest command, so the guest flags stay
 // unparsed.
-func (a *app) validateHelpCommand(positional, tail []string) error {
+//
+// format is the state of the format flag before validateHelpTail read the
+// tail. validateHelpTail does not know the flags of the command, so it can
+// read the value of one as a format (`--name --format=yaml`). The command
+// reads every format occurrence of the tail again, so it starts from format.
+func (a *app) validateHelpCommand(positional, tail []string, format formatFlag) error {
 	if len(positional) == 0 || len(tail) == 0 || strings.HasPrefix(tail[0], "-") {
 		return nil
 	}
@@ -450,6 +456,7 @@ func (a *app) validateHelpCommand(positional, tail []string) error {
 	if !ok {
 		return nil
 	}
+	a.g.format = format
 	a.validateOnly = true
 	defer func() { a.validateOnly = false }()
 	// The command parses its flags before it uses the context or the

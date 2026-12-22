@@ -338,6 +338,8 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"--help", "org", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
 		{[]string{"--help", "org", "list", "--format", "yaml", "--format", "text"}, `unknown format "yaml"`},
 		{[]string{"--help", "sandbox", "exec", "--format=yaml", "--format=text", "id", "ls"}, `unknown format "yaml"`},
+		// The value of a subcommand flag is not the first unsupported format.
+		{[]string{"--help", "org", "create", "--name", "--format=xml", "--format=yaml"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "--help"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "-h"}, `unknown format "yaml"`},
 		{[]string{"org", "list", "--format=yaml", "--help"}, `unknown format "yaml"`},
@@ -385,6 +387,10 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--help", "--format=json", "--format=text"},
 		{"org", "list", "--help", "--format=text", "--format=json"},
 		{"--help", "org", "list", "--format=json", "--format="},
+		// A subcommand flag value that looks like a format flag is not one.
+		{"--help", "org", "create", "--name", "--format=yaml"},
+		{"--help", "org", "create", "--name", "--format=yaml", "--format=text"},
+		{"--help", "org", "create", "--name", "--format", "--format=text"},
 		{"org", "list", "--format=json", "-h"},
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
