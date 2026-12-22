@@ -65,11 +65,13 @@ func (s *glitchTipServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// clearSentryEnv isolates the Sentry SDK, which reads SENTRY_ENVIRONMENT and
-// SENTRY_RELEASE from the process environment. A set release also keeps the
-// SDK from running git describe to find one.
+// clearSentryEnv isolates the Sentry SDK, which reads SENTRY_ENVIRONMENT,
+// SENTRY_RELEASE and SENTRYGODEBUG from the process environment. A set release
+// also keeps the SDK from running git describe to find one. The debug options
+// httpdump and httptrace of SENTRYGODEBUG replace the repository transport.
 func clearSentryEnv(t *testing.T) {
 	t.Helper()
+	t.Setenv("SENTRYGODEBUG", "")
 	t.Setenv("SENTRY_ENVIRONMENT", "")
 	t.Setenv("SENTRY_RELEASE", "test-release")
 }
