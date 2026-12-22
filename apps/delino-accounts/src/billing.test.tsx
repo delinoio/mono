@@ -1233,12 +1233,27 @@ describe("top-up", () => {
     await settle(60);
     const requests = calls(api, "CreateTopUp");
     expect(requests).toHaveLength(2);
-    expect(requests[0]!.amountUsdMicros).toBe(25_500_000n);
-    expect(requests[0]!.idempotencyKey).toMatch(UUID_V7);
-    expect(requests[1]!.idempotencyKey).toBe(requests[0]!.idempotencyKey);
+    expect(requests[0]).toEqual(
+      expect.objectContaining({
+        billingAccountId: ACCOUNT_ID,
+        amountUsdMicros: 25_500_000n,
+        idempotencyKey: expect.stringMatching(UUID_V7),
+      }),
+    );
+    // The API rejects a reused key with another payload, so a retry must send
+    // the same account, amount and key.
+    expect({
+      billingAccountId: requests[1]!.billingAccountId,
+      amountUsdMicros: requests[1]!.amountUsdMicros,
+      idempotencyKey: requests[1]!.idempotencyKey,
+    }).toEqual({
+      billingAccountId: requests[0]!.billingAccountId,
+      amountUsdMicros: requests[0]!.amountUsdMicros,
+      idempotencyKey: requests[0]!.idempotencyKey,
+    });
     expect(screen.queryByRole("dialog")).toBeNull();
-    // A new top-up gets a new key.
-    await openTopUp();
+    // A new top-up of the same amount gets a new key.
+    await type(await openTopUp(), "25.50");
     await click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Top up",
@@ -1246,7 +1261,8 @@ describe("top-up", () => {
     );
     await settle(60);
     const third = calls(api, "CreateTopUp")[2]!;
-    expect(third.amountUsdMicros).toBe(25_000_000n);
+    expect(third.amountUsdMicros).toBe(25_500_000n);
+    expect(third.idempotencyKey).toMatch(UUID_V7);
     expect(third.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
   });
 });
