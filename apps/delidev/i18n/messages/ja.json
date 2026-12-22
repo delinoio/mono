@@ -1,5 +1,6 @@
 {
   "app.language": "言語",
+  "app.languageFailed": "言語を読み込めませんでした。もう一度お試しください。",
   "appInfo.loading": "アプリ情報を読み込み中…",
   "appInfo.browser": "ブラウザーで実行中です。ランタイムを確認するには、Tauriでアプリを起動してください。",
   "appInfo.failed": "アプリ情報を読み込めませんでした: {message}",

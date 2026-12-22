@@ -1,5 +1,6 @@
 {
   "app.language": "언어",
+  "app.languageFailed": "언어를 불러오지 못했습니다. 다시 시도하세요.",
   "appInfo.loading": "앱 정보 불러오는 중…",
   "appInfo.browser": "브라우저에서 실행 중입니다. 런타임을 확인하려면 Tauri로 앱을 실행하세요.",
   "appInfo.failed": "앱 정보를 불러올 수 없습니다: {message}",
