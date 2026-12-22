@@ -15,13 +15,24 @@ import (
 	"github.com/google/uuid"
 )
 
+// monotonicRunAhead is how far the shared v7 sequence may run ahead of the
+// wall clock. google/uuid derives the sequence from the sub-millisecond part
+// of the clock (3906 steps per millisecond) and, when the clock repeats a
+// value, adds one step to the previous value. A burst of IDs, such as the
+// strictly-increasing tests that run before this one under -shuffle, then
+// moves the timestamp ahead of the clock by about burst/3906 milliseconds.
+// The Windows clock repeats values more often than other platforms, which made
+// a one-millisecond upper bound fail there. One second is far above any burst
+// and still catches a wrong unit (seconds, microseconds or nanoseconds).
+const monotonicRunAhead = time.Second
+
 func TestNewHasVersionVariantAndTime(t *testing.T) {
 	before := time.Now().Add(-time.Millisecond)
 	id, err := New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	after := time.Now().Add(time.Millisecond)
+	after := time.Now().Add(monotonicRunAhead)
 	if id.Version() != 7 {
 		t.Fatalf("version = %d", id.Version())
 	}
