@@ -5,6 +5,7 @@ package fcrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,27 +66,29 @@ func (f *fixture) fakeLaunch(id string, pid int) *fakeChild {
 	v.launch = c.l
 	f.r.observeRetry = time.Millisecond
 	go c.l.supervise(f.r.logger, id, f.r.observeRetry)
-	f.t.Cleanup(func() {
-		// Never leave the reaper blocked after the test.
-		select {
-		case <-c.l.exited:
-			return
-		default:
-		}
-		go func() {
-			for {
-				select {
-				case c.observeResults <- nil:
-				case <-c.l.exited:
-					return
-				case <-time.After(barrierWait):
-					return
-				}
-			}
-		}()
-		c.finish()
-	})
+	// Never leave the reaper blocked after the test.
+	f.t.Cleanup(c.release)
 	return c
+}
+
+// release lets the launch run to its completion from any state: it reports
+// the exit to a reaper that still observes and unblocks the finalization.
+func (c *fakeChild) release() {
+	if closed(c.l.exited) {
+		return
+	}
+	go func() {
+		for {
+			select {
+			case c.observeResults <- nil:
+			case <-c.l.exited:
+				return
+			case <-time.After(barrierWait):
+				return
+			}
+		}
+	}()
+	c.finish()
 }
 
 // exit delivers the observation of the child's exit.
@@ -121,6 +124,57 @@ func recvOrFatal(t *testing.T, ch <-chan struct{}, what string) {
 	case <-ch:
 	case <-time.After(barrierWait):
 		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// errFixtureDeadline marks a call that outlived the fixture's own deadline.
+var errFixtureDeadline = errors.New("fixture deadline passed")
+
+// callBounded runs a call that must return while the fixture still holds a
+// launch. Its limit does not depend on the stop timeout under test: when the
+// limit passes, release lets the launch end so that the call can return.
+func callBounded(limit time.Duration, release func(), call func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(limit):
+	}
+	release()
+	select {
+	case err := <-done:
+		return fmt.Errorf("%w: the call returned only after the release, with error %v", errFixtureDeadline, err)
+	case <-time.After(barrierWait):
+		return fmt.Errorf("%w: the call did not return after the release", errFixtureDeadline)
+	}
+}
+
+// whileHeld returns the result of a call that must give up while the launch
+// of c stays unfinished.
+func (c *fakeChild) whileHeld(t *testing.T, call func() error) error {
+	t.Helper()
+	err := callBounded(barrierWait, c.release, call)
+	if errors.Is(err, errFixtureDeadline) {
+		t.Fatal(err)
+	}
+	return err
+}
+
+// The fixture control: a call that returns only after the launch completed
+// fails at the fixture deadline, and the release completes the launch.
+func TestStopFixtureReleasesABlockedCall(t *testing.T) {
+	f := newFixture(t)
+	c := f.fakeLaunch("sb1", 321)
+	err := callBounded(settle, c.release, func() error {
+		<-c.l.exited
+		return nil
+	})
+	if !errors.Is(err, errFixtureDeadline) || !strings.Contains(err.Error(), "only after the release") {
+		t.Fatalf("blocked call: %v", err)
+	}
+	if !closed(c.l.exited) {
+		t.Fatal("the release did not complete the launch")
 	}
 }
 
@@ -217,7 +271,7 @@ func TestStopAfterReapingCommitDoesNotSignal(t *testing.T) {
 	}
 	c.exit(t)
 	recvOrFatal(t, c.waitCalled, "the destructive wait")
-	err := f.r.stop(c.v)
+	err := c.whileHeld(t, func() error { return f.r.stop(c.v) })
 	if err == nil || !strings.Contains(err.Error(), "did not stop") {
 		t.Fatalf("stop while the finalization is pending: %v", err)
 	}
@@ -287,7 +341,7 @@ func TestDeleteTrackedLaunchKeepsStateUntilExit(t *testing.T) {
 		mu.Unlock()
 		return nil // delivered, but the leader does not end
 	}
-	err := f.r.Delete(context.Background(), "sb1")
+	err := c.whileHeld(t, func() error { return f.r.Delete(context.Background(), "sb1") })
 	if err == nil || !strings.Contains(err.Error(), "did not stop") {
 		t.Fatalf("Delete of an immortal leader: %v", err)
 	}
@@ -352,7 +406,7 @@ func TestObservationErrorsNeitherExitNorReap(t *testing.T) {
 	}
 	push(syscall.ECHILD)
 	f.r.signalGroup = func(int) error { t.Error("signalled with uncertain ownership"); return nil }
-	if err := f.r.stop(c.v); err == nil {
+	if err := c.whileHeld(t, func() error { return f.r.stop(c.v) }); err == nil {
 		t.Fatal("stop succeeded without an observed exit")
 	}
 	if closed(c.l.exited) || c.waits.Load() != 0 {
