@@ -1125,10 +1125,10 @@ const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
- * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device ID: an empty
- * or malformed value is an InvalidArgument error, never a not-found result. A
- * valid ID in either hex case that names no device stays the caller's
- * not-found or empty-result case.
+ * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device or filter
+ * ID: an empty or malformed value is an InvalidArgument error, never a
+ * not-found result. A valid ID in either hex case that names nothing stays the
+ * caller's not-found or empty-result case.
  */
 function requireDeviceId(value: string, field: string): void {
   if (value === "") {
@@ -2536,7 +2536,11 @@ function createMockTransportFor(
       },
       listSnapshots(req) {
         const { org } = membership(req.organizationId);
-        // Stored IDs are canonical lowercase; match filters case-insensitively.
+        // A present filter must be a UUID v7, like the control plane requires;
+        // then match it case-insensitively against canonical lowercase IDs.
+        if (req.sandboxId !== undefined) {
+          requireDeviceId(req.sandboxId, "sandbox_id");
+        }
         const sandboxFilter = req.sandboxId?.toLowerCase();
         if (req.deviceId !== undefined) {
           requireDeviceId(req.deviceId, "device_id");
