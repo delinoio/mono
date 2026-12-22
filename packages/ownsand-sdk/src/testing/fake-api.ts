@@ -458,8 +458,12 @@ export class FakeApi {
           }
         } catch (error) {
           if (readerCancellation.signal.aborted) return;
-          if (!signal.aborted) throw error;
-          controller.error(signal.reason);
+          // Anything else that fails here, such as a message that cannot be
+          // encoded, also ends the body. An errored stream never calls cancel(),
+          // so release the script and the abort observer now. Publish the error
+          // first, because cleanup can cancel the reader or abort the call.
+          controller.error(signal.aborted ? signal.reason : error);
+          detachAbort();
           // return() can wait for a pending next() before it runs cleanup.
           void steps.return(undefined).catch(() => {});
         }
