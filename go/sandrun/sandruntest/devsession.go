@@ -407,8 +407,8 @@ func normalizeTransferID(field, value string) (string, error) {
 	return id.String(), nil
 }
 
-// validateTransferPath rejects a transfer path that sandrun-api rejects before
-// it resolves the path: NUL or invalid UTF-8.
+// validateTransferPath rejects a transfer path or an exec working directory
+// that sandrun-api rejects before it resolves the path: NUL or invalid UTF-8.
 func validateTransferPath(path string) error {
 	if strings.IndexByte(path, 0) >= 0 || !utf8.ValidString(path) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid path: must be valid UTF-8 without NUL"))
@@ -431,6 +431,11 @@ func (d *devSessionService) ExecDevSession(ctx context.Context, req *connect.Req
 	}
 	if command[0] == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid command: the program is required"))
+	}
+	// sandrun-api resolves the working directory after the command checks and
+	// before the timeout check, so the order of the errors matches production.
+	if err := validateTransferPath(req.Msg.GetWorkingDirectory()); err != nil {
+		return err
 	}
 	if timeout := req.Msg.GetTimeout(); timeout != nil && (timeout.CheckValid() != nil || timeout.AsDuration() <= 0) {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid timeout: must be greater than zero"))
