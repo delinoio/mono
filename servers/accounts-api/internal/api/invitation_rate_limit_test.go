@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,6 +267,101 @@ func overlapAtQuotaLock(t *testing.T, env *testenv.Env, lockName, lockPrefix, lo
 	return errs
 }
 
+// runFixtureBatch runs calls concurrent workers and waits for all of them
+// under one deadline that derives from the test context. Every worker gets the
+// batch context, so a stalled RPC is canceled when the deadline expires, when
+// the test ends or when the batch fails. The workers return before the helper
+// does, which keeps the fixture server and the database pool open until no
+// request uses them.
+//
+// name says which batch this is, for example "inviter quota", so a timeout
+// names the stalled batch. The result holds one error per worker. It is
+// returned only after every worker has returned, so the caller can read it
+// without a race. When the deadline expires the error lists the workers that
+// had not returned and the result is nil. stopTimeout bounds how long the
+// helper waits for the workers after it cancels their context; a worker that
+// ignores the cancellation is reported instead of hanging the test binary.
+//
+// A cleanup also cancels the context and waits for the workers, so a test that
+// leaves early (t.Fatal) still returns every request before the fixture
+// cleanup closes the HTTP server and the database pool.
+func runFixtureBatch(t *testing.T, name string, timeout, stopTimeout time.Duration, calls int, call func(batchCtx context.Context, i int) error) ([]error, error) {
+	t.Helper()
+	batchCtx, cancel := context.WithTimeout(t.Context(), timeout)
+	errs := make([]error, calls)
+	returned := make([]atomic.Bool, calls)
+	allReturned := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = call(batchCtx, i)
+			returned[i].Store(true)
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(allReturned)
+	}()
+	// waitForWorkers returns whether every worker returned within stopTimeout.
+	waitForWorkers := func() bool {
+		timer := time.NewTimer(stopTimeout)
+		defer timer.Stop()
+		select {
+		case <-allReturned:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	t.Cleanup(func() {
+		cancel()
+		if !waitForWorkers() {
+			t.Errorf("fixture batch %s: the workers did not return within %s after cleanup canceled their context", name, stopTimeout)
+		}
+	})
+
+	select {
+	case <-allReturned:
+		cancel()
+		return errs, nil
+	case <-batchCtx.Done():
+	}
+	// A batch that finished at the deadline is a result, not a stall.
+	select {
+	case <-allReturned:
+		cancel()
+		return errs, nil
+	default:
+	}
+	cancel()
+	var stalled []int
+	for i := range returned {
+		if !returned[i].Load() {
+			stalled = append(stalled, i)
+		}
+	}
+	reason := context.Cause(batchCtx)
+	if !waitForWorkers() {
+		return nil, fmt.Errorf("%s batch: %d of %d calls did not return within %s (%v) and still had not returned %s after cancellation; calls %v: the calls must pass their context to the RPC",
+			name, len(stalled), calls, timeout, reason, stopTimeout, stalled)
+	}
+	return nil, fmt.Errorf("%s batch: %d of %d calls did not return within %s (%v); calls %v were canceled and returned", name, len(stalled), calls, timeout, reason, stalled)
+}
+
+// runInvitationBurst runs the calls of one invitation burst through
+// runFixtureBatch with the fixture timeout and fails the test with the batch
+// diagnostic when the batch stalls. The result is the error of each call.
+func runInvitationBurst(t *testing.T, name string, calls int, call func(rpcCtx context.Context, i int) error) []error {
+	t.Helper()
+	errs, err := runFixtureBatch(t, name, lockRPCTimeout, fixtureStopTimeout, calls, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return errs
+}
+
 // Concurrent calls of one inviter to different addresses cannot go above the
 // limit, also across billing accounts, which hold different account locks.
 func TestInvitationLimitConcurrentCalls(t *testing.T) {
@@ -292,15 +388,14 @@ func TestInvitationLimitConcurrentCalls(t *testing.T) {
 	}
 	copy(errs, overlapAtQuotaLock(t, env, "inviter quota lock", "invitation_rate_inviter:", owner.ID, staged...))
 
-	var wg sync.WaitGroup
-	for i := len(accounts); i < calls; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = createInvitation(owner, accounts[i%len(accounts)], fmt.Sprintf("guest-%d@example.com", i))
-		}()
-	}
-	wg.Wait()
+	// The burst shares one deadline, and its workers return before the
+	// fixture closes the server and the database pool.
+	burst := runInvitationBurst(t, "inviter quota", calls-len(accounts), func(rpcCtx context.Context, j int) error {
+		i := len(accounts) + j
+		_, err := createInvitationWithContext(rpcCtx, owner, accounts[i%len(accounts)], fmt.Sprintf("guest-%d@example.com", i))
+		return err
+	})
+	copy(errs[len(accounts):], burst)
 	succeeded, limited := 0, 0
 	for _, err := range errs {
 		switch {
@@ -351,15 +446,14 @@ func TestInvitationLimitConcurrentCallsToOneAddress(t *testing.T) {
 	}
 	copy(errs, overlapAtQuotaLock(t, env, "recipient quota lock", "invitation_rate_email:", addr, staged...))
 
-	var wg sync.WaitGroup
-	for i := stagedRequestConns; i < callers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = createInvitation(people[i], accounts[i], addr)
-		}()
-	}
-	wg.Wait()
+	// The burst shares one deadline, and its workers return before the
+	// fixture closes the server and the database pool.
+	burst := runInvitationBurst(t, "recipient quota", callers-stagedRequestConns, func(rpcCtx context.Context, j int) error {
+		i := stagedRequestConns + j
+		_, err := createInvitationWithContext(rpcCtx, people[i], accounts[i], addr)
+		return err
+	})
+	copy(errs[stagedRequestConns:], burst)
 	succeeded := 0
 	for _, err := range errs {
 		switch {
