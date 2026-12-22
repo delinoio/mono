@@ -496,6 +496,14 @@ func TestWatchQueueReconnects(t *testing.T) {
 	srv.WatchEventLimit = 2 // the request and the snapshot end
 
 	t.Run("clean_end", func(t *testing.T) {
+		// This subtest changes the queue rows, so it has its own server.
+		c, srv, org := newTestClient(t, "")
+		addRequest := func(id string) {
+			srv.AddRequest(&sandrunv1.Request{RequestId: id, OrganizationId: org, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED})
+		}
+		addRequest("r1")
+		srv.WatchEventLimit = 2 // the one open request and the snapshot end
+
 		ctx, cancel := context.WithTimeout(t.Context(), timeout)
 		defer cancel()
 		stop := errors.New("stop after clean ends")
@@ -504,11 +512,29 @@ func TestWatchQueueReconnects(t *testing.T) {
 			QueueEventRequest, QueueEventSnapshotComplete, QueueEventGap,
 			QueueEventRequest, QueueEventSnapshotComplete,
 		}
+		calls := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure)
 		var kinds []QueueEventKind
+		var ids []string
 		err := c.WatchQueue(ctx, org, func(ev QueueEvent) error {
 			kinds = append(kinds, ev.Kind)
-			if ev.Kind == QueueEventGap && ev.Err != nil {
-				t.Errorf("gap after a normal end has error %v", ev.Err)
+			switch ev.Kind {
+			case QueueEventRequest:
+				ids = append(ids, ev.Request.GetRequestId())
+			case QueueEventGap:
+				if ev.Err != nil {
+					t.Errorf("gap after a normal end has error %v", ev.Err)
+				}
+				// Each stream delivered its snapshot, so the backoff resets
+				// and every delay is the initial one with jitter.
+				if initial := c.timing.backoffMin; ev.RetryIn < initial-initial/5 || ev.RetryIn > initial {
+					t.Errorf("gap RetryIn = %v, want [%v, %v]", ev.RetryIn, initial-initial/5, initial)
+				}
+				// Replace the open request, so that the next snapshot differs.
+				last := ids[len(ids)-1]
+				if _, err := c.Work().CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{OrganizationId: org, RequestId: last})); err != nil {
+					return fmt.Errorf("cancel request %q: %w", last, err)
+				}
+				addRequest(fmt.Sprintf("r%d", len(ids)+1))
 			}
 			if len(kinds) == len(want) {
 				return stop
@@ -520,6 +546,12 @@ func TestWatchQueueReconnects(t *testing.T) {
 		}
 		if !slices.Equal(kinds, want) {
 			t.Fatalf("events = %v, want %v", kinds, want)
+		}
+		if wantIDs := []string{"r1", "r2", "r3"}; !slices.Equal(ids, wantIDs) {
+			t.Errorf("request IDs = %v, want %v", ids, wantIDs)
+		}
+		if got := srv.Calls(sandrunv1connect.WorkServiceWatchQueueProcedure) - calls; got != 3 {
+			t.Errorf("WatchQueue RPCs = %d, want 3", got)
 		}
 	})
 

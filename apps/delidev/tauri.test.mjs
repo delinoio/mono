@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -166,7 +167,7 @@ if (process.env.DELIDEV_TEST_RUN_HOOK) {
     copyFileSync(source, destination);
   }
 }
-const result = { cli: "stock", args };
+const result = { cli: process.env.DELIDEV_TEST_CLI ?? "stock", args };
 const launcher = process.env.DELIDEV_CEF_NOTICE_DIR
   ? join(process.env.DELIDEV_CEF_NOTICE_DIR, "delidev-cef-notices.cmd")
   : undefined;
@@ -184,8 +185,22 @@ console.log(JSON.stringify(result));
   );
   writeFileSync(
     join(root, "tauri-debian-cli.mjs"),
-    'import { fileURLToPath } from "node:url"; export class CliBuildCancelled extends Error {} export const linuxCefCli = () => fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
+    'import { fileURLToPath } from "node:url"; export class CliBuildCancelled extends Error {} export const patchedCefCli = () => process.platform === "win32" ? process.execPath : fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
   );
+  // A Windows host cannot start the script below without a shell. The fake
+  // Windows CLI is therefore Node, which runs the script that has the name of
+  // the command from the wrapper's working directory.
+  if (platform === "win32") {
+    for (const command of ["build", "bundle"]) {
+      writeFileSync(
+        join(root, command),
+        `process.env.DELIDEV_TEST_CLI = "patched";
+process.argv.splice(2, 0, ${JSON.stringify(command)});
+require(${JSON.stringify(join(npmCli, "tauri.js"))});
+`,
+      );
+    }
+  }
   writeFileSync(
     join(root, "cargo-tauri"),
     '#!/usr/bin/env node\nconsole.log(JSON.stringify({ cli: "patched", args: process.argv.slice(2) }));\n',
@@ -695,7 +710,7 @@ test("selects notice staging for embedded Windows installers", (t) => {
     ["build", "--target", "aarch64-pc-windows-msvc", "--bundles", "msi"],
   ]) {
     const result = run(...args);
-    assert.equal(result.cli, "stock");
+    assert.equal(result.cli, "patched");
     const patch = lastConfig(result);
     // One staging pass serves every selected installer format.
     assert.equal(patch.build.beforeBundleCommand, "delidev-cef-notices.cmd");
@@ -2396,10 +2411,11 @@ test("removes Windows notice staging after taskkill succeeds", (t) => {
 // Install the real Linux CLI builder with offline crates and stub Rust tools.
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
-function coldCacheFixture(t) {
+function coldCacheFixture(t, platform = "linux") {
   // The space in the workspace path keeps the fixture honest: every path the
   // builder and the stubs receive must survive whitespace.
-  const base = fixture(t, process.platform, {
+  const windows = platform === "win32";
+  const base = fixture(t, windows ? platform : process.platform, {
     workspacePrefix: "delidev tauri test-",
     preloads: ["fetch-stub.cjs"],
   });
@@ -2419,12 +2435,16 @@ function coldCacheFixture(t) {
       "src/runtime/mod.rs": `      // CEF is shipped with the app
       Self::Cef | Self::Other => &[GTK],`,
     },
-    "tauri-bundler": Object.fromEntries(
-      ["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
+    "tauri-bundler": Object.fromEntries([
+      ...["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
         `src/bundle/linux/${file}`,
         '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n',
       ]),
-    ),
+      ...["msi", "nsis"].map((format) => [
+        `src/bundle/windows/${format}/mod.rs`,
+        '      "dxil.dll",\n      // ANGLE support\n      "libEGL.dll",\n      "libGLESv2.dll",\n      "vulkan-1.dll",\n',
+      ]),
+    ]),
   };
   mkdirSync(crateDir);
   const hashes = [];
@@ -2472,13 +2492,13 @@ globalThis.fetch = async (url) =>
   mkdirSync(bin);
   writeFileSync(
     join(bin, "rustc"),
-    "#!/bin/sh\necho 'host: x86_64-unknown-linux-gnu'\n",
+    `#!/bin/sh\necho 'host: x86_64-${windows ? "pc-windows-msvc" : "unknown-linux-gnu"}'\n`,
     { mode: 0o755 },
   );
   writeFileSync(
     join(bin, "cargo"),
     `#!/usr/bin/env node
-import { appendFileSync, chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS, FIXTURE_CARGO_PIDS } = process.env;
@@ -2495,7 +2515,15 @@ const build = () => {
   const target = args[args.indexOf("--target") + 1];
   const output = join(args[args.indexOf("--target-dir") + 1], target, "release");
   mkdirSync(output, { recursive: true });
-  const executable = join(output, "cargo-tauri");
+  const suffix = target.includes("-windows-") ? ".exe" : "";
+  const executable = join(output, "cargo-tauri" + suffix);
+  // Keep the Windows copy lists of the override bundler for the test.
+  const paths = args[args.indexOf("--config") + 1];
+  const bundlerDir = JSON.parse(paths.slice(paths.indexOf("[")))[0];
+  for (const format of ["msi", "nsis"]) {
+    const list = join(bundlerDir, "src", "bundle", "windows", format, "mod.rs");
+    appendFileSync(FIXTURE_CARGO_RUNS + "-" + format, readFileSync(list));
+  }
   writeFileSync(executable, '#!/usr/bin/env node\\nconsole.log(JSON.stringify({ cli: "built", args: process.argv.slice(2) }));\\n');
   chmodSync(executable, 0o755);
   appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
@@ -2535,6 +2563,7 @@ if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
   const env = (mode) => ({
     PATH: `${bin}:${process.env.PATH}`,
     XDG_CACHE_HOME: cache,
+    LOCALAPPDATA: cache,
     DELIDEV_TEST_CRATES: crateDir,
     FIXTURE_CARGO_MODE: mode,
     FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
@@ -2730,6 +2759,119 @@ for (const [signal, status] of [
           cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
           1,
         );
+      }
+    },
+  );
+}
+
+// The fake Cargo and rustc are scripts, which a Windows host cannot start
+// without a shell, so the Windows builder runs here with a simulated platform.
+test(
+  "builds the Windows CLI without the ANGLE files once and reuses it",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { invoke, env, cacheEntries, workspace } = coldCacheFixture(
+      t,
+      "win32",
+    );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = invoke(["build", "--bundles", "msi,nsis"], env("build"));
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).cli, "built");
+    }
+    assert.equal(readFileSync(join(workspace, "cargo-runs"), "utf8"), "run\n");
+    for (const format of ["msi", "nsis"]) {
+      assert.equal(
+        readFileSync(join(workspace, `cargo-runs-${format}`), "utf8"),
+        '      "dxil.dll",\n      "vulkan-1.dll",\n',
+      );
+    }
+    // The cache stays short for the MSVC path limit: no host directory and a
+    // shortened hash.
+    const entries = cacheEntries().map((entry) => entry.replaceAll("\\", "/"));
+    assert.equal(
+      entries.filter((entry) =>
+        /^delidev\/tauri-cli\/[0-9a-f]{16}\/cargo-tauri\.exe$/.test(entry),
+      ).length,
+      1,
+    );
+    assert.deepEqual(
+      entries.filter((entry) => /build-/.test(entry)),
+      [],
+    );
+  },
+);
+
+// The preload interrupts the wrapper once Cargo runs, and replaces taskkill
+// with a stand-in. A failing stand-in ends only Cargo and leaves its child.
+for (const fails of [true, false]) {
+  test(
+    `${fails ? "keeps" : "removes"} the Windows CLI build directory when taskkill ${fails ? "fails" : "succeeds"}`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const { root, invoke, env, cacheEntries, pidFile } = coldCacheFixture(
+        t,
+        "win32",
+      );
+      t.after(() => {
+        for (const pid of recordedPids(pidFile)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch (error) {
+            if (error.code !== "ESRCH") throw error;
+          }
+        }
+      });
+      appendFileSync(
+        join(root, "fetch-stub.cjs"),
+        `
+{
+const childProcess = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+const execFile = childProcess.execFile;
+childProcess.execFile = (file, args, options, callback) => {
+  if (file !== "taskkill") return execFile(file, args, options, callback);
+  const pids = JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
+  process.kill(pids.cargoPid, "SIGKILL");
+  if (!${fails}) process.kill(pids.childPid, "SIGKILL");
+  const error = ${fails} ? new Error("taskkill failed") : null;
+  setImmediate(callback, error);
+};
+syncBuiltinESMExports();
+const timer = setInterval(() => {
+  if (!existsSync(${JSON.stringify(pidFile)})) return;
+  try {
+    JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
+  } catch {
+    return;
+  }
+  clearInterval(timer);
+  process.emit("SIGINT", "SIGINT");
+}, 20);
+}
+`,
+      );
+      const result = invoke(["build", "--bundles", "msi"], env("block"));
+      assert.equal(result.status, 130, result.stderr);
+      const entries = cacheEntries().map((entry) =>
+        entry.replaceAll("\\", "/"),
+      );
+      assert.equal(
+        entries.filter((entry) => /\/build-[^/]+$/.test(entry)).length,
+        fails ? 1 : 0,
+      );
+      assert.equal(
+        entries.some((entry) => /[0-9a-f]{16}\/cargo-tauri\.exe$/.test(entry)),
+        false,
+      );
+      if (fails) {
+        assert.match(
+          result.stderr,
+          /build processes ended, because taskkill did not succeed\. Kept the build directory/,
+        );
+      } else {
+        assert.doesNotMatch(result.stderr, /Could not verify/);
       }
     },
   );
