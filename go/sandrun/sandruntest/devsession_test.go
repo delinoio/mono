@@ -1396,6 +1396,18 @@ func TestExecRequestPath(t *testing.T) {
 					t.Fatalf("lookup returned (%q, %v), want the request PATH match", path, err)
 				}
 			})
+			t.Run("empty entry is skipped", func(t *testing.T) {
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"Path": ";" + requestDir, "PATHEXT": pathExt}, requestTool)
+			})
+			t.Run("only empty entries find nothing", func(t *testing.T) {
+				t.Setenv(noCurrentDirectoryEnvKey, "")
+				run(t, tool, map[string]string{"Path": ";", "PATHEXT": pathExt}, "")
+			})
+			t.Run("empty entry without the setting keeps ErrDot", func(t *testing.T) {
+				unsetNoCurrentDir(t)
+				failsWithErrDot(t, map[string]string{"Path": ";" + requestDir, "PATHEXT": pathExt})
+			})
 			t.Run("request setting with a value", func(t *testing.T) {
 				unsetNoCurrentDir(t)
 				run(t, tool, map[string]string{"Path": requestDir, "PATHEXT": pathExt, "NoDefaultCurrentDirectoryInExePath": "1"}, requestTool)
