@@ -29,12 +29,30 @@ const guardTimeout = 30 * time.Second
 type fakeReportTimer struct {
 	fire   chan time.Time
 	resets chan time.Duration
+	// done is the Done channel of the run context. A Reset that the test does
+	// not consume returns when the run is canceled, so cleanup, which joins
+	// the run, cannot stay blocked.
+	done <-chan struct{}
+	// overflow, if not nil, receives when a Reset finds resets full.
+	overflow chan struct{}
 }
 
 func (t *fakeReportTimer) C() <-chan time.Time { return t.fire }
 func (t *fakeReportTimer) Stop() bool          { return true }
 func (t *fakeReportTimer) Reset(d time.Duration) bool {
-	t.resets <- d
+	select {
+	case t.resets <- d:
+		return true
+	default:
+	}
+	select {
+	case t.overflow <- struct{}{}:
+	default:
+	}
+	select {
+	case t.resets <- d:
+	case <-t.done:
+	}
 	return true
 }
 
@@ -70,6 +88,7 @@ func runWithFakeReportTimer(t *testing.T, m *billing.Metering) (*fakeReportTimer
 		return timer
 	})
 	ctx, cancel := context.WithCancel(t.Context())
+	timer.done = ctx.Done()
 	done := make(chan struct{})
 	go func() { m.Run(ctx); close(done) }()
 	stop := func() { cancel(); <-done }
@@ -80,6 +99,37 @@ func runWithFakeReportTimer(t *testing.T, m *billing.Metering) (*fakeReportTimer
 		t.Fatal("timed out waiting for the reporter to create its timer")
 	}
 	return timer, stop
+}
+
+// A test that leaves resets unconsumed, for example after a failed assertion,
+// must still be able to cancel and join the reporter.
+func TestRunStopsWithUnconsumedResets(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0)
+	_, client := newFakeAccounts(t)
+	timing := billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: 2 * time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
+	m := f.metering(client, func(o *billing.Options) {
+		o.Timing = &timing
+		o.Held = func() bool { return false }
+	})
+	timer, stop := runWithFakeReportTimer(t, m)
+	timer.overflow = make(chan struct{}, 1)
+	for range cap(timer.resets) {
+		timer.resets <- 0
+	}
+	timer.Fire(t)
+	select {
+	case <-timer.overflow:
+	case <-time.After(guardTimeout):
+		t.Fatal("timed out waiting for the reset that overflows the channel")
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(guardTimeout):
+		t.Fatal("the reporter did not stop while a reset was unconsumed")
+	}
 }
 
 // A new lease holder reports the due rows that another instance sealed, even

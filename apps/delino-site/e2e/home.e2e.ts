@@ -1793,16 +1793,34 @@ describe("brand colors", () => {
         }
 
         const style = getComputedStyle(button);
+        // The rendered alpha of the label and of every gradient stop also
+        // depends on the button's own opacity and on the opacity of every
+        // ancestor, because each of them composites the whole subtree. The
+        // wordmark check models it the same way.
+        let effectiveOpacity = 1;
+        for (
+          let node: Element | null = button;
+          node;
+          node = node.parentElement
+        ) {
+          effectiveOpacity *= Number(getComputedStyle(node).opacity);
+        }
+        const fade = (color: Rgba) => ({
+          ...color,
+          a: color.a * effectiveOpacity,
+        });
         const label = kit.parse(style.color);
-        const stops = kit.stops(style.backgroundImage);
+        const renderedLabel = fade(label);
+        const stops = kit.stops(style.backgroundImage).map(fade);
         const backing = stops.some((stop) => stop.a < 1)
           ? kit.parse(style.backgroundColor)
           : null;
 
         return {
           label,
+          renderedLabel,
           stops,
-          buttonOpacity: Number(style.opacity),
+          effectiveOpacity,
           buttonTransition: style.transitionProperty,
           buttonShadow: style.boxShadow,
           buttonHovered: button.matches(":hover"),
@@ -1813,7 +1831,10 @@ describe("brand colors", () => {
               : Math.min(
                   ...stops.map((stop) => {
                     const background = backing ? kit.over(stop, backing) : stop;
-                    return kit.ratio(kit.over(label, background), background);
+                    return kit.ratio(
+                      kit.over(renderedLabel, background),
+                      background,
+                    );
                   }),
                 ),
         };
@@ -1822,7 +1843,10 @@ describe("brand colors", () => {
     return {
       ...state,
       label: [label.r, label.g, label.b, label.a].join(","),
-      buttonInteriorLowest: await readHeroButtonInterior(fixtures),
+      buttonInteriorLowest: await readHeroButtonInterior(
+        fixtures,
+        state.effectiveOpacity,
+      ),
       buttonLabelLowest:
         buttonLabelLowest ??
         (await readHeroBackdrop(
@@ -1836,7 +1860,7 @@ describe("brand colors", () => {
             "text-shadow": "none",
           },
           stops,
-          label,
+          state.renderedLabel,
         )),
     };
   };
@@ -1980,7 +2004,10 @@ describe("brand colors", () => {
   // against them. The stop list cannot see colors between stops: their
   // positions and the interpolation space (for example `in hsl longer hue`)
   // decide what is painted there.
-  const readHeroButtonInterior = async ({ app, browser }: WebFixtures) => {
+  const readHeroButtonInterior = async (
+    { app, browser }: WebFixtures,
+    effectiveOpacity: number,
+  ) => {
     const { originalStyles, ...sample } = await browser.evaluate(
       async ({ selector }) => {
         await document.fonts.ready;
@@ -2049,7 +2076,7 @@ describe("brand colors", () => {
 
     const png = await readFile(screenshot, "base64");
     return browser.evaluate(
-      async ({ png, area, label, width, height }) => {
+      async ({ png, area, label, width, height, effectiveOpacity }) => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const image = new Image();
         image.src = `data:image/png;base64,${png}`;
@@ -2080,7 +2107,9 @@ describe("brand colors", () => {
           right - left,
           bottom - top,
         );
-        const text = kit.parse(label);
+        // The label fades with the button and with every ancestor.
+        const parsed = kit.parse(label);
+        const text = { ...parsed, a: parsed.a * effectiveOpacity };
         let lowest = Infinity;
         for (let i = 0; i < data.length; i += 4) {
           if (data[i + 3] !== 255) {
@@ -2091,7 +2120,7 @@ describe("brand colors", () => {
         }
         return lowest;
       },
-      { png, ...sample },
+      { png, ...sample, effectiveOpacity },
     );
   };
 
@@ -2593,7 +2622,7 @@ describe("brand colors", () => {
 
       for (const state of [rest, entering, hovered, leaving, left]) {
         expect(state.label).toBe("255,255,255,1");
-        expect(state.buttonOpacity).toBe(1);
+        expect(state.effectiveOpacity).toBe(1);
         expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonInteriorLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonTransition).toBe("box-shadow");
@@ -2649,7 +2678,7 @@ describe("brand colors", () => {
 
         await setGradient(hovered, 0.01, backing);
         const translucent = await readHero();
-        expect(translucent.buttonOpacity).toBe(1);
+        expect(translucent.effectiveOpacity).toBe(1);
         expect(translucent.buttonLabelLowest, phase).toBeLessThan(4.5);
 
         await setGradient(hovered, 0.01, "transparent");
@@ -2659,6 +2688,61 @@ describe("brand colors", () => {
         expect(sampled.buttonLabelLowest, phase).toBe(
           translucent.buttonLabelLowest,
         );
+      }
+    });
+
+    test(`detects an ancestor that fades the hero button in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      const action = screen.getByRole("link", "Read the docs");
+      await expect(action).toBeVisible();
+      const readHero = () => readHeroButtonContrast({ app, browser });
+      const readOwnOpacity = () =>
+        browser.evaluate(
+          (selector) =>
+            Number(getComputedStyle(document.querySelector(selector)!).opacity),
+          heroButtonSelector,
+        );
+      const setWrapperOpacity = (opacity: number | null) =>
+        browser.evaluate((opacity) => {
+          const id = "hero-button-ancestor-opacity-fixture";
+          document.getElementById(id)?.remove();
+          if (opacity !== null) {
+            // Only the wrapper changes: the button keeps its own opacity of
+            // one and its stock gradient and label colors.
+            const style = document.createElement("style");
+            style.id = id;
+            style.textContent = `.rp-home-hero__actions { opacity: ${opacity} !important; }`;
+            document.head.append(style);
+          }
+          return true;
+        }, opacity);
+
+      for (const phase of ["rest", "hover"] as const) {
+        const hovered = phase === "hover";
+        if (hovered) {
+          await action.hover();
+        }
+
+        await setWrapperOpacity(null);
+        const control = await readHero();
+        expect(control.buttonHovered, phase).toBe(hovered);
+        expect(control.effectiveOpacity, phase).toBe(1);
+        expect(control.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+        expect(control.buttonInteriorLowest, phase).toBeGreaterThanOrEqual(4.5);
+
+        await setWrapperOpacity(0.01);
+        await app.screenshot(`hero-button-${mode}-${phase}-faded-ancestor`);
+        const faded = await readHero();
+        expect(faded.buttonHovered, phase).toBe(hovered);
+        expect(await readOwnOpacity(), phase).toBe(1);
+        expect(faded.effectiveOpacity, phase).toBeCloseTo(0.01, 5);
+        expect(faded.buttonLabelLowest, phase).toBeLessThan(4.5);
+        expect(faded.buttonInteriorLowest, phase).toBeLessThan(4.5);
       }
     });
 

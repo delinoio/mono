@@ -701,11 +701,13 @@ export type UpdateAutoTopUpSettingsRequest = Message<"delino.accounts.v1.UpdateA
   billingAccountId: string;
 
   /**
-   * Required. Replaces every input field. With enabled true, a threshold
-   * below 10 USD, an amount below 25 USD or above 10,000 USD, a monthly cap
-   * below the amount (including a missing cap) or an amount that is not
-   * whole cents fails with `invalid_argument`. With enabled false, the values must be zero or
-   * non-negative whole cents; they are kept for a later enable.
+   * Required. Replaces every input field. Whether enabled is true or false,
+   * the threshold, amount and monthly cap must each be non-negative whole
+   * cents; other values fail with `invalid_argument`. With enabled true, a
+   * threshold below 10 USD, an amount below 25 USD or above 10,000 USD, or a
+   * monthly cap below the amount (including a missing cap) also fails with
+   * `invalid_argument`. With enabled false, no minimum or maximum applies;
+   * the values are kept for a later enable.
    *
    * @generated from field: delino.accounts.v1.AutoTopUpSettings settings = 2;
    */

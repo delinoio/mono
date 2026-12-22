@@ -35,6 +35,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
+	"github.com/delinoio/mono/internal/fsutil"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -681,6 +682,12 @@ type stackOptions struct {
 	// process runtime on Linux and macOS hosts and is skipped on other
 	// hosts (see noSandboxProcessRuntimeSkip).
 	noSandboxes bool
+	// removeReadOnlyState removes the scratch tree of the stack with
+	// fsutil.RemoveAll after the services stop and before Go removes the
+	// temporary directory. Set it in a test that makes read-only
+	// directories with files in the sandbox: an unprivileged process cannot
+	// remove such a file, so the tree outlives an early failure.
+	removeReadOnlyState bool
 }
 
 // agentProc is one enrolled agent process.
@@ -730,6 +737,11 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	logs := &logSink{}
 	t.Cleanup(func() { logs.dump(t) })
 	work := t.TempDir()
+	if o.removeReadOnlyState {
+		// Registered before the services start, so it runs after their
+		// stop callbacks (cleanups run in reverse registration order).
+		removeWorkOnCleanup(t, work)
+	}
 
 	s := &stack{t: t, bins: bins, userSub: "e2e-user-" + randomSuffix(t), logs: logs}
 	apiEnv := append(s.fixtureLogtoEnv(work),
@@ -788,6 +800,27 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	}
 	s.apiKey = k.GetApiKeySecret()
 	return s
+}
+
+// cleanupTB is the part of testing.TB that removeWorkOnCleanup uses.
+type cleanupTB interface {
+	Helper()
+	Cleanup(func())
+	Errorf(format string, args ...any)
+}
+
+// removeWorkOnCleanup registers a cleanup that removes the scratch tree work
+// with fsutil.RemoveAll, which makes read-only directories writable first.
+// An error from the removal fails the test and names work. Call it before
+// the cleanups that stop the services that write below work, so it runs
+// after them.
+func removeWorkOnCleanup(t cleanupTB, work string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := fsutil.RemoveAll(work); err != nil {
+			t.Errorf("remove scratch tree %s: %v", work, err)
+		}
+	})
 }
 
 // e2ePartSize is the export part size of the suite: the minimum, so a

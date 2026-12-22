@@ -258,6 +258,9 @@ type Manager struct {
 	// after the RUNNING record is saved and before the deadline check. It must
 	// not call the Manager.
 	afterRunningSave func()
+	// afterExitWatcherAdmitted is a test hook that watchVM calls after it
+	// joined bg, so that Close waits for it. Set it before the VM exits.
+	afterExitWatcherAdmitted func()
 	// beforeEndCommit is a test hook called after claiming the end and before recording it.
 	beforeEndCommit func()
 	// beforeIdleReports is a test hook that Tick calls after it collected the

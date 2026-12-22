@@ -534,6 +534,13 @@ describe("sandboxes", () => {
     screen,
     browser,
   }) => {
+    // Stop the clock that React Query reads, so cached device queries never
+    // become stale by age, even on a slow runner. Only an invalidation after
+    // a sandbox mutation can then update the allocation.
+    await browser.addInitScript(() => {
+      const loadedAt = Date.now();
+      Date.now = () => loadedAt;
+    });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/devices`);
