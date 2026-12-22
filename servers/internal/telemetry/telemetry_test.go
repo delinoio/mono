@@ -27,6 +27,9 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -898,6 +901,60 @@ func TestShutdownReportsBothExportErrors(t *testing.T) {
 	for _, e := range joined.Unwrap() {
 		if !errors.Is(e, context.DeadlineExceeded) {
 			t.Errorf("joined error %v is not a deadline error", e)
+		}
+	}
+}
+
+// failingMetricExporter is a metric exporter whose Shutdown returns err.
+type failingMetricExporter struct{ err error }
+
+func (failingMetricExporter) Temporality(k sdkmetric.InstrumentKind) metricdata.Temporality {
+	return sdkmetric.DefaultTemporalitySelector(k)
+}
+
+func (failingMetricExporter) Aggregation(k sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(k)
+}
+func (failingMetricExporter) Export(context.Context, *metricdata.ResourceMetrics) error { return nil }
+func (failingMetricExporter) ForceFlush(context.Context) error                          { return nil }
+func (e failingMetricExporter) Shutdown(context.Context) error                          { return e.err }
+
+// failingLogProcessor is a log processor whose Shutdown returns err.
+type failingLogProcessor struct{ err error }
+
+func (failingLogProcessor) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+func (failingLogProcessor) OnEmit(context.Context, *sdklog.Record) error           { return nil }
+func (failingLogProcessor) ForceFlush(context.Context) error                       { return nil }
+func (p failingLogProcessor) Shutdown(context.Context) error                       { return p.err }
+
+// missingExportErrors returns an error when err does not wrap both exporter
+// failures, in any order.
+func missingExportErrors(err, metricsErr, logsErr error) error {
+	if !errors.Is(err, metricsErr) || !errors.Is(err, logsErr) {
+		return fmt.Errorf("Shutdown error = %v, want both %q and %q", err, metricsErr, logsErr)
+	}
+	return nil
+}
+
+// TestShutdownReportsDistinctExportErrors checks that the failure of each
+// provider reaches the joined error, which the shared deadline error of
+// TestShutdownReportsBothExportErrors cannot tell apart.
+func TestShutdownReportsDistinctExportErrors(t *testing.T) {
+	metricsErr := errors.New("synthetic metrics export failure")
+	logsErr := errors.New("synthetic logs export failure")
+	tel := &Telemetry{
+		meterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(
+			sdkmetric.NewPeriodicReader(failingMetricExporter{err: metricsErr}))),
+		loggerProvider: sdklog.NewLoggerProvider(sdklog.WithProcessor(failingLogProcessor{err: logsErr})),
+		failureLogger:  slog.New(slog.DiscardHandler),
+	}
+	if err := missingExportErrors(tel.Shutdown(t.Context()), metricsErr, logsErr); err != nil {
+		t.Error(err)
+	}
+	// The assertion rejects one failure that appears twice.
+	for _, duplicate := range []error{metricsErr, logsErr} {
+		if missingExportErrors(errors.Join(duplicate, duplicate), metricsErr, logsErr) == nil {
+			t.Errorf("the assertion accepts %q twice", duplicate)
 		}
 	}
 }
