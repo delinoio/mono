@@ -2195,3 +2195,129 @@ describe("device inventory", () => {
     LONG_LIST_TEST_TIMEOUT_MS,
   );
 });
+
+describe.each([
+  {
+    list: "Snapshots",
+    method: "ListSnapshots",
+    path: `/orgs/${MOCK_IDS.acme}/snapshots`,
+    showMore: "Show more snapshots",
+    notShown: "Some snapshots are not shown yet.",
+  },
+  {
+    list: "Templates",
+    method: "ListTemplates",
+    path: `/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`,
+    showMore: "Show more templates",
+    notShown: "Some templates are not shown yet.",
+  },
+])(
+  "$list Show more after the server rejects the token",
+  ({ list, method, path, showMore, notShown }) => {
+    /**
+     * Serves one row per page, gives each first page its own continuation token
+     * and rejects the token of the first one with `invalid_argument`. While
+     * `state.failFirst` is set, a first page fails.
+     */
+    function rejectingTransport() {
+      const mock = createMockTransport({
+        extraSnapshots: 1,
+        extraTemplates: 1,
+      });
+      const state = {
+        tokens: [] as string[],
+        firstPages: 0,
+        failFirst: false,
+      };
+      const transport: Transport = {
+        ...mock,
+        async unary(m, signal, timeout, header, input, contextValues) {
+          const send = (request: typeof input) =>
+            mock.unary(m, signal, timeout, header, request, contextValues);
+          if (m.name !== method) return send(input);
+
+          const request = input as typeof input & { pageToken: string };
+          const [token = "", page] = request.pageToken.split("#");
+          state.tokens.push(request.pageToken);
+          if (request.pageToken === "") {
+            if (state.failFirst) {
+              throw new ConnectError("the page failed", Code.Unavailable);
+            }
+          } else if (page === "1") {
+            throw new ConnectError("invalid page token", Code.InvalidArgument);
+          }
+          const response = await send({
+            ...request,
+            pageSize: 1,
+            pageToken: token,
+          });
+          const message = response.message as ListSnapshotsResponse;
+          if (request.pageToken === "" && message.nextPageToken !== "") {
+            state.firstPages += 1;
+            message.nextPageToken += `#${state.firstPages}`;
+          }
+          return response;
+        },
+      };
+      return { transport, state };
+    }
+
+    test.each([false, true])(
+      "restarts from the first page without sending the rejected token again (restart fails first: %s)",
+      async (restartFails) => {
+        const { transport, state } = rejectingTransport();
+        renderConsole(path, {
+          transport,
+          queryClient: new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+          }),
+        });
+        await waitForRows(list, 1);
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: showMore }));
+        });
+        expect(await screen.findByText(notShown, {}, WAIT)).toBeTruthy();
+        const rejected = state.tokens[1]!;
+        expect(state.tokens).toEqual(["", rejected]);
+        expect(itemsOf(list)).toHaveLength(1);
+        // Show more would send the rejected token again.
+        expect(screen.queryByRole("button", { name: showMore })).toBeNull();
+
+        state.failFirst = restartFails;
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        });
+        if (restartFails) {
+          await screen.findByText(/The last refresh failed/, {}, WAIT);
+          expect(itemsOf(list)).toHaveLength(1);
+          expect(screen.getByText(notShown)).toBeTruthy();
+          expect(screen.queryByRole("button", { name: showMore })).toBeNull();
+          state.failFirst = false;
+          // The notice of the rejected token is the last one on the page.
+          await act(async () => {
+            fireEvent.click(
+              screen.getAllByRole("button", { name: "Try again" }).at(-1)!,
+            );
+          });
+        }
+        const more = await screen.findByRole(
+          "button",
+          { name: showMore },
+          WAIT,
+        );
+        expect(screen.queryByText(notShown)).toBeNull();
+        expect(itemsOf(list)).toHaveLength(1);
+
+        await act(async () => {
+          fireEvent.click(more);
+        });
+        await waitForRows(list, 2);
+        expect(state.tokens.filter((token) => token === rejected)).toHaveLength(
+          1,
+        );
+        expect(state.tokens.at(-1)).not.toBe("");
+      },
+      LONG_LIST_TEST_TIMEOUT_MS,
+    );
+  },
+);

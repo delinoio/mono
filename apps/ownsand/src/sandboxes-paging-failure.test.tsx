@@ -287,3 +287,124 @@ describe("sandboxes page when a list refresh fails", () => {
     );
   }
 });
+
+/**
+ * Gives each first page its own continuation token and rejects the token of
+ * the first one with `invalid_argument`, as a server does for a stale token.
+ * While `state.failFirst` is set, a first page fails; while `state.hold` is
+ * set, a request waits for it.
+ */
+function rejectingTransport() {
+  const mock = createMockTransport({ extraSandboxes: 48 });
+  const state = {
+    tokens: [] as string[],
+    firstPages: 0,
+    failFirst: false,
+    hold: null as Promise<void> | null,
+  };
+  const transport: Transport = {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      const send = (request: typeof input) =>
+        mock.unary(m, signal, timeout, header, request, contextValues);
+      if (m.name !== "ListSandboxes") return send(input);
+
+      const request = input as typeof input & { pageToken: string };
+      const [token = "", page] = request.pageToken.split("#");
+      state.tokens.push(request.pageToken);
+      await state.hold;
+      if (request.pageToken === "") {
+        if (state.failFirst) {
+          throw new ConnectError("the page failed", Code.Unavailable);
+        }
+      } else if (page === "1") {
+        throw new ConnectError("invalid page token", Code.InvalidArgument);
+      }
+      const response = await send({ ...request, pageToken: token });
+      const message = response.message as ListSandboxesResponse;
+      if (message.nextPageToken !== "") {
+        state.firstPages += 1;
+        message.nextPageToken += `#${state.firstPages}`;
+      }
+      return response;
+    },
+  };
+  return { transport, state };
+}
+
+describe("sandboxes page when the server rejects the Show more token", () => {
+  for (const restartFails of [false, true]) {
+    test(
+      `restarts from the first page${restartFails ? " after a restart that fails" : ""} without sending the rejected token again`,
+      async () => {
+        const { transport, state } = rejectingTransport();
+        renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+        const more = await screen.findByRole(
+          "button",
+          { name: "Show more" },
+          WAIT,
+        );
+        await act(async () => {
+          fireEvent.click(more);
+        });
+        await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+        const rejected = state.tokens[1]!;
+        expect(state.tokens).toEqual(["", rejected]);
+        expect(rows()).toHaveLength(50);
+        // Show more would send the rejected token again.
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+        let release = () => {};
+        state.failFirst = restartFails;
+        state.hold = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        });
+        await waitFor(() => expect(state.tokens).toHaveLength(3), WAIT);
+        expect(state.tokens[2]).toBe("");
+        // The rows stay, and the rejected request is no refresh failure.
+        expect(rows()).toHaveLength(50);
+        expect(notices()).toHaveLength(1);
+        expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+        state.hold = null;
+        await act(async () => {
+          release();
+        });
+
+        if (restartFails) {
+          await screen.findByText(/The last refresh failed/, {}, WAIT);
+          expect(rows()).toHaveLength(50);
+          expect(
+            screen.queryByRole("button", { name: "Show more" }),
+          ).toBeNull();
+          state.failFirst = false;
+          // The notice of the rejected token is the last one on the page.
+          await act(async () => {
+            fireEvent.click(
+              screen.getAllByRole("button", { name: "Try again" }).at(-1)!,
+            );
+          });
+        }
+
+        const restored = await screen.findByRole(
+          "button",
+          { name: "Show more" },
+          WAIT,
+        );
+        expect(notices()).toHaveLength(0);
+        await act(async () => {
+          fireEvent.click(restored);
+        });
+        await waitFor(() => expect(rows()).toHaveLength(51), WAIT);
+        expect(state.tokens.filter((token) => token === rejected)).toHaveLength(
+          1,
+        );
+        expect(state.tokens.at(-1)).not.toBe("");
+        expect(notices()).toHaveLength(0);
+      },
+      5 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
+});

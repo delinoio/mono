@@ -612,7 +612,10 @@ function ShowMore({
   const { t } = useI18n();
   const { boundary, pages, hasNextPage, isRefreshPaused, fetchNextPage } = list;
   if (!pages.isIncomplete || isTerminalError(boundary.error)) return null;
-  if (!hasNextPage) return <MorePagesNotice noun={noun} pages={pages} />;
+  // Show more would send a rejected token again, so only the restart remains.
+  if (!hasNextPage || pages.isContinuationRejected) {
+    return <MorePagesNotice noun={noun} pages={pages} />;
+  }
 
   return (
     <>
