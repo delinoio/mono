@@ -83,6 +83,25 @@ index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..5d89938c21d2c028f9d1449eee618e44
      }
      return {
          pagePath: '',
+diff --git a/dist/runtime/route.js b/dist/runtime/route.js
+index a8409a290b90506077cba5194b9696f0ec45025f..a6ae3910a46df4fbf1170224a3dc6118f9078d2f 100644
+--- a/dist/runtime/route.js
++++ b/dist/runtime/route.js
+@@ -2,8 +2,13 @@ import { cleanUrl, normalizeHref } from "@rspress/shared";
+ import { routes } from "virtual-routes";
+ import { siteData } from "./hooks/useSite.js";
+ import { removeBase, removeTrailingSlash } from "./utils.js";
++// Rspress 2.1.6 decodes a whole link before it strips the query and hash.
++// `Link` matches the clicked href with its query, so a literal `%` there throws
++// a URIError after the default navigation is prevented. Strip the query and
++// hash first and decode only the pathname. Remove this patch when upstream
++// matches routes on the pathname only.
+ function normalizeRoutePath(routePath) {
+-    return cleanUrl(decodeURIComponent(routePath)).replace(/\.html$/, '').replace(/\/index$/, '/').toLowerCase();
++    return decodeURIComponent(cleanUrl(routePath)).replace(/\.html$/, '').replace(/\/index$/, '/').toLowerCase();
+ }
+ function matchPath(pattern, pathname) {
+     const normalizedPattern = normalizeRoutePath(pattern);
 diff --git a/dist/runtime/utils.js b/dist/runtime/utils.js
 index b8a12b56a6532627ba60f5afdb2246ed0e894c26..4c962ab1ad5d3ca7de5ad241e2aab69d40f6ac95 100644
 --- a/dist/runtime/utils.js
