@@ -572,8 +572,23 @@ func launchProcess(logs *logSink, name string, env []string, bin string, args ..
 
 // launchProcessEnviron is launchProcess with the complete environment of the
 // child: it does not add the environment of the test run.
+//
+// A launch of the serving restart stand-in (envRestartStandIn=serve) also
+// gives the child a stdin pipe that only this process holds, and tells it so
+// with envRestartStandInOwnerPipe. The stand-in stops serving when the pipe
+// closes, which the operating system does when this process exits, also when
+// the owner is killed before its test cleanup runs. The real control plane
+// and every other child keep the default stdin.
 func launchProcessEnviron(logs *logSink, name string, environ []string, bin string, args ...string) (*proc, error) {
 	cmd := exec.Command(bin, args...)
+	if slices.Contains(environ, envRestartStandIn+"=serve") {
+		// The pipe stays open until cmd.Wait returns: StdinPipe closes it
+		// then, so it does not outlive the child in a long-lived owner.
+		if _, err := cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+		environ = append(slices.Clone(environ), envRestartStandInOwnerPipe+"=1")
+	}
 	cmd.Env = environ
 	// Descendants can keep the output pipes open after the direct child exits.
 	cmd.WaitDelay = 2 * time.Second
