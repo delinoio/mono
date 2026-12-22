@@ -4,6 +4,7 @@ package billing
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -80,6 +81,25 @@ func generatedProcedures(t *testing.T) map[string][2]string {
 	return out
 }
 
+// classificationProblems returns every way in which one generated procedure
+// disagrees with the two tables, so that one run names all the entries that a
+// new RPC needs. got is the class that rpcClasses gives the procedure, names
+// are its service and method name, and want is the expected table.
+func classificationProblems(procedure string, names [2]string, got RPCClass, want map[string]map[string]RPCClass) []string {
+	var problems []string
+	if got == RPCClassUnclassified {
+		problems = append(problems, fmt.Sprintf("%s is not classified; add it to rpcClasses and the protos contract billing table", procedure))
+	}
+	expected, ok := want[names[0]][names[1]]
+	if !ok {
+		problems = append(problems, fmt.Sprintf("%s is missing from wantClasses, the expected contract table of this test", procedure))
+	}
+	if ok && got != RPCClassUnclassified && got != expected {
+		problems = append(problems, fmt.Sprintf("%s is %v, the contract says %v", procedure, got, expected))
+	}
+	return problems
+}
+
 // TestClassifyEveryGeneratedProcedure fails when a generated RPC is not
 // classified, or is classified differently from the contract table.
 func TestClassifyEveryGeneratedProcedure(t *testing.T) {
@@ -87,16 +107,8 @@ func TestClassifyEveryGeneratedProcedure(t *testing.T) {
 	procedures := generatedProcedures(t)
 	for procedure, names := range procedures {
 		t.Run(procedure, func(t *testing.T) {
-			got := ClassifyRPC(procedure)
-			if got == RPCClassUnclassified {
-				t.Fatalf("%s is not classified; add it to rpcClasses and the protos contract billing table", procedure)
-			}
-			want, ok := wantClasses[names[0]][names[1]]
-			if !ok {
-				t.Fatalf("%s is missing from the expected contract table of this test", procedure)
-			}
-			if got != want {
-				t.Fatalf("%s is %v, the contract says %v", procedure, got, want)
+			for _, problem := range classificationProblems(procedure, names, ClassifyRPC(procedure), wantClasses) {
+				t.Error(problem)
 			}
 		})
 	}
@@ -113,6 +125,41 @@ func TestClassifyEveryGeneratedProcedure(t *testing.T) {
 	}
 	if n != len(procedures) {
 		t.Errorf("the expected table has %d procedures, the generated services %d", n, len(procedures))
+	}
+}
+
+// TestClassifyReportsEveryMissingEntry checks classificationProblems with a
+// synthetic procedure that is missing from neither, one or both tables.
+func TestClassifyReportsEveryMissingEntry(t *testing.T) {
+	t.Parallel()
+	const procedure = "/delino.ownsand.v1.ExampleService/Create"
+	names := [2]string{"ExampleService", "Create"}
+	listed := map[string]map[string]RPCClass{"ExampleService": {"Create": RPCClassA}}
+	for _, tc := range []struct {
+		name string
+		got  RPCClass
+		want map[string]map[string]RPCClass
+		// problems holds one substring for each expected problem, in order.
+		problems []string
+	}{
+		{name: "in both tables", got: RPCClassA, want: listed},
+		{name: "missing from both tables", got: RPCClassUnclassified, problems: []string{"rpcClasses", "wantClasses"}},
+		{name: "missing from rpcClasses", got: RPCClassUnclassified, want: listed, problems: []string{"rpcClasses"}},
+		{name: "missing from wantClasses", got: RPCClassA, problems: []string{"wantClasses"}},
+		{name: "different class", got: RPCClassB, want: listed, problems: []string{"is class_b, the contract says class_a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := classificationProblems(procedure, names, tc.got, tc.want)
+			if len(got) != len(tc.problems) {
+				t.Fatalf("problems = %q, want %d", got, len(tc.problems))
+			}
+			for i, part := range tc.problems {
+				if !strings.Contains(got[i], procedure) || !strings.Contains(got[i], part) {
+					t.Errorf("problem %d = %q, want %s and %q", i, got[i], procedure, part)
+				}
+			}
+		})
 	}
 }
 
