@@ -308,6 +308,8 @@ echo "release-manifest $*" >> "$STUB_LOG"
 case "$1" in
   check-keys) [[ -z "\${STUB_NO_KEYS:-}" ]] || { echo "no built-in key" >&2; exit 1; } ;;
   add-release)
+    # 3 is the status of the tool for a release older than a listed one.
+    [[ -z "\${STUB_ADD_RELEASE_STATUS:-}" ]] || exit "$STUB_ADD_RELEASE_STATUS"
     out=""
     for (( i = 1; i <= $#; i++ )); do [[ "\${!i}" == --out ]] && { j=$((i + 1)); out="\${!j}"; }; done
     printf '{"args":"%s"}\\n' "$*" > "$out" ;;
@@ -2740,6 +2742,170 @@ test(
       );
     }
     assert.doesNotMatch(readFileSync(f.log, "utf8"), /curl|release-manifest/);
+  },
+);
+
+// Runs the steps of `publish-binaries` in their order until one fails.
+function publish(f, artifactsDir, { binaries, env = {} } = {}) {
+  const assets = join(f.dir, "assets");
+  const manifests = join(f.dir, "manifests");
+  const key = { OWNSAND_AGENT_RELEASE_SIGNING_KEY: "pem" };
+  let result;
+  for (const [args, stepEnv] of [
+    [["assemble", artifactsDir, assets], {}],
+    [["fetch-manifests", manifests], r2Env],
+    [["prepare-manifests", manifests, assets], {}],
+    [["sign-manifests", manifests], key],
+    [["github-releases", assets, manifests], {}],
+    [["upload-manifests", manifests], r2Env],
+  ]) {
+    result = f.run(args, { ...stepEnv, ...env }, binaries);
+    result.step = args[0];
+    if (result.status !== 0) break;
+  }
+  return { ...result, manifests };
+}
+
+// The tags of a mixed release and a signed manifest that already lists a newer
+// agent version, so `add-release` of the agent reports it as superseded.
+function supersededFixture(t) {
+  const f = fixture(t);
+  tagApi(f, "ownsand-agent@0.1.0");
+  tagApi(f, "ownsand-cli@0.0.1");
+  const newer = JSON.stringify({
+    schema: 1,
+    releases: [{ version: "0.2.0", default: true, artifacts: [] }],
+  });
+  write(objectPath(f, "ownsand-agent/manifest.json"), newer);
+  write(objectPath(f, "ownsand-agent/manifest.json.sig"), "newer sig\n");
+  return { f, newer, env: { STUB_ADD_RELEASE_STATUS: "3" } };
+}
+
+const createdReleases = (result) =>
+  loggedArgs(result, "gh", "release", "create").map((args) => args[2]);
+
+const manifestWrites = (result) =>
+  loggedArgs(result, "curl").filter((args) => args.includes("PUT"));
+
+test(
+  "a superseded agent manifest leaves the CLI release publishable",
+  { skip },
+  (t) => {
+    const { f, newer, env } = supersededFixture(t);
+    const result = publish(f, artifacts(f), { env });
+    assert.equal(result.status, 0, `${result.step}: ${result.stderr}`);
+    assert.equal(result.step, "upload-manifests");
+    assert.deepEqual(createdReleases(result), ["ownsand-cli@0.0.1"]);
+    assert.doesNotMatch(result.log, /gh release \S+ ownsand-agent@/);
+    // The newer signed manifest and its default stay as they are.
+    assert.deepEqual(manifestWrites(result), []);
+    assert.equal(
+      readFileSync(objectPath(f, "ownsand-agent/manifest.json"), "utf8"),
+      newer,
+    );
+    assert.equal(
+      readFileSync(objectPath(f, "ownsand-agent/manifest.json.sig"), "utf8"),
+      "newer sig\n",
+    );
+    assert.doesNotMatch(result.log, /^release-manifest (sign|verify) /m);
+    assert.equal(
+      existsSync(join(result.manifests, "ownsand-agent/manifest.json")),
+      false,
+    );
+    assert.match(result.summary, /`ownsand-agent@0\.1\.0`: not published/);
+    assert.match(result.summary, /ownsand-agent@0\.1\.0: not uploaded/);
+  },
+);
+
+test(
+  "a superseded agent manifest does not relax the CLI checks",
+  { skip },
+  async (t) => {
+    await t.test("missing artifact", (t) => {
+      const { f, env } = supersededFixture(t);
+      const dir = artifacts(f);
+      rmSync(join(dir, "release/ownsand-cli/ownsand-linux-arm64"));
+      const result = publish(f, dir, { env });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.step, "assemble");
+      assert.doesNotMatch(result.log, releaseWrites);
+    });
+    await t.test("linked artifact", (t) => {
+      const { f, env } = supersededFixture(t);
+      const dir = artifacts(f);
+      const asset = join(dir, "release/ownsand-cli/ownsand-linux-arm64");
+      rmSync(asset);
+      symlinkSync(join(dir, "release/ownsand-cli/GO-LICENSE"), asset);
+      const result = publish(f, dir, { env });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.step, "assemble");
+      assert.doesNotMatch(result.log, releaseWrites);
+    });
+    await t.test("foreign tag", (t) => {
+      const { f, env } = supersededFixture(t);
+      tagApi(f, "ownsand-cli@0.0.1", { parent: "d".repeat(40) });
+      const result = publish(f, artifacts(f), { env });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.step, "github-releases");
+      assert.match(result.stderr, /Tag ownsand-cli@0\.0\.1 is not on/);
+      assert.doesNotMatch(result.log, releaseWrites);
+    });
+  },
+);
+
+test(
+  "a mixed release without a newer manifest signs and uploads the agent",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    tagApi(f, "ownsand-agent@0.1.0");
+    tagApi(f, "ownsand-cli@0.0.1");
+    const result = publish(f, artifacts(f));
+    assert.equal(result.status, 0, `${result.step}: ${result.stderr}`);
+    assert.deepEqual(createdReleases(result), [
+      "ownsand-agent@0.1.0",
+      "ownsand-cli@0.0.1",
+    ]);
+    assert.match(result.log, /^release-manifest sign /m);
+    assert.match(result.log, /^release-manifest verify /m);
+    assert.equal(manifestWrites(result).length, 2);
+  },
+);
+
+test(
+  "a CLI-only release publishes without a manifest or its secrets",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    tagApi(f, "ownsand-cli@0.0.1");
+    const result = publish(f, artifacts(f), { binaries: [cli] });
+    assert.equal(result.status, 0, `${result.step}: ${result.stderr}`);
+    assert.deepEqual(createdReleases(result), ["ownsand-cli@0.0.1"]);
+    assert.doesNotMatch(result.log, /^(curl|release-manifest) /m);
+  },
+);
+
+test(
+  "prepare-manifests fails when a superseded release leaves nothing to publish or the tool fails",
+  { skip },
+  async (t) => {
+    for (const [name, status, binaries] of [
+      ["superseded agent alone", 3, [agent]],
+      ["other tool failure", 1, [agent, cli]],
+      ["usage error", 2, [agent, cli]],
+    ]) {
+      await t.test(name, (t) => {
+        const f = fixture(t);
+        const dir = join(f.dir, "manifests");
+        const result = f.run(
+          ["prepare-manifests", dir, join(f.dir, "assets")],
+          { STUB_ADD_RELEASE_STATUS: String(status) },
+          binaries,
+        );
+        assert.equal(result.status, status, result.stderr);
+        assert.equal(existsSync(join(dir, "ownsand-agent/superseded")), false);
+      });
+    }
   },
 );
 

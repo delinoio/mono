@@ -411,8 +411,17 @@ func TestAddReleaseRejections(t *testing.T) {
 		{"0.4.0", errRevokedRelease},
 	}
 	for _, c := range cases {
-		if err := f.addRelease(t, current, c.version, art, out, "linux-amd64"); !errors.Is(err, c.want) {
+		err := f.addRelease(t, current, c.version, art, out, "linux-amd64")
+		if !errors.Is(err, c.want) {
 			t.Errorf("version %s: error %v, want %v", c.version, err, c.want)
+		}
+		// The release workflow tolerates only a superseded release.
+		want := exitError
+		if c.want == errNewerRelease {
+			want = exitNewerRelease
+		}
+		if got := exitCode(err); got != want {
+			t.Errorf("version %s: exit code %d, want %d", c.version, got, want)
 		}
 	}
 	for _, version := range []string{"v1.0.0", "1.0.0-rc.1", "1.0", "01.0.0"} {
@@ -428,6 +437,10 @@ func TestAddReleaseRejections(t *testing.T) {
 	os.WriteFile(current, append(seed, ' '), 0o644)
 	if err := f.addRelease(t, current, "1.0.0", art, out, "linux-amd64"); !errors.Is(err, errUnverified) {
 		t.Errorf("tampered manifest: error %v, want %v", err, errUnverified)
+	}
+	// An unverified manifest never reports a release as superseded.
+	if err := f.addRelease(t, current, "0.2.0", art, out, "linux-amd64"); exitCode(err) != exitError {
+		t.Errorf("tampered manifest with a newer release: exit code %d, want %d", exitCode(err), exitError)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Errorf("a rejected release wrote %s", out)
