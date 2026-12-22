@@ -767,12 +767,14 @@ describe("top-up retry window on the monotonic clock", () => {
       app,
       browser,
       screen,
+      freezeClocks: true,
     });
+    // The one pending timer ends exactly at the cutoff, not after it.
     expect(
       await browser.evaluate(() =>
-        window.billingConfirmations.expiryTimerCount(),
+        window.billingConfirmations.expiryTimerDelays(),
       ),
-    ).toBe(1);
+    ).toEqual([24 * HOUR]);
     await moveClocks(23 * HOUR, 24 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
@@ -843,16 +845,18 @@ describe("top-up retry window on the monotonic clock", () => {
       app,
       browser,
       screen,
+      freezeClocks: true,
     });
     await moveClocks(HOUR, 20 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeHidden();
     await expect(retry).toBeEnabled();
+    // The replacement timer covers only the rest of the window.
     expect(
       await browser.evaluate(() =>
-        window.billingConfirmations.expiryTimerCount(),
+        window.billingConfirmations.expiryTimerDelays(),
       ),
-    ).toBe(1);
+    ).toEqual([4 * HOUR]);
     await moveClocks(0, 4 * HOUR);
     await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
