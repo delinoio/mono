@@ -7727,6 +7727,132 @@ describe("runner profiles", () => {
   );
 });
 
+/** The point at which a held `WatchQueue` stream waits for its test. */
+enum QueueGate {
+  /** The first stream, before its terminal error. */
+  Failure,
+  /** The stream that replaces it, before its snapshot. */
+  Replacement,
+}
+
+type QueueStream = AsyncGenerator<
+  MessageInitShape<typeof WatchQueueResponseSchema>
+>;
+
+/**
+ * A `WatchQueue` transport whose streams wait until a test releases them.
+ * Each wait also ends when the stream's signal aborts. The console aborts its
+ * stream when it unmounts, so the file's `afterEach` hook ends the handler
+ * even when a test fails before it releases the stream.
+ */
+function heldQueue(
+  script: (
+    stream: number,
+    hold: (gate: QueueGate) => Promise<void>,
+  ) => QueueStream,
+) {
+  const releases = new Map<QueueGate, () => void>();
+  const released = new Map(
+    [QueueGate.Failure, QueueGate.Replacement].map((gate) => [
+      gate,
+      new Promise<void>((resolve) => releases.set(gate, resolve)),
+    ]),
+  );
+  const state = {
+    streams: 0,
+    ended: 0,
+    held: [] as QueueGate[],
+  };
+  const router = createRouterTransport((routes) => {
+    routes.service(WorkService, {
+      async *watchQueue(_request, { signal }) {
+        const hold = async (gate: QueueGate) => {
+          state.held.push(gate);
+          await Promise.race([
+            released.get(gate),
+            new Promise<void>((resolve) => {
+              if (signal.aborted) resolve();
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            }),
+          ]);
+          signal.throwIfAborted();
+        };
+        try {
+          yield* script(++state.streams, hold);
+        } finally {
+          state.ended++;
+        }
+      },
+    });
+  });
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    stream: (method, ...rest) =>
+      (method.name === "WatchQueue" ? router : mock).stream(method, ...rest),
+  };
+  return Object.assign(state, {
+    transport,
+    release: (gate: QueueGate) => releases.get(gate)!(),
+  });
+}
+
+/** The first stream fails before its first snapshot. */
+function queueFailingBeforeSnapshot(withPartialData: boolean) {
+  return heldQueue(async function* (stream, hold): QueueStream {
+    if (stream === 1) {
+      if (withPartialData) {
+        yield {
+          event: {
+            case: "request",
+            value: { requestId: "partial", state: RequestState.QUEUED },
+          },
+        };
+        yield {
+          event: {
+            case: "runner",
+            value: { runnerId: "partial", state: RunnerState.WARM },
+          },
+        };
+      }
+      await hold(QueueGate.Failure);
+      throw new ConnectError("internal error", Code.Internal);
+    }
+    await hold(QueueGate.Replacement);
+    yield { event: { case: "snapshotComplete", value: {} } };
+  });
+}
+
+/** The first snapshot arrives, and then the stream fails for good. */
+function queueFailingAfterSnapshot(afterReconnect: boolean) {
+  return heldQueue(async function* (stream, hold): QueueStream {
+    if (stream === 1) {
+      yield {
+        event: {
+          case: "request",
+          value: { requestId: "queued", state: RequestState.QUEUED },
+        },
+      };
+      yield {
+        event: {
+          case: "runner",
+          value: { runnerId: "warm", state: RunnerState.WARM },
+        },
+      };
+      yield { event: { case: "snapshotComplete", value: {} } };
+      await hold(QueueGate.Failure);
+      if (afterReconnect) {
+        throw new ConnectError("retryable error", Code.Unavailable);
+      }
+    }
+    if (stream === (afterReconnect ? 2 : 1)) {
+      throw new ConnectError("internal error", Code.Internal);
+    }
+    await hold(QueueGate.Replacement);
+    yield { event: { case: "snapshotComplete", value: {} } };
+  });
+}
+
 describe("overview", () => {
   test.each([
     [MOCK_IDS.globex, "link an OwnSand organization", false],
@@ -7970,50 +8096,10 @@ describe("overview", () => {
   test.each([false, true])(
     "recovers from a terminal error before the first snapshot (partial data: %s)",
     async (withPartialData) => {
-      let failStream!: () => void;
-      const streamFailure = new Promise<void>((resolve) => {
-        failStream = resolve;
+      const queue = queueFailingBeforeSnapshot(withPartialData);
+      renderConsole(`/orgs/${MOCK_IDS.acme}`, {
+        transport: queue.transport,
       });
-      let completeSnapshot!: () => void;
-      const replacementSnapshot = new Promise<void>((resolve) => {
-        completeSnapshot = resolve;
-      });
-      let streams = 0;
-      const queue = createRouterTransport((router) => {
-        router.service(WorkService, {
-          async *watchQueue(): AsyncGenerator<
-            MessageInitShape<typeof WatchQueueResponseSchema>
-          > {
-            if (++streams === 1) {
-              if (withPartialData) {
-                yield {
-                  event: {
-                    case: "request",
-                    value: { requestId: "partial", state: RequestState.QUEUED },
-                  },
-                };
-                yield {
-                  event: {
-                    case: "runner",
-                    value: { runnerId: "partial", state: RunnerState.WARM },
-                  },
-                };
-              }
-              await streamFailure;
-              throw new ConnectError("internal error", Code.Internal);
-            }
-            await replacementSnapshot;
-            yield { event: { case: "snapshotComplete", value: {} } };
-          },
-        });
-      });
-      const mock = createMockTransport();
-      const transport: Transport = {
-        ...mock,
-        stream: (method, ...rest) =>
-          (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
-      };
-      renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
 
       const status = within(
         await screen.findByRole("status", { name: "Queue updates" }),
@@ -8027,7 +8113,9 @@ describe("overview", () => {
         screen.queryByRole("region", { name: "Waiting requests table" }),
       ).toBeNull();
 
-      await act(async () => failStream());
+      // The first stream is still held until this release.
+      expect(queue.ended).toBe(queue.streams - 1);
+      await act(async () => queue.release(QueueGate.Failure));
       const disconnected = await status.findByText("Disconnected");
       expect(disconnected.getAttribute("data-variant")).toBe("neutral");
       const errorMessage = "Something went wrong. Try again.";
@@ -8040,16 +8128,18 @@ describe("overview", () => {
       ).toBeNull();
       expect(screen.queryByText("No request is waiting")).toBeNull();
       expect(screen.queryByText("Warm", { selector: "dt" })).toBeNull();
-      expect(streams).toBe(1);
+      expect(queue.streams).toBe(1);
 
       await click(retry);
-      expect(streams).toBe(2);
+      expect(queue.streams).toBe(2);
       expect(status.getByText("Connecting")).toBeTruthy();
       expect(screen.getByRole("status", queueLoading)).toBeTruthy();
       expect(screen.getByRole("status", runnersLoading)).toBeTruthy();
       expect(screen.queryByText(errorMessage)).toBeNull();
 
-      await act(async () => completeSnapshot());
+      // The replacement stream is still held until this release.
+      expect(queue.ended).toBe(queue.streams - 1);
+      await act(async () => queue.release(QueueGate.Replacement));
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
         "success",
       );
@@ -8064,55 +8154,10 @@ describe("overview", () => {
   test.each([false, true])(
     "keeps the last snapshot after a terminal stream error (after an automatic reconnect: %s)",
     async (afterReconnect) => {
-      let failStream!: () => void;
-      const streamFailure = new Promise<void>((resolve) => {
-        failStream = resolve;
+      const queue = queueFailingAfterSnapshot(afterReconnect);
+      renderConsole(`/orgs/${MOCK_IDS.acme}`, {
+        transport: queue.transport,
       });
-      let completeSnapshot!: () => void;
-      const replacementSnapshot = new Promise<void>((resolve) => {
-        completeSnapshot = resolve;
-      });
-      let streams = 0;
-      const queue = createRouterTransport((router) => {
-        router.service(WorkService, {
-          async *watchQueue(): AsyncGenerator<
-            MessageInitShape<typeof WatchQueueResponseSchema>
-          > {
-            const stream = ++streams;
-            if (stream === 1) {
-              yield {
-                event: {
-                  case: "request",
-                  value: { requestId: "queued", state: RequestState.QUEUED },
-                },
-              };
-              yield {
-                event: {
-                  case: "runner",
-                  value: { runnerId: "warm", state: RunnerState.WARM },
-                },
-              };
-              yield { event: { case: "snapshotComplete", value: {} } };
-              await streamFailure;
-              if (afterReconnect) {
-                throw new ConnectError("retryable error", Code.Unavailable);
-              }
-            }
-            if (stream === (afterReconnect ? 2 : 1)) {
-              throw new ConnectError("internal error", Code.Internal);
-            }
-            await replacementSnapshot;
-            yield { event: { case: "snapshotComplete", value: {} } };
-          },
-        });
-      });
-      const mock = createMockTransport();
-      const transport: Transport = {
-        ...mock,
-        stream: (method, ...rest) =>
-          (method.name === "WatchQueue" ? queue : mock).stream(method, ...rest),
-      };
-      renderConsole(`/orgs/${MOCK_IDS.acme}`, { transport });
 
       const status = within(
         await screen.findByRole("status", { name: "Queue updates" }),
@@ -8125,7 +8170,9 @@ describe("overview", () => {
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
 
-      await act(async () => failStream());
+      // The first stream is still held until this release.
+      expect(queue.ended).toBe(queue.streams - 1);
+      await act(async () => queue.release(QueueGate.Failure));
       const disconnected = await status.findByText(
         "Disconnected",
         {},
@@ -8136,21 +8183,72 @@ describe("overview", () => {
       const retry = screen.getByRole("button", { name: "Try again" });
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
-      expect(streams).toBe(afterReconnect ? 2 : 1);
+      expect(queue.streams).toBe(afterReconnect ? 2 : 1);
 
       await click(retry);
       expect(status.getByText("Reconnecting")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByText("queued")).toBeTruthy();
       expect(warmCount()).toBe("1");
-      expect(streams).toBe(afterReconnect ? 3 : 2);
+      expect(queue.streams).toBe(afterReconnect ? 3 : 2);
 
-      await act(async () => completeSnapshot());
+      // The replacement stream is still held until this release.
+      expect(queue.ended).toBe(queue.streams - 1);
+      await act(async () => queue.release(QueueGate.Replacement));
       expect(status.getByText("Live").getAttribute("data-variant")).toBe(
         "success",
       );
       expect(screen.getByText("No request is waiting")).toBeTruthy();
       expect(warmCount()).toBe("0");
+    },
+  );
+
+  test.each([
+    [
+      "first stream before a snapshot",
+      () => queueFailingBeforeSnapshot(false),
+      QueueGate.Failure,
+    ],
+    [
+      "replacement stream before a snapshot",
+      () => queueFailingBeforeSnapshot(false),
+      QueueGate.Replacement,
+    ],
+    [
+      "first stream after a snapshot",
+      () => queueFailingAfterSnapshot(false),
+      QueueGate.Failure,
+    ],
+    [
+      "replacement stream after a snapshot",
+      () => queueFailingAfterSnapshot(false),
+      QueueGate.Replacement,
+    ],
+  ] as const)(
+    "ends the held %s when the console unmounts before its release",
+    async (_stream, createQueue, gate) => {
+      const queue = createQueue();
+      renderConsole(`/orgs/${MOCK_IDS.acme}`, {
+        transport: queue.transport,
+      });
+      await waitFor(() => expect(queue.held).toEqual([QueueGate.Failure]));
+      if (gate === QueueGate.Replacement) {
+        await act(async () => queue.release(QueueGate.Failure));
+        await click(
+          await screen.findByRole(
+            "button",
+            { name: "Try again" },
+            { timeout: 3000 },
+          ),
+        );
+        await waitFor(() => expect(queue.held.at(-1)).toBe(gate));
+      }
+      expect(queue.ended).toBe(queue.streams - 1);
+
+      // The file's `afterEach` hook unmounts the console in the same way
+      // when a test fails before it releases a stream.
+      cleanup();
+      await waitFor(() => expect(queue.ended).toBe(queue.streams));
     },
   );
 });
