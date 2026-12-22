@@ -90,7 +90,8 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // message are grouped into one issue (see reportFingerprint). The record attributes go to the
 // log_attributes event context. The first attribute that holds an error also
 // becomes the event exception; attributes bound with WithAttrs come before the
-// attributes of the record, as in the JSON output.
+// attributes of the record, as in the JSON output. The context is one flat map:
+// the key of an attribute is its path (see pathEscaper).
 type errorReportHandler struct {
 	client *sentry.Client
 	logger string
@@ -158,7 +159,7 @@ func (h *errorReportHandler) WithGroup(name string) slog.Handler {
 		return h
 	}
 	next := h.clone()
-	next.prefix = h.prefix + name + "."
+	next.prefix = h.prefix + pathEscaper.Replace(name) + "."
 	return next
 }
 
@@ -190,6 +191,12 @@ func reportFingerprint(message string) string {
 	return networkAddress.ReplaceAllString(first, "<addr>")
 }
 
+// pathEscaper writes one attribute or group name as a part of a path. A dot
+// separates the parts, so a dot inside a name gets a backslash before it, and so
+// does a backslash. Different lists of names therefore give different paths, and
+// a name without these two characters stays as it is.
+var pathEscaper = strings.NewReplacer(`\`, `\\`, `.`, `\.`)
+
 // collectAttr adds a to attrs under its dotted group path and returns the
 // first error that a or its group members hold.
 func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
@@ -200,7 +207,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 	if a.Value.Kind() == slog.KindGroup {
 		groupPrefix := prefix
 		if a.Key != "" {
-			groupPrefix = prefix + a.Key + "."
+			groupPrefix = prefix + pathEscaper.Replace(a.Key) + "."
 		}
 		var first error
 		for _, member := range a.Value.Group() {
@@ -210,7 +217,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 		}
 		return first
 	}
-	attrs[prefix+a.Key] = reportValue(a.Value)
+	attrs[prefix+pathEscaper.Replace(a.Key)] = reportValue(a.Value)
 	if a.Value.Kind() == slog.KindAny {
 		if err, ok := a.Value.Any().(error); ok {
 			return err

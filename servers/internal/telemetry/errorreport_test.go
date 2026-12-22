@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime/pprof"
 	"strings"
 	"sync"
@@ -206,6 +207,77 @@ func TestErrorReportsSendErrorRecords(t *testing.T) {
 	for _, msg := range []string{"request_served", "request_slow", "request_failed", "server_exited"} {
 		if !strings.Contains(out.String(), `"msg":"`+msg+`"`) {
 			t.Errorf("stdout has no %s record", msg)
+		}
+	}
+}
+
+// captureReportAttributes logs records through a logger with error reports and
+// returns, by message, the log_attributes context of each report and the record
+// on standard output.
+func captureReportAttributes(t *testing.T, log func(*slog.Logger)) (reported, stdout map[string]map[string]any) {
+	t.Helper()
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	collector := &glitchTipServer{}
+	srv := httptest.NewServer(collector)
+	t.Cleanup(srv.Close)
+
+	var out bytes.Buffer
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log(tel.Logger)
+	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+	defer cancel()
+	if err := tel.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout = map[string]map[string]any{}
+	for line := range strings.Lines(out.String()) {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		stdout[record["msg"].(string)] = record
+	}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	reported = map[string]map[string]any{}
+	for _, e := range collector.events {
+		contexts, _ := e["contexts"].(map[string]any)
+		attrs, _ := contexts[reportAttributesContext].(map[string]any)
+		reported[e["message"].(string)] = attrs
+	}
+	return reported, stdout
+}
+
+func TestErrorReportAttributePathsStayDistinct(t *testing.T) {
+	reported, _ := captureReportAttributes(t, func(logger *slog.Logger) {
+		logger.Error("dotted_key",
+			slog.Int("request.attempt", 1),
+			slog.Group("request", slog.Int("attempt", 2)),
+		)
+		logger.Error("dotted_group",
+			slog.Group("a.b", slog.Int("c", 1)),
+			slog.Group("a", slog.Group("b", slog.Int("c", 2))),
+			slog.Group("a", slog.Int("b.c", 3)),
+			slog.Group(`a\`, slog.Int("b.c", 4)),
+			slog.Int(`a\.b.c`, 5),
+		)
+		logger.With(slog.Int("job.id", 1)).WithGroup("job.id").Error("bound", slog.Int("x.y", 2))
+	})
+	for message, want := range map[string]map[string]any{
+		"dotted_key": {`request\.attempt`: 1.0, "request.attempt": 2.0},
+		"dotted_group": {
+			`a\.b.c`: 1.0, "a.b.c": 2.0, `a.b\.c`: 3.0, `a\\.b\.c`: 4.0, `a\\\.b\.c`: 5.0,
+		},
+		"bound": {`job\.id`: 1.0, `job\.id.x\.y`: 2.0},
+	} {
+		if got := reported[message]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s attributes = %v, want %v", message, got, want)
 		}
 	}
 }
