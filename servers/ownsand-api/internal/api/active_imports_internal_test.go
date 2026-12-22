@@ -101,3 +101,33 @@ func TestHandleCommandResultEndsImportAssignment(t *testing.T) {
 		t.Fatal("the assignment outlived the accepted result")
 	}
 }
+
+// TestActiveImportsRunningCoversLiveAssignmentsOnly checks that a snapshot has
+// a running import only while an assignment of it has a live wait context on
+// an open channel.
+func TestActiveImportsRunningCoversLiveAssignmentsOnly(t *testing.T) {
+	t.Parallel()
+	h := hub.New()
+	channelCtx, closeChannel := context.WithCancel(t.Context())
+	defer closeChannel()
+	conn := h.Register(channelCtx, "device", "org")
+	var imports activeImports
+
+	waitCtx, expire := context.WithCancel(t.Context())
+	release := imports.register(waitCtx, conn, "snapshot", "command-1")
+	if !imports.running("snapshot") || imports.running("other-snapshot") {
+		t.Fatal("running does not follow the assigned snapshot")
+	}
+	expire()
+	if imports.running("snapshot") {
+		t.Fatal("an expired assignment counts as running")
+	}
+	release()
+
+	release = imports.register(t.Context(), conn, "snapshot", "command-2")
+	defer release()
+	closeChannel()
+	if imports.running("snapshot") {
+		t.Fatal("an assignment of a closed channel counts as running")
+	}
+}

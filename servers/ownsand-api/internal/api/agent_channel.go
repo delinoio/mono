@@ -849,7 +849,11 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 	if info.kind == cmdImportSnapshot {
 		// The import result is terminal, so the import ends when the server
 		// accepts it: a download URL request that arrives while the result is
-		// applied or delivered must no longer be signed.
+		// applied or delivered must no longer be signed. Retention still
+		// treats a successful import as pending until its copy is recorded.
+		if res.GetError() == nil {
+			defer s.imports.holdRegistration(info.snapshotID)()
+		}
 		s.imports.end(conn, info.snapshotID, res.GetCommandId())
 	}
 	handled, err := s.settleSandboxCommand(ctx, conn, res, info, outcome)
