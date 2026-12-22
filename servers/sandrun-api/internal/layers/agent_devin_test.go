@@ -2347,7 +2347,16 @@ func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
 	if n := w.devin.ReleaseAttempts(sid); n != 0 {
 		t.Fatalf("release attempts = %d before the grace, want 0", n)
 	}
-	w.env.Clock.Advance(devin.DefaultReleaseGrace)
+	// The fixture configures a one-minute grace, below the two-minute default.
+	// Observe just before and exactly at the configured cutoff, so that a
+	// fallback to the default grace fails the test.
+	w.env.Clock.Advance(time.Minute - time.Second)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if n := w.devin.ReleaseAttempts(sid); n != 0 {
+		t.Fatalf("release attempts = %d before the grace, want 0", n)
+	}
+	w.env.Clock.Advance(time.Second)
 	w.l.Agents.Poll(ctx)
 	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
 	if r := w.devin.Releases(sid); r != 1 {
