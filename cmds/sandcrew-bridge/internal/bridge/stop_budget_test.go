@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 )
 
 // virtualStopTimer replaces Config.StopTimer. It records each requested
@@ -255,5 +257,48 @@ func TestStartupErrorStillStopsTheAdapter(t *testing.T) {
 			}
 			h.checkLog()
 		})
+	}
+}
+
+// TestStopTimeoutReportsAnEventLogFailure checks that a stop timeout does not
+// hide an event log failure that happened while the bridge waited.
+func TestStopTimeoutReportsAnEventLogFailure(t *testing.T) {
+	t.Parallel()
+
+	a := newStopBudgetAgent()
+	h, timer := stopBudgetHarness(t, a)
+	var file *failingFile
+	h.cfg.OpenEventLog = func(path string) (eventlog.File, error) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		file = &failingFile{file: f, limit: 1 << 30}
+		return file, nil
+	}
+	var handler agent.Handler
+	h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		handler = launch.Handler
+		return a, nil
+	}
+	h.run()
+	h.waitIdle()
+	h.cancel()
+	// The bridge now waits for the adapter. The next append fails, as for a
+	// late adapter event.
+	timer.waitCreated(t)
+	file.mu.Lock()
+	file.limit = file.writes
+	file.mu.Unlock()
+	handler.ProtocolError(errors.New("late agent output"))
+	timer.fire()
+	if code := h.wait(); code != ExitEventLogFailed {
+		t.Fatalf("exit code %d, want %d", code, ExitEventLogFailed)
+	}
+	if got := timer.requested(); !slices.Equal(got, []time.Duration{stopTimeout}) {
+		t.Fatalf("stop waits = %v, want exactly one of %v", got, stopTimeout)
+	}
+	if got := a.stopCalls.Load(); got != 1 {
+		t.Fatalf("Stop calls = %d, want 1", got)
 	}
 }
