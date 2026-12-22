@@ -26,7 +26,7 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 
 	cmd := exec.Command("sleep", "60")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	helper, wait, err := startHelper(context.Background(), cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	helper, end, err := startHelper(context.Background(), cmd, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("startHelper: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 	supervisor := newFrozenSupervisor(supervisorPID)
 	exited := make(chan struct{})
 	go func() {
-		wait()
+		<-end.done
 		// Mark the reap before the test can observe it: from here on the
 		// supervisor's PID is released and the test must not signal it.
 		supervisor.markReaped()

@@ -14,14 +14,23 @@ import (
 	"github.com/delinoio/mono/internal/procgroup"
 )
 
-func startHelper(_ context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, func(), error) {
+func startHelper(_ context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProcess, helperEnd, error) {
 	procgroup.Set(cmd)
 	if err := launcher.Start(cmd); err != nil {
-		return helperProcess{}, nil, err
+		return helperProcess{}, neverStartedEnd(), err
 	}
 	helper := helperProcess{
 		pid:    cmd.Process.Pid,
 		signal: func(sig syscall.Signal) error { return procgroup.Signal(cmd.Process, sig) },
 	}
-	return helper, func() { _ = cmd.Wait() }, nil
+	// The agent is the parent of the helper here, so its own wait reaps the
+	// helper and proves the exit.
+	done := make(chan helperExit, 1)
+	go func() {
+		_ = cmd.Wait()
+		done <- helperExitVerified
+	}()
+	return helper, helperEnd{done: done, reconfirm: func(context.Context) helperExit {
+		return helperExitUnconfirmed
+	}}, nil
 }

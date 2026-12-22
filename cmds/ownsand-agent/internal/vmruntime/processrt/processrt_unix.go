@@ -379,3 +379,32 @@ func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
 	sort.Ints(out)
 	return out
 }
+
+// parsePSProbe reads the output of `ps -o stat=,lstart= -p <pid>`. Exit status
+// 1 with blank stdout and stderr means that the process does not exist. Any
+// other failure, a probe whose output pipe stayed open, and a probe that the
+// deadline ended prove nothing and return an error.
+func parsePSProbe(out []byte, err, ctxErr error) (processProbe, error) {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return processProbe{}, fmt.Errorf("ps: %w", err)
+	}
+	text := bytes.TrimSpace(out)
+	var exitErr *exec.ExitError
+	missing := errors.As(err, &exitErr) && exitErr.ExitCode() == 1 &&
+		len(text) == 0 && len(bytes.TrimSpace(exitErr.Stderr)) == 0
+	if ctxErr != nil && (err == nil || missing || (exitErr != nil && exitErr.ExitCode() < 0)) {
+		return processProbe{}, fmt.Errorf("ps: %w", ctxErr)
+	}
+	if missing {
+		return processProbe{}, nil
+	}
+	if err != nil {
+		return processProbe{}, fmt.Errorf("ps: %w", err)
+	}
+	fields := bytes.Fields(text)
+	if len(fields) < 2 {
+		return processProbe{}, errors.New("ps: missing process state or start time")
+	}
+	start := string(bytes.Join(fields[1:], []byte(" ")))
+	return processProbe{exists: true, dead: fields[0][0] == 'Z', start: start}, nil
+}

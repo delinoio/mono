@@ -1982,9 +1982,26 @@ func waitHelperGone(t *testing.T, launchedFile string) {
 // assertCreateLeftNothing checks that a Create that did not become ready has
 // left no helper, tracked sandbox, sandbox directory or socket directory
 // behind. tmp is the private TMPDIR that received the socket directory.
+//
+// An abandoned start returns before its background cleanup has proof that the
+// helper exited, and that cleanup keeps the tracking and the directories until
+// it has the proof. The check therefore waits for that cleanup to finish.
 func assertCreateLeftNothing(t *testing.T, rt *Runtime, spec vmruntime.Spec, tmp, launchedFile string) {
 	t.Helper()
 	waitHelperGone(t, launchedFile)
+	cleaned := func() bool {
+		if _, err := rt.lookup(spec.SandboxID); err == nil {
+			return false
+		}
+		if _, err := os.Stat(spec.Dir); !os.IsNotExist(err) {
+			return false
+		}
+		entries, err := os.ReadDir(tmp)
+		return err == nil && len(entries) == 0
+	}
+	for deadline := time.Now().Add(supervisorReapGrace + 5*time.Second); !cleaned() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if _, err := rt.lookup(spec.SandboxID); err == nil {
 		t.Error("sandbox is still tracked after the failed Create")
 	}
