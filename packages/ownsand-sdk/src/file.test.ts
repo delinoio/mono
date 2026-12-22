@@ -550,6 +550,47 @@ describe("file read", () => {
   });
 });
 
+describe("a file read attempt that the idle limit cancelled", () => {
+  test.each([
+    { name: "a late end frame", late: [file.end(2)] },
+    { name: "a late chunk", late: [file.chunk(2, "xx")] },
+    { name: "a clean end", late: [] },
+  ])(
+    "$name is not used; the read continues from the delivered offset",
+    async ({ late }) => {
+      const skew = { ms: 0 };
+      const h = setup((clock) => ({
+        clock: {
+          now: () => clock.now() + skew.ms,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.stream(RelayService, "ReadFile", async function* (_req, call) {
+        yield file.accepted();
+        if (call.index === 0) {
+          yield file.chunk(0, "ab");
+          // The SDK waits for the next frame when the cutoff passes.
+          yield new Sleep(1);
+          skew.ms = Timing.streamIdleMs;
+          yield* late;
+          return;
+        }
+        yield file.chunk(2, "cd");
+        yield file.end(4);
+      });
+      const bytes = await h.clock.run(
+        h.client.sandbox(SANDBOX).readFileBytes("/f"),
+      );
+      expect(text(bytes)).toBe("abcd");
+      const reads = h.api.callsOf("ReadFile");
+      expect(reads).toHaveLength(2);
+      expect(reads[1]!.request).toMatchObject({ offset: 2n });
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+    },
+  );
+});
+
 describe("file read at agent capacity", () => {
   test("keeps the grant after a stream rejected at capacity and renews it after unavailable", async () => {
     const h = setup();
