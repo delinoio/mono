@@ -5,8 +5,13 @@ package testenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -83,14 +88,86 @@ func checkPeerHealth(t *testing.T, peer *Env) {
 
 func checkPeerAddressClosed(t *testing.T, address string) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", address, time.Second)
-	if err == nil {
+	dialer := net.Dialer{Timeout: time.Second}
+	refusal, err := probePeerAddressRefusal(address, dialer.Dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("old peer address refused TCP: %v", refusal)
+}
+
+// Winsock reports WSAECONNREFUSED. On Windows syscall.ECONNREFUSED is a
+// synthetic error code and does not match the error returned by connect.
+const winsockConnRefused syscall.Errno = 10061
+
+func tcpRefusalCode() syscall.Errno {
+	if runtime.GOOS == "windows" {
+		return winsockConnRefused
+	}
+	return syscall.ECONNREFUSED
+}
+
+// probePeerAddressRefusal dials address once. Only a TCP refusal shows that the
+// listener is closed, and it is returned as refusal. Every other outcome is an
+// error: a local failure such as socket allocation never reaches the listener.
+func probePeerAddressRefusal(address string, dial func(network, address string) (net.Conn, error)) (refusal, err error) {
+	conn, dialErr := dial("tcp", address)
+	if dialErr == nil {
 		_ = conn.Close()
-		t.Fatalf("old peer address %s still accepts TCP connections", address)
+		return nil, fmt.Errorf("old peer address %s still accepts TCP connections", address)
 	}
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) || opErr.Timeout() {
-		t.Fatalf("expected immediate refusal at the old peer address %s, got %v", address, err)
+	if errors.Is(dialErr, tcpRefusalCode()) {
+		return dialErr, nil
 	}
-	t.Logf("old peer address refused TCP: %v", err)
+	var netErr net.Error
+	if errors.As(dialErr, &netErr) && netErr.Timeout() {
+		return nil, fmt.Errorf("dial of old peer address %s timed out instead of being refused: %w", address, dialErr)
+	}
+	return nil, fmt.Errorf("dial of old peer address %s failed without a TCP refusal: %w", address, dialErr)
+}
+
+func TestPeerAddressRefusalProbe(t *testing.T) {
+	t.Parallel()
+	const address = "127.0.0.1:12345"
+	for _, tc := range []struct {
+		name  string
+		cause error  // nil means that the dial succeeds.
+		want  string // Empty means that the probe accepts the outcome.
+	}{
+		{name: "refused", cause: os.NewSyscallError("connect", tcpRefusalCode())},
+		{name: "accepted", want: "still accepts TCP connections"},
+		{name: "timeout", cause: context.DeadlineExceeded, want: "timed out instead of being refused"},
+		{name: "socket allocation", cause: os.NewSyscallError("socket", syscall.EMFILE), want: "failed without a TCP refusal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var dialErr error
+			if tc.cause != nil {
+				dialErr = &net.OpError{Op: "dial", Net: "tcp", Err: tc.cause}
+			}
+			refusal, err := probePeerAddressRefusal(address, func(_, _ string) (net.Conn, error) {
+				if dialErr != nil {
+					return nil, dialErr
+				}
+				conn, other := net.Pipe()
+				_ = other.Close()
+				return conn, nil
+			})
+			if tc.want == "" {
+				if err != nil || !errors.Is(refusal, dialErr) {
+					t.Fatalf("probe = (%v, %v), want the refusal %v", refusal, err, dialErr)
+				}
+				return
+			}
+			if refusal != nil || err == nil {
+				t.Fatalf("probe = (%v, %v), want a failure", refusal, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), address) {
+				t.Errorf("diagnostic = %q, want %q and the address %s", err, tc.want, address)
+			}
+			if dialErr != nil && !errors.Is(err, dialErr) {
+				t.Errorf("diagnostic = %v, want the original dial error %v", err, dialErr)
+			}
+		})
+	}
 }
