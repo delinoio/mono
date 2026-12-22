@@ -648,6 +648,25 @@ func (h *Handler) withWatchQueueDeadline(next http.Handler, errorWriter *connect
 	})
 }
 
+// sendWatchQueueEvent starts one application write unless ctx is done. The
+// pinned Connect version attempts the response write without checking the
+// request context first, and the select in WatchQueue can pick a ready read
+// result over ctx.Done(), so this is the only place that keeps a canceled
+// stream from submitting another event.
+func sendWatchQueueEvent(ctx context.Context, write func(*sandrunv1.WatchQueueResponse) error, msg *sandrunv1.WatchQueueResponse) error {
+	// Observe cancellation once, then classify its cause. The rotation timer
+	// can fire at any moment, so reading the cause first could see a live
+	// context while ctx.Err() already reports the deadline, and the rotation
+	// would then surface as a caller deadline instead of the OK rotation stop.
+	if err := ctx.Err(); err != nil {
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
+			return errWatchQueueRotation
+		}
+		return err
+	}
+	return write(msg)
+}
+
 // WatchQueue streams every open request and runner, then snapshot_complete,
 // then changes to either table, including transitions to terminal states.
 func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1.WatchQueueRequest], stream *connect.ServerStream[sandrunv1.WatchQueueResponse]) error {
@@ -694,13 +713,12 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	removable := map[string]*sandrunv1.Runner{}
 	// send writes one application event. Once the rotation deadline passed it
 	// refuses to start another write and returns errWatchQueueRotation, so a
-	// batch that spans the deadline stops between events. A write that is
-	// already in progress finishes, or ends at the HTTP write deadline.
+	// batch that spans the deadline stops between events. Any other canceled
+	// context returns its error, so a ready read result cannot start a write
+	// such as snapshot_complete after the caller left. A write that is already
+	// in progress finishes, or ends at the HTTP write deadline.
 	send := func(msg *sandrunv1.WatchQueueResponse) error {
-		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
-			return errWatchQueueRotation
-		}
-		return stream.Send(msg)
+		return sendWatchQueueEvent(ctx, stream.Send, msg)
 	}
 	// finish maps a rotation stop to OK so Connect writes the final status and
 	// the client reconnects; every other error keeps its status.
