@@ -30,7 +30,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/getsentry/sentry-go"
 	"github.com/grafana/pyroscope-go"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -96,7 +95,7 @@ type Telemetry struct {
 	registry       *prometheus.Registry
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
-	reportClient   *sentry.Client
+	reporter       *errorReporter
 	profiler       *pyroscope.Profiler
 	failureLogger  *slog.Logger
 }
@@ -209,13 +208,13 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	}
 
 	if dsn, _ := lookup(EnvSentryDSN); strings.TrimSpace(dsn) != "" {
-		client, err := newReportClient(strings.TrimSpace(dsn), failureLogger)
+		reporter, err := newErrorReporter(strings.TrimSpace(dsn), failureLogger)
 		if err != nil {
 			return nil, err
 		}
-		t.reportClient = client
+		t.reporter = reporter
 		t.ErrorReports = true
-		handler = slog.NewMultiHandler(handler, newErrorReportHandler(client, opts.ServiceName, level))
+		handler = slog.NewMultiHandler(handler, newErrorReportHandler(reporter, opts.ServiceName, level))
 	}
 	t.Logger = slog.New(handler)
 
@@ -258,13 +257,8 @@ func (t *Telemetry) abort(ctx context.Context) {
 	if t.loggerProvider != nil {
 		wg.Go(func() { _ = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
 	}
-	if t.reportClient != nil {
-		wg.Go(func() {
-			_ = awaitShutdown(ctx, func(context.Context) error {
-				t.reportClient.Close()
-				return nil
-			})
-		})
+	if t.reporter != nil {
+		wg.Go(func() { _ = t.reporter.shutdown(ctx) })
 	}
 	wg.Wait()
 }
@@ -317,8 +311,8 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 	if t.loggerProvider != nil {
 		wg.Go(func() { logsErr = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
 	}
-	if t.reportClient != nil {
-		wg.Go(func() { reportsErr = closeReportClient(ctx, t.reportClient) })
+	if t.reporter != nil {
+		wg.Go(func() { reportsErr = t.reporter.shutdown(ctx) })
 	}
 	if t.profiler != nil {
 		wg.Go(func() { profilesErr = stopProfiler(ctx, t.profiler) })
