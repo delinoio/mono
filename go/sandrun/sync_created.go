@@ -113,7 +113,7 @@ func (r createdRecord) encode() []byte {
 	return b.Bytes()
 }
 
-func parseCreatedRecord(body []byte) (createdRecord, error) {
+func parseCreatedRecord(body []byte, osys sandrunv1.GuestOs) (createdRecord, error) {
 	record := createdRecord{}
 	if len(body) == 0 {
 		return record, nil
@@ -126,14 +126,14 @@ func parseCreatedRecord(body []byte) (createdRecord, error) {
 		return nil, errInvalidCreatedRecord
 	}
 	for i := 0; i < len(fields); i += 2 {
-		// validRelPath only checks the path shape and tolerates invalid
+		// validGuestRelPath only checks the path shape and tolerates invalid
 		// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
 		// writes only valid UTF-8 paths, so such a record is corrupt.
 		if !utf8.Valid(fields[i]) {
 			return nil, errInvalidCreatedRecord
 		}
 		rel, digest := string(fields[i]), string(fields[i+1])
-		if !validRelPath(rel) || !validSHA256Hex(digest) {
+		if !validGuestRelPath(rel, osys) || !validSHA256Hex(digest) {
 			return nil, errInvalidCreatedRecord
 		}
 		record.add(rel, digest)
@@ -171,7 +171,7 @@ func (c *Client) readCreatedRecord(ctx context.Context, s *sandrunv1.DevSession,
 		}
 		return nil, fmt.Errorf("read sync created-file record: %w", err)
 	}
-	record, err := parseCreatedRecord(b.Bytes())
+	record, err := parseCreatedRecord(b.Bytes(), s.GetGuestOs())
 	if err != nil {
 		return nil, localError(connect.CodeFailedPrecondition, err)
 	}

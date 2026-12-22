@@ -49,6 +49,18 @@ func clearResourceEnv(t *testing.T) {
 
 func noEnv(string) (string, bool) { return "", false }
 
+// withoutSentryDSN is the environment lookup of the OTLP fixtures. It reads the
+// real environment but reports SENTRY_DSN as absent, so that a developer's
+// error-reporting DSN, valid or malformed, cannot make New fail before the
+// fixture exports metrics and logs. The error-reporting fixtures configure
+// their own DSN through dsnEnv.
+func withoutSentryDSN(name string) (string, bool) {
+	if name == EnvSentryDSN {
+		return "", false
+	}
+	return os.LookupEnv(name)
+}
+
 func scrape(t *testing.T, tel *Telemetry) string {
 	t.Helper()
 	srv := httptest.NewServer(tel.MetricsHandler(nil))
@@ -372,7 +384,7 @@ func TestOTLPExport(t *testing.T) {
 	t.Setenv(EnvOTLPEndpoint, srv.URL)
 
 	var out bytes.Buffer
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +528,7 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 
 			ctx := context.Background()
 			var out bytes.Buffer
-			tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo})
+			tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: &out, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -669,7 +681,7 @@ func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
 		srv := httptest.NewServer(collector)
 		defer srv.Close()
 		t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics")
-		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -864,7 +876,7 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 	t.Setenv(EnvOTLPLogsEndpoint, logsURL)
 
 	ctx := t.Context()
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1040,7 +1052,7 @@ func TestShutdownWithoutLogExport(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics") // signal-specific endpoints are used as given
 
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1093,7 +1105,7 @@ func TestFailureDiagnosticsStayOnStdout(t *testing.T) {
 		}
 	})
 	isolateErrorRoute(t)
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out})
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1168,6 +1180,8 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "X-Inherited=metrics")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "X-Inherited=logs")
 	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip")
+	// A malformed inherited DSN must neither fail New nor enable error reports.
+	t.Setenv(EnvSentryDSN, "not-a-dsn")
 	clearOTLPEnv(t)
 
 	ctx := context.Background()
@@ -1176,9 +1190,12 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 	defer srv.Close()
 	t.Setenv(EnvOTLPEndpoint, srv.URL)
 
-	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(ctx, Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if tel.ErrorReports {
+		t.Error("ErrorReports = true with an inherited SENTRY_DSN, want false")
 	}
 	counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
 	counter.Add(ctx, 1)
@@ -1294,7 +1311,7 @@ func TestConcurrentShutdownHonorsEachCallersDeadline(t *testing.T) {
 	metricsURL, arrived, release := shutdownCollector(t, "/v1/metrics", collector)
 	t.Setenv(EnvOTLPMetricsEndpoint, metricsURL)
 
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo})
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: withoutSentryDSN})
 	if err != nil {
 		t.Fatal(err)
 	}

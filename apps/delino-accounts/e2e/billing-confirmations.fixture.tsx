@@ -138,6 +138,9 @@ const openedLocales: (string | null)[] = [];
 // test can observe checkout opening while a post-start credit read is pending.
 let balanceHold: ReturnType<typeof deferred<void>> | undefined;
 let balanceReadStarted = deferred<void>();
+// Set when a held read has resolved `balanceReadStarted`, so that only a used
+// signal is replaced and no earlier waiter is left behind.
+let balanceReadHeld = false;
 // With `?first-balance=held`, the first GetBalance computes its response and
 // then waits, like a slow read that started before a payment.
 let holdFirstBalance = params.get("first-balance") === "held";
@@ -173,6 +176,7 @@ const transport: Transport = {
       method.name === "GetBalance" &&
       balanceHold !== undefined
     ) {
+      balanceReadHeld = true;
       balanceReadStarted.resolve();
       await balanceHold.promise;
     }
@@ -199,10 +203,14 @@ const transport: Transport = {
       return response;
     }
     holdFirstStart = false;
-    const started = await response;
-    responseReady.resolve();
-    await releaseResponse.promise;
-    return started;
+    // A rejected start is held too, so `waitForStartResponse` always settles.
+    // The caller receives the response or the error after the release.
+    try {
+      return await response;
+    } finally {
+      responseReady.resolve();
+      await releaseResponse.promise;
+    }
   },
 };
 if (checkout !== undefined) {
@@ -299,9 +307,17 @@ const fixture = {
   releaseStartResponse() {
     releaseResponse.resolve();
   },
+  /**
+   * Holds reads until `releaseBalanceReads()`. A call while a hold is active
+   * changes nothing, so held reads and their waiters keep their handles.
+   */
   holdBalanceReads() {
+    if (balanceHold !== undefined) return;
     balanceHold = deferred<void>();
-    balanceReadStarted = deferred<void>();
+    if (balanceReadHeld) {
+      balanceReadHeld = false;
+      balanceReadStarted = deferred<void>();
+    }
   },
   async waitForHeldBalanceRead() {
     await balanceReadStarted.promise;

@@ -23,6 +23,12 @@ import {
   Translator,
 } from "./runtime.ts";
 
+/** A language to persist, with the generation that orders it. */
+export interface LanguageSelection {
+  readonly lang: string;
+  readonly generation: number;
+}
+
 export interface I18nOptions<M extends Messages> {
   /** The app's `i18n/locales.json`. */
   readonly registry: LocaleRegistry;
@@ -42,10 +48,17 @@ export interface I18nOptions<M extends Messages> {
    * The shared store must skip a write whose generation is older than the
    * generation it already holds, because writes of different tabs can reach
    * it in any order.
+   *
+   * `latestSelection` reads the shared `localStorage` again and returns what
+   * to persist at the time of its call. A generation alone does not order
+   * every write: two tabs can read the same stored generation and create
+   * equal ones. A store that all tabs share calls it inside the atomic step
+   * that writes, and persists its result instead of `lang` and `generation`.
    */
   readonly persistEffectiveLanguage?: (
     lang: string,
     generation: number,
+    latestSelection: () => LanguageSelection,
   ) => Promise<void>;
 }
 
@@ -190,6 +203,21 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     }),
   );
 
+  /** Returns the registered explicit selection of the shared storage. */
+  function storedSelection(): LanguageSelection | null {
+    const lang = readStoredLanguage(storageKey);
+    return lang && isRegistered(registry, lang)
+      ? { lang, generation: readStoredGeneration(storageKey) }
+      : null;
+  }
+
+  /** Calls the persistence callback with what `select` returns now. */
+  function persistSelection(select: () => LanguageSelection): Promise<void> {
+    const { lang, generation } = select();
+    // Callers check that the app passed the callback.
+    return persistEffectiveLanguage!(lang, generation, select);
+  }
+
   async function catalog(lang: string): Promise<Messages> {
     return lang === registry.sourceLang ? source : load(lang);
   }
@@ -221,22 +249,15 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       // The catalog can load slowly. Another tab may store a newer explicit
       // selection meanwhile, and this start must not overwrite it in the
       // shared persistence, for example the push worker preference.
-      // The shared persistence still compares generations when it applies
-      // the write, because another tab can store a selection after this
-      // check and before the write reaches the shared persistence.
-      const latestStored = readStoredLanguage(storageKey);
-      if (
-        latestStored !== stored &&
-        latestStored &&
-        isRegistered(registry, latestStored)
-      ) {
-        await persistEffectiveLanguage(
-          latestStored,
-          readStoredGeneration(storageKey),
-        );
-      } else {
-        await persistEffectiveLanguage(current.lang, observedGeneration);
-      }
+      // Another tab can also store a selection after this check and before
+      // the write reaches the shared persistence, so the persistence gets
+      // the same check to repeat when it writes.
+      await persistSelection(() => {
+        const latestStored = storedSelection();
+        return latestStored && latestStored.lang !== stored
+          ? latestStored
+          : { lang: current.lang, generation: observedGeneration };
+      });
     }
     applyDocumentLanguage(current.lang);
     return current;
@@ -300,7 +321,6 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         setCurrent({ lang, messages });
         const appliedToken = ++applied.current;
         if (persistEffectiveLanguage) {
-          const persist = persistEffectiveLanguage;
           // An earlier failure belongs to its own caller and does not block
           // this write.
           const write = persistQueue.current
@@ -315,13 +335,13 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
               // stores a newer explicit selection. Writing the captured
               // language then would overwrite it in the shared persistence,
               // for example the push worker preference, so the write re-reads
-              // the shared storage like `loadInitialLanguage`. Without a kept
-              // selection or a registered stored language, it writes the
+              // the shared storage like `loadInitialLanguage`, and lets the
+              // shared persistence read it again when it writes. Without a
+              // kept selection or a registered stored language, it writes the
               // language and generation of this call.
-              const stored = kept ? readStoredLanguage(storageKey) : null;
-              return stored && isRegistered(registry, stored)
-                ? persist(stored, readStoredGeneration(storageKey))
-                : persist(lang, generation);
+              return persistSelection(
+                () => (kept ? storedSelection() : null) ?? { lang, generation },
+              );
             });
           persistQueue.current = write;
           await write;

@@ -154,6 +154,16 @@ func TestWaitDevSessionPollResult(t *testing.T) {
 					DevSessionID:   "session",
 					Interval:       interval,
 				})
+				// A deadline result must come from the ended caller context:
+				// no early return and no extra wait after the deadline.
+				if tt.wantErr == context.DeadlineExceeded {
+					// The wait can return at the deadline before the context
+					// timer publishes its error. Let that timer run first.
+					synctest.Wait()
+					if elapsed := time.Since(start); ctx.Err() == nil || elapsed != tt.deadline {
+						t.Errorf("wait returned after %v with context error %v, want after %v with an ended context", elapsed, ctx.Err(), tt.deadline)
+					}
+				}
 				var want *sandrunv1.DevSession
 				if tt.wantState != empty {
 					want = &sandrunv1.DevSession{DevSessionId: "session", State: tt.wantState}

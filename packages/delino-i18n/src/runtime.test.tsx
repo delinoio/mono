@@ -1168,6 +1168,98 @@ describe("createI18n", () => {
     await tabB.unmount();
   });
 
+  it("lets a shared store select the latest language of equal generations", async () => {
+    // The store reads the selection when it writes, like the IndexedDB
+    // preference of an app inside its transaction.
+    const worker = { lang: "", generation: -1 };
+    const held: Array<() => void> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => (lang === "ko" ? korean : { greeting: "Bonjour" }),
+      persistEffectiveLanguage: (_lang, _generation, latestSelection) =>
+        new Promise<void>((resolve) => {
+          held.push(() => {
+            const selection = latestSelection();
+            if (selection.generation >= worker.generation)
+              Object.assign(worker, selection);
+            resolve();
+          });
+        }),
+    });
+    // Two providers stand for two tabs that share `localStorage`.
+    const tabs: Array<ReturnType<typeof i18n.useI18n>> = [];
+    function Probe({ index }: { index: number }) {
+      tabs[index] = i18n.useI18n();
+      return null;
+    }
+    const roots = [0, 1].map(() => createRoot(document.createElement("div")));
+    await act(async () => {
+      roots.forEach((root, index) =>
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe index={index} />
+          </i18n.I18nProvider>,
+        ),
+      );
+    });
+
+    // Both tabs read the stored generation before either of them writes, in
+    // the same millisecond.
+    using _now = rs.spyOn(Date, "now").mockReturnValue(1000);
+    const getItem = localStorage.getItem.bind(localStorage);
+    using _getItem = rs
+      .spyOn(localStorage, "getItem")
+      .mockImplementation((key) =>
+        key === "test.language.generation" && held.length < 2
+          ? null
+          : getItem(key),
+      );
+
+    const writes: Array<Promise<void>> = [];
+    for (const [index, lang] of ["ko", "fr"].entries()) {
+      await act(async () => {
+        writes.push(tabs[index]!.setLanguage(lang));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(held).toHaveLength(2);
+    expect(localStorage.getItem("test.language.generation")).toBe("1000");
+
+    // The store receives French, then the earlier Korean write.
+    await act(async () => {
+      held[1]!();
+      await writes[1];
+    });
+    await act(async () => {
+      held[0]!();
+      await writes[0];
+    });
+    expect(worker).toEqual({ lang: "fr", generation: 1000 });
+    for (const root of roots) await act(async () => root.unmount());
+  });
+
+  it("reports a selection that another tab stores after the call", async () => {
+    const reads: Array<() => unknown> = [];
+    const { loadInitialLanguage } = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (_lang, _generation, latestSelection) => {
+        reads.push(latestSelection);
+      },
+    });
+
+    await loadInitialLanguage(["ko"]);
+    // Without a stored selection, the start keeps its own values.
+    expect(reads[0]!()).toEqual({ lang: "ko", generation: 0 });
+    localStorage.setItem("test.language.generation", "5");
+    localStorage.setItem("test.language", "fr");
+    expect(reads[0]!()).toEqual({ lang: "fr", generation: 5 });
+  });
+
   it("persists the generation observed before the catalog loads", async () => {
     const persisted: Array<[string, number]> = [];
     let release: (() => void) | undefined;
@@ -1229,8 +1321,11 @@ describe("createI18n", () => {
       source,
       storageKey: "test.language",
       load: async () => korean,
-      persistEffectiveLanguage: async (lang, generation) => {
+      persistEffectiveLanguage: async (lang, generation, latestSelection) => {
         persisted.push([lang, generation]);
+        // The stored value of an earlier visit does not replace a selection
+        // that this page could not keep.
+        expect(latestSelection()).toEqual({ lang, generation });
       },
     });
     let api: ReturnType<typeof i18n.useI18n> | undefined;
@@ -1248,6 +1343,7 @@ describe("createI18n", () => {
         </i18n.I18nProvider>,
       );
     });
+    localStorage.setItem("test.language", "fr");
     using setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
