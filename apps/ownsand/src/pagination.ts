@@ -259,6 +259,11 @@ export function useFollowAllPages(
         ? rejectedContinuationError
         : continuationError;
   const restartsFromFirstPage = repeatedContinuation || rejectedContinuation;
+  // Only the failed request decides what stays out of the full-list error. A
+  // continuation notice does not: a restart after a repeated token can fail on
+  // the first page while the cached pages still repeat that token.
+  const laterPageFailed =
+    !hasTerminalError && (isFetchNextPageError || rejectedContinuation);
 
   const retryLoadMore = useCallback(() => {
     if (loadMoreError === null) return;
@@ -278,7 +283,7 @@ export function useFollowAllPages(
     loadMoreError,
     terminalLoadMoreError,
     retryLoadMore,
-    error: loadMoreError === null ? query.error : null,
+    error: laterPageFailed ? null : query.error,
   };
 }
 

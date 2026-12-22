@@ -1480,6 +1480,88 @@ describe("API keys list", () => {
     LONG_LIST_TEST_TIMEOUT_MS,
   );
 
+  test.each(["refresh", "incomplete-list"] as const)(
+    "shows the failed restart of a repeated token and recovers from the %s notice",
+    async (retryFrom) => {
+      const mock = createMockTransport();
+      const state = {
+        tokens: [] as string[],
+        failRestart: false,
+        repeatToken: true,
+      };
+      const transport: Transport = {
+        ...mock,
+        async unary(method, signal, timeout, header, input, contextValues) {
+          if (method.name !== "ListApiKeys") {
+            return mock.unary(
+              method,
+              signal,
+              timeout,
+              header,
+              input,
+              contextValues,
+            );
+          }
+          const request = input as typeof input & { pageToken: string };
+          state.tokens.push(request.pageToken);
+          if (state.failRestart) {
+            throw new ConnectError("the restart failed", Code.Internal);
+          }
+          const response = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            { ...request, pageToken: "" },
+            contextValues,
+          );
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              nextPageToken: state.repeatToken ? "page-2" : "",
+            },
+          };
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
+      const incomplete = "Some API keys are not shown yet.";
+      const refreshFailed = /The last refresh failed/;
+      expect(await screen.findByText(incomplete, {}, WAIT)).toBeTruthy();
+      expect(state.tokens).toEqual(["", "page-2"]);
+      expect(screen.queryByText(refreshFailed)).toBeNull();
+
+      state.failRestart = true;
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      const notice = (
+        await screen.findByText(refreshFailed, {}, WAIT)
+      ).closest<HTMLElement>('[role="alert"]')!;
+      expect(state.tokens).toEqual(["", "page-2", ""]);
+      expect(itemsOf("API keys")).toHaveLength(1);
+      expect(screen.getByText(incomplete)).toBeTruthy();
+
+      state.failRestart = false;
+      state.repeatToken = false;
+      const retry = screen
+        .getAllByRole("button", { name: "Try again" })
+        .find(
+          (button) => notice.contains(button) === (retryFrom === "refresh"),
+        )!;
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      await waitFor(() => {
+        expect(screen.queryByText(refreshFailed)).toBeNull();
+        expect(screen.queryByText(incomplete)).toBeNull();
+      }, WAIT);
+      expect(state.tokens).toEqual(["", "page-2", "", ""]);
+      expect(itemsOf("API keys")).toHaveLength(1);
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
   test(
     "shows no key of the previous organization after the organization changes",
     async () => {
