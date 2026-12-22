@@ -190,6 +190,42 @@ describe("subscription checkout", () => {
     });
   }
 
+  for (const [status, label] of [
+    [SubscriptionStatus.NONE, "Start subscription"],
+    [SubscriptionStatus.PENDING, "Continue checkout"],
+  ] as const) {
+    test(`reads the subscription again when ${label} finds an existing one`, async () => {
+      const { api } = startableApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      account.subscription.status = status;
+      const request = deferNextCall(api, "StartSubscription");
+      const checkout = fakeCheckout();
+      renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
+      const button = await screen.findByRole("button", { name: label });
+      await settle();
+      // Another administrator activates the subscription after this page
+      // cached its status.
+      account.subscription.status = SubscriptionStatus.ACTIVE;
+      await act(async () => fireEvent.click(button));
+      await act(async () =>
+        request.fail(
+          new ConnectError(
+            "the billing account already has a subscription",
+            Code.AlreadyExists,
+          ),
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: label })).toBeNull(),
+      );
+      await screen.findByRole("button", { name: "Cancel subscription" });
+      expect(
+        screen.getByText("the billing account already has a subscription"),
+      ).toBeTruthy();
+      expect(checkout.opened).toEqual([]);
+    });
+  }
+
   for (const strict of [false, true]) {
     test(`opens the checkout once for the current account${strict ? " in StrictMode" : ""}`, async () => {
       const { api } = startableApi();

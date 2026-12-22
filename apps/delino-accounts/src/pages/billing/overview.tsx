@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   createConnectQueryKey,
   useMutation,
@@ -261,6 +262,12 @@ function SubscriptionCard() {
         () => currentI18n.current.lang,
       );
     } catch (error) {
+      // The server already has a subscription, so the cached status that
+      // offered this action is stale. Read it again, even for an abandoned
+      // view, so the action leaves once the stored status arrives.
+      if (error instanceof ConnectError && error.code === Code.AlreadyExists) {
+        void refresh().catch(() => undefined);
+      }
       if (!signal.aborted) setStartError(error);
     } finally {
       if (checkoutScope.current === scope) {
