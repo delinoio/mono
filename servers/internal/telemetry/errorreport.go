@@ -3,12 +3,17 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/getsentry/sentry-go"
 )
@@ -90,7 +95,9 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // message are grouped into one issue (see reportFingerprint). The record attributes go to the
 // log_attributes event context. The first attribute that holds an error also
 // becomes the event exception; attributes bound with WithAttrs come before the
-// attributes of the record, as in the JSON output.
+// attributes of the record, as in the JSON output. The context is one flat map:
+// the key of an attribute is its path (see pathEscaper), and the value has the
+// JSON form of the standard output record (see reportValue).
 type errorReportHandler struct {
 	client *sentry.Client
 	logger string
@@ -158,7 +165,7 @@ func (h *errorReportHandler) WithGroup(name string) slog.Handler {
 		return h
 	}
 	next := h.clone()
-	next.prefix = h.prefix + name + "."
+	next.prefix = h.prefix + pathEscaper.Replace(name) + "."
 	return next
 }
 
@@ -190,6 +197,12 @@ func reportFingerprint(message string) string {
 	return networkAddress.ReplaceAllString(first, "<addr>")
 }
 
+// pathEscaper writes one attribute or group name as a part of a path. A dot
+// separates the parts, so a dot inside a name gets a backslash before it, and so
+// does a backslash. Different lists of names therefore give different paths, and
+// a name without these two characters stays as it is.
+var pathEscaper = strings.NewReplacer(`\`, `\\`, `.`, `\.`)
+
 // collectAttr adds a to attrs under its dotted group path and returns the
 // first error that a or its group members hold.
 func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
@@ -200,7 +213,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 	if a.Value.Kind() == slog.KindGroup {
 		groupPrefix := prefix
 		if a.Key != "" {
-			groupPrefix = prefix + a.Key + "."
+			groupPrefix = prefix + pathEscaper.Replace(a.Key) + "."
 		}
 		var first error
 		for _, member := range a.Value.Group() {
@@ -210,7 +223,7 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 		}
 		return first
 	}
-	attrs[prefix+a.Key] = reportValue(a.Value)
+	attrs[prefix+pathEscaper.Replace(a.Key)] = reportValue(a.Value)
 	if a.Value.Kind() == slog.KindAny {
 		if err, ok := a.Value.Any().(error); ok {
 			return err
@@ -219,9 +232,22 @@ func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
 	return nil
 }
 
-// reportValue keeps the JSON scalar kinds and formats the other kinds as text,
-// like the JSON handler of standard output.
-func reportValue(v slog.Value) any {
+// reportValue returns v in the form that the JSON handler of standard output
+// writes (appendJSONValue in log/slog), so that one record reads the same in
+// both places. An error value is always its text, also when it can encode
+// itself as JSON. v must be resolved and must not be a group.
+func reportValue(v slog.Value) (value any) {
+	// The JSON handler turns a panic of an encoding method into a string, so
+	// the report must not let it reach the caller of the logger.
+	defer func() {
+		if r := recover(); r != nil {
+			if p := reflect.ValueOf(v.Any()); p.Kind() == reflect.Pointer && p.IsNil() {
+				value = "<nil>"
+				return
+			}
+			value = fmt.Sprintf("!PANIC: %v", r)
+		}
+	}()
 	switch v.Kind() {
 	case slog.KindString:
 		return v.String()
@@ -230,10 +256,43 @@ func reportValue(v slog.Value) any {
 	case slog.KindUint64:
 		return v.Uint64()
 	case slog.KindFloat64:
-		return v.Float64()
+		return reportJSON(v.Float64())
 	case slog.KindBool:
 		return v.Bool()
+	case slog.KindDuration:
+		return int64(v.Duration())
+	case slog.KindTime:
+		t := v.Time()
+		if y := t.Year(); y < 0 || y >= 10000 {
+			return reportEncodingError(errors.New("time.Time year outside of range [0,9999]"))
+		}
+		return t.Format(time.RFC3339Nano)
+	case slog.KindAny:
+		if _, ok := v.Any().(error); ok {
+			return v.String()
+		}
+		return reportJSON(v.Any())
 	default:
 		return v.String()
 	}
+}
+
+// reportJSON encodes x as the JSON handler of standard output does, without
+// HTML escaping. A value without a JSON form, such as NaN, becomes the same
+// string that standard output gets. The Sentry SDK drops the complete context
+// when it cannot encode one value in it, so each value is encoded here alone.
+func reportJSON(x any) any {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(x); err != nil {
+		return reportEncodingError(err)
+	}
+	return json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+}
+
+// reportEncodingError is the value that the JSON handler writes in place of an
+// attribute that it cannot encode.
+func reportEncodingError(err error) string {
+	return fmt.Sprintf("!ERROR:%v", err)
 }
