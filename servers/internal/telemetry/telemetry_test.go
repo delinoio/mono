@@ -118,19 +118,19 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 	const encoded = "service.name=resource-name,deployment.environment= qa%2Cblue%3D1%25+canary "
 	for _, tc := range []struct {
 		name, attributes, serviceOverride string
-		wantLabels                        []string
+		wantLabels                        map[string]string
 	}{
-		{name: "default", wantLabels: []string{`service_name="test-api"`}},
+		{name: "default", wantLabels: map[string]string{"service_name": "test-api"}},
 		{
 			name:       "resource service name",
 			attributes: encoded,
-			wantLabels: []string{`service_name="resource-name"`, `deployment_environment="qa,blue=1%+canary"`},
+			wantLabels: map[string]string{"service_name": "resource-name", "deployment_environment": "qa,blue=1%+canary"},
 		},
 		{
 			name:            "explicit service name",
 			attributes:      encoded,
 			serviceOverride: "override-name",
-			wantLabels:      []string{`service_name="override-name"`, `deployment_environment="qa,blue=1%+canary"`},
+			wantLabels:      map[string]string{"service_name": "override-name", "deployment_environment": "qa,blue=1%+canary"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,18 +147,54 @@ func TestPrometheusResourceAttributes(t *testing.T) {
 				t.Fatal(err)
 			}
 			counter.Add(ctx, 1)
-			for line := range strings.Lines(scrape(t, tel)) {
-				if !strings.HasPrefix(line, "target_info{") {
-					continue
-				}
-				for _, want := range tc.wantLabels {
-					if !strings.Contains(line, want) {
-						t.Errorf("target_info = %s, want label %s", line, want)
-					}
-				}
-				return
+			if err := checkTargetInfoLabels(scrape(t, tel), tc.wantLabels); err != nil {
+				t.Error(err)
 			}
-			t.Error("metrics lack target_info")
+		})
+	}
+}
+
+// checkTargetInfoLabels parses a text exposition and checks exact label names
+// and values of its target_info sample. A substring search would accept a
+// prefixed label name.
+func checkTargetInfoLabels(exposition string, want map[string]string) error {
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(strings.NewReader(exposition))
+	if err != nil {
+		return fmt.Errorf("parse exposition: %w", err)
+	}
+	family := families["target_info"]
+	if family == nil || len(family.GetMetric()) != 1 {
+		return errors.New("want one target_info sample")
+	}
+	got := map[string]string{}
+	for _, label := range family.GetMetric()[0].GetLabel() {
+		got[label.GetName()] = label.GetValue()
+	}
+	var errs []error
+	for name, value := range want {
+		if actual, ok := got[name]; !ok || actual != value {
+			errs = append(errs, fmt.Errorf("target_info label %s = %q (present: %t), want %q", name, actual, ok, value))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func TestCheckTargetInfoLabels(t *testing.T) {
+	want := map[string]string{"service_name": "test-api", "deployment_environment": "qa"}
+	for _, tc := range []struct {
+		name, labels string
+		wantOK       bool
+	}{
+		{name: "exact", labels: `service_name="test-api",deployment_environment="qa"`, wantOK: true},
+		{name: "prefixed service name", labels: `previous_service_name="test-api",deployment_environment="qa"`},
+		{name: "prefixed environment", labels: `service_name="test-api",previous_deployment_environment="qa"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkTargetInfoLabels("# TYPE target_info gauge\ntarget_info{"+tc.labels+"} 1\n", want)
+			if (err == nil) != tc.wantOK {
+				t.Errorf("checkTargetInfoLabels(%s) = %v, want success %t", tc.labels, err, tc.wantOK)
+			}
 		})
 	}
 }
