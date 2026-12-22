@@ -1546,6 +1546,49 @@ describe("appearance switch", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
 
+  test("opens the medium navigation with the keyboard after a canceled touch", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const mediumTrigger = ".rp-nav-hamburger__md";
+    const trigger = browser.locator(mediumTrigger);
+    await expect(trigger).toBeVisible();
+
+    // A canceled touch produces no click, so it must not leave state behind
+    // for the next keyboard activation.
+    const cancelTouch = () =>
+      browser.evaluate((selector) => {
+        const button = document.querySelector(selector);
+        if (!button) throw new Error(`Missing ${selector}`);
+        for (const type of ["pointerdown", "pointercancel"]) {
+          button.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerType: "touch" }),
+          );
+        }
+        return null;
+      }, mediumTrigger);
+
+    for (const key of ["Enter", "Space"]) {
+      await trigger.focus();
+      await browser.keyboard.press("Enter");
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      await cancelTouch();
+      await browser.keyboard.press("Escape");
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await expect(trigger).toBeFocused();
+
+      await browser.keyboard.press(key);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      // The keyboard toggle still closes it again.
+      await browser.keyboard.press(key);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   test("keeps the medium popup open after hover and a mouse click", async ({
     app,
     browser,
