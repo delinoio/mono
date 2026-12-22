@@ -160,8 +160,8 @@ type outpostPage struct {
 }
 
 // outpostID resolves the integration's outpost_name: an outpost whose
-// spec.name or metadata.outpost_id equals it. The Fleet API filters the
-// queue by outpost ID only.
+// spec.name or metadata.outpost_id equals it and that has an ID. The Fleet API
+// filters the queue by outpost ID only.
 func (v *Vendor) outpostID(ctx context.Context, c *vendorhttp.Client, name string) (string, error) {
 	cursor := ""
 	usedCursors := make(map[string]struct{})
@@ -176,9 +176,16 @@ func (v *Vendor) outpostID(ctx context.Context, c *vendorhttp.Client, name strin
 			return "", err
 		}
 		for _, o := range page.Items {
-			if o.Spec.Name == name || o.Metadata.OutpostID == name {
-				return o.Metadata.OutpostID, nil
+			if o.Spec.Name != name && o.Metadata.OutpostID != name {
+				continue
 			}
+			// The queue list and watch filter by ID, so a row without one
+			// cannot be used. A later row or page can still have it.
+			if o.Metadata.OutpostID == "" {
+				v.log.WarnContext(ctx, "vendor_list_record_invalid", slog.String("reason", "missing_outpost_id"))
+				continue
+			}
+			return o.Metadata.OutpostID, nil
 		}
 		_, used := usedCursors[page.Cursor]
 		if !page.HasNextPage || page.Cursor == "" || used {
