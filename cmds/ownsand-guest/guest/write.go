@@ -52,9 +52,10 @@ func wireToFileMode(wire uint32) fs.FileMode {
 var errUnverifiedStaging = errors.New("write staging identity could not be verified")
 
 // Tests replace these operations to inject failures while finishing a write
-// or reopening a retained staging file.
+// or reopening a retained staging file. The finish-stage close is not here:
+// it lives on writeManager (closeStaging) so that a worker that outlives its
+// caller keeps using the callback of its own manager.
 var (
-	closeStagingFile = (*os.File).Close
 	chmodStagingFile = (*os.File).Chmod
 	publishStaging   = publishWriteFile
 	openStagingFile  = os.OpenFile
@@ -137,6 +138,13 @@ type writeManager struct {
 	// cleanup. Production leaves it nil: cleanup then removes the staging name
 	// through the pinned directory, or by path when no directory is pinned.
 	removeFile func(string) error
+	// closeStaging closes the primary staging handle when a write finishes.
+	// Tests replace it to inject a close failure or to hold the finish. A
+	// finish admitted by this manager keeps using this callback even if its
+	// caller stops waiting, so a test installs it before the finish starts and
+	// leaves it installed for the lifetime of the manager. It is deliberately
+	// not named closeFile: writeEntry has a method of that name.
+	closeStaging func(*os.File) error
 	// removeRecord removes a write record at the end of a cleanup; tests
 	// replace it to hold the cleanup at that step. Production uses
 	// removeWriteRecord.
@@ -165,6 +173,7 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		logger:            logger,
 		unreadableRecords: make(map[string]struct{}),
 		removeRecord:      removeWriteRecord,
+		closeStaging:      (*os.File).Close,
 	}
 	if stateDir != "" {
 		statePath, err := filepath.Abs(stateDir)
@@ -606,7 +615,7 @@ func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish
 	if err != nil {
 		return fsError("write", err)
 	}
-	closeErr := closeStagingFile(e.file)
+	closeErr := m.closeStaging(e.file)
 	// Close releases the handle even on error. Keep the duplicate until
 	// it is no longer needed for retry or cleanup.
 	e.file = nil
