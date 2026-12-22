@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -287,5 +288,22 @@ func TestUTF8JSONWithoutWindow(t *testing.T) {
 		if got[i] != localizedImages[i] {
 			t.Errorf("image %d = %+v, want %+v", i, got[i], localizedImages[i])
 		}
+	}
+}
+
+// The production mount script marks an error that Mount-DiskImage reports, and
+// a command that was killed does not carry the mark. The missing file needs no
+// elevation and attaches nothing.
+func TestISOMountScriptMarksAReportedFailureWindows(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.iso")
+	_, err := powershell(testContext(t), isoMountScript, "OWNSAND_ISO="+missing)
+	if err == nil || !reportedMountFailure(err) {
+		t.Fatalf("mount of a missing file = %v, want a reported mount failure", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = powershell(ctx, "Start-Sleep 60")
+	if err == nil || reportedMountFailure(err) {
+		t.Fatalf("killed command = %v, want an unreported failure", err)
 	}
 }
