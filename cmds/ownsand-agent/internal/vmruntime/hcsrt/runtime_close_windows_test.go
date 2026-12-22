@@ -450,6 +450,9 @@ func TestStartConsolePublishedWorkerEndsWithStop(t *testing.T) {
 // the teardown.
 func runTeardownScenario(t *testing.T, body func(t *testing.T, f *closeFixture)) *closeFixture {
 	t.Helper()
+	// A skip inside the subtest does not skip this test: t.Run still returns
+	// true and f stays nil. Skip here, in the parent, before the subtest runs.
+	skipWithoutHCS(t)
 	var f *closeFixture
 	ok := t.Run("scenario", func(t *testing.T) {
 		f = newCloseFixture(t, "teardown-scenario")
@@ -457,6 +460,9 @@ func runTeardownScenario(t *testing.T, body func(t *testing.T, f *closeFixture))
 	})
 	if !ok {
 		t.Fatal("the teardown scenario failed")
+	}
+	if f == nil {
+		t.Fatal("the teardown scenario did not create a fixture")
 	}
 	return f
 }
