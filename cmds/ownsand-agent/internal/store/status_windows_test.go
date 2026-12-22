@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -256,6 +257,51 @@ func TestStatusReadPreservesGenuineAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAbsent()
+}
+
+// The local wipe of a device removal deletes the report with os.Remove, also
+// while a status command reads it. The test holds the handle that the
+// production read opens.
+func TestStatusReadAllowsReportDeletion(t *testing.T) {
+	s := &Store{dir: t.TempDir()}
+	path := s.Path(StatusFile)
+	if err := s.SaveStatus("report"); err != nil {
+		t.Fatal(err)
+	}
+	held, err := openStatusData(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("delete the report during a read: %v", err)
+	}
+	// The read in progress still returns the complete report, and a later read
+	// returns the absence result.
+	data, err := io.ReadAll(held)
+	var report string
+	if err := decodeJSON(path, data, err, &report); err != nil || report != "report" {
+		t.Fatalf("read of the deleted report: %q, %v", report, err)
+	}
+	if err := s.LoadStatus(&report); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("read after the deletion: %v, want ErrNotFound", err)
+	}
+}
+
+// A directory in place of the report fails in the read, not in the open. A
+// failed open would report ERROR_ACCESS_DENIED, which starts the wait for a
+// publisher.
+func TestStatusReadRejectsDirectory(t *testing.T) {
+	s := &Store{dir: t.TempDir()}
+	if err := os.Mkdir(s.Path(StatusFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var report string
+	err := s.LoadStatus(&report)
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Op != "read" {
+		t.Fatalf("read a directory: %v, want a read error", err)
+	}
 }
 
 // The writer holds the status lock from before its first rename attempt until
