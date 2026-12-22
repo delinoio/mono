@@ -12043,7 +12043,7 @@ test(
 
 test(
   "start-caddy preserves the container on inspect failure and reloads it on rerun",
-  { skip },
+  caddyReloadFixture,
   (t) => {
     const run = setupCaddy(t, {
       inspect: `${caddyImage} true`,
@@ -13199,7 +13199,7 @@ test(
 
 test(
   "start-caddy keeps the maximum and leading-zero readiness timeouts",
-  { skip },
+  caddyReadiness,
   (t) => {
     for (const timeout of ["90000000000000000", "0090000000000000000", "007"]) {
       const result = runCaddy(t, {
