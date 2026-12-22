@@ -212,7 +212,7 @@ func TestParseKeysErrorsOmitEntryFields(t *testing.T) {
 		{"not base64", id + ":" + material, "secrets: entry 1: the key must be 32 bytes in base64"},
 		{"wrong size", "a:" + valid + "," + id + ":" + short, "secrets: entry 2: the key must be 32 bytes in base64"},
 		{"swapped fields", valid + ":" + material, "secrets: entry 1: the key must be 32 bytes in base64"},
-		{"invalid ID", material + " " + id + ":" + valid, "secrets: entry 1: secrets: a key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+		{"invalid ID", material + " " + id + ":" + valid, "secrets: entry 1: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
 		{"repeated ID", id + ":" + valid + ",," + id + ":" + valid, "secrets: entry 3 repeats the key ID of entry 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

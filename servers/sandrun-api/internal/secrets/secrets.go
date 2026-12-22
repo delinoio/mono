@@ -184,9 +184,12 @@ func ParseKeys(value string) (*Keyring, error) {
 		if err != nil {
 			return nil, fmt.Errorf("secrets: entry %d: the key must be %d bytes in base64", i+1, KeySize)
 		}
+		if !validKeyID(id) {
+			return nil, fmt.Errorf("secrets: entry %d: the key ID must be 1 to %d characters of letters, digits, '-' and '_'", i+1, maxKeyIDLength)
+		}
 		k, err := NewKey(id, material)
 		if err != nil {
-			return nil, fmt.Errorf("secrets: entry %d: %w", i+1, err)
+			return nil, fmt.Errorf("secrets: entry %d is invalid: %w", i+1, err)
 		}
 		if first, dup := positions[id]; dup {
 			return nil, fmt.Errorf("secrets: entry %d repeats the key ID of entry %d", i+1, first)
