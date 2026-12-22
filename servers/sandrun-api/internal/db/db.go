@@ -368,7 +368,7 @@ type Querier interface {
 // InTx runs fn in a read-committed transaction and commits it when fn
 // returns nil.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return inTx(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
+	return inTx(ctx, fixedContext(ctx), func(ctx context.Context) (pgx.Tx, error) {
 		return d.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	}, poolXIDStatus(d.Pool), fn)
 }
@@ -376,22 +376,34 @@ func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // InTxWithContexts begins a transaction under beginCtx and ends it under
 // endCtx. The callback chooses the context for each statement.
 func InTxWithContexts(beginCtx, endCtx context.Context, begin func(context.Context) (pgx.Tx, error), fn func(pgx.Tx) error) error {
-	return inTx(beginCtx, endCtx, begin, nil, fn)
+	return inTx(beginCtx, fixedContext(endCtx), begin, nil, fn)
 }
 
-// inTx is InTxWithContexts with the function that settles an uncertain COMMIT
+// InTxEndingUnder is InTxWithContexts for a transaction whose end context
+// depends on what fn did. It calls end when it commits or rolls back the
+// transaction, so end sees the state that fn left.
+func InTxEndingUnder(beginCtx context.Context, end func() context.Context, begin func(context.Context) (pgx.Tx, error), fn func(pgx.Tx) error) error {
+	return inTx(beginCtx, end, begin, nil, fn)
+}
+
+// fixedContext returns an end function that always returns ctx.
+func fixedContext(ctx context.Context) func() context.Context {
+	return func() context.Context { return ctx }
+}
+
+// inTx is InTxEndingUnder with the function that settles an uncertain COMMIT
 // (see AfterCommit); nil leaves such an outcome unknown.
-func inTx(beginCtx, endCtx context.Context, begin func(context.Context) (pgx.Tx, error), status xidStatusFunc, fn func(pgx.Tx) error) error {
+func inTx(beginCtx context.Context, end func() context.Context, begin func(context.Context) (pgx.Tx, error), status xidStatusFunc, fn func(pgx.Tx) error) error {
 	raw, err := begin(beginCtx)
 	if err != nil {
 		return err
 	}
 	tx := &commitTx{Tx: raw, status: status}
-	defer func() { _ = tx.Rollback(endCtx) }()
+	defer func() { _ = tx.Rollback(end()) }()
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit(endCtx)
+	return tx.Commit(end())
 }
 
 // Migrations returns the embedded migration files, rooted at the migrations

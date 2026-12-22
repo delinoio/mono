@@ -16,6 +16,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
 func TestUnlinkWaitsForJITRegistration(t *testing.T) {
@@ -538,9 +539,9 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	}
 }
 
-func unlinkWorld(t *testing.T, queuedJobs bool) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
+func unlinkWorld(t *testing.T, queuedJobs bool, options ...testenv.Option) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
 	t.Helper()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, options...)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
