@@ -152,18 +152,52 @@ func noSandboxProcessRuntimeSkip(goos string) string {
 	}
 }
 
+// moduleDiscoveryBudget bounds the lookup of the root go.mod. The lookup runs
+// inside the shared builder before the build starts its own budget, so a
+// stalled go command would otherwise block every caller of the builder and
+// keep its scratch directory. The lookup only reads the environment, so the
+// limit only has to end a stalled command.
+var moduleDiscoveryBudget = buildBudget{timeout: 2 * time.Minute, waitDelay: 10 * time.Second}
+
 // findModuleRoot returns the directory of the root go.mod. When go env fails,
 // the error includes the stderr of the command, so the cause is not lost.
+// When the command runs longer than moduleDiscoveryBudget, it is killed and
+// the error wraps context.DeadlineExceeded.
 func findModuleRoot() (string, error) {
-	out, err := exec.Command("go", "env", "GOMOD").Output()
+	return discoverModuleRoot(moduleDiscoveryBudget, nil, "go", "env", "GOMOD")
+}
+
+// discoverModuleRoot runs the command that prints the path of the root go.mod
+// and returns the directory of that path. A nil env inherits the environment
+// of the test binary. Tests pass another command and a short budget to check
+// the failure handling without the Go toolchain.
+func discoverModuleRoot(budget buildBudget, env []string, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), budget.timeout)
+	defer cancel()
+	return discoverModuleRootContext(ctx, budget, env, name, args...)
+}
+
+// discoverModuleRootContext is discoverModuleRoot with the context that ends
+// the command. The error reports budget.timeout when ctx ends.
+func discoverModuleRootContext(ctx context.Context, budget buildBudget, env []string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	// A descendant can keep the output pipe open after the kill; WaitDelay
+	// bounds the wait for it.
+	cmd.WaitDelay = budget.waitDelay
+	out, err := cmd.Output()
 	if err != nil {
+		var detail string
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
-				return "", fmt.Errorf("go env GOMOD: %w: %s", err, stderr)
+				detail = ": " + stderr
 			}
 		}
-		return "", fmt.Errorf("go env GOMOD: %w", err)
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("go env GOMOD: timed out after %s (%w): %v%s", budget.timeout, ctx.Err(), err, detail)
+		}
+		return "", fmt.Errorf("go env GOMOD: %w%s", err, detail)
 	}
 	return filepath.Dir(strings.TrimSpace(string(out))), nil
 }
@@ -186,8 +220,13 @@ type buildSteps struct {
 	mkdirTemp func() (string, error)
 	// moduleRoot resolves the directory of the root go.mod.
 	moduleRoot func() (string, error)
-	// build builds the binaries into dir from the module root.
-	build func(root, dir string) error
+	// build builds the binaries into dir from the module root within budget.
+	build func(root, dir string, budget buildBudget) error
+	// budget is the build budget before the package deadline limits it.
+	budget buildBudget
+	// now returns the current time. A nil now is time.Now. Tests set it to
+	// check the budget with fixed timestamps.
+	now func() time.Time
 }
 
 // buildBudget bounds one build command so a stalled toolchain cannot block
@@ -203,6 +242,32 @@ type buildBudget struct {
 // goBuildBudget is the budget of the real build. A cold build of the four
 // binaries takes minutes; the limit only has to end a stalled build.
 var goBuildBudget = buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+
+// buildCleanupReserve is the time that stays after the build command and its
+// output drain until the package deadline, for the error report and the
+// removal of the scratch directory.
+const buildCleanupReserve = 10 * time.Second
+
+// fitBuildBudget limits the build budget to the time that remains until the
+// package deadline. The command gets the remaining time minus the output-drain
+// allowance (budget.waitDelay) and buildCleanupReserve, so the builder returns
+// its error and removes its directory before Go's package alarm ends the test
+// binary. A zero deadline means that Go supplied no package deadline
+// (-timeout=0), and the budget stays unchanged. When no time remains, the
+// error wraps context.DeadlineExceeded and the build must not start.
+func fitBuildBudget(budget buildBudget, deadline, now time.Time) (buildBudget, error) {
+	if deadline.IsZero() {
+		return budget, nil
+	}
+	remaining := deadline.Sub(now)
+	available := remaining - budget.waitDelay - buildCleanupReserve
+	if available <= 0 {
+		return budget, fmt.Errorf("go build: not started: %s remain until the test deadline, which is not more than the %s output drain and %s cleanup reserve (%w)",
+			remaining.Round(time.Millisecond), budget.waitDelay, buildCleanupReserve, context.DeadlineExceeded)
+	}
+	budget.timeout = min(budget.timeout, available)
+	return budget, nil
+}
 
 // runBuildCommand runs the go build command in dir and returns its combined
 // output in the error when it fails. When the command runs longer than the
@@ -238,8 +303,9 @@ func runBuildCommandContext(ctx context.Context, budget buildBudget, dir string,
 var goBuildSteps = buildSteps{
 	mkdirTemp:  func() (string, error) { return os.MkdirTemp("", "ownsand-e2e-bin-") },
 	moduleRoot: findModuleRoot,
-	build: func(root, dir string) error {
-		return runBuildCommand(goBuildBudget, root, nil, "go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
+	budget:     goBuildBudget,
+	build: func(root, dir string, budget buildBudget) error {
+		return runBuildCommand(budget, root, nil, "go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
 			"./servers/ownsand-api/cmd/ownsand-api", "./cmds/ownsand-agent", "./cmds/ownsand-guest", "./cmds/ownsand")
 	},
 }
@@ -250,22 +316,47 @@ var goBuildSteps = buildSteps{
 // as an error and never ends the calling goroutine: sync.Once treats a
 // runtime.Goexit, such as t.Fatal, as a normal return, so later callers would
 // get an unbuilt directory and no error. A failed build removes its directory.
-func newBinaryBuilder(steps buildSteps) func() (string, error) {
-	return sync.OnceValues(func() (string, error) {
-		dir, err := steps.mkdirTemp()
-		if err != nil {
-			return "", err
+//
+// The returned function takes the deadline of the test binary, which is the
+// zero time when there is none. Only the first call runs the steps, so its
+// deadline limits the build; a later call with another deadline gets the
+// same result.
+func newBinaryBuilder(steps buildSteps) func(deadline time.Time) (string, error) {
+	var (
+		once sync.Once
+		dir  string
+		err  error
+	)
+	return func(deadline time.Time) (string, error) {
+		once.Do(func() { dir, err = runBinaryBuild(steps, deadline) })
+		return dir, err
+	}
+}
+
+// runBinaryBuild runs the steps of one build. It fits the build budget to the
+// deadline after the module root lookup, right before the build starts.
+func runBinaryBuild(steps buildSteps, deadline time.Time) (string, error) {
+	dir, err := steps.mkdirTemp()
+	if err != nil {
+		return "", err
+	}
+	root, err := steps.moduleRoot()
+	if err == nil {
+		now := time.Now
+		if steps.now != nil {
+			now = steps.now
 		}
-		root, err := steps.moduleRoot()
+		var budget buildBudget
+		budget, err = fitBuildBudget(steps.budget, deadline, now())
 		if err == nil {
-			err = steps.build(root, dir)
+			err = steps.build(root, dir, budget)
 		}
-		if err != nil {
-			_ = os.RemoveAll(dir)
-			return "", err
-		}
-		return dir, nil
-	})
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 var (
@@ -278,9 +369,16 @@ var (
 
 // buildBinaries builds the control plane, agent, guest helper and CLI once
 // per test binary run. Every call fails the test when the build failed.
+//
+// The first call fits the build to the deadline of the test binary: Go's
+// package alarm kills the process without cleanup, so the build must end
+// early enough for the builder to report its error and remove its directory.
+// With -timeout=0, t.Deadline reports no deadline and the build keeps its own
+// limit.
 func buildBinaries(t *testing.T) string {
 	t.Helper()
-	dir, err := buildCached()
+	deadline, _ := t.Deadline()
+	dir, err := buildCached(deadline)
 	if err != nil {
 		t.Fatal(err)
 	}

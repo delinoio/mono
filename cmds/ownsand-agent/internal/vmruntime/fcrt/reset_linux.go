@@ -17,6 +17,19 @@ func StopForReset(vmsDir string, logger *slog.Logger) error {
 	return stopForReset(vmsDir, newLinuxProcs(), exitTimeout, logger)
 }
 
+// StopForResetWithProcRoot is StopForReset that reads the process table and
+// the boot ID below procRoot instead of /proc.
+//
+// Workaround note: the CLI reset tests cannot reach the unexported process
+// source, and the live /proc of a restricted or containerized host can lack a
+// readable boot ID, which fails a record check before the test's assertions.
+// The function exists only so that those tests can point the check at a
+// fixture tree. Production code calls StopForReset. Remove it when the CLI
+// accepts an injected process source.
+func StopForResetWithProcRoot(vmsDir, procRoot string, logger *slog.Logger) error {
+	return stopForReset(vmsDir, linuxProcs{root: procRoot}, exitTimeout, logger)
+}
+
 func stopForReset(vmsDir string, host procHost, timeout time.Duration, logger *slog.Logger) error {
 	info, err := os.Lstat(vmsDir)
 	if err != nil {

@@ -226,12 +226,14 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		if winImage {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS)
 		}
-		if win.state == images.ProbeDeferred {
-			// Not a missing image: the caller keeps its last sample.
-			caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
-				BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
-			})
-		}
+	}
+	if win.state == images.ProbeDeferred {
+		// Not a missing image: the caller keeps its last sample. This does not
+		// depend on the HCS check: without the marker, a failed check would
+		// turn the unsampled image into a missing one.
+		caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
+			BaseImage: ownsandv1.BaseImage_BASE_IMAGE_WINDOWS, CheckID: checkWindowsImage, Cause: win.cause,
+		})
 	}
 	return caps
 }

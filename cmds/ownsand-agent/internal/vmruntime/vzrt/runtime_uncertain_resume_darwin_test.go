@@ -278,3 +278,25 @@ func TestSnapshotConfirmedPausedResumeFailureKeepsPausedHandling(t *testing.T) {
 		t.Fatal("the paused source was not captured")
 	}
 }
+
+// TestSnapshotFailsWhenAnArtifactSizeCannotBeRead keeps a capture with an
+// unreadable required artifact from reaching the manager as a success, which
+// would publish a READY snapshot.
+func TestSnapshotFailsWhenAnArtifactSizeCannotBeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rig := newSnapshotRig(t)
+		injected := errors.New("injected stat failure")
+		dir := filepath.Join(t.TempDir(), "snapshot")
+		rig.r.statArtifact = func(path string) (os.FileInfo, error) {
+			// The disk copy already exists when its size is read.
+			if !captured(t, dir) {
+				t.Error("the size was read before the disk copy")
+			}
+			return nil, injected
+		}
+		info, err := rig.r.Snapshot(t.Context(), rig.v, dir)
+		if !errors.Is(err, injected) || info.SizeBytes != 0 {
+			t.Fatalf("Snapshot = %+v, %v, want the stat failure", info, err)
+		}
+	})
+}

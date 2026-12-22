@@ -10,6 +10,7 @@ import {
   UnavailablePathPolicy,
 } from "./format-changed.mjs";
 import {
+  declaredReleaseDirectories,
   declaredReleaseInputs,
   releaseOnlyPackageDirs,
   taskPackageDirs,
@@ -464,12 +465,21 @@ export function plan(cwd, base, head) {
   // job, so a change, deletion or rename of one must run it. The diff lists
   // both sides of a rename (`--no-renames`).
   const releaseInputs = declaredReleaseInputs(repositoryRoot(cwd));
+  // Directories that a release symlink needs to resolve a later `..`. Deleting
+  // the last tracked file of one removes the directory from a clean checkout
+  // and the diff lists only that file, so match descendants on a slash boundary.
+  const releaseDirectories = [
+    ...declaredReleaseDirectories(repositoryRoot(cwd)),
+  ];
   const changesets = paths.some(
     (path) =>
       changesetInputs.has(path) ||
       path.startsWith(".changeset/") ||
       isWorkspaceManifest(path) ||
-      releaseInputs.has(path),
+      releaseInputs.has(path) ||
+      releaseDirectories.some(
+        (directory) => path === directory || path.startsWith(`${directory}/`),
+      ),
   );
   const go = paths.some(isGoInput);
   const rust = paths.some(isRustInput);

@@ -190,15 +190,6 @@ async function runLauncher(t, options) {
   return { code, output: run.output(), tmp: run.tmp };
 }
 
-function readPids(file) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
-    .trim()
-    .split(/\s+/)
-    .map(Number)
-    .filter((pid) => Number.isInteger(pid) && pid > 1);
-}
-
 // The one-shot synchronous inspection of a process that the launcher already
 // ended. Bound it so that a stalled `ps` fails the test instead of hanging or
 // reading as "nothing is running". Observations that must not block the test
@@ -329,8 +320,9 @@ function assertExited({ running, unverified }, what) {
 
 const TimeoutProbe = "stalled launcher fixture";
 const ProbeTimeout = 3_000;
-// The time that the final inspection of the leaked fixture processes gets.
-const FinalInspectionMs = 2_000;
+// The records of the timeout fixture. The inner test writes the launcher's pid;
+// the fake build writes the rest. The first one names the stop marker.
+const TimeoutRecords = Object.freeze(["fixture-pids", "launcher-pid"]);
 const probeDir = process.env.OWNSAND_LAUNCHER_TIMEOUT_PROBE;
 
 if (probeDir) {
@@ -338,15 +330,18 @@ if (probeDir) {
     const run = startWithFakeGo(t, {
       env: {
         DATABASE_URL: "postgres://launcher-test",
-        FIXTURE_PIDS: join(probeDir, "fixture-pids"),
+        PIDS_FILE: join(probeDir, TimeoutRecords[0]),
       },
       goScript: [
         // Both processes keep their inherited output pipes open through SIGTERM.
         "trap '' TERM",
-        "sleep 90 &",
-        'printf "%s %s %s\\n" "$PPID" "$$" "$!" > "$FIXTURE_PIDS.tmp"',
-        'mv "$FIXTURE_PIDS.tmp" "$FIXTURE_PIDS"',
+        `(${descendantLoop}) &`,
+        'printf "%s %s %s\\n" "$PPID" "$$" "$!" > "$PIDS_FILE.tmp"',
+        'mv "$PIDS_FILE.tmp" "$PIDS_FILE"',
         "wait",
+        // Only the stop control ends the wait. Fail the build so that a
+        // launcher that is still alive starts no server.
+        "exit 1",
       ].join("\n"),
     });
     writeFileSync(join(probeDir, "launcher-pid"), String(run.child.pid));
@@ -356,12 +351,12 @@ if (probeDir) {
   test(
     "a fixture timeout stops the launcher and removes its scratch directory",
     { skip, timeout: Timeout },
-    async () => {
-      const dir = mkdtempSync(join(tmpdir(), "ownsand-api-timeout-probe-"));
-      const getPids = () => [
-        ...readPids(join(dir, "launcher-pid")),
-        ...readPids(join(dir, "fixture-pids")),
-      ];
+    async (t) => {
+      const fixture = createDescendantFixture({
+        prefix: "ownsand-api-timeout-probe-",
+        recordNames: TimeoutRecords,
+      });
+      const { dir } = fixture;
       const env = {
         ...process.env,
         OWNSAND_LAUNCHER_TIMEOUT_PROBE: dir,
@@ -394,7 +389,7 @@ if (probeDir) {
             return true;
           },
         );
-        const pids = getPids();
+        const pids = fixture.pids();
         assert.equal(
           new Set(pids).size,
           4,
@@ -408,28 +403,20 @@ if (probeDir) {
         );
         assert.deepEqual(
           readdirSync(dir).sort(),
-          ["fixture-pids", "launcher-pid"],
+          [...TimeoutRecords],
           "fixture scratch directory survived the timeout",
         );
+        // Every recorded process exited, so the teardown has nothing to stop.
+        fixture.confirmStopped();
       } finally {
         // The outer deadline can stop the test subprocess even if the fixture
-        // leaks. In that case, kill only the processes the fixture recorded.
-        // The final inspection has its own finite budget. A process whose
-        // state could not be verified is treated like a survivor and gets the
-        // same kill, as before the inspection was bounded; ESRCH below covers
-        // the ones that are already gone.
-        const final = await inspectPids(getPids(), {
-          timeoutMs: FinalInspectionMs,
-        });
-        const leaked = [...final.running, ...final.unverified];
-        for (const pid of leaked) {
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
+        // leaks. The recorded numbers are observations, not ownership: the
+        // teardown asks the fake build to leave through its stop marker and
+        // removes the directory, and it never signals.
+        const survivors = await fixture.teardown();
+        if (survivors.length) {
+          t.diagnostic(`fixture processes still running: ${survivors}`);
         }
-        rmSync(dir, { recursive: true, force: true });
       }
     },
   );
@@ -798,13 +785,13 @@ test(
 // launcher. `lingering` publishes the pid first; the 37 build then exits.
 //
 // The descendant is a shell loop that leaves on its own once the private stop
-// marker `$PIDS_FILE.stop` appears, or after `DescendantSelfExitSeconds`. The
-// fixture teardown therefore asks a descendant that is still active to leave
-// by creating the marker and never signals a PID read from a file: the
-// recorded process may have exited and its number may belong to an unrelated
-// process by now.
+// marker `$PIDS_FILE.stop` appears, the fixture directory is removed, or after
+// `DescendantSelfExitSeconds`. The fixture teardown therefore asks a
+// descendant that is still active to leave by creating the marker and never
+// signals a PID read from a file: the recorded process may have exited and its
+// number may belong to an unrelated process by now.
 const DescendantSelfExitSeconds = 60;
-const descendantLoop = `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${DescendantSelfExitSeconds} ]; do sleep 1; n=$((n+1)); done`;
+const descendantLoop = `n=0; while [ -d "\${PIDS_FILE%/*}" ] && [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${DescendantSelfExitSeconds} ]; do sleep 1; n=$((n+1)); done`;
 const lingeringDescendant = [
   `(${descendantLoop}) >/dev/null 2>&1 </dev/null &`,
   'echo "$!" > "$PIDS_FILE"',
@@ -850,34 +837,40 @@ function recordedPids(pidsFile) {
     .filter((pid) => pid > 1);
 }
 
-// A fixture directory that records the build descendant. The test calls
-// `confirmStopped` once it observed that the descendant ended, which clears the
-// record, so the teardown has nothing left to stop. Only a descendant that is
-// still recorded gets one stop request (the marker); the teardown then observes
-// it (it never signals) and removes the directory. `requestStop` and `probe`
-// are replaceable so that tests can count stop requests.
+// A fixture directory that records fixture processes (by default the build
+// descendant in one file, `pids`). The test calls `confirmStopped` once it
+// observed that they ended, which clears the records, so the teardown has
+// nothing left to stop. Only processes that are still recorded get one stop
+// request (the marker); the teardown then observes them (it never signals) and
+// removes the directory, which also releases a process that no record names.
+// `requestStop` and `probe` are replaceable so that tests can count stop
+// requests.
 function createDescendantFixture({
   requestStop = (stopFile) => writeFileSync(stopFile, ""),
   probe = inspectPids,
   timeoutMs = DescendantStopTimeoutMs,
+  prefix = "ownsand-api-drain-",
+  recordNames = ["pids"],
 } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "ownsand-api-drain-"));
-  const pidsFile = join(dir, "pids");
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const records = recordNames.map((name) => join(dir, name));
+  const [pidsFile] = records;
   const stopFile = `${pidsFile}.stop`;
-  writeFileSync(pidsFile, "");
+  const clear = () => records.forEach((file) => writeFileSync(file, ""));
+  const recorded = () => records.flatMap(recordedPids);
+  clear();
   let stopRequested = false;
   return {
     dir,
     pidsFile,
     stopFile,
-    confirmStopped() {
-      writeFileSync(pidsFile, "");
-    },
+    pids: recorded,
+    confirmStopped: clear,
     // Returns the recorded pids whose exit was not verified after the stop
     // request: those still running and those that could not be inspected.
     async teardown() {
       try {
-        const pids = recordedPids(pidsFile);
+        const pids = recorded();
         if (stopRequested || pids.length === 0) return [];
         stopRequested = true;
         requestStop(stopFile);
@@ -1202,6 +1195,79 @@ for (const [name, record] of [
     assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
   });
 }
+
+for (const [name, records, state] of [
+  // A normal teardown after processes that already ended.
+  [
+    "disappeared processes",
+    ["4242 4243 4244\n", "4245"],
+    { running: [], unverified: [] },
+  ],
+  [
+    "a failed process probe",
+    ["4242 4243 4244\n", "4245"],
+    { running: [], unverified: [4242, 4243, 4244, 4245] },
+  ],
+  // Early failures: the fake build published nothing, or it recorded no parent.
+  ["only the launcher record", ["", "4245"], { running: [], unverified: [] }],
+  [
+    "a missing parent",
+    [" 4243 4244\n", "undefined"],
+    { running: [4244], unverified: [] },
+  ],
+]) {
+  test(`teardown of the timeout fixture with ${name} never signals`, async (t) => {
+    const kill = t.mock.method(process, "kill", () => {
+      throw new Error("teardown must not signal a recorded PID");
+    });
+    const requestStop = t.mock.fn();
+    const probe = t.mock.fn(async () => state);
+    const fixture = createDescendantFixture({
+      requestStop,
+      probe,
+      timeoutMs: 100,
+      recordNames: TimeoutRecords,
+    });
+    TimeoutRecords.forEach((record, index) =>
+      writeFileSync(join(fixture.dir, record), records[index]),
+    );
+    const observed = records
+      .join(" ")
+      .match(/\b\d+\b/g)
+      .map(Number);
+
+    assert.deepEqual(await fixture.teardown(), [
+      ...state.running,
+      ...state.unverified,
+    ]);
+
+    assert.equal(requestStop.mock.callCount(), 1);
+    assert.deepEqual(probe.mock.calls[0].arguments[0], observed);
+    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+  });
+}
+
+test(
+  "removing the fixture directory ends an unrecorded fixture descendant",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const fixture = createDescendantFixture();
+    t.after(() => fixture.teardown());
+    // A descendant that was started but not recorded, as when a setup fails.
+    const child = spawn("sh", ["-c", descendantLoop], {
+      env: { ...process.env, PIDS_FILE: fixture.pidsFile },
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) =>
+      child.once("exit", (code, signal) => resolve([code, signal])),
+    );
+
+    assert.deepEqual(await fixture.teardown(), []);
+
+    assert.deepEqual(await exited, [0, null]);
+  },
+);
 
 test(
   "teardown stops an active fixture descendant through its stop marker",

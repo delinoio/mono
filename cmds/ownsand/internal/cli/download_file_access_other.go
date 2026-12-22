@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package cli
 
 import "os"
 
-// preserveDownloadAccess does nothing here: macOS and the other Unix systems
-// keep the access restrictions of a file in its mode bits and group, which the
-// download preserves through preserveDownloadGroup and the mode of the
-// staging file. Linux also keeps POSIX access ACLs, see
-// download_file_access_linux.go.
+// preserveDownloadAccess does nothing here: the CLI knows no access control
+// list on these systems, and the mode of the staging file carries the mode bits
+// of the destination. Linux, macOS and Windows copy an access control list, see
+// download_file_access_linux.go, download_file_access_darwin.go and
+// download_file_access_windows.go.
 func preserveDownloadAccess(*os.File, string) error {
 	return nil
 }

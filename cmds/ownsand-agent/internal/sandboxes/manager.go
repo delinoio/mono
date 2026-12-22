@@ -274,8 +274,9 @@ type Manager struct {
 	// rechecks the deadlines and publishes it.
 	afterSnapshotPauseSave func()
 	// afterPauseResumeSave is a test hook called with m.mu held after the
-	// record of a pause or resume was saved and before the manager rechecks
-	// the deadlines and publishes it. It must not call the Manager.
+	// attempt to save the record of a pause or resume and before the manager
+	// rechecks the VM and the deadlines and publishes it. It must not call the
+	// Manager.
 	afterPauseResumeSave func()
 	// Snapshot tests can pause admission or publication, fail removal, or
 	// observe import lock contention.
@@ -429,16 +430,6 @@ func (m *Manager) Guest(id string) (*guestclient.Client, bool) {
 		return nil, false
 	}
 	return sb.guest, true
-}
-
-// vmExited reports whether the VM already signaled its exit.
-func vmExited(vm vmruntime.VM) bool {
-	select {
-	case <-vm.Exited():
-		return true
-	default:
-		return false
-	}
 }
 
 // Touch moves the idle deadline of a running sandbox with a VM to now plus
