@@ -2186,12 +2186,41 @@ test("plan and --check validate binary license asset basenames", async (t) => {
   }
 });
 
-test("check rejects a malformed workspace manifest", (t) => {
+test("check names a malformed workspace manifest", (t) => {
   const dir = releaseFixture(t);
-  const unrelated = join(dir, "apps/unrelated");
-  mkdirSync(unrelated, { recursive: true });
-  writeFileSync(join(unrelated, "package.json"), "{ malformed");
-  assert.throws(() => check(dir), SyntaxError);
+  for (const [name, text] of [
+    ["first", '{ "name": "@apps/first" }\n'],
+    ["second", '{\n  "name": "@apps/second",\n}\n'],
+    ["third", '{ "name": "@apps/third" }\n'],
+  ]) {
+    mkdirSync(join(dir, "apps", name), { recursive: true });
+    writeFileSync(join(dir, "apps", name, "package.json"), text);
+  }
+  const isNamed = (error) => {
+    assert.ok(error instanceof SyntaxError);
+    assert.match(
+      error.message,
+      /^apps\/second\/package\.json: .*\(line 3 column 1\)$/,
+    );
+    return true;
+  };
+  assert.throws(() => check(dir), isNamed);
+
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const run = spawnSync(process.execPath, [cli, "--check", dir], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 2, run.stderr);
+  const event = JSON.parse(run.stderr.trim());
+  assert.equal(event.event, "deploy_plan_error");
+  isNamed(new SyntaxError(event.message));
+
+  assert.deepEqual(
+    readWorkspacePackages(dir, { skipUnreadableManifests: true }).map(
+      (entry) => entry.dir,
+    ),
+    ["cmds/ownsand", "apps/first", "apps/third"],
+  );
 });
 
 test("check rejects a directory at a license or entitlements path", (t) => {
