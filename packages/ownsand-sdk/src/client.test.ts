@@ -1111,6 +1111,30 @@ describe("createSandbox", () => {
       "source.base_image is unknown",
     ],
     [
+      "a base image enum name",
+      { baseImage: "LINUX" },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a numeric string base image",
+      { baseImage: "0" },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a NaN base image",
+      { baseImage: Number.NaN },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a fractional base image",
+      { baseImage: 1.5 },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
       "an empty snapshot ID",
       { snapshotId: "" },
       "source.snapshot_id",
