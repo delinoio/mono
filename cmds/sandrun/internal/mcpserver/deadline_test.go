@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,13 @@ import (
 )
 
 func TestSessionToolDeadlines(t *testing.T) {
-	const budget = 500 * time.Millisecond
+	const (
+		budget = 500 * time.Millisecond
+		// pageDelay is the time that each completed RPC takes. It is a
+		// fraction of the budget, so a tool that gave each RPC a new timeout
+		// would report a later deadline for the next RPC.
+		pageDelay = budget / 4
+	)
 	const profiles = sandrunv1connect.DevSessionServiceListDevSessionProfilesProcedure
 	const sessions = sandrunv1connect.DevSessionServiceListDevSessionsProcedure
 
@@ -55,59 +62,167 @@ func TestSessionToolDeadlines(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var seen atomic.Int32
-			var toolDeadline time.Time
-			httpClient := &http.Client{Transport: toolDeadlineTransport(func(r *http.Request) (*http.Response, error) {
-				i := int(seen.Add(1)) - 1
-				if i >= len(tc.calls) {
-					return nil, errors.New("unexpected RPC")
+			// The bubble gives the case fake time, so the test drives each
+			// step from observed events instead of from elapsed wall time. A
+			// step that never happens leaves the bubble deadlocked, which
+			// fails the test with a goroutine dump instead of a flaky count.
+			synctest.Test(t, func(t *testing.T) {
+				var (
+					mu           sync.Mutex
+					paths        []string
+					toolDeadline time.Time
+				)
+				entered := make(chan time.Time, len(tc.calls)+1)
+				// The stalled RPC ends with its context. The gate also ends it
+				// when the test fails, so no goroutine outlives the case.
+				gate := make(chan struct{})
+				releaseGate := sync.OnceFunc(func() { close(gate) })
+				t.Cleanup(releaseGate)
+				httpClient := &http.Client{Transport: toolDeadlineTransport(func(r *http.Request) (*http.Response, error) {
+					mu.Lock()
+					i := len(paths)
+					paths = append(paths, r.URL.Path)
+					mu.Unlock()
+					if i >= len(tc.calls) {
+						return nil, errors.New("unexpected RPC")
+					}
+					want := tc.calls[i]
+					deadline, ok := r.Context().Deadline()
+					if !ok {
+						t.Errorf("RPC %d has no deadline, want one within %v", i, budget)
+					}
+					if i == 0 {
+						mu.Lock()
+						toolDeadline = deadline
+						mu.Unlock()
+						if got := time.Until(deadline); got != budget {
+							t.Errorf("RPC 0 deadline is in %v, want %v", got, budget)
+						}
+					} else {
+						mu.Lock()
+						first := toolDeadline
+						mu.Unlock()
+						if !deadline.Equal(first) {
+							t.Errorf("RPC %d deadline = %v, want the first RPC's deadline %v", i, deadline, first)
+						}
+					}
+					entered <- time.Now()
+					if want.body == nil {
+						select {
+						case <-r.Context().Done():
+							return nil, r.Context().Err()
+						case <-gate:
+							return nil, errors.New("fixture gate released")
+						}
+					}
+					// Time passes before the response, so a call that started
+					// a new timeout would report a later deadline than the
+					// first RPC.
+					select {
+					case <-time.After(pageDelay):
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+					body, err := proto.Marshal(want.body)
+					if err != nil {
+						return nil, err
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"application/proto"}},
+						Body:       io.NopCloser(bytes.NewReader(body)),
+					}, nil
+				})}
+				client := func(context.Context) (*sandrun.Client, error) {
+					return sandrun.New(sandrun.Options{BaseURL: "http://sandrun.test", APIKey: "test-key", HTTPClient: httpClient})
 				}
-				want := tc.calls[i]
-				if r.URL.Path != want.path {
-					t.Errorf("RPC %d path = %q, want %q", i, r.URL.Path, want.path)
+				s := New(Config{
+					maxWait:        budget,
+					Client:         client,
+					OrganizationID: "test-org",
+					LookupEnv:      func(string) (string, bool) { return "", false },
+					WorkDir:        t.TempDir(),
+				})
+				t.Cleanup(s.Close)
+				serverTransport, clientTransport := mcp.NewInMemoryTransports()
+				if _, err := s.Connect(t.Context(), serverTransport); err != nil {
+					t.Fatal(err)
 				}
-				deadline, ok := r.Context().Deadline()
-				if !ok || time.Until(deadline) > budget {
-					t.Errorf("RPC %d deadline = %v, want a deadline within %v", i, deadline, budget)
-				}
-				if i == 0 {
-					toolDeadline = deadline
-				} else if !deadline.Equal(toolDeadline) {
-					t.Errorf("RPC %d deadline = %v, want the first RPC's deadline %v", i, deadline, toolDeadline)
-				}
-				if want.body == nil {
-					<-r.Context().Done()
-					return nil, r.Context().Err()
-				}
-				body, err := proto.Marshal(want.body)
+				session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), clientTransport, nil)
 				if err != nil {
-					return nil, err
+					t.Fatal(err)
 				}
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Header:     http.Header{"Content-Type": {"application/proto"}},
-					Body:       io.NopCloser(bytes.NewReader(body)),
-				}, nil
-			})}
-			client := func(context.Context) (*sandrun.Client, error) {
-				return sandrun.New(sandrun.Options{BaseURL: "http://sandrun.test", APIKey: "test-key", HTTPClient: httpClient})
-			}
-			h := newHarness(t, Config{maxWait: budget, Client: client})
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			result, err := h.session.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !result.IsError || len(result.Content) != 1 {
-				t.Fatalf("tool result = %+v, want one error message", result)
-			}
-			if message, ok := result.Content[0].(*mcp.TextContent); !ok || !strings.HasPrefix(message.Text, "deadline_exceeded:") {
-				t.Errorf("tool error = %v, want deadline_exceeded", result.Content[0])
-			}
-			if got := int(seen.Load()); got != len(tc.calls) {
-				t.Errorf("RPCs = %d, want %d", got, len(tc.calls))
-			}
+				t.Cleanup(func() { session.Close() })
+
+				type callOutcome struct {
+					result *mcp.CallToolResult
+					err    error
+				}
+				start := time.Now()
+				returned := make(chan callOutcome, 1)
+				go func() {
+					result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+					returned <- callOutcome{result: result, err: err}
+				}()
+
+				// Every expected RPC enters the transport, in order, before the
+				// test advances time on its own. The tool must not return first.
+				for i := range tc.calls {
+					select {
+					case <-entered:
+					case got := <-returned:
+						t.Fatalf("tool returned before RPC %d of %d entered the transport: %+v, %v", i, len(tc.calls), got.result, got.err)
+					}
+				}
+				mu.Lock()
+				deadline := toolDeadline
+				mu.Unlock()
+				if want := start.Add(budget); !deadline.Equal(want) {
+					t.Fatalf("shared tool deadline = %v, want %v", deadline, want)
+				}
+				// The delays between pages count against the same budget: the
+				// final RPC starts after all earlier ones completed.
+				if got, want := time.Since(start), time.Duration(len(tc.calls)-1)*pageDelay; got != want {
+					t.Errorf("final RPC entered after %v, want %v", got, want)
+				}
+
+				// The final RPC is blocked and the tool is still pending until
+				// the last instant before the deadline.
+				synctest.Wait()
+				time.Sleep(time.Until(deadline) - time.Nanosecond)
+				synctest.Wait()
+				select {
+				case got := <-returned:
+					t.Fatalf("tool returned %v before the tool deadline: %+v, %v", time.Since(start), got.result, got.err)
+				default:
+				}
+
+				got := <-returned
+				if elapsed := time.Since(start); elapsed != budget {
+					t.Errorf("tool returned after %v, want %v", elapsed, budget)
+				}
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				result := got.result
+				if !result.IsError || len(result.Content) != 1 {
+					t.Fatalf("tool result = %+v, want one error message", result)
+				}
+				if message, ok := result.Content[0].(*mcp.TextContent); !ok || !strings.HasPrefix(message.Text, "deadline_exceeded:") {
+					t.Errorf("tool error = %v, want deadline_exceeded", result.Content[0])
+				}
+				// No RPC started after the stalled one, and none was skipped.
+				synctest.Wait()
+				want := make([]string, len(tc.calls))
+				for i, c := range tc.calls {
+					want[i] = c.path
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if !slices.Equal(paths, want) {
+					t.Errorf("RPC sequence = %q, want %q", paths, want)
+				}
+			})
 		})
 	}
 }
