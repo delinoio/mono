@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -1157,11 +1158,18 @@ func TestExplicitResumeAfterSnapshotResumeFailure(t *testing.T) {
 	}
 }
 
-// newHandshakeListener serves a vsockListener on a unix socket in a new
-// directory and returns the listener with the socket path.
+// handshakeListenerCount makes the fixture listener names of one test
+// process distinct.
+var handshakeListenerCount atomic.Uint64
+
+// newHandshakeListener serves a vsockListener on a unix socket and returns
+// the listener with the socket address. The address is an abstract name (a
+// leading @), because a path under t.TempDir() can exceed the 108-byte limit
+// of unix socket paths. The process ID and the counter keep the names of
+// parallel tests and test processes distinct.
 func newHandshakeListener(t *testing.T, timeout time.Duration) (*vsockListener, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "v.sock")
+	path := fmt.Sprintf("@ownsand-fcrt-hs-%d-%d", os.Getpid(), handshakeListenerCount.Add(1))
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
