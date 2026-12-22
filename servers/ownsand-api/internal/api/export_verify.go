@@ -101,6 +101,27 @@ func (c *Control) runExportVerifier(ctx context.Context) {
 			}
 		}
 		c.RunExportVerifyOnce(ctx)
+		c.RunSnapshotRetentionOnce(ctx)
+	}
+}
+
+// RunSnapshotRetentionOnce makes one retention pass during the current lease
+// period (retireUnbackedSnapshots). The export verifier makes one after each of
+// its own passes.
+func (c *Control) RunSnapshotRetentionOnce(parent context.Context) {
+	s := c.S
+	if s.Lease == nil {
+		return
+	}
+	var period *lease.Period
+	s.Lease.WhileHeld(func(held *lease.Period) { period = held })
+	if period == nil {
+		return
+	}
+	ctx, cancel := period.ContextUntilLoss(parent)
+	defer cancel()
+	if err := s.retireUnbackedSnapshots(ctx, period); err != nil && ctx.Err() == nil && !errors.Is(err, errExportVerifyLeaseEnded) {
+		s.Logger.Warn("unbacked_snapshot_scan_failed", slog.Any("error", err))
 	}
 }
 
@@ -342,6 +363,127 @@ func (s *Service) exportClaimCommitted(ctx context.Context, claims map[string]ti
 	return true
 }
 
+// unbackedSnapshotCondition selects the snapshots (alias s) that have no
+// source left and that nothing can restore: detached, with a failed export, no
+// registered copy and no sandbox that is still being created from them. $1 is
+// the EXPORT_FAILED export state and $2 the CREATING sandbox state.
+//
+// The CREATING sandbox is the durable record of a pending import. It stays
+// CREATING while the agent downloads, while the server applies the import
+// result and, after a lost channel, until the state report that recovers the
+// copy.
+const unbackedSnapshotCondition = `s.device_id IS NULL AND s.export_state = $1
+	AND NOT EXISTS (SELECT 1 FROM snapshot_copies c WHERE c.snapshot_id = s.snapshot_id)
+	AND NOT EXISTS (SELECT 1 FROM sandboxes sb WHERE sb.organization_id = s.organization_id
+		AND sb.resolved_snapshot_id = s.snapshot_id AND sb.agent_state = $2)`
+
+// retireUnbackedSnapshotTx deletes the snapshot and its templates, and starts
+// the clean-up of its objects, when unbackedSnapshotCondition holds and no
+// import of it is assigned to a channel (a deleted sandbox does not stop a
+// running download). The caller holds the snapshot row FOR UPDATE, so no copy
+// can register meanwhile, and the lease row lock whose expiry it passes. It
+// reports whether it deleted the snapshot.
+func (s *Service) retireUnbackedSnapshotTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID string, expiry time.Time) (bool, error) {
+	// Check the assignments first: one that ends after this check still has a
+	// CREATING sandbox or a registered copy for the query below.
+	if s.imports.running(snapshotID) {
+		return false, nil
+	}
+	var unbacked int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM snapshots s WHERE "+unbackedSnapshotCondition+`
+		AND s.snapshot_id = $3 AND clock_timestamp() < $4::timestamptz`,
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED),
+		int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), snapshotID, expiry).Scan(&unbacked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// A detached snapshot without copies has no holder to notify.
+	if err := s.deleteSnapshotRecordTx(ctx, tx, orgID, snapshotID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// retireUnbackedSnapshots retires the snapshots that match the retention rule
+// but that no verification retired: the failed verification kept them for a
+// pending import that then ended without a copy (a rejected or expired import,
+// or a sandbox that reconciliation or a deletion ended), or an earlier release
+// left them behind. Nothing else would settle such a record, because the
+// verifier lists EXPORTED rows only. Each snapshot has its own transaction, and
+// a pass handles at most exportVerifyBatch of them.
+func (s *Service) retireUnbackedSnapshots(ctx context.Context, period *lease.Period) error {
+	type candidate struct{ SnapshotID, OrgID string }
+	rows, err := s.DB.Pool.Query(ctx, "SELECT s.snapshot_id::text, s.organization_id::text FROM snapshots s WHERE "+unbackedSnapshotCondition+`
+		ORDER BY s.snapshot_id LIMIT $3`,
+		int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED),
+		int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), exportVerifyBatch)
+	if err != nil {
+		return err
+	}
+	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
+	if err != nil {
+		return err
+	}
+	for _, c := range candidates {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var retired, callbackDone bool
+		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			// Lock the snapshot before the lease row, like every verifier write.
+			var locked int
+			err := tx.QueryRow(ctx, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", c.SnapshotID).Scan(&locked)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			expiry, err := period.LockRow(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if expiry.IsZero() {
+				return errExportVerifyLeaseEnded
+			}
+			retired, err = s.retireUnbackedSnapshotTx(ctx, tx, c.OrgID, c.SnapshotID, expiry)
+			callbackDone = err == nil
+			return err
+		})
+		if err != nil && callbackDone && retired && db.IsCommitOutcomeUnknown(err) && s.snapshotAbsent(ctx, c.SnapshotID) {
+			err = nil
+		}
+		if errors.Is(err, errExportVerifyLeaseEnded) {
+			return err
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				s.Logger.Warn("unbacked_snapshot_retirement_retry", slog.String("snapshot_id", c.SnapshotID), slog.Any("error", err))
+			}
+			continue
+		}
+		if retired {
+			s.logSnapshotRetired(ctx, c.OrgID, c.SnapshotID)
+		}
+	}
+	return nil
+}
+
+// snapshotAbsent reports whether the snapshot record is gone. It returns false
+// when the state cannot be read.
+func (s *Service) snapshotAbsent(ctx context.Context, snapshotID string) bool {
+	var exists bool
+	err := s.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1)", snapshotID).Scan(&exists)
+	return err == nil && !exists
+}
+
+func (s *Service) logSnapshotRetired(ctx context.Context, orgID, snapshotID string) {
+	s.Logger.InfoContext(ctx, "unbacked_snapshot_retired", slog.String("organization_id", orgID), slog.String("snapshot_id", snapshotID))
+}
+
 // loadManifest returns the part sizes that the agent reported for snapshotID.
 func loadManifest(ctx context.Context, q pgx.Tx, snapshotID string) (map[int32]int64, error) {
 	rows, err := q.Query(ctx, "SELECT part_number, size_bytes FROM snapshot_parts WHERE snapshot_id = $1", snapshotID)
@@ -436,6 +578,21 @@ func (s *Service) exportApplyOutcome(ctx context.Context, job exportVerifyJob, m
 	err := s.DB.Pool.QueryRow(ctx, "SELECT export_state, COALESCE(export_command_id::text, ''), export_verified FROM snapshots WHERE snapshot_id = $1", job.snapshotID).
 		Scan(&export, &owner, &verified)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if match {
+			return exportApplyStale
+		}
+		// A mismatch can retire the snapshot in the same transaction. Only the
+		// verifier records a clean-up job for the prefix of an EXPORTED
+		// attempt, so the job shows that the transaction committed, and not
+		// that another writer deleted the row after a rollback.
+		var queued bool
+		if err := s.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM r2_cleanup_jobs WHERE organization_id = $1 AND prefix = $2)",
+			job.orgID, job.partsPrefix()).Scan(&queued); err != nil {
+			return exportApplyUnknown
+		}
+		if queued {
+			return exportApplyCommitted
+		}
 		return exportApplyStale
 	}
 	if err != nil {
@@ -462,16 +619,17 @@ func (s *Service) exportApplyOutcome(ctx context.Context, job exportVerifyJob, m
 // row verified. A difference fails the export like a failed export attempt:
 // the snapshot becomes EXPORT_FAILED, its manifest is removed so that billing
 // stops counting the reported sizes, and a clean-up job deletes the export's
-// parts.
+// parts. When that leaves a detached snapshot without any backing, the same
+// transaction retires it (retireUnbackedSnapshotTx).
 func (s *Service) applyExportVerification(ctx context.Context, period *lease.Period, job exportVerifyJob, objects []objectstore.Object) error {
 	reason, key := compareExport(job, objects)
-	var applied, callbackDone bool
+	var applied, retired, callbackDone bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var export int16
 		var owner string
-		var verified bool
-		err := tx.QueryRow(ctx, "SELECT export_state, COALESCE(export_command_id::text, ''), export_verified FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", job.snapshotID).
-			Scan(&export, &owner, &verified)
+		var verified, detached bool
+		err := tx.QueryRow(ctx, "SELECT export_state, COALESCE(export_command_id::text, ''), export_verified, device_id IS NULL FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", job.snapshotID).
+			Scan(&export, &owner, &verified, &detached)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // deleted meanwhile; its clean-up job removes the parts
 		}
@@ -512,6 +670,12 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 			if err := s.startCleanupJobTx(ctx, tx, job.orgID, job.partsPrefix()); err != nil {
 				return err
 			}
+			// A snapshot with a device keeps its original copy there.
+			if detached {
+				if retired, err = s.retireUnbackedSnapshotTx(ctx, tx, job.orgID, job.snapshotID, expiry); err != nil {
+					return err
+				}
+			}
 		}
 		applied = true
 		callbackDone = true
@@ -538,5 +702,8 @@ func (s *Service) applyExportVerification(ctx context.Context, period *lease.Per
 	}
 	s.Logger.WarnContext(ctx, "export_verification_failed", slog.String("snapshot_id", job.snapshotID), slog.String("command_id", job.commandID),
 		slog.String("reason", string(reason)), slog.String("object_key", key))
+	if retired {
+		s.logSnapshotRetired(ctx, job.orgID, job.snapshotID)
+	}
 	return nil
 }

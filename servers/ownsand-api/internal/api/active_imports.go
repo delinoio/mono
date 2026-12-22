@@ -73,3 +73,16 @@ func (a *activeImports) assigned(conn *hub.Conn, snapshotID string) bool {
 	}
 	return false
 }
+
+// running reports whether any open channel runs an assigned import of
+// snapshotID whose wait context is still active.
+func (a *activeImports) running(snapshotID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, waitCtx := range a.pending {
+		if key.snapshotID == snapshotID && key.conn.Context().Err() == nil && waitCtx.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
