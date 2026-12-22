@@ -239,26 +239,26 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 		wantErr    error
 		wantForce  bool
 		wantDetach [][]string
-		wantUse    bool
+		wantUsed   []string // callback arguments: the whole-disk identifier, without /dev/
 	}{
-		{name: "happy path", out: attachPlist, wantUse: true, wantDetach: [][]string{{"detach", "/dev/disk4"}}},
-		{name: "later step fails", out: attachPlist, use: useErr, wantErr: useErr, wantUse: true, wantDetach: [][]string{{"detach", "/dev/disk4"}}},
+		{name: "happy path", out: attachPlist, wantUsed: []string{"disk4"}, wantDetach: [][]string{{"detach", "/dev/disk4"}}},
+		{name: "later step fails", out: attachPlist, use: useErr, wantErr: useErr, wantUsed: []string{"disk4"}, wantDetach: [][]string{{"detach", "/dev/disk4"}}},
 		{name: "no GUID entity", out: attachPlistNoGUID, wantErr: errNoGUIDPartitionTable, wantDetach: [][]string{{"detach", "/dev/disk7"}}},
 		{name: "malformed plist without a GUID entity", out: "<plist><dict>/dev/disk9s1", wantErr: errNoGUIDPartitionTable, wantDetach: [][]string{{"detach", "/dev/disk9"}}},
 		{
-			name: "detach fails then forced detach succeeds", out: attachPlist, wantUse: true,
+			name: "detach fails then forced detach succeeds", out: attachPlist, wantUsed: []string{"disk4"},
 			detachErrs: []error{errors.New("resource busy")},
 			wantDetach: [][]string{{"detach", "/dev/disk4"}, {"detach", "-force", "/dev/disk4"}},
 		},
 		{
-			name: "forced detach fails after a successful use", out: attachPlist, wantUse: true,
+			name: "forced detach fails after a successful use", out: attachPlist, wantUsed: []string{"disk4"},
 			detachErrs: []error{errors.New("resource busy"), forceErr},
 			wantErr:    forceErr,
 			wantForce:  true,
 			wantDetach: [][]string{{"detach", "/dev/disk4"}, {"detach", "-force", "/dev/disk4"}},
 		},
 		{
-			name: "forced detach fails but the original error stays", out: attachPlist, use: useErr, wantUse: true,
+			name: "forced detach fails but the original error stays", out: attachPlist, use: useErr, wantUsed: []string{"disk4"},
 			detachErrs: []error{errors.New("resource busy"), forceErr},
 			wantErr:    useErr,
 			wantForce:  true,
@@ -268,9 +268,9 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			disk := stagedDisk(t)
 			f := &fakeHdiutil{attachOut: tc.out, detachErrs: tc.detachErrs, disk: disk}
-			used := ""
+			var used []string
 			err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(whole string) error {
-				used = whole
+				used = append(used, whole)
 				return tc.use
 			})
 			if !errors.Is(err, tc.wantErr) {
@@ -282,8 +282,8 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 			if got := f.detaches(); !reflect.DeepEqual(got, tc.wantDetach) {
 				t.Fatalf("detach calls = %v, want %v", got, tc.wantDetach)
 			}
-			if (used != "") != tc.wantUse {
-				t.Fatalf("use called with %q, want called = %v", used, tc.wantUse)
+			if !reflect.DeepEqual(used, tc.wantUsed) {
+				t.Fatalf("use called with %q, want %q", used, tc.wantUsed)
 			}
 			if len(f.calls) == 0 {
 				t.Fatal("missing attach call")
