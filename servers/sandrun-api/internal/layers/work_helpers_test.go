@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -311,6 +313,80 @@ func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("stalled stability check returned after %s, want it near the 500ms deadline", elapsed)
+	}
+}
+
+// pagedRequestWork is a Work service that answers ListRequests with fixed pages.
+// It fails the page at failPage (1-based) when failPage is not zero.
+type pagedRequestWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+	pages    [][]*sandrunv1.Request
+	failPage int
+}
+
+func (s *pagedRequestWork) ListRequests(_ context.Context, r *connect.Request[sandrunv1.ListRequestsRequest]) (*connect.Response[sandrunv1.ListRequestsResponse], error) {
+	if r.Msg.GetOrganizationId() != "org" || !r.Msg.GetIncludeEnded() {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("want the organization and ended requests on every page"))
+	}
+	page := 0
+	if token := r.Msg.GetPageToken(); token != "" {
+		n, err := strconv.Atoi(token)
+		if err != nil || n <= 0 || n >= len(s.pages) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unknown page token"))
+		}
+		page = n
+	}
+	if page+1 == s.failPage {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("page unavailable"))
+	}
+	resp := &sandrunv1.ListRequestsResponse{Requests: s.pages[page]}
+	if page+1 < len(s.pages) {
+		resp.NextPageToken = strconv.Itoa(page + 1)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func pagedWorkClient(t *testing.T, work *pagedRequestWork) sandrunv1connect.WorkServiceClient {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(work))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+}
+
+func TestListRequestsReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	pages := [][]*sandrunv1.Request{
+		{{RequestId: "req-1"}, {RequestId: "req-2", State: sandrunv1.RequestState_REQUEST_STATE_CANCELED}},
+		{{RequestId: "req-3"}},
+		{{RequestId: "req-4", SourceKey: "target"}},
+	}
+	requests, err := listRequests(t.Context(), pagedWorkClient(t, &pagedRequestWork{pages: pages}), "org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range requests {
+		ids = append(ids, r.GetRequestId())
+	}
+	if want := []string{"req-1", "req-2", "req-3", "req-4"}; !slices.Equal(ids, want) {
+		t.Fatalf("request IDs = %v, want %v", ids, want)
+	}
+	if got := requests[3].GetSourceKey(); got != "target" {
+		t.Fatalf("source key of the last request = %q, want target", got)
+	}
+}
+
+func TestListRequestsReportsLaterPageError(t *testing.T) {
+	t.Parallel()
+	pages := [][]*sandrunv1.Request{{{RequestId: "req-1"}}, {{RequestId: "req-2"}}, {{RequestId: "req-3"}}}
+	requests, err := listRequests(t.Context(), pagedWorkClient(t, &pagedRequestWork{pages: pages, failPage: 3}), "org")
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("list error = %v, want unavailable", err)
+	}
+	if requests != nil {
+		t.Fatalf("requests = %v, want none on a failed page", requests)
 	}
 }
 

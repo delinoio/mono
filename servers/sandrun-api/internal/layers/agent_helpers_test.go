@@ -273,13 +273,22 @@ func (w *agentWorld) requestsCtx(ctx context.Context) ([]*sandrunv1.Request, err
 	return listRequests(ctx, w.env.User(w.org.Owner).Work, w.org.ID)
 }
 
-// listRequests lists the requests of an organization, including ended ones.
+// listRequests lists the requests of an organization, including ended ones. It
+// reads every page and returns no requests when a page fails.
 func listRequests(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID string) ([]*sandrunv1.Request, error) {
-	resp, err := work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: organizationID, IncludeEnded: true}))
-	if err != nil {
-		return nil, err
+	var requests []*sandrunv1.Request
+	req := &sandrunv1.ListRequestsRequest{OrganizationId: organizationID, IncludeEnded: true}
+	for {
+		resp, err := work.ListRequests(ctx, connect.NewRequest(req))
+		if err != nil {
+			return nil, err
+		}
+		requests = append(requests, resp.Msg.GetRequests()...)
+		req.PageToken = resp.Msg.GetNextPageToken()
+		if req.PageToken == "" {
+			return requests, nil
+		}
 	}
-	return resp.Msg.GetRequests(), nil
 }
 
 func (w *agentWorld) assertNoRequestsOrClaims(t *testing.T) {
