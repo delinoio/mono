@@ -604,61 +604,77 @@ describe("languages", () => {
   });
 
   // The raw query contains an encoded `?`, `#` and `%` and a URL value with
-  // `//`. A literal `%` is left out because the Rspress router throws on it
-  // when it navigates, outside the language menu. Switching language rewrites
-  // only the pathname, so the query must reach the destination byte for byte.
+  // `//`. The literal query has a `%` that starts no escape sequence, which
+  // throws when a router decodes it. Switching language rewrites only the
+  // pathname, so each query must reach the destination byte for byte.
   const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
+  const literalPercentQuery = "?discount=50%";
 
-  for (const { width, label } of [
-    { width: 375, label: "small" },
-    { width: 1024, label: "medium" },
-    { width: 1440, label: "desktop" },
+  for (const { query, queryName } of [
+    { query: rawQuery, queryName: "encoded delimiters" },
+    { query: literalPercentQuery, queryName: "a literal percent sign" },
   ]) {
-    test(`keeps the raw query when switching language in the ${label} layout`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      const errors: string[] = [];
-      await browser.setViewport({ width, height: 900 });
-      await app.open(`/ko/${rawQuery}`);
-      await browser.evaluate(() => {
-        window.addEventListener("error", (event) => {
-          (window as unknown as { __langErrors: string[] }).__langErrors ??= [];
-          (window as unknown as { __langErrors: string[] }).__langErrors.push(
-            event.message,
-          );
+    for (const { width, label } of [
+      { width: 375, label: "small" },
+      { width: 1024, label: "medium" },
+      { width: 1440, label: "desktop" },
+    ]) {
+      test(`keeps the raw query with ${queryName} when switching language in the ${label} layout`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const errors: string[] = [];
+        await browser.setViewport({ width, height: 900 });
+        await app.open(`/ko/${query}`);
+        await browser.evaluate(() => {
+          window.addEventListener("error", (event) => {
+            (window as unknown as { __langErrors: string[] }).__langErrors ??=
+              [];
+            (window as unknown as { __langErrors: string[] }).__langErrors.push(
+              event.message,
+            );
+          });
+          window.addEventListener("unhandledrejection", (event) => {
+            (window as unknown as { __langErrors: string[] }).__langErrors ??=
+              [];
+            (window as unknown as { __langErrors: string[] }).__langErrors.push(
+              String(event.reason),
+            );
+          });
+          return null;
         });
-        return null;
-      });
 
-      const languages = screen.getByRole("button", "한국어 · 언어", {
-        exact: true,
-      });
-      const english = screen.getByRole("link", "English", { exact: true });
-      if (width < 1281) {
-        await screen.getByRole("button", "탐색 메뉴", { exact: true }).click();
-      }
-      await languages.click();
-      await expect(english).toBeVisible();
-      await expect(english).toHaveAttribute("href", `/${rawQuery}`);
-      await english.click();
+        const languages = screen.getByRole("button", "한국어 · 언어", {
+          exact: true,
+        });
+        const english = screen.getByRole("link", "English", { exact: true });
+        if (width < 1281) {
+          await screen
+            .getByRole("button", "탐색 메뉴", { exact: true })
+            .click();
+        }
+        await languages.click();
+        await expect(english).toBeVisible();
+        await expect(english).toHaveAttribute("href", `/${query}`);
+        await english.click();
 
-      await expect(browser.locator("html")).toHaveAttribute("lang", "en");
-      expect(
-        await browser.evaluate(
-          () => window.location.pathname + window.location.search,
-        ),
-      ).toBe(`/${rawQuery}`);
-      errors.push(
-        ...(await browser.evaluate(
-          () =>
-            (window as unknown as { __langErrors?: string[] }).__langErrors ??
-            [],
-        )),
-      );
-      expect(errors).toEqual([]);
-    });
+        await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+        expect(
+          await browser.evaluate(
+            () => window.location.pathname + window.location.search,
+          ),
+        ).toBe(`/${query}`);
+        errors.push(
+          ...(await browser.evaluate(
+            () =>
+              (window as unknown as { __langErrors?: string[] }).__langErrors ??
+              [],
+          )),
+        );
+        expect(errors).toEqual([]);
+      });
+    }
   }
 
   test("drops the query and falls back to the target locale home on a missing page", async ({

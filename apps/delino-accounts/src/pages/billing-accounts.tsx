@@ -67,7 +67,7 @@ export function BillingAccountsPage() {
         <Loading label={t("billingAccounts.loading")} />
       ) : accounts.error ? (
         <ErrorNotice error={accounts.error} onRetry={accounts.refetch} />
-      ) : accounts.items.length === 0 ? (
+      ) : accounts.items.length === 0 && accounts.isExhausted ? (
         <Empty title={t("billingAccounts.empty.title")}>
           {t("billingAccounts.empty.description")}
         </Empty>
@@ -85,7 +85,7 @@ export function BillingAccountsPage() {
               />
             </div>
           ) : null}
-          {filtered.length === 0 ? (
+          {accounts.items.length === 0 ? null : filtered.length === 0 ? (
             <Empty title={t("billingAccounts.noMatches")} />
           ) : (
             <ul
