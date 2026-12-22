@@ -805,6 +805,38 @@ describe("FakeApi stream scripts", () => {
     expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
+  for (const { name, step } of [
+    {
+      name: "an ordinary",
+      step: (message: ReturnType<typeof execMsg>) => message,
+    },
+    {
+      name: "a Trickle",
+      step: (message: ReturnType<typeof execMsg>) =>
+        new Trickle(message, 2, 10),
+    },
+  ]) {
+    test(`releases the script when ${name} frame cannot be encoded`, async () => {
+      const h = setup();
+      let cleanups = 0;
+      h.api.stream(RelayService, "Exec", function* () {
+        try {
+          // The offset is out of the int64 range, so encoding throws.
+          yield step(execMsg(ev.stdout(2 ** 70, "out")));
+        } finally {
+          cleanups++;
+        }
+      });
+      const { controller, reader } = await open(h);
+
+      await expect(reader.read()).rejects.toThrow("int64");
+      await h.clock.settle();
+
+      expect(cleanups).toBe(1);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    });
+  }
+
   test("still ends a Hang step when the call is aborted", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
