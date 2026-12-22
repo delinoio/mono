@@ -24,6 +24,12 @@ import {
   LOGTO_ENDPOINT,
   seedFixtureSession,
 } from "./fixture-session.ts";
+import {
+  renderingTurns,
+  trackFixtureRequests,
+  waitForHandledRequest,
+  waitForIdleRequests,
+} from "./request-settlement.ts";
 
 const INVITATION_PATH = "/billing/invitations/accept";
 const FIRST_TOKEN = "bai_fixture_first";
@@ -270,20 +276,6 @@ async function openInvitationLink(browser: Browser, token: string) {
     return null;
   }, token);
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
-}
-
-/** Waits for the rendering turns that follow a response the browser received. */
-function renderingTurns(browser: Browser) {
-  return browser.evaluate(
-    () =>
-      new Promise<null>((resolve) => {
-        setTimeout(() => {
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => resolve(null)),
-          );
-        }, 0);
-      }),
-  );
 }
 
 /**
@@ -839,6 +831,7 @@ describe("billing invitation acceptance", () => {
       screen,
     }) => {
       await seedFixtureSession(browser, app.baseUrl);
+      await trackFixtureRequests(browser, app.baseUrl);
       const fixture = await captureAcceptances(browser, {
         holdFirst: true,
         firstResponse: succeeds ? { billingAccount: ACCOUNT } : null,
@@ -862,15 +855,10 @@ describe("billing invitation acceptance", () => {
             screen.getByRole("link", /Example account.*Viewer/),
           ).toBeVisible();
         } else {
-          await expect
-            .poll(() =>
-              browser.evaluate(() =>
-                performance
-                  .getEntriesByType("resource")
-                  .some((entry) => entry.name.endsWith("/AcceptInvitation")),
-              ),
-            )
-            .toBe(true);
+          // Sample after the app has handled the failure, including any
+          // follow-up that it wrongly starts.
+          await waitForHandledRequest(browser, "AcceptInvitation");
+          await waitForIdleRequests(browser);
           await expect(empty).toBeVisible();
         }
         expect(fixture.listReads()).toBe(succeeds ? 2 : 1);
@@ -892,6 +880,7 @@ describe("billing invitation acceptance", () => {
         : "keeps the first list read when acceptance fails after Not now",
       async ({ app, browser, screen }) => {
         await seedFixtureSession(browser, app.baseUrl);
+        await trackFixtureRequests(browser, app.baseUrl);
         const fixture = await captureAcceptances(browser, {
           holdFirst: true,
           holdFirstList: true,
@@ -909,15 +898,16 @@ describe("billing invitation acceptance", () => {
             history.length,
           ]);
           const joined = screen.getByRole("link", /Example account.*Viewer/);
-          const accepted = browser.waitForResponse(/\/AcceptInvitation$/);
           fixture.releaseFirst();
-          await (await accepted).body();
+          // The held list read stays pending, so wait for this request only.
+          await waitForHandledRequest(browser, "AcceptInvitation");
           if (succeeds) {
             await expect(joined).toBeVisible();
           }
 
           fixture.releaseFirstList();
           await firstListHandled(browser, fixture);
+          await waitForIdleRequests(browser);
           if (succeeds) {
             await expect(joined).toBeVisible();
           } else {
