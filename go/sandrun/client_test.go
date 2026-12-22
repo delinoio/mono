@@ -219,16 +219,23 @@ func TestIssuedPersonalAPIKey(t *testing.T) {
 }
 
 func TestPagination(t *testing.T) {
-	c, srv, _ := newTestClient(t, "")
+	c, srv, first := newTestClient(t, "")
+	wantIDs := []string{first}
 	for i := range 119 {
-		srv.AddOrganization(fmt.Sprintf("org-%d", i))
+		wantIDs = append(wantIDs, srv.AddOrganization(fmt.Sprintf("org-%d", i)).GetOrganizationId())
 	}
+	// The server lists organizations in ascending ID order.
+	slices.Sort(wantIDs)
 	orgs, err := Collect(c.AllOrganizations(context.Background(), &sandrunv1.ListOrganizationsRequest{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(orgs) != 120 {
-		t.Fatalf("got %d organizations, want 120", len(orgs))
+	var gotIDs []string
+	for _, org := range orgs {
+		gotIDs = append(gotIDs, org.GetOrganizationId())
+	}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("organization IDs = %q, want %q", gotIDs, wantIDs)
 	}
 	if n := srv.Calls("/delino.sandrun.v1.OrganizationService/ListOrganizations"); n != 3 {
 		t.Fatalf("ListOrganizations calls = %d, want 3", n)
