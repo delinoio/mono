@@ -245,7 +245,7 @@ func TestSavedOrganizationUpdatesWaitForSettingsLock(t *testing.T) {
 
 		// Only the settings updates after the responses can now wait for the
 		// lock.
-		lock := holdStoreLock(t, credstore.Store{Dir: f.cfg, Program: "sandrun"})
+		lock := holdSettingsLock(t, credstore.Store{Dir: f.cfg, Program: "sandrun"})
 		releaseUse()
 		releaseDelete()
 
@@ -504,10 +504,10 @@ func (h *lockHolder) stop(timeout time.Duration) error {
 	}
 }
 
-// holdStoreLock takes the store lock and keeps it until the returned holder is
+// holdSettingsLock takes the store lock and keeps it until the returned holder is
 // stopped or the test ends. The release is registered before the wait for the
 // lock, so a failure at any later point still releases an acquired lock.
-func holdStoreLock(t *testing.T, st credstore.Store) *lockHolder {
+func holdSettingsLock(t *testing.T, st credstore.Store) *lockHolder {
 	t.Helper()
 	h := startLockHolder(st.WithLock)
 	t.Cleanup(func() {
