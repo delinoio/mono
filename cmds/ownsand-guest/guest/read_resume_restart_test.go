@@ -84,8 +84,9 @@ func TestReadResumeWithoutRestartKeepsSnapshotAndExpiryClearsMarker(t *testing.T
 	requireReadPayload(t, h, req, "version-b")
 }
 
-// Markers that no call touched for the retention time are pruned at start.
-func TestReadMarkersArePrunedAtStartAfterRetention(t *testing.T) {
+// A replacement keeps the markers that it finds, whatever their age by its wall
+// clock, and removes them after the inherited retention.
+func TestReadInheritedMarkerExpiresAfterRetention(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	src := filepath.Join(t.TempDir(), "data")
@@ -102,10 +103,16 @@ func TestReadMarkersArePrunedAtStartAfterRetention(t *testing.T) {
 	if err := os.WriteFile(src, []byte("version-b"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	second := newHarness(t, func(cfg *Config) {
-		cfg.StateDir = dir
-		cfg.Now = func() time.Time { return time.Now().Add(OperationRetention + time.Minute) }
-	})
+	second := newHarness(t, func(cfg *Config) { cfg.StateDir = dir })
+	second.clock.Advance(inheritedMarkerRetention - time.Minute)
+	second.srv.Sweep()
+	data, _, got := second.readAll(req)
+	if got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || len(data) != 0 {
+		t.Fatalf("resume within the retention: data %q, error %v, want aborted", data, got)
+	}
+	second.waitReadCallsEnded(req.GetReadId())
+	second.clock.Advance(inheritedMarkerRetention)
+	second.srv.Sweep()
 	requireReadPayload(t, second, req, "version-b")
 }
 

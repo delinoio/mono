@@ -51,6 +51,50 @@ func beginReady(t *testing.T, m *readManager, readID, src string) *readEntry {
 	return e
 }
 
+// requireResumeAborted starts a call for readID, fails unless it is aborted
+// without a snapshot, and ends the call.
+func requireResumeAborted(t *testing.T, m *readManager, readID, src string) {
+	t.Helper()
+	e := beginReady(t, m, readID, src)
+	requireAborted(t, e)
+	m.end(readID, e)
+	if files := filesUnder(t, m.dir); len(files) != 0 {
+		t.Fatalf("snapshot files after the aborted resume: %v", files)
+	}
+}
+
+// sweepAfter advances the clock by d and runs one sweep.
+func (r *restartableReads) sweepAfter(m *readManager, d time.Duration) {
+	r.clock.Advance(d)
+	m.sweep(r.clock.Now())
+}
+
+// requireMarker fails unless the marker of readID exists as want says.
+func requireMarker(t *testing.T, m *readManager, readID string, want bool) {
+	t.Helper()
+	exists, err := m.readIDMarkerExists(readID)
+	if err != nil || exists != want {
+		t.Fatalf("marker of %q exists %t, error %v, want %t", readID, exists, err, want)
+	}
+}
+
+// seedMarker writes a marker with content and a modification time of age before
+// the clock.
+func (r *restartableReads) seedMarker(m *readManager, readID string, content []byte, age time.Duration) {
+	r.t.Helper()
+	path := m.readIDMarker(readID)
+	writeVersion(r.t, path, string(content))
+	r.setMarkerAge(path, age)
+}
+
+func (r *restartableReads) setMarkerAge(path string, age time.Duration) {
+	r.t.Helper()
+	at := r.clock.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // requireAborted fails unless the preparation of e failed with aborted.
 func requireAborted(t *testing.T, e *readEntry) {
 	t.Helper()
@@ -97,6 +141,16 @@ func waitMarkerQuiet(t *testing.T, m *readManager) {
 	}
 }
 
+// readMarkerState returns the state byte of the marker at path, or zero when
+// the marker is empty or cannot be read.
+func readMarkerState(path string) byte {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 {
+		return 0
+	}
+	return b[0]
+}
+
 // requireMarkerState fails unless the marker of readID holds the state byte.
 func requireMarkerState(t *testing.T, m *readManager, readID string, want byte) {
 	t.Helper()
@@ -131,117 +185,188 @@ func TestReadInterruptedActiveReadAbortsAfterRestart(t *testing.T) {
 	// Same size as version A, so only the content tells the versions apart.
 	writeVersion(t, src, versionB)
 	second := r.start()
-	e2 := beginReady(t, second, "long-call", src)
-	requireAborted(t, e2)
-	if files := filesUnder(t, second.dir); len(files) != 0 {
-		t.Fatalf("snapshot files after the aborted retry: %v", files)
-	}
-	// The interrupted call ended at the restart: the marker is idle now.
-	requireMarkerState(t, second, "long-call", markerStateIdle)
-	second.end("long-call", e2)
+	requireResumeAborted(t, second, "long-call", src)
 
 	// A fresh read_id snapshots the current file.
 	fresh := beginReady(t, second, "fresh", src)
 	requireSnapshotOf(t, fresh, versionB)
 	second.end("fresh", fresh)
 
-	// The marker of the interrupted read expires one retention time after the
-	// restart, like the marker of a completed read, so the read_id is not
-	// blocked for good.
-	r.clock.Advance(OperationRetention - time.Minute)
-	second.close(readCloseGrace)
-	early := r.start()
-	e3 := beginReady(t, early, "long-call", src)
-	requireAborted(t, e3)
-	early.end("long-call", e3)
-	r.clock.Advance(2 * time.Minute)
-	early.close(readCloseGrace)
-	late := r.start()
-	e4 := beginReady(t, late, "long-call", src)
-	requireSnapshotOf(t, e4, versionB)
-	late.end("long-call", e4)
+	// The interrupted read expires one inherited retention after its last
+	// call on the replacement, so the read_id is not blocked for good.
+	r.sweepAfter(second, inheritedMarkerRetention-time.Second)
+	requireMarker(t, second, "long-call", true)
+	r.sweepAfter(second, time.Second)
+	requireMarker(t, second, "long-call", false)
+	e2 := beginReady(t, second, "long-call", src)
+	requireSnapshotOf(t, e2, versionB)
+	second.end("long-call", e2)
 }
 
-// A completed read whose retention expired is cleaned at the next start, and
-// its read_id snapshots the current file.
-func TestReadCompletedExpiredReadIsPrunedAtRestart(t *testing.T) {
+// A completed read whose marker looks expired by the guest wall clock keeps the
+// marker at start: the agent expires the read on its own elapsed time, and it
+// can resume it before its next sweep. The marker is removed after the
+// inherited retention of the replacement.
+func TestReadSettledIdleMarkerOutlivesTheStart(t *testing.T) {
 	t.Parallel()
-	r := newRestartableReads(t)
-	src := filepath.Join(t.TempDir(), "data")
-	writeVersion(t, src, "version-a")
-
-	first := r.start()
-	e := beginReady(t, first, "done", src)
-	first.end("done", e)
-	waitMarkerQuiet(t, first)
-	requireMarkerState(t, first, "done", markerStateIdle)
-	first.close(readCloseGrace)
-
-	r.clock.Advance(OperationRetention + time.Minute)
-	writeVersion(t, src, "version-b")
-	second := r.start()
-	if _, err := os.Stat(second.readIDMarker("done")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("marker of a completed and expired read after the start: %v, want it removed", err)
+	cases := []struct {
+		name string
+		// skew is how far the guest clock moves between the call end and the
+		// start of the replacement.
+		skew time.Duration
+	}{
+		{"before the next sweep of the agent", OperationRetention + time.Second},
+		{"guest wall time far ahead of the agent", 24 * time.Hour},
 	}
-	e2 := beginReady(t, second, "done", src)
-	requireSnapshotOf(t, e2, "version-b")
-	second.end("done", e2)
-	fresh := beginReady(t, second, "fresh-id", src)
-	requireSnapshotOf(t, fresh, "version-b")
-	second.end("fresh-id", fresh)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRestartableReads(t)
+			src := filepath.Join(t.TempDir(), "data")
+			writeVersion(t, src, "version-a")
+
+			first := r.start()
+			e := beginReady(t, first, "done", src)
+			first.end("done", e)
+			waitMarkerQuiet(t, first)
+			requireMarkerState(t, first, "done", markerStateIdle)
+			first.close(readCloseGrace)
+
+			r.clock.Advance(tc.skew)
+			writeVersion(t, src, "version-b")
+			second := r.start()
+			second.sweep(r.clock.Now())
+			requireResumeAborted(t, second, "done", src)
+			fresh := beginReady(t, second, "fresh-id", src)
+			requireSnapshotOf(t, fresh, "version-b")
+			second.end("fresh-id", fresh)
+
+			r.sweepAfter(second, inheritedMarkerRetention)
+			requireMarker(t, second, "done", false)
+		})
+	}
 }
 
-// A completed read whose retention has not expired keeps its marker across a
-// restart, so a resumed read still fails with aborted.
-func TestReadCompletedRecentReadKeepsMarkerAtRestart(t *testing.T) {
+// A call that reopens an idle read queues the active marker. A helper that stops
+// before the marker worker applies it leaves an old idle marker, which must
+// still abort the resume.
+func TestReadPendingActiveUpdateAbortsAfterRestart(t *testing.T) {
 	t.Parallel()
 	r := newRestartableReads(t)
 	src := filepath.Join(t.TempDir(), "data")
 	writeVersion(t, src, "version-a")
 	first := r.start()
-	e := beginReady(t, first, "recent", src)
-	first.end("recent", e)
+	e := beginReady(t, first, "reopened", src)
+	first.end("reopened", e)
+	waitMarkerQuiet(t, first)
+	// The marker worker never gets to the update of the reopened call.
+	gate := newMarkerGate(t)
+	first.touchMarker = func(path string, _ time.Time, _ bool) error {
+		gate.block("touch", path)
+		return nil
+	}
+	r.clock.Advance(OperationRetention - time.Second)
+	if _, err := first.begin("reopened", src); err != nil {
+		t.Fatal(err)
+	}
+	gate.waitStarted(t)
+	first.close(0)
+	r.setMarkerAge(first.readIDMarker("reopened"), 2*OperationRetention)
+	requireMarkerState(t, first, "reopened", markerStateIdle)
+
+	writeVersion(t, src, "version-b")
+	second := r.start()
+	requireResumeAborted(t, second, "reopened", src)
+}
+
+// Every call end restarts the retention of an inherited marker, because it also
+// restarts the retention of the agent's record.
+func TestReadInheritedMarkerRetentionRestartsAtCallEnd(t *testing.T) {
+	t.Parallel()
+	r := newRestartableReads(t)
+	src := filepath.Join(t.TempDir(), "data")
+	writeVersion(t, src, "version-a")
+	first := r.start()
+	e := beginReady(t, first, "retried", src)
+	first.end("retried", e)
 	waitMarkerQuiet(t, first)
 	first.close(readCloseGrace)
 
-	r.clock.Advance(OperationRetention - time.Minute)
 	writeVersion(t, src, "version-b")
 	second := r.start()
-	e2 := beginReady(t, second, "recent", src)
-	requireAborted(t, e2)
-	second.end("recent", e2)
+	for range 3 {
+		r.sweepAfter(second, inheritedMarkerRetention-time.Second)
+		requireResumeAborted(t, second, "retried", src)
+	}
+	// A call that is still open keeps the marker whatever its age.
+	open := beginReady(t, second, "retried", src)
+	r.sweepAfter(second, inheritedMarkerRetention)
+	requireMarker(t, second, "retried", true)
+	second.end("retried", open)
+	r.sweepAfter(second, inheritedMarkerRetention)
+	requireMarker(t, second, "retried", false)
 }
 
-// Markers of the previous helper version are empty and count as idle: they
-// expire by age and are kept before.
-func TestReadEmptyMarkerOfThePreviousVersionExpiresByAge(t *testing.T) {
+// Markers of the previous helper version are empty. They are supported like the
+// others: kept at start and removed after the inherited retention.
+func TestReadEmptyMarkerOfThePreviousVersionExpiresAfterStart(t *testing.T) {
 	t.Parallel()
 	r := newRestartableReads(t)
 	src := filepath.Join(t.TempDir(), "data")
 	writeVersion(t, src, "version-a")
 	seed := r.start()
 	seed.close(readCloseGrace)
-	mark := func(readID string, age time.Duration) {
-		t.Helper()
-		path := seed.readIDMarker(readID)
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		at := r.clock.Now().Add(-age)
-		if err := os.Chtimes(path, at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mark("old-empty", OperationRetention+time.Minute)
-	mark("recent-empty", time.Minute)
+	r.seedMarker(seed, "old-empty", nil, 2*inheritedMarkerRetention)
 
 	m := r.start()
+	requireResumeAborted(t, m, "old-empty", src)
+	r.sweepAfter(m, inheritedMarkerRetention)
+	requireMarker(t, m, "old-empty", false)
 	e := beginReady(t, m, "old-empty", src)
 	requireSnapshotOf(t, e, "version-a")
 	m.end("old-empty", e)
-	e2 := beginReady(t, m, "recent-empty", src)
-	requireAborted(t, e2)
-	m.end("recent-empty", e2)
+}
+
+// A start does not read the markers, so a marker whose content cannot be read is
+// not taken for an expired idle one. A directory in place of the marker has a
+// successful metadata lookup and a failing read on every platform.
+func TestReadUnreadableMarkerIsKeptAtStart(t *testing.T) {
+	t.Parallel()
+	r := newRestartableReads(t)
+	src := filepath.Join(t.TempDir(), "data")
+	writeVersion(t, src, "version-b")
+	seed := r.start()
+	seed.close(readCloseGrace)
+	path := seed.readIDMarker("unreadable")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.setMarkerAge(path, 2*inheritedMarkerRetention)
+
+	m := r.start()
+	requireResumeAborted(t, m, "unreadable", src)
+}
+
+// An expired inherited marker is left alone after close, because a replacement
+// helper can own the state directory.
+func TestReadInheritedMarkerIsKeptAfterClose(t *testing.T) {
+	t.Parallel()
+	r := newRestartableReads(t)
+	seed := r.start()
+	seed.close(readCloseGrace)
+	r.seedMarker(seed, "kept", []byte{markerStateIdle}, 0)
+
+	m := r.start()
+	r.clock.Advance(inheritedMarkerRetention)
+	m.mu.Lock()
+	due := m.dueInheritedLocked(r.clock.Now())
+	m.mu.Unlock()
+	if len(due) != 1 {
+		t.Fatalf("due markers %v, want one", due)
+	}
+	m.close(readCloseGrace)
+	m.removeInheritedMarker(due[0])
+	requireMarker(t, m, "kept", true)
 }
 
 // The marker follows the calls of a read_id: active while a call is open and
