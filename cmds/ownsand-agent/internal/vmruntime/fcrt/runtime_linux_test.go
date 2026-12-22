@@ -99,25 +99,42 @@ type fixtureChildren struct {
 	reachedFile string
 }
 
-func newFixtureChildren(t *testing.T) *fixtureChildren {
+// shellQuote returns s as one POSIX shell word. It wraps s in single quotes and
+// writes each embedded single quote as '\” (close the quote, add an escaped
+// quote, reopen the quote), so a path such as "Pat's scratch" stays one word.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// newFixtureChildren returns a fixture in a fresh temporary directory whose
+// stand-in script must record want child pids in pidFile. See
+// newFixtureChildrenIn.
+func newFixtureChildren(t *testing.T, want int) *fixtureChildren {
 	t.Helper()
-	dir := t.TempDir()
+	return newFixtureChildrenIn(t, t.TempDir(), want)
+}
+
+// newFixtureChildrenIn is newFixtureChildren with the fixture files in dir.
+//
+// At cleanup the fixture requires exactly want recorded pids and reports any
+// other count as a fixture-setup failure: a script that could not write its
+// record would otherwise leave a child running unobserved and let a negative
+// probe check pass for the wrong reason. A stand-in that cannot start leaves no
+// record on purpose, so those tests pass want 0.
+func newFixtureChildrenIn(t *testing.T, dir string, want int) *fixtureChildren {
+	t.Helper()
 	c := &fixtureChildren{
 		pidFile:     filepath.Join(dir, "children.pid"),
 		shellFile:   filepath.Join(dir, "shell.pid"),
 		reachedFile: filepath.Join(dir, "reached"),
 	}
 	t.Cleanup(func() {
-		data, err := os.ReadFile(c.pidFile)
+		pids, err := c.consumeRecord(want)
 		if err != nil {
-			return
+			t.Errorf("fixture setup failure: %v", err)
 		}
-		var pids []int
-		for _, field := range strings.Fields(string(data)) {
-			if pid, err := strconv.Atoi(field); err == nil {
-				pids = append(pids, pid)
-				_ = unix.Kill(pid, unix.SIGKILL)
-			}
+		for _, pid := range pids {
+			_ = unix.Kill(pid, unix.SIGKILL)
 		}
 		for _, pid := range pids {
 			deadline := time.Now().Add(5 * time.Second)
@@ -130,6 +147,31 @@ func newFixtureChildren(t *testing.T) *fixtureChildren {
 		}
 	})
 	return c
+}
+
+// consumeRecord returns the pids recorded in pidFile, and an error when the
+// record is missing or does not hold exactly want pids. A missing file is
+// correct only when want is 0, the case of a stand-in that cannot start.
+func (c *fixtureChildren) consumeRecord(want int) ([]int, error) {
+	data, err := os.ReadFile(c.pidFile)
+	if err != nil {
+		if want == 0 && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read pid record: %w", err)
+	}
+	var pids []int
+	for _, field := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			return pids, fmt.Errorf("pid record %s holds %q: %w", c.pidFile, field, err)
+		}
+		pids = append(pids, pid)
+	}
+	if len(pids) != want {
+		return pids, fmt.Errorf("%d pids recorded in %s, want %d", len(pids), c.pidFile, want)
+	}
+	return pids, nil
 }
 
 // recorded returns the number of pids recorded so far.
@@ -212,7 +254,7 @@ func (c *fixtureChildren) cancelWhenReady(ctx context.Context, n int, cancel con
 // exiting returns script lines that record the shell's pid, print banner, mark
 // that the intended exit path was reached and exit with status zero.
 func (c *fixtureChildren) exiting(banner string) string {
-	return "echo $$ > '" + c.shellFile + "'\necho '" + banner + "'\n: > '" + c.reachedFile + "'\nexit 0\n"
+	return "echo $$ > " + shellQuote(c.shellFile) + "\necho " + shellQuote(banner) + "\n: > " + shellQuote(c.reachedFile) + "\nexit 0\n"
 }
 
 // verifyHeldPipeAfterExit returns nil when the fixture shows positive evidence
@@ -239,14 +281,14 @@ func (c *fixtureChildren) verifyHeldPipeAfterExit() error {
 // background returns script lines that start `sleep 30` in the background and
 // record its pid.
 func (c *fixtureChildren) background() string {
-	return "sleep 30 &\necho $! >> '" + c.pidFile + "'\n"
+	return "sleep 30 &\necho $! >> " + shellQuote(c.pidFile) + "\n"
 }
 
 // foreground returns a script line that runs `sleep 30` in the foreground and
 // records its pid. The inner shell appends its own pid and then execs sleep,
 // which keeps that pid, so the recorded pid is the one that holds the pipe.
 func (c *fixtureChildren) foreground() string {
-	return "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh '" + c.pidFile + "'\n"
+	return "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh " + shellQuote(c.pidFile) + "\n"
 }
 
 func TestCapabilitiesVersionProbeNormal(t *testing.T) {
@@ -293,7 +335,11 @@ func TestCapabilitiesVersionProbeFailureKeepsDetail(t *testing.T) {
 
 func TestCapabilitiesVersionProbePipeHeldAfterExit(t *testing.T) {
 	t.Parallel()
-	children := newFixtureChildren(t)
+	checkPipeHeldAfterExit(t, newFixtureChildren(t, 1))
+}
+
+func checkPipeHeldAfterExit(t *testing.T, children *fixtureChildren) {
+	t.Helper()
 	check, elapsed := versionProbeCheck(t, t.Context(), children.background()+children.exiting("Firecracker "+PinnedVersion))
 	// A failed check alone also results from a stand-in that never started, so
 	// first require evidence that the shell exited while the helper held the
@@ -313,7 +359,11 @@ func TestCapabilitiesVersionProbePipeHeldAfterExit(t *testing.T) {
 
 func TestCapabilitiesVersionProbeContextCancel(t *testing.T) {
 	t.Parallel()
-	children := newFixtureChildren(t)
+	checkContextCancel(t, newFixtureChildren(t, 2))
+}
+
+func checkContextCancel(t *testing.T, children *fixtureChildren) {
+	t.Helper()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	// Cancel only once both the background and the foreground child run with
@@ -348,6 +398,64 @@ func verifyCancelledAfterReady(ctx context.Context) error {
 	}
 }
 
+// A valid temporary directory can contain an apostrophe. The fixture scripts
+// must still write their pid records there, so both negative probe checks reach
+// the condition they test instead of failing because the script is malformed.
+func TestCapabilitiesVersionProbeFixtureApostropheDir(t *testing.T) {
+	t.Parallel()
+	scratch := func(t *testing.T) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "Pat's scratch")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("held pipe", func(t *testing.T) {
+		t.Parallel()
+		children := newFixtureChildrenIn(t, scratch(t), 1)
+		checkPipeHeldAfterExit(t, children)
+		if got := children.recorded(); got != 1 {
+			t.Fatalf("%d pids recorded in %s, want 1", got, children.pidFile)
+		}
+		if _, err := os.Stat(children.shellFile); err != nil {
+			t.Fatalf("shell pid record missing: %v", err)
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		t.Parallel()
+		children := newFixtureChildrenIn(t, scratch(t), 2)
+		checkContextCancel(t, children)
+		if got := children.recorded(); got != 2 {
+			t.Fatalf("%d pids recorded in %s, want 2", got, children.pidFile)
+		}
+	})
+}
+
+// The teardown check must report a missing or short pid record as a setup
+// failure, and accept the empty record of a stand-in that cannot start.
+func TestFixtureChildrenConsumeRecord(t *testing.T) {
+	t.Parallel()
+	c := &fixtureChildren{pidFile: filepath.Join(t.TempDir(), "children.pid")}
+	if _, err := c.consumeRecord(1); err == nil {
+		t.Fatal("missing record accepted for want 1")
+	}
+	if pids, err := c.consumeRecord(0); err != nil || len(pids) != 0 {
+		t.Fatalf("missing record for want 0 = %v, %v; want none", pids, err)
+	}
+	if err := os.WriteFile(c.pidFile, []byte("11\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.consumeRecord(2); err == nil {
+		t.Fatal("short record accepted for want 2")
+	}
+	if pids, err := c.consumeRecord(1); err != nil || !slices.Equal(pids, []int{11}) {
+		t.Fatalf("record = %v, %v; want [11]", pids, err)
+	}
+}
+
 // The fixture checks must fail, as setup failures, when the stand-in cannot
 // start. An absent interpreter makes the probe fail immediately with the same
 // failed check that the real conditions produce.
@@ -357,7 +465,7 @@ func TestCapabilitiesVersionProbeFixtureRejectsStartFailure(t *testing.T) {
 
 	t.Run("held pipe", func(t *testing.T) {
 		t.Parallel()
-		children := newFixtureChildren(t)
+		children := newFixtureChildren(t, 0)
 		check, _ := versionProbeCheckFile(t, t.Context(), absentInterpreter+children.background()+children.exiting("Firecracker "+PinnedVersion))
 		if check.GetPassed() {
 			t.Fatalf("probe passed for a stand-in that cannot start: %v", check)
@@ -369,7 +477,7 @@ func TestCapabilitiesVersionProbeFixtureRejectsStartFailure(t *testing.T) {
 
 	t.Run("cancel", func(t *testing.T) {
 		t.Parallel()
-		children := newFixtureChildren(t)
+		children := newFixtureChildren(t, 0)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
 		children.cancelWhenReady(ctx, 2, cancel)
