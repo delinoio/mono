@@ -185,6 +185,52 @@ func TestOrgUseAndSettings(t *testing.T) {
 	}
 }
 
+// The 'org use' confirmation names the saved default and, when SANDRUN_ORG
+// selects another organization, the one that unflagged commands really use.
+func TestOrgUseReportsActiveOverride(t *testing.T) {
+	f := newFixture(t)
+	other := f.srv.AddOrganization("other").GetOrganizationId()
+	saved := func(id string) string {
+		return "Saved the organization " + id + " as the default.\n"
+	}
+	assertNextCommandUses := func(want, unwanted string) {
+		t.Helper()
+		out := f.ok("", "--output", "json", "member", "list").stdout
+		if !strings.Contains(out, want) || strings.Contains(out, unwanted) {
+			t.Fatalf("unflagged command must use %s, got: %s", want, out)
+		}
+	}
+	assertSaved := func(id string) {
+		t.Helper()
+		if got := savedOrganization(t, f); got != id {
+			t.Fatalf("saved organization = %q, want %q", got, id)
+		}
+	}
+
+	f.env[EnvOrganization] = f.org
+	r := f.ok("", "org", "use", other)
+	want := saved(other) + "SANDRUN_ORG is set, so commands without --org use the organization " + f.org + ".\n"
+	if r.stderr != want || r.stdout != "" {
+		t.Fatalf("stdout %q, stderr %q; want stderr %q", r.stdout, r.stderr, want)
+	}
+	assertSaved(other)
+	assertNextCommandUses(f.org, other)
+
+	// The same organization in another letter case is not a different one.
+	f.env[EnvOrganization] = strings.ToUpper(other)
+	if r := f.ok("", "org", "use", other); r.stderr != saved(other) {
+		t.Fatalf("stderr with matching override = %q", r.stderr)
+	}
+
+	delete(f.env, EnvOrganization)
+	assertNextCommandUses(other, f.org)
+	if r := f.ok("", "org", "use", f.org); r.stderr != saved(f.org) {
+		t.Fatalf("stderr without override = %q", r.stderr)
+	}
+	assertSaved(f.org)
+	assertNextCommandUses(f.org, other)
+}
+
 type organizationGetFixture struct {
 	sandrunv1connect.UnimplementedOrganizationServiceHandler
 	organization *sandrunv1.Organization
