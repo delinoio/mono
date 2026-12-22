@@ -115,7 +115,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { hv.Close() })
+	closeRuntimeAtCleanup(t, hv)
 	rt, err := newFixtureInventory(hv, vmsDir)
 	if err != nil {
 		t.Fatal(err)

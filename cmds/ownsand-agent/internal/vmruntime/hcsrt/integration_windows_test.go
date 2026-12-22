@@ -294,7 +294,7 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { hv.Close() })
+	closeRuntimeAtCleanup(t, hv)
 	rt, err := newFixtureInventory(hv, vmsDir)
 	if err != nil {
 		t.Fatal(err)

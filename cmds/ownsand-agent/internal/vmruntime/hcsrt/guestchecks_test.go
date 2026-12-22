@@ -5,6 +5,7 @@ package hcsrt_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -76,4 +77,25 @@ func checkVMDirAbsentWith(lstat func(string) (os.FileInfo, error), vmsDir, sandb
 	default:
 		return fmt.Errorf("cannot prove that the VM directory of sandbox %s is gone: %w", sandboxID, err)
 	}
+}
+
+// cleanupReporter is the part of testing.TB that closeRuntimeAtCleanup uses,
+// so that a test can observe what the cleanup reports.
+type cleanupReporter interface {
+	Helper()
+	Cleanup(func())
+	Errorf(format string, args ...any)
+}
+
+// closeRuntimeAtCleanup closes a fixture runtime when the test ends and fails
+// the test when the close fails. Close stops and removes every VM that the
+// test left, so its error can be the only report of a VM or a directory that
+// stays on the host. An error from a cleanup is also reported after a Fatal.
+func closeRuntimeAtCleanup(t cleanupReporter, rt io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close the runtime: %v", err)
+		}
+	})
 }
