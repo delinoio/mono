@@ -875,7 +875,9 @@ describe("session list", () => {
     expect(within(list).getByText("Ended: The agent exited")).toBeTruthy();
     expect(within(list).getByText("Disconnected")).toBeTruthy();
     expect(
-      within(list).getByText(/^Deleted on .* unless it resumes$/),
+      within(list).getByText(
+        /^The sandbox is deleted on .* unless the session resumes\./,
+      ),
     ).toBeTruthy();
     expect(within(list).queryByText("Refactor the billing module")).toBeNull();
   });
@@ -3747,7 +3749,7 @@ describe("chat view", () => {
       transport,
     });
     const banner = await screen.findByRole("status", { name: "Session state" });
-    expect(within(banner).getByText(/Deleted on/)).toBeTruthy();
+    expect(within(banner).getByText(/The sandbox is deleted on/)).toBeTruthy();
     await click(within(banner).getByRole("button", { name: "Resume again" }));
     expect(calls.some((c) => c.method === "ResumeSession")).toBe(true);
     await waitFor(() =>
