@@ -1053,7 +1053,11 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 			}
 		}
 	}()
-	// stopReader ends the reader and returns its error, if any.
+	// stopReader ends the reader, waits for it to return and returns its
+	// error, if any. Every exit must pass through it or receive from
+	// readerErr: a reader that outlives the test can hold the report open
+	// while the temporary directory is removed. The wait is bounded, because
+	// readerWait bounds the lock wait of a read that is in progress.
 	stopReader := func() error {
 		close(stop)
 		return <-readerErr
@@ -1068,9 +1072,8 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		}
 		t.Fatalf("reader failed before its first read: %v", err)
 	case <-deadline.C:
-		// Do not wait for the reader: it may still be inside its long read.
-		close(stop)
-		t.Fatalf("the reader made no successful read within %s", firstReadWait)
+		err := stopReader()
+		t.Fatalf("the reader made no successful read within %s (reader error: %v)", firstReadWait, err)
 	}
 	for i := 1; i <= 300; i++ {
 		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
@@ -1091,9 +1094,8 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 				}
 				t.Fatalf("reader failed before it read report %d: %v", checkpoint, err)
 			case <-checkpointTimer.C:
-				// Do not wait for the reader: it may still be inside its long read.
-				close(stop)
-				t.Fatalf("the reader did not read report %d within %s", checkpoint, checkpointWait)
+				err := stopReader()
+				t.Fatalf("the reader did not read report %d within %s (reader error: %v)", checkpoint, checkpointWait, err)
 			}
 		}
 		select {
