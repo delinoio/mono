@@ -46,7 +46,13 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+// Workaround: import the namespace instead of `parseArgs`. Node.js before
+// 18.3 lacks that export, and a missing named export fails at link time,
+// before workspace-node.mjs can print the unsupported-runtime diagnostic.
+// Applies to every `node:util` import in the workspace commands. Remove it
+// only when the guard runs ahead of all imports or the Node.js baseline
+// includes `parseArgs` for every runtime that can reach the guard.
+import * as nodeUtil from "node:util";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 export const SkillsDirectory = ".agents/skills";
@@ -580,7 +586,7 @@ export function verifyImportedSkills(root) {
 }
 
 function parseArguments(argv) {
-  const { values, tokens } = parseArgs({
+  const { values, tokens } = nodeUtil.parseArgs({
     args: argv,
     options: {
       "write-manifest": { type: "boolean" },
