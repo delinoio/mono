@@ -199,12 +199,18 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	// An unsupported host architecture never advertises a Windows guest or
-	// image, so the image directory is not probed.
-	winArch := windowsGuestHostArchSupported()
-	win := windowsImageState{state: images.ProbeAbsent, detail: windowsGuestArchDetail()}
+	// An unsupported or unknown host architecture never advertises a Windows
+	// guest or image, so the image directory is not probed.
+	hostErr := checkWindowsGuestHost()
+	winArch := hostErr == nil
+	win := windowsImageState{state: images.ProbeAbsent}
 	if winArch {
 		win = r.windowsImageCheck(ctx)
+	} else {
+		if !errors.Is(hostErr, vmruntime.ErrUnsupported) {
+			slog.Warn("check the Windows guest host failed", "error", hostErr)
+		}
+		win.detail = fmt.Sprintf("no Windows guest or Windows base image is offered: %v", hostErr)
 	}
 	winImage := win.state == images.ProbePresent
 	check(checkWindowsImage, winImage, win.detail)

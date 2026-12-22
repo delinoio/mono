@@ -65,20 +65,9 @@ func windowsBuilder() (imageBuilder, error) {
 	return buildWindows, nil
 }
 
-// probeWindowsNativeMachine returns the native machine type of the host
-// through IsWow64Process2 for the current process, so that an amd64 agent
-// under Windows-on-Arm emulation still sees Arm64. IsWow64Process2 needs
-// Windows 10 version 1709; a missing export is a probe failure, not a panic.
-func probeWindowsNativeMachine() (uint16, error) {
-	if err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsWow64Process2").Find(); err != nil {
-		return 0, err
-	}
-	var process, native uint16
-	if err := windows.IsWow64Process2(windows.CurrentProcess(), &process, &native); err != nil {
-		return 0, fmt.Errorf("IsWow64Process2: %w", err)
-	}
-	return native, nil
-}
+// probeWindowsNativeMachine is the probe that the Hyper-V runtime uses for
+// Windows guest support, so both see the same native host architecture.
+func probeWindowsNativeMachine() (uint16, error) { return hcsrt.NativeMachine() }
 
 // buildWindows builds the Windows base image from opts.ISO: it applies the
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
