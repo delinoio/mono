@@ -1211,6 +1211,75 @@ describe("createI18n", () => {
     });
   });
 
+  it("does not start a queued write when the provider is removed while the write waits", async () => {
+    // The provider sets the document language right before it queues its
+    // persistence write. A removal can land in any microtask between the
+    // answer of the lifetime check and the start of the callback, so each run
+    // moves the removal back by one microtask.
+    const html = document.documentElement;
+    let owner: object | null = html;
+    while (owner && !Object.getOwnPropertyDescriptor(owner, "lang"))
+      owner = Object.getPrototypeOf(owner);
+    const descriptor = Object.getOwnPropertyDescriptor(owner!, "lang")!;
+    let onApply: (() => void) | null = null;
+    Object.defineProperty(html, "lang", {
+      configurable: true,
+      get: () => descriptor.get!.call(html),
+      set: (value: string) => {
+        descriptor.set!.call(html, value);
+        const hook = onApply;
+        onApply = null;
+        hook?.();
+      },
+    });
+    try {
+      for (let hops = 0; hops < 8; hops++) {
+        let removed = false;
+        const startedAfterRemoval: boolean[] = [];
+        const i18n = createI18n({
+          registry,
+          source,
+          storageKey: "test.language",
+          load: async () => korean,
+          persistEffectiveLanguage: async () => {
+            startedAfterRemoval.push(removed);
+          },
+        });
+        let api: ReturnType<typeof i18n.useI18n> | undefined;
+        function Probe() {
+          api = i18n.useI18n();
+          return null;
+        }
+        container = document.createElement("div");
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => {
+          root.render(
+            <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+              <Probe />
+            </i18n.I18nProvider>,
+          );
+        });
+        onApply = () => {
+          let step: Promise<void> = Promise.resolve();
+          for (let hop = 0; hop < hops; hop++) step = step.then(() => {});
+          void step.then(() => {
+            act(() => root.unmount());
+            removed = true;
+          });
+        };
+        await act(() => api!.setLanguage("ko"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect([hops, removed]).toEqual([hops, true]);
+        expect(startedAfterRemoval.filter(Boolean)).toEqual([]);
+        container.remove();
+        localStorage.clear();
+      }
+    } finally {
+      delete (html as { lang?: string }).lang;
+    }
+  });
+
   it("still applies a load in Strict Mode", async () => {
     const { i18n, persisted, release } = setupDeferred();
     let api: ReturnType<typeof i18n.useI18n> | undefined;

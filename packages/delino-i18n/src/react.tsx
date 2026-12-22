@@ -420,7 +420,14 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
                 // A newer selection that is still loading or failed to load
                 // does not. A removal can still wait for React's passive
                 // cleanup, so a detached provider is awaited first.
-                if (!(await isLive()) || appliedToken !== applied.current)
+                // The wait yields to other microtasks, so a removal can land
+                // after `isLive` answered and before this code resumes. The
+                // lifetime is checked again before the callback starts.
+                if (
+                  !(await isLive()) ||
+                  lifetime.current.gone ||
+                  appliedToken !== applied.current
+                )
                   return;
                 // A slow earlier write can delay this one while another tab
                 // stores a newer explicit selection. Writing the captured
