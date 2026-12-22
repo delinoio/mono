@@ -304,7 +304,8 @@ func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 // dialPort connects to a vsock port of the guest through a Hyper-V socket,
 // which dial opens. It returns when the connect completes, ctx ends, the dial
 // timeout passes or the VM exits. A connection that completes after one of
-// these ended the dial is closed, not returned.
+// these ended the dial, or whose result arrives when the VM exit is already
+// known, is closed, not returned.
 func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
@@ -316,18 +317,23 @@ func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.
 		}
 	}()
 	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	// The goroutine above cancels ctx only after it observes the VM exit, so
+	// ctx can still be active here when the VM already exited.
+	exited := false
+	select {
+	case <-v.exited:
+		exited = true
+	default:
+	}
 	if err == nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if err = ctx.Err(); err != nil || exited {
 			conn.Close()
-			conn, err = nil, ctxErr
 		}
 	}
+	if exited {
+		return nil, errors.New("hcsrt: the VM stopped")
+	}
 	if err != nil {
-		select {
-		case <-v.exited:
-			return nil, errors.New("hcsrt: the VM stopped")
-		default:
-		}
 		return nil, fmt.Errorf("hcsrt: connect to guest port %d: %w", port, err)
 	}
 	return conn, nil
