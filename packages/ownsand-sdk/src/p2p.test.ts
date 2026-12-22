@@ -1995,7 +1995,15 @@ describe("peer-to-peer data path", () => {
       const write = await w.start(source());
       await w.advanceTo(w.writes[0]!.at + DEADLINE_MS + BACKOFF_MS);
       expect(w.writes).toHaveLength(2);
-      expect(w.writes[1]!.frame.payload).toEqual(w.writes[0]!.frame.payload);
+      // Compare the 1 MiB chunk as bytes. A deep equality assertion walks it
+      // element by element, which can outlast the test timeout on a busy host.
+      const [first, resent] = w.writes.map(({ frame }) => {
+        assert(frame.payload.case === "fileWriteChunk");
+        const { data, ...fields } = frame.payload.value;
+        return { data, fields };
+      });
+      expect(resent!.fields).toEqual(first!.fields);
+      expect(Buffer.compare(resent!.data, first!.data)).toBe(0);
       expect(pulls).toBe(2);
       expect(write.settled()).toBe(false);
 
