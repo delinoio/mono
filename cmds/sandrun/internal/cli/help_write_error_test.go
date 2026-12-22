@@ -88,6 +88,8 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		{name: "help with trailing global flags", args: []string{"help", "--help", "--output", "json", "--no-color"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
 		{name: "help with repeated help flags", args: []string{"help", "-h", "--help"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
 		{name: "help flag then empty terminator", args: []string{"help", "--help", "--"}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "help with repeated valid formats", args: []string{"--output", "json", "help", "--output", "table", "--help", "--output="}, prefix: "Usage: sandrun [global flags]", suffix: "file of a --*-file flag, never from command-line arguments.\n"},
+		{name: "flag value that looks like an output flag", args: []string{"--api-url", "--output=yaml", "org", "list", "--help"}, prefix: "Usage: sandrun org list [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 		{name: "version help with trailing global flags", args: []string{"version", "-h", "--output", "json", "--verbose"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 		{name: "subcommand help", args: []string{"org", "list", "--help"}, prefix: "Usage: sandrun org list [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
 		{name: "version short help", args: []string{"version", "-h"}, prefix: "Usage: sandrun version [flags]\n\nFlags:\n", suffix: "write structured debug logs to standard error\n"},
@@ -166,6 +168,18 @@ func TestHelpAndVersionOutput(t *testing.T) {
 		{name: "version missing flag value after help flag", args: []string{"version", "-h", "--output"}, message: "version: flag needs an argument: -output"},
 		{name: "version invalid format after help flag", args: []string{"version", "--help", "--output=yaml"}, message: formatError},
 		{name: "root-level invalid format with help flag after command", args: []string{"--output", "yaml", "help", "--help"}, message: formatError},
+		{name: "help invalid format hidden before help flag", args: []string{"help", "--output", "yaml", "--help", "--output", "json"}, message: formatError},
+		{name: "help invalid format hidden after help flag", args: []string{"help", "--help", "--output=yaml", "--output=json"}, message: formatError},
+		{name: "help invalid format hidden without help flag", args: []string{"help", "--output", "yaml", "--output", "text"}, message: formatError},
+		{name: "version invalid format hidden before help flag", args: []string{"version", "--output", "yaml", "--output", "text", "-h"}, message: formatError},
+		{name: "version invalid format hidden without help flag", args: []string{"version", "--output=yaml", "--output=json"}, message: formatError},
+		{name: "root invalid format overridden by command", args: []string{"--output", "yaml", "version", "--output", "json"}, message: formatError},
+		{name: "root invalid format overridden at root", args: []string{"--output", "yaml", "--output", "json", "help"}, message: formatError},
+		{name: "first invalid format is reported", args: []string{"version", "--output", "yaml", "--output", "xml"}, message: formatError},
+		{name: "invalid format before root help alias", args: []string{"--output", "yaml", "--help"}, message: formatError},
+		{name: "hidden invalid format before root help alias", args: []string{"--output", "yaml", "--output", "json", "-h"}, message: formatError},
+		{name: "hidden invalid format before subcommand help alias", args: []string{"org", "list", "--output", "yaml", "--output", "json", "--help"}, message: formatError},
+		{name: "hidden invalid format on a command", args: []string{"org", "list", "--output", "yaml", "--output", "json"}, message: formatError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wantStderr := "error: " + tc.message + "\nRun 'sandrun help' for usage.\n"
