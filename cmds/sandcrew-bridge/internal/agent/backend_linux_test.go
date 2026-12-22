@@ -36,12 +36,8 @@ func startLinuxBackend(t *testing.T, script string) (*exec.Cmd, linuxBackend, *o
 	writer.Close()
 	b := newBackend(cmd).(linuxBackend)
 	t.Cleanup(func() {
-		// Stop the group of this test by its leader PID, then reap once.
-		_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
+		stopFixtureGroup(cmd, procgroup.Signal, cmd.Wait)
 		reader.Close()
-		if cmd.ProcessState == nil {
-			_ = cmd.Wait()
-		}
 	})
 	return cmd, b, reader
 }

@@ -36,11 +36,8 @@ func startDarwinBackend(t *testing.T, script string) (*exec.Cmd, darwinBackend, 
 	writer.Close()
 	b := newBackend(cmd).(darwinBackend)
 	t.Cleanup(func() {
-		_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
+		stopFixtureGroup(cmd, procgroup.Signal, cmd.Wait)
 		reader.Close()
-		if cmd.ProcessState == nil {
-			_ = cmd.Wait()
-		}
 	})
 	return cmd, b, reader
 }
