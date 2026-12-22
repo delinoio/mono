@@ -628,6 +628,104 @@ func TestFailedUnlockKeepsTheKeyUnavailableUntilReconciled(t *testing.T) {
 	}
 }
 
+// waitUnlocked waits until no session other than probe holds the lock of
+// slot. The server frees the locks of a closed connection asynchronously.
+func waitUnlocked(t *testing.T, probe *pgx.Conn, namespace, slot int32) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for lockedElsewhere(t, probe, namespace, slot) {
+		if time.Now().After(deadline) {
+			t.Fatalf("slot %d is still locked", slot)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestFinalReleaseClosesTheSessionThatCannotReconcile(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held int32
+	for slot := range s.held {
+		held = slot
+	}
+	// The unlock and the immediate reconciliation fail, and no other local
+	// acquisition follows.
+	fc.mu.Lock()
+	fc.failUnlock = 2
+	fc.mu.Unlock()
+	release()
+	if s.conn != nil || len(s.suspect) != 0 {
+		t.Fatal("the idle session stayed open with a suspect slot")
+	}
+	waitUnlocked(t, probe, namespace, held)
+}
+
+func TestLastReleaseClosesTheSessionWithAnEarlierSuspectSlot(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release1, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release2, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc.mu.Lock()
+	fc.failUnlock = 2
+	fc.mu.Unlock()
+	release1()
+	if s.conn == nil || len(s.suspect) != 1 || len(s.held) != 1 {
+		t.Fatal("the session of an active hold did not keep its connection and suspect slot")
+	}
+	var held, suspect int32
+	for slot := range s.held {
+		held = slot
+	}
+	for slot := range s.suspect {
+		suspect = slot
+	}
+	if !lockedElsewhere(t, probe, namespace, held) || !lockedElsewhere(t, probe, namespace, suspect) {
+		t.Fatal("the failed unlock released a slot of the active session")
+	}
+	// The last release succeeds, and the session still holds the suspect
+	// slot of the earlier release.
+	release2()
+	if s.conn != nil || len(s.suspect) != 0 {
+		t.Fatal("the idle session stayed open with a suspect slot")
+	}
+	waitUnlocked(t, probe, namespace, held)
+	waitUnlocked(t, probe, namespace, suspect)
+}
+
+func TestFailedProbeOnIdleSessionClosesItWhenItCannotReconcile(t *testing.T) {
+	t.Parallel()
+	s, fc, _, _ := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	generation := s.generation
+	fc.mu.Lock()
+	fc.failProbe = 1
+	fc.failUnlock = 1
+	fc.mu.Unlock()
+	if _, err := s.lock(t.Context()); err == nil || err.Error() != "take a slot advisory lock failed" {
+		t.Fatalf("lock with a failing probe = %v, want the probe error", err)
+	}
+	if s.conn != nil || len(s.suspect) != 0 {
+		t.Fatal("the idle session stayed open with a suspect slot")
+	}
+	if s.generation != generation {
+		t.Fatal("a failed probe on an answering connection reconnected")
+	}
+}
+
 func TestDeadConnectionIsClosed(t *testing.T) {
 	t.Parallel()
 	s, fc, _, _ := newFaultServer(t)
