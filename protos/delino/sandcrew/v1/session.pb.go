@@ -669,8 +669,11 @@ type CreateSessionRequest struct {
 	ModeId string `protobuf:"bytes,7,opt,name=mode_id,json=modeId,proto3" json:"mode_id,omitempty"`
 	// Optional configuration option values that GetAgentOptions returned.
 	ConfigOptions []*ConfigOptionSelection `protobuf:"bytes,8,rep,name=config_options,json=configOptions,proto3" json:"config_options,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Required UUID v7, for idempotency. The client creates it once for a user
+	// action and repeats it in every retry of that action.
+	ClientRequestId string `protobuf:"bytes,9,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateSessionRequest) Reset() {
@@ -759,6 +762,13 @@ func (x *CreateSessionRequest) GetConfigOptions() []*ConfigOptionSelection {
 	return nil
 }
 
+func (x *CreateSessionRequest) GetClientRequestId() string {
+	if x != nil {
+		return x.ClientRequestId
+	}
+	return ""
+}
+
 type CreateSessionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -807,10 +817,13 @@ type RestartSessionFromTranscriptRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	// The ENDED session whose transcript the new session gets.
-	SessionId     string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	FirstMessage  string `protobuf:"bytes,3,opt,name=first_message,json=firstMessage,proto3" json:"first_message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SessionId    string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	FirstMessage string `protobuf:"bytes,3,opt,name=first_message,json=firstMessage,proto3" json:"first_message,omitempty"`
+	// Required UUID v7, for idempotency. The client creates it once for a user
+	// action and repeats it in every retry of that action.
+	ClientRequestId string `protobuf:"bytes,4,opt,name=client_request_id,json=clientRequestId,proto3" json:"client_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RestartSessionFromTranscriptRequest) Reset() {
@@ -860,6 +873,13 @@ func (x *RestartSessionFromTranscriptRequest) GetSessionId() string {
 func (x *RestartSessionFromTranscriptRequest) GetFirstMessage() string {
 	if x != nil {
 		return x.FirstMessage
+	}
+	return ""
+}
+
+func (x *RestartSessionFromTranscriptRequest) GetClientRequestId() string {
+	if x != nil {
+		return x.ClientRequestId
 	}
 	return ""
 }
@@ -2705,7 +2725,7 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\x0eunknown_update\x18\x1c \x01(\v2!.delino.sandcrew.v1.UnknownUpdateH\x00R\runknownUpdate\x12A\n" +
 	"\vagent_ready\x18\x1d \x01(\v2\x1e.delino.sandcrew.v1.AgentReadyH\x00R\n" +
 	"agentReadyB\a\n" +
-	"\x05eventJ\x04\b\x1b\x10\x1cR\x11credential_update\"\xf8\x02\n" +
+	"\x05eventJ\x04\b\x1b\x10\x1cR\x11credential_update\"\xa4\x03\n" +
 	"\x14CreateSessionRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x127\n" +
 	"\x06vendor\x18\x02 \x01(\x0e2\x1f.delino.sandcrew.v1.AgentVendorR\x06vendor\x12*\n" +
@@ -2714,14 +2734,16 @@ const file_delino_sandcrew_v1_session_proto_rawDesc = "" +
 	"\x05label\x18\x05 \x01(\tR\x05label\x12,\n" +
 	"\x12session_secret_ids\x18\x06 \x03(\tR\x10sessionSecretIds\x12\x17\n" +
 	"\amode_id\x18\a \x01(\tR\x06modeId\x12P\n" +
-	"\x0econfig_options\x18\b \x03(\v2).delino.sandcrew.v1.ConfigOptionSelectionR\rconfigOptions\"N\n" +
+	"\x0econfig_options\x18\b \x03(\v2).delino.sandcrew.v1.ConfigOptionSelectionR\rconfigOptions\x12*\n" +
+	"\x11client_request_id\x18\t \x01(\tR\x0fclientRequestId\"N\n" +
 	"\x15CreateSessionResponse\x125\n" +
-	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"\x92\x01\n" +
+	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"\xbe\x01\n" +
 	"#RestartSessionFromTranscriptRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12#\n" +
-	"\rfirst_message\x18\x03 \x01(\tR\ffirstMessage\"]\n" +
+	"\rfirst_message\x18\x03 \x01(\tR\ffirstMessage\x12*\n" +
+	"\x11client_request_id\x18\x04 \x01(\tR\x0fclientRequestId\"]\n" +
 	"$RestartSessionFromTranscriptResponse\x125\n" +
 	"\asession\x18\x01 \x01(\v2\x1b.delino.sandcrew.v1.SessionR\asession\"[\n" +
 	"\x11GetSessionRequest\x12'\n" +

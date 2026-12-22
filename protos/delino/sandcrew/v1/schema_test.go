@@ -37,6 +37,45 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 	}
 }
 
+// The session creation requests keep their retry identity and the other fields
+// through the binary encoding.
+func TestSessionCreationRequestsRoundTripClientRequestID(t *testing.T) {
+	const clientRequestID = "0190f3c4-0000-7000-8000-000000000001"
+	for name, request := range map[string]proto.Message{
+		"create": &sandcrewv1.CreateSessionRequest{
+			OrganizationId:   "0190f3c4-0000-7000-8000-000000000002",
+			Vendor:           sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
+			RunnerProfileId:  "0190f3c4-0000-7000-8000-000000000003",
+			FirstMessage:     "Clone the repository",
+			Label:            "Clone",
+			SessionSecretIds: []string{"0190f3c4-0000-7000-8000-000000000004"},
+			ModeId:           "plan",
+			ConfigOptions:    []*sandcrewv1.ConfigOptionSelection{{ConfigOptionId: "model", ValueId: "opus"}},
+			ClientRequestId:  clientRequestID,
+		},
+		"restart": &sandcrewv1.RestartSessionFromTranscriptRequest{
+			OrganizationId:  "0190f3c4-0000-7000-8000-000000000002",
+			SessionId:       "0190f3c4-0000-7000-8000-000000000005",
+			FirstMessage:    "Continue",
+			ClientRequestId: clientRequestID,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := proto.Marshal(request)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			decoded := request.ProtoReflect().New().Interface()
+			if err := proto.Unmarshal(data, decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if !proto.Equal(request, decoded) {
+				t.Fatalf("round trip changed the request:\n got %v\nwant %v", decoded, request)
+			}
+		})
+	}
+}
+
 // Every BridgeEvent case round-trips through protobuf JSON as one line.
 func TestBridgeEventCasesRoundTripThroughJSON(t *testing.T) {
 	oneof := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
