@@ -557,6 +557,42 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 	waitState(t, org.OwnerClient, org.ID, otherID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 }
 
+// answerReceiptTimely reports whether the server received an answer before the
+// signaling deadline. The server judges an answer by its receipt time with a
+// strict Before, so a receipt equal to the deadline is late. A missing receipt
+// is an error: the test cannot judge timeliness without the server's reading.
+func answerReceiptTimely(receivedAt time.Time, recorded bool, deadline time.Time) (bool, error) {
+	if !recorded {
+		return false, errors.New("the server did not record receipt of the original answer")
+	}
+	return receivedAt.Before(deadline), nil
+}
+
+func TestAnswerReceiptTimely(t *testing.T) {
+	t.Parallel()
+	deadline := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		receivedAt time.Time
+		recorded   bool
+		want       bool
+		wantErr    bool
+	}{
+		{name: "before", receivedAt: deadline.Add(-time.Nanosecond), recorded: true, want: true},
+		{name: "equal_is_late", receivedAt: deadline, recorded: true},
+		{name: "after", receivedAt: deadline.Add(time.Nanosecond), recorded: true},
+		{name: "missing", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := answerReceiptTimely(tc.receivedAt, tc.recorded, deadline)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("answerReceiptTimely = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestOpenSessionAnswerDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -589,6 +625,21 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 				}
 			})
 
+			// receipts holds the server's own receipt time of the original
+			// answer, so timeliness is judged by the clock reading the server
+			// used and not by when this goroutine observes the heartbeat
+			// acknowledgment. Only the first receipt of a session counts: a
+			// replacement agent answers the same session later.
+			var receiptsMu sync.Mutex
+			receipts := map[string]time.Time{}
+			env.App.Plane.SetAfterSignalingReceipt(func(sessionID string, receivedAt time.Time) {
+				receiptsMu.Lock()
+				defer receiptsMu.Unlock()
+				if _, ok := receipts[sessionID]; !ok {
+					receipts[sessionID] = receivedAt
+				}
+			})
+
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			type result struct {
@@ -618,8 +669,18 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 			const sequence = 42
 			agent.Heartbeat(sequence)
 			waitHeartbeatAck(agent, sequence)
-			if !tc.late && !time.Now().Before(deadline) {
-				t.Fatal("could not confirm delivery of the timely answer before the deadline")
+			if !tc.late {
+				// Read the receipt before any replacement agent starts.
+				receiptsMu.Lock()
+				receivedAt, recorded := receipts[sessionID]
+				receiptsMu.Unlock()
+				timely, err := answerReceiptTimely(receivedAt, recorded, deadline)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !timely {
+					t.Fatalf("the timely answer was received at %v, not before its deadline %v", receivedAt, deadline)
+				}
 			}
 			if tc.replace {
 				replacement := env.NewFakeAgent(agent.Device)
