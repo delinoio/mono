@@ -489,6 +489,10 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		f.reply(id, map[string]any{"stopReason": nil})
 	case "empty stop reason":
 		f.reply(id, map[string]any{"stopReason": ""})
+	case "reply without outcome":
+		f.send(map[string]any{"jsonrpc": "2.0", "id": id})
+	case "error reply":
+		f.replyError(id, -32603, "prompt failed")
 	case "valid stop reason":
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "all-updates":
