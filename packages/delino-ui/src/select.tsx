@@ -83,6 +83,8 @@ export function Select({
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const options = withBigintOptionLabels(children);
+  // The labels that the options in the list report once they mount.
+  const [listedOptions] = React.useState(createOptionReports);
   const matchesSelectValue = createSelectValueMatcher(
     rootProps.isItemEqualToValue,
     rootProps.itemToValue,
@@ -95,74 +97,84 @@ export function Select({
       invalid={hasError && !disabled ? true : undefined}
     >
       <FieldLabel className="dui-text-field-label">{label}</FieldLabel>
-      <SelectRoot disabled={disabled} {...rootProps}>
-        <SelectTrigger
-          className={className ? `dui-select ${className}` : "dui-select"}
-        >
-          <SelectValue className="dui-select-value">
-            {rootProps.itemToLabel
-              ? undefined
-              : (state) => {
-                  if (state.placeholder) {
-                    return rootProps.placeholder ?? null;
-                  }
-                  // The SDK can remember an older label while the list is closed.
-                  // Use the current JSX until the SDK refreshes closed-item labels.
-                  if (typeof state.value !== "string") {
-                    return state.label;
-                  }
-                  const { option, inferred, opaque } = findSelectOption(
-                    options,
-                    state.value,
-                    matchesSelectValue,
-                  );
-                  if (option) {
-                    // A derived empty label (an empty-string value without
-                    // text) is a real label, so only `undefined` falls back to
-                    // the SDK label.
-                    return optionTriggerText(option) ?? state.label;
-                  }
-                  if (inferred) {
-                    // The option only appears in the input of a custom
-                    // component, which can drop or replace it. Show the label
-                    // of the option that component renders.
-                    return (
-                      <RenderedOptionLabel
-                        options={options}
-                        value={state.value}
-                        matches={matchesSelectValue}
-                        inferred={optionTriggerText(inferred)}
-                        sdkLabel={state.label}
-                      />
-                    );
-                  }
-                  // No declared option matches. When every option is a plain
-                  // `SelectOption` element, the SDK's remembered label belongs to
-                  // an option that has since disappeared, so show the raw value.
-                  // Opaque components and an `items` list can supply options the
-                  // JSX scan cannot see, so they keep the SDK label.
-                  return opaque || rootProps.items != null
-                    ? state.label
-                    : state.value;
-                }}
-          </SelectValue>
-          <svg
-            aria-hidden="true"
-            className="dui-select-icon"
-            viewBox="0 0 16 16"
-            fill="none"
+      <ListedOptionContext.Provider value={listedOptions.report}>
+        <SelectRoot disabled={disabled} {...rootProps}>
+          <SelectTrigger
+            className={className ? `dui-select ${className}` : "dui-select"}
           >
-            <path
-              d="M4 6l4 4 4-4"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </SelectTrigger>
-        <SelectContent className="dui-select-content">{options}</SelectContent>
-      </SelectRoot>
+            {(trigger) => (
+              <>
+                <SelectValue className="dui-select-value">
+                  {rootProps.itemToLabel
+                    ? undefined
+                    : (state) => {
+                        if (state.placeholder) {
+                          return rootProps.placeholder ?? null;
+                        }
+                        // The SDK can remember an older label while the list is closed.
+                        // Use the current JSX until the SDK refreshes closed-item labels.
+                        if (typeof state.value !== "string") {
+                          return state.label;
+                        }
+                        const { option, inferred, opaque } = findSelectOption(
+                          options,
+                          state.value,
+                          matchesSelectValue,
+                        );
+                        if (option) {
+                          // A derived empty label (an empty-string value without
+                          // text) is a real label, so only `undefined` falls back to
+                          // the SDK label.
+                          return optionTriggerText(option) ?? state.label;
+                        }
+                        if (inferred) {
+                          // The option only appears in the input of a custom
+                          // component, which can drop or replace it. Show the label
+                          // of the option that component renders.
+                          return (
+                            <RenderedOptionLabel
+                              options={options}
+                              value={state.value}
+                              matches={matchesSelectValue}
+                              inferred={optionTriggerText(inferred)}
+                              sdkLabel={state.label}
+                              listedOptions={listedOptions}
+                              open={trigger.open}
+                            />
+                          );
+                        }
+                        // No declared option matches. When every option is a plain
+                        // `SelectOption` element, the SDK's remembered label belongs to
+                        // an option that has since disappeared, so show the raw value.
+                        // Opaque components and an `items` list can supply options the
+                        // JSX scan cannot see, so they keep the SDK label.
+                        return opaque || rootProps.items != null
+                          ? state.label
+                          : state.value;
+                      }}
+                </SelectValue>
+                <svg
+                  aria-hidden="true"
+                  className="dui-select-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                >
+                  <path
+                    d="M4 6l4 4 4-4"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </>
+            )}
+          </SelectTrigger>
+          <SelectContent className="dui-select-content">
+            {options}
+          </SelectContent>
+        </SelectRoot>
+      </ListedOptionContext.Provider>
       {/* Workaround: the UI SDK Field predicts the description id in
           aria-describedby before the field binds on the client, so static
           markup would point at a missing element. Always render the
@@ -468,17 +480,69 @@ function optionTriggerText(
   return label === "" && option.label != null ? undefined : label;
 }
 
-type RenderedOptionReporter = (
+type OptionReporter = (
   id: string,
   value: string,
   text: string | undefined,
 ) => () => void;
 
+/**
+ * Collects the trigger text that mounted `SelectOption` elements report, and
+ * tells subscribers when the reports change.
+ */
+function createOptionReports() {
+  const reports = new Map<
+    string,
+    { value: string; text: string | undefined }
+  >();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  const notify = () => {
+    version += 1;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const report: OptionReporter = (id, value, text) => {
+    reports.set(id, { value, text });
+    notify();
+    return () => {
+      reports.delete(id);
+      notify();
+    };
+  };
+  return {
+    report,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    version: () => version,
+    /** The first report whose value the select treats as `value`. */
+    find(value: string, matches: SelectValueMatcher) {
+      for (const entry of reports.values()) {
+        if (matches(entry.value, value)) {
+          return entry;
+        }
+      }
+      return undefined;
+    },
+  };
+}
+
+type OptionReports = ReturnType<typeof createOptionReports>;
+
 // Set only inside the hidden copy of the options that
 // `RenderedOptionLabel` mounts. A `SelectOption` there reports its text and
 // renders nothing, so the copy never joins the list.
-const RenderedOptionContext =
-  React.createContext<RenderedOptionReporter | null>(null);
+const RenderedOptionContext = React.createContext<OptionReporter | null>(null);
+
+// Set around the whole select, so that a `SelectOption` in the list reports its
+// text there. The hidden copy above takes precedence over it. It sits outside
+// the UI SDK root, whose child scan treats a `value` prop as an item.
+const ListedOptionContext = React.createContext<OptionReporter | null>(null);
 
 /**
  * The trigger text of a selected option that only appears in the input of a
@@ -486,8 +550,10 @@ const RenderedOptionContext =
  * the matching option from a sibling, and the UI SDK cannot tell before the
  * list opens. This renders the options once more in a detached element, which
  * the page never shows, and reads what the `SelectOption` elements there
- * report. That copy keeps the label current while the list is closed, open and
- * closed again.
+ * report. That copy keeps the label current while the list is closed. While the
+ * list is open, the matching option that the list mounted wins: a custom
+ * component can render text that differs between its two instances, such as
+ * text from `useId()`, and the trigger must agree with the selected row.
  *
  * Workaround scope: only a selected option that sits inside a custom
  * component's input needs it. Remove it when the UI SDK scans rendered items
@@ -500,47 +566,45 @@ function RenderedOptionLabel({
   matches,
   inferred,
   sdkLabel,
+  listedOptions,
+  open,
 }: {
   options: React.ReactNode;
   value: string;
   matches: SelectValueMatcher;
   inferred: string | undefined;
   sdkLabel: React.ReactNode;
+  listedOptions: OptionReports;
+  open: boolean;
 }) {
   const [host, setHost] = React.useState<HTMLElement | null>(null);
-  const reported = React.useRef(
-    new Map<string, { value: string; text: string | undefined }>(),
-  );
-  const [, refresh] = React.useReducer((version: number) => version + 1, 0);
+  const [copiedOptions] = React.useState(createOptionReports);
   React.useLayoutEffect(() => {
     setHost(document.createElement("div"));
   }, []);
-  const report = React.useCallback<RenderedOptionReporter>(
-    (id, itemValue, text) => {
-      reported.current.set(id, { value: itemValue, text });
-      refresh();
-      return () => {
-        reported.current.delete(id);
-        refresh();
-      };
-    },
-    [],
+  React.useSyncExternalStore(
+    copiedOptions.subscribe,
+    copiedOptions.version,
+    copiedOptions.version,
+  );
+  React.useSyncExternalStore(
+    listedOptions.subscribe,
+    listedOptions.version,
+    listedOptions.version,
   );
 
-  let rendered: { text: string | undefined } | undefined;
-  for (const entry of reported.current.values()) {
-    if (matches(entry.value, value)) {
-      rendered = entry;
-      break;
-    }
-  }
+  // The list can keep its options mounted after it closes, so they count only
+  // while it is open.
+  const rendered =
+    (open ? listedOptions.find(value, matches) : undefined) ??
+    copiedOptions.find(value, matches);
 
   return (
     <>
       {rendered ? (rendered.text ?? sdkLabel) : (inferred ?? sdkLabel)}
       {host
         ? createPortal(
-            <RenderedOptionContext.Provider value={report}>
+            <RenderedOptionContext.Provider value={copiedOptions.report}>
               {options}
             </RenderedOptionContext.Provider>,
             host,
@@ -563,14 +627,16 @@ export function SelectOption({
     label,
     value,
   });
-  const report = React.useContext(RenderedOptionContext);
+  const copyReport = React.useContext(RenderedOptionContext);
+  const listReport = React.useContext(ListedOptionContext);
+  const report = copyReport ?? listReport;
   const reportId = React.useId();
   const triggerText = optionTriggerText({ children, label, value });
   React.useLayoutEffect(
     () => report?.(reportId, value, triggerText),
     [report, reportId, value, triggerText],
   );
-  if (report) {
+  if (copyReport) {
     return null;
   }
   // The UI SDK gives string children priority over the item label.
