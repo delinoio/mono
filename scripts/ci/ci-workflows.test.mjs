@@ -187,10 +187,13 @@ const ciWorkflow = readFileSync(
   join(root, ".github/workflows/CI.yml"),
   "utf8",
 ).replaceAll("\r\n", "\n");
-for (const [name, lineEnding] of [
+// Fixtures that edit CI.yml run with both endings, so their results do not
+// depend on the line endings of the checkout.
+const lineEndings = [
   ["LF", "\n"],
   ["CRLF", "\r\n"],
-]) {
+];
+for (const [name, lineEnding] of lineEndings) {
   const workflow = ciWorkflow.replaceAll("\n", lineEnding);
 
   test(`comparison events are the CI.yml triggers (${name})`, () => {
@@ -555,54 +558,57 @@ function assertWorkflowAggregates(
   }
 }
 
-test("CI aggregate assertions reject missing calls and missing child results", () => {
-  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  assert.throws(
-    () => assertWorkflowAggregates(main.replace("        go,\n", "")),
-    { code: "ERR_ASSERTION" },
-  );
-  assert.throws(
-    () =>
-      assertWorkflowAggregates(main, (id) =>
-        reusableWorkflow(id).replace(
-          "jobs.go-test.outputs.result",
-          "jobs.go-vet.outputs.result",
-        ),
-      ),
-    { code: "ERR_ASSERTION" },
-  );
-});
+for (const [name, lineEnding] of lineEndings) {
+  const main = ciWorkflow.replaceAll("\n", lineEnding);
 
-test("CI aggregate assertions require every child to report its result and set a timeout", () => {
-  const main = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8");
-  for (const quote of ["", '"', "'"]) {
-    for (const header of ["", " # extra", "  "]) {
-      const child = `  ${quote}extra-job${quote}:${header}\n    if: inputs.go\n    outputs:\n      result: \${{ job.status }}\n`;
-      const read = (timeout) => (id) =>
-        id !== "go"
-          ? reusableWorkflow(id)
-          : reusableWorkflow(id).replace(
-              "permissions:\n",
-              "      extra-job:\n        value: ${{ jobs.extra-job.outputs.result || 'skipped' }}\npermissions:\n",
-            ) +
-            child +
-            (timeout ? "    timeout-minutes: 5\n" : "");
-      assert.throws(() => assertWorkflowAggregates(main, read(true)), {
-        code: "ERR_ASSERTION",
-      });
-      const wired = main.replace('"go": {', '"go": {"extra-job": "go", ');
-      const outputs = {
-        ...expectedJobOutputs,
-        go: { ...expectedJobOutputs.go, "extra-job": "go" },
-      };
-      assertWorkflowAggregates(wired, read(true), outputs);
-      assert.throws(
-        () => assertWorkflowAggregates(wired, read(false), outputs),
-        { code: "ERR_ASSERTION" },
-      );
+  test(`CI aggregate assertions reject missing calls and missing child results (${name})`, () => {
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(main.replace(`        go,${lineEnding}`, "")),
+      { code: "ERR_ASSERTION" },
+    );
+    assert.throws(
+      () =>
+        assertWorkflowAggregates(main, (id) =>
+          reusableWorkflow(id).replace(
+            "jobs.go-test.outputs.result",
+            "jobs.go-vet.outputs.result",
+          ),
+        ),
+      { code: "ERR_ASSERTION" },
+    );
+  });
+
+  test(`CI aggregate assertions require every child to report its result and set a timeout (${name})`, () => {
+    for (const quote of ["", '"', "'"]) {
+      for (const header of ["", " # extra", "  "]) {
+        const child = `  ${quote}extra-job${quote}:${header}\n    if: inputs.go\n    outputs:\n      result: \${{ job.status }}\n`;
+        const read = (timeout) => (id) =>
+          id !== "go"
+            ? reusableWorkflow(id)
+            : reusableWorkflow(id).replace(
+                "permissions:\n",
+                "      extra-job:\n        value: ${{ jobs.extra-job.outputs.result || 'skipped' }}\npermissions:\n",
+              ) +
+              child +
+              (timeout ? "    timeout-minutes: 5\n" : "");
+        assert.throws(() => assertWorkflowAggregates(main, read(true)), {
+          code: "ERR_ASSERTION",
+        });
+        const wired = main.replace('"go": {', '"go": {"extra-job": "go", ');
+        const outputs = {
+          ...expectedJobOutputs,
+          go: { ...expectedJobOutputs.go, "extra-job": "go" },
+        };
+        assertWorkflowAggregates(wired, read(true), outputs);
+        assert.throws(
+          () => assertWorkflowAggregates(wired, read(false), outputs),
+          { code: "ERR_ASSERTION" },
+        );
+      }
     }
-  }
-});
+  });
+}
 
 function ciResultScript(jobs) {
   const step =
