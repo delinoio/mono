@@ -88,6 +88,7 @@ const (
 	StatePathNotDirectory   StatePathReason = "not a directory"
 	StatePathNotRegularFile StatePathReason = "not a regular file"
 	StatePathMultipleLinks  StatePathReason = "multiple hard links"
+	StatePathVolumeRoot     StatePathReason = "volume root"
 )
 
 // StatePathError describes a rejected Windows state path.
@@ -101,6 +102,9 @@ type StatePathError struct {
 func (e *StatePathError) Error() string {
 	if e.Reason == StatePathUntrustedOwner {
 		return fmt.Sprintf("%v: %q is owned by %s, but it must be owned by a trusted principal; take its ownership as an administrator or remove it", ErrUntrustedStateDir, e.Path, e.ownerDescription)
+	}
+	if e.Reason == StatePathVolumeRoot {
+		return fmt.Sprintf("%v: %q is a %s; configure a dedicated directory below it", ErrUntrustedStateDir, e.Path, e.Reason)
 	}
 	return fmt.Sprintf("%v: %q: %s", ErrUntrustedStateDir, e.Path, e.Reason)
 }

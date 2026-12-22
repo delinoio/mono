@@ -54,6 +54,16 @@ func prepareWindowsRoot(dir string, create bool) (windows.Handle, *principals, e
 	if dir == "" {
 		return 0, nil, errors.New("store: state directory is required")
 	}
+	// State preparation replaces the DACL of the directory, and reset deletes
+	// its contents, so a whole volume is never a state directory. Check the
+	// path before anything is created.
+	isRoot, err := isVolumeRootPath(dir)
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: resolve state directory %s: %w", dir, err)
+	}
+	if isRoot {
+		return 0, nil, &StatePathError{Path: dir, Reason: StatePathVolumeRoot}
+	}
 	p, err := loadPrincipals()
 	if err != nil {
 		return 0, nil, err
@@ -69,6 +79,9 @@ func prepareWindowsRoot(dir string, create bool) (windows.Handle, *principals, e
 	}
 	err = verifyStateDirectory(dir, info.FileAttributes)
 	if err == nil {
+		err = verifyNotVolumeRoot(dir, h)
+	}
+	if err == nil {
 		err = checkHandleOwner(dir, h, p.rootOwners)
 	}
 	if err == nil {
@@ -79,6 +92,43 @@ func prepareWindowsRoot(dir string, create bool) (windows.Handle, *principals, e
 		return 0, nil, err
 	}
 	return h, p, nil
+}
+
+// isVolumeRootPath reports whether path names the root of a drive (also a
+// mapped or SUBST drive), of a UNC share or of a volume GUID path. A relative
+// path is resolved as Win32 resolves it.
+func isVolumeRootPath(path string) (bool, error) {
+	full, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	return strings.Trim(full[len(filepath.VolumeName(full)):], `\`) == "", nil
+}
+
+// verifyNotVolumeRoot rejects an opened volume root that the path form does
+// not show, such as a \\?\GLOBALROOT device path.
+func verifyNotVolumeRoot(path string, h windows.Handle) error {
+	root, err := isVolumeRootHandle(h)
+	if err != nil {
+		return &os.PathError{Op: "inspect state path", Path: path, Err: err}
+	}
+	if root {
+		return &StatePathError{Path: path, Reason: StatePathVolumeRoot}
+	}
+	return nil
+}
+
+func isVolumeRootHandle(h windows.Handle) (bool, error) {
+	// VOLUME_NAME_NONE of GetFinalPathNameByHandle, which x/sys does not
+	// define: the path below the volume, which is `\` only for its root.
+	const volumeNameNone = 0x4
+	// A longer path does not fit and returns the required size instead.
+	var buf [4]uint16
+	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), volumeNameNone)
+	if err != nil {
+		return false, err
+	}
+	return n == 1 && buf[0] == '\\', nil
 }
 
 func createStateRoot(dir string) error {
