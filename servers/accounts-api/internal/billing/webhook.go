@@ -739,7 +739,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	if err != nil {
 		return out, err
 	}
-	if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
+	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
 		return out, err
 	}
 	// The drain applied the incoming adjustment when its pending row is gone.
@@ -1093,38 +1093,41 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 // row in the same transaction. Refunds and chargebacks apply first, oldest
 // first, and reversals apply after them, oldest first, so a reversal finds the
 // credit that the chargeback it reverses removed. A reversal stays pending
-// while the grant has no chargeback to reverse. The caller holds the purchase lock
-// and the lock of acct.
-func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, now time.Time) error {
+// while the grant has no chargeback to reverse. It returns the number of
+// pending adjustments that it cleared, which excludes the reversals that stay
+// pending and counts an adjustment with a row in both tables once. The caller
+// holds the purchase lock and the lock of acct.
+func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, now time.Time) (cleared int, err error) {
 	pending, err := pendingAdjustmentsOf(ctx, tx, transactionID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, adj := range pending {
 		if adj.Action == paddle.AdjustmentActionChargebackReverse {
 			outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, adj, true, now)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			if outcome == reversalDeferred {
 				continue
 			}
 		} else if _, err := s.applyAdjustment(ctx, tx, observations, acct, grantID, adj, true, now); err != nil {
-			return err
+			return 0, err
 		}
 		// A reversal can have a row in both tables (a redelivery during the
 		// overlap with the release that stores reversals in the legacy
 		// table), so delete the adjustment ID from the tables of its kind.
 		if adj.Action == paddle.AdjustmentActionChargebackReverse {
 			if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
-			return err
+			return 0, err
 		}
+		cleared++
 	}
-	return nil
+	return cleared, nil
 }
 
 // pendingAdjustmentStored reports whether a pending row of the adjustment
@@ -1322,28 +1325,31 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		}
 		// A reversal that finds no chargeback exposure stays pending and does
 		// not count, like it does not select the purchase.
-		var pending int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM (`+pendingAdjustmentRowsSQL+`) p
+		var eligible bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (`+pendingAdjustmentRowsSQL+`) p
 			WHERE p.paddle_transaction_id = $1
-			AND (NOT p.reversal OR `+chargebackExposureSQL("$2::uuid")+` > 0)`,
-			transactionID, grantID).Scan(&pending); err != nil {
+			AND (NOT p.reversal OR `+chargebackExposureSQL("$2::uuid")+` > 0))`,
+			transactionID, grantID).Scan(&eligible); err != nil {
 			return err
 		}
-		if pending == 0 {
+		if !eligible {
 			return nil
 		}
 		// Read the clock only now that the purchase lock and the account lock
 		// are held: a grant that expired while this task waited for them must
 		// be expired first and must not be consumed.
 		now := s.timestamp()
-		if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, transactionID, now); err != nil {
+		// Applying the rows changes which reversals are eligible, so only the
+		// apply step knows how many rows this transaction clears.
+		cleared, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, transactionID, now)
+		if err != nil {
 			return err
 		}
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
 			slog.String("paddle_transaction_id", transactionID),
-			slog.Int("pending_rows", pending),
+			slog.Int("pending_rows", cleared),
 			slog.Int64("balance_after_usd_micros", acct.Balance),
 		}
 		observations.pending = append(observations.pending, func() {
