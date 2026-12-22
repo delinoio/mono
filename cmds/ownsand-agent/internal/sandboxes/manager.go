@@ -431,8 +431,19 @@ func (m *Manager) Guest(id string) (*guestclient.Client, bool) {
 	return sb.guest, true
 }
 
+// vmExited reports whether the VM already signaled its exit.
+func vmExited(vm vmruntime.VM) bool {
+	select {
+	case <-vm.Exited():
+		return true
+	default:
+		return false
+	}
+}
+
 // Touch moves the idle deadline of a running sandbox with a VM to now plus
-// its idle TTL. Exec start, exec end and resume use it.
+// its idle TTL. Exec start, exec end and resume use it. A VM that signaled its
+// exit no longer renews the deadline.
 func (m *Manager) Touch(id string) {
 	m.touch(id, false)
 }
@@ -450,7 +461,7 @@ func (m *Manager) touch(id string, keepElapsed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || vmExited(sb.vm) {
 		return
 	}
 	now := m.now()

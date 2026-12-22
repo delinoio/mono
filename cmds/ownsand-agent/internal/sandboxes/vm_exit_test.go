@@ -259,3 +259,43 @@ func TestRestartEndsFailedCallerDeleteAsDeleted(t *testing.T) {
 		t.Fatalf("ttl end %v %v", s, endReason(e.m, ttl))
 	}
 }
+
+// TestExitedVMKeepsExpiredIdleDeadline checks that neither a Tick nor the exec
+// end renews the idle deadline of a VM that signaled its exit while the exec
+// bookkeeping still reports a running exec and the exit watcher has not claimed
+// the teardown.
+func TestExitedVMKeepsExpiredIdleDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		touch bool
+	}{
+		{name: "tick"},
+		{name: "exec end", touch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			e.ex.mu.Lock()
+			e.ex.running[id] = true
+			e.ex.mu.Unlock()
+			admitted, release := make(chan struct{}), make(chan struct{})
+			e.m.afterExitWatcherAdmitted = func() {
+				close(admitted)
+				<-release
+			}
+			// Runs before the manager Close of the environment cleanup.
+			t.Cleanup(func() { close(release) })
+			e.clk.Advance(11 * time.Minute)
+			e.stopVM(id)
+			<-admitted
+			if tc.touch {
+				e.m.Touch(id)
+			}
+			e.m.Tick(context.Background(), false)
+			waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+			if r := endReason(e.m, id); r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+				t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", r)
+			}
+		})
+	}
+}
