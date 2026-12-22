@@ -302,13 +302,14 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 }
 
 // Shutdown flushes and stops OTLP export, the error reports and continuous
-// profiling. It returns when ctx is done at the latest, even while another call
-// to Shutdown still holds the SDK shutdown of a provider. The metrics, the log
-// export, the error reports and the profiles shut down in parallel under the
-// same ctx: run one after the other,
-// a collector that does not answer would use up the whole deadline and the
-// queued records of the others would never be sent. Shutdown reports failures
-// on stdout and returns the joined errors.
+// profiling. It returns when ctx is done, or at the latest
+// failureReportGrace later while it writes its failure record, even while
+// another call to Shutdown still holds the SDK shutdown of a provider. The
+// metrics, the log export, the error reports and the profiles shut down in
+// parallel under the same ctx: run one after the other, a collector that does
+// not answer would use up the whole deadline and the queued records of the
+// others would never be sent. Shutdown reports failures on stdout and returns
+// the joined errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	var metricsErr, logsErr, reportsErr, profilesErr error
 	var wg sync.WaitGroup
@@ -330,8 +331,43 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 	}
 	wg.Wait()
 	err := errors.Join(metricsErr, logsErr, reportsErr, profilesErr)
-	logFailure(t.failureLogger, "telemetry_shutdown_failed", err)
+	reportShutdownFailure(ctx, t.failureLogger, err)
 	return err
+}
+
+// failureReportGrace is how long Shutdown still waits for its failure record
+// after ctx is done. A shutdown that ran out of time reaches the report with a
+// done ctx, and a standard output that responds must still get the record. It
+// is a variable so that tests can lengthen it.
+var failureReportGrace = 100 * time.Millisecond
+
+// reportShutdownFailure writes the telemetry_shutdown_failed record of err and
+// waits for the write until ctx is done, plus failureReportGrace.
+//
+// Workaround for the diagnostic writer: a write to standard output takes no
+// context, so it blocks for as long as nothing reads the output, and a JSON
+// handler also holds the lock that serializes its writes. The write therefore
+// runs in its own goroutine, which stays blocked until the writer takes the
+// record; a process that exits first loses the record. Remove this when the
+// writer honors ctx.
+func reportShutdownFailure(ctx context.Context, logger *slog.Logger, err error) {
+	if err == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		logFailure(logger, "telemetry_shutdown_failed", err)
+	}()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	select {
+	case <-done:
+	case <-time.After(failureReportGrace):
+	}
 }
 
 type failureClass string
