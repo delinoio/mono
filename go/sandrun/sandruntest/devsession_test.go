@@ -658,7 +658,10 @@ func TestListDevSessionsPagination(t *testing.T) {
 	}
 
 	token := assertPage("", ids[0], true)
-	assertPage(token, ids[1], false)
+	// Like sandrun-api, an exactly full final page has a token that leads to
+	// an empty page.
+	last := assertPage(token, ids[1], true)
+	assertPage(last, "", false)
 
 	end := func(id string) {
 		t.Helper()
@@ -670,7 +673,7 @@ func TestListDevSessionsPagination(t *testing.T) {
 		}
 	}
 	end(ids[0])
-	assertPage(token, ids[1], false)
+	assertPage(token, ids[1], true)
 	end(ids[1])
 	assertPage(token, "", false)
 	assertPage("", "", false)
@@ -678,6 +681,46 @@ func TestListDevSessionsPagination(t *testing.T) {
 	for _, invalid := range []string{"!", "1", "bm90LWFuLWlk"} {
 		_, err := list(invalid)
 		assertInvalidListFilter(t, err, "invalid page token")
+	}
+}
+
+func TestListDevSessionsUnderfilledFinalPage(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("underfilled page test").GetOrganizationId()
+	profile := s.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+
+	ids := make([]string, 0, 3)
+	for range 3 {
+		res, err := client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
+			OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.Msg.GetDevSession().GetDevSessionId())
+	}
+	slices.Sort(ids)
+
+	token := ""
+	for i, want := range [][]string{ids[:2], ids[2:]} {
+		res, err := client.ListDevSessions(t.Context(), listTestRequest(&sandrunv1.ListDevSessionsRequest{
+			OrganizationId: org, PageSize: 2, PageToken: token,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, row := range res.Msg.GetDevSessions() {
+			got = append(got, row.GetDevSessionId())
+		}
+		token = res.Msg.GetNextPageToken()
+		if !slices.Equal(got, want) || (token != "") != (i == 0) {
+			t.Fatalf("page %d: got IDs %v and next token %q, want IDs %v", i+1, got, token, want)
+		}
 	}
 }
 
@@ -708,37 +751,40 @@ func TestListDevSessionsFilters(t *testing.T) {
 		name string
 		req  *sandrunv1.ListDevSessionsRequest
 		want []string
+		// wantNext is set for a full page, which always has a next token.
+		wantNext bool
 	}{
-		{"default open states", &sandrunv1.ListDevSessionsRequest{}, []string{"first-running"}},
-		{"profile", &sandrunv1.ListDevSessionsRequest{RunnerProfileId: strings.ToUpper(secondListProfile), IncludeEnded: true}, []string{"second-ended"}},
-		{"ended", &sandrunv1.ListDevSessionsRequest{States: []sandrunv1.RequestState{ended}}, []string{"first-ended", "other-owner", "second-ended"}},
-		{"ended with include_ended", &sandrunv1.ListDevSessionsRequest{States: []sandrunv1.RequestState{ended}, IncludeEnded: true}, []string{"first-ended", "other-owner", "second-ended"}},
+		{name: "default open states", req: &sandrunv1.ListDevSessionsRequest{}, want: []string{"first-running"}},
+		{name: "profile", req: &sandrunv1.ListDevSessionsRequest{RunnerProfileId: strings.ToUpper(secondListProfile), IncludeEnded: true}, want: []string{"second-ended"}},
+		{name: "ended", req: &sandrunv1.ListDevSessionsRequest{States: []sandrunv1.RequestState{ended}}, want: []string{"first-ended", "other-owner", "second-ended"}},
+		{name: "ended with include_ended", req: &sandrunv1.ListDevSessionsRequest{States: []sandrunv1.RequestState{ended}, IncludeEnded: true}, want: []string{"first-ended", "other-owner", "second-ended"}},
 		{
-			"explicit false includes both owners",
-			&sandrunv1.ListDevSessionsRequest{
+			name: "explicit false includes both owners",
+			req: &sandrunv1.ListDevSessionsRequest{
 				States: []sandrunv1.RequestState{ended},
 				Owner:  &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: false},
 			},
-			[]string{"first-ended", "other-owner", "second-ended"},
+			want: []string{"first-ended", "other-owner", "second-ended"},
 		},
 		{
-			"caller ownership intersection before pagination",
-			&sandrunv1.ListDevSessionsRequest{
+			name: "caller ownership intersection before pagination",
+			req: &sandrunv1.ListDevSessionsRequest{
 				RunnerProfileId: firstListProfile,
 				States:          []sandrunv1.RequestState{ended},
 				Owner:           &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: true},
 				PageSize:        1,
 			},
-			[]string{"first-ended"},
+			want:     []string{"first-ended"},
+			wantNext: true,
 		},
 		{
-			"explicit owner intersection",
-			&sandrunv1.ListDevSessionsRequest{
+			name: "explicit owner intersection",
+			req: &sandrunv1.ListDevSessionsRequest{
 				RunnerProfileId: firstListProfile,
 				Owner:           &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: otherOwner},
 				IncludeEnded:    true,
 			},
-			[]string{"other-owner"},
+			want: []string{"other-owner"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -751,8 +797,8 @@ func TestListDevSessionsFilters(t *testing.T) {
 			for _, row := range res.Msg.GetDevSessions() {
 				ids = append(ids, row.GetDevSessionId())
 			}
-			if !slices.Equal(ids, tt.want) || res.Msg.GetNextPageToken() != "" {
-				t.Errorf("got IDs %v and next token %q, want IDs %v and no next token", ids, res.Msg.GetNextPageToken(), tt.want)
+			if !slices.Equal(ids, tt.want) || (res.Msg.GetNextPageToken() != "") != tt.wantNext {
+				t.Errorf("got IDs %v and next token %q, want IDs %v and next token present = %t", ids, res.Msg.GetNextPageToken(), tt.want, tt.wantNext)
 			}
 		})
 	}
