@@ -27,6 +27,7 @@ import { nextSetupStep, SetupStep } from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
 import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
+  clearedTtlComparisonError,
   emptyProfileForm,
   formFromProfile,
   MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES,
@@ -35,6 +36,7 @@ import {
   parseProfileDurationDraft,
   parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
+  type ProfileErrors,
   type ProfileFormValues,
   localizeProfileErrors,
   devSessionLimitError,
@@ -690,6 +692,53 @@ describe("runner profile form", () => {
       );
     },
   );
+
+  test("clears the idle TTL comparison error when the maximum TTL is corrected", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      idleTtlMinutes: 60,
+      maxTtlHours: 0.5,
+    };
+    const errors = profileErrorDescriptors(form, undefined);
+    expect(errors.idleTtlMinutes?.[0]).toBe("profiles.form.idleTtlTooLong");
+    // A still-invalid combination keeps the error object as it is.
+    expect(
+      clearedTtlComparisonError(errors, { ...form, maxTtlHours: 0.75 }),
+    ).toBe(errors);
+    const corrected = clearedTtlComparisonError(
+      { ...errors, name: ["profiles.form.nameInvalid", { example: "x" }] },
+      { ...form, maxTtlHours: 2 },
+    );
+    expect(corrected.idleTtlMinutes).toBeUndefined();
+    // Unrelated errors stay.
+    expect(corrected.name).toEqual([
+      "profiles.form.nameInvalid",
+      { example: "x" },
+    ]);
+    // The error stays while the maximum TTL is still invalid, for example
+    // when a half-typed draft is empty or zero.
+    for (const maxTtlHours of [null, 0, 200]) {
+      expect(clearedTtlComparisonError(errors, { ...form, maxTtlHours })).toBe(
+        errors,
+      );
+    }
+  });
+
+  test("leaves other idle TTL errors when a TTL field changes", () => {
+    const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
+    for (const error of [
+      ["profiles.form.idleTtlRequired"],
+      ["profiles.form.wholeMilliseconds"],
+    ] satisfies NonNullable<ProfileErrors["idleTtlMinutes"]>[]) {
+      const errors = { idleTtlMinutes: error };
+      expect(
+        clearedTtlComparisonError(errors, { ...form, idleTtlMinutes: 30 }),
+      ).toBe(errors);
+    }
+    const none = {};
+    expect(clearedTtlComparisonError(none, form)).toBe(none);
+  });
 
   test("compares the idle TTL only when both TTLs are valid", () => {
     const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };

@@ -6563,6 +6563,53 @@ describe("runner profiles", () => {
     );
   });
 
+  test("clears the idle TTL error when only the maximum TTL is corrected", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/profiles`);
+    await screen.getByRole("button", "Create runner profile").tap();
+
+    const dialog = screen.getByRole("dialog", "Create a runner profile");
+    const setDuration = async (label: string, value: string) => {
+      await dialog.getByLabel(label).tap();
+      await browser.keyboard.press("ControlOrMeta+A");
+      await browser.keyboard.type(value);
+    };
+    const idleError = dialog.getByText(
+      "The idle TTL must not be longer than the maximum TTL.",
+    );
+    // The name stays blank, so an unrelated error must survive the correction.
+    const nameError = dialog.getByText("Use 1 to 40 lowercase letters", {
+      exact: false,
+    });
+    await setDuration("Idle TTL (minutes)", "60");
+    await setDuration("Maximum TTL (hours)", "0.5");
+    await dialog.getByRole("button", "Create profile").tap();
+    await expect(idleError).toBeVisible();
+    await expect(dialog.getByLabel("Idle TTL (minutes)")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(nameError).toBeVisible();
+
+    // A value that still breaks the comparison keeps the error.
+    await setDuration("Maximum TTL (hours)", "0.75");
+    await expect(idleError).toBeVisible();
+
+    await setDuration("Maximum TTL (hours)", "2");
+    await expect(idleError).toBeHidden();
+    await expect(dialog.getByLabel("Idle TTL (minutes)")).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(nameError).toBeVisible();
+    await app.screenshot("runner-profile-idle-ttl-error-cleared");
+  });
+
   for (const mode of ["create", "edit"] as const) {
     test(`rejects invalid warm count drafts in ${mode} mode`, async ({
       app,

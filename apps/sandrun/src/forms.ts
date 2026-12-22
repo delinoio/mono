@@ -347,6 +347,33 @@ function normalizedDurationMs(value: number, unitMs: number): number {
   return Math.abs(ms - nearest) <= Math.abs(ms) * Number.EPSILON ? nearest : ms;
 }
 
+const IDLE_TTL_TOO_LONG = "profiles.form.idleTtlTooLong";
+
+/**
+ * Drops the idle-versus-maximum TTL comparison error once both TTLs are valid
+ * and the idle TTL is at most the maximum TTL. The comparison error sits on the
+ * idle TTL field, so a correction of only the maximum TTL would otherwise
+ * leave it on screen until the next save. The error stays while either TTL is
+ * still invalid, including a half-typed maximum such as `0` on the way to
+ * `0.75`, and every other error stays as it is.
+ */
+export function clearedTtlComparisonError(
+  errors: ProfileErrors,
+  values: ProfileFormValues,
+): ProfileErrors {
+  if (errors.idleTtlMinutes?.[0] !== IDLE_TTL_TOO_LONG) return errors;
+  // The TTL rules do not depend on the vendor, which only selects the queue
+  // wait limit and the Guest OS rules.
+  const current = profileErrors(values, undefined);
+  if (
+    current.idleTtlMinutes !== undefined ||
+    current.maxTtlHours !== undefined
+  ) {
+    return errors;
+  }
+  return { ...errors, idleTtlMinutes: undefined };
+}
+
 /**
  * Returns the field errors of a runner profile form as untranslated
  * descriptors, or an empty object. `vendor` is the vendor of the selected
@@ -447,7 +474,7 @@ export function profileErrors(
   } else if (!Number.isInteger(maxTtlMs)) {
     errors.maxTtlHours = WHOLE_MILLISECONDS;
   } else if (errors.idleTtlMinutes === undefined && idleTtlMs > maxTtlMs) {
-    errors.idleTtlMinutes = ["profiles.form.idleTtlTooLong"];
+    errors.idleTtlMinutes = [IDLE_TTL_TOO_LONG];
   }
   const limit = codex ? OPENAI_MAX_QUEUE_WAIT_MS : MAX_QUEUE_WAIT_MS;
   if (!positive(values.maxQueueWaitMinutes)) {
