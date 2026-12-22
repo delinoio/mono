@@ -98,7 +98,7 @@ func TestHelperProcess(t *testing.T) {
 			}
 		}
 		child := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		child.Env = append(os.Environ(), helperModeEnv+"=sleep", helperPidFileEnv+"=")
+		child.Env = append(os.Environ(), helperModeEnv+"=sleep", helperPidFileEnv+"=", helperWaitFileEnv+"=")
 		child.Stdout = os.Stdout
 		child.Stderr = os.Stderr
 		if err := child.Start(); err != nil {
@@ -113,8 +113,8 @@ func TestHelperProcess(t *testing.T) {
 }
 
 // helperExecReq returns an exec request that runs the test binary as a helper
-// in the given mode. The request supplies its own lifetime and stop file
-// defaults because exec also inherits the test runner's environment.
+// in the given mode. The request supplies its own lifetime, stop file and wait
+// file defaults because exec also inherits the test runner's environment.
 func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *ownsandv1.ExecRequest {
 	t.Helper()
 	return &ownsandv1.ExecRequest{
@@ -126,6 +126,7 @@ func helperExecReq(t *testing.T, mode, pidFile string, timeout time.Duration) *o
 			helperPidFileEnv:  pidFile,
 			helperLifetimeEnv: helperLifetime.String(),
 			helperStopFileEnv: "",
+			helperWaitFileEnv: "",
 		},
 		Timeout: durationpb.New(timeout),
 	}
@@ -260,12 +261,39 @@ func TestExecHelpersIgnoreRunnerEnvironment(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Args[0],
 		"-test.run=^(TestExecTimeoutKillsLiveChild|TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit|"+
 			"TestExecNoKillWhenCommandEndsBeforeTimeout|TestExecHelperExitsAtDeadline|TestProcessExited)$")
-	cmd.Env = append(os.Environ(), helperLifetimeEnv+"=1ms", helperStopFileEnv+"="+stopFile)
+	waitFile := filepath.Join(t.TempDir(), "stale-wait")
+	cmd.Env = append(os.Environ(), helperLifetimeEnv+"=1ms", helperStopFileEnv+"="+stopFile, helperWaitFileEnv+"="+waitFile)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("exec fixtures failed with inherited helper settings: %v\n%s", err, output)
 	}
 	if _, err := os.Stat(stopFile + ".ack"); !os.IsNotExist(err) {
 		t.Fatalf("expected no acknowledgment of the inherited stop file, stat error: %v", err)
+	}
+	if _, err := os.Stat(waitFile); !os.IsNotExist(err) {
+		t.Fatalf("expected no write to the inherited wait file, stat error: %v", err)
+	}
+}
+
+// Only a wait measurement may write wait output. The "sleep" and "spawn" modes
+// run to the end of a short lifetime here, so a helper that kept the inherited
+// destination writes it before its exec request completes.
+//
+// Not parallel: t.Setenv changes the process environment that exec requests
+// inherit.
+func TestExecHelpersIgnoreInheritedWaitFile(t *testing.T) { //nolint:paralleltest // Changes the process environment.
+	waitFile := filepath.Join(t.TempDir(), "inherited-wait")
+	t.Setenv(helperWaitFileEnv, waitFile)
+	h := newHarness(t, nil)
+	for _, mode := range []string{"sleep", "spawn"} {
+		req := helperExecReq(t, mode, filepath.Join(t.TempDir(), "helper.pid"), 30*time.Second)
+		req.Env[helperLifetimeEnv] = "10ms"
+		evs := h.runExec(req)
+		if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+			t.Fatalf("%s: events %v: %v", mode, evs, err)
+		}
+		if _, err := os.Stat(waitFile); !os.IsNotExist(err) {
+			t.Fatalf("%s: expected no write to the inherited wait file, stat error: %v", mode, err)
+		}
 	}
 }
 
@@ -283,7 +311,7 @@ func runHelperProcessWithMode(t *testing.T, mode string, extraArgs ...string) (s
 	defer cancel()
 	args := append([]string{"-test.run=^TestHelperProcess$", "-test.v"}, extraArgs...)
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)
-	cmd.Env = append(os.Environ(), helperModeEnv+"="+mode)
+	cmd.Env = append(os.Environ(), helperModeEnv+"="+mode, helperWaitFileEnv+"=")
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }

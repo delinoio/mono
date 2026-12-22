@@ -173,6 +173,7 @@ func TestProcessExited(t *testing.T) {
 			helperPidFileEnv+"=",
 			helperLifetimeEnv+"="+helperLifetime.String(),
 			helperStopFileEnv+"=",
+			helperWaitFileEnv+"=",
 		)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -980,14 +981,14 @@ func TestTreeHelperProcess(t *testing.T) {
 			os.Exit(4)
 		}
 		middle := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		middle.Env = append(os.Environ(), helperModeEnv+"=spawn")
+		middle.Env = append(os.Environ(), helperModeEnv+"=spawn", helperWaitFileEnv+"=")
 		if err := middle.Run(); err != nil {
 			os.Exit(2)
 		}
 		time.Sleep(helperLifetime)
 	case treeHelperBreakaway:
 		cmd := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		cmd.Env = append(os.Environ(), helperModeEnv+"=exit")
+		cmd.Env = append(os.Environ(), helperModeEnv+"=exit", helperWaitFileEnv+"=")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
 		if err := cmd.Run(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			os.Exit(3)
