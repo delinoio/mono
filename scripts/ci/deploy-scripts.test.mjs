@@ -9494,7 +9494,8 @@ test(
       {
         name: "backup",
         message: /could not back up the route file/,
-        stubs: { cp: "exit 1" },
+        // The copy fails after it wrote a part of the backup.
+        stubs: { cp: `printf partial > "\${@: -1}"\nexit 1` },
       },
       {
         name: "write",
@@ -9522,6 +9523,14 @@ test(
       assert.match(result.stderr, /route of api was not switched/, name);
       // The proxy still has the original route and nothing reloaded it.
       assert.equal(result.read("caddy/sites/api.caddy"), previous, name);
+      // The attempt leaves no backup, not even a partial one.
+      assert.equal(
+        result.read(
+          `caddy/sites/api.caddy.previous.${vpsDeploymentUuid.replaceAll("-", "")}`,
+        ),
+        undefined,
+        name,
+      );
       assert.ok(
         !result.calls.some((call) => call.startsWith("docker exec")),
         name,

@@ -1725,17 +1725,21 @@ write_route() {
     backup="$site.previous.$deployment_id"
     if ! cp "$site" "$backup"; then
       echo "::error::could not back up the route file $site to $backup." >&2
+      # A failed copy can leave a partial file. The route is unchanged.
+      rm -f -- "$backup"
       return 1
     fi
   fi
   if ! printf '%s\n' "$route" > "$pending"; then
     echo "::error::could not write the new route to $pending." >&2
-    rm -f "$pending"
+    # The route is unchanged, so this attempt needs no backup.
+    rm -f -- "$pending" ${backup:+"$backup"}
     return 1
   fi
   if ! mv -fT -- "$pending" "$site"; then
     echo "::error::could not install the new route as $site." >&2
-    rm -f "$pending"
+    # The route is unchanged, so this attempt needs no backup.
+    rm -f -- "$pending" ${backup:+"$backup"}
     return 1
   fi
   local candidate http_status active snapshot etag outgoing_dial etag_pattern='^"/config/ [0-9a-f]+"$'
