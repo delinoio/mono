@@ -1144,8 +1144,18 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 			// Each subtest serves just one connection on its own listener.
 			var idleAt, closedAt time.Time
 			closed := make(chan struct{})
+			var observed *idleDeadlineListener
 			addr, logs, _, _ := startRejectLogServerWithShutdown(t, readHeaderTimeout, timeout, func(srv *http.Server, listener net.Listener) net.Listener {
-				srv.ReadTimeout = timeout
+				// Keep the ReadTimeout of newServer. Go falls back to it when
+				// IdleTimeout is zero, so a shrunk ReadTimeout would let the
+				// fallback pass this test.
+				if srv.ReadTimeout != productionReadTimeout {
+					t.Fatalf("ReadTimeout = %v, want the constructor value %v", srv.ReadTimeout, productionReadTimeout)
+				}
+				if srv.IdleTimeout != timeout {
+					t.Fatalf("IdleTimeout = %v, want %v", srv.IdleTimeout, timeout)
+				}
+				observed = newIdleDeadlineListener(listener)
 				productionConnState := srv.ConnState
 				srv.ConnState = func(conn net.Conn, state http.ConnState) {
 					at := time.Now()
@@ -1153,12 +1163,13 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 					switch state {
 					case http.StateIdle:
 						idleAt = at
+						observed.markIdle(at)
 					case http.StateClosed:
 						closedAt = at
 						close(closed)
 					}
 				}
-				return listener
+				return observed
 			})
 
 			conn, err := net.DialTimeout("tcp", addr, waitLimit)
@@ -1205,10 +1216,66 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 			if elapsed := closedAt.Sub(idleAt); elapsed < timeout/2 {
 				t.Errorf("server closed the idle connection after %v, want at least %v", elapsed, timeout/2)
 			}
+			// The server armed a deadline for the idle connection before it
+			// closed it, so this receive does not wait.
+			armed := observed.await(t, waitLimit)
+			if err := idleDeadlineViolation(armed.idleAt, armed.deadline, timeout); err != nil {
+				t.Errorf("idle read deadline: %v", err)
+			}
 			if records := requestRecords(t, logs); len(records) != 1 {
 				t.Errorf("http_request records = %d, want 1; logs: %s", len(records), logs.String())
 			}
 		})
+	}
+}
+
+// TestNewServerIdleDeadlineFallsBackToReadTimeout is the control of
+// TestNewServerClosesIdleKeepAliveConnection. With a zero IdleTimeout, Go arms
+// the idle read deadline from ReadTimeout. The control checks the armed
+// deadline instead of waiting for a closure after productionReadTimeout, and
+// requires the short-idle assertion of the keep-alive test to fail on it.
+func TestNewServerIdleDeadlineFallsBackToReadTimeout(t *testing.T) {
+	const shortIdle = 300 * time.Millisecond
+	const waitLimit = 10 * time.Second
+	var observed *idleDeadlineListener
+	addr, _, _, _ := startRejectLogServerWithShutdown(t, readHeaderTimeout, 0, func(srv *http.Server, listener net.Listener) net.Listener {
+		if srv.ReadTimeout != productionReadTimeout {
+			t.Fatalf("ReadTimeout = %v, want the constructor value %v", srv.ReadTimeout, productionReadTimeout)
+		}
+		observed = newIdleDeadlineListener(listener)
+		productionConnState := srv.ConnState
+		srv.ConnState = func(conn net.Conn, state http.ConnState) {
+			at := time.Now()
+			productionConnState(conn, state)
+			if state == http.StateIdle {
+				observed.markIdle(at)
+			}
+		}
+		return observed
+	})
+
+	conn, err := net.DialTimeout("tcp", addr, waitLimit)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(waitLimit)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
+	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	status, body := readResponse(t, conn, bufio.NewReader(conn))
+	if status != http.StatusOK || strings.TrimSpace(body) != `{"status":"ok"}` {
+		t.Fatalf("healthz = %d %q, want 200 {\"status\":\"ok\"}", status, body)
+	}
+
+	armed := observed.await(t, waitLimit)
+	if err := idleDeadlineViolation(armed.idleAt, armed.deadline, shortIdle); err == nil {
+		t.Errorf("the short-idle assertion accepted the deadline armed %v after StateIdle, want it to fail when IdleTimeout is zero", armed.deadline.Sub(armed.idleAt))
+	}
+	if err := idleDeadlineViolation(armed.idleAt, armed.deadline, productionReadTimeout); err != nil {
+		t.Errorf("idle read deadline with zero IdleTimeout: %v, want it to follow ReadTimeout %v", err, productionReadTimeout)
 	}
 }
 
