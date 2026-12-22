@@ -2401,11 +2401,23 @@ describe("brand colors", () => {
         const backing = stops.some((stop) => stop.a < 1)
           ? kit.parse(style.backgroundColor)
           : null;
+        // Every ancestor composites its whole subtree, so a faded wrapper
+        // fades the button even when the button's own opacity stays 1. This
+        // uses the same traversal as the wordmark reader.
+        let effectiveOpacity = 1;
+        for (
+          let node: Element | null = button;
+          node;
+          node = node.parentElement
+        ) {
+          effectiveOpacity *= Number(getComputedStyle(node).opacity);
+        }
 
         return {
           label,
           stops,
           buttonOpacity: Number(style.opacity),
+          effectiveOpacity,
           buttonTransition: style.transitionProperty,
           buttonShadow: style.boxShadow,
           buttonHovered: button.matches(":hover"),
@@ -3045,6 +3057,7 @@ describe("brand colors", () => {
       const hero = await readHeroButtonContrast({ app, browser });
 
       expect(hero.label).toBe("255,255,255,1");
+      expect(hero.effectiveOpacity).toBe(1);
       expectOpaqueHeroButtonStops(hero.buttonStopAlphas, "rest");
       expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
     });
@@ -3094,12 +3107,84 @@ describe("brand colors", () => {
       })) {
         expect(state.label).toBe("255,255,255,1");
         expect(state.buttonOpacity).toBe(1);
+        expect(
+          state.effectiveOpacity,
+          `Hero button effective opacity (${phase})`,
+        ).toBe(1);
         expectOpaqueHeroButtonStops(state.buttonStopAlphas, phase);
         expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonTransition).toBe("box-shadow");
       }
       expect(hovered.buttonShadow).not.toBe(rest.buttonShadow);
       expect(left.buttonShadow).toBe(rest.buttonShadow);
+    });
+
+    test(`detects a faded ancestor of the hero button in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await expect(browser.locator(heroButtonSelector)).toBeVisible();
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      await browser.evaluate((dark) => {
+        document.documentElement.classList.toggle("rp-dark", dark);
+        return true;
+      }, mode === "dark");
+
+      const control = await readHeroButtonContrast({ app, browser });
+      expect(control.buttonOpacity).toBe(1);
+      expect(control.effectiveOpacity).toBe(1);
+
+      // The button's parent is not an ancestor of the wordmark, so the
+      // wordmark reader never sees this fade. Only the ancestor changes: the
+      // button's own opacity and gradient stops stay at their stock values.
+      const original = await browser.evaluate(
+        ({ buttonSelector, wordmarkSelector }) => {
+          const button = document.querySelector(buttonSelector);
+          const wordmark = document.querySelector(wordmarkSelector);
+          const ancestor = button?.parentElement;
+          if (!(ancestor instanceof HTMLElement) || !wordmark) {
+            throw new Error("The hero button ancestor is missing");
+          }
+          if (ancestor.contains(wordmark)) {
+            throw new Error(
+              "The hero button ancestor must be outside the wordmark chain",
+            );
+          }
+          const value = ancestor.style.getPropertyValue("opacity");
+          const priority = ancestor.style.getPropertyPriority("opacity");
+          ancestor.style.setProperty("opacity", "0.01", "important");
+          return { value, priority };
+        },
+        { buttonSelector: heroButtonSelector, wordmarkSelector },
+      );
+      try {
+        const faded = await readHeroButtonContrast({ app, browser });
+        expect(faded.buttonOpacity).toBe(1);
+        expect(faded.buttonStopAlphas).toEqual(control.buttonStopAlphas);
+        expect(faded.effectiveOpacity).toBeCloseTo(0.01, 5);
+        expect(faded.effectiveOpacity).toBeLessThan(1);
+      } finally {
+        await browser.evaluate(
+          ({ buttonSelector, value, priority }) => {
+            const ancestor =
+              document.querySelector(buttonSelector)?.parentElement;
+            if (ancestor instanceof HTMLElement) {
+              if (value) {
+                ancestor.style.setProperty("opacity", value, priority);
+              } else {
+                ancestor.style.removeProperty("opacity");
+              }
+            }
+            return true;
+          },
+          { buttonSelector: heroButtonSelector, ...original },
+        );
+      }
+
+      const restored = await readHeroButtonContrast({ app, browser });
+      expect(restored.effectiveOpacity).toBe(1);
     });
 
     test(`checks the hero wordmark gradient against the painted backdrop in ${mode} mode`, async ({
