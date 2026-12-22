@@ -32,7 +32,7 @@ import {
   QueryBoundary,
   SecretDialog,
 } from "../components/ui.tsx";
-import { formatTime, labels } from "../format.ts";
+import { enumLabel, formatTime, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   API_KEY_NAME_LIMIT,
@@ -182,7 +182,8 @@ export function ApiKeysPage() {
                       >
                         <div className="list-main">
                           <span className="list-title api-key-title">
-                            {k.name} · {t(labels.apiKeyState[k.state])}
+                            {k.name} ·{" "}
+                            {t(enumLabel(labels.apiKeyState, k.state))}
                           </span>
                           <span className="muted">
                             <code>{k.displayPrefix}…</code> ·{" "}

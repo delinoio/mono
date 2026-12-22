@@ -48,6 +48,13 @@ var diskpartShutdownInterval = defaultDiskpartShutdownInterval
 // wait moves behind an injectable clock.
 var diskpartShutdownWait = time.Sleep
 
+// waitForDriveLetterMutex makes one bounded wait for the drive-letter mutex. It
+// is a variable only as a test seam: a fixture wraps it to observe that a waiter
+// found the mutex held, instead of inferring contention from elapsed time.
+// Production code never reassigns it; remove the seam if the mutex gets its own
+// contention hook.
+var waitForDriveLetterMutex = windows.WaitForSingleObject
+
 // attachedDisk is the new image VHDX attached to the host with two drive
 // letters: System (the EFI system partition) and Windows.
 type attachedDisk struct {
@@ -133,7 +140,7 @@ func withDriveLetterMutex(ctx context.Context, name string, partition func() err
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	for ctx.Err() == nil {
-		result, waitErr := windows.WaitForSingleObject(mutex, driveLetterMutexWaitMS)
+		result, waitErr := waitForDriveLetterMutex(mutex, driveLetterMutexWaitMS)
 		if waitErr != nil {
 			return fmt.Errorf("imagebuild: wait for the drive-letter mutex: %w", waitErr)
 		}

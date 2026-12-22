@@ -320,6 +320,7 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 				c.timing.retryBudget = 180 * time.Millisecond
 				start := time.Now()
 				_, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
+				elapsed := time.Since(start)
 				se := requireExecRetryError(t, err, "exec", 3, 0, true)
 				if tc.cancelRPC {
 					if !errors.Is(se.Err, context.Canceled) {
@@ -327,6 +328,8 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 					}
 				} else if ctx.Err() != nil || !connect.IsWireError(se.Err) || connect.CodeOf(se.Err) != connect.CodeUnavailable {
 					t.Fatalf("caller = %v, error = %v, want active caller and original Unavailable status", ctx.Err(), se.Err)
+				} else if elapsed != c.timing.retryBudget {
+					t.Fatalf("Exec returned after %s, want the %s retry budget", elapsed, c.timing.retryBudget)
 				}
 				select {
 				case <-stopped:
@@ -338,7 +341,7 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 					calls[1] != (execRetryCall{id: "exec", stdout: 3}) {
 					t.Fatalf("calls = %+v, want one exec and one attach at acknowledged offsets", calls)
 				}
-				t.Logf("stalled attach stopped in %s with error %v", time.Since(start), se.Err)
+				t.Logf("stalled attach stopped in %s with error %v", elapsed, se.Err)
 			})
 		})
 	}
@@ -581,24 +584,32 @@ func (body *countedExecRetryBody) Close() error {
 }
 
 func TestExecRetryBudgetBoundsBackoff(t *testing.T) {
-	c, f := newExecRetryFixture(t, func(context.Context, int, func(*sandrunv1.DevSessionExecEvent) error) error {
-		return execRetryUnavailable()
+	// Fake time makes the elapsed time of Exec exactly the recovery window that
+	// bounds the longer backoff.
+	synctest.Test(t, func(t *testing.T) {
+		c, f := newExecRetryFixture(t, func(context.Context, int, func(*sandrunv1.DevSessionExecEvent) error) error {
+			return execRetryUnavailable()
+		})
+		c.timing.backoffMin = 5 * time.Second
+		c.timing.backoffMax = c.timing.backoffMin
+		c.timing.retryBudget = 80 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		start := time.Now()
+		_, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
+		elapsed := time.Since(start)
+		se := requireExecRetryError(t, err, "exec", 0, 0, false)
+		if ctx.Err() != nil || connect.CodeOf(se.Err) != connect.CodeUnavailable {
+			t.Fatalf("caller = %v, error = %v, want active caller and Unavailable status", ctx.Err(), se.Err)
+		}
+		if elapsed != c.timing.retryBudget {
+			t.Fatalf("Exec returned after %s, want the %s retry budget", elapsed, c.timing.retryBudget)
+		}
+		if calls := f.calls(); len(calls) != 1 || !calls[0].initial {
+			t.Fatalf("calls = %+v, want only the initial exec", calls)
+		}
+		t.Logf("no attach after %s with a nominal %s minimum backoff", elapsed, c.timing.backoffMin)
 	})
-	c.timing.backoffMin = 5 * time.Second
-	c.timing.backoffMax = c.timing.backoffMin
-	c.timing.retryBudget = 80 * time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	start := time.Now()
-	_, err := c.Exec(ctx, ExecParams{ExecID: "exec", Command: []string{"true"}})
-	se := requireExecRetryError(t, err, "exec", 0, 0, false)
-	if ctx.Err() != nil || connect.CodeOf(se.Err) != connect.CodeUnavailable {
-		t.Fatalf("caller = %v, error = %v, want active caller and Unavailable status", ctx.Err(), se.Err)
-	}
-	if calls := f.calls(); len(calls) != 1 || !calls[0].initial {
-		t.Fatalf("calls = %+v, want only the initial exec", calls)
-	}
-	t.Logf("no attach after %s with a nominal %s minimum backoff", time.Since(start), c.timing.backoffMin)
 }
 
 func execRetryStdout(offset int64, data string) *sandrunv1.DevSessionExecEvent {

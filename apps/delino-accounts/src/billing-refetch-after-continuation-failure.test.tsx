@@ -67,6 +67,7 @@ function requests(api: ReturnType<typeof createFakeApi>) {
 const pageTokens = (api: ReturnType<typeof createFakeApi>) =>
   requests(api).map((request) => request.pageToken);
 const rows = () => listRows("Billing accounts");
+const rowTexts = () => rows().map((row) => row.textContent ?? "");
 
 function continuationNotice() {
   const notice = screen
@@ -117,12 +118,34 @@ for (const [event, trigger] of Object.entries(lifecycleEvents)) {
         timeout: HEAVY_LIST_WAIT_MS,
       });
       expect(pageTokens(api)).toEqual(initialTokens);
+      // The fake lists accounts by creation time and then by ID, so the
+      // second page holds the last account. Rename it after the initial load:
+      // only a refresh that completed both pages can show the new name, while
+      // the cached rows still show the old one.
+      const oldName = "Account 0200";
+      const newName = "Account 0200 renamed";
+      const lastAccount = [...api.accounts.values()].find(
+        (account) => account.name === oldName,
+      );
+      if (lastAccount === undefined) throw new Error(`Missing ${oldName}`);
+      expect(rowTexts()).toContainEqual(expect.stringContaining(oldName));
+      lastAccount.name = newName;
 
       await trigger();
-      await waitFor(() =>
-        expect(pageTokens(api)).toEqual([...initialTokens, ...initialTokens]),
+      await waitFor(
+        () => {
+          expect(pageTokens(api)).toEqual([...initialTokens, ...initialTokens]);
+          expect(rowTexts()).toContainEqual(expect.stringContaining(newName));
+        },
+        { timeout: HEAVY_LIST_WAIT_MS },
       );
       expect(rows()).toHaveLength(201);
+      // The refreshed second page replaced the cached row.
+      expect(
+        rowTexts().filter(
+          (text) => text.includes(oldName) && !text.includes(newName),
+        ),
+      ).toHaveLength(0);
     });
   });
 }

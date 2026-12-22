@@ -28,10 +28,12 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Lint workflows with actionlint
+        id: actionlint
         # actionlint also runs the shellcheck of the Ubuntu runner image on
         # every `run:` script.
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: Audit workflows with zizmor
+        id: zizmor
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
           version: 1.32.0
@@ -45,9 +47,14 @@ jobs:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          # The outcome of each check: success, failure or skipped. GitHub
+          # skips zizmor when actionlint fails, and skips both after a setup
+          # failure.
+          ACTIONLINT_OUTCOME: ${{ steps.actionlint.outcome }}
+          ZIZMOR_OUTCOME: ${{ steps.zizmor.outcome }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo 'Commands: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 (with the runner shellcheck); zizmor 1.32.0 through zizmorcore/zizmor-action v0.8.1 with online audits'
+            echo "Commands: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 with the runner shellcheck ($ACTIONLINT_OUTCOME); zizmor 1.32.0 through zizmorcore/zizmor-action v0.8.1 with online audits ($ZIZMOR_OUTCOME)"
             echo "Result: $RESULT"
           } >> "$GITHUB_STEP_SUMMARY"

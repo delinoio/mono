@@ -1675,27 +1675,41 @@ test("CLI selectors never hand a recorded symlink to Rstack and keep its bytes a
     );
     assert.equal(result.status, 1, output);
   }
+  const linkedStage = stageBefore
+    .split("\n")
+    .find((line) => line.endsWith("\tlinked.ts"));
+  assert.ok(linkedStage);
   for (const args of [[], ["--all"], ["--staged"]]) {
-    const result = run([...args, "--write"]);
+    const label = `${args.join(" ")} --write`;
+    // Every write mode starts from the same unformatted staged regular file
+    // so a mode that formats nothing cannot hide behind an earlier write.
+    f.write("regular.ts", "const   regular = 2;\n");
+    f.git("add", "regular.ts");
     assert.equal(
-      result.status,
-      0,
-      `${args.join(" ")}: ${result.stdout}${result.stderr}`,
+      readFileSync(join(f.cwd, "regular.ts"), "utf8"),
+      "const   regular = 2;\n",
+      label,
+    );
+    const result = run([...args, "--write"]);
+    const output = `${label}: ${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 0, output);
+    assert.equal(
+      readFileSync(join(f.cwd, "regular.ts"), "utf8"),
+      "const regular = 2;\n",
+      output,
+    );
+    assert.equal(
+      readFileSync(join(f.cwd, "linked.ts"), "utf8"),
+      SymlinkPlaceholder,
+      output,
+    );
+    assert.equal(indexMode(f, "linked.ts"), "120000", output);
+    assert.equal(
+      f.git("ls-files", "--stage", "--", "linked.ts"),
+      linkedStage,
+      output,
     );
   }
-  assert.equal(
-    readFileSync(join(f.cwd, "linked.ts"), "utf8"),
-    SymlinkPlaceholder,
-  );
-  assert.equal(
-    readFileSync(join(f.cwd, "regular.ts"), "utf8"),
-    "const regular = 2;\n",
-  );
-  assert.equal(indexMode(f, "linked.ts"), "120000");
-  assert.equal(
-    f.git("ls-files", "--stage", "--", "linked.ts"),
-    stageBefore.split("\n").find((line) => line.endsWith("\tlinked.ts")),
-  );
 });
 
 test("pre-commit leaves a recorded symlink placeholder and its index mode untouched", (t) => {

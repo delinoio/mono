@@ -79,6 +79,11 @@ func New(provider metric.MeterProvider) (*Metrics, error) {
 			return nil
 		}
 		requestCounts, runnerCounts := source.snapshot()
+		// The lease can end, or another source can replace this one, while
+		// snapshot runs. Discard the old lease's counts in that case.
+		if source.ctx.Err() != nil || m.workGauges.Load() != source {
+			return nil
+		}
 		for labels, count := range requestCounts {
 			observer.ObserveInt64(requests, count, metric.WithAttributes(
 				attribute.String("kind", labels[0]), attribute.String("priority", labels[1]), attribute.String("state", labels[2])))

@@ -18,8 +18,11 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
 // Deadlines of the outcome tests. The Paddle call gets callBudget and then
@@ -56,14 +59,18 @@ var errOutcomeTestHTTPDeadline = errors.New("charge fixture: HTTP deadline expir
 var errOutcomeTestBodyReadDeadline = errors.New("charge fixture: body read was not bounded by the forwarding deadline")
 
 // lockOnCharge is an HTTP transport that, when a one-time charge is sent,
-// locks the billing account from another connection and releases the lock
-// after hold. So the lock is held from the start of the Paddle call, and the
+// locks the billing account from a connection outside the application pool and
+// releases the lock after hold, or earlier with releaseNow. So the lock is held from the start of the Paddle call, and the
 // charge outcome write has to wait for it. The fake Paddle server behind it
 // hangs until the client gives up, which the client sees as a timeout.
 type lockOnCharge struct {
 	f    *fixture
 	acct string
 	hold time.Duration
+	// holder is the dedicated connection that takes the account lock. It
+	// stays outside the application pool, so a pool of one connection stays
+	// free for the service and its outcome write waits for the row.
+	holder *pgx.Conn
 	// finalize runs in the locking transaction before it commits, like a
 	// payment webhook that finalizes the top-up while the lock is held.
 	finalize string
@@ -78,6 +85,7 @@ type lockOnCharge struct {
 
 	mu       sync.Mutex
 	releases []<-chan error
+	timers   []*time.Timer
 }
 
 func (l *lockOnCharge) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -171,7 +179,7 @@ func (l *lockOnCharge) holdAccount(chargeCtx context.Context) error {
 	setupCtx, cancel := context.WithTimeout(chargeCtx, setupBudget)
 	defer cancel()
 
-	tx, err := l.f.db.Pool.Begin(setupCtx)
+	tx, err := l.holder.Begin(setupCtx)
 	if err != nil {
 		return fmt.Errorf("charge lock fixture: begin transaction: %w", err)
 	}
@@ -182,11 +190,23 @@ func (l *lockOnCharge) holdAccount(chargeCtx context.Context) error {
 	released := make(chan error, 1)
 	l.mu.Lock()
 	l.releases = append(l.releases, released)
-	l.mu.Unlock()
-	time.AfterFunc(l.hold, func() {
+	l.timers = append(l.timers, time.AfterFunc(l.hold, func() {
 		released <- l.releaseAccount(tx)
-	})
+	}))
+	l.mu.Unlock()
 	return nil
+}
+
+// releaseNow ends every hold that is still running, so a test that has its
+// result does not wait for the rest of hold.
+func (l *lockOnCharge) releaseNow() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, timer := range l.timers {
+		if timer.Stop() {
+			timer.Reset(0)
+		}
+	}
 }
 
 func (l *lockOnCharge) releaseAccount(tx pgx.Tx) error {
@@ -207,8 +227,8 @@ func (l *lockOnCharge) releaseAccount(tx pgx.Tx) error {
 func rollbackChargeLock(tx pgx.Tx) error {
 	rollbackCtx, cancel := context.WithTimeout(context.Background(), outcomeTestCleanupBudget)
 	defer cancel()
-	// A canceled query can close the connection. Rollback still returns it
-	// to pgxpool, which discards the closed connection.
+	// A canceled query can close the holder connection. The server then ends
+	// the transaction, so the failed rollback is not an error.
 	closed := tx.Conn().IsClosed()
 	if err := tx.Rollback(rollbackCtx); err != nil && !closed {
 		return fmt.Errorf("charge lock fixture: roll back transaction: %w", err)
@@ -247,11 +267,43 @@ func (l *lockOnCharge) waitForRelease() error {
 // billing account lock.
 func outcomeFixture(t *testing.T, hold time.Duration, outcomeBudget time.Duration, finalize string) (*fixture, string, *lockOnCharge) {
 	t.Helper()
-	f := newFixture(t)
+	return outcomeFixtureOn(t, newFixture(t), hold, outcomeBudget, finalize)
+}
+
+// singleConnectionFixture is newFixture with an application pool of one
+// connection, whatever pool limit the test database URL sets.
+func singleConnectionFixture(t *testing.T) *fixture {
+	t.Helper()
+	database, err := db.Open(t.Context(), dbtesturl.AppendParams(dbtest.NewURL(t), "pool_max_conns=1"))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(database.Close)
+	return newFixtureOn(t, database)
+}
+
+// outcomeFixtureOn is outcomeFixture on a fixture that the caller created.
+func outcomeFixtureOn(t *testing.T, f *fixture, hold time.Duration, outcomeBudget time.Duration, finalize string) (*fixture, string, *lockOnCharge) {
+	t.Helper()
 	acct := f.account()
 	f.activate(acct)
 	f.paddle.FailCharges(&paddletest.Failure{Hang: true})
-	lock := &lockOnCharge{f: f, acct: acct, hold: hold, finalize: finalize, next: http.DefaultTransport}
+	// Connect before the charge, so that connecting does not use the small
+	// setup budget of holdAccount.
+	connectCtx, cancel := context.WithTimeout(t.Context(), outcomeTestCleanupBudget)
+	defer cancel()
+	holder, err := pgx.ConnectConfig(connectCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect charge lock holder: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), outcomeTestCleanupBudget)
+		defer cancel()
+		if err := holder.Close(closeCtx); err != nil {
+			t.Errorf("close charge lock holder: %v", err)
+		}
+	})
+	lock := &lockOnCharge{f: f, acct: acct, hold: hold, holder: holder, finalize: finalize, next: http.DefaultTransport}
 	f.s.paddle = paddle.New(paddle.Config{
 		BaseURL: f.paddle.URL,
 		APIKey:  paddletest.APIKey,
@@ -541,12 +593,26 @@ func TestTopUpOutcomeKeepsAFinalizedTopUp(t *testing.T) {
 
 // A lock wait that outlasts the outcome deadline is a real database timeout:
 // the error is returned instead of the unavailable answer, and the top-up
-// stays charging for the top-up timeout to resolve.
+// stays charging for the top-up timeout to resolve. The pool has one
+// connection, and the test observes the outcome transaction waiting for the
+// held row, so a timeout while acquiring a connection does not pass.
 func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 	t.Parallel()
-	f, acct, lock := outcomeFixture(t, 2*time.Second, 300*time.Millisecond, "")
+	// The lock stays held until the test releases it after the result; hold
+	// only bounds a service that sets no outcome deadline.
+	f, acct, lock := outcomeFixtureOn(t, singleConnectionFixture(t), outcomeTestCleanupBudget, time.Second, "")
 
-	err := f.manualTopUp(acct, topUpKey)
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), outcomeTestCleanupBudget)
+	defer stopWaiting()
+	done := make(chan error, 1)
+	go func() { done <- f.manualTopUp(acct, topUpKey) }()
+	waitForClaimLock(t, waitCtx, f, int(lock.holder.PgConn().PID()), done)
+	var err error
+	select {
+	case err = <-done:
+	case <-waitCtx.Done():
+		t.Fatal("CreateTopUp did not return while the account stayed locked")
+	}
 	lock.checkFixtureDeadline(t)
 	var connectErr *connect.Error
 	if err == nil || errors.As(err, &connectErr) {
@@ -555,7 +621,8 @@ func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("CreateTopUp error = %v, want a deadline error", err)
 	}
-	// Wait for the lock holder before reading the state.
+	// Release the lock and wait for the holder before reading the state.
+	lock.releaseNow()
 	if err := lock.waitForRelease(); err != nil {
 		t.Fatal(err)
 	}

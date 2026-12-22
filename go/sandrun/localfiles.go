@@ -24,6 +24,8 @@ import (
 
 	"connectrpc.com/connect"
 	"golang.org/x/text/unicode/norm"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
 // Manifest modes. They use the Git file modes, so a manifest entry tells a
@@ -63,20 +65,24 @@ type manifestEntry struct {
 // not a valid manifest: an unreadable manifest counts as empty. A manifest
 // that is not valid UTF-8 is unreadable, because json.Unmarshal would
 // silently replace each invalid byte with U+FFFD and so alias distinct paths.
-func parseManifest(b []byte) manifest {
+// It drops each entry whose path is not valid on a guest with osys and returns
+// the number of dropped entries.
+func parseManifest(b []byte, osys sandrunv1.GuestOs) (manifest, int) {
 	var m manifest
 	if !utf8.Valid(b) {
-		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
+		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}, 0
 	}
 	if err := json.Unmarshal(b, &m); err != nil || m.Version != manifestVersion || m.Files == nil {
-		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
+		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}, 0
 	}
+	dropped := 0
 	for p := range m.Files {
-		if !validRelPath(p) {
+		if !validGuestRelPath(p, osys) {
 			delete(m.Files, p)
+			dropped++
 		}
 	}
-	return m
+	return m, dropped
 }
 
 // localFile is one file of the local file list.
@@ -554,6 +560,15 @@ func splitNUL(b []byte) []string {
 // PathRuleInvalidUTF8 with the original path.
 func validRelPath(p string) bool {
 	return p != "." && !strings.ContainsRune(p, 0) && fs.ValidPath(strings.ToValidUTF8(p, "\uFFFD"))
+}
+
+// validGuestRelPath reports whether p, a path from guest sync metadata, names
+// an entry below the workspace of a guest with osys. A Windows guest also
+// treats a backslash as a separator and ignores trailing dots and spaces, so
+// validRelPath alone does not keep a path inside its workspace. The Windows
+// name rules of the local file list apply to these paths too.
+func validGuestRelPath(p string, osys sandrunv1.GuestOs) bool {
+	return validRelPath(p) && (osys != sandrunv1.GuestOs_GUEST_OS_WINDOWS || !invalidWindowsPath(p))
 }
 
 // Path rules.

@@ -105,8 +105,9 @@ type Error struct {
 	Status int
 
 	rateLimited bool
-	// bodyUnread marks a 403 whose body could not be read to the end. Without
-	// the body the client cannot tell a secondary rate limit from a permission
+	// bodyUnread marks a 403 whose body the client did not read to the end: the
+	// read failed, or the body is over maxRateLimitBodyBytes. Without the whole
+	// body the client cannot tell a secondary rate limit from a permission
 	// refusal, so the caller must treat the answer as transient.
 	bodyUnread bool
 }
@@ -128,9 +129,10 @@ func IsRateLimited(err error) bool {
 	return errors.As(err, &e) && (e.Status == http.StatusTooManyRequests || e.rateLimited)
 }
 
-// IsUnclassifiedForbidden reports a 403 whose body read failed before the
-// client could check it for a secondary rate limit. A caller that retries
-// rate limits retries this answer as well.
+// IsUnclassifiedForbidden reports a 403 that the client could not check for a
+// secondary rate limit, because the body read failed or the body is over the
+// classification limit. A caller that retries rate limits retries this answer
+// as well.
 func IsUnclassifiedForbidden(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.bodyUnread
@@ -259,9 +261,10 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 		if !apiErr.rateLimited {
 			var readErr error
 			apiErr.rateLimited, readErr = secondaryRateLimitMessage(errorBody)
-			// A read error is a timeout or transport failure, not a complete
-			// ordinary 403. Do not rely on ctx.Err(): the parent context can
-			// stay active when the shorter HTTP deadline fires.
+			// An error is a timeout, a transport failure or a body over the
+			// limit, not a complete ordinary 403. Do not rely on ctx.Err():
+			// the parent context can stay active when the shorter HTTP
+			// deadline fires.
 			apiErr.bodyUnread = readErr != nil
 		}
 	}
@@ -273,15 +276,19 @@ func (c *Client) do(ctx context.Context, r request) (http.Header, error) {
 	return nil, apiErr
 }
 
+// errRateLimitBodyTooLarge reports an error body over maxRateLimitBodyBytes.
+var errRateLimitBodyTooLarge = errors.New("github error body is over the classification limit")
+
 // secondaryRateLimitMessage reports whether the body names a secondary rate
-// limit. It returns the read error when the body could not be read.
+// limit. It returns an error when it did not read the whole body: the read
+// failed, or the body is over maxRateLimitBodyBytes.
 func secondaryRateLimitMessage(body io.Reader) (bool, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxRateLimitBodyBytes+1))
 	if err != nil {
 		return false, err
 	}
 	if len(data) > maxRateLimitBodyBytes {
-		return false, nil
+		return false, errRateLimitBodyTooLarge
 	}
 	var response struct {
 		Message string `json:"message"`
@@ -682,7 +689,8 @@ func (d Delivery) Succeeded() bool {
 // ListDeliveries lists app webhook attempts of all statuses at or after since.
 // It follows the Link cursor from GET /app/hook/deliveries until the listing
 // ends or a page contains an older attempt. GitHub lists the newest attempts
-// first, although its documentation does not specify that order.
+// first, although its documentation does not specify that order. It returns no
+// attempts unless every page that it requests is a JSON array.
 func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Delivery, error) {
 	jwt, err := c.AppJWT()
 	if err != nil {
@@ -700,6 +708,13 @@ func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Deliver
 		h, err := c.do(ctx, request{op: "list_hook_deliveries", method: http.MethodGet, url: next, auth: jwt, ok: []int{http.StatusOK}, out: &items})
 		if err != nil {
 			return nil, err
+		}
+		// JSON null decodes without an error and leaves the slice nil, while []
+		// makes an empty slice. A null page says nothing about the attempts, so
+		// the earlier pages are not the whole scan.
+		if items == nil {
+			c.logger.WarnContext(ctx, "github_api_error", slog.String("op", "list_hook_deliveries"), slog.Int("status", http.StatusOK), slog.String("error", "invalid response body"))
+			return nil, errors.New("github list_hook_deliveries: invalid response body")
 		}
 		done := false
 		for _, d := range items {

@@ -265,6 +265,11 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 	}()
 	go func() {
 		a.exit = process.Wait()
+		if lost, ok := process.(interface{ observationLoss() error }); ok {
+			if err := lost.observationLoss(); err != nil {
+				a.logger.Error("lost the observation of the agent process; stopped signaling its process group", "error_kind", "AGENT_OBSERVATION_LOST", "error", err)
+			}
+		}
 		close(a.exited)
 		// Start cleanup even when the adapter exits on its own. Drain ACP
 		// output while shutdown of any remaining tools is in progress.

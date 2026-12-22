@@ -30,8 +30,30 @@ import (
 // firecracker.
 const helperEnv = "FCRT_TEST_FIRECRACKER_HELPER"
 
+// isFirecrackerHelperInvocation reports whether the process was started as
+// the firecracker stand-in: the marker is set and the arguments carry the
+// `--api-sock api.sock --id ownsand-<id>` shape that every fixture and the
+// runtime launch pass. The marker alone is not enough: a test binary that
+// inherits the marker from its environment and runs with ordinary go test
+// flags must reach m.Run() instead of blocking.
+func isFirecrackerHelperInvocation(marker string, args []string) bool {
+	if marker != "1" {
+		return false
+	}
+	var hasSock, hasID bool
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "--api-sock":
+			hasSock = hasSock || args[i+1] == apiSocket
+		case "--id":
+			hasID = hasID || strings.HasPrefix(args[i+1], idPrefix)
+		}
+	}
+	return hasSock && hasID
+}
+
 func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) == "1" {
+	if isFirecrackerHelperInvocation(os.Getenv(helperEnv), os.Args[1:]) {
 		// A bare `select {}` is killed by Go's deadlock detector when the
 		// binary is built with CGO_ENABLED=0 (no runnable goroutines and no
 		// pending timers). Waiting on a signal channel keeps the signal
@@ -43,6 +65,59 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+func TestIsFirecrackerHelperInvocation(t *testing.T) {
+	tests := []struct {
+		name   string
+		marker string
+		args   []string
+		want   bool
+	}{
+		{"fixture arguments", "1", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
+		{"runtime arguments after a prefix", "1", []string{"--x", "--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
+		{"go test flags", "1", []string{"-test.run=TestX", "-test.timeout=10m0s"}, false},
+		{"no arguments", "1", nil, false},
+		{"socket without id", "1", []string{"--api-sock", apiSocket}, false},
+		{"id without socket", "1", []string{"--id", idPrefix + "sb1"}, false},
+		{"other socket path", "1", []string{"--api-sock", "other.sock", "--id", idPrefix + "sb1"}, false},
+		{"id without prefix", "1", []string{"--api-sock", apiSocket, "--id", "sb1"}, false},
+		{"flag name as last argument", "1", []string{"--id", idPrefix + "sb1", "--api-sock"}, false},
+		{"marker unset", "", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
+		{"marker not one", "0", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isFirecrackerHelperInvocation(tt.marker, tt.args); got != tt.want {
+				t.Fatalf("isFirecrackerHelperInvocation(%q, %q) = %v, want %v", tt.marker, tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+// A test binary that inherits the blocking marker and runs with ordinary go
+// test flags must run the selected test. The subprocess has its own
+// deadline, so a regression fails here instead of hanging the package.
+func TestInheritedHelperMarkerRunsSelectedTest(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// TestParseStartTime is pure and fast, and cannot re-enter this test.
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestParseStartTime$", "-test.v")
+	cmd.Env = append(os.Environ(), helperEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("test binary with the inherited marker did not finish: %v\n%s", ctx.Err(), out)
+	}
+	if err != nil {
+		t.Fatalf("test binary with the inherited marker failed: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("--- PASS: TestParseStartTime")) {
+		t.Fatalf("selected test did not run:\n%s", out)
+	}
 }
 
 // bareRuntime returns a runtime without a network manager and with a quiet

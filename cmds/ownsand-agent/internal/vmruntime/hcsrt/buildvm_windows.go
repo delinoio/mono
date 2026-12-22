@@ -48,6 +48,9 @@ type BuildVM struct {
 	logger    *slog.Logger
 	stop      chan struct{}
 	console   chan struct{}
+	// hvDial replaces dialHvsock for the guest helper dial in tests. It is nil
+	// in production.
+	hvDial hvsockDialer
 	// stopWatch ends the exit watcher; watchDone closes when it has returned.
 	stopWatch context.CancelFunc
 	watchDone <-chan struct{}
@@ -119,20 +122,13 @@ func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
 // Exited is closed when the VM ends.
 func (b *BuildVM) Exited() <-chan struct{} { return b.sys.exited }
 
-// Dial connects to the guest helper.
+// Dial connects to the guest helper. The dial also ends when the VM exits or
+// Close stops it (see dialGuestPort).
 func (b *BuildVM) Dial(ctx context.Context) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	defer cancel()
-	go func() {
-		select {
-		case <-b.sys.exited:
-			cancel()
-		case <-b.stop:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return winio.Dial(ctx, &winio.HvsockAddr{VMID: b.runtimeID, ServiceID: winio.VsockServiceID(GuestPort)})
+	return dialGuestPort(ctx, b.runtimeID, GuestPort, b.hvDial, guestEnds{
+		exited: b.sys.exited, exitedErr: errBuildVMStoppedBeforeReady,
+		stopped: b.stop, stoppedErr: errSystemHandleClosed,
+	})
 }
 
 // WaitReady waits until the guest helper answers CheckReady, at most

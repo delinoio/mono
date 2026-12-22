@@ -115,7 +115,7 @@ func (s *stack) wantExportParts() int {
 // snapshot, which removes both local copies.
 func TestSnapshotExportImport(t *testing.T) {
 	t.Parallel()
-	s := newStack(t, stackOptions{agents: 2, objects: true})
+	s := newStack(t, stackOptions{agents: 2, objects: true, removeReadOnlyState: true})
 	ctx := s.ctx(5 * time.Minute)
 	c := s.apiKeyClient(ownsand.TransportRelay)
 	a, b := s.agents[0], s.agents[1]

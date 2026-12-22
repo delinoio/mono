@@ -690,6 +690,7 @@ func TestWriteFile(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	dir := t.TempDir()
+	releaseOnCleanup(t, h)
 	target := filepath.Join(dir, "out.bin")
 	id := newID(t)
 	salt := make([]byte, 32)
@@ -1631,6 +1632,7 @@ func TestWriteLongTargetNames(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	dir := t.TempDir()
+	releaseOnCleanup(t, h)
 	for _, n := range []int{205, 206, 255} {
 		writeLongName(t, h, dir, n)
 	}

@@ -62,8 +62,17 @@ func execute(afterRun func(ctx context.Context)) bridge.ExitCode {
 }
 
 // run executes one command. ctx carries the stop signals of the process; the
-// caller owns their registration and keeps it until the process exits.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) bridge.ExitCode {
+// caller owns their registration and keeps it until the process exits. The
+// tests use configure to replace the agent of the run command.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, configure ...func(*bridge.Config)) bridge.ExitCode {
+	// Every diagnostic goes through one queue, so a stderr reader that stops
+	// reading cannot delay a log record, the shutdown or the return. The
+	// deferred Close runs last, after the other deferred calls queued their
+	// records, and flushes within a bound.
+	diagnostics := newStderrQueue(stderr, stderrQueueSize)
+	defer diagnostics.Close(stderrFlushTimeout)
+	stderr = diagnostics
+
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return bridge.ExitUsage
@@ -129,14 +138,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) bridge.Ex
 		logger.Error("unsupported release target", "goos", runtime.GOOS, "goarch", runtime.GOARCH)
 	}
 
-	code := bridge.Run(ctx, bridge.Config{
+	config := bridge.Config{
 		StateDir:      dir,
 		Stdout:        stdout,
 		Logger:        logger,
 		BridgeVersion: version.String(),
 		GuestOS:       guestOS(runtime.GOOS),
 		Target:        target,
-	})
+	}
+	for _, apply := range configure {
+		apply(&config)
+	}
+	code := bridge.Run(ctx, config)
 	logger.Info("bridge exiting", "exit_code", int(code))
 	return code
 }

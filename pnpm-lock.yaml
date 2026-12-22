@@ -12,10 +12,10 @@ patchedDependencies:
     hash: 807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173
     path: patches/@logto__react@4.1.3.patch
   '@rspress/core@2.1.6':
-    hash: 960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1
+    hash: 0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee
     path: patches/@rspress__core@2.1.6.patch
   '@ui-sdk/core@0.1.0-beta.2':
-    hash: e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373
+    hash: a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9
     path: patches/@ui-sdk__core@0.1.0-beta.2.patch
 
 importers:
@@ -33,7 +33,7 @@ importers:
         version: 2.2.4
       rstack:
         specifier: 0.8.3
-        version: 0.8.3(@rspress/core@2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3))(typescript@6.0.3)
+        version: 0.8.3(@rspress/core@2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3))(typescript@6.0.3)
       turbo:
         specifier: 2.11.17
         version: 2.11.17
@@ -167,7 +167,7 @@ importers:
     dependencies:
       '@rspress/core':
         specifier: 2.1.6
-        version: 2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3)
+        version: 2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -207,7 +207,7 @@ importers:
     dependencies:
       '@rspress/core':
         specifier: 2.1.6
-        version: 2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3)
+        version: 2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -632,10 +632,10 @@ importers:
     dependencies:
       '@ui-sdk/core':
         specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(patch_hash=e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373)
+        version: 0.1.0-beta.2(patch_hash=a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.2
-        version: 0.1.0-beta.2(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 0.1.0-beta.2(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@rstest/core':
         specifier: 0.12.6
@@ -4678,7 +4678,7 @@ snapshots:
     optionalDependencies:
       '@rspack/core': 2.3.7(@swc/helpers@0.5.24)
 
-  '@rspress/core@2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3)':
+  '@rspress/core@2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3)':
     dependencies:
       '@mdx-js/mdx': 3.1.1
       '@mdx-js/react': 3.1.1(@types/react@19.3.4)(react@19.3.1)
@@ -5089,11 +5089,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ui-sdk/core@0.1.0-beta.2(patch_hash=e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373)': {}
+  '@ui-sdk/core@0.1.0-beta.2(patch_hash=a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9)': {}
 
-  '@ui-sdk/react@0.1.0-beta.2(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ui-sdk/react@0.1.0-beta.2(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.2(patch_hash=a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.2(patch_hash=e578c4a254b0c3adf9b6fd1039a6603e74865d1a2b63a8c1a82f6d5ee5a1e373)
+      '@ui-sdk/core': 0.1.0-beta.2(patch_hash=a8710237fd77ddd217c0921bd0ae80e0a47ee39741dde5b05372502acacdf0f9)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
@@ -6461,7 +6461,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  rstack@0.8.3(@rspress/core@2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3))(typescript@6.0.3):
+  rstack@0.8.3(@rspress/core@2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3))(typescript@6.0.3):
     dependencies:
       '@rsbuild/core': 2.2.14
       '@rslib/core': 1.0.4(typescript@6.0.3)
@@ -6471,7 +6471,7 @@ snapshots:
       prettier: 3.9.9
       tinypool: 2.2.0
     optionalDependencies:
-      '@rspress/core': 2.1.6(patch_hash=960514a63830b39498a73858e1431a1d8bc06e721655a47804d4df56d13f20d1)(micromark-util-types@2.0.3)(micromark@4.0.3)
+      '@rspress/core': 2.1.6(patch_hash=0b13c79a2ae1bdf9209e75ad285af837735e06c3c35dceac5ec1e1235dbf08ee)(micromark-util-types@2.0.3)(micromark@4.0.3)
       '@rstackjs/cli-darwin-arm64': 0.8.3
       '@rstackjs/cli-darwin-x64': 0.8.3
       '@rstackjs/cli-linux-arm64-gnu': 0.8.3

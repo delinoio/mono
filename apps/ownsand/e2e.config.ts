@@ -12,7 +12,10 @@ export default {
       // The console selects its language from the browser languages
       // (docs/repository-localization-contract.md). Pin English, so the
       // suite does not depend on the locale of the machine that runs it.
-      engine: web({ locale: "en-US" }),
+      // Pin a time zone west of UTC too. In a UTC browser, a billing month
+      // that is formatted in local time looks the same as the UTC month, so
+      // the billing month tests could not detect the missing UTC option.
+      engine: web({ locale: "en-US", timezoneId: "America/Los_Angeles" }),
       app: {
         // Port 0 selects a free loopback port, so the suite does not conflict
         // with the fixed development port used by `pnpm dev`.

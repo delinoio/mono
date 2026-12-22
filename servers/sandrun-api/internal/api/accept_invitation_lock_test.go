@@ -47,44 +47,39 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 			holder := holdTx(t, env, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", inv.GetInvitationId())
 			const user = "carol"
 			client := env.User(user).Member
-			accept := func() (*connect.Response[sandrunv1.AcceptInvitationResponse], error) {
+			accept := func(ctx context.Context) (*connect.Response[sandrunv1.AcceptInvitationResponse], error) {
 				return client.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{
 					InvitationSecret: created.Msg.GetInvitationSecret(),
 				}))
 			}
-			type result struct {
-				response *connect.Response[sandrunv1.AcceptInvitationResponse]
-				err      error
-			}
-			done := make(chan result, 1)
-			go func() {
-				resp, err := accept()
-				done <- result{response: resp, err: err}
-			}()
+			call := startStagedCall(ctx, "AcceptInvitation by "+user, accept)
 
-			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT i.invitation_id::text, i.organization_id::text, i.role, i.secret_sha256"})
+			// The wait watches the request, so an early result is reported as such. Observation
+			// still comes before the clock advance and the commit.
+			waitForLockWaiterOrResult(t, ctx, env, holder, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT i.invitation_id::text, i.organization_id::text, i.role, i.secret_sha256"},
+				"invitation expiry staging", call)
 			checkTime := inv.GetExpireTime().AsTime().Add(tc.offset)
 			env.Clock.Advance(checkTime.Sub(env.Clock.Now()))
 			holder.commit()
-			got := <-done
+			response, acceptErr := call.wait()
 
 			wantWrites := 0
 			if tc.accept {
-				if got.err != nil {
-					t.Fatal(got.err)
+				if acceptErr != nil {
+					t.Fatal(acceptErr)
 				}
-				member := got.response.Msg.GetMember()
+				member := response.Msg.GetMember()
 				// The response carries the stored join time, which PostgreSQL
 				// keeps at microsecond precision, not the clock sample.
 				wantJoin := checkTime.Truncate(time.Microsecond)
 				if member.GetRole() != role || !member.GetJoinTime().AsTime().Equal(wantJoin) || member.GetJoinTime().GetNanos()%1000 != 0 {
 					t.Fatalf("returned role and join time = %v, %v, want %v, %v", member.GetRole(), member.GetJoinTime(), role, wantJoin)
 				}
-				_, err := accept()
+				_, err := accept(ctx)
 				wantCode(t, "reused invitation", err, connect.CodeNotFound)
 				wantWrites = 1
 			} else {
-				wantCode(t, "invitation expired during lock wait", got.err, connect.CodeNotFound)
+				wantCode(t, "invitation expired during lock wait", acceptErr, connect.CodeNotFound)
 			}
 
 			var acceptTime, joinTime *time.Time
@@ -102,7 +97,7 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 				t.Errorf("membership count = %d, want %d", memberships, wantWrites)
 			}
 			if tc.accept {
-				member := got.response.Msg.GetMember()
+				member := response.Msg.GetMember()
 				if joinTime == nil || !joinTime.Equal(member.GetJoinTime().AsTime()) || member.GetJoinTime().GetNanos() != int32(joinTime.Nanosecond()) {
 					t.Errorf("stored join time = %v, response join time = %v, want them identical", joinTime, member.GetJoinTime())
 				}
@@ -113,7 +108,7 @@ func TestAcceptInvitationChecksExpiryAfterLockWait(t *testing.T) {
 			} else if acceptTime != nil || acceptedBy != nil {
 				t.Error("expired invitation was consumed")
 			}
-			if n := countAction(auditActions(t, env, orgID), sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED); n != wantWrites {
+			if n := countAction(auditActionsCtx(t, ctx, env, orgID, "post-acceptance MEMBER_JOINED audit read"), sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED); n != wantWrites {
 				t.Errorf("join audit events = %d, want %d", n, wantWrites)
 			}
 		})
@@ -134,14 +129,15 @@ func TestAcceptInvitationRejectsOrganizationDeletedDuringLockWait(t *testing.T) 
 	// The acceptance sees the invitation until the deletion commits, but
 	// it must wait for the organization row lock before it can proceed.
 	holder := holdTx(t, env, "DELETE FROM organizations WHERE organization_id = $1", org.ID)
-	done := make(chan error, 1)
-	go func() {
+	call := startStagedCall(ctx, "AcceptInvitation by carol", func(ctx context.Context) (struct{}, error) {
 		_, err := env.User("carol").Member.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{
 			InvitationSecret: created.Msg.GetInvitationSecret(),
 		}))
-		done <- err
-	}()
-	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"})
+		return struct{}{}, err
+	})
+	waitForLockWaiterOrResult(t, ctx, env, holder, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"},
+		"organization deletion staging", call)
 	holder.commit()
-	wantCode(t, "deleted organization invitation", <-done, connect.CodeNotFound)
+	_, acceptErr := call.wait()
+	wantCode(t, "deleted organization invitation", acceptErr, connect.CodeNotFound)
 }

@@ -332,3 +332,86 @@ func TestBridgeKeepsExitCodeWhenStopArrivesAfterRun(t *testing.T) {
 		})
 	}
 }
+
+// TestBridgeExitsWhileStderrIsBlocked starts the bridge on a full stderr pipe
+// that stays open and unread. The state directory has no start.json, so the
+// bridge must end by itself with the start failure code and keep the
+// diagnostic in bridge.log and the error event in events.jsonl. A stderr that
+// drains is the control. TestBridgeSurvivesClosedStdioReaders covers a closed
+// stderr.
+func TestBridgeExitsWhileStderrIsBlocked(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		block     bool
+		noLogFile bool
+	}{
+		{name: "blocked stderr", block: true},
+		{name: "blocked stderr without bridge.log", block: true, noLogFile: true},
+		{name: "drained stderr"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if tt.noLogFile {
+				// A directory in place of bridge.log makes logfile.Open fail,
+				// so the first diagnostic is the open failure message.
+				if err := os.Mkdir(filepath.Join(dir, "bridge.log"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			var stderr bytes.Buffer
+			drained := make(chan struct{})
+			if tt.block {
+				if filled := fillPipe(t, w); filled == 0 {
+					t.Fatal("pipe took no bytes")
+				}
+			} else {
+				go func() {
+					defer close(drained)
+					io.Copy(&stderr, r)
+				}()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "run", "--state-dir", dir)
+			cmd.Env = append(os.Environ(), envReexecMain+"=1")
+			cmd.Stderr = w
+			err = cmd.Run()
+			if ctx.Err() != nil {
+				t.Fatal("bridge did not exit within 10s with a blocked stderr")
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				t.Fatalf("bridge run error %v, want the start failure exit", err)
+			}
+			if status := exitErr.Sys().(syscall.WaitStatus); status.Signaled() || status.ExitStatus() != int(bridge.ExitStartFailed) {
+				t.Fatalf("bridge ended with %v, want the start failure code", exitErr)
+			}
+			events, err := os.ReadFile(filepath.Join(dir, bridge.EventsFileName))
+			if err != nil || !bytes.Contains(events, []byte("AGENT_START_FAILED")) {
+				t.Fatalf("events.jsonl has no start failure: %s %v", events, err)
+			}
+			if tt.noLogFile {
+				return
+			}
+			log, err := os.ReadFile(filepath.Join(dir, "bridge.log"))
+			if err != nil || !bytes.Contains(log, []byte(`"msg":"start failed"`)) {
+				t.Fatalf("bridge.log %s %v", log, err)
+			}
+			if !tt.block {
+				w.Close()
+				<-drained
+				if !bytes.Equal(log, stderr.Bytes()) {
+					t.Fatalf("stderr %q differs from bridge.log %q", stderr.String(), log)
+				}
+			}
+		})
+	}
+}

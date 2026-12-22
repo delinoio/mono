@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -79,6 +80,10 @@ func TestCloseAccountCancelsPendingCheckoutTransaction(t *testing.T) {
 	)
 }
 
+// hangCallTimeout is the deadline of the Paddle call that the fake never
+// answers. It leaves a loaded machine time to deliver the request first.
+const hangCallTimeout = time.Second
+
 // A provider error leaves the checkout record, the pending subscription, the
 // open Paddle transaction and the credit as they were, and the caller can
 // retry.
@@ -91,7 +96,8 @@ func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) 
 		want    connect.Code
 	}{
 		"unavailable":     {failure: &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"}, want: connect.CodeUnavailable},
-		"timeout":         {failure: &paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway", Truncate: true}, want: connect.CodeUnavailable},
+		"timeout":         {failure: &paddletest.Failure{Hang: true}, want: connect.CodeUnavailable},
+		"truncated 502":   {failure: &paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway", Truncate: true}, want: connect.CodeUnavailable},
 		"empty 404":       {status: http.StatusNotFound, want: connect.CodeUnavailable},
 		"plain-text 404":  {status: http.StatusNotFound, raw: "Not Found", want: connect.CodeUnavailable},
 		"other-code 404":  {failure: &paddletest.Failure{Status: http.StatusNotFound, Code: "route_not_found"}, want: connect.CodeUnavailable},
@@ -118,8 +124,25 @@ func TestCloseAccountPendingCheckoutProviderFailureChangesNothing(t *testing.T) 
 				f.paddle.Respond("PATCH /transactions/", tc.status, body)
 			}
 
+			// A hanging call ends only at the deadline of the Paddle client,
+			// so give the failed closure a client with a short one.
+			client := f.s.paddle
+			hang := tc.failure != nil && tc.failure.Hang
+			if hang {
+				f.s.paddle = paddle.New(paddle.Config{
+					BaseURL: f.paddle.URL,
+					APIKey:  paddletest.APIKey,
+					Client:  &http.Client{Timeout: hangCallTimeout},
+				})
+			}
+
 			before := len(f.paddle.Requests())
+			start := time.Now()
 			wantConnectCode(t, "close account", f.closeAccount(acct), tc.want)
+			if elapsed := time.Since(start); hang && elapsed < hangCallTimeout {
+				t.Fatalf("closure failed after %v, before the %v deadline", elapsed, hangCallTimeout)
+			}
+			f.s.paddle = client
 			if tc.want == connect.CodeUnavailable {
 				requests := f.paddle.Requests()[before:]
 				if len(requests) != 1 || requests[0].Method != http.MethodPatch || requests[0].Path != "/transactions/"+txnID {

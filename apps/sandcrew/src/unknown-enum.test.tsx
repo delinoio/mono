@@ -8,7 +8,11 @@ import {
 import type { MessageShape } from "@bufbuild/protobuf";
 import { type Transport } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
-import { StopReason } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  PermissionOptionKind,
+  PermissionOutcome,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
   CredentialScope,
@@ -25,6 +29,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import english from "../i18n/messages/en.json";
 import korean from "../i18n/messages/ko.json";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
@@ -56,6 +61,7 @@ const LANGUAGES = [
     member: "Member",
     unknown: "Unknown",
     ended: "Turn ended",
+    messages: english,
   },
   {
     lang: "ko",
@@ -63,6 +69,7 @@ const LANGUAGES = [
     member: "멤버",
     unknown: "알 수 없음",
     ended: "턴 종료",
+    messages: korean,
   },
 ] as const;
 
@@ -178,9 +185,60 @@ function organizationsTransport() {
   }));
 }
 
+/** Renders a permission response, optionally after its request. */
+async function renderPermission(
+  lang: string,
+  withRequest: boolean,
+  value: Record<string, unknown>,
+) {
+  const events = [];
+  if (withRequest) {
+    events.push(
+      wire(TranscriptEventSchema, {
+        sequence: 1n,
+        event: {
+          case: "permissionRequest",
+          value: {
+            permissionRequestId: "perm",
+            options: [
+              {
+                optionId: "allow",
+                name: "Allow once",
+                kind: PermissionOptionKind.ALLOW_ONCE,
+              },
+            ],
+          },
+        },
+      }),
+    );
+  }
+  events.push(
+    wire(TranscriptEventSchema, {
+      sequence: 2n,
+      event: {
+        case: "permissionResponse",
+        value: { permissionRequestId: "perm", ...value },
+      },
+    }),
+  );
+  const initial = await loadInitialLanguage([lang]);
+  render(
+    <I18nProvider initial={initial}>
+      <TranscriptView
+        transcript={buildTranscript(events)}
+        loaded
+        loadError={undefined}
+        onRetry={() => {}}
+        answer={async () => {}}
+      />
+    </I18nProvider>,
+  );
+  return screen.getByRole("article");
+}
+
 describe.each(LANGUAGES)(
   "unknown enum values in $lang",
-  ({ lang, title, member, unknown, ended }) => {
+  ({ lang, title, member, unknown, ended, messages }) => {
     test("shows an unknown organization role in the organization list", async () => {
       await renderConsole("/", lang, organizationsTransport());
       const list = await screen.findByRole("list", { name: title });
@@ -266,6 +324,71 @@ describe.each(LANGUAGES)(
         ended,
       ]);
       expect(missingTranslations()).toEqual([]);
+    });
+
+    test.each([
+      { name: "an unknown", outcome: UNDECLARED, request: true },
+      { name: "an omitted", outcome: undefined, request: true },
+      { name: "an unmatched unknown", outcome: UNDECLARED, request: false },
+    ])(
+      "shows $name permission outcome without an answer or approval",
+      async ({ outcome, request }) => {
+        const permission = await renderPermission(lang, request, {
+          outcome,
+          optionId: "allow",
+          autoApproved: true,
+        });
+        const article = permission.textContent!;
+        expect(article).toContain(unknown);
+        expect(article).not.toContain("Allow once");
+        expect(article).not.toContain("allow");
+        expect(article).not.toContain(
+          messages["chat.permission.autoApprovedBadge"],
+        );
+        expect(within(permission).queryAllByRole("button")).toEqual([]);
+        expect(missingTranslations()).toEqual([]);
+      },
+    );
+
+    test.each([
+      { request: true, option: "Allow once", autoApproved: false },
+      { request: true, option: "Allow once", autoApproved: true },
+      { request: false, option: "allow", autoApproved: true },
+    ])(
+      "shows a selected outcome (request $request, auto $autoApproved)",
+      async ({ request, option, autoApproved }) => {
+        const permission = await renderPermission(lang, request, {
+          outcome: PermissionOutcome.SELECTED,
+          optionId: "allow",
+          autoApproved,
+        });
+        const article = permission.textContent!;
+        expect(article).toContain(
+          messages["chat.permission.answer"].replace("{option}", option),
+        );
+        expect(
+          within(permission).queryByText(
+            messages["chat.permission.autoApprovedBadge"],
+          ) !== null,
+        ).toBe(autoApproved);
+        expect(article).not.toContain(unknown);
+      },
+    );
+
+    test("shows a canceled outcome without approval markers", async () => {
+      const permission = await renderPermission(lang, true, {
+        outcome: PermissionOutcome.CANCELLED,
+        autoApproved: true,
+      });
+      const article = permission.textContent!;
+      expect(article).toContain(messages["chat.permission.cancelled"]);
+      expect(article).not.toContain(
+        messages["chat.permission.autoApprovedBadge"],
+      );
+      expect(article).not.toContain(
+        messages["chat.permission.autoApproved"].split("{subject}")[0],
+      );
+      expect(article).not.toContain(unknown);
     });
   },
 );

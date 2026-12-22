@@ -23,7 +23,11 @@ interface CredentialFixture {
   holdNext?: RequestKind;
   release: Partial<Record<RequestKind, (fail?: boolean) => void>>;
   pageTokens: string[];
-  oldPageDelivered: boolean;
+  /**
+   * Set when the client reads the held old page. Releasing the request only
+   * lets the fixture answer it, so this is the client's side of the exchange.
+   */
+  oldPageConsumed: boolean;
   acceptInvitation?: (secret: string) => Promise<string | null>;
 }
 
@@ -61,7 +65,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     holdNext: mode === "cold-key" ? "list" : undefined,
     release: {},
     pageTokens: [],
-    oldPageDelivered: false,
+    oldPageConsumed: false,
   };
   if (mode === "invitation") {
     const members = createClient(MemberService, base);
@@ -108,8 +112,14 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           Object.assign(response.message, { apiKeys: [], nextPageToken: "" });
         }
         await waitForRelease("list");
-        if (isOldPage) fixture.oldPageDelivered = true;
-        return response;
+        if (!isOldPage) return response;
+        return {
+          ...response,
+          get message() {
+            fixture.oldPageConsumed = true;
+            return response.message;
+          },
+        };
       }
 
       if (method.name === createMethod) {

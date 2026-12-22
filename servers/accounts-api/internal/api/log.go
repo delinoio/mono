@@ -175,7 +175,9 @@ func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
 // statusRecorder records the status and the first bytes of the body of a
 // response that the interceptor did not see. It reads the code headers when
 // the handler returns, because connect-go answers a gRPC error without an
-// explicit WriteHeader call and net/http then sends the header map as it is.
+// explicit WriteHeader call. connect-go stores the status of a native gRPC
+// response under the http.TrailerPrefix key of the header map, which net/http
+// sends as a trailer, so errorCode reads that key as well as the plain one.
 type statusRecorder struct {
 	http.ResponseWriter
 	state  *requestState
@@ -226,6 +228,9 @@ func (r *statusRecorder) errorCode() (string, bool) {
 	if code, ok := parseCode(r.Header().Get("Grpc-Status")); ok {
 		return code, true
 	}
+	if code, ok := parseCode(r.trailerGRPCStatus()); ok {
+		return code, true
+	}
 	contentType := strings.ToLower(r.Header().Get("Content-Type"))
 	switch {
 	case strings.HasPrefix(contentType, "application/json"):
@@ -247,6 +252,20 @@ func (r *statusRecorder) errorCode() (string, bool) {
 		return "", false
 	}
 	return httpStatusCode(status).String(), true
+}
+
+// trailerGRPCStatus returns the native gRPC status that the handler stored
+// in the trailer representation of the header map. Header().Get cannot find
+// it, because it canonicalizes the key and the key holds a colon, so the
+// lookup compares the keys of the map without regard to case.
+func (r *statusRecorder) trailerGRPCStatus() string {
+	const key = http.TrailerPrefix + "Grpc-Status"
+	for k, v := range r.Header() {
+		if len(v) > 0 && strings.EqualFold(k, key) {
+			return v[0]
+		}
+	}
+	return ""
 }
 
 func parseCode(s string) (string, bool) {

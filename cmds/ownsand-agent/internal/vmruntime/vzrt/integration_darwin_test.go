@@ -388,6 +388,14 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Register each teardown as soon as its resource exists, so that a later
+	// setup failure still releases it. Cleanups run in reverse order:
+	// dispatcher, manager, runtime.
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	caps := rt.Capabilities(context.Background())
 	if len(caps.BaseImages) != 1 {
 		t.Fatalf("capabilities %+v", caps.Checks)
@@ -396,16 +404,13 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(m.Close)
 	d, err := ops.New(m, st, ops.Options{Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.Close)
 	m.SetExecTracker(d)
-	t.Cleanup(func() {
-		d.Close()
-		m.Close()
-		rt.Close()
-	})
 	e := &env{t: t, m: m, d: d, st: st}
 
 	start := time.Now()

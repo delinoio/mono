@@ -33,6 +33,20 @@ const groupPollInterval = 50 * time.Millisecond
 // the command exits, because a background child may keep them open.
 const pipeWaitDelay = 2 * time.Second
 
+// errCommandResume is a command that started suspended and could not be
+// resumed. Only Windows guests start commands this way.
+var errCommandResume = errors.New("command could not be resumed")
+
+// cleanupReport is the outcome of the timeout cleanup of a command tree. The
+// zero value means that the primary cleanup succeeded.
+type cleanupReport struct {
+	// recovered is why the primary cleanup failed when the fallback then
+	// ended the tree.
+	recovered error
+	// unresolved is set when processes of the command may still run.
+	unresolved error
+}
+
 type execEntry struct {
 	log *execlog.Log
 }
@@ -349,13 +363,21 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	hooks := m.escalationHooks
 	afterTimeout := m.timeoutAfterFunc
 	m.mu.Unlock()
-	if err := cmd.Start(); err != nil {
+	timeout := req.GetTimeout()
+	timed := timeout != nil && timeout.AsDuration() > 0
+	tree, err := startCommandTree(cmd, timed)
+	if err != nil {
 		ev := startFailureIn(err, cmd.Dir)
 		l.Start(now)
 		l.Finish(ev, m.now())
 		logger.Info("exec failed to start", "reason", ev.GetFailed().GetReason().String())
+		if errors.Is(err, errCommandResume) {
+			logger.Warn("exec could not resume the command", "error", err)
+		}
 		return
 	}
+	defer tree.release()
+	uncontained := tree.containment()
 	// The logger may block. The queue holds both records that can follow
 	// startup, so a blocked writer cannot delay signaling or reaping.
 	diagnostics := make(chan func(), 2)
@@ -367,7 +389,7 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	// waited is set under timersMu once cmd.Wait returned; a timeout that
 	// fires later belongs to a command that already ended and does nothing.
 	waited := false
-	if timeout := req.GetTimeout(); timeout != nil && timeout.AsDuration() > 0 {
+	if timed {
 		stopTimeout = afterTimeout(timeout.AsDuration(), func() {
 			timersMu.Lock()
 			defer timersMu.Unlock()
@@ -377,15 +399,26 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 				return
 			}
 			timedOut = true
-			terminate(cmd.Process)
+			report := tree.terminate()
 			if forceAfterTerminate {
 				m.escalate(cmd.Process, grace, poll, hooks, logger)
 			}
-			diagnostics <- func() { logger.Info("exec timeout reached; terminating") }
+			diagnostics <- func() {
+				logger.Info("exec timeout reached; terminating")
+				switch {
+				case report.unresolved != nil:
+					logger.Warn("exec timeout cleanup unresolved; processes of the command may still run", "error", report.unresolved)
+				case report.recovered != nil:
+					logger.Warn("exec timeout cleanup used the fallback", "error", report.recovered)
+				}
+			}
 		})
 	}
 	go func() {
 		logger.Info("exec started", "pid", cmd.Process.Pid)
+		if uncontained != nil {
+			logger.Warn("exec command is not in a job; a timeout finds its processes by parent process ID only", "error", uncontained)
+		}
 		for report := range diagnostics {
 			report()
 		}

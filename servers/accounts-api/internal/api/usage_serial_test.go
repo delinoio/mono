@@ -120,8 +120,21 @@ type usageOutcome struct {
 	Err    error
 }
 
-func reportAsync(env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan usageOutcome {
-	return reportAsyncWithContext(ctx(), env, reports...)
+// fixtureRPCContext returns the context of a staged RPC that the test owns. It
+// ends with the test, so a failed fixture cancels the RPC. t.Context ends
+// before the cleanups of the test run, and the cleanup also cancels the
+// context, so the RPC ends before the cleanup of the test server waits for its
+// active requests.
+func fixtureRPCContext(t *testing.T) context.Context {
+	t.Helper()
+	rpcCtx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	return rpcCtx
+}
+
+func reportAsync(t *testing.T, env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan usageOutcome {
+	t.Helper()
+	return reportAsyncWithContext(fixtureRPCContext(t), env, reports...)
 }
 
 func reportAsyncWithContext(rpcCtx context.Context, env *testenv.Env, reports ...*accountsv1.UsageReport) <-chan usageOutcome {
@@ -137,8 +150,9 @@ func reportAsyncWithContext(rpcCtx context.Context, env *testenv.Env, reports ..
 	return done
 }
 
-func linkAsync(env *testenv.Env, accountID, org, userID string) <-chan error {
-	return linkAsyncWithContext(ctx(), env, accountID, org, userID)
+func linkAsync(t *testing.T, env *testenv.Env, accountID, org, userID string) <-chan error {
+	t.Helper()
+	return linkAsyncWithContext(fixtureRPCContext(t), env, accountID, org, userID)
 }
 
 func linkAsyncWithContext(rpcCtx context.Context, env *testenv.Env, accountID, org, userID string) <-chan error {
@@ -175,6 +189,61 @@ func waitLink(t *testing.T, done <-chan error, wantErr bool) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("LinkOrganization did not finish")
+	}
+}
+
+// TestStalledFixtureRequestIsCanceledBeforeServerClose stages a report that
+// sleeps in the database after the fixture released its staged lock. The
+// sleep stands for a wait that is independent of that lock, which no fixture
+// cleanup ends. The subtest ends without waiting for the report, as a failed
+// fixture does. The test-owned context of the report must end the request, so
+// that the cleanup of the test server, which waits for active requests, does
+// not wait for the sleep.
+func TestStalledFixtureRequestIsCanceledBeforeServerClose(t *testing.T) {
+	t.Parallel()
+	const stalledSleep = time.Minute
+	var reported <-chan usageOutcome
+	started := time.Now()
+	if !t.Run("fixture", func(t *testing.T) {
+		env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
+		f := newFixture(t, env)
+		org := newOrg(t)
+		start := alignToWindowEnd(env)
+		linkedThenUnlinked(t, env, f.AccountID, org, f.Owner.ID)
+		pauseInsert(t, env, "usage_reports", pauseReportKey, false)
+		// Keep the staged lock, and add the wait that outlives its release.
+		if _, err := env.DB.Pool.Exec(t.Context(), fmt.Sprintf(`CREATE OR REPLACE FUNCTION test_pause_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				PERFORM pg_advisory_xact_lock_shared(TG_ARGV[0]::bigint);
+				PERFORM pg_sleep(%d);
+				RETURN NEW;
+			END $$`, int(stalledSleep.Seconds()))); err != nil {
+			t.Fatalf("install the independent database wait: %v", err)
+		}
+		release := holdKey(t, env, pauseReportKey)
+
+		reported = reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
+		waitAdvisoryWaiters(t, env, 1) // the report waits in its insert for the staged lock
+		release()
+		waitForLockWaiterCount(t, env.DB.Pool, "database sleep", 1, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event = 'PgSleep'`) // the sleep is active after the release
+		// The subtest ends here, as a failed fixture does.
+	}) {
+		return
+	}
+	if reported == nil {
+		t.Skip("the fixture subtest skipped without a test database")
+	}
+	if elapsed := time.Since(started); elapsed >= stalledSleep/2 {
+		t.Fatalf("the fixture and its cleanup took %s, the stalled report was not canceled before the test server closed", elapsed)
+	}
+	select {
+	case out := <-reported:
+		if out.Err == nil || connect.CodeOf(out.Err) != connect.CodeCanceled {
+			t.Fatalf("stalled ReportUsage = (%v, %v), want a canceled error", out.Result, out.Err)
+		}
+	case <-time.After(usageFixtureTimeout):
+		t.Fatal("the stalled ReportUsage did not finish")
 	}
 }
 
@@ -294,9 +363,9 @@ func TestFirstLinkTimeFollowsCommittedUnattributedReport(t *testing.T) {
 	pauseInsert(t, env, "usage_reports", pauseReportKey, false)
 	release := holdKey(t, env, pauseReportKey)
 
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
 	waitAdvisoryWaiters(t, env, 1) // the report holds the organization lock and waits in its insert
-	linked := linkAsync(env, f.AccountID, org, f.Owner.ID)
+	linked := linkAsync(t, env, f.AccountID, org, f.Owner.ID)
 	waitAdvisoryWaiters(t, env, 2) // the link, whose time was read already, waits for the organization lock
 	env.Clock.Advance(10 * time.Minute)
 	release()
@@ -453,9 +522,9 @@ func TestFirstLinkStartsInsideWindowOfEarlyUnattributedReport(t *testing.T) {
 	pauseInsert(t, env, "usage_reports", pauseReportKey, false)
 	release := holdKey(t, env, pauseReportKey)
 
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
 	waitAdvisoryWaiters(t, env, 1) // the report holds the organization lock and waits in its insert
-	linked := linkAsync(env, f.AccountID, org, f.Owner.ID)
+	linked := linkAsync(t, env, f.AccountID, org, f.Owner.ID)
 	waitAdvisoryWaiters(t, env, 2) // the link waits for the organization lock
 	env.Clock.Advance(10 * time.Second)
 	release()
@@ -500,9 +569,9 @@ func TestReportUsageIgnoresFirstLinkThatRollsBack(t *testing.T) {
 	pauseInsert(t, env, "organization_links", pauseLinkKey, true)
 	release := holdKey(t, env, pauseLinkKey)
 
-	linked := linkAsync(env, f.AccountID, org, f.Owner.ID)
+	linked := linkAsync(t, env, f.AccountID, org, f.Owner.ID)
 	waitAdvisoryWaiters(t, env, 1)
-	reported := reportAsync(env, report(org, meterEgress, start, 1000, usd))
+	reported := reportAsync(t, env, report(org, meterEgress, start, 1000, usd))
 	waitAdvisoryWaiters(t, env, 2)
 	release()
 

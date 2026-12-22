@@ -28,7 +28,10 @@ export class Sleep {
   constructor(readonly ms: number) {}
 }
 /** Ends the response body with a transport error (no end-of-stream message). */
-export class Disconnect {}
+export class Disconnect {
+  /** The message of the transport `TypeError`. */
+  constructor(readonly message: string = "terminated: other side closed") {}
+}
 /** Ends the response body cleanly but without the end-of-stream message. */
 export class Eof {}
 /**
@@ -331,8 +334,11 @@ export class FakeApi {
           { status: 200, headers: { "content-type": "application/proto" } },
         );
       } catch (error) {
-        if (signal.aborted && error === signal.reason) {
-          throw error;
+        // The abort is authoritative over any handler outcome. A handler that
+        // aborts and then throws synchronously rejects before the abort
+        // promise can win the race, so do not map its error to a response.
+        if (signal.aborted) {
+          throw signal.reason;
         }
         if (error instanceof LostResponse) {
           throw new TypeError("fetch failed: connection reset");
@@ -421,9 +427,7 @@ export class FakeApi {
               if (step instanceof Eof) {
                 controller.close();
               } else {
-                controller.error(
-                  new TypeError("terminated: other side closed"),
-                );
+                controller.error(new TypeError(step.message));
               }
               // Publish the terminal result before cleanup, which can wait or fail.
               await steps.return(undefined).catch(() => {});
@@ -458,8 +462,12 @@ export class FakeApi {
           }
         } catch (error) {
           if (readerCancellation.signal.aborted) return;
-          if (!signal.aborted) throw error;
-          controller.error(signal.reason);
+          // Anything else that fails here, such as a message that cannot be
+          // encoded, also ends the body. An errored stream never calls cancel(),
+          // so release the script and the abort observer now. Publish the error
+          // first, because cleanup can cancel the reader or abort the call.
+          controller.error(signal.aborted ? signal.reason : error);
+          detachAbort();
           // return() can wait for a pending next() before it runs cleanup.
           void steps.return(undefined).catch(() => {});
         }

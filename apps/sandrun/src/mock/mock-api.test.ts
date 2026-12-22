@@ -168,6 +168,41 @@ test.each([
   },
 );
 
+test("records the canonical organization ID for settings audit events requested with uppercase hex", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const audit = createClient(AuditService, transport);
+  const request = { organizationId: MOCK_IDS.acme.toUpperCase() };
+  const update = { ...request, updateMask: settingsMask };
+  const readSettingsEvents = async () =>
+    (
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme })
+    ).events.filter(
+      (event) => event.action === AuditAction.ORGANIZATION_SETTINGS_CHANGED,
+    );
+  const before = await readSettingsEvents();
+
+  const { organization } = await organizations.updateOrganizationSettings({
+    ...update,
+    settings: { maxDevSessionsPerUser: 4 },
+  });
+  expect(organization?.organizationId).toBe(MOCK_IDS.acme);
+  const changed = await readSettingsEvents();
+  expect(changed).toHaveLength(before.length + 1);
+  expect(changed[0]).toMatchObject({
+    organizationId: organization?.organizationId,
+    targetKind: AuditTargetKind.ORGANIZATION,
+    targetId: organization?.organizationId,
+  });
+
+  // A request that does not change the limit records no further event.
+  await organizations.updateOrganizationSettings({
+    ...update,
+    settings: { maxDevSessionsPerUser: 4 },
+  });
+  expect(await readSettingsEvents()).toHaveLength(changed.length);
+});
+
 test("audits only changes to the optional organization settings limit", async () => {
   const transport = createMockTransport();
   const organizations = createClient(OrganizationService, transport);
@@ -1536,6 +1571,123 @@ test("continues the dev session list after deleting a listed session, including 
   ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
+test("paginates runner profiles in profile ID order with a terminal empty page", async () => {
+  const profiles = createClient(RunnerProfileService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, pageSize: 1 };
+  const first = await profiles.listRunnerProfiles(request);
+  expect(first.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.linuxProfile,
+  ]);
+  expect(first.nextPageToken).toBe(MOCK_IDS.linuxProfile);
+  const second = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.codexProfile,
+  ]);
+  const third = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(third.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.devProfile,
+  ]);
+  // A full last page is followed by an empty terminal page.
+  expect(third.nextPageToken).toBe(MOCK_IDS.devProfile);
+  expect(
+    await profiles.listRunnerProfiles({
+      ...request,
+      pageToken: third.nextPageToken,
+    }),
+  ).toMatchObject({ profiles: [], nextPageToken: "" });
+  const short = await profiles.listRunnerProfiles({ ...request, pageSize: 4 });
+  expect(short.profiles).toHaveLength(3);
+  expect(short.nextPageToken).toBe("");
+  for (const pageToken of ["1", "not-a-token"]) {
+    await expect(
+      profiles.listRunnerProfiles({ ...request, pageToken }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+});
+
+test.each([
+  ["without a filter", WorkloadKind.UNSPECIFIED],
+  ["with a workload filter", WorkloadKind.GITHUB_JOB],
+] as const)(
+  "continues the runner profile list after deleting a listed profile %s",
+  async (_name, workloadKind) => {
+    const organizationId = MOCK_IDS.acme;
+    const profiles = createClient(
+      RunnerProfileService,
+      createMockTransport({ runnerProfileCount: 8 }),
+    );
+    const request = { organizationId, workloadKind, pageSize: 2 };
+    const ids = async (pageToken: string, pageSize = 2) =>
+      (
+        await profiles.listRunnerProfiles({ ...request, pageSize, pageToken })
+      ).profiles.map((p) => p.runnerProfileId);
+    const all = (
+      await profiles.listRunnerProfiles({ ...request, pageSize: 200 })
+    ).profiles.map((p) => p.runnerProfileId);
+    expect(all).toHaveLength(workloadKind === WorkloadKind.UNSPECIFIED ? 8 : 6);
+
+    const first = await profiles.listRunnerProfiles(request);
+    expect(first.profiles.map((p) => p.runnerProfileId)).toEqual(
+      all.slice(0, 2),
+    );
+    expect(first.nextPageToken).toBe(all[1]);
+
+    // Deleting the cursor row keeps the ascending ID boundary; an offset page
+    // token would skip all[2] here.
+    await profiles.deleteRunnerProfile({
+      organizationId,
+      runnerProfileId: all[1]!,
+    });
+    const second = await profiles.listRunnerProfiles({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(second.profiles.map((p) => p.runnerProfileId)).toEqual(
+      all.slice(2, 4),
+    );
+
+    // Deleting an earlier row that is not the cursor must not skip all[4].
+    await profiles.deleteRunnerProfile({
+      organizationId,
+      runnerProfileId: all[2]!,
+    });
+    expect(await ids(second.nextPageToken)).toEqual(all.slice(4, 6));
+    expect(await ids(second.nextPageToken, 1)).toEqual([all[4]]);
+  },
+);
+
+test("pages 201 runner profiles at the console page size after deleting the cursor row", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const profiles = createClient(
+    RunnerProfileService,
+    createMockTransport({ runnerProfileCount: 201 }),
+  );
+  const request = { organizationId, pageSize: 200 };
+  const first = await profiles.listRunnerProfiles(request);
+  expect(first.profiles).toHaveLength(200);
+  expect(first.nextPageToken).toBe(first.profiles[199]!.runnerProfileId);
+  expect(first.profiles[0]!.runnerProfileId).toBe(MOCK_IDS.linuxProfile);
+
+  await profiles.deleteRunnerProfile({
+    organizationId,
+    runnerProfileId: first.nextPageToken,
+  });
+  const second = await profiles.listRunnerProfiles({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.profiles.map((p) => p.runnerProfileId)).toEqual([
+    MOCK_IDS.lastProfile,
+  ]);
+  expect(second.nextPageToken).toBe("");
+});
+
 test("paginates filtered requests in queue order before ended requests", async () => {
   const work = createClient(WorkService, createMockTransport());
   const request = {
@@ -2602,6 +2754,16 @@ const templateSource = {
   value: "0193a000-0000-7000-8000-0000000000ca",
 } as const;
 
+/** `/System/Volumes/Data/private/tmp`, four 228-byte parents and the leaf. */
+function macosSyncWorkspacePath(leaf: string): string {
+  return (
+    "/System/Volumes/Data/private/tmp" +
+    ["a", "b", "c", "d"].map((c) => "/" + c.repeat(228)).join("") +
+    "/" +
+    leaf
+  );
+}
+
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
@@ -2639,6 +2801,29 @@ test.each([
     valid: "/work",
     next: "/next",
     invalid: `/home/${"a".repeat(250)}`,
+  },
+  // The macOS guest looks a path up in 1,024 bytes including the NUL, and sync
+  // adds up to 64 bytes, so a macOS workspace has at most 959 UTF-8 bytes. The
+  // leaf of the 959-byte path has 10 bytes; nine ASCII bytes and "é" make 960
+  // bytes but only 959 UTF-16 code units.
+  {
+    guestOs: GuestOs.MACOS,
+    valid: macosSyncWorkspacePath("l".repeat(10)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(11)),
+  },
+  {
+    guestOs: GuestOs.MACOS,
+    valid: macosSyncWorkspacePath("l".repeat(10)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(9) + "é"),
+  },
+  // Linux keeps 1,024 bytes.
+  {
+    guestOs: GuestOs.LINUX,
+    valid: macosSyncWorkspacePath("l".repeat(75)),
+    next: "/next",
+    invalid: macosSyncWorkspacePath("l".repeat(76)),
   },
 ])(
   "rejects workspace $invalid on create and update for guest OS $guestOs",
@@ -2708,6 +2893,65 @@ test.each([
     );
   },
 );
+
+test("names the 959 byte limit of a macOS workspace and repairs a saved over-limit path in one update", async () => {
+  // A 1,008 byte workspace passed the 1,024 byte limit that applied before the
+  // macOS limit existed. Keep it as the saved path of the seeded profile.
+  const saved = `/${["a", "b", "c", "d"].map((c) => c.repeat(249)).join("/")}/project`;
+  expect(new TextEncoder().encode(saved)).toHaveLength(1008);
+  const transport = createMockTransport({ acmeDevWorkspacePath: saved });
+  const profiles = createClient(RunnerProfileService, transport);
+  const saved959 = macosSyncWorkspacePath("l".repeat(10));
+  const input = {
+    ...validProfileInput,
+    workloadKind: WorkloadKind.DEV_SESSION,
+    guestOs: GuestOs.MACOS,
+    source: { case: "baseImage", value: GuestOs.MACOS } as const,
+  };
+
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: { ...input, workspacePath: saved },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: expect.stringMatching(
+      /^invalid workspace_path: .* 959 UTF-8 bytes in total on MACOS$/,
+    ),
+  });
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...input,
+        workspacePath: macosSyncWorkspacePath("l".repeat(9) + "é"),
+      },
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  // The saved profile stays visible, and one update replaces its path.
+  const legacy = {
+    organizationId: MOCK_IDS.acme,
+    runnerProfileId: MOCK_IDS.devProfile,
+  };
+  expect((await profiles.getRunnerProfile(legacy)).profile?.workspacePath).toBe(
+    saved,
+  );
+  const repaired = await profiles.updateRunnerProfile({
+    ...legacy,
+    profile: {
+      guestOs: GuestOs.MACOS,
+      workspacePath: saved959,
+      source: { case: "baseImage", value: GuestOs.MACOS },
+    },
+    updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
+  });
+  expect(repaired.profile?.workspacePath).toBe(saved959);
+  expect((await profiles.getRunnerProfile(legacy)).profile?.workspacePath).toBe(
+    saved959,
+  );
+});
 
 const windowsSources = [
   ["base image", { case: "baseImage", value: GuestOs.WINDOWS }],
@@ -2830,6 +3074,111 @@ async function snapshotProfiles(
     audit: structuredClone(await audit.listAuditEvents(profileOrganization)),
   };
 }
+
+const windowsProfileRejection = {
+  code: Code.InvalidArgument,
+  rawMessage: WINDOWS_PROFILE_MESSAGE,
+};
+
+test.each([
+  { label: "an invalid name", override: { name: "Bad Name" } },
+  {
+    label: "an unspecified workload kind",
+    override: { workloadKind: WorkloadKind.UNSPECIFIED },
+  },
+  {
+    label: "a DEV_SESSION without a workspace path",
+    override: { workloadKind: WorkloadKind.DEV_SESSION },
+  },
+  {
+    label: "an agent integration on a GITHUB_JOB",
+    override: { agentIntegrationId: MOCK_IDS.claudeIntegration },
+  },
+])(
+  "reports the Windows rejection before $label on create",
+  async ({ override }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          workloadKind: WorkloadKind.GITHUB_JOB,
+          guestOs: GuestOs.WINDOWS,
+          source: { case: "baseImage", value: GuestOs.WINDOWS },
+          ...override,
+        },
+      }),
+    ).rejects.toMatchObject(windowsProfileRejection);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+  },
+);
+
+test.each([
+  { paths: ["name"], profile: { name: "Bad Name" } },
+  {
+    paths: ["workload_kind"],
+    profile: { workloadKind: WorkloadKind.GITHUB_JOB },
+  },
+  { paths: ["not_a_field"], profile: {} },
+  { paths: ["base_image"], profile: {} },
+])(
+  "reports the Windows rejection before the error of mask $paths on a legacy profile",
+  async ({ paths, profile }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+
+    await expect(
+      profiles.updateRunnerProfile({
+        organizationId: MOCK_IDS.acme,
+        runnerProfileId: MOCK_IDS.devProfile,
+        profile,
+        updateMask: { paths },
+      }),
+    ).rejects.toMatchObject(windowsProfileRejection);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+  },
+);
+
+test("reports the Windows rejection before a name error on an update into Windows", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const before = await snapshotProfiles(transport);
+
+  await expect(
+    profiles.updateRunnerProfile({
+      ...linuxProfile,
+      profile: { name: "Bad Name", guestOs: GuestOs.WINDOWS },
+      updateMask: { paths: ["name", "guest_os"] },
+    }),
+  ).rejects.toMatchObject(windowsProfileRejection);
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
+
+test("keeps the name error for a LINUX profile", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const before = await snapshotProfiles(transport);
+
+  await expect(
+    profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        workloadKind: WorkloadKind.GITHUB_JOB,
+        name: "Bad Name",
+      },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "name must be lowercase kebab-case with 1 to 40 characters",
+  });
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
 
 test.each([
   {
@@ -3242,6 +3591,13 @@ test("keeps a legacy Windows profile visible, repairable and deletable", async (
     updateMask: { paths: ["guest_os", "workspace_path", "base_image"] },
   });
   expect(repaired.profile?.guestOs).toBe(GuestOs.MACOS);
+  // Read the stored row: the update response alone does not prove the repair
+  // was saved.
+  expect((await profiles.getRunnerProfile(legacy)).profile).toMatchObject({
+    guestOs: GuestOs.MACOS,
+    workspacePath: "/work",
+    source: { case: "baseImage", value: GuestOs.MACOS },
+  });
 
   await profiles.deleteRunnerProfile(legacy);
   await expect(profiles.getRunnerProfile(legacy)).rejects.toMatchObject({
@@ -4694,17 +5050,20 @@ test("GitHub unlink ends only the installation's active requests in the queue", 
     expect(await getRequest(MOCK_IDS.endedJob)).toEqual(endedBefore);
     expect(await getRequest(unrelatedJob)).toEqual(initial.get(unrelatedJob));
 
+    // A later action marks the end of the unlink's updates, so that a trailing
+    // request update cannot go unread. The busy runner's request is already
+    // terminal, so deleting the runner publishes only a runner event.
+    await work.deleteRunner({ ...org, runnerId: MOCK_IDS.busyRunner });
     const updates: Request[] = [];
-    for (;;) {
+    const runnerIds: string[] = [];
+    while (!runnerIds.includes(MOCK_IDS.busyRunner)) {
       const { done, value } = await live.next();
       if (done) throw new Error("Expected queue updates after GitHub unlink");
-      if (
-        value.event.case === "runner" &&
-        value.event.value.runnerId === MOCK_IDS.warmRunner
-      )
-        break;
       if (value.event.case === "request") updates.push(value.event.value);
+      if (value.event.case === "runner")
+        runnerIds.push(value.event.value.runnerId);
     }
+    expect(runnerIds).toEqual([MOCK_IDS.warmRunner, MOCK_IDS.busyRunner]);
     expect(updates).toHaveLength(ended.size);
     for (const update of updates) {
       expect(update).toEqual(ended.get(update.requestId));

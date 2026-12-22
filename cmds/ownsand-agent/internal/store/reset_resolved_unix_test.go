@@ -169,3 +169,89 @@ func TestResetDirAbsentResolvedRootStaysAbsent(t *testing.T) {
 	requireAbsent(t, physicalMissing)
 	requireExists(t, decoyMarker)
 }
+
+// symlinkedRootFixture builds a state root that is a symbolic link to a
+// directory holding a sentinel file.
+func symlinkedRootFixture(t *testing.T) (root, target, marker string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target = filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker = filepath.Join(target, "sentinel")
+	if err := os.WriteFile(marker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(base, "root")
+	if err := os.Symlink(target, root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	return root, target, marker
+}
+
+func TestResetDirRejectsSymlinkedRoot(t *testing.T) {
+	t.Parallel()
+	root, target, marker := symlinkedRootFixture(t)
+	called := false
+	err := ResetDirBeforeWipe(root, func() error { called = true; return nil })
+	if err == nil {
+		t.Fatal("ResetDir accepted a symbolic link as the state root")
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reset error %v reports an absent root", err)
+	}
+	if called {
+		t.Fatal("callback ran for a symbolic link root")
+	}
+	requireExists(t, marker)
+	requireAbsent(t, filepath.Join(target, EnrollmentLockFile))
+	if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("root link changed: %v %v", info, err)
+	}
+}
+
+func TestResetDirRejectsDanglingSymlinkRoot(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(base, "missing")
+	root := filepath.Join(base, "root")
+	if err := os.Symlink(missing, root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := ResetDir(root); err == nil {
+		t.Fatal("ResetDir accepted a dangling symbolic link as the state root")
+	}
+	requireAbsent(t, missing)
+	if _, err := os.Lstat(root); err != nil {
+		t.Fatalf("root link removed: %v", err)
+	}
+}
+
+func TestResetDirRepairsDamagedLayoutInValidRoot(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "state")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A regular file where Open requires the images directory.
+	damaged := filepath.Join(root, "images")
+	if err := os.WriteFile(damaged, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetDir(root); err != nil {
+		t.Fatalf("ResetDir: %v", err)
+	}
+	requireAbsent(t, damaged)
+	requireExists(t, filepath.Join(root, EnrollmentLockFile))
+}

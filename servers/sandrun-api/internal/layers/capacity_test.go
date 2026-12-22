@@ -97,11 +97,12 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 	ctx := t.Context()
 	w.fake.SetDevices(w.osOrg,
 		&ownsandv1.Device{DeviceId: "device-0", Name: "linux-box", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE,
-			HostOs: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, EffectiveVcpuLimitCount: 16,
-			Limits:     &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 100},
+			HostOs: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, EffectiveVcpuLimitCount: 24,
+			Limits:     &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 150},
 			Allocation: &ownsandv1.DeviceAllocation{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100}},
 		&ownsandv1.Device{DeviceId: "device-1", Name: "mac-box", State: ownsandv1.DeviceState_DEVICE_STATE_OFFLINE,
-			HostOs: ownsandv1.HostOs_HOST_OS_MACOS, Arch: ownsandv1.Arch_ARCH_ARM64})
+			HostOs: ownsandv1.HostOs_HOST_OS_MACOS, Arch: ownsandv1.Arch_ARCH_ARM64,
+			Allocation: &ownsandv1.DeviceAllocation{MacosGuestCount: 2}})
 	client, _, err := w.l.Links.Client(ctx, w.org.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -134,13 +135,14 @@ func TestGetCapacityRunnerCounts(t *testing.T) {
 	work := w.env.User(w.org.Member).Work
 	want := &sandrunv1.GetCapacityResponse{Devices: []*sandrunv1.DeviceCapacity{
 		{OwnsandDeviceId: "device-0", Name: "linux-box", State: sandrunv1.DeviceState_DEVICE_STATE_ONLINE,
-			HostOs: "LINUX", Arch: "AMD64", EffectiveVcpuLimit: 16,
-			Limits:     &sandrunv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 100},
+			HostOs: "LINUX", Arch: "AMD64", EffectiveVcpuLimit: 24,
+			Limits:     &sandrunv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 500, VcpuOvercommitPercent: 150},
 			Allocation: &sandrunv1.DeviceAllocation{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100},
 			Runners:    []*sandrunv1.RunnerStateCount{{State: busy, Count: 2}}},
 		{OwnsandDeviceId: "device-1", Name: "mac-box", State: sandrunv1.DeviceState_DEVICE_STATE_OFFLINE,
-			HostOs: "MACOS", Arch: "ARM64", Limits: &sandrunv1.DeviceLimits{}, Allocation: &sandrunv1.DeviceAllocation{},
-			Runners: []*sandrunv1.RunnerStateCount{{State: waiting, Count: 1}}},
+			HostOs: "MACOS", Arch: "ARM64", Limits: &sandrunv1.DeviceLimits{},
+			Allocation: &sandrunv1.DeviceAllocation{MacosGuestCount: 2},
+			Runners:    []*sandrunv1.RunnerStateCount{{State: waiting, Count: 1}}},
 	}}
 	checkCapacity := func(t *testing.T) {
 		t.Helper()

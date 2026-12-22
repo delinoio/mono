@@ -363,6 +363,215 @@ func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
 	}
 }
 
+// setEmptyDACL gives path a present, unprotected DACL without entries.
+// SetKernelObjectSecurity stores the descriptor as written, while the
+// SetNamedSecurityInfo family adds the inherited entries of the parent. The
+// auto-inherit request keeps the list marked as inheriting; without it Windows
+// reports the empty list as protected.
+func setEmptyDACL(t *testing.T, path string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString("D:AI")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sd.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+		t.Fatal(err)
+	}
+	h, _, err := openStateEntry(path, windows.WRITE_DAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if err := windows.SetKernelObjectSecurity(h, windows.DACL_SECURITY_INFORMATION, sd); err != nil {
+		t.Fatal(err)
+	}
+	aces, protected := dacl(t, path)
+	if protected || len(aces) != 0 {
+		t.Fatalf("%s: protected %v with %d ACEs, want an empty unprotected DACL", path, protected, len(aces))
+	}
+}
+
+// openForRead opens path for reading without backup semantics, so an enabled
+// backup privilege cannot bypass the DACL.
+func openForRead(t *testing.T, path string) error {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, shareReadWrite, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return err
+	}
+	return windows.CloseHandle(h)
+}
+
+// The walk of Open repairs a trusted file or directory whose DACL is present,
+// unprotected and empty. Such a DACL denies all access, and it has no entry
+// that marks it as noncompliant. Another child keeps its allowed explicit
+// entry. The test trusts the test user in addition to SYSTEM and
+// Administrators, so it needs no elevation.
+func TestResetChildrenRepairsEmptyDACL(t *testing.T) {
+	user, _, err := processIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPrincipals(user, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.trusted = append(p.trusted, user)
+	root := t.TempDir()
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: fileAllAccess,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       inheritFlags,
+		Trustee:           trustee(user),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(root, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(root, IdentityFile)
+	directory := filepath.Join(root, "directory")
+	record := filepath.Join(directory, "record.json")
+	other := filepath.Join(root, "other.json")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{identity, record, other} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addExplicitACE(t, other, p.vmGroup, vmacl.ReadExecute, windows.NO_INHERITANCE)
+	otherBefore := securityDescriptorString(t, other)
+	setEmptyDACL(t, identity)
+	setEmptyDACL(t, directory)
+	if err := openForRead(t, identity); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("read with an empty DACL = %v, want access denied", err)
+	}
+
+	if err := resetChildren(root, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{identity, record} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != "fixture" {
+			t.Fatalf("%s after the repair = %q, %v", path, b, err)
+		}
+	}
+	for _, path := range []string{identity, directory} {
+		aces, protected := dacl(t, path)
+		if protected || len(aces) != 1 || !aces[0].inherited || aces[0].sid == nil || !aces[0].sid.Equals(user) {
+			t.Fatalf("%s: protected %v, entries %+v, want the inherited entry of the parent", path, protected, aces)
+		}
+	}
+	if after := securityDescriptorString(t, other); after != otherBefore {
+		t.Fatalf("the repair changed another child from %q to %q", otherBefore, after)
+	}
+	before := securityDescriptorString(t, identity)
+	if err := resetChildren(root, p); err != nil {
+		t.Fatal(err)
+	}
+	if after := securityDescriptorString(t, identity); after != before {
+		t.Fatalf("a second walk changed the security descriptor from %q to %q", before, after)
+	}
+}
+
+// The open for an empty DACL does not apply to an entry that denies access
+// through its entries.
+func TestResetChildKeepsAccessDeniedForOtherDACL(t *testing.T) {
+	user, _, err := processIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newPrincipals(user, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), IdentityFile)
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: windows.READ_CONTROL,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee:           trustee(user),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, _, err := openStateEntry(path, windows.READ_CONTROL); err == nil {
+		windows.CloseHandle(h)
+		t.Skip("an enabled backup privilege bypasses the DACL")
+	}
+	before := securityDescriptorString(t, path)
+	if _, err := resetChild(path, p, false); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("resetChild = %v, want access denied", err)
+	}
+	if after := securityDescriptorString(t, path); after != before {
+		t.Fatalf("resetChild changed the security descriptor from %q to %q", before, after)
+	}
+}
+
+// Open restores access to identity.json when its DACL is empty below a state
+// root that is already compliant, and another child keeps its allowed explicit
+// entry.
+func TestOpenRepairsEmptyChildDACL(t *testing.T) {
+	requireTrustedProcess(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveIdentity(&Identity{DeviceID: "d", PrivateKeySeed: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	vmGroup, err := windows.StringToSid(vmacl.GroupSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernel := s.Path(ImagesDir, "vmlinux")
+	if err := os.WriteFile(kernel, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addExplicitACE(t, kernel, vmGroup, vmacl.ReadExecute, windows.NO_INHERITANCE)
+	identity := s.Path(IdentityFile)
+	setEmptyDACL(t, identity)
+
+	for i := 0; i < 2; i++ {
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatalf("Open %d: %v", i, err)
+		}
+		if id, err := s.LoadIdentity(); err != nil || id.DeviceID != "d" {
+			t.Fatalf("Open %d: load the identity: %v", i, err)
+		}
+		aces, protected := dacl(t, identity)
+		if protected {
+			t.Errorf("Open %d: identity.json has a protected DACL", i)
+		}
+		assertOnlyTrusted(t, identity, aces)
+		for _, a := range aces {
+			if !a.inherited {
+				t.Errorf("Open %d: identity.json has an explicit ACE for %s", i, a.sid)
+			}
+		}
+		if kAces, _ := dacl(t, kernel); !hasSID(kAces, vmGroup) {
+			t.Errorf("Open %d: the kernel lost its explicit worker group entry", i)
+		}
+	}
+}
+
 // Wiping the local data recreates the subdirectories with the inherited
 // entries.
 func TestWipeLocalDataKeepsACL(t *testing.T) {
@@ -844,7 +1053,11 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 			}
 		}
 	}()
-	// stopReader ends the reader and returns its error, if any.
+	// stopReader ends the reader, waits for it to return and returns its
+	// error, if any. Every exit must pass through it or receive from
+	// readerErr: a reader that outlives the test can hold the report open
+	// while the temporary directory is removed. The wait is bounded, because
+	// readerWait bounds the lock wait of a read that is in progress.
 	stopReader := func() error {
 		close(stop)
 		return <-readerErr
@@ -859,9 +1072,8 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		}
 		t.Fatalf("reader failed before its first read: %v", err)
 	case <-deadline.C:
-		// Do not wait for the reader: it may still be inside its long read.
-		close(stop)
-		t.Fatalf("the reader made no successful read within %s", firstReadWait)
+		err := stopReader()
+		t.Fatalf("the reader made no successful read within %s (reader error: %v)", firstReadWait, err)
 	}
 	for i := 1; i <= 300; i++ {
 		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
@@ -882,9 +1094,8 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 				}
 				t.Fatalf("reader failed before it read report %d: %v", checkpoint, err)
 			case <-checkpointTimer.C:
-				// Do not wait for the reader: it may still be inside its long read.
-				close(stop)
-				t.Fatalf("the reader did not read report %d within %s", checkpoint, checkpointWait)
+				err := stopReader()
+				t.Fatalf("the reader did not read report %d within %s (reader error: %v)", checkpoint, checkpointWait, err)
 			}
 		}
 		select {
@@ -1268,5 +1479,134 @@ func TestOpenEnrollmentLockRejectsHardLink(t *testing.T) {
 	requireStatePathReason(t, err, path, StatePathMultipleLinks)
 	if b, err := os.ReadFile(target); err != nil || string(b) != "fixture" {
 		t.Fatalf("hard-link target = %q, %v", b, err)
+	}
+}
+
+func TestIsVolumeRootPath(t *testing.T) {
+	const guid = `\\?\Volume{00000000-0000-0000-0000-000000000000}`
+	for path, want := range map[string]bool{
+		`C:\`:                           true,
+		`c:/`:                           true,
+		`C:\.`:                          true,
+		`C:\state\..`:                   true,
+		`\\server\share`:                true,
+		`\\server\share\`:               true,
+		`\\?\C:\`:                       true,
+		`\\?\UNC\server\share`:          true,
+		`\\?\UNC\server\share\`:         true,
+		`//?/unc/server/share`:          true,
+		guid + `\`:                      true,
+		`C:\state`:                      false,
+		`\\server\share\state`:          false,
+		`\\?\C:\state`:                  false,
+		`\\?\UNC\server\share\state`:    false,
+		guid + `\state`:                 false,
+		filepath.Join(t.TempDir(), "s"): false,
+	} {
+		got, err := isVolumeRootPath(path)
+		if err != nil || got != want {
+			t.Errorf("isVolumeRootPath(%q) = %v, %v, want %v", path, got, err, want)
+		}
+	}
+}
+
+// The handle check catches the forms of a volume root that the path check does
+// not see. It only reads attributes, so it is safe on the real system volume.
+func TestIsVolumeRootHandle(t *testing.T) {
+	drive := os.Getenv("SystemDrive")
+	name, err := windows.UTF16PtrFromString(drive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := make([]uint16, windows.MAX_PATH)
+	if _, err := windows.QueryDosDevice(name, &device[0], uint32(len(device))); err != nil {
+		t.Fatal(err)
+	}
+	// The path check does not see a volume root in this form.
+	alias := `\\?\GLOBALROOT` + windows.UTF16ToString(device) + `\`
+	if root, err := isVolumeRootPath(alias); err != nil || root {
+		t.Fatalf("isVolumeRootPath(%q) = %v, %v, want false", alias, root, err)
+	}
+	for path, want := range map[string]bool{drive + `\`: true, alias: true, t.TempDir(): false} {
+		h, _, err := openStateEntry(path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := isVolumeRootHandle(h)
+		windows.CloseHandle(h)
+		if err != nil || got != want {
+			t.Errorf("isVolumeRootHandle(%q) = %v, %v, want %v", path, got, err, want)
+		}
+	}
+}
+
+// substDrive maps an unused drive letter to dir and returns the root of that
+// drive. It stands in for a volume root, so that a failing check can only
+// change a directory that the test owns. Never run state preparation on a real
+// volume root.
+func substDrive(t *testing.T, dir string) string {
+	t.Helper()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for letter := 'Z'; letter > 'C'; letter-- {
+		if used&(1<<(letter-'A')) != 0 {
+			continue
+		}
+		device, err := windows.UTF16PtrFromString(string(letter) + ":")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := windows.UTF16PtrFromString(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.DefineDosDevice(0, device, target); err != nil {
+			t.Fatalf("map drive %c: %v", letter, err)
+		}
+		t.Cleanup(func() {
+			if err := windows.DefineDosDevice(windows.DDD_REMOVE_DEFINITION, device, nil); err != nil {
+				t.Errorf("remove drive %c: %v", letter, err)
+			}
+		})
+		return string(letter) + `:\`
+	}
+	t.Skip("no unused drive letter")
+	return ""
+}
+
+func TestWindowsStateRejectsVolumeRoot(t *testing.T) {
+	target := t.TempDir()
+	sentinel := filepath.Join(target, IdentityFile)
+	if err := os.WriteFile(sentinel, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := securityDescriptorString(t, target)
+	root := substDrive(t, target)
+
+	requireStatePathReason(t, PrepareDir(root), root, StatePathVolumeRoot)
+	s, err := OpenForRead(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.LockImageBuild(t.Context())
+	if unlock != nil {
+		unlock()
+	}
+	requireStatePathReason(t, err, root, StatePathVolumeRoot)
+	_, err = Open(root)
+	requireStatePathReason(t, err, root, StatePathVolumeRoot)
+	requireStatePathReason(t, ResetDir(root), root, StatePathVolumeRoot)
+
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != 1 || entries[0].Name() != IdentityFile {
+		t.Fatalf("volume root entries = %v, %v", entries, err)
+	}
+	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "fixture" {
+		t.Fatalf("volume root sentinel = %q, %v", b, err)
+	}
+	if after := securityDescriptorString(t, target); before != after {
+		t.Fatal("volume root security descriptor changed")
 	}
 }

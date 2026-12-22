@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -138,6 +139,15 @@ func TestCleanupSetupFilesIgnoresDeleteExitCode(t *testing.T) {
 		if err := cleanupSetupFiles(t.Context(), discardLogger(), g.run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll); err != nil {
 			t.Fatal(err)
 		}
+		// Each delete is followed by an absence probe of the same file.
+		want := []string{
+			"probe " + cleanupScript,
+			"probe " + cleanupAnswer1, "delete " + cleanupAnswer1, "probe " + cleanupAnswer1,
+			"probe " + cleanupAnswer2, "delete " + cleanupAnswer2, "probe " + cleanupAnswer2,
+		}
+		if strings.Join(g.calls, "\n") != strings.Join(want, "\n") {
+			t.Errorf("calls = %q, want %q", g.calls, want)
+		}
 	})
 }
 
@@ -268,11 +278,13 @@ func TestCleanupSetupFilesParentDeadline(t *testing.T) {
 
 // lateGuest wraps the fake guest so that the call that matches stall takes
 // delay on the clock before it answers, like a guest result that arrives after
-// the deadline. The delay ignores the context on purpose.
-func lateGuest(g *fakeGuest, stall string, delay time.Duration, cancel context.CancelFunc) guestExec {
+// the deadline. The delay ignores the context on purpose. A non-empty after
+// limits the delay to the calls that follow that recorded call.
+func lateGuest(g *fakeGuest, after, stall string, delay time.Duration, cancel context.CancelFunc) guestExec {
 	return func(ctx context.Context, command []string) (int64, error) {
+		armed := after == "" || slices.Contains(g.calls, after)
 		code, err := g.run(ctx, command)
-		if strings.Contains(g.calls[len(g.calls)-1], stall) {
+		if armed && strings.Contains(g.calls[len(g.calls)-1], stall) {
 			if cancel != nil {
 				cancel()
 			} else {
@@ -281,6 +293,14 @@ func lateGuest(g *fakeGuest, stall string, delay time.Duration, cancel context.C
 		}
 		return code, err
 	}
+}
+
+// guestBoundary records one guest call: its answer and whether the command
+// context had ended when the call started and when it returned.
+type guestBoundary struct {
+	call                    string
+	code                    int64
+	startedEnded, doneEnded bool
 }
 
 // A guest answer that arrives after the deadline is no confirmation, even when
@@ -296,6 +316,10 @@ func TestCleanupSetupFilesLateAbsence(t *testing.T) {
 		want    []string
 		notWant string
 		wantIs  []error
+		// after is the recorded call that must precede the delayed one.
+		after string
+		// wantBoundaries, when set, is the full record of the guest calls.
+		wantBoundaries []guestBoundary
 	}{
 		{
 			name: "script probe after the cleanup deadline", stall: "probe " + cleanupScript, files: nil,
@@ -311,6 +335,13 @@ func TestCleanupSetupFilesLateAbsence(t *testing.T) {
 		},
 		{
 			name: "final probe after the cleanup deadline", stall: "probe " + cleanupAnswer1, files: []string{cleanupAnswer1},
+			after: "delete " + cleanupAnswer1,
+			wantBoundaries: []guestBoundary{
+				{call: "probe " + cleanupScript, code: setupProbeAbsent},
+				{call: "probe " + cleanupAnswer1, code: setupProbePresent},
+				{call: "delete " + cleanupAnswer1},
+				{call: "probe " + cleanupAnswer1, code: setupProbeAbsent, doneEnded: true},
+			},
 			want:    []string{"remove the answer file", cleanupAnswer1, "no confirmation within 1m0s", "after the deadline"},
 			notWant: "the build ended",
 			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
@@ -352,7 +383,17 @@ func TestCleanupSetupFilesLateAbsence(t *testing.T) {
 				if tc.cancel {
 					cancelParent = cancel
 				}
-				run := lateGuest(g, tc.stall, delay, cancelParent)
+				late := lateGuest(g, tc.after, tc.stall, delay, cancelParent)
+				var boundaries []guestBoundary
+				run := func(ctx context.Context, command []string) (int64, error) {
+					started := ctx.Err() != nil
+					code, err := late(ctx, command)
+					boundaries = append(boundaries, guestBoundary{
+						call: g.calls[len(g.calls)-1], code: code,
+						startedEnded: started, doneEnded: ctx.Err() != nil,
+					})
+					return code, err
+				}
 				err := cleanupSetupFiles(ctx, discardLogger(), run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll)
 				if err == nil {
 					t.Fatal("cleanup accepted a late result")
@@ -369,6 +410,9 @@ func TestCleanupSetupFilesLateAbsence(t *testing.T) {
 				}
 				if strings.Contains(err.Error(), tc.notWant) {
 					t.Errorf("error %q contains %q", err, tc.notWant)
+				}
+				if tc.wantBoundaries != nil && !slices.Equal(boundaries, tc.wantBoundaries) {
+					t.Errorf("guest calls = %+v, want %+v", boundaries, tc.wantBoundaries)
 				}
 			})
 		})
@@ -388,7 +432,7 @@ func (c lagContext) Deadline() (time.Time, bool) { return c.deadline, true }
 // advancingGuest wraps the fake guest so that the call that matches stall
 // advances the clock by delay before it answers.
 func advancingGuest(g *fakeGuest, stall string, delay time.Duration) guestExec {
-	return lateGuest(g, stall, delay, nil)
+	return lateGuest(g, "", stall, delay, nil)
 }
 
 // The deadline itself is expired: no command starts at it and no absence

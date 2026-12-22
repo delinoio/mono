@@ -753,8 +753,9 @@ func (r *Runtime) signalDescendants(ctx context.Context, v *vm, sig syscall.Sign
 // execGroups returns the process groups of the processes below the helper,
 // except the helper's own group. It finds the processes through their parent
 // links, so a worker that detached from the helper's process tree (a double
-// fork that the init process adopted) is not found; see the process runtime
-// entry in docs/cmds-ownsand-agent-foundation.md.
+// fork that the init process adopted) is not found. The supervisor still kills
+// such a worker when the helper ends, unless it started a new session; see the
+// process runtime entry in docs/cmds-ownsand-agent-foundation.md.
 func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 	if v.helper.pid == 0 {
 		return nil, nil

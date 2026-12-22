@@ -5,8 +5,10 @@ package billing
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -302,4 +304,106 @@ func TestStartSubscriptionRejectsANullTransaction(t *testing.T) {
 	if sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false); err != nil || sub.exists {
 		t.Fatalf("subscription = %+v, %v; want unsaved", sub, err)
 	}
+}
+
+// A new checkout saves a pending subscription, so it recomputes the link
+// statuses in its transaction with a time read after the Paddle call. A reused
+// checkout, a failed Paddle call and a rollback leave the statuses unchanged.
+func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
+	t.Parallel()
+	// blockedLink returns an account with a canceled subscription and a
+	// blocked link.
+	blockedLink := func(f *fixture) (acct, org string, blocked OrganizationStatus) {
+		acct = f.account()
+		subID := f.activate(acct)
+		f.cancelSubscription(acct, subID)
+		org = f.link(acct, "Checkout standing")
+		return acct, org, f.wantStatus(org, StatusBlocked, ReasonNoActiveSubscription)
+	}
+	suspendedNotices := func(f *fixture) int {
+		return f.count(`SELECT count(*) FROM billing_notifications WHERE kind = $1`, string(NotifyOrganizationSuspended))
+	}
+	wantUnchanged := func(f *fixture, org string, before OrganizationStatus) {
+		f.t.Helper()
+		if after := f.status(org); after.Status != StatusBlocked || after.Sequence != before.Sequence {
+			f.t.Fatalf("status = %+v, want the unchanged %+v", after, before)
+		}
+		if n := suspendedNotices(f); n != 0 {
+			f.t.Fatalf("suspended notices = %d, want 0", n)
+		}
+	}
+
+	t.Run("deadline passes during the Paddle call", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct, org, blocked := blockedLink(f)
+		due := *blocked.SuspendTime
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			f.clock.Set(due.Add(time.Second))
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"data":{"id":"txn_due","status":"draft","collection_mode":"automatic"}}`))
+		}))
+		t.Cleanup(provider.Close)
+		f.s.paddle = paddle.New(paddle.Config{BaseURL: provider.URL, APIKey: paddletest.APIKey})
+		f.clock.Set(due.Add(-time.Minute))
+
+		if id, err := f.startCheckout(acct); err != nil || id != "txn_due" {
+			t.Fatalf("start = %q, %v", id, err)
+		}
+		after := f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
+		if after.Sequence != blocked.Sequence+1 {
+			t.Fatalf("sequence = %d, want %d", after.Sequence, blocked.Sequence+1)
+		}
+		if n := suspendedNotices(f); n != 1 {
+			t.Fatalf("suspended notices = %d, want 1", n)
+		}
+	})
+
+	t.Run("reused checkout", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct, org, blocked := blockedLink(f)
+		first, err := f.startCheckout(acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.clock.Set(blocked.SuspendTime.Add(time.Second))
+		if id, err := f.startCheckout(acct); err != nil || id != first {
+			t.Fatalf("repeat start = %q, %v, want %q", id, err, first)
+		}
+		wantUnchanged(f, org, blocked)
+	})
+
+	t.Run("failed Paddle call", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct, org, blocked := blockedLink(f)
+		f.clock.Set(blocked.SuspendTime.Add(time.Second))
+		f.paddle.Fail("POST /transactions", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+		if id, err := f.startCheckout(acct); id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("start = %q, %v, want unavailable", id, err)
+		}
+		wantUnchanged(f, org, blocked)
+	})
+
+	t.Run("rolled back", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		acct, org, blocked := blockedLink(f)
+		f.clock.Set(blocked.SuspendTime.Add(time.Second))
+		rollback := errors.New("roll back")
+		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
+			if _, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct); err != nil {
+				return err
+			}
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatalf("transaction = %v, want the rollback", err)
+		}
+		wantUnchanged(f, org, blocked)
+		if n := f.checkoutRows(acct); n != 0 {
+			t.Fatalf("checkout rows = %d, want 0", n)
+		}
+	})
 }

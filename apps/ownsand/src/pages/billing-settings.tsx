@@ -48,7 +48,7 @@ import {
   formatUsdMicros,
   labels,
 } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
@@ -419,6 +419,8 @@ function LinkBillingDialog({
   const { organizationId, name } = useOrg();
   const i18n = useI18n();
   const { t, rich } = i18n;
+  // The success toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const accounts = useQuery(
     BillingService.method.listLinkableBillingAccounts,
@@ -444,7 +446,8 @@ function LinkBillingDialog({
     },
   });
   const [selected, setSelected] = useState<string | null>(null);
-  const [selectionError, setSelectionError] = useState<string>();
+  // A flag, not the translated text, so a visible error follows the language.
+  const [selectionMissing, setSelectionMissing] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const didFocusFirst = useRef(false);
   const focusedRadio = useRef<HTMLElement | null>(null);
@@ -463,7 +466,7 @@ function LinkBillingDialog({
   ) {
     setSelected(null);
   }
-  if (!open && selectionError !== undefined) setSelectionError(undefined);
+  if (!open && selectionMissing) setSelectionMissing(false);
 
   useEffect(() => {
     if (!open) didFocusFirst.current = false;
@@ -553,10 +556,12 @@ function LinkBillingDialog({
           onValueChange={(v: unknown) => {
             if (typeof v === "string") {
               setSelected(v);
-              setSelectionError(undefined);
+              setSelectionMissing(false);
             }
           }}
-          error={selectionError}
+          error={
+            selectionMissing ? t("billing.linkDialog.chooseAccount") : undefined
+          }
         >
           {options.map(({ billingAccountId, label }, index) => (
             <RadioGroupItem
@@ -583,7 +588,7 @@ function LinkBillingDialog({
       onSubmit={async (opening) => {
         if (!open || !canSubmit()) return;
         if (selectedId === undefined) {
-          setSelectionError(t("billing.linkDialog.chooseAccount"));
+          setSelectionMissing(true);
           return;
         }
         const res = await link.mutateAsync({
@@ -594,7 +599,9 @@ function LinkBillingDialog({
         // stays; only the close of a later opening is guarded.
         if (opening.isCurrent()) onOpenChange(false);
         toast.success(
-          t("billing.linkDialog.linked", { name: res.billingAccountName }),
+          latestT("billing.linkDialog.linked", {
+            name: res.billingAccountName,
+          }),
         );
       }}
     >

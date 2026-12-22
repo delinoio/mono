@@ -30,7 +30,8 @@ func writeTool(t *testing.T, name, out string) string {
 	return dir
 }
 
-func TestLookPathIn(t *testing.T) {
+// Not parallel: a subtest uses t.Chdir, which changes the process working directory.
+func TestLookPathIn(t *testing.T) { //nolint:paralleltest // Changes the process working directory.
 	tool := writeTool(t, "mytool", "x")
 	other := writeTool(t, "mytool", "y")
 	plain := t.TempDir()
@@ -130,7 +131,8 @@ func TestNewCommandResolvesBareNameWithRequestPath(t *testing.T) {
 	}
 }
 
-func TestNewCommandKeepsOSLookupWithoutRequestPath(t *testing.T) {
+// Not parallel: t.Setenv changes the PATH of the process environment.
+func TestNewCommandKeepsOSLookupWithoutRequestPath(t *testing.T) { //nolint:paralleltest // Changes the process environment.
 	tool := writeTool(t, "mytool", "x")
 	// The request PATH sets up nothing here: the helper PATH decides.
 	t.Setenv("PATH", tool)
@@ -157,7 +159,9 @@ func TestNewCommandKeepsOSLookupWithoutRequestPath(t *testing.T) {
 // TestRequestPathsOfConcurrentCommandsDoNotInterfere starts commands with
 // different request PATH values at the same time. Each must run the tool of
 // its own directory, and the helper environment must stay as it was.
-func TestRequestPathsOfConcurrentCommandsDoNotInterfere(t *testing.T) {
+//
+// Not parallel: t.Setenv changes the PATH of the process environment.
+func TestRequestPathsOfConcurrentCommandsDoNotInterfere(t *testing.T) { //nolint:paralleltest // Changes the process environment.
 	helperPath := t.TempDir()
 	t.Setenv("PATH", helperPath)
 	const n = 8
@@ -189,7 +193,8 @@ func TestRequestPathsOfConcurrentCommandsDoNotInterfere(t *testing.T) {
 	}
 }
 
-func TestExecBareNameUsesRequestPath(t *testing.T) {
+// Not parallel: t.Setenv changes the PATH of the process environment.
+func TestExecBareNameUsesRequestPath(t *testing.T) { //nolint:paralleltest // Changes the process environment.
 	tool := writeTool(t, "mytool", "from-request-path")
 	// The helper PATH holds no tool, and it must stay that way.
 	helperPath := t.TempDir()

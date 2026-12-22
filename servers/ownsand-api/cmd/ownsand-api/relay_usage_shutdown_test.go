@@ -486,29 +486,78 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 	return org, env.SessionCredential(dev), write, grant.Msg.GetGrantId()
 }
 
+// stalledPollWatchdog bounds a stalled fake poll independently of the deadline
+// under test. It is far longer than the timeouts the tests supply.
+const stalledPollWatchdog = 5 * time.Second
+
+// runStalledPoll gives run a fake poll that returns result only when its
+// context is done, as a stalled call does. If the context is still not done
+// after watchdog, the fake releases itself, cancels the parent that run
+// received so that no later poll starts, and reports released. A helper that
+// drops the deadline then fails its test instead of the package timeout.
+func runStalledPoll(parent context.Context, watchdog time.Duration, result bool,
+	run func(parent context.Context, poll func(ctx context.Context) bool) error,
+) (released bool, err error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	err = run(ctx, func(pollCtx context.Context) bool {
+		timer := time.NewTimer(watchdog)
+		defer timer.Stop()
+		select {
+		case <-pollCtx.Done():
+		case <-timer.C:
+			released = true
+			cancel()
+		}
+		return result
+	})
+	return released, err
+}
+
 func TestPollUntilDeadlineBoundsStalledPoll(t *testing.T) {
 	t.Parallel()
-	start := time.Now()
-	err := pollUntilDeadline(t.Context(), 50*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
-		<-ctx.Done() // A stalled call returns only when its context expires.
-		return false
-	})
+	released, err := runStalledPoll(t.Context(), stalledPollWatchdog, false,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			return pollUntilDeadline(parent, 50*time.Millisecond, time.Millisecond, poll)
+		})
+	if released {
+		t.Fatalf("stalled poll was not bounded: its context was not done after %s", stalledPollWatchdog)
+	}
 	if !errors.Is(err, errReadinessTimeout) {
 		t.Fatalf("err = %v, want errReadinessTimeout", err)
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("stalled poll was not bounded: took %s", elapsed)
 	}
 }
 
 func TestPollUntilDeadlineRejectsLateSuccess(t *testing.T) {
 	t.Parallel()
-	err := pollUntilDeadline(t.Context(), 30*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
-		<-ctx.Done()
-		return true // Completes after the deadline and must not be accepted.
-	})
+	// The fake succeeds only after its deadline, so it must not be accepted.
+	released, err := runStalledPoll(t.Context(), stalledPollWatchdog, true,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			return pollUntilDeadline(parent, 30*time.Millisecond, time.Millisecond, poll)
+		})
+	if released {
+		t.Fatalf("late poll was not bounded: its context was not done after %s", stalledPollWatchdog)
+	}
 	if !errors.Is(err, errReadinessTimeout) {
 		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+}
+
+// Failure control: a helper that gives its callback a context without a
+// deadline must be released by the watchdog and must stop polling.
+func TestPollUntilDeadlineFixtureReleasesDeadlineFreePoll(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	released, err := runStalledPoll(t.Context(), 50*time.Millisecond, false,
+		func(parent context.Context, poll func(context.Context) bool) error {
+			for parent.Err() == nil {
+				calls++
+				poll(context.WithoutCancel(parent))
+			}
+			return parent.Err()
+		})
+	if !released || calls != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("released = %t, calls = %d, err = %v, want true, 1 and context.Canceled", released, calls, err)
 	}
 }
 

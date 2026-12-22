@@ -817,7 +817,15 @@ describe("credentials", () => {
       });
 
       test(`keeps a unary error and raises no unhandled rejection for ${name}`, async () => {
-        const h = setup({ logger: logger as (r: LogRecord) => void });
+        const records: LogRecord[] = [];
+        const h = setup({
+          // Return the logger's own result, so that the SDK handles its
+          // rejection.
+          logger: ((r: LogRecord) => {
+            records.push(r);
+            return logger(r);
+          }) as (r: LogRecord) => void,
+        });
         h.api.unary(SandboxService, "GetSandbox", () => {
           throw new ConnectError("plain failure", Code.Internal);
         });
@@ -829,6 +837,10 @@ describe("credentials", () => {
           expect(error.code).toBe(Code.Internal);
         });
         expect(unhandled).toEqual([]);
+        const rpc = "delino.ownsand.v1.SandboxService/GetSandbox";
+        expect(
+          records.filter((r) => r.event === LogEvent.Rpc && r.rpc === rpc),
+        ).toEqual([expect.objectContaining({ code: "Internal" })]);
       });
 
       test(`keeps a stream result and raises no unhandled rejection for ${name}`, async () => {
@@ -1111,6 +1123,30 @@ describe("createSandbox", () => {
       "source.base_image is unknown",
     ],
     [
+      "a base image enum name",
+      { baseImage: "LINUX" },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a numeric string base image",
+      { baseImage: "0" },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a NaN base image",
+      { baseImage: Number.NaN },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
+      "a fractional base image",
+      { baseImage: 1.5 },
+      "source.base_image",
+      "source.base_image must be a base image enum number",
+    ],
+    [
       "an empty snapshot ID",
       { snapshotId: "" },
       "source.snapshot_id",
@@ -1158,6 +1194,18 @@ describe("createSandbox", () => {
     [
       { baseImage: undefined, snapshotId },
       { case: "snapshotId", value: snapshotId },
+    ],
+    [
+      { baseImage, snapshotId: undefined, templateId: undefined },
+      { case: "baseImage", value: baseImage },
+    ],
+    [
+      { baseImage: undefined, snapshotId, templateId: undefined },
+      { case: "snapshotId", value: snapshotId },
+    ],
+    [
+      { baseImage: undefined, snapshotId: undefined, templateId },
+      { case: "templateId", value: templateId },
     ],
   ] as const)(
     "sends source %j as the matching oneof",
