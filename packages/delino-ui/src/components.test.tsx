@@ -3121,6 +3121,60 @@ describe("Select", () => {
         expect(onValueChange).not.toHaveBeenCalled();
       });
 
+      test("shows the label of the selected row when each wrapper instance renders its own", async () => {
+        const onValueChange = rs.fn();
+        // Every mount of this wrapper gets its own `useId()`, so the hidden
+        // copy and the list render different labels.
+        function InstanceLabel(_props: { children?: React.ReactNode }) {
+          const id = React.useId();
+          return <SelectOption value="a">Rendered {id}</SelectOption>;
+        }
+        render(
+          <Select label="Choice" value="a" onValueChange={onValueChange}>
+            <InstanceLabel>
+              <SelectOption value="a">Discarded label</SelectOption>
+            </InstanceLabel>
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Choice" });
+        const closedLabel = trigger.textContent;
+
+        for (let round = 0; round < 2; round += 1) {
+          await act(async () => {
+            fireEvent.click(trigger);
+          });
+          const row = screen.getByRole("option", { selected: true });
+          expect(row.textContent).not.toBe(closedLabel);
+          expect(trigger.textContent).toBe(row.textContent);
+
+          await closeList(trigger);
+          expect(trigger.textContent).toBe(closedLabel);
+        }
+        expect(onValueChange).not.toHaveBeenCalled();
+      });
+
+      test("keeps the caller's itemToLabel while the list is open", async () => {
+        const onValueChange = rs.fn();
+        render(
+          <Select
+            label="Choice"
+            value="a"
+            itemToLabel={(value) => `Resolved ${value}`}
+            onValueChange={onValueChange}
+          >
+            <Replacement label="Rendered label">
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Replacement>
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Choice" });
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(trigger.textContent).toBe("Resolved a");
+        expect(onValueChange).not.toHaveBeenCalled();
+      });
+
       test("shows the replacement when the wrapper stops rendering its input", async () => {
         function picker(active: boolean) {
           return (
