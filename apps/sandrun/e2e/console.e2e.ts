@@ -4644,6 +4644,16 @@ describe("integrations", () => {
       await expect(
         screen.getByRole("heading", "Integrations", { level: 1 }),
       ).toBeVisible();
+      // The opener of an agent integration form is gone, so the heading takes
+      // the focus.
+      if (
+        opening.mutation === "CreateAgentIntegration" ||
+        opening.mutation === "UpdateAgentIntegration"
+      ) {
+        await expect(
+          screen.getByRole("heading", "Integrations", { level: 1 }),
+        ).toBeFocused();
+      }
       await expect(screen.getByText("acme-robotics · Active")).toBeVisible();
       await expect(screen.getByText("claude-team · Claude Code")).toBeVisible();
       await app.screenshot(`integration-member-${opening.mutation}`);
@@ -8256,6 +8266,84 @@ describe("entry URL cleanup", () => {
       await expect(screen.getByRole("combobox", "Organization")).toContainText(
         "Contoso",
       );
+    });
+  }
+});
+
+describe("focus after closing the profile and integration forms", () => {
+  /** Focuses a button inside `scope`, as Tab would. */
+  async function focusButton(
+    browser: WebFixtures["browser"],
+    name: string,
+    scope = "main",
+  ) {
+    await browser.evaluate(
+      ({ name, scope }: { name: string; scope: string }) => {
+        Array.from(document.querySelectorAll<HTMLElement>(`${scope} button`))
+          .find((button) => button.textContent === name)
+          ?.focus();
+        return null;
+      },
+      { name, scope },
+    );
+  }
+
+  for (const form of [
+    {
+      path: "profiles",
+      list: "Runner profiles",
+      create: "Create runner profile",
+      title: "Create a runner profile",
+    },
+    {
+      path: "integrations",
+      list: "Agent integrations",
+      create: "Create agent integration",
+      title: "Create an agent integration",
+    },
+  ]) {
+    test(`returns focus to the ${form.path} form opener`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${ACME}/${form.path}`);
+      const create = screen.getByRole("button", form.create);
+      await expect(create).toBeVisible();
+      const createDialog = screen.getByRole("dialog", form.title);
+
+      await focusButton(browser, form.create);
+      await browser.keyboard.press("Enter");
+      await expect(createDialog).toBeVisible();
+      await browser.keyboard.press("Escape");
+      await expect(createDialog).toBeHidden();
+      await expect(create).toBeFocused();
+      await app.screenshot(`${form.path}-create-focus-after-escape`);
+      await waitForDialogExit(browser);
+
+      const list = screen.getByRole("list", form.list);
+      const edit = list
+        .getByRole("listitem")
+        .first()
+        .getByRole("button", "Edit");
+      await focusButton(browser, "Edit", `ul[aria-label="${form.list}"]`);
+      await expect(edit).toBeFocused();
+      await browser.keyboard.press("Enter");
+      const editDialog = screen.getByRole("dialog");
+      await expect(editDialog).toBeVisible();
+      await editDialog.getByRole("button", "Cancel").tap();
+      await expect(editDialog).toBeHidden();
+      await expect(edit).toBeFocused();
+      await waitForDialogExit(browser);
+
+      await browser.keyboard.press("Enter");
+      await expect(editDialog).toBeVisible();
+      await editDialog.getByRole("button", "Save changes").tap();
+      await expect(editDialog).toBeHidden();
+      await expect(edit).toBeFocused();
+      await app.screenshot(`${form.path}-edit-focus-after-save`);
     });
   }
 });
