@@ -1105,6 +1105,33 @@ func (s *Service) pauseOrResumeCommandWait() time.Duration {
 	return s.Timing.CommandWait
 }
 
+// commandConfirmationWait is the confirmation deadline of one pause or resume
+// command.
+type commandConfirmationWait struct {
+	// expired reports whether the deadline passed.
+	expired func() bool
+	// timer receives when the deadline passed.
+	timer <-chan time.Time
+	// observe runs before the waiter looks at the result and the timer.
+	observe func()
+}
+
+// startCommandConfirmationWait starts the confirmation deadline of one command.
+// The caller runs stop when it no longer needs the wait.
+func (s *Service) startCommandConfirmationWait() (wait commandConfirmationWait, stop func()) {
+	if w := s.nextConfirmationWait.Swap(nil); w != nil {
+		return *w, func() {}
+	}
+	d := s.pauseOrResumeCommandWait()
+	deadline := time.Now().Add(d)
+	timer := time.NewTimer(d)
+	return commandConfirmationWait{
+		expired: func() bool { return !time.Now().Before(deadline) },
+		timer:   timer.C,
+		observe: func() {},
+	}, func() { timer.Stop() }
+}
+
 // pauseOrResumeSandbox pauses (pause true) or resumes an authorized sandbox
 // through its device's agent channel and waits up to the command wait for
 // the result. orgID and sandboxID must be canonical.
@@ -1160,13 +1187,24 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	if err := enqueue(); err != nil {
 		return nil, err
 	}
-	timer := time.NewTimer(s.pauseOrResumeCommandWait())
-	defer timer.Stop()
+	confirmation, stop := s.startCommandConfirmationWait()
+	defer stop()
+	// The deadline applies to the delivery of the result, not to the time at
+	// which this goroutine sees it.
+	s.Hub.Commands.LimitDelivery(cmd.CommandId, confirmation.expired)
+	confirmation.observe()
 	var res *ownsandv1.AgentCommandResult
 	select {
 	case res = <-wait:
-	case <-timer.C:
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("%s timed out: %w", rpc, errSandboxCommandUnconfirmed))
+	case <-confirmation.timer:
+		// A result that was delivered in time can be ready together with the
+		// timer. Cancel orders this read after any delivery in progress.
+		s.Hub.Commands.Cancel(cmd.CommandId)
+		select {
+		case res = <-wait:
+		default:
+			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("%s timed out: %w", rpc, errSandboxCommandUnconfirmed))
+		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-conn.Done():
