@@ -38,6 +38,7 @@ import {
   MEMBERSHIP_INVITATION_ID,
   MEMBERSHIP_INVITATION_SECRET,
 } from "./membership-invitation-fixture.ts";
+import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "./github-unlink-fixture.ts";
 import {
   MEMBER_REMOVAL_FIXTURE,
   MEMBER_SESSION_LABEL,
@@ -5022,12 +5023,13 @@ describe("integrations", () => {
     screen,
   }) => {
     await app.open("/");
-    // Keep the preloaded queries fresh throughout navigation, even on slow runs.
-    await browser.evaluate(() => {
-      const now = Date.now();
-      Date.now = () => now;
+    // Keep the warmed work lists fresh even on slow runs. The flag is read when
+    // the mock query client is created, so it must be set before the organization
+    // route opens a new document.
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
       return null;
-    });
+    }, GITHUB_UNLINK_FRESHNESS_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}`);
     const queue = screen.getByRole("table", "Waiting requests");
