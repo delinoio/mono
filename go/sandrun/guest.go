@@ -422,11 +422,20 @@ function Get-EntryAttributes($path) {
   try {
     return [System.IO.File]::GetAttributes($path)
   } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+    if ($path.Length -lt 260) { return 'absent' }
     # Windows PowerShell 5.1 can report an existing path of MAX_PATH (260) or
-    # more characters as not found. Remove this check when the guest minimum
+    # more characters as not found. The \\?\ form of a drive path has no such
+    # limit, so ask again with it. Get-FileHash still cannot open such a file,
+    # so hash mode reports it as unverified. Remove this when the guest minimum
     # is a PowerShell that supports long paths.
-    if ($path.Length -ge 260) { return 'unverified' }
-    return 'absent'
+    if ($path -notmatch '^[A-Za-z]:\\') { return 'unverified' }
+    try {
+      return [System.IO.File]::GetAttributes('\\?\' + $path.Replace([char]47, [char]92))
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+      return 'absent'
+    } catch {
+      return 'unverified'
+    }
   } catch {
     return 'unverified'
   }

@@ -960,17 +960,19 @@ func TestWindowsGuestInspectAccessDenied(t *testing.T) {
 func TestWindowsGuestInspectLongPath(t *testing.T) {
 	ws := t.TempDir()
 	segment := strings.Repeat("d", 100)
-	long := strings.Join([]string{segment, segment, segment, "file.txt"}, "/")
+	parent := strings.Join([]string{segment, segment, segment}, "/")
+	long := parent + "/file.txt"
 	writeWindowsWorkspaceFile(t, ws, long, "long")
 
-	got := runWindowsInspect(t, ws, []string{"h" + long, "emissing/" + long})
-	// A host whose PowerShell supports long paths reports the file itself.
-	if len(got) != 2 || (got[0] != "unverified" && got[0] != "file "+digestOf("long")) {
+	got := runWindowsInspect(t, ws, []string{
+		"h" + long, "e" + long, "h" + parent, "h" + parent + "/missing.txt", "emissing/" + long,
+	})
+	// A host whose PowerShell supports long paths also hashes the file.
+	if len(got) != 5 || (got[0] != "unverified" && got[0] != "file "+digestOf("long")) {
 		t.Fatalf("existing long path = %q, want unverified or its digest", got)
 	}
-	// The first missing parent is within MAX_PATH, so absence is confirmed.
-	if got[1] != "absent" {
-		t.Fatalf("missing long path = %q, want absent", got[1])
+	if want := []string{"file", "other", "absent", "absent"}; !slices.Equal(got[1:], want) {
+		t.Fatalf("long paths = %q, want %q", got[1:], want)
 	}
 }
 
