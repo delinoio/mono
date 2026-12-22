@@ -152,7 +152,14 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	resp, err := rt.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		release()
-		logFailure(rt.failureLogger, "telemetry_export_failed", err)
+		// Every error of the base transport means that no response arrived.
+		// The HTTP client wraps it in a url.Error only after this return, so
+		// classifyFailure cannot see that it is a transport failure.
+		class := classifyFailure(err)
+		if class == failureUnclassified {
+			class = failureTransport
+		}
+		logFailureClass(rt.failureLogger, "telemetry_export_failed", class)
 		return nil, err
 	}
 	if resp.StatusCode >= http.StatusBadRequest {

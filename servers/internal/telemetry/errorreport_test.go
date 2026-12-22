@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -500,6 +502,72 @@ func TestErrorReportFixtureReportsShutdownTimeout(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"msg":"telemetry_shutdown_failed"`) {
 		t.Errorf("stdout = %q, want a shutdown failure record", stdout)
+	}
+}
+
+// exportFailureClasses returns the error_class of each
+// telemetry_export_failed record in stdout.
+func exportFailureClasses(t *testing.T, stdout string) []string {
+	t.Helper()
+	var classes []string
+	for line := range strings.Lines(stdout) {
+		var record map[string]string
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record["msg"] != "telemetry_export_failed" {
+			continue
+		}
+		if record["level"] != "ERROR" || len(record) != 4 {
+			t.Errorf("failure record = %v", record)
+		}
+		classes = append(classes, record["error_class"])
+	}
+	return classes
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// TestReportClientClassifiesMissingResponses checks the class of a delivery
+// that gets an error from the base transport instead of a response.
+func TestReportClientClassifiesMissingResponses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"connection", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("secret_marker: connection refused")}, "transport"},
+		{"other", errors.New("secret_marker"), "transport"},
+		{"deadline", fmt.Errorf("secret_marker: %w", context.DeadlineExceeded), "deadline_exceeded"},
+		{"canceled", fmt.Errorf("secret_marker: %w", context.Canceled), "canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := &syncBuffer{}
+			rt := &reportTransport{
+				base:          roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err }),
+				delivery:      t.Context(),
+				failureLogger: slog.New(slog.NewJSONHandler(out, nil)),
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://endpoint.invalid/api/42/envelope/", nil)
+			resp, err := rt.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if !errors.Is(err, tc.err) {
+				t.Errorf("error = %v, want the error of the base transport", err)
+			}
+			stdout := out.String()
+			if got := exportFailureClasses(t, stdout); !slices.Equal(got, []string{tc.want}) {
+				t.Errorf("failure classes = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(stdout, "secret_marker") || strings.Contains(stdout, "endpoint.invalid") {
+				t.Errorf("stdout contains error or endpoint details: %s", stdout)
+			}
+		})
 	}
 }
 
