@@ -210,7 +210,15 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
           (result) => result.sandbox,
           () => undefined,
         );
-      if (current?.state === SandboxState.DELETING) return;
+      // An offline device reports a pending delete as `UNREACHABLE`, with
+      // `DELETING` as the last known state.
+      if (
+        current?.state === SandboxState.DELETING ||
+        (current?.state === SandboxState.UNREACHABLE &&
+          current.lastKnownState === SandboxState.DELETING)
+      ) {
+        return;
+      }
       if (current && sandboxEnded(current)) {
         // The delete took effect, so refresh what the normal success path
         // refreshes. The 10 s query staleness would otherwise keep a list that
