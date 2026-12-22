@@ -438,6 +438,26 @@ describe("languages", () => {
         }
         await expect(browser).toHaveURL(destination);
         await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+
+        if (width === 769) {
+          // Closing the medium popup unmounts the focused link. Focus must
+          // land on the header trigger of the destination page, and the next
+          // Tab must reach the next control in the normal focus order.
+          const destinationNavigation = screen.getByRole(
+            "button",
+            "Navigation menu",
+            { exact: true },
+          );
+          await expect(destinationNavigation).toBeFocused();
+          await expect(destinationNavigation).toHaveAttribute(
+            "aria-expanded",
+            "false",
+          );
+          await browser.keyboard.press("Tab");
+          await expect(
+            screen.getByRole("link", "Read the docs", { exact: true }),
+          ).toBeFocused();
+        }
       });
     }
   }

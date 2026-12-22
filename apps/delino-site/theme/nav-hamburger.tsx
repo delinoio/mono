@@ -233,6 +233,11 @@ function MediumNav({ label }: { label: string }) {
               : null;
           if (!link || opensAnotherContext(event.nativeEvent, link)) return;
           setOpen(false);
+          // Closing makes the popup inert and unmounts the focused link, so
+          // keyboard focus would fall to the document body. Enter on a link
+          // clicks it with `detail` 0, so move focus to the trigger, which
+          // stays mounted across the same-tab route change.
+          if (event.detail === 0) trigger.current?.focus();
         }}
       >
         <div className="rp-nav-hamburger__md__hover-group">
