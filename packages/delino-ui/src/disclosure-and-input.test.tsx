@@ -111,6 +111,21 @@ function describedByIds(container: HTMLElement) {
 }
 
 /**
+ * Asserts that the control itself references the description. A reference on
+ * a wrapper element names the same id and does not describe the control.
+ */
+function expectInputReferencesDescription(
+  input: Element | null,
+  description: Element | null,
+) {
+  expect(input).not.toBeNull();
+  expect(description?.id).toBeTruthy();
+  expect(input?.getAttribute("aria-describedby")?.split(" ")).toContain(
+    description?.id,
+  );
+}
+
+/**
  * Asserts that an empty description leaves one empty, hidden description
  * element and no `aria-describedby` id without a matching element.
  */
@@ -1977,7 +1992,7 @@ describe("Slider", () => {
       const element = container.querySelector(".dui-text-field-description");
       expect(element?.hasAttribute("hidden")).toBe(false);
       expect(element?.textContent).toBe(String(description));
-      expect(describedByIds(container)).toContain(element?.id);
+      expectInputReferencesDescription(screen.getByRole("slider"), element);
       unmount();
     }
   });
@@ -2975,7 +2990,7 @@ describe("NumberInput", () => {
       const element = container.querySelector(".dui-text-field-description");
       expect(element?.textContent).toBe(String(description));
       expect(element?.hasAttribute("hidden")).toBe(false);
-      expect(describedByIds(container)).toContain(element?.id);
+      expectInputReferencesDescription(screen.getByRole("textbox"), element);
       unmount();
     }
   });
@@ -3051,17 +3066,24 @@ describe("PasswordInput", () => {
 
   test("puts a caller aria-label and aria-labelledby on the input, not the root", async () => {
     const { container } = render(
-      <PasswordInput
-        label="Password"
-        aria-label="Pass code"
-        aria-labelledby="x"
-      />,
+      <>
+        <span id="x">Caller label target</span>
+        <PasswordInput
+          label="Password"
+          aria-label="Pass code"
+          aria-labelledby="x"
+        />
+      </>,
     );
     await act(async () => {});
 
     const input = container.querySelector("input");
     expect(input?.getAttribute("aria-label")).toBe("Pass code");
-    expect(input?.getAttribute("aria-labelledby")).toContain("x");
+    // The SDK may append its own label ID, so require "x" as a whole
+    // whitespace-delimited token instead of a substring such as "x-other".
+    expect(input?.getAttribute("aria-labelledby")?.split(/\s+/)).toContain("x");
+    // A password input has no textbox role, so resolve it by its label text.
+    expect(screen.getByLabelText(/Caller label target/)).toBe(input);
     const root = container.querySelector("[data-slot=password-input]");
     expect(root?.hasAttribute("aria-label")).toBe(false);
     expect(root?.hasAttribute("aria-labelledby")).toBe(false);
@@ -3121,7 +3143,11 @@ describe("PasswordInput", () => {
 
       const element = container.querySelector(".dui-text-field-description");
       expect(element?.textContent).toBe(String(description));
-      expect(describedByIds(container)).toContain(element?.id);
+      expect(element?.hasAttribute("hidden")).toBe(false);
+      expectInputReferencesDescription(
+        container.querySelector("input.dui-password-input-control"),
+        element,
+      );
       unmount();
     }
   });
