@@ -597,7 +597,7 @@ func TestForwardDeadlinePerServer(t *testing.T) {
 		for i, s := range servers {
 			addrs[i] = s.addr
 		}
-		f := newDNSForwarder(context.Background(), func() []string { return addrs }, slog.New(slog.DiscardHandler))
+		f := newDNSForwarder(context.Background(), func() []string { return addrs }, slog.New(slog.DiscardHandler), flowLimits{})
 		q, ok := parseForwardedQuery(packQuery(t, 7, "big.test.", typeCAA, 0))
 		if !ok {
 			t.Fatal("the query is not forwarded")

@@ -104,6 +104,19 @@ const (
 	defaultMaxUDPFlows = 256
 )
 
+// Default limits of the gateway DNS forwarding of one sandbox network (see
+// dnsforward.go), with the values of the Linux forwarder. Each forwarded UDP
+// query holds one upstream socket and each gateway DNS TCP connection holds a
+// server goroutine and, while it forwards a query, one upstream socket.
+const (
+	defaultMaxDNSQueries = netpolicy.DefaultDNSMaxUDPQueries
+	defaultMaxDNSConns   = netpolicy.DefaultDNSMaxTCPConns
+	// defaultDNSWriteTimeout bounds one reply write on a gateway DNS TCP
+	// connection, so a guest that does not read cannot keep its connection
+	// slot.
+	defaultDNSWriteTimeout = 5 * time.Second
+)
+
 // flowRejectLogInterval is the minimum time between two rejection log
 // records of one transport. Rejections in between only increase the count
 // that the next record reports.
@@ -238,6 +251,12 @@ type flowLimits struct {
 	tcpHalfCloseIdle time.Duration
 	// linkWrite bounds the send of one frame to the guest link.
 	linkWrite time.Duration
+	// maxDNSQueries and maxDNSConns limit the forwarded UDP queries and the
+	// TCP connections of the gateway DNS service, apart from the flows.
+	maxDNSQueries int
+	maxDNSConns   int
+	// dnsWrite bounds one reply write on a gateway DNS TCP connection.
+	dnsWrite time.Duration
 }
 
 func (l flowLimits) withDefaults() flowLimits {
@@ -255,6 +274,15 @@ func (l flowLimits) withDefaults() flowLimits {
 	}
 	if l.linkWrite <= 0 {
 		l.linkWrite = guestLinkWriteTimeout
+	}
+	if l.maxDNSQueries <= 0 {
+		l.maxDNSQueries = defaultMaxDNSQueries
+	}
+	if l.maxDNSConns <= 0 {
+		l.maxDNSConns = defaultMaxDNSConns
+	}
+	if l.dnsWrite <= 0 {
+		l.dnsWrite = defaultDNSWriteTimeout
 	}
 	return l
 }
@@ -284,13 +312,15 @@ type flowSlots struct {
 // payload. The clock is injected so tests can drive the log interval.
 type flowLimiter struct {
 	logger *slog.Logger
-	now    func() time.Time
-	mu     sync.Mutex
-	slots  map[Transport]*flowSlots
+	// rejectMessage is the message of the rejection log record.
+	rejectMessage string
+	now           func() time.Time
+	mu            sync.Mutex
+	slots         map[Transport]*flowSlots
 }
 
 func newFlowLimiter(logger *slog.Logger, limits flowLimits, now func() time.Time) *flowLimiter {
-	return &flowLimiter{logger: logger, now: now, slots: map[Transport]*flowSlots{
+	return &flowLimiter{logger: logger, rejectMessage: "sandbox network stack at capacity; rejected flows", now: now, slots: map[Transport]*flowSlots{
 		TransportTCP: {limit: limits.maxTCPConns},
 		TransportUDP: {limit: limits.maxUDPFlows},
 	}}
@@ -335,7 +365,7 @@ func (l *flowLimiter) reject(t Transport, limit int) {
 	s.logged = true
 	s.last = now
 	l.mu.Unlock()
-	l.logger.Warn("sandbox network stack at capacity; rejected flows",
+	l.logger.Warn(l.rejectMessage,
 		slog.String("transport", string(t)),
 		slog.Int("rejected", count),
 		slog.Int("limit", limit))
@@ -548,7 +578,7 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 		nameservers = hostNameservers
 	}
 	if nameservers != nil {
-		n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger)
+		n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger, n.opts.limits)
 		udpConn = &forwardPacketConn{PacketConn: udpLn, forwarder: n.dnsFwd}
 		tcpListener = &forwardListener{Listener: tcpLn, forwarder: n.dnsFwd}
 	}
