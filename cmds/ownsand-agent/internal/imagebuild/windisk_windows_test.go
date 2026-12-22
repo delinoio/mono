@@ -13,9 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -423,6 +426,23 @@ func TestRunToolStartedReportsProcessStart(t *testing.T) {
 	}
 }
 
+// onDriveLetterContention calls contended each time a wait for the drive-letter
+// mutex in this process times out, which proves that another owner holds it.
+// contended runs on the goroutine of the waiter. Call this function only while
+// no partition call runs in this process.
+func onDriveLetterContention(t *testing.T, contended func()) {
+	t.Helper()
+	old := waitForDriveLetterMutex
+	waitForDriveLetterMutex = func(mutex windows.Handle, milliseconds uint32) (uint32, error) {
+		result, err := windows.WaitForSingleObject(mutex, milliseconds)
+		if err == nil && result == uint32(windows.WAIT_TIMEOUT) {
+			contended()
+		}
+		return result, err
+	}
+	t.Cleanup(func() { waitForDriveLetterMutex = old })
+}
+
 func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 	setDiskpartShutdownInterval(t, time.Millisecond)
 	for _, tc := range []struct {
@@ -439,7 +459,13 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDriveLetterMutexHolder$", "-test.v")
+			// os.Args[0] can be relative to the directory of the parent, and
+			// Windows resolves a relative path against cmd.Dir.
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestDriveLetterMutexHolder$", "-test.v")
 			cmd.Dir = holderScratch
 			cmd.Env = append(os.Environ(), driveLetterHolderEnv+"="+name,
 				driveLetterHolderFailure+"="+strconv.FormatBool(tc.failHolder))
@@ -478,8 +504,16 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 				}
 			}
 
+			// Cancel the first waiter only after it found the mutex held, so
+			// its context cannot end before the attempt.
 			waiter := &attachedDisk{number: 43}
-			waitCtx, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+			waitCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			var canceledContended atomic.Bool
+			onDriveLetterContention(t, func() {
+				canceledContended.Store(true)
+				stop()
+			})
 			err = waiter.partitionWith(waitCtx, waiterScratch, name, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
 				return 0, nil
@@ -487,16 +521,25 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 				t.Error("canceled waiter started DiskPart")
 				return "", false, nil
 			})
-			stop()
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("canceled waiter error = %v, want deadline exceeded", err)
+			if !canceledContended.Load() {
+				t.Fatalf("canceled waiter returned %v without finding the mutex held", err)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled waiter error = %v, want canceled", err)
 			}
 
+			contended := make(chan struct{})
+			var closeContended sync.Once
+			onDriveLetterContention(t, func() { closeContended.Do(func() { close(contended) }) })
+			var released atomic.Bool
 			waiterDone := make(chan struct{})
 			var waiterErr error
 			go func() {
 				defer close(waiterDone)
 				waiterErr = waiter.partitionWith(ctx, waiterScratch, name, func() (uint32, error) {
+					if !released.Load() {
+						t.Error("waiter read the drive mask before the holder was released")
+					}
 					_, err := os.Stat(filepath.Join(holderScratch, "assigned"))
 					if errors.Is(err, os.ErrNotExist) {
 						return 0, nil
@@ -515,11 +558,15 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 				cancel()
 				<-waiterDone
 			}()
+			const contentionTimeout = 10 * time.Second
 			select {
+			case <-contended:
 			case <-waiterDone:
 				t.Fatalf("waiter returned while the holder was still in DiskPart: %v", waiterErr)
-			case <-time.After(150 * time.Millisecond):
+			case <-time.After(contentionTimeout):
+				t.Fatalf("waiter did not find the mutex held within %v", contentionTimeout)
 			}
+			released.Store(true)
 			if _, err := stdin.Write([]byte{1}); err != nil {
 				t.Fatal(err)
 			}
