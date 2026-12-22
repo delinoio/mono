@@ -1385,6 +1385,24 @@ func TestExecRequestPath(t *testing.T) {
 			run(t, tool, map[string]string{"PathExt": ".COM;.EXE"}, inheritedCom)
 			run(t, tool, map[string]string{"PathExt": ".EXE;.COM"}, inheritedTool)
 		})
+		t.Run("request PATHEXT without extensions", func(t *testing.T) {
+			// The process PATHEXT is .EXE, so a second lookup by os/exec
+			// would reject the selected file or replace it with a sibling.
+			const name = tool + "-extensionless"
+			dir := t.TempDir()
+			extensionless := install(dir, name)
+			env := map[string]string{pathKey: dir, "PATHEXT": ";"}
+			t.Run("without sibling", func(t *testing.T) {
+				run(t, name, env, extensionless)
+			})
+			sibling := install(dir, name+suffix)
+			t.Run("with sibling", func(t *testing.T) {
+				run(t, name, env, extensionless)
+			})
+			t.Run("request PATHEXT selects the sibling", func(t *testing.T) {
+				run(t, name, map[string]string{pathKey: dir, "PATHEXT": ".EXE"}, sibling)
+			})
+		})
 		t.Run("request PATHEXT aliases", func(t *testing.T) {
 			const wantPathExt = ".COM;.EXE"
 			_, childPathExt := run(t, tool, map[string]string{
