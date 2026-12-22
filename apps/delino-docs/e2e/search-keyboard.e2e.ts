@@ -355,39 +355,113 @@ describe("search keyboard", () => {
         };
       });
 
+    // The popup that the combobox controls, with the roles that assistive
+    // technology reads between it and the active result.
+    const readPopup = () =>
+      browser.evaluate(() => {
+        const input = document.querySelector("dialog input");
+        const popupId = input?.getAttribute("aria-controls") ?? null;
+        const popup = popupId ? document.getElementById(popupId) : null;
+        const activeId = input?.getAttribute("aria-activedescendant") ?? null;
+        const options = Array.from(
+          popup?.querySelectorAll('[role="option"]') ?? [],
+        );
+        return {
+          inputRole: input?.getAttribute("role") ?? null,
+          // A combobox without aria-haspopup announces a listbox popup.
+          hasPopup: input?.getAttribute("aria-haspopup") ?? null,
+          controls: popupId,
+          popupRole: popup?.getAttribute("role") ?? null,
+          optionCount: options.length,
+          selected: options
+            .filter((o) => o.getAttribute("aria-selected") === "true")
+            .map((o) => o.id),
+          unselectedCount: options.filter(
+            (o) => o.getAttribute("aria-selected") === "false",
+          ).length,
+          activeIsOption: options.some((o) => o.id === activeId),
+          tabbableOptions: options.filter(
+            (o) => (o as HTMLElement).tabIndex >= 0,
+          ).length,
+          listMarkupRoles: Array.from(
+            popup?.querySelectorAll("ul, li") ?? [],
+            (element) => element.getAttribute("role"),
+          ),
+        };
+      });
+    const listbox = screen.getByRole("listbox", "Search", { exact: true });
+
+    const expectListboxWithSelection = async (
+      id: string | null,
+      resultCount: number,
+    ) => {
+      const popup = await readPopup();
+      expect(popup.inputRole).toBe("combobox");
+      expect(popup.hasPopup).toBeNull();
+      expect(popup.popupRole).toBe("listbox");
+      expect(popup.activeIsOption).toBe(true);
+      expect(popup.optionCount).toBe(resultCount);
+      expect(popup.selected).toEqual([id]);
+      expect(popup.unselectedCount).toBe(resultCount - 1);
+      expect(popup.tabbableOptions).toBe(0);
+      expect(popup.listMarkupRoles.length).toBeGreaterThan(0);
+      expect(
+        popup.listMarkupRoles.filter((role) => role !== "presentation"),
+      ).toEqual([]);
+    };
+    const expectNoPopup = async () => {
+      await expect(textbox).toHaveAttribute("aria-expanded", "false");
+      await expect(listbox).not.toBeVisible();
+      const popup = await readPopup();
+      expect(popup.controls).toBeNull();
+      expect((await readActive()).id).toBeNull();
+    };
+
     await textbox.fill("placeholder");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await expect(textbox).toHaveAttribute("aria-expanded", "true");
+    await expect(listbox).toBeVisible();
     const first = await readActive();
     expect(first.id).not.toBeNull();
     expect(first.isCurrentLink).toBe(true);
     expect(first.tag).toBe("A");
     expect(first.focusInInput).toBe(true);
     expect(first.resultCount).toBeGreaterThan(1);
+    await expectListboxWithSelection(first.id, first.resultCount);
 
     await browser.keyboard.press("ArrowDown");
     const second = await readActive();
     expect(second.isCurrentLink).toBe(true);
     expect(second.id).not.toBe(first.id);
     expect(second.focusInInput).toBe(true);
+    await expectListboxWithSelection(second.id, second.resultCount);
 
     await browser.keyboard.press("ArrowUp");
     expect((await readActive()).id).toBe(first.id);
+    await expectListboxWithSelection(first.id, first.resultCount);
 
     await browser.keyboard.press("ArrowDown");
     const selected = await readActive();
     if (typeof selected.href !== "string") throw new Error("Missing href");
 
     await textbox.fill("unmatched-search-keyboard-value");
-    await expect(textbox).toHaveAttribute("aria-expanded", "false");
-    expect((await readActive()).id).toBeNull();
+    await expect(browser.locator(".rp-no-search-result")).toBeVisible();
+    await expectNoPopup();
 
     await textbox.fill("placeholder");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await browser.keyboard.press("ArrowDown");
     await textbox.fill("");
-    await expect(textbox).toHaveAttribute("aria-expanded", "false");
-    expect((await readActive()).id).toBeNull();
+    await expectNoPopup();
+
+    await textbox.fill("placeholder");
+    await expect(listbox).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(textbox).not.toBeVisible();
+    await expect(listbox).not.toBeVisible();
+    await pressSearchShortcut(browser);
+    await expect(textbox).toBeFocused();
+    await expectNoPopup();
 
     await textbox.fill("placeholder");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
