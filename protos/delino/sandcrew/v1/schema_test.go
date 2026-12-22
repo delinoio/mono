@@ -37,18 +37,53 @@ func TestEnumsHaveUnspecifiedZeroValue(t *testing.T) {
 	}
 }
 
-// Every BridgeEvent case round-trips through protobuf JSON as one line.
-func TestBridgeEventCasesRoundTripThroughJSON(t *testing.T) {
-	oneof := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
-	fields := oneof.Fields()
+// eventCase is one BridgeEvent payload that the round-trip tests check.
+type eventCase struct {
+	name  string
+	field protoreflect.FieldDescriptor
+	value protoreflect.Value
+}
+
+// bridgeEventCases returns one populated case for every BridgeEvent field, plus
+// cases for the nested content variants that populate does not select.
+func bridgeEventCases() []eventCase {
+	fields := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event").Fields()
+	var cases []eventCase
 	for i := 0; i < fields.Len(); i++ {
 		field := fields.Get(i)
-		t.Run(string(field.Name()), func(t *testing.T) {
+		value := (&sandcrewv1.BridgeEvent{}).ProtoReflect().NewField(field)
+		populate(value.Message())
+		cases = append(cases, eventCase{name: string(field.Name()), field: field, value: value})
+	}
+
+	resourceLink := &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_ResourceLink{ResourceLink: &sandcrewv1.ResourceLink{
+		Uri:         "file:///workspace/README.md",
+		Name:        "README.md",
+		Title:       "Read me",
+		Description: "Project overview",
+		MimeType:    "text/markdown",
+		Size:        proto.Int64(42),
+	}}}
+	diff := &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Diff{Diff: &sandcrewv1.Diff{
+		Path:    "/workspace/main.go",
+		OldText: proto.String("package old\n"),
+		NewText: "package main\n",
+	}}}
+	nested := func(name string, field protoreflect.Name, payload proto.Message) eventCase {
+		return eventCase{name: name, field: fields.ByName(field), value: protoreflect.ValueOfMessage(payload.ProtoReflect())}
+	}
+	return append(cases,
+		nested("agent_message_chunk_resource_link", "agent_message_chunk", &sandcrewv1.ContentChunk{Content: resourceLink}),
+		nested("tool_call_diff", "tool_call", &sandcrewv1.ToolCall{ToolCallId: "call-1", Content: []*sandcrewv1.ToolCallContent{diff}}),
+	)
+}
+
+// Every BridgeEvent case round-trips through protobuf JSON as one line.
+func TestBridgeEventCasesRoundTripThroughJSON(t *testing.T) {
+	for _, tc := range bridgeEventCases() {
+		t.Run(tc.name, func(t *testing.T) {
 			event := &sandcrewv1.BridgeEvent{Sequence: 7, LogEndOffset: 99, Time: timestamppb.Now()}
-			message := event.ProtoReflect()
-			value := message.NewField(field)
-			populate(value.Message())
-			message.Set(field, value)
+			event.ProtoReflect().Set(tc.field, tc.value)
 
 			line, err := protojson.Marshal(event)
 			if err != nil {
@@ -96,7 +131,7 @@ func TestBridgeInputCasesRoundTripThroughJSON(t *testing.T) {
 }
 
 // populate sets the first case of each oneof and every other scalar field of
-// message to a nonzero value, so a round trip covers every field.
+// message to a nonzero value. It does not select the other oneof cases.
 func populate(message protoreflect.Message) {
 	fields := message.Descriptor().Fields()
 	for i := 0; i < fields.Len(); i++ {
@@ -277,19 +312,15 @@ func TestTranscriptEventHasNoCredentialUpdate(t *testing.T) {
 // is BridgeEvent field 3 and TranscriptEvent field 2, so a binary round trip
 // does not carry the timestamp over.
 func TestBridgeEventCasePayloadsDecodeAsTranscriptEvents(t *testing.T) {
-	oneof := (&sandcrewv1.BridgeEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
-	fields := oneof.Fields()
-	for i := 0; i < fields.Len(); i++ {
-		field := fields.Get(i)
+	for _, tc := range bridgeEventCases() {
+		field := tc.field
 		if field.Name() == "credential_update" {
 			continue
 		}
-		t.Run(string(field.Name()), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			event := &sandcrewv1.BridgeEvent{Sequence: 7, Time: &timestamppb.Timestamp{Seconds: 1_700_000_000, Nanos: 500}}
 			message := event.ProtoReflect()
-			value := message.NewField(field)
-			populate(value.Message())
-			message.Set(field, value)
+			message.Set(field, tc.value)
 			wire, err := proto.Marshal(event)
 			if err != nil {
 				t.Fatalf("marshal: %v", err)
