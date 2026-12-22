@@ -8,6 +8,9 @@ patchedDependencies:
   '@logto/browser@3.1.2':
     hash: 53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46
     path: patches/@logto__browser@3.1.2.patch
+  '@logto/client@3.2.2':
+    hash: 273fb878f23791737e9f748c0de0ec81b0610ee30f1f4973fdbee3dd6af4f451
+    path: patches/@logto__client@3.2.2.patch
   '@logto/react@4.1.3':
     hash: 807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173
     path: patches/@logto__react@4.1.3.patch
@@ -4183,11 +4186,11 @@ snapshots:
 
   '@logto/browser@3.1.2(patch_hash=53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46)':
     dependencies:
-      '@logto/client': 3.2.2
+      '@logto/client': 3.2.2(patch_hash=273fb878f23791737e9f748c0de0ec81b0610ee30f1f4973fdbee3dd6af4f451)
       '@silverhand/essentials': 2.9.3
       js-base64: 3.9.7
 
-  '@logto/client@3.2.2':
+  '@logto/client@3.2.2(patch_hash=273fb878f23791737e9f748c0de0ec81b0610ee30f1f4973fdbee3dd6af4f451)':
     dependencies:
       '@logto/js': 6.1.2
       '@silverhand/essentials': 2.9.3

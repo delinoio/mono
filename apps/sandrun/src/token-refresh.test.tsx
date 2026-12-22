@@ -58,6 +58,8 @@ enum TokenEndpoint {
   StructuredServerError = "structured-server-error",
   /** The provider answers 429 with an OAuth error body. */
   StructuredRateLimit = "structured-rate-limit",
+  /** The provider answers 500 with an `{error}` body, which has no `code`. */
+  OAuthServerError = "oauth-server-error",
 }
 
 const realFetch = globalThis.fetch;
@@ -117,6 +119,11 @@ beforeEach(() => {
           return Response.json(
             { code: "rate_limit.exceeded", message: "slow down" },
             { status: 429 },
+          );
+        case TokenEndpoint.OAuthServerError:
+          return Response.json(
+            { error: "server_error", error_description: "try again later" },
+            { status: 500 },
           );
         case TokenEndpoint.InvalidGrant:
           return Response.json(
@@ -220,6 +227,10 @@ describe("access token refresh failures", () => {
       name: "a structured provider rate limit",
       outage: TokenEndpoint.StructuredRateLimit,
     },
+    {
+      name: "an OAuth-style provider server error",
+      outage: TokenEndpoint.OAuthServerError,
+    },
   ])(
     "retries $name as a transient failure and recovers without a sign-in",
     async ({ outage }) => {
@@ -247,14 +258,20 @@ describe("access token refresh failures", () => {
     TEST_TIMEOUT,
   );
 
-  test(
-    "keeps the loaded page and offers a retry when a later refresh fails",
-    async () => {
+  test.each([
+    { name: "a network outage", outage: TokenEndpoint.NetworkOutage },
+    {
+      name: "an OAuth-style provider server error",
+      outage: TokenEndpoint.OAuthServerError,
+    },
+  ])(
+    "keeps the loaded page and offers a retry after $name in a later refresh",
+    async ({ outage }) => {
       restoreLogtoSession();
       renderConsole();
       await screen.findByText(ORGANIZATION_NAME, {}, RETRY_WAIT);
 
-      tokenEndpoint = TokenEndpoint.NetworkOutage;
+      tokenEndpoint = outage;
       void queryClient.refetchQueries();
 
       const notice = await screen.findByText(
