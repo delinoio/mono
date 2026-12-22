@@ -12,8 +12,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -110,16 +112,60 @@ type outcome struct {
 	took   time.Duration
 }
 
+// connectCode returns the Connect error code of a response body, or "" for a
+// body without one. It fails the test when the body cannot be read completely.
 func connectCode(t *testing.T, body io.Reader) string {
 	t.Helper()
-	data, _ := io.ReadAll(body)
+	code, err := readConnectCode(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+// readConnectCode reads a whole response body and returns its Connect error
+// code. A read error is returned before the body is interpreted: a partial body
+// can be empty, like a success, or look like a complete Connect error.
+func readConnectCode(body io.Reader) (string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", fmt.Errorf("read the response body after %d bytes: %w", len(data), err)
+	}
 	var e struct {
 		Code string `json:"code"`
 	}
 	if len(data) > 0 && json.Unmarshal(data, &e) != nil {
-		t.Fatalf("response body is not a Connect error: %q", data)
+		return "", fmt.Errorf("response body is not a Connect error: %q", data)
 	}
-	return e.Code
+	return e.Code, nil
+}
+
+// TestConnectCode checks that the response body reader of both transport
+// helpers rejects a body that fails to read, and reads complete bodies.
+func TestConnectCode(t *testing.T) {
+	t.Parallel()
+	const errorBody = `{"code":"deadline_exceeded"}`
+	failed := func(prefix string) io.Reader {
+		return io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(io.ErrUnexpectedEOF))
+	}
+	for _, tc := range []struct {
+		name    string
+		body    io.Reader
+		code    string
+		wantErr error
+	}{
+		{name: "complete success", body: strings.NewReader("")},
+		{name: "complete error", body: strings.NewReader(errorBody), code: "deadline_exceeded"},
+		{name: "failure before the first byte", body: failed(""), wantErr: io.ErrUnexpectedEOF},
+		{name: "failure after a complete-looking error", body: failed(errorBody), wantErr: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, err := readConnectCode(tc.body)
+			if !errors.Is(err, tc.wantErr) || code != tc.code {
+				t.Fatalf("readConnectCode = %q, %v; want %q, %v", code, err, tc.code, tc.wantErr)
+			}
+		})
+	}
 }
 
 // requestBody returns an encoded request message.
