@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -208,14 +209,16 @@ type succeedingAfterCreateClient struct {
 	ownsandv1connect.SandboxServiceClient
 	failures int
 
-	mu   sync.Mutex
-	keys []string
+	mu     sync.Mutex
+	keys   []string
+	labels []map[string]string
 }
 
 func (f *succeedingAfterCreateClient) CreateSandbox(_ context.Context, req *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = append(f.keys, req.Msg.GetIdempotencyKey())
+	f.labels = append(f.labels, maps.Clone(req.Msg.GetLabels()))
 	if len(f.keys) <= f.failures {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("test control plane unavailable"))
 	}
@@ -445,8 +448,9 @@ func TestCreateSandboxRejectsInvalidUTF8LabelWithoutRPC(t *testing.T) {
 }
 
 // TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery checks that valid
-// Unicode labels, including a literal U+FFFD, still reach the control plane
-// and that a lost response is still retried with one key.
+// Unicode labels, including a literal U+FFFD, reach the control plane
+// unchanged on both attempts and that a lost response is still retried with
+// one key.
 func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
 	t.Parallel()
 	// The fake clock keeps a scheduler pause from spending the retry window
@@ -456,7 +460,10 @@ func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
 		f := &succeedingAfterCreateClient{failures: 1}
 		c.sandboxes = f
 		p := validParams()
-		p.Labels = map[string]string{"ké�": "v\U0001F600�"}
+		want := map[string]string{"ké�": "v\U0001F600�"}
+		// A separate copy goes to the SDK, so that a change to the caller's map
+		// cannot also change the expected labels.
+		p.Labels = maps.Clone(want)
 		if sb, err := c.CreateSandbox(context.Background(), p); err != nil || sb == nil {
 			t.Fatalf("CreateSandbox returned %v, %v; want a sandbox", sb, err)
 		}
@@ -464,6 +471,11 @@ func TestCreateSandboxKeepsValidUnicodeLabelsAndRecovery(t *testing.T) {
 		defer f.mu.Unlock()
 		if len(f.keys) != 2 || f.keys[0] != f.keys[1] {
 			t.Fatalf("keys %q, want 2 attempts with one idempotency key", f.keys)
+		}
+		for i, got := range f.labels {
+			if !maps.Equal(got, want) {
+				t.Errorf("attempt %d labels %q, want %q", i+1, got, want)
+			}
 		}
 	})
 }
