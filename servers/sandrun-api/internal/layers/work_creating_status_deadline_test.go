@@ -23,6 +23,13 @@ import (
 // CREATING runner. The read ends at the smaller of the per-call limit and the
 // remaining startup time. A stall that ends at the per-call limit leaves the
 // runner eligible for another read, and only the startup deadline fails it.
+//
+// The fixture checks that the read has a deadline that is not later than the
+// bound, and not how much time remains when the hook runs: a scheduler pause
+// between the driver assigning the deadline and the hook running shortens the
+// remaining time, and that must not fail the test. The work package tests
+// (TestStartupSandboxStatusReadBounds) check the exact per-call limit and the
+// remaining startup time under a synthetic clock.
 func TestCreatingStatusReadDeadline(t *testing.T) {
 	t.Parallel()
 	timing := testenv.FastWorkTiming()
@@ -31,7 +38,8 @@ func TestCreatingStatusReadDeadline(t *testing.T) {
 		// elapsedAtCreate is the startup time that has passed when the
 		// sandbox is stored.
 		elapsedAtCreate time.Duration
-		// wantDeadline is the upper bound of the first read's deadline.
+		// wantDeadline is the upper bound of the time that remains until the
+		// deadline of the first read, measured when the hook runs.
 		wantDeadline time.Duration
 		wantTimeout  bool
 	}{
@@ -42,17 +50,19 @@ func TestCreatingStatusReadDeadline(t *testing.T) {
 			t.Parallel()
 			fake := ownsandfake.New()
 			var reads atomic.Int32
-			firstDeadline := make(chan time.Duration, 1)
+			// firstDeadline carries the time that remained until the deadline of the
+			// first read when the hook ran, and whether the read had a deadline.
+			type observedDeadline struct {
+				remaining time.Duration
+				ok        bool
+			}
+			firstDeadline := make(chan observedDeadline, 1)
 			provider := hookedStatusFactory{Fake: fake, status: func(ctx context.Context, get func() (*ownsandv1.Sandbox, error)) (*ownsandv1.Sandbox, error) {
 				if reads.Add(1) > 1 {
 					return get()
 				}
 				at, ok := ctx.Deadline()
-				if !ok {
-					firstDeadline <- -1
-				} else {
-					firstDeadline <- time.Until(at)
-				}
+				firstDeadline <- observedDeadline{remaining: time.Until(at), ok: ok}
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}}
@@ -72,13 +82,14 @@ func TestCreatingStatusReadDeadline(t *testing.T) {
 
 			select {
 			case got := <-firstDeadline:
-				if got <= 0 || got > tc.wantDeadline {
-					t.Fatalf("first status read deadline = %v, want within (0, %v]", got, tc.wantDeadline)
+				if !got.ok {
+					t.Fatal("first status read has no deadline")
 				}
-				// A fresh runner is bounded by the per-call limit, not by the
-				// 30-minute startup time: its deadline is close to the limit.
-				if tc.wantDeadline == timing.CreateTimeout && got < timing.CreateTimeout/2 {
-					t.Fatalf("first status read deadline = %v, want about %v", got, timing.CreateTimeout)
+				// Only an upper bound is stable. The remaining time may already be
+				// zero or negative when a pause delays the hook, and the lifecycle
+				// assertions below still decide the outcome.
+				if got.remaining > tc.wantDeadline {
+					t.Fatalf("first status read deadline = %v away, want at most %v", got.remaining, tc.wantDeadline)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("no status read for the CREATING runner")

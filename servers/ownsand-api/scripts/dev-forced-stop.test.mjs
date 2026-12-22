@@ -34,6 +34,18 @@ const WaitTimeout = 45_000;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The owned stop control of every fake process: it leaves once the scratch root
+// of its launcher fixture (the parent of MARKER_DIR) is removed, which the
+// fixture teardown does. The teardown therefore never signals a recorded PID,
+// whose number may belong to an unrelated process by then. The self-exit bound
+// stays above `Timeout` and ends a fake process whose teardown never ran.
+const FixtureSelfExitMs = 120_000;
+const fixtureWatch = `const scratchRoot = process.getBuiltinModule("node:path").dirname(process.env.MARKER_DIR);
+const selfExitAt = Date.now() + ${FixtureSelfExitMs};
+setInterval(() => {
+  if (!process.getBuiltinModule("node:fs").existsSync(scratchRoot) || Date.now() > selfExitAt) process.exit(3);
+}, 100);`;
+
 // An address-in-use error confirms that a listener holds the port.
 function portInUse(port) {
   return new Promise((resolve, reject) => {
@@ -96,7 +108,8 @@ function parentOf(pid, options) {
 //   ignore-term SIGTERM is ignored; SIGINT and SIGQUIT end the server.
 //   child       like drain, and the server runs a descendant that also lives
 //               until it is killed and reports its pid.
-// SIGQUIT ends the server at once like the Go runtime does.
+// SIGQUIT ends the server at once like the Go runtime does. In every mode the
+// server and its descendant also leave through `fixtureWatch`.
 const fakeServer = `#!/bin/sh
 exec "$FIXTURE_NODE" - <<'SERVER_JS'
 const net = process.getBuiltinModule("node:net");
@@ -104,6 +117,7 @@ const { spawn } = process.getBuiltinModule("node:child_process");
 const mode = process.env.FAKE_MODE || "drain";
 const counts = { SIGINT: 0, SIGTERM: 0, SIGQUIT: 0 };
 const log = (event) => console.log(JSON.stringify(event));
+${fixtureWatch}
 for (const signal of Object.keys(counts)) {
   process.on(signal, () => {
     counts[signal] += 1;
@@ -121,7 +135,7 @@ for (const signal of Object.keys(counts)) {
 }
 let descendant = null;
 if (mode === "child") {
-  descendant = spawn("sleep", ["300"], { stdio: "ignore" });
+  descendant = spawn(process.execPath, ["-e", ${JSON.stringify(fixtureWatch)}], { stdio: "ignore" });
   descendant.unref();
 }
 const listener = net.createServer().listen(0, "127.0.0.1", () => {
@@ -134,6 +148,7 @@ SERVER_JS
 // The fake build reports readiness after both processes install handlers.
 // Its descendant records forwarded signals and stays alive. The direct
 // build can ignore SIGTERM, wait for permission to exit, or exit immediately.
+// Both also leave through `fixtureWatch`.
 const fakeBuild = `import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
@@ -143,6 +158,7 @@ const isDescendant = process.argv[2] === "descendant";
 const report = (record) => writeFileSync(1, JSON.stringify(record) + "\\n");
 const mode = process.env.FAKE_BUILD_STOP;
 let canExit = false;
+${fixtureWatch}
 for (const signal of ["SIGINT", "SIGTERM", "SIGQUIT"]) {
   process.on(signal, () => {
     report({ event: isDescendant ? "descendant_signal" : "build_signal", signal });
@@ -152,7 +168,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGQUIT"]) {
 }
 if (isDescendant) {
   process.send("ready");
-  setInterval(() => {}, 1000);
 } else {
   const child = spawn(process.execPath, [process.argv[1], "descendant"], {
     stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -276,9 +291,9 @@ if (process.argv[1] === ${JSON.stringify(launcher)} &&
 // before anything else can fail. A setup failure after the root exists (for
 // example a failed `mkdir`) must neither leak the root nor hide the original
 // error, so the cleanup is registered first. Once the launcher has started,
-// `scratch.run` is set and the cleanup stops everything it recorded before it
-// removes the root; removing the root first would leave live processes that
-// use it. The removal runs even when stopping throws.
+// `scratch.run` is set and the cleanup stops the launcher before it removes the
+// root; the removal then ends the fake processes. It runs even when stopping
+// throws.
 function createScratch(t, { mkdir = mkdirSync } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
   const scratch = {
@@ -289,7 +304,7 @@ function createScratch(t, { mkdir = mkdirSync } = {}) {
   };
   t.after(() => {
     try {
-      if (scratch.run) stopAll(scratch.run);
+      if (scratch.run) stopLauncher(scratch.run);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -359,27 +374,27 @@ function startLauncher(t, { env = {}, holdGraceFor, traceCleanup } = {}) {
   return run;
 }
 
-// Kills everything that a test recorded (the supervisor leads the group of its
-// child, so its group kill ends both), then the launcher's group. Cleanup after
-// a failed test must leave no process or listening port behind. Only pids that
-// the test recorded while their processes were alive are used, never a parent
-// looked up now: the parent of an orphan is init.
-function stopAll(run) {
-  for (const pid of run.pids) {
-    for (const target of [-pid, pid]) {
-      if (!(pid > 1)) continue;
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
-  }
-  try {
-    process.kill(-run.child.pid, "SIGKILL");
-  } catch {
-    // The launcher's group is already gone.
-  }
+// Stops the launcher through its child handle, which does nothing after the
+// launcher has exited. The launcher is the only member of its group. The death
+// of the launcher makes each supervisor stop its phase, and the removal of the
+// scratch root ends a fake process that is left (`fixtureWatch`), so a
+// supervisor whose child has ended exits too. The recorded pids are
+// observations for assertions only and are never signal targets.
+function stopLauncher(run) {
+  run.child.kill("SIGKILL");
+}
+
+// Observes the supervisor of the phase as the parent of `pid` and records it.
+// A missing observation (no such process) or init (an orphan) is no supervisor:
+// it fails the test and is never recorded. `observe` is replaceable for tests.
+function recordSupervisor(run, pid, observe = parentOf) {
+  const parent = observe(pid);
+  assert.ok(
+    Number.isInteger(parent) && parent > 1,
+    `no supervisor observed for pid ${pid}: ${parent}`,
+  );
+  run.supervisor = parent;
+  run.pids.add(parent);
 }
 
 async function waitFor(run, predicate, what, timeout = WaitTimeout) {
@@ -471,8 +486,7 @@ async function waitServer(run) {
   run.port = Number(server.addr.split(":")[1]);
   run.pids.add(server.pid);
   if (server.descendant) run.pids.add(server.descendant);
-  run.supervisor = parentOf(server.pid);
-  run.pids.add(run.supervisor);
+  recordSupervisor(run, server.pid);
   return server;
 }
 
@@ -487,8 +501,7 @@ async function waitBuild(run) {
   const [{ pid, descendant }] = events(run.stdout, "build_ready");
   const pids = { go: pid, descendant };
   for (const pid of Object.values(pids)) run.pids.add(pid);
-  run.supervisor = parentOf(pids.go);
-  run.pids.add(run.supervisor);
+  recordSupervisor(run, pids.go);
   return pids;
 }
 
@@ -582,31 +595,17 @@ test(
       holdGraceFor: "build",
       env: { FAKE_PHASE: "build", FAKE_BUILD_STOP: "ignore-term" },
     });
-    // Independent of stopAll and of run.pids: the aim is a setup that fails
-    // before waitBuild registers any pid, so only this test knows them.
-    const owned = new Set();
-    t.after(() => {
-      for (const pid of owned) {
-        for (const target of [-pid, pid]) {
-          try {
-            process.kill(target, "SIGKILL");
-          } catch {
-            // Already gone.
-          }
-        }
-      }
-    });
     // Read the readiness record without registering it, as a setup does that
-    // fails before waitBuild finishes.
+    // fails before waitBuild finishes. The fixture teardown needs no pid.
     await waitFor(
       run,
       () => events(run.stdout, "build_ready").length > 0,
       "the build",
     );
     const [{ pid: go, descendant }] = events(run.stdout, "build_ready");
-    const supervisor = parentOf(go);
-    for (const pid of [go, descendant, supervisor]) owned.add(pid);
     assert.equal(run.pids.size, 0);
+    const supervisor = parentOf(go);
+    assert.ok(supervisor > 1, "no supervisor observed for the build");
 
     // A forced stop of the task: the supervisor arms its escalation timer
     // and the preload holds it.
@@ -624,14 +623,20 @@ test(
       "a process stopped before the teardown",
     );
 
-    // The fixture teardown removes the directory without a release file.
-    rmSync(run.tmp, { recursive: true, force: true });
+    // Remove the marker directory, which the held timer watches, without a
+    // release file. The scratch root stays, so the fake build does not leave
+    // on its own and only the released escalation can end the group.
+    rmSync(run.markerDir, { recursive: true, force: true });
     await waitGone(
       run,
       [go, descendant, supervisor],
-      "the build group to end after the fixture directory is removed",
+      "the build group to end after the marker directory is removed",
       15_000,
     );
+    await run.closed;
+    assert.deepEqual(events(run.stderr, "fixture_escalation"), [
+      { event: "fixture_escalation", pid: -supervisor, signal: "SIGKILL" },
+    ]);
   },
 );
 
@@ -1052,6 +1057,83 @@ test(
     );
   },
 );
+
+// Stand-ins for a launched fixture: the handle records the signals that the
+// teardown sends through it, and every `process.kill` is a failure.
+for (const [name, observe, recorded] of [
+  // A normal teardown after processes that already ended.
+  ["disappeared processes", () => 4243, [4242, 4243]],
+  // Early failures of the setup.
+  [
+    "a failed process probe",
+    () => {
+      throw new Error("injected ps failure");
+    },
+    [4242],
+  ],
+  ["a missing parent", () => null, [4242]],
+  ["an orphan's parent", () => 1, [4242]],
+]) {
+  test(`teardown after ${name} signals only through the launcher handle`, (t) => {
+    const kill = t.mock.method(process, "kill", () => {
+      throw new Error("teardown must not signal a recorded PID");
+    });
+    const cleanups = [];
+    const scratch = createScratch({
+      after: (callback) => cleanups.push(callback),
+    });
+    const child = { pid: 4241, kill: t.mock.fn() };
+    const run = { child, pids: new Set([4242]) };
+    scratch.run = run;
+    if (recorded.length > 1) {
+      recordSupervisor(run, 4242, observe);
+    } else {
+      assert.throws(() => recordSupervisor(run, 4242, observe));
+      assert.equal(run.supervisor, undefined);
+    }
+    assert.deepEqual([...run.pids], recorded);
+
+    for (const cleanup of cleanups) cleanup();
+
+    assert.deepEqual(
+      child.kill.mock.calls.map((call) => call.arguments),
+      [["SIGKILL"]],
+    );
+    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(existsSync(scratch.tmp), false, "scratch root leaked");
+  });
+}
+
+for (const phase of ["server", "build"]) {
+  test(
+    `removing the scratch root ends the ${phase} fixture processes without a signal`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const run = startLauncher(t, {
+        env: { FAKE_PHASE: phase, FAKE_MODE: "child" },
+      });
+      let all;
+      if (phase === "server") {
+        const server = await waitServer(run);
+        all = [server.pid, server.descendant, run.supervisor];
+      } else {
+        const build = await waitBuild(run);
+        all = [build.go, build.descendant, run.supervisor];
+      }
+
+      rmSync(run.tmp, { recursive: true, force: true });
+
+      // The fake server or build leaves with status 3, which the launcher
+      // reports as its own.
+      await waitGone(run, all, `the ${phase} fixture processes to leave`);
+      assert.deepEqual(await run.exited, { code: 3, signal: null });
+      await run.closed;
+      if (phase === "server") {
+        assert.equal(await portInUse(run.port), false, "a listener survived");
+      }
+    },
+  );
+}
 
 test(
   "a failed fixture setup removes the scratch root and keeps the original error",

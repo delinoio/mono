@@ -3,14 +3,18 @@
 package hcsrt_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -76,4 +80,64 @@ func checkVMDirAbsentWith(lstat func(string) (os.FileInfo, error), vmsDir, sandb
 	default:
 		return fmt.Errorf("cannot prove that the VM directory of sandbox %s is gone: %w", sandboxID, err)
 	}
+}
+
+// cleanupReporter is the part of testing.TB that closeRuntimeAtCleanup uses,
+// so that a test can observe what the cleanup reports.
+type cleanupReporter interface {
+	Helper()
+	Cleanup(func())
+	Errorf(format string, args ...any)
+}
+
+// closeRuntimeAtCleanup closes a fixture runtime when the test ends and fails
+// the test when the close fails. Close stops and removes every VM that the
+// test left, so its error can be the only report of a VM or a directory that
+// stays on the host. An error from a cleanup is also reported after a Fatal.
+func closeRuntimeAtCleanup(t cleanupReporter, rt io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := rt.Close(); err != nil {
+			t.Errorf("close the runtime: %v", err)
+		}
+	})
+}
+
+// checkOutboundWindowsCreate asks rt to create an OUTBOUND Windows sandbox and
+// returns nil only when the runtime rejects the network mode and leaves no VM
+// directory. It asks the runtime and not the sandbox manager, because the
+// manager reports the same FAILED_PRECONDITION message for every
+// unsupported-runtime failure.
+func checkOutboundWindowsCreate(ctx context.Context, rt vmruntime.Runtime, vmsDir string, resources *ownsandv1.Resources) error {
+	id, err := uuidv7.NewString()
+	if err != nil {
+		return err
+	}
+	vm, err := rt.Create(ctx, vmruntime.Spec{
+		SandboxID:   id,
+		GuestOS:     ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+		NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND,
+		Resources:   resources,
+		Dir:         filepath.Join(vmsDir, id),
+	})
+	if err := checkOutboundWindowsRejection(vm, err); err != nil {
+		return err
+	}
+	return checkVMDirAbsent(vmsDir, id)
+}
+
+// checkOutboundWindowsRejection returns nil only when a create returned no VM
+// and the network-mode rejection of the Hyper-V runtime. The runtime returns
+// that error before it loads the Host Compute Service. Other failures also wrap
+// ErrUnsupported (the host architecture, the disk size or a missing Host
+// Compute Service), so the whole message must match.
+func checkOutboundWindowsRejection(vm vmruntime.VM, err error) error {
+	if vm != nil {
+		return fmt.Errorf("create returned a VM for an OUTBOUND Windows sandbox (error %v)", err)
+	}
+	want := vmruntime.ErrUnsupported.Error() + ": Windows sandboxes run only with network mode NONE in this version"
+	if !errors.Is(err, vmruntime.ErrUnsupported) || err.Error() != want {
+		return fmt.Errorf("create error %v, want the network-mode rejection %q", err, want)
+	}
+	return nil
 }

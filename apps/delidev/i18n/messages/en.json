@@ -1,5 +1,6 @@
 {
   "app.language": "Language",
+  "app.languageFailed": "The language could not be loaded. Try again.",
   "appInfo.loading": "Loading app details…",
   "appInfo.browser": "Running in a browser. Start the app with Tauri to see the runtime.",
   "appInfo.failed": "Could not load app details: {message}",

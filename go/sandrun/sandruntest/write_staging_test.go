@@ -190,6 +190,7 @@ func TestWriteDevSessionFileIgnoresModeOnWindows(t *testing.T) {
 
 	s := New()
 	t.Cleanup(s.Close)
+	s.AllowWindowsGuests = true
 	org := s.AddOrganization("write test").GetOrganizationId()
 	workspace := t.TempDir()
 	profile := s.AddDevSessionProfile(org, "write", sandrunv1.GuestOs_GUEST_OS_WINDOWS, workspace)

@@ -9,6 +9,7 @@ import {
   AlertDialogTrigger as AlertDialogTriggerPart,
 } from "@ui-sdk/react/alert-dialog";
 import type * as React from "react";
+import { backdropIn } from "./backdrop-portal.tsx";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
 import {
@@ -89,7 +90,10 @@ export function AlertDialogContent({
   const focus = usePanelInitialFocus(initialFocus, ref, { alert: true });
   return (
     <>
-      <AlertDialogBackdrop className="dui-dialog-backdrop" />
+      <AlertDialogBackdrop
+        className="dui-dialog-backdrop"
+        render={backdropIn(props.container)}
+      />
       <PanelAutoFocusContext value={PanelAutoFocus.Deferred}>
         <AlertDialogContentPart
           className={mergeClassName("dui-dialog-content", className)}

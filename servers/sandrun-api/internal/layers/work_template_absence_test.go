@@ -5,7 +5,6 @@ package layers_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -21,39 +20,55 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
-// templateLookupErrorProvider replaces the template lookup result with a
-// scripted error once armed. Profile creation also looks the template up and
-// must see the fake's real answer, so the error starts only after the profile
-// exists.
-type templateLookupErrorProvider struct {
+// templateLookupScenarioProvider installs a test case's template lookup answer
+// as soon as the profile-creation lookup has its real answer from the fake.
+// Creation must see the valid setup template. The profile commits only after
+// that lookup returns, and a warm dispatcher pass can start right at the commit,
+// so every dispatcher lookup sees the scenario answer: a scripted error, or the
+// fake's own answer after onSetupLookup changed the fake.
+type templateLookupScenarioProvider struct {
 	*ownsandfake.Fake
-	armed atomic.Bool
-	mu    sync.Mutex
-	err   error
+	err error
+	// onSetupLookup runs after the first lookup. Set it before the profile is
+	// created.
+	onSetupLookup func()
+	lookups       atomic.Int64
+	// scenarioLookups counts the later lookups that returned the scripted
+	// error or a confirmed absence.
+	scenarioLookups atomic.Int64
 }
 
-func (p *templateLookupErrorProvider) New(orgID, key string) (ownsandclient.Client, error) {
+func (p *templateLookupScenarioProvider) New(orgID, key string) (ownsandclient.Client, error) {
 	client, err := p.Fake.New(orgID, key)
 	if err != nil {
 		return nil, err
 	}
-	return &templateLookupErrorClient{Client: client, provider: p}, nil
+	return &templateLookupScenarioClient{Client: client, provider: p}, nil
 }
 
-type templateLookupErrorClient struct {
+type templateLookupScenarioClient struct {
 	ownsandclient.Client
-	provider *templateLookupErrorProvider
+	provider *templateLookupScenarioProvider
 }
 
-func (c *templateLookupErrorClient) TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error) {
+func (c *templateLookupScenarioClient) TemplateGuestOS(ctx context.Context, templateID string) (ownsandv1.GuestOs, error) {
 	p := c.provider
-	p.mu.Lock()
-	err := p.err
-	p.mu.Unlock()
-	if p.armed.Load() && err != nil {
-		return ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, err
+	if p.lookups.Add(1) == 1 {
+		guest, err := c.Client.TemplateGuestOS(ctx, templateID)
+		if p.onSetupLookup != nil {
+			p.onSetupLookup()
+		}
+		return guest, err
 	}
-	return c.Client.TemplateGuestOS(ctx, templateID)
+	if p.err != nil {
+		p.scenarioLookups.Add(1)
+		return ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, p.err
+	}
+	guest, err := c.Client.TemplateGuestOS(ctx, templateID)
+	if ownsandclient.TemplateConfirmedMissing(err) {
+		p.scenarioLookups.Add(1)
+	}
+	return guest, err
 }
 
 func runnerRowCount(t *testing.T, w *workWorld, profileID string) int {
@@ -77,8 +92,8 @@ func TestTemplateLookupAbsenceConfirmation(t *testing.T) {
 		name string
 		// lookupErr is the scripted lookup error, or nil for the fake's answer.
 		lookupErr error
-		// removeTemplate removes the template from the fake after profile
-		// creation, so the fake answers with a wire not_found.
+		// removeTemplate removes the template from the fake after the
+		// profile-creation lookup, so the fake answers with a wire not_found.
 		removeTemplate bool
 		guest          sandrunv1.GuestOs
 		warm           int32
@@ -100,7 +115,7 @@ func TestTemplateLookupAbsenceConfirmation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fake := ownsandfake.New()
-			provider := &templateLookupErrorProvider{Fake: fake, err: tc.lookupErr}
+			provider := &templateLookupScenarioProvider{Fake: fake, err: tc.lookupErr}
 			// Windows guests are off in production rules until OwnSand supports
 			// Windows with OUTBOUND networking.
 			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, DevSessionTiming: devsession.Timing{}, WindowsGuests: true})
@@ -115,15 +130,23 @@ func TestTemplateLookupAbsenceConfirmation(t *testing.T) {
 				fake.SetTemplate(w.osOrg, template, profile.OwnSandGuestOS(tc.guest))
 				p.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: template}
 			}
-			profileID := w.createProfile(t, p)
 			if tc.removeTemplate {
-				fake.Update(w.osOrg, func(o *ownsandfake.Org) { clear(o.Templates) })
+				provider.onSetupLookup = func() {
+					fake.Update(w.osOrg, func(o *ownsandfake.Org) { clear(o.Templates) })
+				}
 			}
-			provider.armed.Store(true)
+			profileID := w.createProfile(t, p)
 
 			var sessionID string
 			if tc.warm == 0 {
 				sessionID = w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+			}
+
+			// A warm case has no session request that starts dispatch after the
+			// setup, so observe a dispatcher lookup that got the scenario answer
+			// before looking at what dispatch created.
+			if tc.warm > 0 {
+				eventually(t, "dispatch looks up the template", func() bool { return provider.scenarioLookups.Load() >= 1 })
 			}
 
 			if tc.wantCreate {

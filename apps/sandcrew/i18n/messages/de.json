@@ -154,7 +154,7 @@
   "credentials.value": "Wert",
   "credentials.showValue": "Wert anzeigen",
   "session.endedWithReason": "Beendet: {reason}",
-  "session.scheduledDeletion": "Wird am {time} gelöscht, sofern die Sitzung nicht fortgesetzt wird",
+  "session.scheduledDeletion": "Die Sandbox wird am {time} gelöscht, sofern die Sitzung nicht fortgesetzt wird. Die Sitzung endet dann, aber ihr Eigentümer kann den Chatverlauf weiterhin lesen.",
   "chat.unsupportedContent": "Die Konsole kann diesen Inhalt nicht anzeigen",
   "chat.originalContent": "Originalinhalt",
   "chat.footnotes.label": "Fußnoten",

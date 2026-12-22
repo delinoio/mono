@@ -216,8 +216,15 @@ test("keeps the route and Forward entry when removal completes just after unmoun
     .poll(() => browser.evaluate(() => window.deviceRemovalFixture.completed))
     .toBe(1);
   const result = await browser.evaluate(() => {
-    const { requests, invalidated, latePushes } = window.deviceRemovalFixture;
-    return { requests, latePushes, invalidated: [...invalidated].sort() };
+    const fixture = window.deviceRemovalFixture;
+    const { requests, latePushes } = fixture;
+    return {
+      requests,
+      latePushes,
+      invalidated: [...fixture.invalidated].sort(),
+      seededLists: [...fixture.seededLists].sort(),
+      invalidatedLists: [...fixture.invalidatedLists].sort(),
+    };
   });
   expect(result.latePushes).toEqual([]);
   expect(result.requests).toBe(1);
@@ -228,9 +235,23 @@ test("keeps the route and Forward entry when removal completes just after unmoun
       SnapshotService.typeName,
     ].sort(),
   );
+  expect(result.seededLists).toEqual([
+    "sandboxes",
+    "snapshots:management",
+    "snapshots:picker",
+    "templates:management",
+    "templates:picker",
+  ]);
+  expect(result.invalidatedLists).toEqual(result.seededLists);
   await expect(browser).toHaveURL(sandboxes);
   await expect(dialog).toHaveCount(0);
   await expect(screen.getByRole("heading", "Sandboxes")).toBeVisible();
+  // The mounted page reuses the seeded entry instead of creating another one.
+  expect(
+    await browser.evaluate(() =>
+      window.deviceRemovalFixture.sandboxListCount(),
+    ),
+  ).toBe(1);
   await app.screenshot("sandboxes-after-device-removal");
 
   await browser.evaluate(() => {

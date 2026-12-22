@@ -25,7 +25,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Kind of a DataFrame payload. Each value names exactly one payload field.
+// Kind of a DataFrame payload. Each value other than
+// DATA_FRAME_KIND_UNSPECIFIED names exactly one payload field.
+// DATA_FRAME_KIND_UNSPECIFIED has no payload field.
 type DataFrameKind int32
 
 const (
@@ -1356,7 +1358,10 @@ type WriteFileFinish struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Total file size. The written ranges must cover exactly [0, size_bytes).
 	SizeBytes int64 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	// File mode bits, for example 0644. Ignored on Windows guests.
+	// File mode bits, for example 0644. The value must be at most 07777 for
+	// every guest, including Windows guests; a larger value is invalid. A valid
+	// value affects permissions only where the guest applies the mode. Windows
+	// guests ignore it.
 	Mode          uint32 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1518,12 +1523,18 @@ func (x *WriteFileRequest) GetFinish() *WriteFileFinish {
 type WriteFileResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	WriteId string                 `protobuf:"bytes,1,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
-	// Offset and length of the chunk that this call wrote.
+	// Offset and length of the acknowledged chunk. A retry of a finish for the
+	// same write_id within the retention window returns the original
+	// acknowledgement, so these fields then repeat the range of the original
+	// finish call.
 	Offset int64 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	Length int64 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
-	// True when the call finished the write and renamed the file into place.
+	// True when the write finished: the file was renamed into place and the
+	// publication succeeded for the write_id. A matching finish retry within the
+	// retention window returns the original acknowledgement, including the final
+	// size_bytes, without writing or publishing again.
 	Finished bool `protobuf:"varint,4,opt,name=finished,proto3" json:"finished,omitempty"`
-	// Set when finished is true.
+	// Final file size. Set when finished is true.
 	SizeBytes     int64 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -279,55 +280,171 @@ func TestObserveTerminalFrameLeavesOtherStreamsActive(t *testing.T) {
 	}
 }
 
-// startPausedRelay starts an in-memory FakeRelay whose reader pauses on its
-// first receive, before the frame is admitted, and returns once the pause is in
-// effect. The reader then holds the open and request frames back at the
-// admission gate. Cleanup closes the receive side, resumes the reads and waits
-// for the reader to exit, so a test that returns before ResumeReads does not
-// leak the reader.
-func startPausedRelay(t *testing.T) (r *FakeRelay, open, request *ownsandv1.DataFrame, requests chan *ownsandv1.DataFrame) {
-	t.Helper()
+// pausedReaderLimit bounds each wait of the paused relay fixture.
+const pausedReaderLimit = 10 * time.Second
 
-	r = newObserveRelay()
-	open = datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamOpen{GrantId: "grant"})
-	request = datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecRequest{})
-	queue := []*ownsandv1.DataFrame{open, request}
-	end := make(chan struct{})
-	t.Cleanup(func() {
-		close(end)
-		// The reader waits at the admission gate while reads are paused and
-		// cannot see end until it passes the gate.
-		r.ResumeReads()
-		select {
-		case <-r.Closed():
-		case <-time.After(10 * time.Second):
-			t.Error("the fake relay reader did not exit after cleanup")
-		}
-	})
-	requests = make(chan *ownsandv1.DataFrame, 4)
-	r.OnRequest = func(_ *RelayStream, f *ownsandv1.DataFrame) { requests <- f }
+// pausedRelay is an in-memory FakeRelay whose reader pauses on its first
+// receive, before the frame is admitted. The reader then holds the open and
+// request frames back at the admission gate.
+type pausedRelay struct {
+	r             *FakeRelay
+	open, request *ownsandv1.DataFrame
+	requests      chan *ownsandv1.DataFrame
+
+	// paused is closed when the pause of the first receive is in effect, and
+	// end is closed when stop ends the receive side.
+	paused, end chan struct{}
+
+	// mu orders the pause of the hook against stop: after stop set stopped,
+	// no pause can start, so stop's ResumeReads cannot be undone.
+	mu       sync.Mutex
+	stopped  bool
+	stopOnce sync.Once
+	stopErr  error
+}
+
+// newPausedRelay starts the reader. A non-nil beforeFirst runs in the first
+// receive, before it returns a frame, so a test can withhold or delay the
+// readiness of the fixture; it must return once end is closed. A non-nil error
+// from it ends the receive side.
+func newPausedRelay(beforeFirst func(end <-chan struct{}) error) *pausedRelay {
+	p := &pausedRelay{
+		r:        newObserveRelay(),
+		open:     datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamOpen{GrantId: "grant"}),
+		request:  datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecRequest{}),
+		requests: make(chan *ownsandv1.DataFrame, 4),
+		paused:   make(chan struct{}),
+		end:      make(chan struct{}),
+	}
+	p.r.OnRequest = func(_ *RelayStream, f *ownsandv1.DataFrame) { p.requests <- f }
 
 	// The hook pauses on the first receive only: the frame was already read
 	// from the connection but is not admitted yet.
 	var once sync.Once
-	paused := make(chan struct{})
-	r.afterReceive = func() {
+	p.r.afterReceive = func() {
 		once.Do(func() {
-			r.PauseReads()
-			close(paused)
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.stopped {
+				return
+			}
+			p.r.PauseReads()
+			close(p.paused)
 		})
 	}
-	go r.read(func() (*ownsandv1.ConnectResponse, error) {
+	queue := []*ownsandv1.DataFrame{p.open, p.request}
+	go p.r.read(func() (*ownsandv1.ConnectResponse, error) {
+		if beforeFirst != nil {
+			wait := beforeFirst
+			beforeFirst = nil
+			if err := wait(p.end); err != nil {
+				return nil, err
+			}
+		}
 		if len(queue) == 0 {
-			<-end
+			<-p.end
 			return nil, errors.New("receive stopped")
 		}
 		f := queue[0]
 		queue = queue[1:]
 		return &ownsandv1.ConnectResponse{Frame: f}, nil
 	})
-	<-paused
-	return r, open, request, requests
+	return p
+}
+
+// waitPaused waits until the pause is in effect. The caller reports the error
+// as a test failure.
+func (p *pausedRelay) waitPaused(limit time.Duration) error {
+	select {
+	case <-p.paused:
+		return nil
+	case <-p.r.Closed():
+		return errors.New("the fake relay reader exited before it paused")
+	case <-time.After(limit):
+		return fmt.Errorf("the fake relay reader did not pause within %v", limit)
+	}
+}
+
+// stop prevents a later pause, resumes the reads, ends the receive side and
+// waits for the reader to exit. It is idempotent.
+func (p *pausedRelay) stop(limit time.Duration) error {
+	p.stopOnce.Do(func() {
+		p.mu.Lock()
+		p.stopped = true
+		// The reader waits at the admission gate while reads are paused and
+		// cannot see end until it passes the gate.
+		p.r.ResumeReads()
+		p.mu.Unlock()
+		close(p.end)
+		select {
+		case <-p.r.Closed():
+		case <-time.After(limit):
+			p.stopErr = fmt.Errorf("the fake relay reader did not exit within %v after cleanup", limit)
+		}
+	})
+	return p.stopErr
+}
+
+// startPausedRelay starts a pausedRelay and returns once the pause is in
+// effect. Cleanup stops and joins the reader, so a test that returns before
+// ResumeReads does not leak it.
+func startPausedRelay(t *testing.T) (r *FakeRelay, open, request *ownsandv1.DataFrame, requests chan *ownsandv1.DataFrame) {
+	t.Helper()
+
+	p := newPausedRelay(nil)
+	t.Cleanup(func() {
+		if err := p.stop(pausedReaderLimit); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := p.waitPaused(pausedReaderLimit); err != nil {
+		t.Fatal(err)
+	}
+	return p.r, p.open, p.request, p.requests
+}
+
+// A reader that never reaches the pause, or reaches it only after cleanup
+// started, fails the readiness wait with a diagnostic and is still joined. A
+// frame that arrives after cleanup started must not pause the reader again.
+func TestFakeRelayPausedReaderStopsWithoutReadiness(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		beforeFirst func(end <-chan struct{}) error
+		frames      int
+	}{
+		{"missing", func(end <-chan struct{}) error {
+			<-end
+			return errors.New("receive stopped")
+		}, 0},
+		{"delayed until cleanup", func(end <-chan struct{}) error {
+			<-end
+			return nil
+		}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newPausedRelay(tc.beforeFirst)
+			t.Cleanup(func() { _ = p.stop(pausedReaderLimit) })
+			err := p.waitPaused(50 * time.Millisecond)
+			if err == nil || !strings.Contains(err.Error(), "did not pause within") {
+				t.Fatalf("readiness error = %v, want a pause timeout diagnostic", err)
+			}
+			if err := p.stop(pausedReaderLimit); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-p.paused:
+				t.Fatal("the reader paused after cleanup started")
+			default:
+			}
+			if got := len(p.r.Frames()); got != tc.frames {
+				t.Fatalf("history has %d frames after cleanup, want %d", got, tc.frames)
+			}
+		})
+	}
 }
 
 // TestFakeRelayPauseReadsReleasesTheReaderOnEarlyExit checks that the fixture

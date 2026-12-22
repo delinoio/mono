@@ -42,6 +42,11 @@ var setCloseOnExec = func(fd int) error {
 	return err
 }
 
+// acceptNonblock accepts one connection on the non-blocking listener fd and
+// returns it non-blocking and close-on-exec. It is a variable so that tests
+// can inject accept results; the default is the per-OS acceptNonblockOS.
+var acceptNonblock = acceptNonblockOS
+
 // createCloexec runs create, which makes a new file descriptor, and marks the
 // descriptor close-on-exec while it holds syscall.ForkLock for reading.
 //
@@ -114,6 +119,16 @@ func listenVsock(port uint32) (net.Listener, error) {
 	return &vsockListener{file: f, raw: raw, addr: &VsockAddr{CID: unix.VMADDR_CID_ANY, Port: port}}, nil
 }
 
+// Accept waits for a connection. It follows the contract of the standard
+// library's internal/poll.FD.Accept: EINTR and ECONNABORTED retry at once
+// inside the same raw read callback, and only EAGAIN waits for readiness.
+//
+// EINTR reaches here on Linux guest kernels before commit 98f28d8d6e5a, where
+// a non-blocking accept on an empty backlog fails with EINTR when a signal is
+// pending. ECONNABORTED reaches here on macOS guests, where a queued
+// connection that resets before accept makes x/sys/unix close the descriptor
+// and report ECONNABORTED. Neither is terminal: http.Server.Serve treats
+// ECONNABORTED as fatal, so returning it would end the helper.
 func (l *vsockListener) Accept() (net.Conn, error) {
 	var (
 		nfd       int
@@ -121,8 +136,17 @@ func (l *vsockListener) Accept() (net.Conn, error) {
 		acceptErr error
 	)
 	err := l.raw.Read(func(fd uintptr) bool {
-		nfd, peer, acceptErr = acceptNonblock(int(fd))
-		return !errors.Is(acceptErr, unix.EAGAIN)
+		for {
+			nfd, peer, acceptErr = acceptNonblock(int(fd))
+			switch {
+			case errors.Is(acceptErr, unix.EINTR), errors.Is(acceptErr, unix.ECONNABORTED):
+				continue
+			case errors.Is(acceptErr, unix.EAGAIN):
+				return false
+			default:
+				return true
+			}
+		}
 	})
 	if err != nil {
 		return nil, err

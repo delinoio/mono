@@ -273,17 +273,28 @@ func TestOfflineSweepDuringLeaseLossWhileDeviceRowHeld(t *testing.T) {
 
 func TestOfflineSweepChecksDatabaseExpiryAtWrite(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// No renewal tick arrives, so no renewal can restore the expired lease
+	// row and let a later sweep pass write the still stale device.
+	env := testenv.New(t, func(o *app.Options) { o.LeaseRenewTicks = make(chan time.Time) })
 	env.WaitForLease()
+	var period *lease.Period
+	if !env.App.Lease.WhileHeld(func(p *lease.Period) { period = p }) {
+		t.Fatal("the lease was lost before the sweep")
+	}
 	org := env.NewOrg("alice")
 	now := env.Clock.Now()
 	online := ownsandv1.DeviceState_DEVICE_STATE_ONLINE
 	id := seedSweepDevice(t, env, org, online, &now)
 
 	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", lease.Name)
-	env.Clock.StepWall(time.Hour)
+	env.Clock.StepWall(2 * time.Hour)
 	pid := waitForBlockedFixtureQuery(t, env, "%FROM instance_leases%FOR SHARE%", tx.Conn().PgConn().PID())
 	env.Clock.StepWall(-time.Hour)
+	// The device stays stale after the step back, so only the database expiry
+	// guard can keep the write from setting it offline.
+	if cutoff := env.Clock.Now().Add(-env.App.Service.Timing.HeartbeatTimeout); !cutoff.After(now) {
+		t.Fatalf("cutoff %s is not after last_seen_time %s", cutoff, now)
+	}
 	// Expire only the shared row, while the local period is still current.
 	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
 	defer cancel()
@@ -292,8 +303,9 @@ func TestOfflineSweepChecksDatabaseExpiryAtWrite(t *testing.T) {
 	}
 	finishFixtureLock(t, "commit", tx.Commit)
 	waitForSweepTransactionEnd(t, env, pid)
-	if !env.App.Lease.Held() {
-		t.Fatal("local lease ended before the expiry check could be observed")
+	var current *lease.Period
+	if !env.App.Lease.WhileHeld(func(p *lease.Period) { current = p }) || current != period {
+		t.Fatal("local lease period ended before the expiry check could be observed")
 	}
 	if got := deviceState(t, org, id); got != online {
 		t.Errorf("device state after database lease expiry = %s, want ONLINE", got)

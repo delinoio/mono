@@ -38,7 +38,11 @@ func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	stopReason := normalize.StopReason(result.stopReason)
 	if result.err != nil && !errors.Is(result.err, acp.ErrClosed) && !errors.Is(result.err, context.Canceled) {
 		b.logger.Warn("session/prompt failed", "error_kind", "ACP_PROTOCOL_ERROR", "error", rpcSummary(result.err))
-		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, "session/prompt failed: "+rpcSummary(result.err))
+		// The connection already reported a malformed reply.
+		var reported *acp.ReportedError
+		if !errors.As(result.err, &reported) {
+			b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, "session/prompt failed: "+rpcSummary(result.err))
+		}
 	}
 	// A request that is still pending belongs to the ending turn.
 	b.cancelPendingLocked()

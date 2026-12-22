@@ -74,3 +74,60 @@ func TestExecMissingProgramStillReportsNotFound(t *testing.T) {
 		t.Fatalf("relative: reason %v, message %q", f.GetReason(), f.GetMessage())
 	}
 }
+
+// symlinkDotDotFixture returns a directory spelling that leaves a symlink
+// through dot-dot, and the directory that the kernel resolves it to. A lexical
+// cleanup of the spelling names base instead, which is a different directory.
+func symlinkDotDotFixture(t *testing.T) (base, spelling, resolved string) {
+	t.Helper()
+	base = t.TempDir()
+	resolved = filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(resolved, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(resolved, "sub"), filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// filepath.Join would clean the dot-dot component away.
+	return base, base + "/link/..", resolved
+}
+
+func TestExecMissingInterpreterThroughSymlinkDotDot(t *testing.T) {
+	t.Parallel()
+	base, spelling, resolved := symlinkDotDotFixture(t)
+	writeMissingInterpreterScript(t, resolved)
+	h := newHarness(t, nil)
+
+	for name, c := range map[string]struct{ program, dir string }{
+		"working directory": {program: "./script", dir: spelling},
+		"program path":      {program: "link/../script", dir: base},
+	} {
+		req := execReq(t, c.program)
+		req.WorkingDirectory = c.dir
+		f := lastFailure(t, h.runExec(req))
+		if f.GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER ||
+			f.GetMessage() != "program interpreter is not available" {
+			t.Errorf("%s: reason %v, message %q", name, f.GetReason(), f.GetMessage())
+		}
+	}
+}
+
+func TestExecMissingProgramThroughSymlinkDotDotReportsNotFound(t *testing.T) {
+	t.Parallel()
+	base, spelling, _ := symlinkDotDotFixture(t)
+	// The script exists only where a lexically cleaned path would look.
+	writeMissingInterpreterScript(t, base)
+	h := newHarness(t, nil)
+
+	for name, c := range map[string]struct{ program, dir string }{
+		"working directory": {program: "./script", dir: spelling},
+		"program path":      {program: "link/../script", dir: base},
+	} {
+		req := execReq(t, c.program)
+		req.WorkingDirectory = c.dir
+		f := lastFailure(t, h.runExec(req))
+		if f.GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
+			t.Errorf("%s: reason %v, message %q", name, f.GetReason(), f.GetMessage())
+		}
+	}
+}

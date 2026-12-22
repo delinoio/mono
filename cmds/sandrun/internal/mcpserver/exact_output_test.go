@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
@@ -66,28 +65,34 @@ func (c *wireConnection) Read(ctx context.Context) (jsonrpc.Message, error) {
 	return msg, err
 }
 
-// wireRange and wireExec decode an exec result with json.Number fields,
-// which keep the digits of every integer.
+// wireRange and wireExec decode an exec result with json.RawMessage fields,
+// which keep each integer token as the server wrote it. A json.Number field
+// does not: it also accepts a quoted number and drops the quotes.
 type wireRange struct {
-	From json.Number `json:"from"`
-	To   json.Number `json:"to"`
+	From json.RawMessage `json:"from"`
+	To   json.RawMessage `json:"to"`
 }
 
 type wireOutput struct {
-	From    json.Number `json:"from"`
-	To      json.Number `json:"to"`
-	Omitted *wireRange  `json:"omitted"`
+	From    json.RawMessage `json:"from"`
+	To      json.RawMessage `json:"to"`
+	Omitted *wireRange      `json:"omitted"`
 }
 
 type wireExec struct {
-	Stdout           wireOutput  `json:"stdout"`
-	Stderr           wireOutput  `json:"stderr"`
-	NextStdoutOffset json.Number `json:"next_stdout_offset"`
-	NextStderrOffset json.Number `json:"next_stderr_offset"`
+	Stdout           wireOutput      `json:"stdout"`
+	Stderr           wireOutput      `json:"stderr"`
+	NextStdoutOffset json.RawMessage `json:"next_stdout_offset"`
+	NextStderrOffset json.RawMessage `json:"next_stderr_offset"`
 	OutputTruncated  []struct {
 		MissingStdout *wireRange `json:"missing_stdout"`
 		MissingStderr *wireRange `json:"missing_stderr"`
 	} `json:"output_truncated"`
+}
+
+// isExactToken reports whether raw is the unquoted JSON number token of want.
+func isExactToken(raw json.RawMessage, want int64) bool {
+	return string(raw) == strconv.FormatInt(want, 10)
 }
 
 func decodeWireExec(t *testing.T, raw []byte) wireExec {
@@ -100,10 +105,30 @@ func decodeWireExec(t *testing.T, raw []byte) wireExec {
 	return w
 }
 
+// TestExactTokenRequiresUnquotedNumber is the control of the token assertion:
+// the decoded fields must reject a quoted number that has the correct digits.
+func TestExactTokenRequiresUnquotedNumber(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, doc string
+		want      bool
+	}{
+		{name: "number", doc: `{"next_stdout_offset":9223372036854775807}`, want: true},
+		{name: "quoted number", doc: `{"next_stdout_offset":"9223372036854775807"}`},
+		{name: "rounded number", doc: `{"next_stdout_offset":9223372036854776000}`},
+		{name: "missing field", doc: `{}`},
+	} {
+		w := decodeWireExec(t, []byte(tc.doc))
+		if got := isExactToken(w.NextStdoutOffset, math.MaxInt64); got != tc.want {
+			t.Errorf("%s: isExactToken(%s) = %t, want %t", tc.name, w.NextStdoutOffset, got, tc.want)
+		}
+	}
+}
+
 // TestExecOutputKeepsExactIntegers checks that the structured content and the
 // text fallback of exec_output keep every byte offset and range exactly,
-// including values above 2^53, and that a returned offset read back names the
-// same byte position. exec and the other tools share the addTool wrapper
+// including values above 2^53, as an unquoted JSON number, and that a returned
+// offset token read back unchanged names the same byte position. exec and the other tools share the addTool wrapper
 // that restores the exact output.
 func TestExecOutputKeepsExactIntegers(t *testing.T) {
 	t.Parallel()
@@ -230,7 +255,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 				if len(w.OutputTruncated) != 1 || w.OutputTruncated[0].MissingStdout == nil || w.OutputTruncated[0].MissingStderr == nil || w.Stdout.Omitted == nil {
 					t.Fatalf("%s lacks the expected ranges", source.name)
 				}
-				got := map[string]json.Number{
+				got := map[string]json.RawMessage{
 					"stdout.from": w.Stdout.From, "stdout.to": w.Stdout.To,
 					"stdout.omitted.from": w.Stdout.Omitted.From, "stdout.omitted.to": w.Stdout.Omitted.To,
 					"stderr.from": w.Stderr.From, "stderr.to": w.Stderr.To,
@@ -239,7 +264,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 					"missing_stderr.from": w.OutputTruncated[0].MissingStderr.From, "missing_stderr.to": w.OutputTruncated[0].MissingStderr.To,
 				}
 				for field, wantValue := range want {
-					if got[field].String() != strconv.FormatInt(wantValue, 10) {
+					if !isExactToken(got[field], wantValue) {
 						t.Errorf("%s %s = %s, want %d", source.name, field, got[field], wantValue)
 					}
 				}
@@ -248,7 +273,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 			// A returned offset names the same byte position when read back.
 			w := decodeWireExec(t, envelope.StructuredContent)
 			back := json.RawMessage(`{"session_id":"test-session","exec_id":"test-exec","stdout_offset":` +
-				w.NextStdoutOffset.String() + `,"stderr_offset":` + w.NextStderrOffset.String() + `}`)
+				string(w.NextStdoutOffset) + `,"stderr_offset":` + string(w.NextStderrOffset) + `}`)
 			if res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "exec_output", Arguments: back}); err != nil || res.IsError {
 				t.Fatalf("exec_output with the returned offsets = %+v, %v", res, err)
 			}
@@ -286,7 +311,8 @@ func TestExactJSONMatchesSDKFormat(t *testing.T) {
 	if got := exactJSON(math.NaN()); got != nil {
 		t.Fatalf("exactJSON(NaN) = %s, want nil", got)
 	}
-	if strings.Contains(string(exactJSON(map[string]int64{"n": math.MaxInt64})), "e+") {
-		t.Fatal("exactJSON wrote an exponent")
+	const wantMax = `{"n":9223372036854775807}`
+	if got := exactJSON(map[string]int64{"n": math.MaxInt64}); string(got) != wantMax {
+		t.Fatalf("exactJSON = %s, want %s", got, wantMax)
 	}
 }

@@ -121,20 +121,36 @@ func TestHoldStoreLockReleaseRunsOnce(t *testing.T) {
 	}
 }
 
+// TestTokenSourceReturnsCallerDeadlineWhileStoreLockHeld proves that the
+// caller deadline ends the wait of the pre-refresh reload for the held store
+// lock. The token source returns the same error before the reload when the
+// context is already done, so the test also requires a failed attempt on the
+// lock while the context is still active.
 func TestTokenSourceReturnsCallerDeadlineWhileStoreLockHeld(t *testing.T) {
 	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
 	source := f.source(io.Discard)
+	contended, stop := credstore.ObserveLockContention(f.store.Dir)
+	t.Cleanup(stop)
 	holdStoreLock(t, f.store.Dir)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	// The deadline has to leave time for the first lock attempt. A host that
+	// is too slow for that fails the test instead of passing it.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	start := time.Now()
-	_, err := source(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %v, want the caller deadline", err)
+	r := startRefresh(t, ctx, cancel, source)
+	if err := awaitContention(ctx, contended, r); err != nil {
+		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("returned after %v, want about the caller deadline", elapsed)
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("the caller context ended before the lock attempt was seen: %v", err)
+	}
+	select {
+	case <-r.finished:
+	case <-time.After(7 * time.Second):
+		t.Fatal("the refresh did not return at the caller deadline while the store lock was held")
+	}
+	if !errors.Is(r.err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the caller deadline", r.err)
 	}
 	f.assertCalls()
 }

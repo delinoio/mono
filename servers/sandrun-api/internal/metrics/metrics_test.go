@@ -101,4 +101,38 @@ func TestWorkGaugeLease(t *testing.T) {
 
 	stopSecond()
 	scrape([]string{counter}, gaugeNames)
+
+	// The lease can end, or the registration can change, while the snapshot
+	// function runs. The collection must then discard the old snapshot.
+	for _, tc := range []struct {
+		name     string
+		retire   func(cancel context.CancelFunc, stop func())
+		replaced bool
+	}{
+		{name: "canceled", retire: func(cancel context.CancelFunc, _ func()) { cancel() }},
+		{name: "cleared", retire: func(_ context.CancelFunc, stop func()) { stop() }},
+		{name: "replaced", replaced: true, retire: func(context.CancelFunc, func()) {
+			m.ObserveWorkGauges(t.Context(), func() (map[[3]string]int64, map[[3]string]int64) {
+				return secondRequests, secondRunners
+			})
+		}},
+	} {
+		t.Log("retirement during snapshot:", tc.name)
+		ctx, cancel := context.WithCancel(t.Context())
+		var stop func()
+		stop = m.ObserveWorkGauges(ctx, func() (map[[3]string]int64, map[[3]string]int64) {
+			tc.retire(cancel, stop)
+			return map[[3]string]int64{{"GITHUB_JOB", "HIGH", "QUEUED"}: 2},
+				map[[3]string]int64{{"GITHUB_JOB", "LINUX", "BUSY"}: 3}
+		})
+		scrape([]string{counter}, gaugeNames)
+		// Cleanup of the old source keeps a replacement installed.
+		stop()
+		cancel()
+		if tc.replaced {
+			scrape([]string{counter, newRequests, newRunners}, []string{`kind="GITHUB_JOB"`})
+		} else {
+			scrape([]string{counter}, gaugeNames)
+		}
+	}
 }

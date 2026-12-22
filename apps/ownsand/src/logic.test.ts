@@ -512,6 +512,26 @@ describe("formatting and form rules", () => {
     );
   });
 
+  test("rounds a bigint memory size from the exact MiB value", () => {
+    // 8796093022208.0498046875 GiB, which binary64 would round up.
+    expect(formatMib(9007199254741043n)).toBe("8796093022208.0 GiB");
+    expect(formatMib(9007199254741043n, "de")).toBe("8796093022208,0 GiB");
+    expect(formatMib(9007199254741044n)).toBe("8796093022208.1 GiB");
+    // 2^53 + 1024 is a whole GiB count; one MiB off is not.
+    expect(formatMib(2n ** 53n + 1024n)).toBe("8796093022209 GiB");
+    expect(formatMib(2n ** 53n + 1025n)).toBe("8796093022209.0 GiB");
+    expect(formatMib(2n ** 53n + 1023n)).toBe("8796093022209.0 GiB");
+    expect(formatMib(9223372036854775807n)).toBe("9007199254740992.0 GiB");
+  });
+
+  test("formats a bigint memory size like the same number", () => {
+    for (const mib of [0, 512, 1023, 1024, 1025, 1075, 1076, 1536, 4096]) {
+      for (const lang of ["en", "de"]) {
+        expect(formatMib(BigInt(mib), lang)).toBe(formatMib(mib, lang));
+      }
+    }
+  });
+
   test("requires both TTLs, an idle TTL within the maximum and at most 7 days", () => {
     expect(ttlErrors({ idleMinutes: null, maxHours: 1 }).idle).toBeDefined();
     expect(ttlErrors({ idleMinutes: 30, maxHours: null }).max).toBeDefined();
@@ -734,8 +754,24 @@ describe("formatBytes", () => {
     }
   });
 
+  test("rounds a bigint from the exact byte count", () => {
+    // 8192.05 TiB is 9007254230322380.8 bytes.
+    expect(formatBytes(9007254230322380n)).toBe("8192.0 TiB");
+    expect(formatBytes(9007254230322381n)).toBe("8192.1 TiB");
+    expect(formatBytes(9007254230322380n, "de")).toBe("8192,0 TiB");
+  });
+
   test("formats a bigint like the same number", () => {
-    for (const bytes of [0, 1023, KIB, MIB - 1, GIB - 1, TIB - 1, 5 * GIB]) {
+    for (const bytes of [
+      0,
+      1023,
+      KIB,
+      1280,
+      MIB - 1,
+      GIB - 1,
+      TIB - 1,
+      5 * GIB,
+    ]) {
       expect(formatBytes(BigInt(bytes))).toBe(formatBytes(bytes));
     }
   });

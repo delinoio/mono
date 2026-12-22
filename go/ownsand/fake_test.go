@@ -160,9 +160,11 @@ type p2pAction struct {
 	// afterReadKeepalive, when set, answers a file read request with one
 	// keepalive event and then runs the callback instead of serving the read:
 	// the agent served the read, so a test can end or retire the session
-	// after the agent served it and before any chunk arrives. The request
-	// gets no further frame.
-	afterReadKeepalive func()
+	// after the agent served it and before any chunk arrives. The callback
+	// receives the error of the keepalive send (nil on success), so a test
+	// reports a send that failed instead of waiting for a frame that never
+	// arrives. The request gets no further frame.
+	afterReadKeepalive func(sendErr error)
 	// writeReplyGate holds a received write's reply until the gate or the
 	// data channel closes.
 	writeReplyGate <-chan struct{}
@@ -1861,8 +1863,7 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		}
 		if act.afterReadKeepalive != nil {
 			cp.agent.recordRead(f.GetFileReadRequest())
-			_ = s.send(frame(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Keepalive{Keepalive: &ownsandv1.Keepalive{}}}))
-			act.afterReadKeepalive()
+			act.afterReadKeepalive(s.send(frame(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Keepalive{Keepalive: &ownsandv1.Keepalive{}}})))
 			return
 		}
 		if !cp.holdAgent(s.ctx, "read") {
@@ -1963,12 +1964,35 @@ func (a *fakeAgent) writeRequests() []*ownsandv1.WriteFileRequest {
 // agent receives the request.
 func tapStartedEvent(t *testing.T, s *Sandbox, delay time.Duration) <-chan struct{} {
 	t.Helper()
+	return tapSessionFrame(t, s, delay, func(f *ownsandv1.DataFrame) bool {
+		return f.GetExecEvent().GetStarted() != nil
+	})
+}
+
+// tapReadKeepalive is tapStartedEvent for the keepalive event of a file read:
+// the returned channel closes once the client has queued a read keepalive
+// event on its stream. The client then marks the attempt as served. Call it
+// before the agent sends the keepalive, for example from the p2pScript
+// callback.
+func tapReadKeepalive(t *testing.T, s *Sandbox, delay time.Duration) <-chan struct{} {
+	t.Helper()
+	return tapSessionFrame(t, s, delay, func(f *ownsandv1.DataFrame) bool {
+		return f.GetFileReadEvent().GetKeepalive() != nil
+	})
+}
+
+// tapSessionFrame observes the client side of the installed session of s and
+// returns a channel that closes once the client has queued a frame that match
+// accepts. The tap belongs to that one session, so a frame of a later session
+// never closes the channel.
+func tapSessionFrame(t *testing.T, s *Sandbox, delay time.Duration, match func(*ownsandv1.DataFrame) bool) <-chan struct{} {
+	t.Helper()
 	sess := s.installedSession()
 	if sess == nil {
 		t.Error("no installed session to observe")
 		return nil
 	}
-	started := make(chan struct{})
+	observed := make(chan struct{})
 	var once sync.Once
 	// This decoder is a second copy of the one that the session owns, fed
 	// with the same ordered bytes.
@@ -1983,10 +2007,10 @@ func tapStartedEvent(t *testing.T, s *Sandbox, delay time.Duration) <-chan struc
 			return
 		}
 		for _, f := range frames {
-			if f.GetExecEvent().GetStarted() != nil {
-				once.Do(func() { close(started) })
+			if match(f) {
+				once.Do(func() { close(observed) })
 			}
 		}
 	})
-	return started
+	return observed
 }

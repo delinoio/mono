@@ -108,6 +108,7 @@ describe("mock billing account link UUID case variants", () => {
       billingAccountId: "0193a000-0000-7000-8000-0000000000ab",
       name: "Viewer-only billing",
       role: BillingAccountRole.VIEWER,
+      createTimeUnixMicros: 1n,
       balanceUsdMicros: 1_000_000n,
       subscriptionActive: true,
     };

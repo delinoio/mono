@@ -70,6 +70,9 @@ type Runtime struct {
 	// flushGuestFn replaces the guest sync before a pause in tests, so they
 	// need no guest. It is nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// statArtifact replaces os.Stat when a capture reads the sizes of its
+	// artifacts in tests. It is nil in production.
+	statArtifact func(path string) (os.FileInfo, error)
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -1077,11 +1080,11 @@ func (r *Runtime) capture(ctx context.Context, v *vm, dir string) (vmruntime.Sna
 	if err := copyFile(ctx, filepath.Join(v.dir, diskFile), filepath.Join(dir, snapDisk)); err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	for _, name := range []string{snapState, snapDisk, snapMachineID} {
-		if st, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			info.SizeBytes += st.Size()
-		}
+	size, err := captureSize(dir, v.guestOS, info.HasMemoryState, r.statArtifact)
+	if err != nil {
+		return vmruntime.SnapshotInfo{}, err
 	}
+	info.SizeBytes = size
 	return info, ctx.Err()
 }
 
@@ -1223,7 +1226,7 @@ func (r *Runtime) removeVMDir(sandboxID string) error {
 	if r.opts.VMsDir == "" {
 		return nil
 	}
-	return os.RemoveAll(r.vmDir(sandboxID))
+	return removeVMFiles(r.vmDir(sandboxID))
 }
 
 // discard releases the VM of a failed create: it stops the VM and then
@@ -1235,7 +1238,7 @@ func (r *Runtime) discard(v *vm) {
 		func() error { return r.stopVM(v) },
 		func() error {
 			r.closeConsole(v)
-			return os.RemoveAll(v.dir)
+			return removeVMFiles(v.dir)
 		})
 	if err != nil {
 		r.logger.Error("discard of a failed create incomplete; the VM stays tracked for a retry", "sandbox_id", v.id, "error", err)

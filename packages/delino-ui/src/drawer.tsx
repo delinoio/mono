@@ -9,7 +9,7 @@ import {
   DrawerTrigger as DrawerTriggerPart,
 } from "@ui-sdk/react/drawer";
 import * as React from "react";
-import { createPortal } from "react-dom";
+import { backdropIn } from "./backdrop-portal.tsx";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
 import {
@@ -80,34 +80,6 @@ export function DrawerTrigger({
       {...props}
     />
   );
-}
-
-// The UI SDK resolves the backdrop's portal only from the `Drawer` root
-// `container`, so a `container` set on `DrawerContent` leaves the backdrop in
-// the root target while the sheet moves. The backdrop's `render` prop returns
-// a portal into the content container: the innermost portal decides where the
-// DOM lands, so the backdrop joins the sheet. Without a content container the
-// SDK placement (root container or default) applies unchanged. Remove this
-// when the UI SDK backdrop honors a content `container`.
-function backdropIn(container: DrawerContentProps["container"]) {
-  if (!container) {
-    return undefined;
-  }
-  // The SDK clones the rendered element to attach a ref, so the render must
-  // return an element with props; a bare portal has none. React 19 passes the
-  // `ref` through the props of a function component.
-  return (props: React.ComponentPropsWithRef<"div">) => (
-    <BackdropPortal container={container} {...props} />
-  );
-}
-
-function BackdropPortal({
-  container,
-  ...props
-}: React.ComponentPropsWithRef<"div"> & {
-  container: NonNullable<DrawerContentProps["container"]>;
-}) {
-  return createPortal(<div {...props} />, container);
 }
 
 export type DrawerContentProps = React.ComponentProps<typeof DrawerContentPart>;

@@ -67,6 +67,18 @@ export function validateSandboxSource(
   }
   switch (selected.case) {
     case "baseImage":
+      // The generated numeric enum also maps names and numeric strings, so
+      // `BaseImage["LINUX"]` and `BaseImage["0"]` are defined. Accept only an
+      // integer number before the lookup.
+      if (
+        typeof selected.value !== "number" ||
+        !Number.isInteger(selected.value)
+      ) {
+        throw new OwnSandValidationError(
+          "source.base_image",
+          "must be a base image enum number",
+        );
+      }
       if (selected.value === BaseImage.UNSPECIFIED) {
         throw new OwnSandValidationError(
           "source.base_image",
@@ -253,13 +265,24 @@ export function validateExec(input: {
   workingDirectory?: string;
   timeoutMs?: number;
 }): void {
-  if (input.command.length === 0 || input.command[0] === "") {
+  if (
+    input.command.length === 0 ||
+    input.command[0] === "" ||
+    input.command[0] === undefined
+  ) {
     throw new OwnSandValidationError(
       "command",
       "needs a program as its first element",
     );
   }
-  for (const argument of input.command) {
+  for (let index = 0; index < input.command.length; index++) {
+    // An array hole or a non-string element (reachable through a cast) is not
+    // a command argument. Reject it here: it would otherwise reach
+    // `isWellFormed` as `undefined` and throw a raw TypeError.
+    const argument: unknown = input.command[index];
+    if (typeof argument !== "string") {
+      throw new OwnSandValidationError("command", "elements must be strings");
+    }
     validateUtf8("command", argument);
   }
   for (const [key, value] of Object.entries(input.env ?? {})) {
@@ -314,16 +337,19 @@ export function validateExec(input: {
 /**
  * Reports whether a non-empty path is absolute for either guest OS: a POSIX
  * path, a Windows drive path (`C:\` or `C:/`), a UNC path that starts with two
- * separators (mixed separators allowed) or a root local device path (`\??\`).
- * A single leading backslash (`\file.txt`) is root-relative on Windows, so it
- * is not absolute. Mirrors the Go validator.
+ * separators (mixed separators allowed) or a root local device path with a
+ * rooted suffix (`\??\C:\`). A single leading backslash (`\file.txt`) is
+ * root-relative on Windows, so it is not absolute. Mirrors the Go validator.
  */
 function isAbsoluteGuestPath(path: string): boolean {
   if (path[0] === "/") {
     return true;
   }
   if (path[0] === "\\") {
-    return path[1] === "\\" || path[1] === "/" || path.startsWith("\\??\\");
+    if (path.startsWith("\\??\\")) {
+      return hasRootedSuffix(path.slice(4));
+    }
+    return path[1] === "\\" || path[1] === "/";
   }
   return (
     path.length >= 3 &&
@@ -331,6 +357,17 @@ function isAbsoluteGuestPath(path: string): boolean {
     path[1] === ":" &&
     (path[2] === "\\" || path[2] === "/")
   );
+}
+
+/**
+ * Reports whether the part of a root local device path after `\??\` has a
+ * separator after the volume. The volume is the first component (`C:`), or
+ * `UNC` with a host and a share. A path that is all volume, such as `\??\foo`,
+ * is not absolute for the Windows guest. Mirrors the Go validator.
+ */
+function hasRootedSuffix(rest: string): boolean {
+  const need = /^unc(?:[\\/]|$)/i.test(rest) ? 3 : 1;
+  return rest.split(/[\\/]/).length > need;
 }
 
 /** Checks that a path is absolute for some guest OS. */

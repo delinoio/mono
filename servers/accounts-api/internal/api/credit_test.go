@@ -717,7 +717,8 @@ func wantCancellationLookupLog(t *testing.T, env *testenv.Env, offset int, opera
 }
 
 // checkCancellationLookupLog parses every JSON log line in logs and succeeds when one is the
-// expected warning without Paddle response detail or credentials.
+// expected record at the WARN level. No record with the same fields, at any level, may hold
+// Paddle response detail or credentials.
 func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddleID string) error {
 	found := false
 	for line := range strings.SplitSeq(logs, "\n") {
@@ -734,6 +735,9 @@ func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddl
 		}
 		if strings.Contains(line, "fake failure") || strings.Contains(line, paddletest.APIKey) {
 			return fmt.Errorf("lookup failure log for %s includes Paddle response detail or credentials", operation)
+		}
+		if record["level"] != "WARN" {
+			continue
 		}
 		found = true
 	}
@@ -762,6 +766,7 @@ func TestCheckCancellationLookupLogOnlyAcceptsValidRecords(t *testing.T) {
 		t.Fatal("a previous record satisfied a case with no new warning")
 	}
 	for name, logs := range map[string]string{
+		"wrong level":     strings.Replace(valid, `"WARN"`, `"INFO"`, 1),
 		"wrong operation": strings.Replace(valid, "get_subscription", "other", 1),
 		"wrong account":   strings.Replace(valid, `"acct"`, `"other"`, 1),
 		"wrong paddle id": strings.Replace(valid, `"sub"`, `"other"`, 1),
@@ -1269,6 +1274,15 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 		_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
 		return err
 	}
+	subscriptionStatus := func() billing.SubscriptionStatus {
+		t.Helper()
+		var status billing.SubscriptionStatus
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT status FROM subscriptions WHERE billing_account_id = $1`, f.AccountID).Scan(&status); err != nil {
+			t.Fatalf("read local subscription: %v", err)
+		}
+		return status
+	}
+	statusBefore := subscriptionStatus()
 	for name, body := range map[string]string{
 		"empty entity":       `{"data":{}}`,
 		"other subscription": `{"data":{"id":"sub_other","status":"canceled"}}`,
@@ -1282,9 +1296,8 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 		if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != before || before == 0 {
 			t.Fatalf("%s: balance = %d, want %d (non-zero)", name, got, before)
 		}
-		var status string
-		if err := env.DB.Pool.QueryRow(ctx(), `SELECT status FROM subscriptions WHERE billing_account_id = $1`, f.AccountID).Scan(&status); err != nil || status == "canceled" {
-			t.Fatalf("%s: local subscription = %q, %v; want it unchanged", name, status, err)
+		if got := subscriptionStatus(); got != statusBefore {
+			t.Fatalf("%s: local subscription = %q, want %q (unchanged)", name, got, statusBefore)
 		}
 	}
 	env.Paddle.Respond("POST /subscriptions/", 0, "")
@@ -1589,9 +1602,13 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	env := testenv.New(t)
 	f := newFixture(t, env)
 	subscribe(t, env, f)
-	var txnID string
+	var txnID, grantID string
 	for _, e := range mustLedger(t, env, f) {
 		txnID = e.GetPaddleTransactionId()
+		grantID = e.GetCreditGrantId()
+	}
+	if txnID == "" || grantID == "" {
+		t.Fatalf("purchase entry has no references: txn %q, grant %q", txnID, grantID)
 	}
 	for _, adj := range []struct{ id, action string }{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
 		if code := env.Webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment(adj.id, adj.action, "approved", txnID, 1000)); code != http.StatusOK {
@@ -1601,5 +1618,8 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	entries := mustLedger(t, env, f)
 	if entries[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL || entries[0].GetAmountUsdMicros() != 10*usd {
 		t.Fatalf("newest entry = %v", entries[0])
+	}
+	if entries[0].GetPaddleTransactionId() != txnID || entries[0].GetCreditGrantId() != grantID {
+		t.Fatalf("reversal references = txn %q, grant %q; want purchase txn %q and grant %q", entries[0].GetPaddleTransactionId(), entries[0].GetCreditGrantId(), txnID, grantID)
 	}
 }

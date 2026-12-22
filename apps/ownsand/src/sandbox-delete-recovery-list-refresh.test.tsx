@@ -104,6 +104,21 @@ test(
 );
 
 test(
+  "a delete that timed out while the sandbox is deleting refreshes the list at once",
+  async () => {
+    const counts = await deleteWithDeadline(SandboxDeleteOutcome.Delayed);
+    expect(window.location.pathname).toBe(DETAIL_PATH);
+    expect(
+      window.sandboxDeleteFixture.readCounts().detailReadsAfterDelete,
+    ).toBe(1);
+
+    await returnToList();
+    await waitFor(() => expect(counts.lists).toBeGreaterThan(1), WAIT);
+  },
+  3 * WAIT.timeout + TEST_SETUP_MS,
+);
+
+test(
   "a delete that timed out while the sandbox still runs keeps the fresh list",
   async () => {
     const counts = await deleteWithDeadline(SandboxDeleteOutcome.StillRunning);

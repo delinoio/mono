@@ -427,6 +427,24 @@ function setupHeldFetch(hold: (response: Response) => Promise<Response>) {
   return { api, client, clock, requests };
 }
 
+/**
+ * A response body that records its cancel arguments. Its cleanup fails, so a
+ * test also proves that the failure does not surface as an unhandled rejection.
+ */
+function lateBody(headers: Headers) {
+  const reasons: unknown[] = [];
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      cancel(reason) {
+        reasons.push(reason);
+        return Promise.reject(new Error("late body cleanup failure"));
+      },
+    }),
+    { headers },
+  );
+  return { reasons, response };
+}
+
 describe("createSandbox with a custom fetch that ignores abort", () => {
   test("returns the last failure at expiry before a held retry fetch returns", async () => {
     const release = Promise.withResolvers<void>();
@@ -508,6 +526,29 @@ describe("createSandbox with a custom fetch that ignores abort", () => {
     expect(await outcome).toBe(reason);
     expect(requests).toHaveLength(2);
   });
+
+  test("cancels the body of a late retry response once with the attempt's abort reason", async () => {
+    const release = Promise.withResolvers<void>();
+    let late: ReturnType<typeof lateBody> | undefined;
+    const { client, clock, requests } = setupHeldFetch(async (response) => {
+      await release.promise;
+      late = lateBody(response.headers);
+      return late.response;
+    });
+    const outcome = client
+      .createSandbox(validCreate)
+      .catch((error: unknown) => error);
+
+    await clock.advance(WINDOW_MS);
+    const failure = await clock.run(outcome);
+    expectFirstFailure(failure);
+    release.resolve();
+    await clock.settle();
+    expect(late!.reasons).toHaveLength(1);
+    expect(late!.reasons[0]).toBe(requests[1]!.signal!.reason);
+    expect(await outcome).toBe(failure);
+    expect(requests).toHaveLength(2);
+  });
 });
 
 describe("an initial create with a custom fetch that ignores abort", () => {
@@ -576,6 +617,32 @@ describe("an initial create with a custom fetch that ignores abort", () => {
       expect(requests).toHaveLength(1);
     },
   );
+
+  test("cancels the body of a late response once with the caller's reason", async () => {
+    const release = Promise.withResolvers<void>();
+    let late: ReturnType<typeof lateBody> | undefined;
+    const { client, clock, requests } = setupInitialHeldFetch(
+      async (response) => {
+        await release.promise;
+        late = lateBody(response.headers);
+        return late.response;
+      },
+    );
+    const abort = new AbortController();
+    const reason = new Error("caller canceled creation");
+    const outcome = client
+      .createSandbox({ ...validCreate, signal: abort.signal })
+      .catch((error: unknown) => error);
+
+    await clock.advance(1);
+    abort.abort(reason);
+    expect(await clock.run(outcome)).toBe(reason);
+    release.resolve();
+    await clock.settle();
+    expect(late!.reasons).toHaveLength(1);
+    expect(late!.reasons[0]).toBe(reason);
+    expect(requests).toHaveLength(1);
+  });
 });
 
 describe("createSandbox response body ownership", () => {

@@ -38,6 +38,8 @@ func TestRelayOpenRechecksBillingAtAdmission(t *testing.T) {
 
 	// The first exec stays open: the agent accepts it and then waits.
 	finishFirst := make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(finishFirst) })
+	firstReturned := make(chan struct{})
 	var firstID atomic.Uint64
 	relay := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 		if f.GetExecRequest() == nil {
@@ -45,11 +47,26 @@ func TestRelayOpenRechecksBillingAtAdmission(t *testing.T) {
 		}
 		firstID.CompareAndSwap(0, s.ID)
 		if s.ID == firstID.Load() {
+			defer close(firstReturned)
 			s.Send(&ownsandv1.RequestAccepted{})
 			execID := f.GetExecRequest().GetExecId()
 			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: execID}}})
 			<-finishFirst
 			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
+		}
+	})
+	// The blocked callback does not watch the relay connection, so every exit
+	// of the test releases it here. Cleanups run last in, first out: this one
+	// runs before the relay closes.
+	t.Cleanup(func() {
+		releaseFirst()
+		if firstID.Load() == 0 {
+			return // no exec request reached the agent
+		}
+		select {
+		case <-firstReturned:
+		case <-time.After(10 * time.Second):
+			t.Error("the first exec callback did not return")
 		}
 	})
 	relay.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
@@ -78,15 +95,34 @@ func TestRelayOpenRechecksBillingAtAdmission(t *testing.T) {
 
 	// The hook runs inside the admission check of the second stream, after
 	// that call's first billing check passed: it suspends the organization.
+	// The hook runs on the request goroutine of the server, so it hands the
+	// poll result to the test goroutine instead of failing there. A failed
+	// poll leaves the organization allowed and the agent never answers the
+	// second stream, so the hook also cancels that call.
+	secondCtx, cancelSecond := context.WithCancel(ctx)
+	defer cancelSecond()
+	pollResult := make(chan error, 1)
 	var once sync.Once
 	env.App.Plane.SetBeforeRelayAdmission(func(context.Context) {
 		once.Do(func() {
 			fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED, env.Clock.Now().Add(-72*time.Hour))
-			pollBilling(t, env)
+			pollErr := env.App.Billing.Poll(context.Background())
+			pollResult <- pollErr
+			if pollErr != nil {
+				cancelSecond()
+			}
 		})
 	})
 	t.Cleanup(func() { env.App.Plane.SetBeforeRelayAdmission(nil) })
-	err = drainStream(env.ClientsWith(org.APIKey, grantHeader(secondGrant.GetGrantId())).Relay.Exec(ctx, connect.NewRequest(secondReq)))
+	err = drainStream(env.ClientsWith(org.APIKey, grantHeader(secondGrant.GetGrantId())).Relay.Exec(secondCtx, connect.NewRequest(secondReq)))
+	select {
+	case pollErr := <-pollResult:
+		if pollErr != nil {
+			t.Fatalf("poll billing statuses: %v", pollErr)
+		}
+	default:
+		t.Fatalf("the admission hook did not run; Exec at admission = %v", err)
+	}
 	if got := billingReasonOf(t, "Exec at admission", err); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
 		t.Fatalf("Exec at admission = %v, want a SUSPENDED billing error", err)
 	}
@@ -113,10 +149,17 @@ func TestRelayOpenRechecksBillingAtAdmission(t *testing.T) {
 	}
 
 	// The open stream is not affected by the suspension.
-	close(finishFirst)
+	releaseFirst()
+	var exited *ownsandv1.ExecExited
 	for first.Receive() {
+		if e := first.Msg().GetEvent().GetExited(); e != nil {
+			exited = e
+		}
 	}
 	if err := first.Err(); err != nil {
 		t.Fatalf("the open exec ended with an error after the suspension: %v", err)
+	}
+	if code, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode); !ok || code.ExitCode != 0 {
+		t.Fatalf("the open exec delivered exit %v after the suspension, want exit code 0", exited)
 	}
 }

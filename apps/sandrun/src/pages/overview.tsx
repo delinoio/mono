@@ -35,7 +35,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
-import { formatSpan, labels, queueWaitMs } from "../format.ts";
+import { enumLabel, formatSpan, labels, queueWaitMs } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   applyQueueEvent,
@@ -266,7 +266,7 @@ export function OverviewPage() {
                     <td>
                       <ShortId id={r.requestId} />
                     </td>
-                    <td>{t(labels.workloadKind[r.kind])}</td>
+                    <td>{t(enumLabel(labels.workloadKind, r.kind))}</td>
                     <td>
                       {profileNames?.get(r.runnerProfileId) ?? (
                         <ShortId id={r.runnerProfileId} />
@@ -274,7 +274,7 @@ export function OverviewPage() {
                     </td>
                     <td>
                       <StateBadge
-                        text={t(labels.priority[r.priority])}
+                        text={t(enumLabel(labels.priority, r.priority))}
                         tone={priorityTone(r.priority)}
                       />
                     </td>
@@ -462,7 +462,7 @@ function DeviceRow({
       <td>{d.name || <ShortId id={d.ownsandDeviceId} />}</td>
       <td>
         <StateBadge
-          text={t(labels.deviceState[d.state])}
+          text={t(enumLabel(labels.deviceState, d.state))}
           tone={
             d.state === DeviceState.ONLINE
               ? BadgeVariant.Success
@@ -530,7 +530,7 @@ function DeviceRow({
                   .filter((r) => r.count > 0)
                   .map((r) =>
                     t("overview.devices.runnerCount", {
-                      state: t(labels.runnerState[r.state]),
+                      state: t(enumLabel(labels.runnerState, r.state)),
                       count: formatNumber(r.count),
                     }),
                   ),

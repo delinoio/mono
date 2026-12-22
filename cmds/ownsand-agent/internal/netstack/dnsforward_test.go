@@ -56,10 +56,32 @@ func caaPayload(value string) []byte {
 //	big.test.      CAA records that exceed 512 bytes; the UDP answer is
 //	               truncated and the TCP answer is complete
 //	silent.test.   no answer
+//	signed.test.   SOA and CAA records, each with its RRSIG when the query has
+//	               the DO bit
+//	signedbig.test. a CAA record, with an RRSIG beyond 1232 bytes when the
+//	               query has the DO bit; the UDP answer is then truncated
 type fakeHostDNS struct {
 	addr string
 	udp  atomic.Int64
 	tcp  atomic.Int64
+	// opt counts the queries with an OPT record and do those with the DO bit;
+	// optSize is the UDP size of the last OPT record.
+	opt, do, optSize atomic.Int64
+	// udpDelay delays every UDP answer, and silentTCP answers nothing over
+	// TCP. Both are set before the server starts.
+	udpDelay  time.Duration
+	silentTCP bool
+}
+
+// typeRRSIG is the DNSSEC signature record type, which dnsmessage reads as an
+// unknown type.
+const typeRRSIG dnsmessage.Type = 46
+
+func rrsigResource(owner string, size int) dnsmessage.Resource {
+	return dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: dnsName(owner), Type: typeRRSIG, Class: dnsmessage.ClassINET, TTL: 60},
+		Body:   &dnsmessage.UnknownResource{Type: typeRRSIG, Data: make([]byte, size)},
+	}
 }
 
 func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
@@ -68,6 +90,20 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 		return nil
 	}
 	q := msg.Questions[0]
+	var opt *dnsmessage.ResourceHeader
+	for i := range msg.Additionals {
+		if msg.Additionals[i].Header.Type == dnsmessage.TypeOPT {
+			opt = &msg.Additionals[i].Header
+		}
+	}
+	do := opt != nil && opt.DNSSECAllowed()
+	if opt != nil {
+		f.opt.Add(1)
+		f.optSize.Store(int64(opt.Class))
+	}
+	if do {
+		f.do.Add(1)
+	}
 	resp := dnsmessage.Message{
 		Header:    dnsmessage.Header{ID: msg.ID, Response: true, RecursionDesired: true, RecursionAvailable: true},
 		Questions: msg.Questions,
@@ -99,6 +135,31 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 		}
 	case "silent.test.":
 		return nil
+	case "signed.test.":
+		if q.Type == dnsmessage.TypeSOA {
+			resp.Answers = []dnsmessage.Resource{soaResource("signed.test.")}
+		} else {
+			resp.Answers = []dnsmessage.Resource{caaResource("signed.test.", caaPayload("ca.signed.test"))}
+		}
+		if do {
+			resp.Answers = append(resp.Answers, rrsigResource("signed.test.", 96))
+		}
+	case "signedbig.test.":
+		if do && !tcp {
+			resp.Truncated = true
+			break
+		}
+		resp.Answers = []dnsmessage.Resource{caaResource("signedbig.test.", caaPayload("ca.signed.test"))}
+		if do {
+			resp.Answers = append(resp.Answers, rrsigResource("signedbig.test.", 1500))
+		}
+	}
+	if opt != nil {
+		var h dnsmessage.ResourceHeader
+		if h.SetEDNS0(dnsEDNSSize, dnsmessage.RCodeSuccess, do) != nil {
+			return nil
+		}
+		resp.Additionals = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.OPTResource{}}}
 	}
 	packed, err := resp.Pack()
 	if err != nil {
@@ -157,7 +218,12 @@ func bindLoopbackPair(
 
 func startFakeHostDNS(t *testing.T) *fakeHostDNS {
 	t.Helper()
-	f := &fakeHostDNS{}
+	return serveFakeHostDNS(t, &fakeHostDNS{})
+}
+
+// serveFakeHostDNS starts f on a loopback port that it sets in f.addr.
+func serveFakeHostDNS(t *testing.T, f *fakeHostDNS) *fakeHostDNS {
+	t.Helper()
 	pc, ln, err := bindLoopbackPair(
 		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
 		func(addr string) (net.Listener, error) { return net.Listen("tcp4", addr) },
@@ -175,6 +241,7 @@ func startFakeHostDNS(t *testing.T) *fakeHostDNS {
 				return
 			}
 			f.udp.Add(1)
+			time.Sleep(f.udpDelay)
 			if resp := f.respond(buf[:n], false); resp != nil {
 				_, _ = pc.WriteTo(resp, from)
 			}
@@ -198,7 +265,7 @@ func startFakeHostDNS(t *testing.T) *fakeHostDNS {
 						return
 					}
 					f.tcp.Add(1)
-					if resp := f.respond(req, true); resp != nil {
+					if resp := f.respond(req, true); resp != nil && !f.silentTCP {
 						_, _ = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(resp))), resp...))
 					}
 				}
@@ -291,6 +358,25 @@ func packQuery(t *testing.T, id uint16, name string, qtype dnsmessage.Type, edns
 		opt.Header.Class = dnsmessage.Class(edns)
 		opt.Body = &dnsmessage.OPTResource{}
 		msg.Additionals = []dnsmessage.Resource{opt}
+	}
+	packed, err := msg.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return packed
+}
+
+// packDOQuery is packQuery with an OPT record that has the DO bit.
+func packDOQuery(t *testing.T, id uint16, name string, qtype dnsmessage.Type, edns int) []byte {
+	t.Helper()
+	var h dnsmessage.ResourceHeader
+	if err := h.SetEDNS0(edns, dnsmessage.RCodeSuccess, true); err != nil {
+		t.Fatal(err)
+	}
+	msg := dnsmessage.Message{
+		Header:      dnsmessage.Header{ID: id, RecursionDesired: true},
+		Questions:   []dnsmessage.Question{{Name: dnsName(name), Type: qtype, Class: dnsmessage.ClassINET}},
+		Additionals: []dnsmessage.Resource{{Header: h, Body: &dnsmessage.OPTResource{}}},
 	}
 	packed, err := msg.Pack()
 	if err != nil {
@@ -496,6 +582,125 @@ func TestGatewayForwardTruncation(t *testing.T) {
 	}
 }
 
+// The 2-second limit of one host nameserver covers its UDP exchange and its
+// TCP retry together. A stalled server answers a truncated UDP response late and
+// then nothing over TCP.
+func TestForwardDeadlinePerServer(t *testing.T) {
+	t.Parallel()
+	const delay = 1100 * time.Millisecond
+	stalled := func(t *testing.T) *fakeHostDNS {
+		return serveFakeHostDNS(t, &fakeHostDNS{udpDelay: delay, silentTCP: true})
+	}
+	ask := func(t *testing.T, servers ...*fakeHostDNS) (dnsmessage.Message, time.Duration) {
+		t.Helper()
+		addrs := make([]string, len(servers))
+		for i, s := range servers {
+			addrs[i] = s.addr
+		}
+		f := newDNSForwarder(context.Background(), func() []string { return addrs }, slog.New(slog.DiscardHandler))
+		q, ok := parseForwardedQuery(packQuery(t, 7, "big.test.", typeCAA, 0))
+		if !ok {
+			t.Fatal("the query is not forwarded")
+		}
+		start := time.Now()
+		resp := f.answer(q, true)
+		elapsed := time.Since(start)
+		var reply dnsmessage.Message
+		if err := reply.Unpack(resp); err != nil {
+			t.Fatal(err)
+		}
+		return reply, elapsed
+	}
+
+	// Two stalled servers take 4 seconds, which leaves time for the third.
+	t.Run("next server", func(t *testing.T) {
+		t.Parallel()
+		reply, elapsed := ask(t, stalled(t), stalled(t), startFakeHostDNS(t))
+		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != 20 {
+			t.Fatalf("rcode %v, answers %d after %v; want the 20 answers of the third server", reply.RCode, len(reply.Answers), elapsed)
+		}
+	})
+	t.Run("TCP retry within the deadline", func(t *testing.T) {
+		t.Parallel()
+		slow := serveFakeHostDNS(t, &fakeHostDNS{udpDelay: delay / 2})
+		reply, elapsed := ask(t, slow)
+		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != 20 || slow.tcp.Load() != 1 {
+			t.Fatalf("rcode %v, answers %d, TCP queries %d after %v; want the TCP answer", reply.RCode, len(reply.Answers), slow.tcp.Load(), elapsed)
+		}
+	})
+	t.Run("overall deadline", func(t *testing.T) {
+		t.Parallel()
+		last := stalled(t)
+		reply, elapsed := ask(t, stalled(t), stalled(t), last)
+		if reply.RCode != dnsmessage.RCodeServerFailure || last.udp.Load() != 1 {
+			t.Fatalf("rcode %v, queries of the third server %d; want SERVFAIL after it was tried", reply.RCode, last.udp.Load())
+		}
+		if elapsed < dnsForwardTimeout || elapsed >= dnsForwardTimeout+dnsAttemptTimeout {
+			t.Errorf("answered after %v, want %v", elapsed, dnsForwardTimeout)
+		}
+	})
+}
+
+// A guest that sets the DO bit gets the DNSSEC records of the host nameserver,
+// over UDP and over a TCP retry. A query without the bit reaches the host
+// nameserver without an OPT record.
+func TestGatewayForwardDNSSEC(t *testing.T) {
+	t.Parallel()
+	host := startFakeHostDNS(t)
+	n, g := forwardNetwork(t, func() []string { return []string{host.addr} })
+	gateway := n.opts.Link.Gateway.String()
+
+	signatures := func(reply dnsmessage.Message) (count int) {
+		for _, r := range reply.Answers {
+			if r.Header.Type == typeRRSIG {
+				count++
+			}
+		}
+		return count
+	}
+	hasDO := func(reply dnsmessage.Message) bool {
+		return len(reply.Additionals) == 1 && reply.Additionals[0].Header.Type == dnsmessage.TypeOPT &&
+			reply.Additionals[0].Header.DNSSECAllowed()
+	}
+
+	for i, edns := range []uint16{0, 4096} {
+		reply := queryUDP(t, g, gateway, packQuery(t, uint16(0x60+i), "signed.test.", typeCAA, edns))
+		if len(reply.Answers) != 1 || len(reply.Additionals) != 0 {
+			t.Errorf("DO clear, EDNS %d: answers %d, additionals %d; want 1 and 0", edns, len(reply.Answers), len(reply.Additionals))
+		}
+	}
+	if host.opt.Load() != 0 {
+		t.Errorf("queries without DO reached the host with an OPT record %d times", host.opt.Load())
+	}
+
+	for i, qtype := range []dnsmessage.Type{dnsmessage.TypeSOA, typeCAA} {
+		reply := queryUDP(t, g, gateway, packDOQuery(t, uint16(0x70+i), "signed.test.", qtype, 4096))
+		if signatures(reply) != 1 || !hasDO(reply) {
+			t.Errorf("%v with DO: reply = %+v, want the signature and an OPT record with DO", qtype, reply)
+		}
+	}
+	if host.do.Load() != 2 || host.optSize.Load() != dnsEDNSSize {
+		t.Errorf("host queries with DO %d, UDP size %d; want 2 and %d", host.do.Load(), host.optSize.Load(), dnsEDNSSize)
+	}
+
+	reply := queryUDP(t, g, gateway, packDOQuery(t, 0x80, "signedbig.test.", typeCAA, 4096))
+	if reply.Truncated || signatures(reply) != 1 {
+		t.Errorf("UDP after the upstream TCP retry: truncated %v, signatures %d; want the signature", reply.Truncated, signatures(reply))
+	}
+	if host.tcp.Load() != 1 || host.do.Load() != 4 {
+		t.Errorf("host TCP queries %d, queries with DO %d; want 1 and 4", host.tcp.Load(), host.do.Load())
+	}
+	reply = queryUDP(t, g, gateway, packDOQuery(t, 0x81, "signedbig.test.", typeCAA, 1232))
+	if !reply.Truncated || len(reply.Answers) != 0 || !hasDO(reply) {
+		t.Errorf("UDP beyond the client size: reply = %+v, want a truncated answer with an OPT record with DO", reply)
+	}
+	tcp := dialGatewayTCP(t, g, gateway)
+	writeTCPQuery(t, tcp, packDOQuery(t, 0x82, "signedbig.test.", typeCAA, 1232))
+	if reply := readTCPReply(t, tcp); reply.Truncated || signatures(reply) != 1 || !hasDO(reply) {
+		t.Errorf("TCP with DO: truncated %v, signatures %d; want the signature", reply.Truncated, signatures(reply))
+	}
+}
+
 // Closing the network ends a forwarded query that waits for a silent host
 // nameserver, and Close does not wait for the exchange timeout.
 func TestNetworkCloseCancelsForwardedQuery(t *testing.T) {
@@ -546,6 +751,20 @@ func TestParseForwardedQuery(t *testing.T) {
 		got, ok := parseForwardedQuery(tc.msg)
 		if ok != tc.want || (ok && (got.udpSize != tc.size || got.id != 9 || !got.rd)) {
 			t.Errorf("%s: parse = %+v, %v; want %v with size %d", tc.name, got, ok, tc.want, tc.size)
+		}
+	}
+	// Only the DO bit of the OPT record asks for DNSSEC records.
+	for _, tc := range []struct {
+		name string
+		msg  []byte
+		want bool
+	}{
+		{"no EDNS", query(typeCAA, 0), false},
+		{"EDNS without DO", query(typeCAA, 4096), false},
+		{"EDNS with DO", packDOQuery(t, 9, "example.test.", typeCAA, 4096), true},
+	} {
+		if got, ok := parseForwardedQuery(tc.msg); !ok || got.dnssecOK != tc.want {
+			t.Errorf("%s: parse = %+v, %v; want dnssecOK %v", tc.name, got, ok, tc.want)
 		}
 	}
 	// A response and a query of another class are not forwarded.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -567,6 +568,120 @@ func TestCodexWebhookSignature(t *testing.T) {
 	logs := w.env.Logs.String()
 	if strings.Count(logs, `"result":"invalid_signature"`) < 7 || strings.Count(logs, `"result":"ignored"`) < 2 {
 		t.Fatal("results are not logged")
+	}
+}
+
+// TestCodexWebhookMissingDeliveryID: a delivery without a webhook-id (absent
+// or empty) that carries a timestamp and a signature gets 400 and is counted
+// as invalid_payload. A request without webhook headers, an unknown
+// integration and a usable ID with a bad signature or a stale timestamp keep
+// the 401. No rejected delivery reads the session or creates a delivery or
+// request.
+func TestCodexWebhookMissingDeliveryID(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader(sdkmetric.WithTemporalitySelector(func(sdkmetric.InstrumentKind) metricdata.Temporality {
+		return metricdata.DeltaTemporality
+	}))
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	w := newCodexWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, func(o *app.Options) { o.Metrics = provider })
+	w.openai.AddSession("sess_missing_id", "ccarenv_missing_id")
+	body := codexfake.ActionRequired("sess_missing_id")
+	now := w.env.Clock.Now().Unix()
+	timestamp := strconv.FormatInt(now, 10)
+	key, err := webhook.StandardWebhookKey(codexWebhookSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The signature is valid for the empty ID, so only the ID check can reject it.
+	signature := "v1," + codex.Sign(key, "", timestamp, body)
+	unknownURL := w.env.Server.URL + "/webhooks/openai/019a0000-0000-7000-8000-000000000000"
+	// post sends the headers as given: a nil entry leaves the header out.
+	post := func(url string, headers map[string]*string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range headers {
+			if value != nil {
+				req.Header[http.CanonicalHeaderKey(name)] = []string{*value}
+			}
+		}
+		resp, err := w.env.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	str := func(v string) *string { return &v }
+	for _, tc := range []struct {
+		name    string
+		url     string
+		headers map[string]*string
+		status  int
+		result  webhook.Result
+	}{
+		{"absent id", w.sender.URL, map[string]*string{"webhook-timestamp": str(timestamp), "webhook-signature": str(signature)}, http.StatusBadRequest, webhook.ResultInvalidPayload},
+		{"empty id", w.sender.URL, map[string]*string{"webhook-id": str(""), "webhook-timestamp": str(timestamp), "webhook-signature": str(signature)}, http.StatusBadRequest, webhook.ResultInvalidPayload},
+		{"unknown integration without id", unknownURL, map[string]*string{"webhook-timestamp": str(timestamp), "webhook-signature": str(signature)}, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+		{"no webhook headers", w.sender.URL, nil, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+		{"id and timestamp without signature", w.sender.URL, map[string]*string{"webhook-id": str("wh_nosig"), "webhook-timestamp": str(timestamp)}, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+		{"absent id and signature", w.sender.URL, map[string]*string{"webhook-timestamp": str(timestamp)}, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+		{"usable id with bad signature", w.sender.URL, map[string]*string{"webhook-id": str("wh_badsig"), "webhook-timestamp": str(timestamp),
+			"webhook-signature": str("v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")}, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+		{"usable id with stale timestamp", w.sender.URL, map[string]*string{"webhook-id": str("wh_stale"), "webhook-timestamp": str(strconv.FormatInt(now-301, 10)),
+			"webhook-signature": str("v1," + codex.Sign(key, "wh_stale", strconv.FormatInt(now-301, 10), body))}, http.StatusUnauthorized, webhook.ResultInvalidSignature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := post(tc.url, tc.headers)
+			var rm metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &rm); err != nil {
+				t.Fatal(err)
+			}
+			counts := map[string]int64{}
+			for _, scope := range rm.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					if m.Name != "sandrun_webhook_deliveries" {
+						continue
+					}
+					for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						sender, _ := point.Attributes.Value("sender")
+						result, _ := point.Attributes.Value("result")
+						if sender.AsString() == webhook.SenderOpenAI.Label() {
+							counts[result.AsString()] += point.Value
+						}
+					}
+				}
+			}
+			if status != tc.status || !maps.Equal(counts, map[string]int64{string(tc.result): 1}) {
+				t.Fatalf("HTTP %d, OpenAI delivery counters %v; want HTTP %d, result %s", status, counts, tc.status, tc.result)
+			}
+			if n := len(w.requests(t)); n != 0 || w.openai.Reads() != 0 {
+				t.Fatalf("%d requests and %d session reads after a rejected delivery", n, w.openai.Reads())
+			}
+			var deliveries int
+			if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM webhook_deliveries WHERE sender = $1", int16(webhook.SenderOpenAI)).Scan(&deliveries); err != nil {
+				t.Fatal(err)
+			}
+			if deliveries != 0 {
+				t.Fatalf("%d delivery rows after a rejected delivery", deliveries)
+			}
+			var logged string
+			for line := range strings.Lines(w.env.Logs.String()) {
+				if strings.Contains(line, `"msg":"openai_webhook_delivery"`) {
+					logged = line
+				}
+			}
+			if !strings.Contains(logged, `"result":"`+string(tc.result)+`"`) || !strings.Contains(logged, `"status":`+strconv.Itoa(tc.status)) {
+				t.Fatalf("last delivery log: %s", logged)
+			}
+		})
 	}
 }
 

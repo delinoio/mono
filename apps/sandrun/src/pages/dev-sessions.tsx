@@ -37,6 +37,7 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import {
+  enumLabel,
   formatTime,
   guestOsName,
   labels,
@@ -279,13 +280,13 @@ export function DevSessionsPage() {
                         <td>{guestOsName(s.guestOs, t)}</td>
                         <td>
                           <StateBadge
-                            text={t(labels.requestState[s.state])}
+                            text={t(enumLabel(labels.requestState, s.state))}
                             tone={requestStateTone(s.state)}
                           />
                         </td>
                         <td>
                           {ended
-                            ? t(labels.requestEndReason[s.endReason])
+                            ? t(enumLabel(labels.requestEndReason, s.endReason))
                             : "—"}
                         </td>
                         <td>{formatTime(s.queuedAt, lang)}</td>

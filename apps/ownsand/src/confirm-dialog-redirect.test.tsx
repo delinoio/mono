@@ -46,6 +46,8 @@ interface Flow {
   method: string;
   /** The page that the flow starts on. */
   path: string;
+  /** The organization of the page, which the Sandboxes link navigates within. */
+  organizationId: string;
   userId?: string;
   /** The button that opens the confirmation, and the dialog's confirm button. */
   opener: string;
@@ -67,6 +69,7 @@ const FLOWS: Flow[] = [
     name: "device removal",
     method: "RemoveDevice",
     path: `/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`,
+    organizationId: MOCK_IDS.acme,
     opener: "Remove device",
     confirm: "Remove device",
     redirect: `/orgs/${MOCK_IDS.acme}/devices`,
@@ -77,6 +80,7 @@ const FLOWS: Flow[] = [
     name: "organization deletion",
     method: "DeleteOrganization",
     path: `/orgs/${MOCK_IDS.acme}/settings?tab=danger`,
+    organizationId: MOCK_IDS.acme,
     opener: "Delete organization",
     confirm: "Delete organization",
     redirect: "/",
@@ -87,6 +91,7 @@ const FLOWS: Flow[] = [
     name: "self-removal",
     method: "RemoveMember",
     path: `/orgs/${MOCK_IDS.northwind}/members`,
+    organizationId: MOCK_IDS.northwind,
     opener: "Leave organization",
     confirm: "Leave organization",
     redirect: "/",
@@ -509,6 +514,20 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
     await settle(100);
   }
 
+  /**
+   * Asserts that the dismissal closed the confirmation while the request is
+   * still held and the user is still on the starting route. Unmounting the
+   * page would also invalidate the opening, so the dialog must be gone before
+   * the user navigates.
+   */
+  async function expectDismissed(startPath: string, entries: number) {
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      startPath,
+    );
+    expect(window.history.length).toBe(entries);
+  }
+
   /** Goes to the Sandboxes page of the organization, as a user who left the dialog. */
   async function goElsewhere() {
     await act(async () => {
@@ -523,8 +542,11 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
     const dialog = await open();
     await confirm(dialog);
     expect(held.calls[flow.method]).toHaveLength(1);
+    const startEntries = window.history.length;
     await escape(dialog);
+    await expectDismissed(flow.path, startEntries);
     const elsewhere = await goElsewhere();
+    expect(elsewhere).toBe(`/orgs/${flow.organizationId}/sandboxes`);
     const entries = window.history.length;
     const before = held.seen[flow.refreshed] ?? 0;
     await release(held);
@@ -538,11 +560,14 @@ describe.each(FLOWS)("$name confirmation redirect", (flow) => {
     const held = await start();
     const dialog = await open();
     await confirm(dialog);
+    const startEntries = window.history.length;
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     });
     await settle(60);
+    await expectDismissed(flow.path, startEntries);
     const elsewhere = await goElsewhere();
+    expect(elsewhere).toBe(`/orgs/${flow.organizationId}/sandboxes`);
     const entries = window.history.length;
     await release(held);
     expect(window.location.pathname).toBe(elsewhere);

@@ -263,15 +263,22 @@ function PermissionView({
   };
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
+  // Only a selection is an answer. A response with an unspecified or unknown
+  // outcome closes the request without saying what was decided, so it shows
+  // neither an answer nor approval markers.
+  const autoApproved =
+    response?.outcome === PermissionOutcome.SELECTED && response.autoApproved;
   let outcome: ReactNode = null;
-  if (response !== undefined) {
-    const option = item.options.find((o) => o.optionId === response.optionId);
-    outcome =
-      response.outcome === PermissionOutcome.CANCELLED ? (
-        <p className="muted">{t("chat.permission.cancelled")}</p>
-      ) : (
+  switch (response?.outcome) {
+    case undefined:
+      break;
+    case PermissionOutcome.SELECTED: {
+      const option = item.options.find(
+        (o) => o.optionId === response?.optionId,
+      );
+      outcome = (
         <p>
-          {response.autoApproved ? (
+          {autoApproved ? (
             <StateBadge
               text={t("chat.permission.autoApprovedBadge")}
               tone={BadgeVariant.Accent}
@@ -282,6 +289,13 @@ function PermissionView({
           })}
         </p>
       );
+      break;
+    }
+    case PermissionOutcome.CANCELLED:
+      outcome = <p className="muted">{t("chat.permission.cancelled")}</p>;
+      break;
+    default:
+      outcome = <p className="muted">{t("enum.unknown")}</p>;
   }
   return (
     <article
@@ -293,7 +307,7 @@ function PermissionView({
       aria-label={t("chat.permission.label", { subject })}
     >
       <p className="chat-permission-title">
-        {response?.autoApproved
+        {autoApproved
           ? t("chat.permission.autoApproved", { subject })
           : t("chat.permission.asks", { subject })}
       </p>

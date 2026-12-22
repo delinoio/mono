@@ -9,6 +9,7 @@ import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { uuidV7 } from "../src/uuid.ts";
 
 export const OWN_SAND_CAPACITY_FIXTURE = "sandrun-e2e-ownsand-capacity";
 export const REPLACEMENT_ORG = "0193a000-0000-7000-8000-00000000aaaa";
@@ -49,6 +50,9 @@ export function heldRead(signal: AbortSignal | undefined): Promise<never> {
 
 export function ownSandCapacityFixture(base: Transport) {
   let ownsandOrganizationId: string | undefined = MOCK_IDS.ownsandAcme;
+  // The link identity is separate from its destination: updating a link keeps
+  // the ID, and linking again after a removal creates a new one.
+  let ownsandLinkId: string = MOCK_IDS.ownsandAcmeLink;
   let rejectRemoval = false;
   let replacementCapacity = holdCapacity();
   let holdReads = false;
@@ -67,7 +71,7 @@ export function ownSandCapacityFixture(base: Transport) {
             : {
                 link: {
                   organizationId: request.organizationId,
-                  ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+                  ownsandLinkId,
                   ownsandOrganizationId,
                   state: linkInvalid
                     ? OwnSandLinkState.INVALID
@@ -87,6 +91,9 @@ export function ownSandCapacityFixture(base: Transport) {
         };
       },
       setOwnSandLink(request) {
+        if (ownsandOrganizationId === undefined) {
+          ownsandLinkId = uuidV7();
+        }
         ownsandOrganizationId = request.ownsandOrganizationId;
         return {};
       },
@@ -174,6 +181,10 @@ export function ownSandCapacityFixture(base: Transport) {
   return {
     transport,
     capacityReads,
+    /** The ID of Acme's current link, or `undefined` while Acme has none. */
+    acmeLinkId() {
+      return ownsandOrganizationId === undefined ? undefined : ownsandLinkId;
+    },
     rejectApiKey() {
       rejectKey = true;
     },

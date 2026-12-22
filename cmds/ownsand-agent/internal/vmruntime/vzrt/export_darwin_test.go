@@ -19,3 +19,7 @@ func (r *Runtime) CreateWithRestoreClockForTest(ctx context.Context, spec vmrunt
 	}
 	return r.createVM(ctx, spec, ops)
 }
+
+// CopyFileWithCloneForTest exposes the clone-then-stream disk copy so that
+// fixtures can prepare private disks on any volume.
+var CopyFileWithCloneForTest = copyFileWithClone

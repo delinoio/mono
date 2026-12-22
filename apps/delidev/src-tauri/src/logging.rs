@@ -4,7 +4,7 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use tracing_subscriber::{
@@ -231,32 +231,83 @@ fn open_log_file_with(
 }
 
 /// Writer handle that locks the shared log file for each event.
-#[derive(Clone)]
-struct SharedFile(Arc<Mutex<LogSink>>);
+///
+/// The app uses it with a [`LogSink`]. Tests use other writers.
+struct SharedFile<W = LogSink>(Arc<Mutex<W>>);
 
-impl Write for SharedFile {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // A poisoned lock only means another thread panicked while logging;
-        // the file itself is still usable.
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .flush()
+// A derived `Clone` would require `W: Clone`; a clone only shares the writer.
+impl<W> Clone for SharedFile<W> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
     }
 }
 
-impl<'a> MakeWriter<'a> for SharedFile {
-    type Writer = SharedFile;
+impl<W> SharedFile<W> {
+    fn lock(&self) -> MutexGuard<'_, W> {
+        // A poisoned lock only means another thread panicked while logging;
+        // the file itself is still usable.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<W: Write> Write for SharedFile<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.lock().write(buf)
+    }
+
+    /// Holds one lock until the whole buffer is written.
+    ///
+    /// `tracing-subscriber` writes each formatted event with one `write_all`
+    /// call, and a file write can accept only a prefix of the buffer. The
+    /// default `write_all` calls [`Self::write`] again for the rest, which
+    /// releases the lock in between, so another thread could append its event
+    /// inside this one.
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.lock().write_all(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.lock().flush()
+    }
+}
+
+impl<'a, W: Write + 'a> MakeWriter<'a> for SharedFile<W> {
+    type Writer = SharedFile<W>;
 
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()
+    }
+}
+
+/// Opens the Windows file sink. On failure, returns `None` and reports the
+/// cause to `diagnostics`.
+///
+/// The report is best effort and ignores write errors. `eprintln!` panics when
+/// stderr cannot be written (for example, a broken inherited pipe), and this
+/// runs before Tauri starts, so a panic here would stop the app.
+// Only the Windows branch of `init` needs this; tests cover it on every
+// platform.
+fn open_file_sink(
+    local_app_data: Option<std::ffi::OsString>,
+    diagnostics: &mut impl Write,
+) -> Option<SharedFile> {
+    let Some(dir) = log_dir(local_app_data) else {
+        let _ = writeln!(
+            diagnostics,
+            "delidev: cannot open the log file: LOCALAPPDATA is not set"
+        );
+        return None;
+    };
+    match open_log_file(&dir, MAX_LOG_FILE_BYTES, ROTATED_LOG_FILES) {
+        Ok(file) => Some(SharedFile(Arc::new(Mutex::new(file)))),
+        Err(err) => {
+            let _ = writeln!(
+                diagnostics,
+                "delidev: cannot open the log file in {}: {err}",
+                dir.display()
+            );
+            None
+        }
     }
 }
 
@@ -271,7 +322,7 @@ impl<'a> MakeWriter<'a> for SharedFile {
 /// Explorer without a standard error handle and Rust silently discards stderr
 /// writes then. The file follows the same `DELIDEV_LOG` filter. When the file
 /// sink cannot be set up, the app continues with stderr only and reports the
-/// failure on stderr when stderr exists.
+/// failure on stderr when stderr can be written.
 ///
 /// On iOS debug builds, the `tauri::mobile_entry_point` expansion redirects
 /// stdout and stderr into pipes before the app entry point runs, and the Tauri
@@ -286,22 +337,7 @@ pub fn init() {
     let ansi = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
 
     let file_sink = if cfg!(windows) {
-        match log_dir(std::env::var_os("LOCALAPPDATA")) {
-            Some(dir) => match open_log_file(&dir, MAX_LOG_FILE_BYTES, ROTATED_LOG_FILES) {
-                Ok(file) => Some(SharedFile(Arc::new(Mutex::new(file)))),
-                Err(err) => {
-                    eprintln!(
-                        "delidev: cannot open the log file in {}: {err}",
-                        dir.display()
-                    );
-                    None
-                }
-            },
-            None => {
-                eprintln!("delidev: cannot open the log file: LOCALAPPDATA is not set");
-                None
-            }
-        }
+        open_file_sink(std::env::var_os("LOCALAPPDATA"), &mut io::stderr())
     } else {
         None
     };
@@ -728,6 +764,51 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A stderr that cannot be written, like a broken inherited pipe.
+    struct BrokenWriter;
+
+    impl Write for BrokenWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn missing_local_app_data_reports_the_cause() {
+        let mut diagnostics = Vec::new();
+        assert!(open_file_sink(None, &mut diagnostics).is_none());
+        assert_eq!(
+            String::from_utf8(diagnostics).unwrap(),
+            "delidev: cannot open the log file: LOCALAPPDATA is not set\n"
+        );
+        assert!(open_file_sink(None, &mut BrokenWriter).is_none());
+    }
+
+    #[test]
+    fn file_open_failure_reports_the_cause() {
+        // `LOCALAPPDATA` that is a file makes the directory creation fail.
+        let base = temp_dir("report-open");
+        let blocker = base.join("local-app-data");
+        fs::write(&blocker, "not a directory").unwrap();
+        let mut diagnostics = Vec::new();
+        assert!(open_file_sink(Some(blocker.clone().into()), &mut diagnostics).is_none());
+        let message = String::from_utf8(diagnostics).unwrap();
+        let dir = log_dir(Some(blocker.clone().into())).unwrap();
+        assert!(
+            message.starts_with(&format!(
+                "delidev: cannot open the log file in {}: ",
+                dir.display()
+            )),
+            "{message:?}"
+        );
+        assert!(open_file_sink(Some(blocker.into()), &mut BrokenWriter).is_none());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn directory_that_is_a_file_fails() {
         let base = temp_dir("blocked");
@@ -735,6 +816,95 @@ mod tests {
         fs::write(&blocker, "not a directory").unwrap();
         assert!(open_log_file(&blocker, MAX_LOG_FILE_BYTES, 2).is_err());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Keeps the written bytes and accepts at most `max_write` bytes in one
+    /// `write` call, like a file write that returns a positive short count.
+    struct ShortWriter {
+        written: Vec<u8>,
+        max_write: usize,
+    }
+
+    impl Write for ShortWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let count = buf.len().min(self.max_write);
+            self.written.extend_from_slice(&buf[..count]);
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Emits events from several threads through the file layer and asserts
+    /// that every event is one complete line. The threads run at the same
+    /// time, so a lock that is released inside an event lets another event in.
+    fn assert_concurrent_events_stay_intact(max_write: usize) {
+        const THREADS: usize = 4;
+        const EVENTS: usize = 500;
+        const PAYLOAD: &str = "0123456789012345678901234567890123456789";
+
+        let sink = SharedFile(Arc::new(Mutex::new(ShortWriter {
+            written: Vec::new(),
+            max_write,
+        })));
+        // Only the message, so each expected line is known exactly.
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::registry().with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .without_time()
+                    .with_level(false)
+                    .with_target(false)
+                    .with_writer(sink.clone()),
+            ),
+        );
+        let start = Arc::new(std::sync::Barrier::new(THREADS));
+        let workers: Vec<_> = (0..THREADS)
+            .map(|thread| {
+                let dispatch = dispatch.clone();
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    tracing::dispatcher::with_default(&dispatch, || {
+                        start.wait();
+                        for event in 0..EVENTS {
+                            tracing::info!("thread {thread} event {event} {PAYLOAD} end");
+                        }
+                    });
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let content = String::from_utf8(sink.lock().written.clone()).unwrap();
+        let mut lines: Vec<&str> = content.lines().map(str::trim).collect();
+        lines.sort_unstable();
+        let mut expected: Vec<String> = (0..THREADS)
+            .flat_map(|thread| {
+                (0..EVENTS).map(move |event| format!("thread {thread} event {event} {PAYLOAD} end"))
+            })
+            .collect();
+        expected.sort_unstable();
+        let broken = lines.iter().find(|line| {
+            expected
+                .binary_search_by(|item| item.as_str().cmp(line))
+                .is_err()
+        });
+        assert_eq!(broken, None, "an event is not an intact line");
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn short_writes_do_not_interleave_concurrent_events() {
+        assert_concurrent_events_stay_intact(7);
+    }
+
+    #[test]
+    fn full_writes_keep_concurrent_events_intact() {
+        assert_concurrent_events_stay_intact(usize::MAX);
     }
 
     #[test]

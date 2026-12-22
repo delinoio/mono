@@ -74,8 +74,8 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	if err != nil {
 		return nil, err
 	}
-	// The helper leads its own process group (procgroup.Set), so rootPID is
-	// also the group of the helper.
+	// The helper leads its own session and process group (see superviseGuest),
+	// so rootPID is also the group of the helper.
 	for _, p := range procs {
 		if p.unreadable && p.pid == rootPID {
 			return nil, fmt.Errorf("process details of helper PID %d are unreadable", rootPID)

@@ -262,8 +262,9 @@ func (m *Metering) runReport(ctx context.Context) {
 		case <-m.kick:
 		}
 		// A lease acquisition or seal can interrupt the wait. An instance
-		// without the lease checks again after one Tick. The holder waits
-		// the longer Report interval or until the next row is due.
+		// without the lease, also one that lost it during its pass, checks
+		// again after one Tick. The holder waits the longer Report interval or
+		// until the next row is due.
 		wait := m.timing.Tick
 		if m.held() {
 			wait = m.timing.Report
@@ -281,6 +282,11 @@ func (m *Metering) runReport(ctx context.Context) {
 					}
 				}
 			}
+			// The lease can end while the pass runs. The instance then waits
+			// like every other instance without the lease.
+			if !m.held() {
+				wait = m.timing.Tick
+			}
 		}
 		if !timer.Stop() {
 			select {
@@ -293,15 +299,26 @@ func (m *Metering) runReport(ctx context.Context) {
 }
 
 // FlushReceiptRetention is how long the receipt of a committed flush batch
-// stays in Postgres before the janitor deletes it. A batch that a flush
-// retries is safe while the retry runs within this time of the batch's
-// first attempt; the retry of an older batch whose first attempt was
-// committed but not acknowledged could count it twice (Metering logs
-// `billing_usage_flush_batch_stale` for such a retry). The bound is far
-// above the 10-second lifetime of the final flush and the 30-second flush
-// interval, and a process that cannot reach Postgres for this long is
-// restarted by the deployment long before.
+// stays in Postgres before the janitor deletes it. A receipt only protects
+// the retries of its own batch, and a receipt is never older than its batch,
+// so a retry of a batch that is younger than this time still finds the
+// receipt of a committed first attempt. After the retention, Metering
+// retires the pending batch instead of applying it (see FlushBatchMaxAge).
 const FlushReceiptRetention = 7 * 24 * time.Hour
+
+// flushReceiptSafetyMargin keeps the retirement of a pending batch ahead of
+// the janitor purge: the janitor may run on another instance whose clock
+// differs from the clock that stamped the batch and its receipt.
+const flushReceiptSafetyMargin = time.Hour
+
+// FlushBatchMaxAge is the age at which a pending flush batch is retired. At
+// this age, the receipt of a first attempt that committed but was never
+// acknowledged may be gone, so applying the batch could count it twice.
+// Metering discards the batch and logs `billing_usage_flush_batch_expired`
+// instead: when the first attempt never committed, this loses the usage of
+// the batch (an under-billing that the log makes visible); applying it
+// could instead bill committed usage twice.
+const FlushBatchMaxAge = FlushReceiptRetention - flushReceiptSafetyMargin
 
 // Flush adds the in-memory counts of this instance to the shared counter
 // rows. A count of a window that was sealed meanwhile moves to the oldest
@@ -356,11 +373,18 @@ func (m *Metering) flush(ctx context.Context, final bool) error {
 // attempt committed this batch, so the batch adds nothing now: this keeps
 // the retry of a lost commit response from counting the batch twice, and
 // keeps it from adding to a window that was sealed after the first attempt.
+// A batch that reached FlushBatchMaxAge is retired without a write.
 func (m *Metering) applyBatch(ctx context.Context, b *flushBatch) error {
-	if age := m.now().Sub(b.created); age > FlushReceiptRetention {
+	if age := m.now().Sub(b.created); age >= FlushBatchMaxAge {
 		// The janitor may have deleted the receipt of an earlier, unacknowledged
-		// attempt of this batch, so this write is no longer protected.
-		m.logger.Warn("billing_usage_flush_batch_stale", slog.String("batch_id", b.id), slog.Duration("age", age), slog.Duration("retention", FlushReceiptRetention))
+		// attempt of this batch, so a write could count the batch a second
+		// time. Retire the batch without writing it; the caller acknowledges it
+		// so that it does not block the batches behind it.
+		m.logger.Error("billing_usage_flush_batch_expired", slog.String("batch_id", b.id), slog.Duration("age", age),
+			slog.Duration("max_age", FlushBatchMaxAge), slog.Duration("receipt_retention", FlushReceiptRetention),
+			slog.Int("counters", len(b.counts)),
+			slog.String("detail", "the batch was discarded because its receipt may have been purged; its usage is lost if the first attempt did not commit"))
+		return nil
 	}
 	var moved []counterKey
 	var sealedBefore time.Time
@@ -575,10 +599,12 @@ func (m *Metering) Report(ctx context.Context) error {
 	}
 	m.reportMu.Lock()
 	defer m.reportMu.Unlock()
-	m.logUnsupportedOutbox(ctx)
 	// A pass belongs to the lease period in which it started. A later period
-	// of the same instance has its own pass, which the acquisition wakes.
+	// of the same instance has its own pass, which the acquisition wakes. The
+	// epoch is captured before the diagnostic read, which can block while the
+	// lease changes.
 	epoch, _ := m.ownership()
+	m.logUnsupportedOutbox(ctx)
 	for {
 		rows, err := dueRows(ctx, m.db.Pool, m.now(), MaxReportBatch)
 		if err != nil {

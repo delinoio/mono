@@ -8,6 +8,7 @@ import {
   AgentIntegrationService,
   type ListAgentIntegrationsResponse,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
+import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import {
@@ -16,7 +17,8 @@ import {
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
-  type ListRequestsResponse,
+  type CancelRequestRequest,
+  type Request,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { type InfiniteData, matchQuery } from "@tanstack/react-query";
@@ -58,16 +60,27 @@ const read: DescMethodUnary = reads[page];
 const queryClient = createQueryClient();
 // The "paged" fixture serves one agent integration per page, so a partial list
 // can be cached while the selected integration sits on a later page.
-const mock = createMockTransport(
-  params.has("paged") ? { agentIntegrationPageSize: 1 } : undefined,
-);
+let seededRequests: Request[] = [];
+const mock = createMockTransport({
+  agentIntegrationPageSize: params.has("paged") ? 1 : undefined,
+  onSeededRequests(organizationId, requests) {
+    if (organizationId === MOCK_IDS.acme) seededRequests = requests;
+  },
+});
+function queuedRequest() {
+  const request = seededRequests.find(
+    ({ requestId }) => requestId === MOCK_IDS.queuedJob,
+  );
+  if (request === undefined) throw new Error("Missing queued request");
+  return request;
+}
 const omittedIntegrations = new Set<string>();
 let continuationGate: Promise<void> | undefined;
 let releaseContinuation: (() => void) | undefined;
 const mutations: string[] = [];
+const cancelAttempts: number[] = [];
 let error: Code | undefined;
 let replacementOrg: string | undefined;
-let nextStartAttempts: number | undefined;
 let listGate: Promise<void> | undefined;
 let releaseGate: (() => void) | undefined;
 function holdList() {
@@ -81,6 +94,11 @@ const transport: Transport = {
   ...mock,
   async unary(method, ...args) {
     if (writes.has(method.name)) mutations.push(method.name);
+    if (method.name === WorkService.method.cancelRequest.name) {
+      const input = args[3] as CancelRequestRequest;
+      // -1 marks a confirmation that sent no expected attempt.
+      cancelAttempts.push(input.expectedStartAttempts ?? -1);
+    }
     if (method.name !== read.name) return mock.unary(method, ...args);
     if (listGate !== undefined) await listGate;
     if (error !== undefined)
@@ -105,15 +123,6 @@ const transport: Transport = {
           ownsandOrganizationId: replacementOrg,
         };
       }
-    }
-    const startAttempts = nextStartAttempts;
-    if (page === "requests" && startAttempts !== undefined) {
-      const message = response.message as ListRequestsResponse;
-      message.requests = message.requests.map((request) =>
-        request.requestId === MOCK_IDS.queuedJob
-          ? { ...request, startAttempts }
-          : request,
-      );
     }
     return response;
   },
@@ -200,10 +209,13 @@ const fixture = {
     releaseContinuation = undefined;
     continuationGate = undefined;
   },
+  /** Requeues the stored request, so the mock checks the new attempt. */
   async advanceRequestAttempt() {
-    nextStartAttempts = 1;
+    queuedRequest().startAttempts = 1;
     await queryClient.refetchQueries({ queryKey, type: "active" });
   },
+  queuedRequestCanceled: () => queuedRequest().state === RequestState.CANCELED,
+  cancelAttempts,
   mutations,
 };
 

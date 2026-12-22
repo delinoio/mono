@@ -15,12 +15,42 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
 var errInjectedVersionRead = errors.New("injected goose_db_version read failure")
+
+// migrateTimeout bounds each Migrate call in the logging tests. A database that
+// stops answering then fails the named stage instead of blocking until the
+// package test timeout, so the cleanup hooks still run.
+const migrateTimeout = 45 * time.Second
+
+// openAtVersion9 creates the version-9 fixture database, then opens a pool on it
+// under the standard fixture deadline. It registers the pool cleanup right after
+// a successful open. The fixture drop hook registered earlier runs after the
+// pool closes.
+func openAtVersion9(t *testing.T) *db.DB {
+	t.Helper()
+	url := dbtest.NewURLAtVersion(t, 9)
+	d, err := dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)
+	if err != nil {
+		t.Fatalf("open version-9 fixture pool: %v", err)
+	}
+	t.Cleanup(d.Close)
+	return d
+}
+
+// migrateWithin runs Migrate under its own cancelable deadline derived from the
+// test context.
+func migrateWithin(t *testing.T, d *db.DB, logs *bytes.Buffer) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), migrateTimeout)
+	defer cancel()
+	return d.Migrate(ctx, slog.New(slog.NewJSONHandler(logs, nil)))
+}
 
 // failingVersionConnector fails every read of the highest migration version
 // after the first migration history insert. Goose makes that read once at the
@@ -135,24 +165,19 @@ func appliedLogVersions(t *testing.T, logs *bytes.Buffer) []int64 {
 }
 
 func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
-	ctx := t.Context()
 	// Start at version 9: the fixture migrates a fresh database before the
 	// test can inject the failure.
 	want := embeddedMigrationVersions(t)[9:]
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 9))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.Close)
+	d := openAtVersion9(t)
 
 	var inserted atomic.Bool
 	d.WrapMigrationConnector(func(c driver.Connector) driver.Connector {
 		return failingVersionConnector{Connector: c, inserted: &inserted}
 	})
 	var logs bytes.Buffer
-	err = d.Migrate(ctx, slog.New(slog.NewJSONHandler(&logs, nil)))
+	err := migrateWithin(t, d, &logs)
 	if !errors.Is(err, errInjectedVersionRead) || !strings.HasPrefix(err.Error(), "apply migrations: ") {
-		t.Fatalf("Migrate error = %v, want the injected read failure wrapped as apply migrations", err)
+		t.Fatalf("first migrate error = %v, want the injected read failure wrapped as apply migrations", err)
 	}
 	if got := appliedLogVersions(t, &logs); !slices.Equal(got, want) {
 		t.Errorf("logged migration versions = %v, want %v", got, want)
@@ -161,8 +186,8 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 	// The database holds every migration, so a retry applies and logs nothing.
 	d.WrapMigrationConnector(nil)
 	logs.Reset()
-	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil {
-		t.Fatalf("retry Migrate error = %v", err)
+	if err := migrateWithin(t, d, &logs); err != nil {
+		t.Fatalf("retry migrate error = %v", err)
 	}
 	if got := appliedLogVersions(t, &logs); len(got) != 0 {
 		t.Errorf("retry logged migration versions %v, want none", got)
@@ -170,25 +195,20 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 }
 
 func TestMigrateLogsEachAppliedVersionOnce(t *testing.T) {
-	ctx := t.Context()
 	want := embeddedMigrationVersions(t)
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 9))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.Close)
+	d := openAtVersion9(t)
 
 	var logs bytes.Buffer
-	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil {
-		t.Fatal(err)
+	if err := migrateWithin(t, d, &logs); err != nil {
+		t.Fatalf("first migrate error = %v", err)
 	}
 	if got := appliedLogVersions(t, &logs); !slices.Equal(got, want[9:]) {
 		t.Errorf("logged migration versions = %v, want %v", got, want[9:])
 	}
 
 	logs.Reset()
-	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil {
-		t.Fatal(err)
+	if err := migrateWithin(t, d, &logs); err != nil {
+		t.Fatalf("repeat migrate error = %v", err)
 	}
 	if got := appliedLogVersions(t, &logs); len(got) != 0 {
 		t.Errorf("second run logged migration versions %v, want none", got)

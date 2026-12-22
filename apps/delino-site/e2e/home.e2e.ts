@@ -438,9 +438,75 @@ describe("languages", () => {
         }
         await expect(browser).toHaveURL(destination);
         await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+
+        if (width === 769) {
+          // Closing the medium popup unmounts the focused link. Focus must
+          // land on the header trigger of the destination page, and the next
+          // Tab must reach the next control in the normal focus order.
+          const destinationNavigation = screen.getByRole(
+            "button",
+            "Navigation menu",
+            { exact: true },
+          );
+          await expect(destinationNavigation).toBeFocused();
+          await expect(destinationNavigation).toHaveAttribute(
+            "aria-expanded",
+            "false",
+          );
+          await browser.keyboard.press("Tab");
+          await expect(
+            screen.getByRole("link", "Read the docs", { exact: true }),
+          ).toBeFocused();
+        }
       });
     }
   }
+
+  // A link activation that opens another tab leaves the current page in
+  // place, so the medium popup must stay open. A same-tab click closes it.
+  test("keeps the medium popup open for a modified language link click", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 800 });
+    await app.open("/ko/");
+    await browser.mouse.move(10, 200);
+
+    const navigation = screen.getByRole("button", "탐색 메뉴", {
+      exact: true,
+    });
+    const languages = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+
+    await expect(navigation).toBeVisible();
+    await navigation.click();
+    await expect(navigation).toHaveAttribute("aria-expanded", "true");
+    await languages.click();
+    await expect(english).toBeVisible();
+
+    // Control and Shift open the link in a new tab or window on every
+    // platform. Meta does so only on macOS, where it is the platform modifier,
+    // so a Linux run does not cover it. The current tab keeps its page.
+    for (const modifier of ["Control", "Shift"]) {
+      await browser.keyboard.down(modifier);
+      await english.click();
+      await browser.keyboard.up(modifier);
+
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+      await expect(english).toBeVisible();
+      await expect(browser).toHaveURL("/ko/");
+    }
+
+    await english.click();
+    await expect(browser).toHaveURL("/");
+    await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+    await expect(
+      screen.getByRole("button", "Navigation menu", { exact: true }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
 
   // Focus can sit on a control other than the Languages disclosure while it is
   // expanded. The first Escape must still collapse the disclosure first.
@@ -1033,6 +1099,90 @@ describe("compact navigation focus", () => {
   });
 });
 
+// Reject only the Rspress appearance key, as a full or blocked storage does.
+// Other keys keep working. The browser runs this function in the page, so it
+// cannot use anything from this module.
+function rejectAppearanceWrites() {
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key: string, value: string) {
+    if (key === "rspress-theme-appearance") {
+      throw new DOMException("quota exceeded", "QuotaExceededError");
+    }
+    return setItem.call(this, key, value);
+  };
+}
+
+// The queries of the `screen` fixture, whose type the web package does not
+// export under its own name.
+type Screen = Pick<
+  ReturnType<WebFixtures["browser"]["frameLocator"]>,
+  "getByRole"
+>;
+
+// Return the toggle that a visitor can operate at `width`. Compact widths
+// have it inside a navigation menu, which this opens.
+async function openAppearanceToggle(screen: Screen, width: number) {
+  if (width < 1440) {
+    const trigger = screen.getByRole("button", /^Navigation menu$/);
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  }
+  const toggle = screen.getByRole("button", "Dark mode");
+  await expect(toggle).toBeVisible();
+  return toggle;
+}
+
+// Check the document and every mounted toggle, the hidden ones too, so a
+// stale desktop or compact control cannot pass behind the visible one.
+async function expectEveryToggle(
+  browser: WebFixtures["browser"],
+  dark: boolean,
+) {
+  await expect
+    .poll(() =>
+      browser.evaluate(() => ({
+        dark: document.documentElement.classList.contains("rp-dark"),
+        pressed: [
+          ...new Set(
+            Array.from(
+              document.querySelectorAll("button.rp-switch-appearance"),
+              (button) => button.getAttribute("aria-pressed"),
+            ),
+          ),
+        ],
+      })),
+    )
+    .toEqual({ dark, pressed: [String(dark)] });
+}
+
+// Chromium reports a changed media query in a later frame. A second emulation
+// can overtake the report of the first one, and the page then sees no change.
+// Wait until the page has received the preference. This is for a change that
+// leaves the document and the toggles as they are, so nothing else shows it.
+async function emulatePreference(
+  browser: WebFixtures["browser"],
+  colorScheme: "light" | "dark",
+) {
+  await browser.evaluate(() => {
+    window
+      .matchMedia("(prefers-color-scheme: dark)")
+      .addEventListener("change", (event) => {
+        document.documentElement.dataset.preference = event.matches
+          ? "dark"
+          : "light";
+      });
+    return null;
+  });
+  await browser.emulateMedia({ colorScheme });
+  await expect
+    .poll(() =>
+      browser.evaluate(
+        () => document.documentElement.dataset.preference ?? null,
+      ),
+    )
+    .toBe(colorScheme);
+}
+
 describe("appearance switch", () => {
   for (const width of [1440, 1024, 375]) {
     test(`switches appearance with keyboard and pointer at ${width}px`, async ({
@@ -1123,17 +1273,7 @@ describe("appearance switch", () => {
     }) => {
       await browser.setViewport({ width, height: 900 });
       await browser.emulateMedia({ colorScheme: "light" });
-      // Reject only the Rspress appearance key, as a full or blocked storage
-      // does. Other keys keep working.
-      await browser.addInitScript(() => {
-        const setItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (key: string, value: string) {
-          if (key === "rspress-theme-appearance") {
-            throw new DOMException("quota exceeded", "QuotaExceededError");
-          }
-          return setItem.call(this, key, value);
-        };
-      });
+      await browser.addInitScript(rejectAppearanceWrites);
       await app.open("/");
 
       const toggle = screen.getByRole("button", "Dark mode");
@@ -1179,6 +1319,80 @@ describe("appearance switch", () => {
       await expectDarkMode(false);
     });
   }
+
+  for (const width of [1440, 1024, 375]) {
+    test(`follows a system preference change after two presses at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await app.open("/");
+      const toggle = await openAppearanceToggle(screen, width);
+      await expectEveryToggle(browser, false);
+
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+      await toggle.click();
+      await expectEveryToggle(browser, false);
+
+      await browser.emulateMedia({ colorScheme: "dark" });
+      await expectEveryToggle(browser, true);
+      await toggle.click();
+      await expectEveryToggle(browser, false);
+    });
+
+    test(`drops a rejected selection when the system preference changes at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      await browser.addInitScript(rejectAppearanceWrites);
+      await app.open("/");
+      const toggle = await openAppearanceToggle(screen, width);
+      await expectEveryToggle(browser, false);
+
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+      await emulatePreference(browser, "dark");
+      await expectEveryToggle(browser, true);
+      // The preference returns to the value that the selection replaced. The
+      // earlier selection must not return with it.
+      await browser.emulateMedia({ colorScheme: "light" });
+      await expectEveryToggle(browser, false);
+      await toggle.click();
+      await expectEveryToggle(browser, true);
+    });
+  }
+
+  test("follows the appearance that another tab selects", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await browser.emulateMedia({ colorScheme: "light" });
+    await app.open("/");
+    const toggle = await openAppearanceToggle(screen, 1440);
+    const [first] = browser.tabs();
+    await expectEveryToggle(browser, false);
+    await toggle.click();
+    await expectEveryToggle(browser, true);
+
+    await browser.newTab();
+    await app.open("/");
+    await expectEveryToggle(browser, true);
+    await toggle.click();
+    await expectEveryToggle(browser, false);
+
+    await first!.activate();
+    await expectEveryToggle(browser, false);
+    await toggle.click();
+    await expectEveryToggle(browser, true);
+  });
 
   test("follows the dark system preference with no saved choice", async ({
     app,
@@ -1793,16 +2007,34 @@ describe("brand colors", () => {
         }
 
         const style = getComputedStyle(button);
+        // The rendered alpha of the label and of every gradient stop also
+        // depends on the button's own opacity and on the opacity of every
+        // ancestor, because each of them composites the whole subtree. The
+        // wordmark check models it the same way.
+        let effectiveOpacity = 1;
+        for (
+          let node: Element | null = button;
+          node;
+          node = node.parentElement
+        ) {
+          effectiveOpacity *= Number(getComputedStyle(node).opacity);
+        }
+        const fade = (color: Rgba) => ({
+          ...color,
+          a: color.a * effectiveOpacity,
+        });
         const label = kit.parse(style.color);
-        const stops = kit.stops(style.backgroundImage);
+        const renderedLabel = fade(label);
+        const stops = kit.stops(style.backgroundImage).map(fade);
         const backing = stops.some((stop) => stop.a < 1)
           ? kit.parse(style.backgroundColor)
           : null;
 
         return {
           label,
+          renderedLabel,
           stops,
-          buttonOpacity: Number(style.opacity),
+          effectiveOpacity,
           buttonTransition: style.transitionProperty,
           buttonShadow: style.boxShadow,
           buttonHovered: button.matches(":hover"),
@@ -1813,7 +2045,10 @@ describe("brand colors", () => {
               : Math.min(
                   ...stops.map((stop) => {
                     const background = backing ? kit.over(stop, backing) : stop;
-                    return kit.ratio(kit.over(label, background), background);
+                    return kit.ratio(
+                      kit.over(renderedLabel, background),
+                      background,
+                    );
                   }),
                 ),
         };
@@ -1822,7 +2057,10 @@ describe("brand colors", () => {
     return {
       ...state,
       label: [label.r, label.g, label.b, label.a].join(","),
-      buttonInteriorLowest: await readHeroButtonInterior(fixtures),
+      buttonInteriorLowest: await readHeroButtonInterior(
+        fixtures,
+        state.effectiveOpacity,
+      ),
       buttonLabelLowest:
         buttonLabelLowest ??
         (await readHeroBackdrop(
@@ -1836,7 +2074,7 @@ describe("brand colors", () => {
             "text-shadow": "none",
           },
           stops,
-          label,
+          state.renderedLabel,
         )),
     };
   };
@@ -1980,7 +2218,10 @@ describe("brand colors", () => {
   // against them. The stop list cannot see colors between stops: their
   // positions and the interpolation space (for example `in hsl longer hue`)
   // decide what is painted there.
-  const readHeroButtonInterior = async ({ app, browser }: WebFixtures) => {
+  const readHeroButtonInterior = async (
+    { app, browser }: WebFixtures,
+    effectiveOpacity: number,
+  ) => {
     const { originalStyles, ...sample } = await browser.evaluate(
       async ({ selector }) => {
         await document.fonts.ready;
@@ -2049,7 +2290,7 @@ describe("brand colors", () => {
 
     const png = await readFile(screenshot, "base64");
     return browser.evaluate(
-      async ({ png, area, label, width, height }) => {
+      async ({ png, area, label, width, height, effectiveOpacity }) => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const image = new Image();
         image.src = `data:image/png;base64,${png}`;
@@ -2080,7 +2321,9 @@ describe("brand colors", () => {
           right - left,
           bottom - top,
         );
-        const text = kit.parse(label);
+        // The label fades with the button and with every ancestor.
+        const parsed = kit.parse(label);
+        const text = { ...parsed, a: parsed.a * effectiveOpacity };
         let lowest = Infinity;
         for (let i = 0; i < data.length; i += 4) {
           if (data[i + 3] !== 255) {
@@ -2091,7 +2334,7 @@ describe("brand colors", () => {
         }
         return lowest;
       },
-      { png, ...sample },
+      { png, ...sample, effectiveOpacity },
     );
   };
 
@@ -2593,7 +2836,7 @@ describe("brand colors", () => {
 
       for (const state of [rest, entering, hovered, leaving, left]) {
         expect(state.label).toBe("255,255,255,1");
-        expect(state.buttonOpacity).toBe(1);
+        expect(state.effectiveOpacity).toBe(1);
         expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonInteriorLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonTransition).toBe("box-shadow");
@@ -2649,7 +2892,7 @@ describe("brand colors", () => {
 
         await setGradient(hovered, 0.01, backing);
         const translucent = await readHero();
-        expect(translucent.buttonOpacity).toBe(1);
+        expect(translucent.effectiveOpacity).toBe(1);
         expect(translucent.buttonLabelLowest, phase).toBeLessThan(4.5);
 
         await setGradient(hovered, 0.01, "transparent");
@@ -2659,6 +2902,61 @@ describe("brand colors", () => {
         expect(sampled.buttonLabelLowest, phase).toBe(
           translucent.buttonLabelLowest,
         );
+      }
+    });
+
+    test(`detects an ancestor that fades the hero button in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      const action = screen.getByRole("link", "Read the docs");
+      await expect(action).toBeVisible();
+      const readHero = () => readHeroButtonContrast({ app, browser });
+      const readOwnOpacity = () =>
+        browser.evaluate(
+          (selector) =>
+            Number(getComputedStyle(document.querySelector(selector)!).opacity),
+          heroButtonSelector,
+        );
+      const setWrapperOpacity = (opacity: number | null) =>
+        browser.evaluate((opacity) => {
+          const id = "hero-button-ancestor-opacity-fixture";
+          document.getElementById(id)?.remove();
+          if (opacity !== null) {
+            // Only the wrapper changes: the button keeps its own opacity of
+            // one and its stock gradient and label colors.
+            const style = document.createElement("style");
+            style.id = id;
+            style.textContent = `.rp-home-hero__actions { opacity: ${opacity} !important; }`;
+            document.head.append(style);
+          }
+          return true;
+        }, opacity);
+
+      for (const phase of ["rest", "hover"] as const) {
+        const hovered = phase === "hover";
+        if (hovered) {
+          await action.hover();
+        }
+
+        await setWrapperOpacity(null);
+        const control = await readHero();
+        expect(control.buttonHovered, phase).toBe(hovered);
+        expect(control.effectiveOpacity, phase).toBe(1);
+        expect(control.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+        expect(control.buttonInteriorLowest, phase).toBeGreaterThanOrEqual(4.5);
+
+        await setWrapperOpacity(0.01);
+        await app.screenshot(`hero-button-${mode}-${phase}-faded-ancestor`);
+        const faded = await readHero();
+        expect(faded.buttonHovered, phase).toBe(hovered);
+        expect(await readOwnOpacity(), phase).toBe(1);
+        expect(faded.effectiveOpacity, phase).toBeCloseTo(0.01, 5);
+        expect(faded.buttonLabelLowest, phase).toBeLessThan(4.5);
+        expect(faded.buttonInteriorLowest, phase).toBeLessThan(4.5);
       }
     });
 

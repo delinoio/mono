@@ -968,7 +968,7 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 	for _, aliased := range []bool{true, false} {
 		t.Run(fmt.Sprintf("aliased=%t", aliased), func(t *testing.T) {
 			original := probeDistinctNames
-			probeDistinctNames = func(string) bool { return !aliased }
+			probeDistinctNames = func(string) (bool, *probeCleanupFailure) { return !aliased, nil }
 			t.Cleanup(func() { probeDistinctNames = original })
 
 			parent, otherParent := t.TempDir(), t.TempDir()

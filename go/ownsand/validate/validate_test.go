@@ -214,14 +214,14 @@ func TestAttachReadWrite(t *testing.T) {
 	if err := ReadFileRequest(read); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{`C:\Users\x`, "C:/x", `\\server\share`, `\/server/share`, `\??\C:\file.txt`} {
+	for _, path := range []string{`C:\Users\x`, "C:/x", `\\server\share`, `\/server/share`, `\??\C:\file.txt`, `\??\C:\`, `\??\C:/file.txt`, `\??\UNC\server\share\file`, `\??\unc/server/share/`, `\??\UNCx\file`, `\\?\C:\file.txt`} {
 		r := proto.Clone(read).(*ownsandv1.ReadFileRequest)
 		r.Path = path
 		if err := ReadFileRequest(r); err != nil {
 			t.Errorf("path %q: %v", path, err)
 		}
 	}
-	for _, path := range []string{"", "relative/file", "C:", "\xff", `\file.txt`, `\`, `\?x`} {
+	for _, path := range []string{"", "relative/file", "C:", "\xff", `\file.txt`, `\`, `\?x`, `\??\`, `\??\foo`, `\??\C:`, `\??\UNC`, `\??\UNC\server`, `\??\UNC\server\share`, `\??\unc/server/share`} {
 		r := proto.Clone(read).(*ownsandv1.ReadFileRequest)
 		r.Path = path
 		wantInvalid(t, "path "+path, ReadFileRequest(r), "path")

@@ -65,8 +65,15 @@ func TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("pause of a VM that exited = %v; want an internal error", err)
 	}
-	if got, _ := e.m.State(id); got == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-		t.Fatalf("state after the pause of a VM that exited = %v; want it not PAUSED", got)
+	// The exit watcher ends the sandbox after Pause releases the command lock.
+	// Wait for that end, then check every update, not only the latest state:
+	// a transient PAUSED publication must not escape.
+	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+	e.m.bg.Wait()
+	for i, update := range e.out.entriesOf(id) {
+		if update.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			t.Fatalf("update %d of a VM that exited during pause = %v; want no PAUSED update", i, update)
+		}
 	}
 }
 

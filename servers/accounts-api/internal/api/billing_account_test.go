@@ -852,6 +852,13 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 	if revoked := auditLogRecords(t, logs, api.AuditInvitationRevoked); len(revoked) != 1 || revoked[0]["reason"] != "delivery_failed" {
 		t.Errorf("invitation_revoked log records after a failed send = %v, want one with reason delivery_failed", revoked)
 	}
+	// The counts above prove that both records exist. The creation record must
+	// also come first.
+	createdAt := strings.Index(logs, `"msg":"billing_audit_event","kind":"`+string(api.AuditInvitationCreated)+`"`)
+	revokedAt := strings.Index(logs, `"msg":"billing_audit_event","kind":"`+string(api.AuditInvitationRevoked)+`"`)
+	if createdAt > revokedAt {
+		t.Errorf("invitation_revoked was logged before invitation_created:\n%s", logs)
+	}
 	var reason string
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT details->>'reason' FROM billing_audit_events
 		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(api.AuditInvitationRevoked)).Scan(&reason); err != nil || reason != "delivery_failed" {

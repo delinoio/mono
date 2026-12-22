@@ -62,7 +62,9 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 		err         error
 	}
 	loaded := make(chan loadResult, 1)
+	loadedDone := make(chan struct{})
 	go func() {
+		defer close(loadedDone)
 		c, err := s.loadWithLock(func(path string) ([]byte, error) {
 			// Use the same Windows sharing mode as os.ReadFile. Hold the
 			// handle past the replacement retry window before reading it.
@@ -77,6 +79,13 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 		})
 		loaded <- loadResult{credentials: c, err: err}
 	}()
+	// The reader holds the credential file and the store lock until it
+	// returns, and Windows cannot remove open files. Wait for it, so a failed
+	// assertion does not race the removal of the temporary directory.
+	t.Cleanup(func() {
+		release()
+		<-loadedDone
+	})
 	select {
 	case <-opened:
 	case res := <-loaded:
@@ -93,8 +102,8 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 		saved <- s.SaveIfCurrent(old.SessionID, old.RefreshToken, &next)
 	}()
 	// Release the reader and wait for the publication, so a failed assertion
-	// leaves no goroutine blocked on the lock or on the open file. This
-	// cleanup runs before the wrapper is restored.
+	// leaves no publication blocked on the lock. This cleanup runs before the
+	// wrapper is restored.
 	t.Cleanup(func() {
 		release()
 		<-savedDone

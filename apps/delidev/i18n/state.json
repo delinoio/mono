@@ -1,6 +1,7 @@
 {
   "ko": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -15,6 +16,7 @@
   },
   "ja": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -29,6 +31,7 @@
   },
   "zh-Hans": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -43,6 +46,7 @@
   },
   "es": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -57,6 +61,7 @@
   },
   "fr": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -71,6 +76,7 @@
   },
   "de": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",
@@ -85,6 +91,7 @@
   },
   "pt-BR": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
+    "messages/app.languageFailed": "9e2653284a77223228318eefbe745cb493e3c841f370271d4aac9b713886083e",
     "messages/appInfo.loading": "03f2e74f1f4a9be1feb9f574922f5a3549002baf7b0afffd2b63db52e5d56c4f",
     "messages/appInfo.browser": "1d3244afedac167e7377d61133208845f6d17435cf229fc9ffcb1b40b6cdc4a4",
     "messages/appInfo.failed": "7c60d1e4b04151993fb4cf4dfe1e6c54d865c7581ad235e61c9ead0b5a53e825",

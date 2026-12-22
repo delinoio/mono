@@ -129,22 +129,35 @@ func TestCappedLogBelowCapIsCaptured(t *testing.T) {
 // and a later launch in the same directory counts what is already there.
 func TestCappedLogTrimsAndCountsExistingBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "firecracker.log")
-	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 128), 0o644); err != nil {
+	// The bytes below the cap depend on their position and differ from every
+	// byte above it, so a trim that keeps other bytes at the right length
+	// fails the comparisons.
+	seed := bytes.Repeat([]byte{0xff}, 128)
+	for i := range 64 {
+		seed[i] = byte(i + 1)
+	}
+	if err := os.WriteFile(path, seed, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	assertPrefix := func(when string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, seed[:64]) {
+			t.Fatalf("file %s = %x, want the original first 64 bytes %x", when, got, seed[:64])
+		}
 	}
 	rec := &logRecords{}
 	w, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindFirecracker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := os.Stat(path); st.Size() != 64 {
-		t.Fatalf("size after open = %d, want 64", st.Size())
-	}
+	assertPrefix("after open")
 	w.Write([]byte("more"))
 	w.Close()
-	if st, _ := os.Stat(path); st.Size() != 64 {
-		t.Fatalf("size after a write at the cap = %d, want 64", st.Size())
-	}
+	assertPrefix("after a write at the cap")
 
 	// First launch writes 40 bytes, a second launch (boot fallback) may add 24.
 	path2 := filepath.Join(t.TempDir(), "firecracker.log")
@@ -445,5 +458,129 @@ func TestCappedLogRecreatedFileWarnsAgain(t *testing.T) {
 	fresh.Close()
 	if caps := capRecords(rec.records(t)); len(caps) != 2 {
 		t.Fatalf("got %d cap events for two files, want 2", len(caps))
+	}
+}
+
+// capWarned reports whether the registry holds the cap-event entry of path.
+func capWarned(path string) bool {
+	capWarnedPaths.Lock()
+	defer capWarnedPaths.Unlock()
+	_, ok := capWarnedPaths.paths[capWarnedKey(path)]
+	return ok
+}
+
+// overflowCappedLog opens the log at path with a 64-byte cap, writes more than
+// the cap and closes it, so the registry holds the entry of the file.
+func overflowCappedLog(t *testing.T, path string, rec *logRecords) {
+	t.Helper()
+	log, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Write(bytes.Repeat([]byte("x"), 100))
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ForgetCappedLog releases the entry of one removed log, keeps the entry of
+// another capped log, and does nothing for a path without an entry.
+func TestForgetCappedLogReleasesOnlyThePathEntry(t *testing.T) {
+	dir := t.TempDir()
+	retired := filepath.Join(dir, "retired", "console.log")
+	kept := filepath.Join(dir, "kept", "console.log")
+	for _, p := range []string{retired, kept} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &logRecords{}
+	overflowCappedLog(t, retired, rec)
+	overflowCappedLog(t, kept, rec)
+	t.Cleanup(func() { ForgetCappedLog(retired); ForgetCappedLog(kept) })
+
+	// Closing and reopening the same capped file keeps one warning.
+	reopened, err := OpenCappedLog(retired, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Write([]byte("more"))
+	reopened.Close()
+	if caps := capRecords(rec.records(t)); len(caps) != 2 {
+		t.Fatalf("got %d cap events for two files after a reopen, want 2", len(caps))
+	}
+	if !capWarned(retired) || !capWarned(kept) {
+		t.Fatalf("entries before forget: retired=%v kept=%v, want both", capWarned(retired), capWarned(kept))
+	}
+
+	ForgetCappedLog(retired)
+	if capWarned(retired) {
+		t.Fatal("the entry of the forgotten log remains")
+	}
+	if !capWarned(kept) {
+		t.Fatal("forgetting one log released the entry of another")
+	}
+
+	// A path that never had an entry, and a path forgotten twice, are no-ops.
+	ForgetCappedLog(filepath.Join(dir, "never", "console.log"))
+	ForgetCappedLog(retired)
+	if !capWarned(kept) {
+		t.Fatal("a no-op forget released an unrelated entry")
+	}
+}
+
+// A log recreated at a forgotten path logs its own cap event, also when the
+// new file already sits at the cap when it is opened.
+func TestForgetCappedLogRecreatedLogWarnsAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	rec := &logRecords{}
+	overflowCappedLog(t, path, rec)
+	t.Cleanup(func() { ForgetCappedLog(path) })
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	ForgetCappedLog(path)
+	if err := os.WriteFile(path, bytes.Repeat([]byte("n"), 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overflowCappedLog(t, path, rec)
+	if caps := capRecords(rec.records(t)); len(caps) != 2 {
+		t.Fatalf("got %d cap events across a retired path, want 2", len(caps))
+	}
+}
+
+// A log that stays at the path (a removal that failed) keeps its entry, so a
+// reopen does not log the cap event again.
+func TestCappedLogEntryRemainsWithoutForget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	rec := &logRecords{}
+	overflowCappedLog(t, path, rec)
+	t.Cleanup(func() { ForgetCappedLog(path) })
+	overflowCappedLog(t, path, rec)
+	if caps := capRecords(rec.records(t)); len(caps) != 1 {
+		t.Fatalf("got %d cap events for one file, want 1", len(caps))
+	}
+	if !capWarned(path) {
+		t.Fatal("the entry of a surviving log was released")
+	}
+}
+
+// A closed writer does not add its entry again, so a forget after the close
+// is final even when a stalled write ends later.
+func TestForgetCappedLogAfterCloseIsFinal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	rec := &logRecords{}
+	log, err := OpenCappedLog(path, 64, newTestLogger(rec), "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Write(bytes.Repeat([]byte("x"), 64))
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	log.Write([]byte("late"))
+	if capWarned(path) {
+		t.Fatal("a closed writer added an entry")
 	}
 }

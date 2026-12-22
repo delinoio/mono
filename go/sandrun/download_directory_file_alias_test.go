@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -35,6 +36,11 @@ func TestDownloadDirectoryFileAliasCollision(t *testing.T) {
 		t.Fatalf("unexpected directory case probe result: %v", err)
 	}
 	t.Logf("the staging volume aliases %q and %q: %t", dirName, fileName, aliases)
+	// A symlink entry that precedes the directory stages only where the
+	// staging volume creates relative file symlinks. Elsewhere the extractor
+	// omits it with a warning and the directory publishes without a collision.
+	symlinks := canCreateFileSymlink(t, parent)
+	t.Logf("the staging volume creates relative file symlinks: %t", symlinks)
 
 	for _, kind := range []struct {
 		name  string
@@ -44,18 +50,7 @@ func TestDownloadDirectoryFileAliasCollision(t *testing.T) {
 		{name: "symlink", entry: &tar.Header{Name: fileName, Typeflag: tar.TypeSymlink, Linkname: anchor}},
 		{name: "hard-link", entry: &tar.Header{Name: fileName, Typeflag: tar.TypeLink, Linkname: anchor}},
 	} {
-		for _, layout := range []struct {
-			name string
-			// children lists the entries that stage the directory.
-			children []*tar.Header
-		}{
-			{name: "empty-directory", children: []*tar.Header{{Name: dirName + "/", Typeflag: tar.TypeDir, Mode: 0o755}}},
-			{name: "directory-with-child", children: []*tar.Header{
-				{Name: dirName + "/", Typeflag: tar.TypeDir, Mode: 0o755},
-				{Name: dirName + "/child.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
-			}},
-			{name: "implicit-parent", children: []*tar.Header{{Name: dirName + "/child.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}}},
-		} {
+		for _, layout := range directoryAliasLayouts(dirName) {
 			for _, fileFirst := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/file-first=%t", kind.name, layout.name, fileFirst), func(t *testing.T) {
 					// The anchor comes first so that a hard link has its target.
@@ -81,6 +76,10 @@ func TestDownloadDirectoryFileAliasCollision(t *testing.T) {
 							extractor := archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link}
 							dest, result, err := downloadCollisionFixtureWith(t, t.TempDir(), existing, body, extractor)
 							if aliases {
+								if kind.entry.Typeflag == tar.TypeSymlink && fileFirst && !symlinks {
+									checkDirectoryAfterOmittedSymlink(t, dest, result, err, layout, fileName, dirName)
+									return
+								}
 								checkArchiveCollision(t, dest, result, err, existing, earlier, later)
 								return
 							}
@@ -111,6 +110,104 @@ func TestDownloadDirectoryFileAliasCollision(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// directoryAliasLayout is one way that an archive stages the directory dirName.
+type directoryAliasLayout struct {
+	name string
+	// children lists the entries that stage the directory.
+	children []*tar.Header
+	// child is the name of the file inside the directory, or empty.
+	child string
+}
+
+func directoryAliasLayouts(dirName string) []directoryAliasLayout {
+	return []directoryAliasLayout{
+		{name: "empty-directory", children: []*tar.Header{{Name: dirName + "/", Typeflag: tar.TypeDir, Mode: 0o755}}},
+		{name: "directory-with-child", child: "child.txt", children: []*tar.Header{
+			{Name: dirName + "/", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: dirName + "/child.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+		}},
+		{name: "implicit-parent", child: "child.txt", children: []*tar.Header{{Name: dirName + "/child.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}}},
+	}
+}
+
+// canCreateFileSymlink reports whether the process creates a relative file
+// symlink under parent, the directory that also holds the download staging.
+func canCreateFileSymlink(t *testing.T, parent string) bool {
+	t.Helper()
+	dir, err := os.MkdirTemp(parent, "symlink-probe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "target"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return os.Symlink("target", filepath.Join(dir, "link")) == nil
+}
+
+// checkDirectoryAfterOmittedSymlink checks the documented outcome when the
+// extractor omits the symlink that precedes a directory: one warning, no
+// collision, and a published directory. The directory entries are listed
+// because a case-aliasing lookup resolves either spelling of the name.
+func checkDirectoryAfterOmittedSymlink(t *testing.T, dest string, result *DownloadResult, err error, layout directoryAliasLayout, linkName, dirName string) {
+	t.Helper()
+	wantWarnings := []string{linkName + ": the symbolic link could not be created"}
+	if err != nil || result == nil || !result.Directory || !slices.Equal(result.Warnings, wantWarnings) {
+		t.Fatalf("download with an omitted symlink = %+v, %v, want the warnings %q", result, err, wantWarnings)
+	}
+	// The omitted symlink leaves no entry of its own, and the directory keeps
+	// the spelling of the archive.
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+		if entry.Name() == dirName && !entry.IsDir() {
+			t.Fatalf("entry %q is not a directory: %v", dirName, entry.Type())
+		}
+	}
+	if want := []string{dirName, "anchor.txt"}; !slices.Equal(names, want) {
+		t.Fatalf("destination entries = %v, want %v", names, want)
+	}
+	if layout.child == "" {
+		checkDownloadedFiles(t, filepath.Join(dest, dirName), nil, nil)
+	} else {
+		checkDownloadedFiles(t, filepath.Join(dest, dirName), []string{layout.child}, []string{"x"})
+	}
+}
+
+// TestDownloadDirectoryFileAliasSymlinkUnavailable simulates a failed symlink
+// creation with the extractor hook on a volume that the publisher treats as
+// aliasing. The symlink that precedes the directory is omitted with a warning,
+// so no collision exists and the directory publishes, on every host.
+func TestDownloadDirectoryFileAliasSymlinkUnavailable(t *testing.T) {
+	const dirName, fileName, anchor = "Logs", "logs", "anchor.txt"
+	original := probeDistinctNames
+	probeDistinctNames = func(string) (bool, *probeCleanupFailure) { return false, nil }
+	t.Cleanup(func() { probeDistinctNames = original })
+
+	for _, layout := range directoryAliasLayouts(dirName) {
+		entries := append([]*tar.Header{
+			{Name: anchor, Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
+			{Name: fileName, Typeflag: tar.TypeSymlink, Linkname: anchor},
+		}, layout.children...)
+		body, err := io.ReadAll(tarOf(t, entries...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/existing=%t", layout.name, existing), func(t *testing.T) {
+				extractor := archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link}
+				extractor.symlink = func(*os.Root, string, string) error { return os.ErrPermission }
+				dest, result, err := downloadCollisionFixtureWith(t, t.TempDir(), existing, body, extractor)
+				checkDirectoryAfterOmittedSymlink(t, dest, result, err, layout, fileName, dirName)
+			})
 		}
 	}
 }

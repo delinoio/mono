@@ -189,31 +189,35 @@ func testPaddleWebhookAcrossSuspensionDeadline(t *testing.T, workerSuspends bool
 	})
 	signature := paddle.SignatureHeaderValue(whSecret, startedAt, body)
 	wantSequence := blocked.Sequence + 1
-	var response <-chan int
-	if err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
-		if err := LockAccount(ctx(), tx, accountID); err != nil {
-			return err
-		}
-		response = startWorker(t, ctx(), nil, func(workerCtx context.Context) int {
-			return f.deliverContext(workerCtx, body, signature)
-		})
-		f.waitForAccountLockWait(int32(tx.Conn().PgConn().PID()))
-		f.clock.Set(*blocked.SuspendTime)
-		if workerSuspends {
-			// Use the holding transaction to record the suspension before
-			// the waiting webhook can acquire the account lock.
-			if err := f.s.SyncStatuses(ctx(), tx, observations, accountID); err != nil {
-				return err
-			}
-			suspended, ok, err := CurrentStatus(ctx(), tx, "ownsand", org)
-			if err != nil || !ok || suspended.Status != StatusSuspended || suspended.Sequence != wantSequence {
-				t.Fatalf("worker suspension: %+v, found %v, error %v", suspended, ok, err)
-			}
-		}
-		return nil
-	}); err != nil {
+	// The holder runs outside the pool so that the webhook can start its
+	// transaction and wait for the row lock when pool_max_conns is 1.
+	holderCtx, cancel := context.WithTimeout(ctx(), overlapTimeout)
+	defer cancel()
+	tx, holderPID := f.beginDedicatedLockHolder(holderCtx)
+	if err := LockAccount(holderCtx, tx, accountID); err != nil {
 		t.Fatal(err)
 	}
+	response := startWorker(t, ctx(), nil, func(workerCtx context.Context) int {
+		return f.deliverContext(workerCtx, body, signature)
+	})
+	f.waitForAccountLockWait(int32(holderPID))
+	f.clock.Set(*blocked.SuspendTime)
+	var observations TxObservations
+	if workerSuspends {
+		// Use the holding transaction to record the suspension before
+		// the waiting webhook can acquire the account lock.
+		if err := f.s.SyncStatuses(ctx(), tx, &observations, accountID); err != nil {
+			t.Fatal(err)
+		}
+		suspended, ok, err := CurrentStatus(ctx(), tx, "ownsand", org)
+		if err != nil || !ok || suspended.Status != StatusSuspended || suspended.Sequence != wantSequence {
+			t.Fatalf("worker suspension: %+v, found %v, error %v", suspended, ok, err)
+		}
+	}
+	if err := tx.Commit(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	observations.Flush()
 	if code := awaitWorkerResult(t, response, workerResultTimeout, "webhook delivery after releasing the account lock"); code != http.StatusOK {
 		t.Fatalf("waiting subscription webhook: status %d", code)
 	}
