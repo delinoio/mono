@@ -232,6 +232,10 @@ func TestRecorderBatchSurvivesAFailedFlush(t *testing.T) {
 	first := r.firstPending()
 	id := first.id
 	r.Add(org, classA, at, 3) // arrives while the batch is pending
+	// One counter is sealed and one is still live, under the same key.
+	if r.Pending() != 2 {
+		t.Fatalf("pending counters before the second seal = %d, want 2", r.Pending())
+	}
 	if err := r.sealBatch(false, at); err != nil {
 		t.Fatal(err)
 	}
