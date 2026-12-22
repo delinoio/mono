@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   act,
@@ -1591,6 +1592,56 @@ describe("panel autofocus boundaries", () => {
       expect(screen.getByLabelText("Critical")).not.toBeNull();
       expect(document.activeElement).toBe(opener);
     });
+
+    for (const [childKind, renderChildren] of [
+      ["element", false],
+      ["render-function", true],
+    ] as const) {
+      test(`leaves focus on the trigger in a same-origin iframe with initialFocus="none" and ${childKind} children`, async () => {
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const frameDocument = frame.contentDocument as Document;
+        const field = <input aria-label="Native" autoFocus />;
+        function FramePopover() {
+          const [open, setOpen] = React.useState(false);
+          return createPortal(
+            <Popover open={open} onOpenChange={setOpen}>
+              <PopoverTrigger>Open</PopoverTrigger>
+              <PopoverContent
+                initialFocus="none"
+                container={frameDocument.body}
+              >
+                {renderChildren ? () => field : field}
+              </PopoverContent>
+            </Popover>,
+            frameDocument.body,
+          );
+        }
+        const view = render(<FramePopover />);
+        try {
+          const trigger = frameDocument.querySelector("button") as HTMLElement;
+          // A browser reports the iframe as the active element of the outer
+          // document when focus is inside it. Happy DOM does that only for an
+          // explicit focus() on the iframe.
+          frame.focus();
+          trigger.focus();
+          expect(document.activeElement).toBe(frame);
+          expect(frameDocument.activeElement).toBe(trigger);
+
+          await act(async () => {
+            fireEvent.click(trigger);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          });
+
+          expect(frameDocument.querySelector("[role=dialog]")).not.toBeNull();
+          expect(frameDocument.querySelector("input")).not.toBeNull();
+          expect(frameDocument.activeElement).toBe(trigger);
+        } finally {
+          view.unmount();
+          frame.remove();
+        }
+      });
+    }
 
     test('focuses an autoFocus TextField with initialFocus="auto"', async () => {
       render(
