@@ -220,7 +220,7 @@ func (f *fakeISOHost) count(step string) int {
 
 func TestMountISOAttachesAndDismountsOnce(t *testing.T) {
 	f := &fakeISOHost{}
-	m, err := mountTestISO(context.Background(), `C:\iso\a.iso`, f.run)
+	m, err := mountFixtureISO(t, `C:\iso\a.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestMountISOAttachesAndDismountsOnce(t *testing.T) {
 
 func TestMountISOKeepsAnISOAttachedBeforeTheBuild(t *testing.T) {
 	f := &fakeISOHost{attached: true}
-	m, err := mountTestISO(context.Background(), `C:\iso\b.iso`, f.run)
+	m, err := mountFixtureISO(t, `C:\iso\b.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,29 +435,27 @@ func TestMountISOAmbiguousMountFailureIsReconciled(t *testing.T) {
 
 func TestMountISOQueryFailureAttachesNothing(t *testing.T) {
 	f := &fakeISOHost{queryErr: errors.New("Get-DiskImage failed")}
-	_, err := mountTestISO(context.Background(), `C:\iso\l.iso`, f.run)
+	_, err := mountFixtureISO(t, `C:\iso\l.iso`, f.run, isoFixtureMountTimeout)
 	if err == nil || f.count("mount") != 0 || f.count("dismount") != 0 {
 		t.Fatalf("err = %v, steps = %v", err, f.steps)
 	}
 	// The path lock was released.
 	f2 := &fakeISOHost{}
-	m, err := mountTestISO(context.Background(), `C:\iso\l.iso`, f2.run)
+	m, err := mountFixtureISO(t, `C:\iso\l.iso`, f2.run, isoFixtureMountTimeout)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the failed query kept the lock: %v", err)
 	}
 	m.release(context.Background(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 }
 
 func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 	f := &fakeISOHost{}
-	first, err := mountTestISO(context.Background(), `C:\iso\m.iso`, f.run)
+	first, err := mountFixtureISO(t, `C:\iso\m.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A canceled wait returns without touching the attachment.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := mountTestISO(ctx, `C:\ISO\M.iso`, f.run); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := mountFixtureISO(t, `C:\ISO\M.iso`, f.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("overlapping mount = %v, want a deadline error", err)
 	}
 	if f.count("query") != 1 {
@@ -465,37 +463,41 @@ func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 	}
 	// A different path does not wait.
 	other := &fakeISOHost{}
-	o, err := mountTestISO(context.Background(), `C:\iso\n.iso`, other.run)
+	o, err := mountFixtureISO(t, `C:\iso\n.iso`, other.run, isoFixtureMountTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	o.release(context.Background(), logger)
 
-	type result struct {
-		m   *mountedISO
-		err error
-	}
-	done := make(chan result, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), isoFixtureMountTimeout)
+	var second *mountedISO
+	var secondErr error
+	done := make(chan struct{})
 	go func() {
-		m, err := mountTestISO(context.Background(), `C:\iso\m.iso`, f.run)
-		done <- result{m, err}
+		defer close(done)
+		second, secondErr = mountTestISO(ctx, `C:\iso\m.iso`, f.run)
 	}()
+	// Runs before the cleanup of first, so a failed case cancels the waiting
+	// worker while the path is still held.
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if second != nil {
+			second.finish(lockTestLogger())
+		}
+	})
 	select {
 	case <-done:
 		t.Fatal("the second build mounted before the first released the ISO")
 	case <-time.After(50 * time.Millisecond):
 	}
 	first.release(context.Background(), logger)
-	select {
-	case r := <-done:
-		if r.err != nil {
-			t.Fatal(r.err)
-		}
-		r.m.release(context.Background(), logger)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the second build did not proceed after the release")
+	<-done // bounded by the deadline of ctx
+	if secondErr != nil {
+		t.Fatalf("the second build did not proceed after the release: %v", secondErr)
 	}
+	second.release(context.Background(), logger)
 	isoLocks.Lock()
 	n := len(isoLocks.m)
 	isoLocks.Unlock()
@@ -506,29 +508,62 @@ func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 
 func TestMountISOFailedDismountKeepsTheLockUntilItSucceeds(t *testing.T) {
 	f := &fakeISOHost{}
-	m, err := mountTestISO(context.Background(), `C:\iso\o.iso`, f.run)
+	m, err := mountFixtureISO(t, `C:\iso\o.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.dismountErr = errors.New("detach failed")
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	m.release(context.Background(), logger)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := mountTestISO(ctx, `C:\iso\o.iso`, f.run); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := mountFixtureISO(t, `C:\iso\o.iso`, f.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("mount while the ISO stays attached = %v", err)
 	}
 	f.dismountErr = nil
 	m.release(context.Background(), logger)
-	m2, err := mountTestISO(context.Background(), `C:\iso\o.iso`, f.run)
+	m2, err := mountFixtureISO(t, `C:\iso\o.iso`, f.run, isoFixtureMountTimeout)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the successful dismount kept the lock: %v", err)
 	}
 	m2.release(context.Background(), logger)
 }
 
 func mountTestISO(ctx context.Context, path string, run isoRunner) (*mountedISO, error) {
 	return mountISOWith(ctx, path, run, lockTestISO)
+}
+
+// isoFixtureMountTimeout bounds a fixture mount that expects a free path, so
+// that a retained path lock fails that case instead of the package timeout.
+const isoFixtureMountTimeout = 5 * time.Second
+
+// mountFixtureISO mounts path within timeout and registers the release of a
+// successful mount before the caller can assert anything about it.
+func mountFixtureISO(t *testing.T, path string, run isoRunner, timeout time.Duration) (*mountedISO, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	m, err := mountTestISO(ctx, path, run)
+	if m != nil {
+		t.Cleanup(func() { m.finish(lockTestLogger()) })
+	}
+	return m, err
+}
+
+// The control for the bounded fixture mounts: while the path lock stays held,
+// the mount ends at its own deadline and runs no step.
+func TestMountFixtureISOTimesOutWhileThePathStaysLocked(t *testing.T) {
+	path := `C:\iso\fixture-lock-retained.iso`
+	unlock, err := lockTestISO(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unlock)
+	host := &fakeISOHost{}
+	if _, err := mountFixtureISO(t, path, host.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("mount of a locked path = %v, want a deadline error", err)
+	}
+	if len(host.steps) != 0 {
+		t.Errorf("steps = %v, want none", host.steps)
+	}
 }
 
 // isoLocks lets portable fixtures exercise the ISO lifetime with a
