@@ -2605,11 +2605,27 @@ test(
   { skip },
   (t) => {
     const state = landedRelease(t, { emptyChangelog: true });
+    // Give the planned tag of the wrong version a valid annotation on the
+    // tagged commit, so that only the package manifests can refuse the proof.
+    git(
+      state.remote,
+      ...identity,
+      "tag",
+      "--annotate",
+      "a@0.0.2",
+      "--message",
+      `a@0.0.2 deployed from ${state.sha}`,
+      remoteGit(state.remote, "rev-parse", "a@0.0.1^{commit}"),
+    );
     const result = runRecovery(t, {
       ...state,
       releases: [{ name: "a", version: "0.0.2" }],
     });
     assert.equal(result.recovered, "recovered=false");
+    assert.match(
+      result.stdout,
+      /a@0\.0\.2 is not the version of a changed package\.json on both the tagged commit and main/,
+    );
     assert.ok(result.refsUnchanged);
   },
 );
