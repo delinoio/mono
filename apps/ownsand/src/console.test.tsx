@@ -10,7 +10,7 @@ import {
 } from "@rstest/core";
 import { create as createMessage, isMessage } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import {
   act,
   cleanup,
@@ -69,6 +69,7 @@ import { Console } from "./App.tsx";
 import { createQueryClient, invalidateServices } from "./api.ts";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { shortIdText } from "./components/ui.tsx";
 import { pendingInvitation } from "./invitation.ts";
 import { QueryClientTracker } from "./query-client-teardown.ts";
@@ -143,6 +144,8 @@ function renderConsole(
     strict?: boolean;
     /** Reports a sign-in that failed before the redirect. */
     signInFailed?: boolean;
+    /** Wraps the console, for example in a language provider. */
+    wrap?: (console: ReactNode) => ReactNode;
   } = {},
 ) {
   window.history.replaceState(null, "", path);
@@ -179,7 +182,8 @@ function renderConsole(
       />
     </AuthContextProvider>
   );
-  render(options.strict ? <StrictMode>{tree}</StrictMode> : tree);
+  const content = options.wrap ? options.wrap(tree) : tree;
+  render(options.strict ? <StrictMode>{content}</StrictMode> : content);
   return { signIns };
 }
 
@@ -2270,6 +2274,126 @@ describe("device limits", () => {
     expect(replaced[0]?.memoryMib).toBe(0n);
     expect(replaced[0]?.vcpuCount).toBe(16);
     expect(replaced[0]?.diskGib).toBe(500n);
+  });
+
+  describe("the confirmation after a language change", () => {
+    const KOREAN_SAVED = "기기 한도를 저장했습니다.";
+    const ENGLISH_SAVED = "The device limits are saved.";
+
+    // The spy on the toast outlives its test unless it is restored.
+    afterEach(() => {
+      rs.restoreAllMocks();
+    });
+
+    /** The device page in a console that can switch to Korean. */
+    async function renderSwitchable(transport: Transport) {
+      const initial = await loadInitialLanguage(["en"]);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${MOCK_IDS.buildBox}`, {
+        transport,
+        wrap: (console) => (
+          <I18nProvider initial={initial}>{console}</I18nProvider>
+        ),
+      });
+    }
+
+    /** Picks Korean in the language menu and waits for its catalog. */
+    async function chooseKorean() {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+      });
+      const option = await screen.findByRole("option", { name: "한국어" });
+      await act(async () => {
+        fireEvent.click(option);
+      });
+      await screen.findByRole(
+        "button",
+        { name: "한도 저장" },
+        { timeout: 10_000 },
+      );
+    }
+
+    const HOLDS = [
+      {
+        name: "the ReplaceDeviceLimits response",
+        hold: (method: string) => method === "ReplaceDeviceLimits",
+        // The held calls, by method, that the test releases.
+        held: "ReplaceDeviceLimits",
+      },
+      {
+        name: "the readback after the save",
+        // The first GetDevice call loads the page; the next one is the
+        // refetch that follows the save.
+        hold: (method: string, call: number) =>
+          method === "GetDevice" && call > 1,
+        held: "GetDevice",
+      },
+    ] as const;
+
+    for (const { name, hold, held: heldMethod } of HOLDS) {
+      test(`shows one Korean confirmation when the language changes while ${name} is held`, async () => {
+        const success = rs.spyOn(toast, "success");
+        const { transport, held } = holdingTransport(hold);
+        await renderSwitchable(transport);
+        const disk = await screen.findByLabelText("Disk limit (GiB)");
+        await settle();
+        await commit(disk, "123");
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+        });
+        await settle(100);
+        expect(held[heldMethod]).toHaveLength(1);
+
+        await chooseKorean();
+        expect(held[heldMethod]).toHaveLength(1);
+        expect(success).not.toHaveBeenCalled();
+        await act(async () => {
+          held[heldMethod]![0]!.release();
+        });
+        await settle(100);
+
+        expect(success).toHaveBeenCalledTimes(1);
+        expect(success.mock.calls[0]?.[0]).toBe(KOREAN_SAVED);
+        expect(
+          (await screen.findAllByText(KOREAN_SAVED)).length,
+        ).toBeGreaterThan(0);
+        expect(screen.queryByText(ENGLISH_SAVED)).toBeNull();
+        const field = screen.getByLabelText(
+          "디스크 한도(GiB)",
+        ) as HTMLInputElement;
+        expect(field.value).toBe("123");
+        expect(field.disabled).toBe(false);
+        expect(
+          (
+            screen.getByRole("button", {
+              name: "한도 저장",
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false);
+      });
+
+      test(`keeps the English confirmation when the language stays fixed while ${name} is held`, async () => {
+        const success = rs.spyOn(toast, "success");
+        const { transport, held } = holdingTransport(hold);
+        await renderSwitchable(transport);
+        const disk = await screen.findByLabelText("Disk limit (GiB)");
+        await settle();
+        await commit(disk, "123");
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+        });
+        await settle(100);
+        expect(held[heldMethod]).toHaveLength(1);
+        await act(async () => {
+          held[heldMethod]![0]!.release();
+        });
+        await settle(100);
+
+        expect(success).toHaveBeenCalledTimes(1);
+        expect(success.mock.calls[0]?.[0]).toBe(ENGLISH_SAVED);
+        expect((disk as HTMLInputElement).value).toBe("123");
+        expect((disk as HTMLInputElement).disabled).toBe(false);
+      });
+    }
   });
 
   describe("while a save is pending", () => {
