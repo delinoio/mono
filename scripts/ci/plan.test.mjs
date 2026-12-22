@@ -26,6 +26,7 @@ import {
 import { changedTests } from "./flaky-test.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
+  declaredReleaseDirectories,
   declaredReleaseInputs,
   namedWorkspaceAlias,
   readWorkspacePackages,
@@ -704,6 +705,86 @@ test("entitlements symlink paths select changesets even after a link breaks", as
       }
     });
   }
+});
+
+test("a directory that an entitlements link needs selects changesets when it disappears", async (t) => {
+  const dir = "cmds/ownsand-agent";
+  const declared = `${dir}/entitlements.plist`;
+  const directory = `${dir}/tmp-dir`;
+  // `tmp-dir/../real.plist` resolves only while `tmp-dir` exists. A clean
+  // checkout omits it after its last tracked file is deleted.
+  const linkFixture = (t, files) => {
+    const f = fixture(t);
+    writeReleasePackage(f);
+    f.write(
+      `${dir}/real.plist`,
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>\n',
+    );
+    for (const file of files) f.write(`${directory}/${file}`);
+    rmSync(join(f.cwd, declared));
+    try {
+      symlinkSync("tmp-dir/../real.plist", join(f.cwd, declared));
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      t.skip("cannot create a symlink on this system");
+      return undefined;
+    }
+    f.git("config", "core.symlinks", "true");
+    return f;
+  };
+  const deployCheck = (cwd) =>
+    spawnSync(
+      process.execPath,
+      [
+        join(dirname(fileURLToPath(import.meta.url)), "deploy-plan.mjs"),
+        "--check",
+        cwd,
+      ],
+      { encoding: "utf8" },
+    );
+
+  await t.test("deleting the last tracked file of the directory", (t) => {
+    const f = linkFixture(t, ["presence.txt"]);
+    if (!f) return;
+    const base = f.commit();
+    assert.equal(deployCheck(f.cwd).status, 0, deployCheck(f.cwd).stderr);
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const head = f.commit();
+    assert.equal(existsSync(join(f.cwd, directory)), false);
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set([directory]));
+    const result = plan(f.cwd, base, head);
+    assert.equal(result.changesets, true);
+    const check = deployCheck(f.cwd);
+    assert.notEqual(check.status, 0);
+    assert.match(
+      check.stderr,
+      /ownsand-agent: cmds\/ownsand-agent\/entitlements\.plist does not exist/,
+    );
+  });
+
+  await t.test("a second tracked file keeps the link resolving", (t) => {
+    const f = linkFixture(t, ["presence.txt", "other.txt"]);
+    if (!f) return;
+    const base = f.commit();
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set());
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.changesets, false);
+    assert.equal(deployCheck(f.cwd).status, 0);
+  });
+
+  await t.test("a sibling with a similar name does not match", (t) => {
+    const f = linkFixture(t, ["presence.txt"]);
+    if (!f) return;
+    f.commit();
+    f.git("rm", "--quiet", `${directory}/presence.txt`);
+    const base = f.commit();
+    assert.equal(existsSync(join(f.cwd, directory)), false);
+    assert.deepEqual(declaredReleaseDirectories(f.cwd), new Set([directory]));
+    f.write(`${dir}/tmp-dir-other/x.txt`);
+    const result = plan(f.cwd, base, f.commit());
+    assert.equal(result.changesets, false);
+  });
 });
 
 test("entitlements symlink discovery stops at cycles and repository escapes", (t) => {
