@@ -2713,6 +2713,7 @@ describe("audit", () => {
     await expect(audit.getByRole("row")).toHaveCount(2);
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(3);
+    expect(await auditRows(browser)).toEqual(seededRows.slice(0, 2));
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(4);
     // The full last page returns a token, so one more request reads the empty
