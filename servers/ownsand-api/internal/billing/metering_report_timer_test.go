@@ -419,7 +419,9 @@ func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T)
 	// The old holder receives a duplicate for the first row and an
 	// unattributed result for the second. Only the second row is still pending.
 	close(release)
-	oldTimer.NextReset(t)
+	if d := oldTimer.NextReset(t); d != timing.Tick {
+		t.Errorf("reset of the old holder after it lost the lease during a report = %s, want the Tick %s", d, timing.Tick)
+	}
 	if after, ok := f.outbox(t, org1, classA, t0); !ok || after != first {
 		t.Errorf("the late response changed the first row: before %+v, after %+v, found=%t", first, after, ok)
 	}
@@ -531,5 +533,67 @@ func TestRunSchedulesNextPassAtEarliestDeadline(t *testing.T) {
 				t.Fatalf("the pass reported %d rows, want 0 (no row is both due and eligible to send)", reports)
 			}
 		})
+	}
+}
+
+// A lease loss and reacquisition while the diagnostic read of a pass waits ends
+// that pass: it began in the earlier lease period, so it sends nothing and
+// leaves the due rows unchanged for the next pass.
+func TestReportStopsWhenTheLeaseChangesDuringTheDiagnosticRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(time.Hour))
+	accounts, client := newFakeAccounts(t)
+	ctx := t.Context()
+	f.seedOutbox(t, org1, classA, t0, 1)
+	before, ok := f.outbox(t, org1, classA, t0)
+	if !ok {
+		t.Fatal("the seeded row is missing")
+	}
+	var epoch atomic.Uint64
+	m := f.metering(client, func(o *billing.Options) {
+		o.Ownership = func() (uint64, bool) { return epoch.Load(), true }
+	})
+
+	// The diagnostic query is the first read of the outbox in a pass, so the
+	// table lock holds the pass there.
+	lock := beginFixtureLock(t, f.db.Pool)
+	if _, err := lock.Exec(ctx, "LOCK TABLE usage_outbox IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Report(ctx) }()
+	waitForFixtureLockWaiter(t, f.db.Pool, "a diagnostic outbox read that the table lock holds",
+		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'relation'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND relation = 'usage_outbox'::regclass)`)
+	// The same instance loses the lease and acquires it again.
+	epoch.Add(1)
+	if err := lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(guardTimeout):
+		t.Fatal("the held pass did not end")
+	}
+	if requests, _ := accounts.count(); requests != 0 {
+		t.Fatalf("the pass of the earlier lease period sent %d requests", requests)
+	}
+	if after, ok := f.outbox(t, org1, classA, t0); !ok || after != before {
+		t.Fatalf("unsent row changed: before %+v, after %+v", before, after)
+	}
+	if !strings.Contains(f.logText(), "billing_usage_report_lease_lost") {
+		t.Fatal("the pass did not log billing_usage_report_lease_lost")
+	}
+
+	// A new pass of the new lease period sends the row.
+	if err := m.Report(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.outbox(t, org1, classA, t0); !s.reported {
+		t.Fatal("the next pass did not report the due row")
 	}
 }
