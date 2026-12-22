@@ -312,6 +312,31 @@ describe("Menu", () => {
     });
     expect(actions).toEqual(["delete"]);
   });
+
+  test("runs the focused command from the keyboard", async () => {
+    const actions: string[] = [];
+    render(
+      <Menu onAction={(value) => actions.push(value)}>
+        <MenuTrigger>Options</MenuTrigger>
+        <MenuContent>
+          <MenuItem value="rename">Rename</MenuItem>
+          <MenuItem value="delete">Delete</MenuItem>
+        </MenuContent>
+      </Menu>,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Options" }));
+    });
+    const menu = screen.getByRole("menu");
+    await act(async () => {
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(menu, { key: "Enter" });
+    });
+    expect(actions).toHaveLength(1);
+  });
 });
 
 describe("Drawer", () => {

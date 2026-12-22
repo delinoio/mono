@@ -113,7 +113,7 @@ Each export is a stable interface. Exported enums are the stable identifiers for
 - `delino-ui/menu`
   - `Menu`: a UI SDK `Menu` with all its props. Each `MenuItem` has a `value`, and `onAction` receives it. A Promise returned from `onAction` keeps the item pending and the menu open until it settles.
   - `MenuTrigger`: a button styled like `Button`, with `variant` (default `Secondary`) and `size`.
-  - `MenuContent` (defaults `sideOffset` to 8 pixels), `MenuItem` (`destructive` shows the danger color), `MenuGroup`, `MenuGroupLabel` and `MenuSeparator`: styled UI SDK parts with all their props.
+  - `MenuContent` (defaults `sideOffset` to 8 pixels; the panel is at least 180px wide and as wide as the trigger, up to the horizontal space the UI SDK positioner reports, or the viewport width minus 16px before it reports one, so a full-width trigger in a narrow viewport does not push the panel off screen), `MenuItem` (`destructive` shows the danger color), `MenuGroup`, `MenuGroupLabel` and `MenuSeparator`: styled UI SDK parts with all their props.
   - `createMenuController` and the `MenuController` type are re-exported from UI SDK.
 - `delino-ui/drawer`
   - `Drawer`: a sheet that slides in from an edge of the screen. It accepts the UI SDK `Drawer` props, such as `side`, `snapPoints` and `modal`, except `dismissible`, which is removed so that every drawer closes with the Escape key.
