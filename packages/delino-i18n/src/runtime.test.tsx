@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, StrictMode } from "react";
+import {
+  act,
+  StrictMode,
+  startTransition,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createI18n } from "./react.tsx";
@@ -987,6 +995,220 @@ describe("createI18n", () => {
     expect(localStorage.getItem("test.language")).toBe("fr");
     expect(persisted).toEqual(["fr"]);
     await act(async () => rootB.unmount());
+  });
+
+  describe("removal of a provider", () => {
+    const frenchCatalog = { greeting: "Bonjour {name}" };
+
+    /**
+     * Replaces a keyed provider that has a pending Korean selection with a
+     * French provider in a transition, and releases the Korean catalog from
+     * the replacement's layout effect or passive effect. The transition
+     * commits without `act`, so React runs the passive cleanup of the removed
+     * provider after the layout effects of the replacement, as it does in a
+     * browser.
+     */
+    async function replaceWithPendingSelection(
+      releaseFrom: "layout" | "passive",
+    ) {
+      const { i18n, persisted, release } = setupDeferred();
+      let apiA: ReturnType<typeof i18n.useI18n> | undefined;
+      const observed = { oldDomGone: false, released: false };
+      function ProbeA() {
+        apiA = i18n.useI18n();
+        return <p data-provider="a">{apiA.t("greeting", { name: "Ada" })}</p>;
+      }
+      function ProbeB() {
+        const { t } = i18n.useI18n();
+        useLayoutEffect(() => {
+          observed.oldDomGone =
+            container!.querySelector('[data-provider="a"]') === null;
+          document.documentElement.lang = "fr";
+          localStorage.setItem("test.language", "fr");
+          if (releaseFrom === "layout") {
+            observed.released = true;
+            release();
+          }
+        }, []);
+        useEffect(() => {
+          if (releaseFrom === "passive") {
+            observed.released = true;
+            release();
+          }
+        }, []);
+        return <p data-provider="b">{t("greeting", { name: "Ada" })}</p>;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider key="a" initial={{ lang: "en", messages: source }}>
+            <ProbeA />
+          </i18n.I18nProvider>,
+        );
+      });
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = apiA!.setLanguage("ko");
+        await Promise.resolve();
+      });
+
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+      try {
+        startTransition(() => {
+          root.render(
+            <i18n.I18nProvider
+              key="b"
+              initial={{ lang: "fr", messages: frenchCatalog }}
+            >
+              <ProbeB />
+            </i18n.I18nProvider>,
+          );
+        });
+        const deadline = Date.now() + 5000;
+        while (!observed.released && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        await expect(pending).resolves.toBeUndefined();
+        // Let the passive effects and the pending state updates finish.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+      }
+      expect(observed.released).toBe(true);
+      expect(observed.oldDomGone).toBe(true);
+      expect(container.textContent).toBe("Bonjour Ada");
+      expect(document.documentElement.lang).toBe("fr");
+      expect(localStorage.getItem("test.language")).toBe("fr");
+      expect(persisted).toEqual([]);
+      await act(async () => root.unmount());
+    }
+
+    it("drops a load that resolves when the replacement's layout effect runs", async () => {
+      await replaceWithPendingSelection("layout");
+    });
+
+    it("drops a load that resolves when the replacement's passive effect runs", async () => {
+      await replaceWithPendingSelection("passive");
+    });
+
+    it("does not start a queued write after the provider is removed", async () => {
+      const started: string[] = [];
+      const releases: Array<() => void> = [];
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async (lang) => (lang === "ko" ? korean : frenchCatalog),
+        persistEffectiveLanguage: (lang) =>
+          new Promise<void>((resolve) => {
+            started.push(lang);
+            releases.push(resolve);
+          }),
+      });
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      function Probe() {
+        api = i18n.useI18n();
+        return null;
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      let first: Promise<void> | undefined;
+      let second: Promise<void> | undefined;
+      await act(async () => {
+        first = api!.setLanguage("ko");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        second = api!.setLanguage("fr");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(started).toEqual(["ko"]);
+
+      await act(async () => root.unmount());
+      await act(async () => {
+        releases[0]!();
+        await Promise.all([first, second]);
+      });
+      expect(started).toEqual(["ko"]);
+    });
+
+    it("keeps a pending selection of a provider that Suspense only hides", async () => {
+      const { i18n, persisted, release } = setupDeferred();
+      const events: string[] = [];
+      let api: ReturnType<typeof i18n.useI18n> | undefined;
+      let setHidden: ((hidden: boolean) => void) | undefined;
+      const never = new Promise<void>(() => {});
+      function Probe() {
+        api = i18n.useI18n();
+        useLayoutEffect(() => {
+          events.push("attach");
+          return () => {
+            events.push("detach");
+          };
+        }, []);
+        return <p>{api.t("greeting", { name: "Ada" })}</p>;
+      }
+      function Suspender({ hidden }: { hidden: boolean }) {
+        if (hidden) throw never;
+        return null;
+      }
+      function App() {
+        const [hidden, setHiddenState] = useState(false);
+        setHidden = setHiddenState;
+        return (
+          <Suspense fallback={<p>Loading</p>}>
+            <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+              <Probe />
+              <Suspender hidden={hidden} />
+            </i18n.I18nProvider>
+          </Suspense>
+        );
+      }
+      container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(<App />));
+      expect(container.textContent).toBe("Hello Ada");
+
+      let pending: Promise<void> | undefined;
+      await act(async () => {
+        pending = api!.setLanguage("ko");
+        await Promise.resolve();
+      });
+      await act(async () => setHidden!(true));
+      expect(container.textContent).toContain("Loading");
+      // The boundary detached the provider's layout effects but did not
+      // remove it.
+      expect(events).toEqual(["attach", "detach"]);
+
+      await act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      expect(persisted).toEqual([]);
+
+      await act(async () => setHidden!(false));
+      await act(async () => {
+        await pending;
+      });
+      expect(events).toEqual(["attach", "detach", "attach"]);
+      expect(container.textContent).toBe("안녕하세요 Ada");
+      expect(api!.lang).toBe("ko");
+      expect(api!.pendingLanguage).toBeNull();
+      expect(document.documentElement.lang).toBe("ko");
+      expect(localStorage.getItem("test.language")).toBe("ko");
+      expect(persisted).toEqual(["ko"]);
+      await act(async () => root.unmount());
+    });
   });
 
   it("still applies a load in Strict Mode", async () => {

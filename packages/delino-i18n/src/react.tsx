@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -297,81 +298,124 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     // fails to load never changes it, so a failed later attempt does not
     // cancel the queued write of the language that stayed applied.
     const applied = useRef(0);
-    const mounted = useRef(false);
-    useEffect(() => {
-      // Set in the setup, not only initially, so React Strict Mode's
-      // setup/cleanup/setup sequence leaves the provider mounted.
-      mounted.current = true;
+    // The lifetime of this provider instance. React removes a provider's
+    // DOM and runs its layout cleanup in the commit that removes it, but runs
+    // its passive cleanup only later, and a catalog can resolve in between.
+    // The layout effect therefore tells whether the provider is attached, and
+    // the passive effect tells that it is gone. A Suspense boundary that hides
+    // a shown subtree runs the layout cleanup but not the passive one, so a
+    // detached provider is not gone yet: a selection that meets it waits
+    // until the next layout setup (the subtree is revealed) or the passive
+    // cleanup (the provider is removed), and then continues or is dropped.
+    const lifetime = useRef({
+      attached: false,
+      gone: false,
+      waiters: [] as Array<() => void>,
+    });
+    useLayoutEffect(() => {
+      const state = lifetime.current;
+      // Set in every setup, so a revealed subtree and React Strict Mode's
+      // setup/cleanup/setup sequence leave the provider attached.
+      state.attached = true;
+      state.waiters.splice(0).forEach((wake) => wake());
       return () => {
-        // An unmounted provider must not write the shared storage or the
+        state.attached = false;
+      };
+    }, []);
+    useEffect(() => {
+      const state = lifetime.current;
+      state.gone = false;
+      return () => {
+        // A removed provider must not write the shared storage or the
         // document language, and must not touch its replacement's state.
         // Invalidating the counter also drops every pending load.
-        mounted.current = false;
+        state.gone = true;
         latest.current += 1;
+        state.waiters.splice(0).forEach((wake) => wake());
       };
+    }, []);
+    /**
+     * Returns false when the provider is gone. It waits while the provider is
+     * detached, because a hidden provider can still return and a removed one
+     * only shows that after its passive cleanup.
+     */
+    const isLive = useCallback((): boolean | Promise<boolean> => {
+      const state = lifetime.current;
+      if (state.gone) return false;
+      if (state.attached) return true;
+      return new Promise<boolean>((resolve) => {
+        state.waiters.push(() => resolve(isLive()));
+      });
     }, []);
     // Persistence writes run one at a time in selection order, so a slow
     // earlier write cannot finish after a later one and leave the worker
     // with an outdated language.
     const persistQueue = useRef<Promise<void>>(Promise.resolve());
 
-    const setLanguage = useCallback(async (lang: string) => {
-      if (!isRegistered(registry, lang))
-        throw new Error(`Unregistered language: ${lang}`);
-      const request = ++latest.current;
-      setPendingLanguage(lang);
-      try {
-        let messages: Messages;
+    const setLanguage = useCallback(
+      async (lang: string) => {
+        if (!isRegistered(registry, lang))
+          throw new Error(`Unregistered language: ${lang}`);
+        const request = ++latest.current;
+        setPendingLanguage(lang);
         try {
-          messages = await catalog(lang);
-        } catch (error) {
-          // The caller of an unmounted provider did not fail; the unmount
-          // superseded its selection. A mounted failure still rejects.
-          if (!mounted.current) return;
-          throw error;
+          let messages: Messages;
+          try {
+            messages = await catalog(lang);
+          } catch (error) {
+            // The caller of an unmounted provider did not fail; the unmount
+            // superseded its selection. A mounted failure still rejects.
+            if (!(await isLive())) return;
+            throw error;
+          }
+          // A later selection wins over a slower earlier load.
+          // The same check also drops the load of an unmounted provider. The
+          // promise then resolves without throwing, because the caller did not
+          // fail; its selection was superseded by the unmount. The lifetime is
+          // checked first, because the wait for a detached provider can end in
+          // its removal, which invalidates the request.
+          if (!(await isLive()) || request !== latest.current) return;
+          const generation = nextGeneration(storageKey);
+          const kept = storeSelection(storageKey, lang, generation);
+          applyDocumentLanguage(lang);
+          setCurrent({ lang, messages });
+          const appliedToken = ++applied.current;
+          if (persistEffectiveLanguage) {
+            const persist = persistEffectiveLanguage;
+            // An earlier failure belongs to its own caller and does not block
+            // this write.
+            const write = persistQueue.current
+              .catch(() => {})
+              .then(async () => {
+                // The queue can wait on a slow earlier write; an unmount or a
+                // newer applied selection in the meantime cancels this write.
+                // A newer selection that is still loading or failed to load
+                // does not. A removal can still wait for React's passive
+                // cleanup, so a detached provider is awaited first.
+                if (!(await isLive()) || appliedToken !== applied.current)
+                  return;
+                // A slow earlier write can delay this one while another tab
+                // stores a newer explicit selection. Writing the captured
+                // language then would overwrite it in the shared persistence,
+                // for example the push worker preference, so the write re-reads
+                // the shared storage like `loadInitialLanguage`. Without a kept
+                // selection or a registered stored language, it writes the
+                // language and generation of this call.
+                const stored = kept ? readStoredSelection(storageKey) : null;
+                return stored?.lang && isRegistered(registry, stored.lang)
+                  ? persist(stored.lang, stored.generation)
+                  : persist(lang, generation);
+              });
+            persistQueue.current = write;
+            await write;
+          }
+        } finally {
+          if (request === latest.current && !lifetime.current.gone)
+            setPendingLanguage(null);
         }
-        // A later selection wins over a slower earlier load.
-        // The same check also drops the load of an unmounted provider. The
-        // promise then resolves without throwing, because the caller did not
-        // fail; its selection was superseded by the unmount.
-        if (request !== latest.current || !mounted.current) return;
-        const generation = nextGeneration(storageKey);
-        const kept = storeSelection(storageKey, lang, generation);
-        applyDocumentLanguage(lang);
-        setCurrent({ lang, messages });
-        const appliedToken = ++applied.current;
-        if (persistEffectiveLanguage) {
-          const persist = persistEffectiveLanguage;
-          // An earlier failure belongs to its own caller and does not block
-          // this write.
-          const write = persistQueue.current
-            .catch(() => {})
-            .then(() => {
-              // The queue can wait on a slow earlier write; an unmount or a
-              // newer applied selection in the meantime cancels this write.
-              // A newer selection that is still loading or failed to load
-              // does not.
-              if (appliedToken !== applied.current || !mounted.current) return;
-              // A slow earlier write can delay this one while another tab
-              // stores a newer explicit selection. Writing the captured
-              // language then would overwrite it in the shared persistence,
-              // for example the push worker preference, so the write re-reads
-              // the shared storage like `loadInitialLanguage`. Without a kept
-              // selection or a registered stored language, it writes the
-              // language and generation of this call.
-              const stored = kept ? readStoredSelection(storageKey) : null;
-              return stored?.lang && isRegistered(registry, stored.lang)
-                ? persist(stored.lang, stored.generation)
-                : persist(lang, generation);
-            });
-          persistQueue.current = write;
-          await write;
-        }
-      } finally {
-        if (request === latest.current && mounted.current)
-          setPendingLanguage(null);
-      }
-    }, []);
+      },
+      [isLive],
+    );
 
     const value = useMemo(
       () => bind(current, pendingLanguage, setLanguage),
