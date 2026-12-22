@@ -851,7 +851,18 @@ type guest struct {
 	// Linux and macOS. It is nil outside tests, which use it to simulate a
 	// host without a usable anchor program.
 	resolveExecAnchor func() (string, error)
+
+	// execDrainDelay is a test seam for how long a command drains its output
+	// after the direct process exits. When it is zero, the fake drains for
+	// execOutputDrainDelay, the documented one second. Tests set it before they
+	// start commands, to hold a drain pending until a deletion or Close stops
+	// the process group. It is zero outside tests.
+	execDrainDelay time.Duration
 }
+
+// execOutputDrainDelay is how long the fake drains the output of a command
+// after its direct process exits, even if a descendant keeps a pipe open.
+const execOutputDrainDelay = time.Second
 
 func newGuest(s *Server) *guest {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -999,7 +1010,10 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	cmd.Dir = dir
 	cmd.Stdout = writerFunc(func(b []byte) (int, error) { p.append(0, b); return len(b), nil })
 	cmd.Stderr = writerFunc(func(b []byte) (int, error) { p.append(1, b); return len(b), nil })
-	cmd.WaitDelay = time.Second
+	cmd.WaitDelay = execOutputDrainDelay
+	if g.execDrainDelay > 0 {
+		cmd.WaitDelay = g.execDrainDelay
+	}
 	// Close and session deletion either see the started group or cancels its context before Start.
 	g.mu.Lock()
 	err = group.start(ctx, cmd)
