@@ -197,6 +197,28 @@ describe("home feature card links", () => {
           // Rspress renders the cards in frontmatter order.
           const item = browser.locator(".rp-home-feature__card").nth(index);
           await expect(item).toBeVisible();
+          // The stock card navigates from a React `onClick` on the card, not
+          // from an anchor, so a click before hydration does nothing. Neither
+          // the visible card nor `networkidle` implies hydration; wait until
+          // React has attached the handler to this card.
+          await expect
+            .poll(() =>
+              browser.evaluate((cardIndex) => {
+                const element = document.querySelectorAll(
+                  ".rp-home-feature__card",
+                )[cardIndex];
+                if (!element) return false;
+                const propsKey = Object.keys(element).find((key) =>
+                  key.startsWith("__reactProps$"),
+                );
+                if (propsKey === undefined) return false;
+                const props = (element as unknown as Record<string, unknown>)[
+                  propsKey
+                ] as { onClick?: unknown };
+                return typeof props.onClick === "function";
+              }, index),
+            )
+            .toBe(true);
           navigations.length = 0;
           await item.click();
           const destination = card.destination[lang];
