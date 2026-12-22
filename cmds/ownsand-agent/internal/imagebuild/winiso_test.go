@@ -349,10 +349,14 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	f := &fakeISOHost{}
+	var mountCtxErr error
 	run := func(c context.Context, script string, env ...string) ([]byte, error) {
 		out, err := f.run(c, script, env...)
 		if script == isoMountScript {
 			cancel() // the build is canceled after the mount has started
+			// Read the error after the cancellation: a mount context that
+			// is derived from the build context is canceled only now.
+			mountCtxErr = c.Err()
 		}
 		return out, err
 	}
@@ -363,8 +367,8 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 	if m != nil {
 		t.Fatal("a canceled build received an attachment")
 	}
-	if got := f.ctxErrs["mount"][0]; got != nil {
-		t.Errorf("the mount ran on a canceled context: %v", got)
+	if mountCtxErr != nil {
+		t.Errorf("the build cancellation reached the running mount: %v", mountCtxErr)
 	}
 	// The discovery sees the cancellation, and the build detaches the ISO
 	// once on a fresh context.
