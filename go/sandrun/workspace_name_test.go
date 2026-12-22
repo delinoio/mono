@@ -3,9 +3,12 @@
 package sandrun
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -53,6 +56,41 @@ func TestCheckWorkspaceSiblingNames(t *testing.T) {
 	}
 }
 
+// shortWorkspaceName is the control fixture name that every filesystem
+// creates.
+const shortWorkspaceName = "work"
+
+// unsupportedNameLength reports whether a fixture directory of size bytes
+// failed only because the filesystem rejects a name that long. The short
+// control never qualifies: its failure comes from the environment.
+func unsupportedNameLength(size int, err error) bool {
+	return size > len(shortWorkspaceName) && errors.Is(err, syscall.ENAMETOOLONG)
+}
+
+func TestUnsupportedNameLength(t *testing.T) {
+	t.Parallel()
+	mkdirErr := func(err error) error { return &fs.PathError{Op: "mkdir", Path: "ws", Err: err} }
+	for _, tc := range []struct {
+		name string
+		size int
+		err  error
+		want bool
+	}{
+		{"boundary name too long", workspaceFinalSegmentLimit, mkdirErr(syscall.ENAMETOOLONG), true},
+		{"short name too long", len(shortWorkspaceName), mkdirErr(syscall.ENAMETOOLONG), false},
+		{"permission denied", workspaceFinalSegmentLimit, mkdirErr(syscall.EACCES), false},
+		{"no space", workspaceFinalSegmentLimit, mkdirErr(syscall.ENOSPC), false},
+		{"missing parent", workspaceFinalSegmentLimit, mkdirErr(syscall.ENOENT), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := unsupportedNameLength(tc.size, tc.err); got != tc.want {
+				t.Fatalf("unsupportedNameLength(%d, %v) = %t, want %t", tc.size, tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestSyncAndDownloadWorkspaceNameLimit runs the fake guest on the real local
 // filesystem, which enforces its own file name limit of 255 bytes. A final
 // segment at the limit leaves room for every sibling name; a longer one
@@ -64,7 +102,7 @@ func TestSyncAndDownloadWorkspaceNameLimit(t *testing.T) {
 		size int
 		ok   bool
 	}{
-		{"short name", len("work"), true},
+		{"short name", len(shortWorkspaceName), true},
 		{"boundary name", workspaceFinalSegmentLimit, true},
 		{"previously accepted name", 250, false},
 	} {
@@ -73,7 +111,10 @@ func TestSyncAndDownloadWorkspaceNameLimit(t *testing.T) {
 			parent := t.TempDir()
 			ws := filepath.Join(parent, strings.Repeat("w", tc.size))
 			if err := os.Mkdir(ws, 0o755); err != nil {
-				t.Skipf("the filesystem does not create a %d-byte name: %v", tc.size, err)
+				if unsupportedNameLength(tc.size, err) {
+					t.Skipf("the filesystem does not create a %d-byte name: %v", tc.size, err)
+				}
+				t.Fatalf("create the %d-byte workspace fixture: %v", tc.size, err)
 			}
 			prof := srv.AddDevSessionProfile(org, "p-name-limit", posixGuestOS(), ws)
 			res, err := c.DevSessions().CreateDevSession(t.Context(), connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId()}))
