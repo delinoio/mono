@@ -543,19 +543,20 @@ func TestUnlinkRetirementSurvivesFinalCommitFailure(t *testing.T) {
 	}
 }
 
-func unlinkWorld(t *testing.T, queuedJobs bool) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
+func unlinkWorld(t *testing.T, queuedJobs bool, options ...testenv.Option) (*ghWorld, string, *sandrunv1.Runner, *sandrunv1.Runner) {
 	t.Helper()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, options...)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = w.l.Engine.RunReconciler(ctx)
 	}()
-	t.Cleanup(func() {
+	w.stopReconciler = sync.OnceFunc(func() {
 		cancel()
 		<-done
 	})
+	t.Cleanup(w.stopReconciler)
 	inst := w.link(t, 501, "acme")
 	if queuedJobs {
 		w.createProfile(t, ghProfile("linux", 0))
