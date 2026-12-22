@@ -189,7 +189,7 @@ func TestExportVerificationKeepsBackedDetachedSnapshot(t *testing.T) {
 // later pass settles it from the outcome of the import.
 func TestExportVerificationWaitsForPendingImport(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"import succeeds", "import fails", "sandbox ends while the import runs", "import result lost"} {
+	for _, name := range []string{"import succeeds", "import fails", "sandbox ends while the import runs", "sandbox ends before the copy is recorded", "import result lost"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newExportVerifyFixture(t)
@@ -209,7 +209,7 @@ func TestExportVerificationWaitsForPendingImport(t *testing.T) {
 				case <-ctx.Done():
 					return nil
 				}
-				if name == "import succeeds" {
+				if name == "import succeeds" || name == "sandbox ends before the copy is recorded" {
 					return fa.DefaultAnswer(cmd)
 				}
 				return &ownsandv1.AgentCommandResult{CommandId: cmd.GetCommandId(), Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "rejected by the test"}}
@@ -247,6 +247,31 @@ func TestExportVerificationWaitsForPendingImport(t *testing.T) {
 					sandboxID, int16(ownsandv1.SandboxState_SANDBOX_STATE_FAILED)); err != nil {
 					t.Fatal(err)
 				}
+				f.tick(verifyPoll)
+				f.wantRetained(t)
+			case "sandbox ends before the copy is recorded":
+				if _, err := f.env.DB.Pool.Exec(ctx, "UPDATE sandboxes SET agent_state = $2 WHERE sandbox_id = $1",
+					sandboxID, int16(ownsandv1.SandboxState_SANDBOX_STATE_FAILED)); err != nil {
+					t.Fatal(err)
+				}
+				// The device row lock stops the server after it accepted the
+				// result, which ends the assignment, and before the copy row.
+				holder, err := f.env.DB.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = holder.Rollback(context.Background()) }()
+				if _, err := holder.Exec(ctx, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", device.ID); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				waitForLockWaiter(t, f.env, "SELECT state, capabilities FROM devices", "FOR UPDATE")
+				f.tick(verifyPoll)
+				f.wantRetained(t)
+				if err := holder.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+				testenv.Eventually(t, "copy registered", func() bool { return len(copyDevices(t, f.env, f.snapID)) == 1 })
 				f.tick(verifyPoll)
 				f.wantRetained(t)
 			case "import result lost":

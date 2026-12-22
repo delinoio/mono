@@ -378,14 +378,14 @@ const unbackedSnapshotCondition = `s.device_id IS NULL AND s.export_state = $1
 		AND sb.resolved_snapshot_id = s.snapshot_id AND sb.agent_state = $2)`
 
 // retireUnbackedSnapshotTx deletes the snapshot and its templates, and starts
-// the clean-up of its objects, when unbackedSnapshotCondition holds and no
-// import of it is assigned to a channel (a deleted sandbox does not stop a
-// running download). The caller holds the snapshot row FOR UPDATE, so no copy
+// the clean-up of its objects, when unbackedSnapshotCondition holds, no import
+// of it is assigned to a channel (a deleted sandbox does not stop a running
+// download) and no successful result of it is still being recorded. The caller holds the snapshot row FOR UPDATE, so no copy
 // can register meanwhile, and the lease row lock whose expiry it passes. It
 // reports whether it deleted the snapshot.
 func (s *Service) retireUnbackedSnapshotTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID string, expiry time.Time) (bool, error) {
-	// Check the assignments first: one that ends after this check still has a
-	// CREATING sandbox or a registered copy for the query below.
+	// Check the in-memory imports first: one that ends after this check still
+	// has a CREATING sandbox or a registered copy for the query below.
 	if s.imports.running(snapshotID) {
 		return false, nil
 	}
