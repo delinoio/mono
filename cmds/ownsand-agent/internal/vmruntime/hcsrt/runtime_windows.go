@@ -596,8 +596,12 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	)
 	if windowsGuest {
 		vs, size, err = r.prepareWindowsDisk(ctx, spec, ops, prepareDir)
-	} else if err = prepareDir(); err == nil {
-		vs, size, err = r.prepareLinuxDisk(ctx, spec, ops)
+	} else if err = r.checkLinuxSnapshotDisk(spec); err == nil {
+		// Nothing exists yet for the sandbox when the check rejects the
+		// request, so the failed create leaves no directory, VM or disk copy.
+		if err = prepareDir(); err == nil {
+			vs, size, err = r.prepareLinuxDisk(ctx, spec, ops)
+		}
 	}
 	if err != nil {
 		if dirReady {
@@ -712,6 +716,26 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		"disk_ms", diskReady.Sub(start).Milliseconds(), "create_ms", booted.Sub(diskReady).Milliseconds(),
 		"guest_ready_ms", ready.Sub(booted).Milliseconds(), "total_ms", time.Since(start).Milliseconds())
 	return v, nil
+}
+
+// checkLinuxSnapshotDisk rejects a restore of a Linux snapshot whose fixed VHD
+// has a larger virtual capacity than the requested disk. An older agent saved
+// the request of a sandbox that started from a larger base disk as the
+// snapshot's disk size, so the recorded size cannot vouch for the image. The
+// check runs before the runtime creates the VM directory, copies the disk or
+// registers the VM. A base-image create has no snapshot and needs no check
+// here.
+func (r *Runtime) checkLinuxSnapshotDisk(spec vmruntime.Spec) error {
+	if spec.Snapshot == nil {
+		return nil
+	}
+	err := checkSnapshotVHDCapacity(filepath.Join(spec.Snapshot.Dir, snapDisk), spec.Resources.GetDiskGib())
+	if sizeErr, ok := errors.AsType[*vmruntime.DiskSizeError](err); ok {
+		r.logger.Warn("restore rejected: the requested disk is below the snapshot disk capacity",
+			"sandbox_id", spec.SandboxID, "snapshot_id", spec.Snapshot.SnapshotID,
+			"required_disk_gib", sizeErr.RequiredGiB, "requested_disk_gib", sizeErr.RequestedGiB)
+	}
+	return err
 }
 
 // prepareLinuxDisk makes the fixed VHD of a Linux guest from the root file
