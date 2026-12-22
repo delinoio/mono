@@ -3,9 +3,11 @@
 package layers_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -696,6 +698,14 @@ func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.T
 func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devinWorld, string, time.Time) {
 	t.Helper()
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	requestID, endedAt := w.completeDevinRequest(t, sid, started)
+	return w, requestID, endedAt
+}
+
+// completeDevinRequest admits sid and ends its request COMPLETED with the
+// claim still held, for a release that the test drives.
+func (w *devinWorld) completeDevinRequest(t *testing.T, sid string, started bool) (string, time.Time) {
+	t.Helper()
 	w.full()
 	w.devin.AddSession(sid, true)
 	requestID := w.requestBySource(t, sid).GetRequestId()
@@ -713,7 +723,7 @@ func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devin
 		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, startTime); err != nil {
 		t.Fatal(err)
 	}
-	return w, requestID, endedAt
+	return requestID, endedAt
 }
 
 // TestDevinCompletedWithoutStartIsServed: a request that ended COMPLETED
@@ -813,6 +823,110 @@ func TestDevinReleaseRetriesAfterUnresolvedRedirect(t *testing.T) {
 	w.assertClaim(t, requestID, agent.ClaimReleased)
 	if attempts, releases := w.devin.ReleaseAttempts(sid), w.devin.Releases(sid); attempts != 2 || releases != 1 {
 		t.Fatalf("release attempts = %d and successes = %d, want 2 and 1", attempts, releases)
+	}
+}
+
+// TestDevinReleaseMethodChangingRedirect: net/http turns a 301, 302 or 303 of
+// the release POST into a GET. SandRun does not follow it, so a 200 from the
+// destination cannot confirm a release that never happened. A 307 or 308 sends
+// the same POST and body to the destination, which can confirm the release.
+func TestDevinReleaseMethodChangingRedirect(t *testing.T) {
+	t.Parallel()
+
+	const sid = "ses-release-moved"
+	releasePath := "/opbeta/outposts/devins/" + sid + "/release"
+	for _, tc := range []struct {
+		status  int
+		follows bool
+	}{
+		{http.StatusMovedPermanently, false},
+		{http.StatusFound, false},
+		{http.StatusSeeOther, false},
+		{http.StatusTemporaryRedirect, true},
+		{http.StatusPermanentRedirect, true},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			t.Parallel()
+
+			var redirect atomic.Bool
+			var mu sync.Mutex
+			var destination []string
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			serveFake := fake.Server.Config.Handler
+			// The front serves the fake and can answer the release with a
+			// redirect to a destination on the same origin.
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == releasePath && redirect.Load():
+					w.Header().Set("Location", "/moved")
+					w.WriteHeader(tc.status)
+				case r.URL.Path == "/moved":
+					body, err := io.ReadAll(r.Body)
+					mu.Lock()
+					destination = append(destination, r.Method+" "+string(body))
+					mu.Unlock()
+					if err != nil || r.Method != http.MethodPost {
+						// A GET success is what made SandRun record a
+						// release that Devin never received.
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					r.URL.Path = releasePath
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					serveFake.ServeHTTP(w, r)
+				default:
+					serveFake.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(front.Close)
+
+			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+				layers.Options{Devin: devin.Options{BaseURL: front.URL, ReleaseGrace: time.Minute}})
+			eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+			requestID, endedAt := w.completeDevinRequest(t, sid, true)
+			ctx := t.Context()
+			if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+				t.Fatal(err)
+			}
+			// The test world configures one minute of release grace.
+			w.env.Clock.Advance(time.Minute)
+
+			redirect.Store(true)
+			w.l.Agents.Poll(ctx)
+			mu.Lock()
+			got := slices.Clone(destination)
+			mu.Unlock()
+			if tc.follows {
+				claim, err := w.l.Agents.Claim(ctx, requestID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{fmt.Sprintf(`POST {"acceptor_id":%q}`, claim.WorkerID)}
+				if !slices.Equal(got, want) {
+					t.Fatalf("redirect destination received %q, want %q", got, want)
+				}
+				w.assertClaim(t, requestID, agent.ClaimReleased)
+				if releases := fake.Releases(sid); releases != 1 {
+					t.Fatalf("releases = %d, want 1", releases)
+				}
+				return
+			}
+			if len(got) != 0 {
+				t.Errorf("redirect destination received %q, want no request", got)
+			}
+			w.assertClaim(t, requestID, agent.ClaimHeld)
+			logs := w.env.Logs.String()
+			if !strings.Contains(logs, "agent_claim_release_failed") || !strings.Contains(logs, fmt.Sprintf("DEVIN release: HTTP %d", tc.status)) {
+				t.Fatal("the poller did not report the redirect")
+			}
+
+			redirect.Store(false)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, requestID, agent.ClaimReleased)
+			if releases := fake.Releases(sid); releases != 1 {
+				t.Fatalf("releases = %d, want 1", releases)
+			}
+		})
 	}
 }
 
