@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"runtime"
@@ -176,7 +177,7 @@ func TestCloseDuringFailedSetupPreventsFallback(t *testing.T) {
 			s := cp.handle(t, c)
 			transport := s.Transport()
 			var setupReturned, closed atomic.Bool
-			c.p2p.setupDone = func() { setupReturned.Store(true) }
+			c.p2p.setupDone = func(*p2pSession, error) { setupReturned.Store(true) }
 			ctx := &recvTestContext{Context: t.Context(), beforeErr: func() {
 				// The failing route checks the caller after the initial
 				// closed-state check and before it selects the relay.
@@ -199,15 +200,101 @@ func TestCloseDuringFailedSetupPreventsFallback(t *testing.T) {
 	}
 }
 
+// setupResult is the result that the setupDone hook reports.
+type setupResult struct {
+	sess *p2pSession
+	err  error
+}
+
+// liveSetupError returns why a setup result is not a live session, or nil
+// when the setup returned a live session and no error.
+func liveSetupError(sess *p2pSession, err error) error {
+	if err != nil {
+		return fmt.Errorf("peer setup failed: %w", err)
+	}
+	if sess == nil || sess.isDone() {
+		return errors.New("peer setup returned no live session")
+	}
+	return nil
+}
+
+// requireLiveSetup fails the test unless a setup returned a live session and
+// no error. It must run on the test goroutine.
+func requireLiveSetup(t *testing.T, sess *p2pSession, err error) {
+	t.Helper()
+	if precondition := liveSetupError(sess, err); precondition != nil {
+		t.Fatalf("%v before the shutdown event", precondition)
+	}
+}
+
+// onceSetupDone makes a setupDone hook run only for the first setup.
+func onceSetupDone(f func(*p2pSession, error)) func(*p2pSession, error) {
+	var once sync.Once
+	return func(sess *p2pSession, err error) {
+		once.Do(func() { f(sess, err) })
+	}
+}
+
+// TestSetupDoneRejectsLateFirstOpen checks that the live-session precondition
+// of the pre-install shutdown tests rejects a first setup that times out after
+// signaling, even though the fake counts one OpenSession call.
+func TestSetupDoneRejectsLateFirstOpen(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	cp.agent.run = lineRun(3, 0)
+	c := cp.client(t, TransportPeerToPeer)
+	s := cp.handle(t, c)
+	var late atomic.Bool
+	c.p2p.now = func() time.Time {
+		if late.Load() {
+			return time.Now().Add(c.timing.p2pOpenTimeout + time.Second)
+		}
+		return time.Now()
+	}
+	c.p2p.gateDataChannelOpen = func(_ context.Context, pc *webrtc.PeerConnection, opened <-chan struct{}) <-chan struct{} {
+		t.Cleanup(func() { _ = pc.Close() })
+		select {
+		case <-opened:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the loopback data channel did not open")
+		}
+		late.Store(true)
+		released := make(chan struct{})
+		close(released)
+		return released
+	}
+	var gotSess *p2pSession
+	var gotErr error
+	c.p2p.setupDone = onceSetupDone(func(sess *p2pSession, err error) { gotSess, gotErr = sess, err })
+
+	_, err := s.Exec(t.Context(), ExecParams{Command: []string{"run"}})
+	var openErr *errP2POpen
+	if !errors.As(err, &openErr) || !errors.Is(err, errSetupTimeout) {
+		t.Fatalf("Exec error = %v, want peer setup timeout", err)
+	}
+	if gotSess != nil || !errors.Is(gotErr, errSetupTimeout) {
+		t.Fatalf("setupDone got (%v, %v), want (nil, a setup timeout)", gotSess, gotErr)
+	}
+	if liveSetupError(gotSess, gotErr) == nil {
+		t.Fatal("the live-session precondition accepted a timed-out setup")
+	}
+	if got := cp.openSessionCount(); got != 1 {
+		t.Fatalf("OpenSession calls = %d, want 1", got)
+	}
+}
+
 func TestCloseAfterSetupBeforeInstallClosesTheSession(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(3, 0)
 	c := cp.client(t, TransportAuto)
 	s := cp.handle(t, c)
-	c.p2p.setupDone = func() {
-		// The setup produced a live session; close the handle before the
-		// handle installs it.
+	c.p2p.setupDone = func(sess *p2pSession, err error) {
+		// The setup must have produced a live session before the handle
+		// closes. A timed-out setup also opens the session once and tears
+		// the peer down, so the RPC count and the peer state cannot prove it.
+		// The hook runs on the Exec goroutine, which is the test goroutine.
+		requireLiveSetup(t, sess, err)
 		_ = s.Close()
 	}
 	_, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
@@ -251,18 +338,21 @@ func TestCallerContextEndsAfterSetupBeforeInstall(t *testing.T) {
 				endOwner = deadline.expire
 			}
 
-			setupDone := make(chan struct{})
+			setupDone := make(chan setupResult, 1)
 			resumeSetup := make(chan struct{})
 			releaseSetup := sync.OnceFunc(func() { close(resumeSetup) })
 			defer releaseSetup()
-			c.p2p.setupDone = sync.OnceFunc(func() {
-				close(setupDone)
+			c.p2p.setupDone = onceSetupDone(func(sess *p2pSession, err error) {
+				setupDone <- setupResult{sess: sess, err: err}
 				<-resumeSetup
 			})
 
 			owner := startExec(ownerCtx, s)
 			select {
-			case <-setupDone:
+			case setup := <-setupDone:
+				// The setup ran on the owner goroutine and is still held at
+				// the gate, so check its result here before the caller ends.
+				requireLiveSetup(t, setup.sess, setup.err)
 			case <-time.After(10 * time.Second):
 				t.Fatal("peer setup did not reach the installation gate")
 			}
@@ -749,7 +839,7 @@ func TestControlPlaneDeadlineStatusBeforeCallerTimerIsTheCallerDeadline(t *testi
 				}
 				defer ctx.cancel()
 				setupStatus := make(chan error, 1)
-				c.p2p.setupDone = func() {
+				c.p2p.setupDone = func(*p2pSession, error) {
 					// Setup calls the interceptor and this hook on the Exec goroutine.
 					ctx.armed.Store(true)
 					setupStatus <- wireErr
@@ -823,7 +913,7 @@ func TestHandleCloseEndsCallerDeadlineWaitDuringSetup(t *testing.T) {
 				waiting:           make(chan struct{}),
 			}
 			defer ctx.cancel()
-			c.p2p.setupDone = func() { ctx.armed.Store(true) }
+			c.p2p.setupDone = func(*p2pSession, error) { ctx.armed.Store(true) }
 			watchdog := time.NewTimer(10 * time.Second)
 			defer watchdog.Stop()
 			result := startExec(ctx, s)
