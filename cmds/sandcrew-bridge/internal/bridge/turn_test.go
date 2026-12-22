@@ -143,9 +143,9 @@ func TestCancelTurn(t *testing.T) {
 	h.checkLog()
 }
 
-// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks the fake ACP agent:
-// a repeated session/cancel ends the active prompt once and does not leak into
-// the next prompt.
+// TestDuplicateCancelTurnEndsOnlyTheActivePrompt checks that the fake ACP
+// agent receives a repeated session/cancel for the active prompt and that the
+// repeat does not leak into the next prompt.
 func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
 	h := newHarness(t, askMode)
 	h.run()
@@ -157,33 +157,37 @@ func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
 		methods, _, _, _, _ := h.agent.snapshot()
 		return len(slices.DeleteFunc(slices.Clone(methods), func(m string) bool { return m != method }))
 	}
+	requireStillActive := func(from int, reason string) {
+		t.Helper()
+		time.Sleep(100 * time.Millisecond)
+		for _, e := range h.events()[from:] {
+			if e.GetTurnEnded() != nil {
+				t.Fatalf("%s: %v", reason, e)
+			}
+		}
+	}
 
-	h.write(prompt("block"))
+	// The first prompt ends only after the fake receives two cancels, so the
+	// bridge accepts and forwards the second one while the turn is active.
+	h.write(prompt(blockUntilTwoCancelsPrompt))
 	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	// Write both cancels before the turn can end, so one scan handles them. The
-	// bridge may forward the second one or reject it as NO_ACTIVE_TURN once
-	// the first one ended the turn; the fake must handle both outcomes.
-	first, second := cancelInput(), cancelInput()
-	h.waitAccepted(working, first)
-	h.waitFor(working, "outcome of "+second, func(e *sandcrewv1.BridgeEvent) bool {
-		return e.GetInputAccepted().GetInputId() == second || e.GetInputRejected().GetInputId() == second
-	})
+	h.waitAccepted(working, cancelInput())
 	h.agent.waitCancelled(t)
+	requireStillActive(working, "the first prompt ended after one cancel")
+	h.waitAccepted(working, cancelInput())
 	end := h.waitKind(working, "turn_ended")
 	if reason := h.events()[end].GetTurnEnded().GetStopReason(); reason != sandcrewv1.StopReason_STOP_REASON_CANCELLED {
 		t.Fatalf("stop reason %s", reason)
+	}
+	if got := countMethods("session/cancel"); got != 2 {
+		t.Fatalf("the first prompt received %d session/cancel notifications, want 2", got)
 	}
 	idle = h.waitState(end, sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
 
 	// The next prompt stays pending: the earlier cancels must not end it.
 	h.write(prompt("block"))
 	working = h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
-	time.Sleep(100 * time.Millisecond)
-	for _, e := range h.events()[working:] {
-		if e.GetTurnEnded() != nil {
-			t.Fatalf("the second prompt ended without its own cancel: %v", e)
-		}
-	}
+	requireStillActive(working, "the second prompt ended without its own cancel")
 	cancelsBefore := countMethods("session/cancel")
 	accepted := h.waitAccepted(working, cancelInput())
 	end = h.waitKind(accepted, "turn_ended")

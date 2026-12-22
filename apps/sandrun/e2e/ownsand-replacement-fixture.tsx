@@ -5,6 +5,7 @@ import { create, type DescMethodUnary } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
+  createClient,
   createRouterTransport,
   type Transport,
 } from "@connectrpc/connect";
@@ -104,9 +105,11 @@ const fixture = createRouterTransport((router) => {
           [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
         );
       }
+      // A conditional replacement must name the current link and its destination.
       if (
         expectedOwnsandLinkId !== undefined &&
-        response.link?.ownsandLinkId !== expectedOwnsandLinkId
+        (response.link?.ownsandLinkId !== expectedOwnsandLinkId ||
+          response.link.ownsandOrganizationId !== ownsandOrganizationId)
       ) {
         throw new ConnectError(
           "the OwnSand link changed; refresh and try again",
@@ -151,6 +154,27 @@ function currentLinkId() {
   return response.link?.ownsandLinkId ?? null;
 }
 
+/**
+ * Sends a conditional replacement without the form, which always sends the
+ * destination of the link it shows. Returns the error code, or null on success.
+ */
+async function sendReplacement(
+  ownsandOrganizationId: string,
+  expectedOwnsandLinkId: string,
+) {
+  try {
+    await createClient(OwnSandLinkService, transport).setOwnSandLink({
+      organizationId: MOCK_IDS.acme,
+      ownsandOrganizationId,
+      ownsandApiKey: "osk_direct_fixture",
+      expectedOwnsandLinkId,
+    });
+    return null;
+  } catch (error) {
+    return ConnectError.from(error).code;
+  }
+}
+
 function refreshLink() {
   return queryClient.refetchQueries({ queryKey, exact: true });
 }
@@ -168,6 +192,7 @@ declare global {
       changeWithoutRefresh: typeof changeWithoutRefresh;
       currentLinkId: typeof currentLinkId;
       refreshLink: typeof refreshLink;
+      sendReplacement: typeof sendReplacement;
     };
   }
 }
@@ -183,6 +208,7 @@ window.sandrunOwnSandReplacementFixture = {
   changeWithoutRefresh,
   currentLinkId,
   refreshLink,
+  sendReplacement,
 };
 window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/integrations`);
 createRoot(document.getElementById("root")!).render(

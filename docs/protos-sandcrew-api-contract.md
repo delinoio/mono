@@ -96,7 +96,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 - `WatchSessionRequest`: `organization_id`, `session_id` and `after_sequence`. `WatchSessionResponse` is a `oneof event` of `keepalive` (`Keepalive`), `transcript_event` (`TranscriptEvent`), `session` (the changed `Session`) and `caught_up` (`CaughtUp`: all stored events after the requested sequence were sent). The case is named `transcript_event` because a field cannot have the name of its `oneof`.
 - `WatchSessionsRequest`: `organization_id`. `WatchSessionsResponse` is a `oneof event` of `keepalive`, `session` (a created or changed `Session`, with the owner-only fields only for the owner) and `session_deleted` (`SessionDeleted` with the `session_id`).
 - `GetAgentOptionsRequest`: `organization_id` and `vendor`. The response holds `available_modes` and `config_options`, both empty when no session of the vendor advertised them.
-- `TranscriptEvent`: `sequence`, `time` and the `oneof event` of `BridgeEvent` without the `credential_update` case (see below), with the same field numbers. It reserves the number and the name of `credential_update`. The server never returns a `credential_update` event.
+- `TranscriptEvent`: `sequence`, `time` and the `oneof event` of `BridgeEvent` without the `credential_update` case (see below). The field numbers of `sequence` and of the supported cases match those of `BridgeEvent`. The timestamp field numbers do not match: `BridgeEvent.time` is field 3 and `TranscriptEvent.time` is field 2 (`BridgeEvent` field 2 is `log_end_offset`). A plain binary round trip therefore does not convert the envelope: a serialized `BridgeEvent` that is decoded as a `TranscriptEvent` has no `time`, and a conversion must copy the timestamp explicitly. It reserves the number and the name of `credential_update`. The server never returns a `credential_update` event.
 
 ### Notification messages
 
@@ -202,7 +202,7 @@ The schemas define no logs. Components log event kinds, sequence numbers and IDs
 ## Build and Test
 
 - After a schema change, run `pnpm install` and `scripts/protos.sh generate` from the repository root, and commit the schemas with the generated Go and TypeScript bindings. `scripts/protos.sh check` (buf lint with the `STANDARD` rules, buf format and binding drift) and `scripts/protos.sh breaking <base>` (the breaking-change comparison against a base revision that you supply, for example `scripts/protos.sh breaking origin/main`) cover `delino.sandcrew.v1` together with the other packages under `protos/`.
-- Schema tests in `protos/delino/sandcrew/v1/schema_test.go`: every enum has its `UNSPECIFIED` zero value, every `BridgeEvent` and `BridgeInput` case round-trips through protobuf JSON, and (with the Connect API) `TranscriptEvent` has no `credential_update` case.
+- Schema tests in `protos/delino/sandcrew/v1/schema_test.go`: every enum has its `UNSPECIFIED` zero value, every `BridgeEvent` and `BridgeInput` case round-trips through protobuf JSON, (with the Connect API) `TranscriptEvent` has no `credential_update` case, and a binary `BridgeEvent` decoded as a `TranscriptEvent` keeps the event case and its payload but not the timestamp.
 - `pnpm exec turbo run build lint typecheck --filter=@delino/sandcrew-protos` for the TypeScript binding package.
 
 ## Dependencies and Integrations

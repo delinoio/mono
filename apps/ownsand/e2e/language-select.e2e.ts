@@ -223,10 +223,26 @@ describe("language selection", () => {
     ).toBe("en");
     await app.screenshot("retry-after-failed-current-catalog");
 
+    // Observe each failure on its own. The first toast expires after 5 s, so a
+    // count of both toasts would depend on how long the steps above take.
+    await expect(retry).toHaveCount(0, { timeout: 15_000 });
     await menu.click();
     await screen.getByRole("option", "Français").click();
-    await expect(retry).toHaveCount(2);
-    await notifications.hover();
-    await app.screenshot("two-visible-retry-toasts");
+    await expect(retry).toHaveCount(1);
+    // The new toast slides in from below the viewport. Wait until it is at
+    // its place, so the screenshot shows it.
+    await expect
+      .poll(() =>
+        browser.evaluate(() => {
+          const toast = document.querySelector(".dui-toast");
+          return (
+            toast !== null &&
+            getComputedStyle(toast).opacity === "1" &&
+            toast.getBoundingClientRect().bottom <= innerHeight - 15
+          );
+        }),
+      )
+      .toBe(true);
+    await app.screenshot("retry-after-second-failed-catalog");
   });
 });

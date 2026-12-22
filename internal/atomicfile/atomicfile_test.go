@@ -333,6 +333,64 @@ func TestWriteFileReportsFailedTemporaryFileRemoval(t *testing.T) {
 	}
 }
 
+// A first error that names the temporary file, as the *os.LinkError of a failed
+// rename or the *fs.PathError of a failed file operation does, is reported
+// without that path when the removal fails too. errors.Is and errors.As still
+// find it.
+func TestWriteFileOmitsTemporaryPathOfFirstError(t *testing.T) {
+	t.Parallel()
+	for name, firstError := range map[string]func(src, dst string) error{
+		"link error": func(src, dst string) error {
+			return &os.LinkError{Op: "rename", Old: src, New: dst, Err: errFake}
+		},
+		"wrapped path error": func(src, _ string) error {
+			return fmt.Errorf("publish %s: %w", src, &fs.PathError{Op: "open", Path: src, Err: errFake})
+		},
+	} {
+		for staging, tempName := range map[string]string{"random": "", "fixed": "p.tmp"} {
+			t.Run(name+"/"+staging, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				path := filepath.Join(dir, "p")
+				if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				opts := Options{Perm: 0o600}
+				if tempName != "" {
+					opts.TempPath = filepath.Join(dir, tempName)
+				}
+				var src string
+				var first error
+				opts.Replace = func(s, dst string) error {
+					src = s
+					swapSourceForDirectory(t, s)
+					first = firstError(s, dst)
+					return first
+				}
+				err := WriteFile(path, []byte("new"), opts)
+				if !errors.Is(err, errFake) || !errors.Is(err, first) {
+					t.Fatalf("error = %v, want it to wrap the first error", err)
+				}
+				var linkErr *os.LinkError
+				var pathErr *fs.PathError
+				if !errors.As(err, &linkErr) && !errors.As(err, &pathErr) {
+					t.Fatalf("error = %#v, want errors.As to find the first error", err)
+				}
+				msg := err.Error()
+				if !strings.Contains(msg, tempPathPlaceholder) || !strings.Contains(msg, "temporary file was not removed") {
+					t.Fatalf("message = %q, want the first error and the failed removal", msg)
+				}
+				if strings.Contains(msg, src) || strings.Contains(msg, filepath.Base(src)) {
+					t.Fatalf("message = %q exposes the temporary path", msg)
+				}
+				if got := readString(t, path); got != "old" {
+					t.Fatalf("destination = %q, want old", got)
+				}
+			})
+		}
+	}
+}
+
 // Controls: an absent or removable temporary file returns the first error
 // itself.
 func TestWriteFileReturnsFirstErrorWhenCleanupSucceedsOrFileIsAbsent(t *testing.T) {

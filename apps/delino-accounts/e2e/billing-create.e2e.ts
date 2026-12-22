@@ -10,6 +10,7 @@ import {
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import { sentRequests, trackFixtureRequests } from "./request-settlement.ts";
 
 const existingAccount = {
   billingAccountId: "0193a1b2-0000-7000-8000-000000000001",
@@ -62,7 +63,12 @@ async function deferBillingCreate(
   let creates = 0;
   let reads = 0;
   let created = false;
-  let heldList = false;
+  let heldListDone = false;
+  void heldListSettled.then(() => {
+    heldListDone = true;
+  });
+  // Procedures of the requests whose fulfillment attempt is over.
+  const answered: string[] = [];
   await browser.route(API_ORIGIN + "/**", async (route) => {
     const headers = {
       "access-control-allow-origin": "*",
@@ -75,6 +81,9 @@ async function deferBillingCreate(
     }
 
     const method = new URL(route.request.url).pathname.split("/").pop();
+    // Belongs to this request only, so that no other request can settle the
+    // barrier of the held list read.
+    let held = false;
     let body: Uint8Array<ArrayBufferLike> = new Uint8Array();
     switch (method) {
       case "CreateBillingAccount":
@@ -108,7 +117,7 @@ async function deferBillingCreate(
           }),
         );
         if (holdList === (reads === 1 ? "initial" : "refresh")) {
-          heldList = true;
+          held = true;
           markHeldListStarted();
           await listGate;
         }
@@ -144,13 +153,16 @@ async function deferBillingCreate(
     } finally {
       // A list read that the app cancelled cannot be fulfilled; its settlement
       // is still the end of that request.
-      if (heldList) markHeldListSettled();
+      answered.push(method!);
+      if (held) markHeldListSettled();
     }
   });
   return {
     createStarted,
     heldListStarted,
     heldListSettled,
+    isHeldListSettled: () => heldListDone,
+    answered: () => answered,
     releaseCreate,
     releaseList,
     counts() {
@@ -167,6 +179,7 @@ describe("billing account creation", () => {
         : "opens the created account while the list refresh is held",
       async ({ app, browser, screen }) => {
         await seedFixtureSession(browser, app.baseUrl);
+        await trackFixtureRequests(browser, app.baseUrl);
         const billing = await deferBillingCreate(
           browser,
           leave ? "none" : "refresh",
@@ -193,6 +206,7 @@ describe("billing account creation", () => {
           const historyLength = await browser.evaluate(
             () => window.history.length,
           );
+          const listReads = await sentRequests(browser, "ListBillingAccounts");
           const response = browser.waitForResponse(/\/CreateBillingAccount$/);
           billing.releaseCreate();
           await (await response).body();
@@ -214,7 +228,12 @@ describe("billing account creation", () => {
             await expect(screen.getByRole("link", /Northwind/)).toBeVisible();
             await app.screenshot("billing-list-after-late-create");
           } else {
-            await billing.heldListStarted;
+            // The account page reads no list, so leaving the list page cancels
+            // the refresh, sometimes before the route receives it. Waiting for
+            // the route would then hang. Check that the app sent it.
+            await expect
+              .poll(() => sentRequests(browser, "ListBillingAccounts"))
+              .toBe(listReads + 1);
             await expect(browser).toHaveURL(
               `${app.baseUrl}/billing/${newAccount.billingAccountId}`,
             );
@@ -224,7 +243,8 @@ describe("billing account creation", () => {
             await expect(screen.getByRole("dialog")).toBeHidden();
             await app.screenshot("new-account-during-list-refresh");
           }
-          expect(billing.counts()).toEqual({ creates: 1, reads: 2 });
+          expect(billing.counts().creates).toBe(1);
+          if (leave) expect(billing.counts().reads).toBe(2);
         } finally {
           billing.releaseCreate();
           billing.releaseList();
@@ -267,6 +287,15 @@ describe("billing account creation", () => {
             ).toBeVisible();
             await expect(name).toHaveValue(newAccount.name);
           }
+
+          // The create and the fresh list read are over, but they are not the
+          // held read, so its barrier must still be pending.
+          if (succeeds) {
+            await expect
+              .poll(billing.answered)
+              .toEqual(["CreateBillingAccount", "ListBillingAccounts"]);
+          }
+          expect(billing.isHeldListSettled()).toBe(false);
 
           // Let the held first read answer before the final checks: its body
           // holds only the old rows, so a late response must not replace the
