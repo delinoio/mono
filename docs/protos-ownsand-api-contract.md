@@ -274,7 +274,7 @@ RPC classification: the control plane counts each public RPC that is authenticat
 | `GuestService`        |                                                                                                                                           |                                                                             | every RPC (never reaches the control plane)                    |
 | `BillingService`      |                                                                                                                                           |                                                                             | every RPC                                                      |
 
-- A new public RPC is classified in this table in the change that adds it. The control plane test that covers every generated procedure fails until the RPC is classified.
+- A new public RPC is classified in this table in the change that adds it. The control plane test that covers every generated procedure fails until the RPC is classified. A second test fails when this table omits an RPC or gives it a different class than the control plane tests expect. It reads method names in backticks, separated by commas, ignores notes in parentheses and accepts `every RPC` for a whole service.
 - The general rule behind the table: Create, Delete, Update, Replace, Revoke, Remove, Pause, Resume, Export, Transfer, Accept and Enroll calls and the data path starts are Class A; `Get*`, `List*` and `GetIceServers` are Class B; a call without one organization as its billing subject is not billed.
 
 Billing errors:
