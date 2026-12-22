@@ -1728,27 +1728,27 @@ func (b *lockedBuffer) String() string {
 
 // serveObserved serves handler behind the request logger on a real net/http
 // server whose listener is observed, configured like newServer in
-// cmd/accounts-api, and returns its address and logs.
-func serveObserved(t *testing.T, handler http.HandlerFunc) (string, *lockedBuffer) {
+// cmd/accounts-api, and returns its address, its logs and the checkpoint of its
+// completed close hooks. A test that counts http_request_rejected records
+// after the client saw EOF waits on the checkpoint first.
+func serveObserved(t *testing.T, handler http.HandlerFunc) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
 	return serveObservedWith(t, handler, nil)
 }
 
 // serveObservedWith is serveObserved with a hook that adjusts the server, for
 // example to set the timeouts, before it starts serving.
-func serveObservedWith(t *testing.T, handler http.HandlerFunc, configure func(*http.Server)) (string, *lockedBuffer) {
+func serveObservedWith(t *testing.T, handler http.HandlerFunc, configure func(*http.Server)) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
-	addr, logs := serveObservedOn(t, handler, configure, nil)
-	return addr, logs
+	return serveObservedOn(t, handler, configure, nil)
 }
 
 // serveObservedOn is serveObservedWith with a hook that wraps the TCP listener
 // before ObserveListener sees it, so that a test controls the bytes that each
 // read of the connection returns. A nil wrap serves the plain listener.
-func serveObservedOn(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener) (string, *lockedBuffer) {
+func serveObservedOn(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
-	addr, logs, _ := serveObservedClosing(t, handler, configure, wrap, nil)
-	return addr, logs
+	return serveObservedClosing(t, handler, configure, wrap, nil)
 }
 
 // closeCheckpoint reports connections whose real ConnState(StateClosed) hook
@@ -2080,15 +2080,16 @@ func TestShortPrebufferReadBoundary(t *testing.T) {
 }
 
 // serveObservedBounded is serveObservedWith on a listener whose reads the test
-// controls through the returned readBoundaries.
-func serveObservedBounded(t *testing.T, handler http.HandlerFunc, configure func(*http.Server)) (string, *lockedBuffer, *readBoundaries) {
+// controls through the returned readBoundaries. The checkpoint is the third
+// result, as in the other serveObserved helpers.
+func serveObservedBounded(t *testing.T, handler http.HandlerFunc, configure func(*http.Server)) (string, *lockedBuffer, *closeCheckpoint, *readBoundaries) {
 	t.Helper()
 	var bounds *readBoundaries
-	addr, logs := serveObservedOn(t, handler, configure, func(listener net.Listener) net.Listener {
+	addr, logs, closed := serveObservedOn(t, handler, configure, func(listener net.Listener) net.Listener {
 		bounds = &readBoundaries{Listener: listener}
 		return bounds
 	})
-	return addr, logs, bounds
+	return addr, logs, closed, bounds
 }
 
 func countRecords(logs *lockedBuffer, msg string) int {
@@ -2111,7 +2112,7 @@ func TestHandlerResponseBytesAreNeverARejection(t *testing.T) {
 		{"mimics a 417 for a pipelined request", expectationFailedResponse, "GET /bad HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/probe" {
 					return
 				}
@@ -2141,6 +2142,10 @@ func TestHandlerResponseBytesAreNeverARejection(t *testing.T) {
 			if !bytes.Contains(response, []byte(tc.body)) {
 				t.Fatalf("response = %q, want the handler's body", response)
 			}
+			// The client saw EOF, but net/http runs the close hook after it closed the
+			// socket, and that hook can still log a rejection. Count only after it
+			// returned.
+			closed.wait(t)
 			if tc.pipelined != "" {
 				// The pipelined request is the 417 that net/http answers itself, and
 				// it is logged once, by the observer, after the handler's response.
@@ -2313,7 +2318,7 @@ func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
 		{"HTTP/1.1 keeps Connection close", "HTTP/1.1", true, "HTTP/1.1 417 "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, _ := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 			}, func(srv *http.Server) {
 				srv.SetKeepAlivesEnabled(false)
@@ -2383,7 +2388,7 @@ func requestRecords(t *testing.T, logs *lockedBuffer) []requestRecord {
 // later 417 with its own request. With the field left false, net/http answers
 // "OPTIONS *" itself, the observer keeps its entry queued and the 417 is lost.
 func TestObservedOptionsStarRequestThenUnsupportedExpect(t *testing.T) {
-	addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	conn, err := net.Dial("tcp", addr)
@@ -2404,6 +2409,9 @@ func TestObservedOptionsStarRequestThenUnsupportedExpect(t *testing.T) {
 	if i200 < 0 || i417 < i200 || !strings.Contains(text[i417:], "Connection: close") {
 		t.Fatalf("response = %q, want 200 and then 417 with Connection: close", text)
 	}
+	// The records below are exact, so wait for the close hook that can still
+	// log a rejection after the client saw EOF.
+	closed.wait(t)
 
 	var records []struct {
 		Msg    string `json:"msg"`
@@ -2490,7 +2498,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			// A closing handler responds only after the connection read both
 			// heads, so that its close cannot race the read of the second head.
 			gate := newHeadGate(len(tc.request), headReadTimeout)
-			addr, logs := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/teapot" {
 					return
 				}
@@ -2519,7 +2527,9 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			// The observer logs a net/http rejection before it writes the response,
 			// and the request logger logs after the handler returns, which is before
 			// net/http flushes the handler's response. The client has read to EOF, so
-			// every record exists; the connection teardown is the only thing left.
+			// every record exists; the connection teardown is the only thing left, so
+			// wait for the close hook, which can still log a rejection.
+			closed.wait(t)
 			if got := requestRecords(t, logs); !reflect.DeepEqual(got, tc.records) {
 				t.Errorf("http_request records = %+v, want %+v: %s", got, tc.records, logs.String())
 			}
@@ -2606,7 +2616,7 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "ok")
 			})
 			conn, err := net.Dial("tcp", addr)
@@ -2661,6 +2671,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 					t.Errorf("record %d = %s, want it to contain %s", i, lines[i], want)
 				}
 			}
+			// The close hook runs after the client saw EOF and can still log the
+			// rejection; count only once it returned.
+			closed.wait(t)
 			if got := countRecords(logs, "http_request_rejected"); got != tc.rejected {
 				t.Errorf("http_request_rejected records = %d, want %d: %s", got, tc.rejected, logs.String())
 			}
@@ -2941,7 +2954,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
 	handlerEntered := make(chan *connObserver, 1)
 	handlerRelease := make(chan struct{})
 	releaseHandler := sync.OnceFunc(func() { close(handlerRelease) })
-	addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 		handlerEntered <- observerFrom(r.Context())
 		<-handlerRelease
 		_, _ = io.WriteString(w, "ok")
@@ -3005,10 +3018,9 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
 	if !strings.Contains(string(response), "HTTP/1.1 200 ") || !strings.Contains(string(response), "HTTP/1.1 400 ") {
 		t.Fatalf("responses = %q, want a 200 and then a 400", response)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for countRecords(logs, "http_request_rejected") == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	// The close hook runs after the client saw EOF and logs the rejection; the
+	// count is exact, so wait for the hook to return.
+	closed.wait(t)
 	if got := countRecords(logs, "http_request_rejected"); got != 1 {
 		t.Fatalf("http_request_rejected records = %d, want 1: %s", got, logs.String())
 	}
@@ -3321,7 +3333,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 	for _, over := range []int{1, 904, 4096} {
 		size := maxObservedHeadBytes + over
 		t.Run("later 417 is logged, head "+strconv.Itoa(over)+" bytes over the first head limit", func(t *testing.T) {
-			addr, logs, bounds := serveObservedBounded(t, handler, nil)
+			addr, logs, closed, bounds := serveObservedBounded(t, handler, nil)
 			conn, reader := dial(t, addr)
 			if got := roundTrip(t, conn, reader, first); got != http.StatusOK {
 				t.Fatalf("first status = %d, want 200", got)
@@ -3336,6 +3348,10 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 				t.Fatalf("pony status = %d, want 417", got)
 			}
 			waitFor(logs, "http_request", 3)
+			// The server keeps this connection open. End it from the client and
+			// wait for the close hook before the exact rejection count.
+			_ = conn.Close()
+			closed.wait(t)
 			if got := strings.Count(logs.String(), `"path":"/missing"`); got != 1 || !strings.Contains(logs.String(), `"status":417`) {
 				t.Errorf("want exactly one /missing record with status 417, got %d: %s", got, logs.String())
 			}
@@ -3349,7 +3365,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 	}
 
 	t.Run("later header read timeout is logged", func(t *testing.T) {
-		addr, logs, bounds := serveObservedBounded(t, handler, func(srv *http.Server) {
+		addr, logs, closed, bounds := serveObservedBounded(t, handler, func(srv *http.Server) {
 			srv.ReadHeaderTimeout = headerTimeout
 		})
 		conn, reader := dial(t, addr)
@@ -3368,7 +3384,8 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			t.Fatalf("write: %v", err)
 		}
 		readUntilServerClose(t, reader)
-		waitFor(logs, "http_request_rejected", 1)
+		// The close hook logs the timeout after the client saw EOF.
+		closed.wait(t)
 		records := rejectedRecords(t, logs)
 		if len(records) != 1 || records[0].Reason != string(RejectionHeaderReadTimeout) || records[0].Status != 0 {
 			t.Fatalf("rejected records = %+v, want one header_read_timeout with status 0: %s", records, logs.String())
@@ -3376,7 +3393,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 	})
 
 	t.Run("a head past the follow-up limit is a 431", func(t *testing.T) {
-		addr, logs := serveObserved(t, handler)
+		addr, logs, closed := serveObserved(t, handler)
 		conn, reader := dial(t, addr)
 		if got := roundTrip(t, conn, reader, first); got != http.StatusOK {
 			t.Fatalf("first status = %d, want 200", got)
@@ -3387,7 +3404,9 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if got := roundTrip(t, conn, reader, request); got != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("status = %d, want 431", got)
 		}
-		waitFor(logs, "http_request_rejected", 1)
+		// net/http closes the connection after the 431; wait for the close hook
+		// before the exact rejection count.
+		closed.wait(t)
 		records := rejectedRecords(t, logs)
 		if len(records) != 1 || records[0].Reason != string(RejectionHeaderTooLarge) || records[0].Status != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("rejected records = %+v, want one request_header_too_large 431: %s", records, logs.String())
@@ -3400,7 +3419,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 	checkShortRead := func(t *testing.T, delayAfterFlush bool) {
 		t.Helper()
 		firstResponseRead := make(chan struct{})
-		addr, logs, bounds := serveObservedBounded(t, func(w http.ResponseWriter, r *http.Request) {
+		addr, logs, closed, bounds := serveObservedBounded(t, func(w http.ResponseWriter, r *http.Request) {
 			handler(w, r)
 			if !delayAfterFlush || r.URL.Path != "/first" {
 				return
@@ -3442,7 +3461,8 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			}
 			t.Fatalf("read to the end after the 431: %v, want EOF", err)
 		}
-		waitFor(logs, "http_request_rejected", 1)
+		// The close hook logs the rejection after the client saw EOF.
+		closed.wait(t)
 		records := rejectedRecords(t, logs)
 		if len(records) != 1 || records[0].Reason != string(RejectionHeaderTooLarge) || records[0].Status != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("rejected records = %+v, want one request_header_too_large 431: %s", records, logs.String())
@@ -3469,7 +3489,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			{maxObservedHeadBytes, http.StatusOK},
 			{maxObservedHeadBytes + 1, http.StatusRequestHeaderFieldsTooLarge},
 		} {
-			addr, logs := serveObserved(t, handler)
+			addr, logs, _ := serveObserved(t, handler)
 			conn, reader := dial(t, addr)
 			if got := roundTrip(t, conn, reader, headOfSize("/big", tc.size, "")); got != tc.want {
 				t.Errorf("size %d: status = %d, want %d: %s", tc.size, got, tc.want, logs.String())
@@ -3478,7 +3498,7 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 	})
 
 	t.Run("a stall in the middle of a line after a large head is a malformed request", func(t *testing.T) {
-		addr, logs, bounds := serveObservedBounded(t, handler, func(srv *http.Server) {
+		addr, logs, closed, bounds := serveObservedBounded(t, handler, func(srv *http.Server) {
 			srv.ReadHeaderTimeout = headerTimeout
 		})
 		conn, reader := dial(t, addr)
@@ -3497,7 +3517,8 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			t.Fatalf("write: %v", err)
 		}
 		_, _ = io.ReadAll(reader)
-		waitFor(logs, "http_request_rejected", 1)
+		// The close hook logs the rejection after the client saw EOF.
+		closed.wait(t)
 		records := rejectedRecords(t, logs)
 		if len(records) != 1 || records[0].Reason != string(RejectionMalformedRequest) || records[0].Status != http.StatusBadRequest {
 			t.Fatalf("rejected records = %+v, want one malformed_request 400: %s", records, logs.String())

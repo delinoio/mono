@@ -38,7 +38,7 @@ func TestObserverKeepsObservingWhenOnlyTheCloseFlagIsSet(t *testing.T) {
 		first = "GET /first HTTP/1.0\r\nHost: t\r\nConnection: keep-alive\r\nConnection: close\r\n\r\n"
 		pony  = "GET /missing HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	)
-	addr, logs := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	conn := dialObserved(t, addr)
@@ -58,6 +58,9 @@ func TestObserverKeepsObservingWhenOnlyTheCloseFlagIsSet(t *testing.T) {
 	if !strings.Contains(rest, "HTTP/1.1 417 ") || !strings.Contains(rest, "Connection: close") {
 		t.Fatalf("second response = %q, want 417 with Connection: close", rest)
 	}
+	// net/http closes the socket before it runs the close hook, which can still
+	// log a rejection. The count below is exact, so wait for the hook.
+	closed.wait(t)
 
 	records := methodRecords(t, logs)
 	if len(records) != 2 {
@@ -205,7 +208,7 @@ func TestHeadGateReportsAWithheldSecondHead(t *testing.T) {
 	)
 	// The wait is short because the missing bytes never arrive.
 	gate := newHeadGate(len(first)+len(second), 100*time.Millisecond)
-	addr, _ := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
+	addr, _, _ := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 		gate.hold()
 		w.WriteHeader(http.StatusOK)
 	}, nil, gate.counter.wrap)
@@ -229,7 +232,7 @@ func TestObserverLogsNoRejectionBehindARealClose(t *testing.T) {
 	const request = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n" +
 		"GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
 	gate := newHeadGate(len(request), headReadTimeout)
-	addr, logs := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
+	addr, logs, closed := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
 		gate.hold()
 		w.WriteHeader(http.StatusOK)
 	}, nil, gate.counter.wrap)
@@ -242,6 +245,9 @@ func TestObserverLogsNoRejectionBehindARealClose(t *testing.T) {
 	if !strings.Contains(response, "HTTP/1.1 200 ") || strings.Contains(response, " 417 ") {
 		t.Fatalf("response = %q, want only a 200", response)
 	}
+	// net/http closes the socket before it runs the close hook, which can still
+	// log a rejection. The count below is exact, so wait for the hook.
+	closed.wait(t)
 	records := methodRecords(t, logs)
 	if len(records) != 1 || records[0].Path != "/a" || records[0].Status != 200 {
 		t.Fatalf("http_request records = %+v, want only GET /a 200: %s", records, logs.String())
