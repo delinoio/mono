@@ -376,13 +376,23 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 	const pageSize = 10
 	for _, tc := range []struct {
 		name       string
+		startToken string
 		nextTokens map[string]string
 		wantTokens []string
 		wantIDs    []string
 		wantError  string
 	}{
 		{
+			name:       "continuation repeats after an empty starting token",
+			startToken: "",
+			nextTokens: map[string]string{"": "later", "later": "later"},
+			wantTokens: []string{"", "later"},
+			wantIDs:    []string{"org-0", "org-2"},
+			wantError:  loopError,
+		},
+		{
 			name:       "starting token repeats immediately",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "resume"},
 			wantTokens: []string{"resume"},
 			wantIDs:    []string{"org-1"},
@@ -390,6 +400,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		},
 		{
 			name:       "cycle returns to starting token",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "later", "later": "resume"},
 			wantTokens: []string{"resume", "later"},
 			wantIDs:    []string{"org-1", "org-2"},
@@ -397,6 +408,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		},
 		{
 			name:       "distinct continuation ends with empty token",
+			startToken: "resume",
 			nextTokens: map[string]string{"resume": "later", "later": ""},
 			wantTokens: []string{"resume", "later"},
 			wantIDs:    []string{"org-1", "org-2"},
@@ -405,7 +417,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			var tokens []string
-			ids := map[string]string{"resume": "org-1", "later": "org-2"}
+			ids := map[string]string{"": "org-0", "resume": "org-1", "later": "org-2"}
 			handler := connect.NewUnaryHandler(sandrunv1connect.OrganizationServiceListOrganizationsProcedure,
 				func(_ context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
 					token := req.Msg.GetPageToken()
@@ -438,33 +450,37 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			req := &sandrunv1.ListOrganizationsRequest{PageToken: "resume", PageSize: pageSize}
+			req := &sandrunv1.ListOrganizationsRequest{PageToken: tc.startToken, PageSize: pageSize}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			orgs, err := Collect(client.AllOrganizations(ctx, req))
-			var gotIDs []string
-			for _, org := range orgs {
+			// Range over the whole sequence, not Collect, to count every yielded error.
+			var gotIDs, gotErrors []string
+			for org, err := range client.AllOrganizations(ctx, req) {
+				if err != nil {
+					gotErrors = append(gotErrors, err.Error())
+					continue
+				}
 				gotIDs = append(gotIDs, org.GetOrganizationId())
 			}
 			mu.Lock()
 			gotTokens := slices.Clone(tokens)
 			mu.Unlock()
-			t.Logf("requested tokens = %q, collected organization IDs = %q, error = %v", gotTokens, gotIDs, err)
+			t.Logf("requested tokens = %q, collected organization IDs = %q, errors = %q", gotTokens, gotIDs, gotErrors)
 			if !slices.Equal(gotTokens, tc.wantTokens) {
 				t.Errorf("requested tokens = %q, want %q", gotTokens, tc.wantTokens)
 			}
 			if !slices.Equal(gotIDs, tc.wantIDs) {
 				t.Errorf("collected organization IDs = %q, want %q", gotIDs, tc.wantIDs)
 			}
-			var gotError string
-			if err != nil {
-				gotError = err.Error()
+			var wantErrors []string
+			if tc.wantError != "" {
+				wantErrors = []string{tc.wantError}
 			}
-			if gotError != tc.wantError {
-				t.Errorf("Collect error = %q, want %q", gotError, tc.wantError)
+			if !slices.Equal(gotErrors, wantErrors) {
+				t.Errorf("iteration errors = %q, want %q", gotErrors, wantErrors)
 			}
-			if req.GetPageToken() != "resume" {
-				t.Errorf("caller request token = %q, want resume", req.GetPageToken())
+			if req.GetPageToken() != tc.startToken {
+				t.Errorf("caller request token = %q, want %q", req.GetPageToken(), tc.startToken)
 			}
 			if req.GetPageSize() != pageSize {
 				t.Errorf("caller request page size = %d, want %d", req.GetPageSize(), pageSize)
