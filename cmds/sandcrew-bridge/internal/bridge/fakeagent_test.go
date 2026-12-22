@@ -37,6 +37,9 @@ import (
 //     0xC0000005, which a Windows agent reports as 3221225477.
 //   - anything else: answers with one agent message.
 //
+// A session/prompt request whose params do not decode, or that has no prompt
+// block, gets an invalid params error instead of a turn.
+//
 // windowsAccessViolationExitCode is the exit code of a Windows process that
 // ends with STATUS_ACCESS_VIOLATION (0xC0000005). os.ProcessState.ExitCode
 // returns it unsigned on a 64-bit Windows host.
@@ -449,7 +452,14 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 				Text string `json:"text"`
 			} `json:"prompt"`
 		}
-		_ = json.Unmarshal(m.Params, &params)
+		if err := json.Unmarshal(m.Params, &params); err != nil {
+			f.replyError(m.ID, -32602, "fake agent: malformed session/prompt params: "+err.Error())
+			return
+		}
+		if len(params.Prompt) == 0 {
+			f.replyError(m.ID, -32602, "fake agent: session/prompt has no prompt block")
+			return
+		}
 		f.prompt(m.ID, params.Prompt[0].Text, promptCancel)
 	default:
 		f.replyError(m.ID, -32601, "method not found")
@@ -613,5 +623,63 @@ func (f *fakeAgent) waitCancelled(t *testing.T) {
 			t.Fatal("the agent received no session/cancel")
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+func TestFakeAgentRejectsPromptWithoutFirstBlock(t *testing.T) {
+	t.Parallel()
+	f := newFakeAgent(t)
+	// A reply that never arrives ends the fake process, which fails the read.
+	watchdog := time.AfterFunc(5*time.Second, func() { f.exit(-1, "terminated") })
+	defer watchdog.Stop()
+
+	replies := bufio.NewScanner(f.Stdout())
+	send := func(request string) {
+		t.Helper()
+		if _, err := io.WriteString(f.Stdin(), request+"\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+	}
+	receive := func() rpc {
+		t.Helper()
+		if !replies.Scan() {
+			t.Fatalf("no reply from the fake agent: %v", replies.Err())
+		}
+		var m rpc
+		if err := json.Unmarshal(replies.Bytes(), &m); err != nil {
+			t.Fatalf("decode reply %q: %v", replies.Text(), err)
+		}
+		return m
+	}
+
+	for _, tc := range []struct {
+		params, message string
+	}{
+		{``, "malformed session/prompt params"},
+		{`,"params":"not an object"`, "malformed session/prompt params"},
+		{`,"params":{"prompt":"not a list"}`, "malformed session/prompt params"},
+		{`,"params":{}`, "session/prompt has no prompt block"},
+		{`,"params":{"prompt":[]}`, "session/prompt has no prompt block"},
+	} {
+		send(`{"jsonrpc":"2.0","id":1,"method":"session/prompt"` + tc.params + `}`)
+		var rpcErr struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		reply := receive()
+		if err := json.Unmarshal(reply.Error, &rpcErr); err != nil {
+			t.Fatalf("params %q: reply has no error: %v", tc.params, err)
+		}
+		if rpcErr.Code != -32602 || !strings.Contains(rpcErr.Message, tc.message) {
+			t.Errorf("params %q: error = %d %q, want -32602 containing %q", tc.params, rpcErr.Code, rpcErr.Message, tc.message)
+		}
+	}
+
+	send(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"hi"}]}}`)
+	if update := receive(); update.Method != "session/update" || !strings.Contains(string(update.Params), "echo: hi") {
+		t.Errorf("update = %q %s, want the echo of the prompt", update.Method, update.Params)
+	}
+	if reply := receive(); !strings.Contains(string(reply.Result), `"end_turn"`) {
+		t.Errorf("result = %s, error = %s, want the end_turn stop reason", reply.Result, reply.Error)
 	}
 }
