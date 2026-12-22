@@ -305,8 +305,8 @@ func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 					ids[i], _ = uuidv7.NewString()
 					if _, err := d.Pool.Exec(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
 							state, priority, queue_time, queue_deadline, end_time, create_time, update_time)
-						VALUES ($1, $2, gen_random_uuid(), 3, 1, $3, 3, 2, $4, $4, $5, $4, $4)`,
-						ids[i], orgID, c.name, rt.now.Add(-cutoffAge-48*time.Hour), rt.now.Add(-c.age)); err != nil {
+						VALUES ($1, $2, gen_random_uuid(), 3, 1, $3, $6, 2, $4, $4, $5, $4, $4)`,
+						ids[i], orgID, c.name, rt.now.Add(-cutoffAge-48*time.Hour), rt.now.Add(-c.age), reqEnded); err != nil {
 						t.Fatal(err)
 					}
 					if c.heldClaim {
@@ -320,7 +320,7 @@ func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 				// An open request has no end time and is never eligible.
 				if _, err := d.Pool.Exec(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
 						state, priority, queue_time, queue_deadline, create_time, update_time)
-					VALUES (gen_random_uuid(), $1, gen_random_uuid(), 3, 1, 'open', 3, 2, $2, $2, $2, $2)`, orgID, rt.now.Add(-cutoffAge-48*time.Hour)); err != nil {
+					VALUES (gen_random_uuid(), $1, gen_random_uuid(), 3, 1, 'open', $3, 2, $2, $2, $2, $2)`, orgID, rt.now.Add(-cutoffAge-48*time.Hour), reqRunning); err != nil {
 					t.Fatal(err)
 				}
 				wantDeleted := int64(0)
