@@ -1,5 +1,5 @@
 diff --git a/dist/node/ssg/renderPages.js b/dist/node/ssg/renderPages.js
-index 7c22696938118c6ba2766aef062424975bfcb1ba..ffa0dc89c5e5a223f2b6a28ac7908f2d1f0a87ae 100644
+index 7c22696938118c6ba2766aef062424975bfcb1ba..2b4109853a56040637b989634ed06aa76a552688 100644
 --- a/dist/node/ssg/renderPages.js
 +++ b/dist/node/ssg/renderPages.js
 @@ -11,15 +11,32 @@ import { hintSSGFailed } from "../logger/hint.js";
@@ -50,7 +50,7 @@ index 7c22696938118c6ba2766aef062424975bfcb1ba..ffa0dc89c5e5a223f2b6a28ac7908f2d
  }
  export { renderCSRPages, renderPages };
 diff --git a/dist/runtime/initPageData.js b/dist/runtime/initPageData.js
-index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..b2b59a6aa6d1beb7b4823c3f2167dd824fff9f83 100644
+index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..5d89938c21d2c028f9d1449eee618e44ecd9347f 100644
 --- a/dist/runtime/initPageData.js
 +++ b/dist/runtime/initPageData.js
 @@ -26,13 +26,24 @@ async function initPageData(routePath) {
@@ -84,7 +84,7 @@ index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..b2b59a6aa6d1beb7b4823c3f2167dd82
      return {
          pagePath: '',
 diff --git a/dist/runtime/utils.js b/dist/runtime/utils.js
-index b8a12b56a6532627ba60f5afdb2246ed0e894c26..dc1e8a0115895701101f5732ff2215bf7eaaac63 100644
+index b8a12b56a6532627ba60f5afdb2246ed0e894c26..4c962ab1ad5d3ca7de5ad241e2aab69d40f6ac95 100644
 --- a/dist/runtime/utils.js
 +++ b/dist/runtime/utils.js
 @@ -12,12 +12,23 @@ function utils_removeBase(url) {
@@ -266,7 +266,7 @@ index 1526a9d2dcc1cf9a9581f537c4d288bb0984436b..5a72fcb75870006aa91b93a316f8b50b
  function NavVersions() {
      const { activeValue, items } = useVersionsMenu();
 diff --git a/dist/theme/components/Nav/hooks.js b/dist/theme/components/Nav/hooks.js
-index 85438b0057f55c9070d21b86f4ee42def408fb27..9be741dfe4d147f91fb9c22e3ab106bdee2a8f3b 100644
+index 85438b0057f55c9070d21b86f4ee42def408fb27..c4d089421f15e4f67aa42d4b29330eb218e5f38a 100644
 --- a/dist/theme/components/Nav/hooks.js
 +++ b/dist/theme/components/Nav/hooks.js
 @@ -1,9 +1,18 @@
@@ -608,7 +608,7 @@ index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab9152dcc1c89 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a4370c0a23a 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,28 +1,41 @@
@@ -799,7 +799,26 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab915
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -160,6 +181,7 @@ function SearchPanel({ focused, setFocused }) {
+@@ -149,17 +170,26 @@ function SearchPanel({ focused, setFocused }) {
+         });
+         const normalizedSuggestions = normalizeSuggestions(suggestionList);
+         let accumulateIndex = -1;
++        // The combobox controls this list, so it is the listbox popup and the
++        // result links are its options. The list markup between them is
++        // presentational.
+         return /*#__PURE__*/ jsx("ul", {
++            id: resultsId,
++            role: "listbox",
++            "aria-label": t('searchPlaceholderText'),
+             children: Array.from(normalizedSuggestions.keys()).map((group)=>{
+                 const groupSuggestions = normalizedSuggestions.get(group) || [];
+                 return /*#__PURE__*/ jsx("li", {
++                    role: "presentation",
+                     children: /*#__PURE__*/ jsx("ul", {
++                        role: "presentation",
+                         className: "rp-search-panel__group",
+                         children: groupSuggestions.map((suggestion)=>{
+                             accumulateIndex++;
                              const suggestionIndex = accumulateIndex;
                              return /*#__PURE__*/ jsx(SuggestItem, {
                                  suggestion: suggestion,
@@ -807,7 +826,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab915
                                  isCurrent: suggestionIndex === currentSuggestionIndex,
                                  setCurrentSuggestionIndex: (event)=>{
                                      if (mousePositionRef.current.pageX === event.pageX && mousePositionRef.current.pageY === event.pageY) return;
-@@ -192,17 +214,44 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +222,44 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -859,7 +878,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab915
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +259,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +267,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -869,7 +888,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab915
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +270,54 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +278,53 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
@@ -940,12 +959,11 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..8bcd22aef168dc14c320dd019efab915
                          }),
 -                        (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
 +                        !isSearching && (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
-+                            id: resultsId,
                              className: "rp-search-panel__results rp-scrollbar",
                              ref: searchResultRef,
                              children: 'error' === initStatus ? /*#__PURE__*/ jsxs("div", {
 diff --git a/dist/theme/components/Search/SuggestItem.js b/dist/theme/components/Search/SuggestItem.js
-index 91f27f8c35868ff275e1b687de8a4cf3ba9d2f21..193c31b1f6705278b7f5c2f694b0efee6ca2bed1 100644
+index 91f27f8c35868ff275e1b687de8a4cf3ba9d2f21..5790744e8ec30f9547bfd7dcea140fa8daa9c4a3 100644
 --- a/dist/theme/components/Search/SuggestItem.js
 +++ b/dist/theme/components/Search/SuggestItem.js
 @@ -3,7 +3,7 @@ import { IconFile, IconHeader, IconJump, IconTitle, Link, SvgWrapper } from "@rs
@@ -957,11 +975,22 @@ index 91f27f8c35868ff275e1b687de8a4cf3ba9d2f21..193c31b1f6705278b7f5c2f694b0efee
      const ICON_MAP = {
          title: IconTitle,
          header: IconHeader,
-@@ -76,6 +76,7 @@ function SuggestItem({ suggestion, closeSearch, isCurrent, setCurrentSuggestionI
+@@ -71,11 +71,18 @@ function SuggestItem({ suggestion, closeSearch, isCurrent, setCurrentSuggestionI
+             break;
+     }
+     return /*#__PURE__*/ jsx("li", {
++        role: "presentation",
+         className: `rp-suggest-item ${isCurrent ? 'rp-suggest-item--current' : ''}`,
+         onMouseEnter: setCurrentSuggestionIndex,
          onMouseMove: onMouseMove,
          ref: selfRef,
          children: /*#__PURE__*/ jsx(Link, {
 +            id: id,
++            role: "option",
++            "aria-selected": isCurrent,
++            // The textbox keeps focus and names the current option through
++            // aria-activedescendant, so options stay out of the Tab sequence.
++            tabIndex: -1,
              href: suggestion.link,
              className: "rp-suggest-item__link",
              onClick: (e)=>{

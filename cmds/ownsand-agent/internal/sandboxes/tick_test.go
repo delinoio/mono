@@ -72,10 +72,14 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	id := cmd.GetSandboxId()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	done := make(chan error, 1)
+	type createResult struct {
+		entry *ownsandv1.SandboxStateEntry
+		err   error
+	}
+	done := make(chan createResult, 1)
 	go func() {
-		_, err := e.m.Create(ctx, cmd)
-		done <- err
+		entry, err := e.m.Create(ctx, cmd)
+		done <- createResult{entry: entry, err: err}
 	}()
 	select {
 	case <-e.rt.createStarted:
@@ -85,8 +89,13 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	e.clk.Advance(2 * time.Hour)
 	e.m.Tick(ctx, false)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
-	if err := <-done; err != nil {
-		t.Fatalf("create returned an error while Tick owned expiry: %v", err)
+	result := <-done
+	if result.err != nil {
+		t.Fatalf("create returned an error while Tick owned expiry: %v", result.err)
+	}
+	// Tick owns the end, so Create returns the saved CREATING entry.
+	if result.entry.GetSandboxId() != id || result.entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("create returned entry %v, want sandbox %s in CREATING", result.entry, id)
 	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)

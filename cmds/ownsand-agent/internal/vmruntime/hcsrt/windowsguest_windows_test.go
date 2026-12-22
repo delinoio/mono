@@ -469,6 +469,44 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 	}
 }
 
+// TestCapabilitiesDefersWindowsImageWhenHCSCheckFails checks that a failed HCS
+// check keeps the deferral marker: without it the agent reads the unsampled
+// image as a missing one.
+func TestCapabilitiesDefersWindowsImageWhenHCSCheckFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		elevated bool
+		enumErr  error
+	}{
+		{name: "not elevated"},
+		{name: "enumeration fails", elevated: true, enumErr: errors.New("enumeration broke")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubInventory(t, nil, nil, tc.enumErr)
+			withWindowsHostMachine(t, pe.IMAGE_FILE_MACHINE_AMD64, nil)
+			origElevated := processElevated
+			processElevated = func() bool { return tc.elevated }
+			t.Cleanup(func() { processElevated = origElevated })
+			dir := filepath.Join(t.TempDir(), "windows")
+			writeWindowsGeneration(t, images.OldDir(dir), images.WindowsDisk, "generation-1", 1, 2048)
+			r := &Runtime{opts: Options{WindowsImage: dir}}
+			holdBuildLock(t, dir)
+
+			caps := r.Capabilities(t.Context())
+			if c := capabilityCheck(caps, checkHyperV); c == nil || c.GetPassed() {
+				t.Errorf("HCS check = %v, want a failing check", c)
+			}
+			if len(caps.GuestOSes) != 0 || len(caps.BaseImages) != 0 {
+				t.Errorf("GuestOSes %v, BaseImages %v, want none without the HCS", caps.GuestOSes, caps.BaseImages)
+			}
+			if len(caps.Deferred) != 1 || caps.Deferred[0].BaseImage != ownsandv1.BaseImage_BASE_IMAGE_WINDOWS ||
+				caps.Deferred[0].CheckID != checkWindowsImage || !errors.Is(caps.Deferred[0].Cause, images.ErrLocked) {
+				t.Errorf("Deferred = %+v, want the Windows image with the lock cause", caps.Deferred)
+			}
+		})
+	}
+}
+
 // withWindowsHostMachine replaces the native machine probe that Windows guest
 // support is gated on, so a test covers x64 and Arm64 hosts on any host. The
 // test process stays amd64, so an Arm64 machine stands for an x64 agent under

@@ -30,6 +30,12 @@
 #                                 current manifest and signature.
 #   prepare-manifests <dir> <assets>  publish job, no secrets: adds the
 #                                 releases with the prebuilt manifest tool.
+#                                 When the current manifest lists a newer
+#                                 version and the plan also has a binary
+#                                 without an update manifest, it marks the
+#                                 older one in <dir>/<name>/superseded, and the
+#                                 later steps leave its manifest and GitHub
+#                                 Release unchanged.
 #   sign-manifests <dir>          publish job, the signing key only.
 #   upload-manifests <dir>        publish job, RELEASES_R2_*: uploads the
 #                                 manifest and its signature, then checks
@@ -706,6 +712,8 @@ check_release_assets() {
       echo "::error::No assets for $tag; run assemble first." >&2
       exit 1
     fi
+    # No release of a superseded version is read or changed.
+    is_superseded "$manifests" "$name" && continue
     if release_json[$name]="$(gh release view "$tag" --repo "$REPOSITORY" --json isDraft,assets < /dev/null 2>&1)"; then
       existing_assets[$name]="$(jq -r '.assets[].name' <<< "${release_json[$name]}")"
     elif [[ "${release_json[$name]}" == *"release not found"* ]]; then
@@ -776,6 +784,11 @@ github_releases() {
   local name version dir binary tag files file missing draft notes
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     tag="$name@$version"
+    if is_superseded "$manifests" "$name"; then
+      echo "::notice::Release $tag is superseded by a newer listed version; leaving it unchanged."
+      echo "- \`$tag\`: not published, the signed manifest lists a newer version" >> "$summary"
+      continue
+    fi
     # The list that `check_release_assets` collected and checked.
     mapfile -t files <<< "${asset_files[$name]}"
     if [[ -n "${release_json[$name]:-}" ]]; then
@@ -912,21 +925,43 @@ fetch_manifests() {
   done 3< <(manifest_rows)
 }
 
+# Returns success when `prepare-manifests` marked the binary as superseded.
+is_superseded() {
+  [[ -f "$1/$2/superseded" ]]
+}
+
+# The exit status of `add-release` for a release that is older than one that
+# the verified current manifest lists.
+readonly newer_release_status=3
+
 prepare_manifests() {
   local dir="$1" assets="$2"
   require_binaries
   has_manifests || return 0
   require_env REPOSITORY
-  local name version binary key url args
+  local name version binary key url args status
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     mkdir -p "$dir/$name"
+    rm -f "$dir/$name/superseded"
     args=(add-release --version "$version" --binary "$binary" --platforms "$(field_of "$name" platforms)"
       --artifacts "$assets/$name" --url-prefix "https://github.com/$REPOSITORY/releases/download/$name%40$version"
       --out "$dir/$name/manifest.json")
     if [[ -f "$dir/$name/current.json" ]]; then
       args+=(--current "$dir/$name/current.json" --current-signature "$dir/$name/current.json.sig")
     fi
-    run_manifest_tool "${args[@]}"
+    status=0
+    run_manifest_tool "${args[@]}" || status=$?
+    (( status != 0 )) || continue
+    # A newer agent release must not stop the publication of the binaries
+    # that have no update manifest, whose tags already exist. Without such a
+    # binary there is nothing else to publish, so the job fails.
+    if (( status != newer_release_status )) ||
+      ! jq -e 'any(.[]; .manifestObjectKey == "")' <<< "$BINARIES" > /dev/null; then
+      exit "$status"
+    fi
+    rm -f "$dir/$name/manifest.json" "$dir/$name/manifest.json.sig"
+    : > "$dir/$name/superseded"
+    echo "::warning::$key lists a version newer than $name@$version. Its manifest and GitHub Release stay unchanged; the other binaries are published."
   done 3< <(manifest_rows)
 }
 
@@ -937,6 +972,7 @@ sign_manifests() {
   require_env OWNSAND_AGENT_RELEASE_SIGNING_KEY
   local name version binary key url
   while IFS=$'\t' read -r -u 3 name version binary key url; do
+    is_superseded "$dir" "$name" && continue
     run_manifest_tool sign --manifest "$dir/$name/manifest.json" --out "$dir/$name/manifest.json.sig"
     run_manifest_tool verify --manifest "$dir/$name/manifest.json" --signature "$dir/$name/manifest.json.sig"
   done 3< <(manifest_rows)
@@ -951,6 +987,10 @@ upload_manifests() {
   local name version binary key url file
   local suffix public public_url code curl_status reason public_available
   while IFS=$'\t' read -r -u 3 name version binary key url; do
+    if is_superseded "$dir" "$name"; then
+      echo "- $name@$version: not uploaded, \`$url\` lists a newer version" >> "$summary"
+      continue
+    fi
     for file in manifest.json manifest.json.sig; do
       if [[ ! -s "$dir/$name/$file" ]]; then
         echo "::error::$dir/$name/$file is missing; run prepare-manifests and sign-manifests first." >&2

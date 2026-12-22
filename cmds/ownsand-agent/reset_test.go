@@ -21,9 +21,23 @@ import (
 // calls, so that no test touches the network of the machine that runs it.
 func stubCleanupHost(t *testing.T, err error) *int {
 	t.Helper()
+	return stubCleanupHostObserving(t, err, nil)
+}
+
+// stubCleanupHostObserving is stubCleanupHost that also runs observe, when it
+// is not nil, at the host clean-up boundary on every call. run is synchronous,
+// so observe runs on the test goroutine and can report with t.Errorf.
+func stubCleanupHostObserving(t *testing.T, err error, observe func()) *int {
+	t.Helper()
 	calls := new(int)
 	prev := cleanupHost
-	cleanupHost = func(*slog.Logger) error { *calls++; return err }
+	cleanupHost = func(*slog.Logger) error {
+		*calls++
+		if observe != nil {
+			observe()
+		}
+		return err
+	}
 	t.Cleanup(func() { cleanupHost = prev })
 	return calls
 }

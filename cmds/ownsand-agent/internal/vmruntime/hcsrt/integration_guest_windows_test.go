@@ -111,11 +111,15 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
 	}
-	rt, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
+	hv, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() { hv.Close() })
+	rt, err := newFixtureInventory(hv, vmsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer logFailedVMConsoles(t, vmsDir)
 	caps := rt.Capabilities(context.Background())
 	windowsCheck := false

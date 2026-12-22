@@ -801,20 +801,21 @@ func openDownloadTargetWith(ctx context.Context, to string, openStaging openStag
 			// because the umask can mask more bits.
 			if err := preserveDownloadGroup(f, info); err != nil {
 				_ = f.Close()
-				_ = os.Remove(tmp)
+				removeStagingFile(tmp)
 				return nil, err
 			}
 			// Keep the access restrictions that the mode bits do not carry,
-			// such as the Linux access ACL and the Windows DACL. Like the
-			// group, this runs before the CLI writes any content.
+			// such as the Linux access ACL, the macOS extended ACL and the
+			// Windows DACL. Like the group, this runs before the CLI writes any
+			// content.
 			if err := preserveDownloadAccess(f, path); err != nil {
 				_ = f.Close()
-				_ = os.Remove(tmp)
+				removeStagingFile(tmp)
 				return nil, err
 			}
 			if err := f.Chmod(info.Mode().Perm()); err != nil {
 				_ = f.Close()
-				_ = os.Remove(tmp)
+				removeStagingFile(tmp)
 				return nil, err
 			}
 		}
@@ -954,7 +955,7 @@ func (d *downloadTarget) finish(readErr error) error {
 		err = os.Rename(d.tmp, d.path)
 	}
 	if err != nil {
-		_ = os.Remove(d.tmp)
+		removeStagingFile(d.tmp)
 	}
 	return err
 }

@@ -5,7 +5,9 @@
 // - the SDK does not log, so sources do not call `console`;
 // - the SDK never imports code from `servers/`;
 // - the SDK runs in browsers too, so runtime sources do not import `node:`
-//   modules (tests and the test helpers under `testing/` may).
+//   modules (tests and the test helpers under `testing/` may);
+// - `.test.ts` is the only test suffix: Rstest discovers `src/**/*.test.ts`
+//   only, so `.test.mts` and `.test.cts` files would never run.
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +26,11 @@ const failures = [];
 // .d.cts declaration file matches too), so the same rules cover every
 // extension.
 const sourceFile = /\.(?:[mc]?ts|tsx)$/;
-const testFile = /\.test\.(?:[mc]?ts|tsx)$/;
+const testFile = /\.test\.(?:ts|tsx)$/;
+// Rstest skips these and the build excludes them from its output, so a test
+// written under one of these suffixes would pass lint and never run. They get
+// no test exemptions and fail with a rename hint instead.
+const unsupportedTestFile = /\.test\.[mc]ts$/;
 
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -42,6 +48,11 @@ function check(path) {
   const source = readFileSync(path, "utf8");
   if (!spdxHeader.test(source)) {
     failures.push(`${name}: missing the Apache-2.0 SPDX header`);
+  }
+  if (unsupportedTestFile.test(name)) {
+    failures.push(
+      `${name}: Rstest does not run this test suffix; rename the file to use the .test.ts suffix`,
+    );
   }
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest);
   if (!testFile.test(name) && callsConsole(file)) {

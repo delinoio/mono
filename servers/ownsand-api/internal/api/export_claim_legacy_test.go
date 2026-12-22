@@ -117,3 +117,44 @@ func TestCurrentExportClaimKeepsCopyOwner(t *testing.T) {
 		t.Fatalf("owner marker = %q, want the command %s", marker, command)
 	}
 }
+
+// unmarkedExportClaim is the claim statement of the application release from
+// between the export owner device and its marker (git revision
+// 926b757925982739003b2c3b2812e89c3ad58730): it assigns the owner device in
+// the claim and writes no marker.
+const unmarkedExportClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
+	WHERE snapshot_id = $1`
+
+// TestUnmarkedExportClaimKeepsReselectedCopyOwner checks a retry by such a
+// release on the copy B that already ran the failed attempt, after the
+// original was detached. B stays the owner, so B's channel gets upload URLs.
+func TestUnmarkedExportClaimKeepsReselectedCopyOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newCopyExportFixture(t)
+	if got := f.ownerDevice(t); got != f.devA.ID {
+		t.Fatalf("owner of the first attempt = %q, want A (%s)", got, f.devA.ID)
+	}
+	// A retry of the current release on B fails: B is the previous owner.
+	failed, failedChannel := newUUID(t), newUUID(t)
+	if _, err := f.env.DB.Pool.Exec(ctx, `UPDATE snapshots SET export_command_id = $2, export_channel_id = $3, export_device_id = $4, export_owner_command_id = $2
+		WHERE snapshot_id = $1`, f.snapID, failed, failedChannel, f.devB.ID); err != nil {
+		t.Fatal(err)
+	}
+	liveB := f.env.App.Service.Hub.Live(f.devB.ID)
+	if liveB == nil {
+		t.Fatal("B has no live channel")
+	}
+	command := newUUID(t)
+	if _, err := f.env.DB.Pool.Exec(ctx, unmarkedExportClaim, f.snapID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING), int64(1<<20), command, liveB.ID, f.devB.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.ownerDevice(t); got != f.devB.ID {
+		t.Fatalf("export owner device after the unmarked claim = %q, want B (%s)", got, f.devB.ID)
+	}
+	requestUploadURLs(f.agentB, f.snapID, "reselected-owner")
+	grant := waitGrant(f.agentB, "reselected-owner")
+	if grant.GetError() != nil || len(grant.GetPartUrls()) == 0 {
+		t.Fatalf("grant for the reselected owner = %v, want upload URLs", grant)
+	}
+}
