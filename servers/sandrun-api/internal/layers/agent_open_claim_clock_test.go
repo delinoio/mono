@@ -3,13 +3,17 @@
 package layers_test
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
@@ -73,10 +77,18 @@ func TestCodexFailureAfterBackwardsClockStep(t *testing.T) {
 	w.openai.AddSession(sessionID, environmentID)
 	body := codexfake.ActionRequired(sessionID)
 
+	// Keep the first request queued until the test cancels it: the API only
+	// cancels a QUEUED request, and the background workers could otherwise
+	// start its runner before the cancel call. Allow sandbox creation again
+	// before the second request, which must start a runner.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
 	w.expectDelivery(t, "wh_clock_failed_1", body, http.StatusOK, webhook.ResultProcessed)
 	first := w.requestBySource(t, sessionID+":"+environmentID).GetRequestId()
 	w.cancel(t, first)
 	w.waitRequest(t, first, sandrunv1.RequestState_REQUEST_STATE_CANCELED)
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 
 	w.env.Clock.Rewind(time.Hour)
 	w.expectDelivery(t, "wh_clock_failed_2", body, http.StatusOK, webhook.ResultProcessed)
