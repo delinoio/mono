@@ -4,6 +4,7 @@ package sandrun
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,8 +52,8 @@ func TestDownloadCleanupFailureLogsExitCode(t *testing.T) {
 	assertCleanupExitLog(t, logs.String(), "sandrun download clean-up failed")
 }
 
-// assertCleanupExitLog requires one clean-up failure record with a nonzero
-// exit_code and no Connect code.
+// assertCleanupExitLog requires one DEBUG clean-up failure record with a
+// numeric nonzero exit_code and no top-level Connect code.
 func assertCleanupExitLog(t *testing.T, logs, msg string) {
 	t.Helper()
 	for _, problem := range cleanupExitLogProblems(logs, msg) {
@@ -60,22 +61,33 @@ func assertCleanupExitLog(t *testing.T, logs, msg string) {
 	}
 }
 
-// cleanupExitLogProblems returns every way logs deviates from exactly one
-// msg record that has a nonzero exit_code and no Connect code. It is separate
-// from assertCleanupExitLog so a test can check that the check rejects a
-// record.
+// cleanupExitLogProblems returns every way logs, a slog JSON handler output,
+// deviates from exactly one msg record at level DEBUG that has a numeric
+// nonzero exit_code and no top-level Connect code. It is separate from
+// assertCleanupExitLog so a test can check that the check rejects a record.
 func cleanupExitLogProblems(logs, msg string) []string {
 	var problems []string
 	var found int
 	for line := range strings.SplitSeq(logs, "\n") {
-		if !strings.Contains(line, `"msg":"`+msg+`"`) {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			problems = append(problems, fmt.Sprintf("log line %s is not a JSON record: %v", line, err))
+			continue
+		}
+		if record[slog.MessageKey] != msg {
 			continue
 		}
 		found++
-		if !strings.Contains(line, `"exit_code":`) || strings.Contains(line, `"exit_code":0`) {
-			problems = append(problems, fmt.Sprintf("clean-up log %s lacks a nonzero exit_code", line))
+		if record[slog.LevelKey] != slog.LevelDebug.String() {
+			problems = append(problems, fmt.Sprintf("clean-up log %s is not at level DEBUG", line))
 		}
-		if strings.Contains(line, `"code"`) {
+		if exitCode, ok := record["exit_code"].(float64); !ok || exitCode == 0 {
+			problems = append(problems, fmt.Sprintf("clean-up log %s lacks a numeric nonzero exit_code", line))
+		}
+		if _, ok := record["code"]; ok {
 			problems = append(problems, fmt.Sprintf("clean-up log %s has a code field for a command result", line))
 		}
 	}
@@ -86,9 +98,10 @@ func cleanupExitLogProblems(logs, msg string) []string {
 }
 
 // TestCleanupExitLogRejectsInvalidRecords is the negative control for
-// assertCleanupExitLog: a record that carries only a Connect code, an exit_code
-// of zero, a missing record and a duplicate record must all be reported, and
-// one record with a nonzero exit_code and no code must pass.
+// assertCleanupExitLog: a record with the wrong level, only a Connect code, a
+// zero or nonnumeric exit_code, a missing, duplicate or undecodable record must
+// all be reported, and one DEBUG record with a numeric nonzero exit_code and no
+// top-level code must pass.
 func TestCleanupExitLogRejectsInvalidRecords(t *testing.T) {
 	t.Parallel()
 	for _, msg := range []string{"sandrun sync clean-up failed", "sandrun download clean-up failed"} {
@@ -98,6 +111,12 @@ func TestCleanupExitLogRejectsInvalidRecords(t *testing.T) {
 			wantOK     bool
 		}{
 			{"nonzero exit_code without code", valid + "\n", true},
+			{"nested code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":1,"detail":{"code":"x"}}` + "\n", true},
+			{"wrong level", `{"level":"INFO","msg":"` + msg + `","exit_code":1}` + "\n", false},
+			{"missing level", `{"msg":"` + msg + `","exit_code":1}` + "\n", false},
+			{"string exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":"1"}` + "\n", false},
+			{"null exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":null}` + "\n", false},
+			{"undecodable line", valid + "\nnot json\n", false},
 			{"code only", `{"level":"DEBUG","msg":"` + msg + `","code":"permission_denied"}` + "\n", false},
 			{"zero exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":0}` + "\n", false},
 			{"exit_code with code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":1,"code":"permission_denied"}` + "\n", false},
