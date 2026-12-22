@@ -153,6 +153,146 @@ func TestUnreadableProcessHandling(t *testing.T) {
 	}
 }
 
+// stubProcessGroups replaces the process group lookup with a table. A PID
+// that is missing from the table reports ESRCH, and a PID in failures
+// reports its error. The lookup is restored when the test ends.
+func stubProcessGroups(t *testing.T, groups map[int]int, failures map[int]error) {
+	t.Helper()
+	previous := getProcessGroup
+	t.Cleanup(func() { getProcessGroup = previous })
+	getProcessGroup = func(pid int) (int, error) {
+		if err, ok := failures[pid]; ok {
+			return 0, err
+		}
+		if pgid, ok := groups[pid]; ok {
+			return pgid, nil
+		}
+		return 0, syscall.ESRCH
+	}
+}
+
+// TestUnreadableEntryClassification checks that the enumeration and both
+// confirmation scans classify an unreadable entry in the same way, with
+// synthetic inventories and no real processes.
+func TestUnreadableEntryClassification(t *testing.T) {
+	const (
+		helperPID   = 600
+		workerPID   = 4100
+		workerGroup = 4100
+		hiddenPID   = 4200
+		otherGroup  = 5500
+	)
+	selfGroup, err := syscall.Getpgid(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selfGroup == workerGroup {
+		t.Skipf("the test runs in the synthetic worker group %d", workerGroup)
+	}
+	worker := process{pid: workerPID, ppid: helperPID, pgid: workerGroup}
+	hidden := process{pid: hiddenPID, ppid: -1, pgid: -1, unreadable: true}
+	lookupFailure := errors.New("synthetic lookup failure")
+
+	cases := []struct {
+		name     string
+		groups   map[int]int
+		failures map[int]error
+		// wantErr is a fragment of the expected error, or empty for success.
+		wantErr string
+		// wantIs is an error that the result must wrap, or nil.
+		wantIs error
+	}{
+		{name: "tracked member", groups: map[int]int{hiddenPID: workerGroup},
+			wantErr: "worker PID 4200 in group 4100 are unreadable"},
+		{name: "unrelated process", groups: map[int]int{hiddenPID: otherGroup}},
+		{name: "vanished process"},
+		{name: "unexpected lookup error", failures: map[int]error{hiddenPID: lookupFailure},
+			wantErr: "unreadable PID 4200", wantIs: lookupFailure},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stubProcessGroups(t, tc.groups, tc.failures)
+			check := func(scan string, err error) {
+				t.Helper()
+				switch {
+				case tc.wantErr == "" && err != nil:
+					t.Errorf("%s = %v; want nil", scan, err)
+				case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+					t.Errorf("%s = %v; want an error containing %q", scan, err, tc.wantErr)
+				case tc.wantIs != nil && !errors.Is(err, tc.wantIs):
+					t.Errorf("%s = %v; want an error that wraps %v", scan, err, tc.wantIs)
+				}
+			}
+
+			// Enumeration: the discovered group of the readable worker is
+			// tracked, so an unreadable member of it fails the discovery.
+			groups, err := descendantGroups(t.Context(), helperPID, func(context.Context) ([]process, error) {
+				return []process{worker, hidden}, nil
+			})
+			check("descendantGroups", err)
+			if err == nil && !slices.Equal(groups, []int{workerGroup}) {
+				t.Errorf("descendantGroups = %v; want [%d]", groups, workerGroup)
+			}
+
+			// First scan: the unreadable entry precedes the readable worker.
+			v := &vm{
+				listProcesses:        func(context.Context) ([]process, error) { return []process{hidden, worker}, nil },
+				observeWorkerStopped: func(context.Context, int) (bool, error) { return true, nil },
+			}
+			tracked := map[int]bool{workerGroup: true}
+			stubbed := getProcessGroup
+			getProcessGroup = func(pid int) (int, error) {
+				if pid == workerPID {
+					return workerGroup, nil
+				}
+				return stubbed(pid)
+			}
+			_, err = v.pendingWorker(t.Context(), tracked)
+			check("pendingWorker first scan", err)
+
+			// Final scan: the entry is readable at the first listing and
+			// unreadable at the second one.
+			lists := 0
+			v.listProcesses = func(context.Context) ([]process, error) {
+				lists++
+				if lists == 1 {
+					return []process{worker}, nil
+				}
+				return []process{worker, hidden}, nil
+			}
+			pending, err2 := v.pendingWorker(t.Context(), tracked)
+			check("pendingWorker final scan", err2)
+			if err2 == nil && pending != (process{}) {
+				t.Errorf("pendingWorker final scan reported worker %v; want none", pending)
+			}
+		})
+	}
+}
+
+// TestPendingWorkerFinalScanConfirmsNewReadableMember keeps the success
+// case of the final scan: a readable member that appears after the first
+// listing is still confirmed.
+func TestPendingWorkerFinalScanConfirmsNewReadableMember(t *testing.T) {
+	const group = 4100
+	stubProcessGroups(t, map[int]int{4100: group, 4101: group}, nil)
+	lists := 0
+	v := &vm{
+		listProcesses: func(context.Context) ([]process, error) {
+			lists++
+			first := process{pid: 4100, ppid: 1, pgid: group}
+			if lists == 1 {
+				return []process{first}, nil
+			}
+			return []process{first, {pid: 4101, ppid: 4100, pgid: group}}, nil
+		},
+		observeWorkerStopped: func(context.Context, int) (bool, error) { return true, nil },
+	}
+	worker, err := v.pendingWorker(t.Context(), map[int]bool{group: true})
+	if err != nil || worker.pid != 4101 {
+		t.Fatalf("pendingWorker = %v, %v; want the new member PID 4101", worker, err)
+	}
+}
+
 func TestProcessPauseWithoutPS(t *testing.T) {
 	rt, mgr := newPauseManager(t)
 	target := createManagedSandbox(t, rt, mgr)
