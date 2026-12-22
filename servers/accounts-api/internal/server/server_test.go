@@ -493,6 +493,75 @@ func serveCommittedRequest(t *testing.T, handler http.HandlerFunc) (clientErr er
 	return err, clientStatus, bodyErr, clientBody, decodeRecords(t, logs)
 }
 
+// hijackingHandler returns a handler that takes over the connection, writes
+// response as raw bytes when it is not empty, and then returns or panics. The
+// handler owns the hijacked connection, which neither net/http nor the test
+// server closes, so it defers the close to cover every return and panic.
+func hijackingHandler(response string, panics bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if response != "" {
+			if _, err := io.WriteString(conn, response); err != nil {
+				panic(err)
+			}
+		}
+		if panics {
+			panic("boom")
+		}
+	}
+}
+
+// failingConn is a connection whose writes fail with writeErr. It counts the
+// calls to Close and implements no other method of net.Conn.
+type failingConn struct {
+	net.Conn
+	writeErr error
+	closes   int
+}
+
+func (c *failingConn) Write([]byte) (int, error) { return 0, c.writeErr }
+
+func (c *failingConn) Close() error {
+	c.closes++
+	return nil
+}
+
+// hijackableWriter is a response writer that hands conn to a handler that
+// hijacks it.
+type hijackableWriter struct {
+	plainWriter
+	conn net.Conn
+}
+
+func (w hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return w.conn, nil, nil
+}
+
+// TestHijackingHandlerClosesConnAfterFailedWrite checks that the request-log
+// fixture closes its hijacked connection when the raw response write fails.
+func TestHijackingHandlerClosesConnAfterFailedWrite(t *testing.T) {
+	writeErr := errors.New("write failed")
+	conn := &failingConn{writeErr: writeErr}
+	handler := hijackingHandler("HTTP/1.1 200 OK\r\n\r\n", false)
+
+	recovered := func() (recovered any) {
+		defer func() { recovered = recover() }()
+		handler(hijackableWriter{conn: conn}, httptest.NewRequest(http.MethodGet, "/probe", nil))
+		return nil
+	}()
+
+	if err, ok := recovered.(error); !ok || !errors.Is(err, writeErr) {
+		t.Errorf("recovered = %v, want the panic to carry %v", recovered, writeErr)
+	}
+	if conn.closes != 1 {
+		t.Errorf("Close calls = %d, want 1", conn.closes)
+	}
+}
+
 // TestRequestLogRecordsFlushedAndHijackedStatus checks that a response
 // committed through http.ResponseController is logged with the status the
 // client received, also when the handler then panics.
@@ -586,21 +655,7 @@ func TestRequestLogRecordsFlushedAndHijackedStatus(t *testing.T) {
 		{"hijack, no response, then return", "", false, 0, http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clientErr, clientStatus, records := serveRequest(t, func(w http.ResponseWriter, _ *http.Request) {
-				conn, _, err := http.NewResponseController(w).Hijack()
-				if err != nil {
-					panic(err)
-				}
-				if tc.response != "" {
-					if _, err := io.WriteString(conn, tc.response); err != nil {
-						panic(err)
-					}
-				}
-				_ = conn.Close()
-				if tc.panics {
-					panic("boom")
-				}
-			})
+			clientErr, clientStatus, records := serveRequest(t, hijackingHandler(tc.response, tc.panics))
 			if tc.wantClient == 0 && clientErr == nil {
 				t.Errorf("client status = %d, want a transport error from the closed connection", clientStatus)
 			}
