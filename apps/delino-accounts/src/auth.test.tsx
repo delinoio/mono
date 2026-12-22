@@ -38,6 +38,11 @@ describe("isTransientTokenError", () => {
       transient: true,
     },
     {
+      name: "a provider request timeout",
+      error: namedError("LogtoRequestError", "http_error_408"),
+      transient: true,
+    },
+    {
       name: "a provider rate limit",
       error: namedError("LogtoRequestError", "rate_limited"),
       transient: true,
