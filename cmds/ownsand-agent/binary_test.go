@@ -98,18 +98,45 @@ func TestLogCapture(t *testing.T) {
 
 const binaryAgentTimeout = 20 * time.Second
 
+// binaryBuildTargets are the packages that the process-runtime fixtures build.
+var binaryBuildTargets = []string{"ownsand-agent", "ownsand-guest"}
+
 func buildProcessRuntimeBinaries(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("builds binaries")
 	}
 	bin := t.TempDir()
-	for _, pkg := range []string{"ownsand-agent", "ownsand-guest"} {
-		if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, pkg), "github.com/delinoio/mono/cmds/"+pkg).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", pkg, err, out)
-		}
+	out, err := buildBinaryTargets(t.Context(), binaryBuildTargets, func() (time.Duration, error) {
+		return binarySetupBudget(t, binaryBuildTimeout)
+	}, binarySetupWaitDelay, nil, func(pkg string) (string, []string) {
+		return "go", []string{"build", "-o", filepath.Join(bin, pkg), "github.com/delinoio/mono/cmds/" + pkg}
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	return bin
+}
+
+// buildBinaryTargets builds each target with runBinarySetupCommand under stage
+// "build <target>", so a stalled compiler or an output pipe that stays open
+// returns an error instead of waiting for the package timeout. budget runs
+// before each build and returns that build's deadline. It returns the combined
+// output of the failed build with the error. env nil inherits the environment
+// of the test process.
+func buildBinaryTargets(ctx context.Context, targets []string, budget func() (time.Duration, error), waitDelay time.Duration, env []string, command func(target string) (string, []string)) ([]byte, error) {
+	for _, target := range targets {
+		stage := "build " + target
+		timeout, err := budget()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", stage, err)
+		}
+		name, args := command(target)
+		if out, err := runBinarySetupCommand(ctx, stage, timeout, waitDelay, env, nil, name, args...); err != nil {
+			return out, err
+		}
+	}
+	return nil, nil
 }
 
 func processRuntimeEnv(stateDir, guestBinary string) []string {

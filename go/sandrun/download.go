@@ -243,6 +243,19 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 			af.Close()
 			return nil, limits.readError(err, true, guestPath)
 		}
+		// The probe always packs a non-empty tar, even for an empty
+		// directory (the tar end blocks alone are 1 KiB). A zero-byte read
+		// means that the archive is missing, and an empty stream would
+		// otherwise extract as an empty directory and replace the
+		// destination. Reject it before extraction and publication. The
+		// check is deliberately not an exact match with the probe size,
+		// because the read size can differ from the probe size.
+		if wireBytes == 0 {
+			af.Close()
+			c.logger.WarnContext(ctx, "sandrun download read an empty directory archive",
+				slog.Int64("probe_size", probeSize))
+			return nil, localError(connect.CodeDataLoss, fmt.Errorf("sandrun: the guest returned an empty archive for the directory %s although the probe reported %d bytes", guestPath, probeSize))
+		}
 		retireArchive()
 		report(TransferProgress{Phase: TransferApplying, BytesDone: wireBytes, BytesTotal: wireBytes})
 		staged = filepath.Join(tmp, "result")

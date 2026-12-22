@@ -336,6 +336,43 @@ describe("sandbox deletion reconciliation", () => {
     );
   }
 
+  test("shows a pending delete in the list right after a delete deadline", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await browser.evaluate(
+      ({ key, value }) => {
+        sessionStorage.setItem(key, value);
+        return true;
+      },
+      { key: SANDBOX_DELETE_FIXTURE, value: SandboxDeleteOutcome.Delayed },
+    );
+    // Load the list first and navigate inside the app, so the list is cached
+    // and still fresh when the page returns to it.
+    await app.open(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+    await screen.getByRole("link", "0193a000…00a1").tap();
+    await screen.getByRole("button", "Delete", { exact: true }).tap();
+    await screen.getByRole("button", "Delete sandbox").tap();
+    await expect(screen.getByText("Deleting", { exact: true })).toBeVisible();
+    expect(
+      await browser.evaluate(() => window.sandboxDeleteFixture.readCounts()),
+    ).toMatchObject({ deletes: 1, detailReadsAfterDelete: 1 });
+    // A tap during the closing transition of the dialog does not navigate.
+    await expect(screen.getByRole("alertdialog")).toBeHidden();
+    await app.screenshot("delete-deadline-detail-deleting");
+
+    await screen.getByRole("link", "Sandboxes", { exact: true }).tap();
+    await expect(
+      screen.getByRole("heading", "Sandboxes", { level: 1 }),
+    ).toBeVisible();
+    await expect(screen.getByText("Deleting", { exact: true })).toBeVisible();
+    await app.screenshot("delete-deadline-list-deleting");
+  });
+
   sandboxDeletePage(
     "refreshes allocation when a list poll confirms deletion after a failed poll",
     async ({ app, deletion, screen }) => {
