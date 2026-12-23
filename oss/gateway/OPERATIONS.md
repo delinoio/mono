@@ -26,6 +26,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   "$DELINO_GATEWAY_IMAGE" serve
 ```
 
+On SIGTERM or SIGINT, the gateway waits up to 15 seconds for requests in progress and then records unfinished requests as uncertain. Allow at least 35 seconds before the process is killed. For example, use `docker stop -t 35` because the Docker default of 10 seconds ends the wait early. A request that the gateway has not yet admitted answers 503 without contacting a provider.
+
 Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
 
 | Setting                                                             | Value and default                                                                                                                              |
@@ -216,7 +218,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 
 ### Fields and defaults
 
-- `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. HTTP is limited to loopback. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
+- `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. Plain HTTP is accepted only for `localhost` or a loopback IP address, including for `model.sync` and health probes. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
 - Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
 - Each route needs `Provider` and `Model`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
 - Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk.

@@ -30,6 +30,21 @@ describe("stylesheet source helper", () => {
     expect(findRuleBlock(source, ".a > .b")).toBe("color: blue;");
   });
 
+  test("keeps an escaped semicolon inside a selector", () => {
+    const source = ".x\\;.y { color: red; }\n.y { color: blue; }";
+    expect(findRuleBlock(source, ".x\\;.y")).toBe("color: red;");
+    expect(findRuleBlock(source, ".y")).toBe("color: blue;");
+  });
+
+  test("keeps an escaped semicolon in a selector of an extracted at-rule", () => {
+    const body = findAtRuleBlock(
+      "@media print { .x/**/.y\\;.z { color: red; } }",
+      "@media print",
+    );
+    expect(body).not.toBeNull();
+    expect(findRuleBlock(body ?? "", ".x.y\\;.z")).toBe("color: red;");
+  });
+
   test("does not match one member of a grouped selector", () => {
     const source = ".a, .b { color: red; }\n.b { color: blue; }";
     expect(findRuleBlock(source, ".b")).toBe("color: blue;");
