@@ -172,6 +172,73 @@ func TestSettingsBackupRecovery(t *testing.T) {
 	settingsCall(t, s, "w", "backup.restore", in, false)
 }
 
+// The settings actions accept these values, so the revision and backup actions
+// must accept a workspace that holds them.
+func TestRevisionsKeepNamesAndPatterns(t *testing.T) {
+	for _, test := range []struct{ name, pattern, action string }{
+		{"token", `https?://\S+`, "mask"},
+		{"secret", `https://internal\.example\.com/[^ ]*`, "block"},
+		{"Password", `https://[a-z.]+/\?key=[A-Za-z0-9]+`, "mask"},
+		{"api-key", "secret-[0-9]+", "mask"},
+		{"Headers", `https?://\S+`, "block"},
+		{"https://example.com/?a=1#b", `https?://\S+`, "mask"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := &state{}
+			run := func(ws, action string, params any) any {
+				t.Helper()
+				return settingsCall(t, s, ws, action, params, true)
+			}
+			providerName := strings.NewReplacer("/", "-", ":", "-", "?", "-", "#", "-").Replace(test.name)
+			run("w", "provider.set", map[string]any{"Name": providerName, "Mock": true, "Steps": []map[string]any{{"Body": `{"url":"https://example.com/?a=1"}`}}})
+			run("w", "provider.set", map[string]any{"Name": "real", "BaseURL": "https://p.example", "RequiresKey": true})
+			run("w", "credential.set", map[string]any{"Name": test.name, "Provider": "real", "Secret": "sample-secret"})
+			run("w", "alias.set", map[string]any{"Name": test.name, "Routes": []map[string]any{{"Provider": providerName, "Model": "m"}}})
+			run("w", "policy.set", map[string]any{"Customer": test.name, "Guard": map[string]any{"Rules": []map[string]any{{"ID": "r1", "Action": test.action, "Pattern": test.pattern}}}})
+			// A submitted document replaces the whole configuration, so it keeps
+			// every value and changes one field.
+			document := func(timeout int) string {
+				t.Helper()
+				cfg := s.space("w").Config
+				cfg.TimeoutSeconds = timeout
+				b, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			source := document(1)
+			preview := run("w", "config.preview", map[string]string{"YAML": source}).(config.Preview)
+			run("w", "config.apply", map[string]string{"YAML": source, "Confirmation": preview.Confirmation})
+			source = document(42)
+			preview = run("w", "config.preview", map[string]string{"YAML": source}).(config.Preview)
+			if !slices.ContainsFunc(preview.Changes, func(c config.Change) bool { return c.Path == "/TimeoutSeconds" }) {
+				t.Fatal("missing change", preview.Changes)
+			}
+			run("w", "config.apply", map[string]string{"YAML": source, "Confirmation": preview.Confirmation})
+			version := len(s.space("w").Revisions.Revisions) - 1
+			rollback := run("w", "config.rollback", map[string]any{"Version": version}).(config.Preview)
+			run("w", "config.rollback", map[string]any{"Version": version, "Confirmation": rollback.Confirmation})
+			kept := func(ws string) {
+				t.Helper()
+				cfg := s.space(ws).Config
+				rules := cfg.Customers[test.name].Guard.Rules
+				if _, ok := cfg.Aliases[test.name]; !ok || len(rules) != 1 || rules[0].Pattern != test.pattern {
+					t.Fatal("changed configuration", cfg)
+				}
+			}
+			kept("w")
+			in := map[string]any{"Password": "example-password"}
+			in["Archive"] = run("w", "backup.create", in).(map[string][]byte)["Archive"]
+			in["SourceWorkspace"] = "w"
+			preview = run("new", "backup.restore", in).(config.Preview)
+			in["Confirmation"] = preview.Confirmation
+			run("new", "backup.restore", in)
+			kept("new")
+		})
+	}
+}
+
 func TestCreateOnlyProvider(t *testing.T) {
 	s := &state{}
 	input := json.RawMessage(`{"Name":"existing","BaseURL":"https://example.test","RequiresKey":true,"Operations":["/v1/messages"],"Limits":{"RPM":30},"CreateOnly":true}`)

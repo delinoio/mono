@@ -39,15 +39,18 @@ func backupCipher(key []byte) (cipher.AEAD, error) {
 
 func validSnapshot(s Snapshot) bool {
 	doc, err := object(s.Config)
-	if s.Workspace == "" || err != nil || !safeDocument(doc) {
+	if s.Workspace == "" || err != nil || !safeConfig(doc) {
 		return false
 	}
-	for _, part := range []json.RawMessage{s.Grants, s.Usage} {
-		if len(part) == 0 {
+	for _, part := range []struct {
+		document json.RawMessage
+		safe     func(any) bool
+	}{{s.Grants, safeGrants}, {s.Usage, safeDocument}} {
+		if len(part.document) == 0 {
 			continue
 		}
 		var value any
-		if json.Unmarshal(part, &value) != nil || !safeDocument(value) {
+		if json.Unmarshal(part.document, &value) != nil || !part.safe(value) {
 			return false
 		}
 	}
@@ -57,6 +60,21 @@ func validSnapshot(s Snapshot) bool {
 		}
 	}
 	return true
+}
+
+// safeGrants looks for inline credentials in archived grants. Credential names
+// key Versions and account scopes key Accounts, and neither is a field name.
+// Grants hold no URL, so workspace names and identity IDs are only text.
+func safeGrants(value any) bool {
+	return safeFields(value, func(field string, value any) bool {
+		switch {
+		case isField(field, "Versions", "Accounts"):
+			return safeEntries(value, safeText)
+		case isField(field, "Workspace", "Bindings"):
+			return safeText(value)
+		}
+		return safeDocument(value)
+	})
 }
 
 // Backup requires an independently managed 256-bit backup key. The format

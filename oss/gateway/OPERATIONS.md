@@ -160,7 +160,7 @@ Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and a
 
 ## Workspace configuration and migration
 
-Read `config.get` first. A configuration replaces the full workspace document. Use one YAML mapping of at most 1 MiB. Do not use anchors, duplicate names or embedded secrets. Keep secret values and access tokens out of version control. In this minimal example, `Amount` represents USD 10 in micro-USD.
+Read `config.get` first. A configuration replaces the full workspace document. Use one YAML mapping of at most 1 MiB. Do not use anchors, duplicate names or embedded secrets. Keep secret values and access tokens out of version control. The gateway rejects fields named like secrets, such as `password` or `api_key`, and a provider `BaseURL` with a user name, query or fragment. It reads names, guard patterns and other text in the configuration as data. You can name an alias `token` or match URLs with a pattern such as `https?://\S+`. In this minimal example, `Amount` represents USD 10 in micro-USD.
 
 ```yaml
 Providers:

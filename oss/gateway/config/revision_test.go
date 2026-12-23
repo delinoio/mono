@@ -30,6 +30,42 @@ func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
 	}
 }
 
+func TestParseAcceptsNamesAndPatterns(t *testing.T) {
+	for _, source := range []string{
+		`Policy: {Guard: {Rules: [{ID: r, Action: mask, Pattern: 'https?://\S+'}]}}`,
+		`policy: {guard: {rules: [{id: r, action: block, pattern: 'https://internal\.example\.com/[^ ]*'}]}}`,
+		`Keys: {k: {Guard: {Rules: [{ID: r, Action: mask, Pattern: 'https://[a-z.]+/\?key=[A-Za-z0-9]+'}]}}}`,
+		"Providers: {token: {Name: token, Mock: true, Steps: [{Body: '{\"url\":\"https://example.com/?a=1\"}'}]}}",
+		"Providers: {Headers: {Name: Headers, BaseURL: 'https://example.com/v1'}}",
+		"Aliases: {token: {Name: token}, Password: {Name: Password}}\nDefaultAlias: token",
+		"Aliases: {api-key: {Name: api-key, Rules: [{Name: r, Keywords: ['https://example.com/?q=1']}]}}",
+		"Customers: {token: {Customer: token}, api_key: {Customer: api_key}}",
+		"Queue: {Priorities: {secret: 1}}",
+	} {
+		if _, err := Parse(source); err != nil {
+			t.Errorf("rejected %s: %v", source, err)
+		}
+	}
+}
+
+func TestParseRejectsCredentialsInKnownSections(t *testing.T) {
+	for _, source := range []string{
+		"Providers: {p: {Name: p, BaseURL: 'https://user:do-not-print@example.com'}}",
+		"providers: {p: {name: p, baseUrl: 'https://example.com?key=do-not-print'}}",
+		"Providers: {p: {Name: p, ApiKey: do-not-print}}",
+		"Aliases: {token: {Name: token, password: do-not-print}}",
+		"Customers: {token: {Guard: {Rules: [{secret: do-not-print}]}}}",
+		"Policy: {token: do-not-print}",
+		"Queue: {Priorities: {a: 1}, token: do-not-print}",
+		"Aliases: 'https://user:do-not-print@example.com'",
+		"token: {Name: token}",
+	} {
+		if _, err := Parse(source); !errors.Is(err, ErrInvalid) {
+			t.Errorf("accepted %s", source)
+		}
+	}
+}
+
 func TestConfirmedRevisions(t *testing.T) {
 	var state State
 	now := time.Now()
