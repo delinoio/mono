@@ -13,6 +13,7 @@ import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
+import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import {
   ACCOUNT_ID,
   ADMIN,
@@ -134,6 +135,14 @@ const fixture = {
         cardinality: undefined,
       }),
     });
+    return null;
+  },
+  /** Demotes the caller to a viewer and refreshes the account like a refocus. */
+  async demoteCallerToViewer() {
+    const member = account.members.find(({ userId }) => userId === api.userId);
+    if (member === undefined) throw new Error("caller missing");
+    member.role = BillingAccountRole.VIEWER;
+    await queryClient.invalidateQueries();
     return null;
   },
   async refreshThreshold(micros: string) {
