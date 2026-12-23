@@ -222,14 +222,57 @@ func Run(ctx context.Context, env Env) int {
 		}
 		return ee.code
 	}
-	var ce *connect.Error
-	if ctx.Err() == context.Canceled && errors.As(err, &ce) &&
-		ce.Code() == connect.CodeCanceled && !connect.IsWireError(ce) && errors.Is(ce, context.Canceled) {
+	if isLocalInterrupt(ctx, err) {
 		a.errorf("interrupted")
 		return ExitInterrupted
 	}
 	a.errorf("%s", describeError(err))
 	return ExitError
+}
+
+// isLocalInterrupt reports whether err ends the invocation because the caller
+// canceled ctx. It accepts the cancellation of an API request (a connect.Error
+// of the client) and the cancellation that the Logto token source returns
+// before any request starts (errTokenSourceCanceled). It rejects a
+// cancellation that the server reports (a wire error) and any error while ctx
+// is not canceled, so a server cancellation, an expired deadline and a
+// credential failure keep their diagnostics.
+func isLocalInterrupt(ctx context.Context, err error) bool {
+	if ctx.Err() != context.Canceled {
+		return false
+	}
+	var tc *errTokenSourceCanceled
+	if errors.As(err, &tc) && errors.Is(tc, context.Canceled) {
+		return true
+	}
+	var ce *connect.Error
+	return errors.As(err, &ce) && ce.Code() == connect.CodeCanceled && !connect.IsWireError(ce) && errors.Is(ce, context.Canceled)
+}
+
+// errTokenSourceCanceled marks a cancellation that the Logto token source
+// returned while it refreshed the access token for an API request. The SDK
+// wraps the source error in a plain error and returns it before it sends the
+// request, so the error is not a connect.Error. The marker lets Run report
+// the caller's interrupt with the interrupt status. It does not mark the
+// cancellation of the first credential read in sdk, which keeps its status.
+type errTokenSourceCanceled struct {
+	cause error
+}
+
+func (e *errTokenSourceCanceled) Error() string { return e.cause.Error() }
+
+func (e *errTokenSourceCanceled) Unwrap() error { return e.cause }
+
+// markTokenSourceCancellation wraps src so that a cancellation it returns
+// carries errTokenSourceCanceled.
+func markTokenSourceCancellation(src ownsand.TokenSource) ownsand.TokenSource {
+	return func(ctx context.Context) (string, error) {
+		tok, err := src(ctx)
+		if err != nil && errors.Is(err, context.Canceled) {
+			return "", &errTokenSourceCanceled{cause: err}
+		}
+		return tok, err
+	}
 }
 
 // describeError formats an error for standard error.
@@ -771,7 +814,7 @@ func (a *app) sdk() (*ownsand.Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts.TokenSource = src
+		opts.TokenSource = markTokenSourceCancellation(src)
 		a.logger.Debug("ownsand credential selected", "kind", "logto")
 	}
 	c, err := ownsand.New(opts)
