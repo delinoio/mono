@@ -745,6 +745,12 @@ func (a *app) orgID() (string, error) {
 
 // requireOrg fails before any request when no organization is selected.
 func (a *app) requireOrg() (string, error) {
+	// An explicitly empty --org must not fall back to SANDRUN_ORG or the saved
+	// organization: a script that expands an unset variable into the flag
+	// would otherwise act on an organization it did not choose.
+	if a.g.orgSet && a.g.org == "" {
+		return "", usageErr("--org requires a nonempty organization ID")
+	}
 	org, err := a.orgID()
 	if err != nil {
 		return "", err
