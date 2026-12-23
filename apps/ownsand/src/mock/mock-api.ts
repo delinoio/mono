@@ -1603,7 +1603,10 @@ function createMockTransportFor(
 
   // Organization IDs are stored in canonical lowercase; like the server, match
   // a caller's spelling case-insensitively for every organization-scoped RPC.
+  // The server also validates the ID before it authorizes the caller, so a
+  // malformed ID is invalid_argument and only a UUID v7 can be not_found.
   const membership = (orgId: string): { org: OrgState; role: Role } => {
+    requireUuidV7(orgId, "organization_id");
     const org = orgs.get(orgId.toLowerCase());
     const m = org?.members.find(
       ({ member }) => member.userId === userId,
