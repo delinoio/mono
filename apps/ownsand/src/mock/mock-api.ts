@@ -2,6 +2,8 @@
 import {
   clone,
   create,
+  type DescMethod,
+  type DescService,
   type MessageInitShape,
   toBinary,
 } from "@bufbuild/protobuf";
@@ -119,14 +121,15 @@ import { uuidV7 } from "../uuid.ts";
 
 /**
  * Validates a display name as the control plane does: the name as sent is
- * stored and returned unchanged. Only the blank check ignores surrounding
- * whitespace (Go `strings.TrimSpace`); the byte limit and the control
+ * stored and returned unchanged. A blank name has only Unicode White_Space
+ * characters, the set that Go `strings.TrimSpace` removes: U+0085 is in it and
+ * U+FEFF is not, unlike JavaScript `trim()`. The byte limit and the control
  * character scan apply to the raw value, so a padded name that exceeds 100
  * bytes or carries an edge tab or newline is rejected even though trimming
  * would make it valid. The console forms trim before they send.
  */
 function requireDisplayName(value: string): string {
-  if (value.trim() === "")
+  if (/^\p{White_Space}*$/u.test(value))
     throw new ConnectError("name is required", Code.InvalidArgument);
   if (isDisplayNameTooLong(value)) {
     throw new ConnectError(
@@ -143,6 +146,39 @@ function requireDisplayName(value: string): string {
     );
   }
   return value;
+}
+
+// The services whose messages carry display names.
+const DISPLAY_NAME_SERVICES: ReadonlySet<DescService> = new Set([
+  ApiKeyService,
+  OrganizationService,
+  SnapshotService,
+]);
+
+/**
+ * A router transport that keeps a leading U+FEFF in display names.
+ *
+ * Workaround: the binary format of Protobuf-ES decodes each string with a
+ * `TextDecoder` that drops a leading U+FEFF, which the control plane keeps.
+ * The services that carry display names therefore use the JSON format. The
+ * other services stay binary, like the console, because JSON cannot encode
+ * some invalid values (for example an out-of-range duration) that the mock
+ * must reject as the control plane does. Remove this when Protobuf-ES keeps a
+ * leading U+FEFF.
+ */
+function createNamePreservingTransport(
+  routes: Parameters<typeof createRouterTransport>[0],
+): Transport {
+  const binary = createRouterTransport(routes);
+  const json = createRouterTransport(routes, {
+    transport: { useBinaryFormat: false },
+  });
+  const select = (method: DescMethod) =>
+    DISPLAY_NAME_SERVICES.has(method.parent) ? json : binary;
+  return {
+    unary: (method, ...rest) => select(method).unary(method, ...rest),
+    stream: (method, ...rest) => select(method).stream(method, ...rest),
+  };
 }
 
 /**
@@ -1765,7 +1801,7 @@ function createMockTransportFor(
       b.toString(16).padStart(2, "0"),
     ).join("")}`;
 
-  return createRouterTransport((router) => {
+  return createNamePreservingTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
         const name = requireDisplayName(req.name);
@@ -2450,6 +2486,7 @@ function createMockTransportFor(
       },
       getSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         return { sandbox: shownSandbox(org, s) };
       },
@@ -2489,6 +2526,7 @@ function createMockTransportFor(
       },
       deleteSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (
           s.state !== SandboxState.DELETED &&
@@ -2507,6 +2545,7 @@ function createMockTransportFor(
       },
       pauseSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2530,6 +2569,7 @@ function createMockTransportFor(
       resumeSandbox(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2555,6 +2595,7 @@ function createMockTransportFor(
       createSnapshot(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2593,6 +2634,7 @@ function createMockTransportFor(
       },
       getSnapshot(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         return { snapshot: findSnapshot(org, req.snapshotId) };
       },
       listSnapshots(req) {
@@ -2625,6 +2667,7 @@ function createMockTransportFor(
       },
       deleteSnapshot(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const { snapshotId } = findSnapshot(org, req.snapshotId);
         if (org.templates.some((t) => t.snapshotId === snapshotId)) {
           throw new ConnectError(
@@ -2640,6 +2683,7 @@ function createMockTransportFor(
       exportSnapshot(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const s = findSnapshot(org, req.snapshotId);
         // An exported snapshot stays idempotent. A first export needs a live
         // agent channel on the device that holds the snapshot.
@@ -2658,6 +2702,7 @@ function createMockTransportFor(
       createTemplate(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const { snapshotId } = findSnapshot(org, req.snapshotId);
         const name = requireDisplayName(req.name);
         if (org.templates.some((template) => template.name === name)) {
@@ -2762,13 +2807,25 @@ function createMockTransportFor(
       linkBillingAccount(req) {
         const { org, role } = membership(req.organizationId);
         requireOwner(role);
+        requireUuidV7(req.billingAccountId, "billing_account_id");
         // The control plane accepts either hex case and stores the lower-case
         // ID, so the lookup is case-insensitive like the other mock handlers.
         const requestedId = req.billingAccountId.toLowerCase();
-        const account = linkable.find(
-          (a) => a.billingAccountId.toLowerCase() === requestedId,
-        );
+        const isRequested = (a: MockBillingAccount) =>
+          a.billingAccountId.toLowerCase() === requestedId;
+        const account = linkable.find(isRequested);
         if (account === undefined) {
+          // Like accounts-api, a viewer learns that the role is too low, while
+          // an account without a membership stays not found.
+          const viewed = [...billingAccounts.values()].some(
+            (a) => isRequested(a) && a.role === BillingAccountRole.VIEWER,
+          );
+          if (viewed) {
+            throw new ConnectError(
+              "needs the owner or admin role of the billing account",
+              Code.PermissionDenied,
+            );
+          }
           throw new ConnectError("billing account not found", Code.NotFound);
         }
         const current = org.billing.billingAccountId;
