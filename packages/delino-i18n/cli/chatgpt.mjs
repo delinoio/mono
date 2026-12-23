@@ -99,7 +99,16 @@ export async function callbackListener(state, clientId, timeoutMs = 180_000) {
   // Attach a handler immediately: the browser callback can precede the caller's await.
   result.catch(() => {});
   const server = createServer((request, response) => {
-    const url = new URL(request.url, "http://127.0.0.1");
+    let url;
+    try {
+      url = new URL(request.url, "http://127.0.0.1");
+    } catch {
+      // The HTTP parser accepts targets that are not URLs, such as `//[`, and a
+      // throw here would end the process and leave the account lock behind. Such
+      // a request names no callback, so it must not settle the sign-in.
+      response.writeHead(400).end();
+      return;
+    }
     if (request.method !== "GET" || url.pathname !== "/auth/callback") {
       response.writeHead(404).end();
       return;
