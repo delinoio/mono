@@ -217,9 +217,16 @@ func (a *app) errorf(format string, args ...any) {
 }
 
 func (a *app) warnf(format string, args ...any) error {
-	msg := safeText(fmt.Sprintf(format, args...))
-	_, err := fmt.Fprintf(a.env.Stderr, "%s %s\n", a.paint(ansiYellow, "warning:"), msg)
+	_, err := a.env.Stderr.Write(a.warningLine(format, args...))
 	return err
+}
+
+// warningLine formats one escaped and colored warning line. The returned
+// slice is owned by the caller, so a writer that outlives the call, such as an
+// abandoned cancelableWriter write, never shares it with later output.
+func (a *app) warningLine(format string, args ...any) []byte {
+	msg := safeText(fmt.Sprintf(format, args...))
+	return fmt.Appendf(nil, "%s %s\n", a.paint(ansiYellow, "warning:"), msg)
 }
 
 func (a *app) registerGlobals(fs *flag.FlagSet) {
