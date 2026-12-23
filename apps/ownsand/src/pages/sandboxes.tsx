@@ -88,8 +88,11 @@ import {
 import { useI18n } from "../i18n.ts";
 import {
   cancelUncachedList,
-  refetchUnlessRetryableLaterPageFailed,
+  getNextPageParam,
+  hasRepeatedContinuation,
+  refetchUnlessRetryableOrRepeated,
   rejectedContinuationError,
+  repeatedContinuationError,
   useRejectedContinuation,
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
@@ -222,18 +225,20 @@ export function SandboxesPage() {
     {
       transport,
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      // A token that the chain already used ends paging, so **Show more**
+      // never sends it again (see `repeatedContinuation` below).
+      getNextPageParam,
     },
   );
   const list = useInfiniteQuery({
     ...listOptions,
-    refetchOnWindowFocus: refetchUnlessRetryableLaterPageFailed,
-    refetchOnReconnect: refetchUnlessRetryableLaterPageFailed,
+    refetchOnWindowFocus: refetchUnlessRetryableOrRepeated,
+    refetchOnReconnect: refetchUnlessRetryableOrRepeated,
     refetchInterval: (query) => {
       // A terminal error (not found, permission denied, unauthenticated)
       // cannot clear on its own, so stale settling rows must not poll.
       if (isTerminalError(query.state.error)) return false;
-      if (!refetchUnlessRetryableLaterPageFailed(query)) return false;
+      if (!refetchUnlessRetryableOrRepeated(query)) return false;
       return query.state.data?.pages.some((p) =>
         p.sandboxes.some(sandboxSettling),
       )
@@ -325,6 +330,10 @@ export function SandboxesPage() {
   // restart succeeds.
   const rejection = useRejectedContinuation(list);
   const restartRejectedList = () => list.refetch({ cancelRefetch: false });
+  // A successful response can repeat a token that the chain already used. The
+  // query then offers no next page, so the list keeps its rows, hides **Show
+  // more** and offers a restart from the first page, like a rejected token.
+  const repeatedContinuation = hasRepeatedContinuation(list.data);
   // A failed "Show more" request is not a failed refresh of the list: the
   // loaded rows stay, and the error and its retry sit next to the button
   // (`QueryBoundary` would offer `refetch`, which reads the first page again
@@ -335,6 +344,7 @@ export function SandboxesPage() {
     list.isFetchNextPageError && !isTerminalError(list.error);
   // The query keeps the rejected error while the restart is in flight.
   const rejectionShown = rejection !== null && !isTerminalError(list.error);
+  const repeatedShown = repeatedContinuation && !isTerminalError(list.error);
   const boundaryQuery = {
     data: list.data,
     error:
@@ -523,6 +533,11 @@ export function SandboxesPage() {
             {rejectionShown ? (
               <ErrorNotice
                 error={rejectedContinuationError}
+                onRetry={restartRejectedList}
+              />
+            ) : repeatedShown ? (
+              <ErrorNotice
+                error={repeatedContinuationError}
                 onRetry={restartRejectedList}
               />
             ) : nextPageFailed && !list.isFetchingNextPage ? (
