@@ -8,6 +8,7 @@ import {
   DrawerTitle as DrawerTitlePart,
   DrawerTrigger as DrawerTriggerPart,
 } from "@ui-sdk/react/drawer";
+import { renderElement } from "@ui-sdk/react/primitive";
 import * as React from "react";
 import { backdropIn } from "./backdrop-portal.tsx";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
@@ -82,6 +83,65 @@ export function DrawerTrigger({
   );
 }
 
+// The suffix that the UI SDK adds to the drawer ID for the sheet element. The
+// description element has the same ID with `-description` in place of it.
+const CONTENT_ID_SUFFIX = "-content";
+const DESCRIPTION_ID_SUFFIX = "-description";
+
+/**
+ * Whether `node` renders a `DrawerDescription` that the UI SDK names with its
+ * generated ID. It walks arrays, fragments and host elements. It does not look
+ * inside other components, because their output is not known before they
+ * render, and it skips a description with its own `id`.
+ */
+function rendersDescription(node: React.ReactNode): boolean {
+  if (Array.isArray(node)) {
+    return node.some(rendersDescription);
+  }
+  if (
+    !React.isValidElement<{ children?: React.ReactNode; id?: unknown }>(node)
+  ) {
+    return false;
+  }
+  if (node.type === DrawerDescription || node.type === DrawerDescriptionPart) {
+    return node.props.id === undefined;
+  }
+  if (node.type === React.Fragment || typeof node.type === "string") {
+    return rendersDescription(node.props.children);
+  }
+  return false;
+}
+
+/**
+ * Returns `elementProps` with `aria-describedby` that names the generated
+ * description element.
+ *
+ * Workaround: the UI SDK adds `aria-describedby` only after the description
+ * element binds in the browser, so server markup (and the first hydration
+ * render) has the description paragraph but no reference to it. The wrapper
+ * sees the description in the children before the SDK does. This covers only
+ * a description that `rendersDescription` finds, and only a sheet with its
+ * generated ID (a caller `id` on the content hides the drawer ID). It never
+ * replaces a value that the SDK or the caller already set. Remove it when the
+ * UI SDK links the description in server markup.
+ */
+function describeSheet<Props extends Record<string, unknown>>(
+  elementProps: Props,
+): Props {
+  const id = elementProps.id;
+  if (
+    elementProps["aria-describedby"] !== undefined ||
+    typeof id !== "string" ||
+    !id.endsWith(CONTENT_ID_SUFFIX)
+  ) {
+    return elementProps;
+  }
+  return {
+    ...elementProps,
+    "aria-describedby": `${id.slice(0, -CONTENT_ID_SUFFIX.length)}${DESCRIPTION_ID_SUFFIX}`,
+  };
+}
+
 export type DrawerContentProps<Payload = unknown> = React.ComponentProps<
   typeof DrawerContentPart<Payload>
 >;
@@ -97,10 +157,14 @@ export function DrawerContent<Payload = unknown>({
   className,
   initialFocus,
   ref,
+  render,
   ...props
 }: DrawerContentProps<Payload>) {
   const modal = React.useContext(DrawerModalContext);
   const focus = usePanelInitialFocus(initialFocus, ref);
+  const described = rendersDescription(
+    typeof props.children === "function" ? null : props.children,
+  );
   return (
     <>
       {modal === undefined || modal === true ? (
@@ -115,6 +179,17 @@ export function DrawerContent<Payload = unknown>({
           {...props}
           ref={focus.ref}
           initialFocus={focus.initialFocus}
+          render={
+            described
+              ? (elementProps, state) =>
+                  renderElement(
+                    "div",
+                    describeSheet(elementProps),
+                    render,
+                    state,
+                  )
+              : render
+          }
         />
       </PanelAutoFocusContext>
     </>
