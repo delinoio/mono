@@ -133,6 +133,10 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(err, lastErr)
 		}
+		// The deadline can pass before the context timer signals it.
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			return nil, errors.Join(context.DeadlineExceeded, lastErr)
+		}
 	}
 }
 
