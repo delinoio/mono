@@ -148,7 +148,11 @@ async function checkMarkdown(outDir: string, lang: Language) {
  * the property can exist before the pass commits. Until the commit the
  * hydrated tree is not mounted and React drops or replays a click instead of
  * running the card handler. React clears `isDehydrated` on the root fiber at
- * that commit, so wait for that as well.
+ * that commit, so wait for that as well. `__reactContainer$` keeps the fiber
+ * that `hydrateRoot` registered, while the commit makes the alternate fiber
+ * the current root, so read the state through `stateNode.current` like React
+ * does and not from the registered fiber, which can stay stale until an
+ * unrelated later render.
  */
 async function waitForHydratedCards(browser: WebFixtures["browser"]) {
   await expect
@@ -161,17 +165,22 @@ async function waitForHydratedCards(browser: WebFixtures["browser"]) {
           Object.keys(container).find((key) =>
             key.startsWith("__reactContainer$"),
           );
-        const rootFiber = rootKey
+        const registeredFiber = rootKey
           ? (
               container as unknown as Record<
                 string,
-                { memoizedState?: { isDehydrated?: boolean } }
+                {
+                  stateNode?: {
+                    current?: { memoizedState?: { isDehydrated?: boolean } };
+                  };
+                }
               >
             )[rootKey]
           : undefined;
         return (
           cards.length > 0 &&
-          rootFiber?.memoizedState?.isDehydrated === false &&
+          registeredFiber?.stateNode?.current?.memoizedState?.isDehydrated ===
+            false &&
           cards.every((card) =>
             Object.keys(card).some((key) => key.startsWith("__reactProps$")),
           )
