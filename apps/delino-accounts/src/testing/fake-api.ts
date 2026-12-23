@@ -1008,16 +1008,19 @@ export function createFakeApi({
       },
       transferOwnership(req) {
         record("TransferOwnership", req);
-        const { account, self } = load(
-          req.billingAccountId,
-          new Set([BillingAccountRole.OWNER]),
-        );
-        if (req.userId === self.userId) {
+        // The production handler validates the request-only self-target field
+        // before any membership or role check, so a nonowner naming
+        // themselves gets InvalidArgument, not PermissionDenied.
+        if (req.userId === api.userId) {
           throw new ConnectError(
             "user_id must name another member",
             Code.InvalidArgument,
           );
         }
+        const { account, self } = load(
+          req.billingAccountId,
+          new Set([BillingAccountRole.OWNER]),
+        );
         const target = account.members.find((m) => m.userId === req.userId);
         if (target === undefined) {
           throw new ConnectError("member not found", Code.NotFound);

@@ -5,11 +5,31 @@ export const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
 export const LINK_TITLE =
   /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
 
+// The end of the resource whitespace at `offset`: spaces and tabs, then at most
+// one line break and the spaces and tabs of the next line. Inside a block
+// container, the next line starts with the container markers that the block
+// scan consumed (`> ` of a block quote, the indentation of a list item).
+// `prefixes` maps the start of such a continuation line to the end of its
+// consumed markers, and only those markers are skipped, so a `>` that no block
+// consumed stays text. The map holds offsets of the full document; `base` is
+// the document offset of `text[0]`.
+function skipResourceWhitespace(text, offset, prefixes, base) {
+  const whitespace = LINK_WHITESPACE;
+  const match = text.slice(offset).match(whitespace)[0];
+  if (!prefixes || !/[\r\n]/u.test(match)) return offset + match.length;
+  // The line break is the first one after the leading blanks.
+  const lineStart = offset + match.search(/\n/u) + 1;
+  const prefixEnd = prefixes.get(base + lineStart);
+  if (prefixEnd === undefined) return offset + match.length;
+  const next = prefixEnd - base;
+  return next + text.slice(next).match(/^[ \t]*/u)[0].length;
+}
+
 // The offset follows `](`. The destination span excludes angle delimiters
 // and the title. The closing index points to the final parenthesis.
-export function scanInlineLinkDestination(text, offset) {
-  const whitespace = LINK_WHITESPACE;
-  const start = offset + text.slice(offset).match(whitespace)[0].length;
+// `prefixes` and `base` are optional: see `skipResourceWhitespace`.
+export function scanInlineLinkDestination(text, offset, prefixes, base = 0) {
+  const start = skipResourceWhitespace(text, offset, prefixes, base);
   let end = start;
   let destinationStart = start;
   let destinationEnd;
@@ -39,13 +59,12 @@ export function scanInlineLinkDestination(text, offset) {
     destinationEnd = end;
   }
 
-  const separator = text.slice(end).match(whitespace)[0];
-  let close = end + separator.length;
-  if (separator && text[close] !== ")") {
+  let close = skipResourceWhitespace(text, end, prefixes, base);
+  if (close > end && text[close] !== ")") {
     const title = text.slice(close).match(LINK_TITLE);
     if (!title) return null;
     close += title[0].length;
-    close += text.slice(close).match(whitespace)[0].length;
+    close = skipResourceWhitespace(text, close, prefixes, base);
   }
   return text[close] === ")"
     ? { start: destinationStart, end: destinationEnd, close }
@@ -246,6 +265,19 @@ function expandTabs(line) {
   });
 }
 
+// The offset in `line` where the first `columns` columns of its tab-expanded
+// form end. A tab that straddles the boundary is included whole: only blanks
+// follow a consumed container marker, and the link scanner skips them.
+function columnOffset(line, columns) {
+  let column = 0;
+  let offset = 0;
+  while (offset < line.length && column < columns) {
+    column += line[offset] === "\t" ? 4 - (column % 4) : 1;
+    offset++;
+  }
+  return offset;
+}
+
 function openingContainer(content, inParagraph) {
   const quote = content.match(quoteMarker);
   if (quote) return { width: quote[0].length, indent: 0 };
@@ -284,7 +316,8 @@ function* markdownBlocks(text, bodyStart) {
     const start = bodyStart + index;
     const line = rawLine.replace(/[\r\n]+$/u, "");
     const end = start + line.length;
-    let content = expandTabs(line);
+    const expanded = expandTabs(line);
+    let content = expanded;
 
     // List continuations consume their marker width. Quotes require a marker
     // on each line of a code or comment block, even on blank lines.
@@ -393,6 +426,12 @@ function* markdownBlocks(text, bodyStart) {
       // The table scan needs to know these lines.
       if (!sameContainer) block.lazyLines.add(start);
       if (indented) block.indentedLines.add(start);
+      // The container markers that this line consumed: an inline link can
+      // continue here, and they are not part of its text.
+      block.prefixes.set(
+        start,
+        start + columnOffset(line, expanded.length - content.length),
+      );
       continue;
     }
 
@@ -449,6 +488,7 @@ function* markdownBlocks(text, bodyStart) {
       definitions: definitionLine.test(content) ? [start] : [],
       lazyLines: new Set(),
       indentedLines: new Set(),
+      prefixes: new Map(),
     };
   }
   if (block) yield block;
@@ -504,7 +544,7 @@ const ANGLE_AUTOLINK_AT = new RegExp(ANGLE_AUTOLINK.source, "uy");
 // span that starts before such a region keeps its precedence, as in CommonMark.
 // The bracket depth ignores escaped brackets, and brackets inside spans are
 // never scanned.
-function scanInlineCode(text, start, end, ranges) {
+function scanInlineCode(text, start, end, ranges, prefixes) {
   const paragraph = text.slice(start, end);
   const runs = [...paragraph.matchAll(/`+/gu)];
   const nextByLength = new Map();
@@ -542,7 +582,12 @@ function scanInlineCode(text, start, end, ranges) {
       else if (char === "]" && depth > 0) {
         depth--;
         if (paragraph[position + 1] === "(") {
-          const link = scanInlineLinkDestination(paragraph, position + 2);
+          const link = scanInlineLinkDestination(
+            paragraph,
+            position + 2,
+            prefixes,
+            start,
+          );
           if (link) skipEnd = link.close + 1;
         }
       } else if (char === "<") {
@@ -632,7 +677,8 @@ function isDelimiterRow(text, line, headerCellCount) {
 
 // Scans the inline content of a paragraph or heading for code spans. The
 // lines before a table form an ordinary paragraph, and so do the lines after
-// its last row. `block` holds the offsets of the lazy and indented lines.
+// its last row. `block` holds the offsets of the lazy and indented lines and
+// the container markers that its continuation lines consume.
 function scanBlockCode(text, start, end, ranges, block) {
   const lazy = (line) => block.lazyLines?.has(line.start);
   const indented = (line) => block.indentedLines?.has(line.start);
@@ -653,19 +699,20 @@ function scanBlockCode(text, start, end, ranges, block) {
       )
     )
       continue;
-    if (index > 0) scanInlineCode(text, start, lines[index - 1].end, ranges);
+    if (index > 0)
+      scanInlineCode(text, start, lines[index - 1].end, ranges, block.prefixes);
     let rest = index + 2;
     while (rest < lines.length && !lazy(lines[rest]) && !indented(lines[rest]))
       rest++;
     // The delimiter row holds no backtick; the rows after it do.
     for (const row of [lines[index], ...lines.slice(index + 2, rest)])
       for (const cell of tableCells(text, row.start, row.end))
-        scanInlineCode(text, cell.start, cell.end, ranges);
+        scanInlineCode(text, cell.start, cell.end, ranges, block.prefixes);
     if (rest < lines.length)
       scanBlockCode(text, lines[rest].start, end, ranges, block);
     return;
   }
-  scanInlineCode(text, start, end, ranges);
+  scanInlineCode(text, start, end, ranges, block.prefixes);
 }
 
 // A paragraph starts with zero or more reference definitions, each on its own
@@ -700,7 +747,7 @@ function skipReferenceDefinitions(text, start, end, starts) {
 // Remove this limit when heading scans receive the document's definitions.
 const UNICODE_WHITESPACE = /^[\s - ]$/u;
 const UNICODE_PUNCTUATION = /^[\p{P}\p{S}]$/u;
-function nonDirectHeadingSpans(text, start, end, code) {
+function nonDirectHeadingSpans(text, start, end, code, prefixes) {
   const spans = [];
   const delimiters = [];
   const brackets = [];
@@ -726,7 +773,7 @@ function nonDirectHeadingSpans(text, start, end, code) {
       const link =
         label !== undefined &&
         text[tokens.lastIndex] === "(" &&
-        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+        scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       if (link) {
         spans.push({ start: label, end: position });
         // The destination and title are not inline text.
@@ -798,9 +845,15 @@ function nonDirectHeadingSpans(text, start, end, code) {
 // heading ID: markers outside code that sit in direct text. A marker inside
 // emphasis, strong emphasis, strikethrough or a link or image label is part of
 // the generated anchor, so it is not an explicit ID.
-function headingIds(text, start, end, code, codeIndex) {
+function headingIds(text, start, end, code, codeIndex, prefixes) {
   const ids = [];
-  const spans = nonDirectHeadingSpans(text, start, end, code.slice(codeIndex));
+  const spans = nonDirectHeadingSpans(
+    text,
+    start,
+    end,
+    code.slice(codeIndex),
+    prefixes,
+  );
   for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
     const offset = start + match.index;
     while (code[codeIndex]?.end <= offset) codeIndex++;
@@ -866,6 +919,11 @@ export function scanMarkdown(text, bodyStart = 0) {
   // markers and list item indentation, has at most three leading spaces and
   // opens a label. Indented code, fences and comments hold none.
   const definitionStarts = [];
+  // The end of the container markers that each paragraph continuation line
+  // consumes, keyed by the offset of the line start, for the whole document. A
+  // block quote's `> ` and a list item's indentation are not part of an inline
+  // link that continues on the line.
+  const prefixes = new Map();
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -896,6 +954,8 @@ export function scanMarkdown(text, bodyStart = 0) {
     // never pairs with a delimiter in the text after it.
     blocks.push({ start: block.start, end: block.end });
     definitionStarts.push(...(block.definitions ?? []));
+    for (const [lineStart, prefixEnd] of block.prefixes ?? [])
+      prefixes.set(lineStart, prefixEnd);
     const inlineStart = skipReferenceDefinitions(
       text,
       block.start,
@@ -908,9 +968,24 @@ export function scanMarkdown(text, bodyStart = 0) {
     if (block.level) {
       headings.push({
         level: block.level,
-        ids: headingIds(text, inlineStart, block.end, code, codeIndex),
+        ids: headingIds(
+          text,
+          inlineStart,
+          block.end,
+          code,
+          codeIndex,
+          block.prefixes,
+        ),
       });
     }
   }
-  return { code, rawHtml, headings, continuations, blocks, definitionStarts };
+  return {
+    code,
+    rawHtml,
+    headings,
+    continuations,
+    blocks,
+    definitionStarts,
+    prefixes,
+  };
 }

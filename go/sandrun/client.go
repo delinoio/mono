@@ -226,17 +226,52 @@ func (c *Client) Audit() sandrunv1connect.AuditServiceClient { return c.audit }
 // WaitDevSession, Sync and Download for commands, readiness and transfers.
 func (c *Client) DevSessions() sandrunv1connect.DevSessionServiceClient { return c.devSessions }
 
+// errCleartextProxy is the error of the default client for a cleartext origin
+// that the proxy settings of the environment route through a proxy. It names
+// neither the origin nor the proxy, so it never discloses a proxy credential.
+// The Connect code failed_precondition is permanent, so the retry loops of
+// Exec, AttachExec and WatchQueue stop at once instead of retrying a setting
+// that no retry can change.
+var errCleartextProxy = connect.NewError(connect.CodeFailedPrecondition, errors.New("sandrun: the default client uses HTTP/2 without TLS (h2c) for an http:// origin and cannot send it through a proxy; use an https:// origin, exclude the origin with NO_PROXY, or set Options.HTTPClient"))
+
+// proxyFromEnvironment selects the proxy of a request in the default client.
+// http.ProxyFromEnvironment reads the proxy variables once per process, so
+// tests replace this variable.
+var proxyFromEnvironment = http.ProxyFromEnvironment
+
+// selectProxy selects the proxy of a request in the default client for an
+// https:// origin.
+func selectProxy(req *http.Request) (*url.URL, error) { return proxyFromEnvironment(req) }
+
+// rejectProxyForCleartext wraps proxy selection for an http:// origin. Go
+// forwards a cleartext request through an HTTPS proxy as HTTP/1.1 and sends
+// the h2c preface to an HTTP proxy, so a selected proxy breaks the documented
+// h2c-only policy. The transport returns the error before it dials.
+func rejectProxyForCleartext(req *http.Request) (*url.URL, error) {
+	proxy, err := proxyFromEnvironment(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxy != nil {
+		return nil, errCleartextProxy
+	}
+	return nil, nil
+}
+
 // newHTTPClient returns the HTTP client of the SDK. An http:// origin may
 // use HTTP/2 with prior knowledge (h2c) for server streams; an https://
-// origin negotiates HTTP/2 with ALPN. The client never follows redirects,
-// so the credential never leaves the configured origin.
+// origin negotiates HTTP/2 with ALPN. The default transport for an http://
+// origin fails a request that the proxy settings of the environment route
+// through a proxy, because the h2c-only policy has no proxy path. The client
+// never follows redirects, so the credential never leaves the configured
+// origin.
 func newHTTPClient(base *http.Client, origin *url.URL) *http.Client {
 	var rt http.RoundTripper
 	if base != nil && base.Transport != nil {
 		rt = base.Transport
 	} else {
 		t := &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 selectProxy,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout:   10 * time.Second,
@@ -246,6 +281,7 @@ func newHTTPClient(base *http.Client, origin *url.URL) *http.Client {
 			Protocols:             new(http.Protocols),
 		}
 		if origin.Scheme == "http" {
+			t.Proxy = rejectProxyForCleartext
 			t.Protocols.SetUnencryptedHTTP2(true)
 		} else {
 			t.Protocols.SetHTTP1(true)

@@ -22,6 +22,7 @@ import {
   OWNER,
   VIEWER,
 } from "./testing/fake-api.ts";
+import { toast } from "delino-ui/toast";
 import { renderApp, settle } from "./testing/render.tsx";
 
 /**
@@ -49,6 +50,14 @@ async function expectToast(text: string) {
   expect(
     titles.some((el) => el.getAttribute("data-slot") === "toast-title"),
   ).toBe(true);
+}
+
+/** Fails when a toast title with `text` is already shown. */
+function expectNoToast(text: string) {
+  const titles = screen.queryAllByText(text);
+  expect(
+    titles.some((el) => el.getAttribute("data-slot") === "toast-title"),
+  ).toBe(false);
 }
 
 async function click(element: Element) {
@@ -131,6 +140,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // The toast queue is shared across mounts and outlives the DOM cleanup, so
+  // an earlier case's toast would otherwise satisfy a later case's assertion.
+  toast.dismiss();
   restoreWindowOpen?.();
   restoreWindowOpen = undefined;
 });
@@ -394,6 +406,7 @@ describe("invitations", () => {
     if (refreshFailure !== undefined) {
       api.failNext.set("ListInvitations", refreshFailure);
     }
+    expectNoToast(nonPending);
     await click(
       within(staleEmail.closest("li")!).getByRole("button", { name: "Revoke" }),
     );
