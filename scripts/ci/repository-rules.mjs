@@ -570,6 +570,13 @@ const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const fenceOpener = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 const atxHeading = /^ {0,3}#{1,6}(?: |$)/;
 const setextUnderline = /^ {0,3}(?:-+|=+) *$/;
+// The lines that make a paragraph something else than the content of a setext
+// heading: the delimiter row of a GFM table, a footnote definition and a link
+// reference definition.
+const tableDelimiter = /^\|?(?: *:?-+:? *(?:\||$))+$/;
+const footnoteDefinition = /^\[\^[^\]\s]+\]:/;
+const linkDefinition =
+  /^\[(?:\\.|[^\[\]\\])+\]: *(?:<[^<>]*>|\S+)(?: +(?:"[^"]*"|'[^']*'|\([^()]*\)))?$/;
 // The raw HTML blocks of CommonMark with the line that ends each. Without an
 // end pattern a blank line ends the block.
 const htmlBlocks = [
@@ -602,8 +609,26 @@ const blockStarts = [
   ...htmlBlocks.map((block) => block.start),
 ];
 
-// Removes fenced and indented code blocks, and indents raw HTML lines so that
-// they keep their anchors but define no heading. A closing fence repeats the
+// The text of a setext heading over these paragraph lines, or "" when an
+// underline below them makes no heading.
+function setextTitle(lines) {
+  if (
+    lines.some((line) => footnoteDefinition.test(line)) ||
+    lines.some(
+      (line, i) => i && line.includes("|") && tableDelimiter.test(line),
+    )
+  ) {
+    return "";
+  }
+  let start = 0;
+  while (start < lines.length && linkDefinition.test(lines[start])) start += 1;
+  // GitHub drops the line breaks of a heading from its anchor.
+  return lines.slice(start).join("");
+}
+
+// Removes fenced and indented code blocks, indents raw HTML lines so that they
+// keep their anchors but define no heading, and adds an ATX line before each
+// top-level setext heading. A closing fence repeats the
 // opening character at least as often. A fenced block without one runs to the
 // end of its list item or blockquote, and otherwise of the document. Only as
 // much of the CommonMark block structure is tracked as decides those
@@ -618,7 +643,16 @@ function stripLiteralBlocks(text) {
   let paragraph = false;
   // Whether the innermost list item has no content yet.
   let emptyItem = false;
-  for (const line of text.split(/\r?\n/)) {
+  // The lines of the open paragraph, and where it starts in `kept`.
+  let title = [];
+  let titleStart = 0;
+  const lines = text.split(/\r?\n/);
+  // GitHub renders front matter as a table, so no line in it is underlined.
+  const frontMatterEnd =
+    /^--- *$/.test(lines[0]) && lines[1]?.trim()
+      ? lines.findIndex((line, i) => i > 0 && /^--- *$/.test(line))
+      : -1;
+  for (const [index, line] of lines.entries()) {
     // Tabs advance to the next multiple of four columns.
     let rest = line.replace(/([^\t]*)\t/g, (_, before) =>
       before.padEnd(before.length + 4 - (before.length % 4)),
@@ -708,9 +742,21 @@ function stripLiteralBlocks(text) {
       kept.push(line);
       continue;
     }
+    if (!paragraph) {
+      title = [];
+      titleStart = kept.length;
+    }
+    const underline = paragraph && setextUnderline.test(rest);
+    // Like the ATX headings, only headings outside lists and blockquotes count.
+    if (underline && containers.length === 0 && index > frontMatterEnd) {
+      const heading = setextTitle(title);
+      // The closing `#` keeps a `#` at the end of the text.
+      if (heading) kept.splice(titleStart, 0, `# ${heading} #`);
+    }
+    title.push(rest.trim());
     paragraph =
       rest.trim() !== "" &&
-      !(paragraph && setextUnderline.test(rest)) &&
+      !underline &&
       !atxHeading.test(rest) &&
       !thematicBreak.test(rest);
     kept.push(line);
