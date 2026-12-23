@@ -34,6 +34,31 @@ func lateRegistrationCleanupPending(t pollT, q rowQuerier, runnerID string) bool
 	return pending
 }
 
+// lateRegistrationCleanupState reads the cleanup records of a runner whose
+// GitHub registration arrives late. The GitHub runner ID is 0 until the late
+// result is committed.
+func lateRegistrationCleanupState(t pollT, q rowQuerier, runnerID string) (githubID int64, pending, removed bool) {
+	t.Helper()
+	if err := q.QueryRow(observeCtx(t), `SELECT COALESCE(g.github_runner_id, 0), r.sandbox_cleanup, g.registration_removed
+			FROM runners r JOIN github_runners g USING (runner_id) WHERE r.runner_id = $1`, runnerID).Scan(&githubID, &pending, &removed); err != nil {
+		observeFatal(t, err)
+	}
+	return githubID, pending, removed
+}
+
+// finalDeletionWaitsForRequestLock reports whether the statement of the final
+// organization deletion transaction that locks open requests waits for the
+// backend blockerPID.
+func finalDeletionWaitsForRequestLock(t pollT, q rowQuerier, blockerPID uint32) bool {
+	t.Helper()
+	var waiting int
+	if err := q.QueryRow(observeCtx(t), `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+			AND query LIKE '%FROM requests WHERE organization_id%ORDER BY request_id FOR UPDATE%'`, blockerPID).Scan(&waiting); err != nil {
+		observeFatal(t, err)
+	}
+	return waiting > 0
+}
+
 // registrationHasLabel reports whether the runner registered with a GitHub ID
 // under label. A missing row or an incomplete registration is an ordinary
 // miss that the caller retries while time remains.
