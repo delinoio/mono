@@ -375,6 +375,21 @@ test("headings inside backtick and tilde code fences are not anchors", () => {
     ['> ~~~\n> <a name="in"></a>\n> ~~~\n## Out\n', ["out"]],
     ["> ~~~\n## Out\n", ["out"]],
     ['~~~\n> ~~~\n<a name="in"></a>\n~~~\n## Out\n', ["out"]],
+    // An unclosed fence ends with its list item.
+    ["- ```\n  example\n\n## Out\n", ["out"]],
+    ["10. ~~~\n    x\n## Out\n", ["out"]],
+    ["- item\n\n  ```\n  code\n## Out\n", ["out"]],
+    ['- ~~~\n\n  <a name="in"></a>\n## Out\n', ["out"]],
+    ["- item\nlazy\n  ~~~\n## Out\n", ["out"]],
+    ["- - -\n  ~~~\n## In\n", []],
+    // An item without content ends at a blank line.
+    ["- \n\n  ~~~\n## In\n", []],
+    // A setext underline ends the paragraph before indented code.
+    ['Title\n-\n    <a name="in"></a>\n## Out\n', ["out"]],
+    // List items and blockquotes nest in either order.
+    ['- > ```html\n  > <a name="in"></a>\n  > ```\n## Out\n', ["out"]],
+    ['> - > ~~~\n>   > <a name="in"></a>\n## Out\n', ["out"]],
+    ['- a\n\n      <a name="in"></a>\n## Out\n', ["out"]],
   ]) {
     assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
   }

@@ -447,42 +447,116 @@ export function markdownLinks(text) {
     .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
 }
 
-// Removes fenced code blocks of backticks or tildes, also in list items and
-// blockquotes. A closing line repeats the opening character at least as often.
-// A block without one runs to the end of its blockquote or, when indented more
-// than three spaces, of its list item, and otherwise of the document.
-function stripFencedCode(text) {
+const blockquoteMarker = /^ {0,3}> ?/;
+// A list marker with the spaces up to its content.
+const listMarker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?: +|$)/;
+const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/;
+// A backtick after three backticks makes the line a code span instead.
+const fenceOpener = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+const atxHeading = /^ {0,3}#{1,6}(?: |$)/;
+const setextUnderline = /^ {0,3}(?:-+|=+) *$/;
+// The lines that end a paragraph instead of continuing it.
+const blockStarts = [
+  blockquoteMarker,
+  listMarker,
+  thematicBreak,
+  fenceOpener,
+  atxHeading,
+];
+
+// Removes fenced and indented code blocks. A closing fence repeats the opening
+// character at least as often. A fenced block without one runs to the end of
+// its list item or blockquote, and otherwise of the document. Only as much of
+// the CommonMark block structure is tracked as decides those boundaries.
+function stripCodeBlocks(text) {
   const kept = [];
+  // The open containers, outermost first: 0 for a blockquote, otherwise the
+  // content column of a list item.
+  const containers = [];
   let fence = null;
+  let paragraph = false;
+  // Whether the innermost list item has no content yet.
+  let emptyItem = false;
   for (const line of text.split(/\r?\n/)) {
-    const quote = /^(?: {0,3}>[ \t]?)*/.exec(line)[0];
-    const depth = quote.split(">").length - 1;
-    const rest = line.slice(quote.length);
-    if (fence) {
-      const indent = rest.length - rest.trimStart().length;
-      const containerEnded =
-        depth < fence.depth ||
-        (fence.indent > 3 && rest.trim() !== "" && indent < fence.indent);
-      if (!containerEnded) {
-        const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(rest)?.[1];
-        if (
-          depth === fence.depth &&
-          indent <= fence.indent + 3 &&
-          close?.startsWith(fence.marker)
-        ) {
-          fence = null;
-        }
+    // Tabs advance to the next multiple of four columns.
+    let rest = line.replace(/([^\t]*)\t/g, (_, before) =>
+      before.padEnd(before.length + 4 - (before.length % 4)),
+    );
+    // Such an item ends at a blank line.
+    if (emptyItem && rest.trim() === "") containers.pop();
+    emptyItem = false;
+    let matched = 0;
+    for (const column of containers) {
+      if (column === 0) {
+        const marker = blockquoteMarker.exec(rest);
+        if (!marker) break;
+        rest = rest.slice(marker[0].length);
+      } else {
+        if (rest.trim() !== "" && rest.search(/\S/) < column) break;
+        rest = rest.slice(column);
+      }
+      matched += 1;
+    }
+    if (matched < containers.length) {
+      // A plain line continues the paragraph of a container without its
+      // marker or indentation.
+      if (
+        paragraph &&
+        rest.trim() !== "" &&
+        !blockStarts.some((pattern) => pattern.test(rest))
+      ) {
+        kept.push(line);
         continue;
       }
+      containers.length = matched;
       fence = null;
+      paragraph = false;
     }
-    // A backtick after three backticks makes the line a code span instead.
-    const open =
-      /^([ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?=[^`]*$)|~{3,})/.exec(
-        rest,
-      );
-    if (open) fence = { depth, indent: open[1].length, marker: open[2] };
-    else kept.push(line);
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,}) *$/.exec(rest)?.[1];
+      if (close?.startsWith(fence)) fence = null;
+      continue;
+    }
+    // Containers that start on this line, in any order of nesting.
+    for (;;) {
+      const quote = blockquoteMarker.exec(rest);
+      if (quote) {
+        containers.push(0);
+        rest = rest.slice(quote[0].length);
+      } else {
+        const item = !thematicBreak.test(rest) && listMarker.exec(rest);
+        if (!item) break;
+        const [prefix, number] = item;
+        const empty = prefix.length === rest.length;
+        // Neither an empty item nor a list from another number than 1 can
+        // interrupt a paragraph.
+        if (paragraph && (empty || (number && Number(number) !== 1))) break;
+        // After five or more spaces the content is indented code, which
+        // starts one column after the marker.
+        const markerEnd = prefix.trimEnd().length;
+        const column =
+          empty || prefix.length - markerEnd > 4
+            ? markerEnd + 1
+            : prefix.length;
+        containers.push(column);
+        rest = rest.slice(column);
+        emptyItem = empty;
+      }
+      paragraph = false;
+    }
+    const opener = fenceOpener.exec(rest)?.[1];
+    if (opener) {
+      fence = opener;
+      paragraph = false;
+      continue;
+    }
+    if (!paragraph && /^ {4}/.test(rest) && rest.trim() !== "") continue;
+    paragraph =
+      rest.trim() !== "" &&
+      !(paragraph && setextUnderline.test(rest)) &&
+      !atxHeading.test(rest) &&
+      !thematicBreak.test(rest);
+    kept.push(line);
   }
   return kept.join("\n");
 }
@@ -491,7 +565,7 @@ function stripFencedCode(text) {
 export function markdownAnchors(text) {
   const anchors = new Set();
   const counts = new Map();
-  const body = stripFencedCode(text);
+  const body = stripCodeBlocks(text);
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
     const slug = match[1]
       .trim()
