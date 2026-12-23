@@ -501,15 +501,27 @@ func TestLogtoCachedTokenIsReusedUntilExpiry(t *testing.T) {
 	if got := s.tokens.Load(); got != 1 {
 		t.Fatalf("token requests = %d, want 1 while the token is valid", got)
 	}
-	// 3600 s lifetime minus the one-minute refresh margin.
-	mu.Lock()
-	now = now.Add(time.Hour - 30*time.Second)
-	mu.Unlock()
+	// The fake token lives 3600 s and the client refreshes one minute early, so
+	// the cutoff is issuance + 59 minutes. Pin both sides of it.
+	setNow := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(d)
+	}
+	cutoff := time.Hour - time.Minute
+	setNow(cutoff - time.Nanosecond)
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1 just before the refresh cutoff", got)
+	}
+	setNow(cutoff)
 	if _, err := l.User(context.Background(), "u1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.tokens.Load(); got != 2 {
-		t.Fatalf("token requests = %d, want 2 after the token entered the refresh margin", got)
+		t.Fatalf("token requests = %d, want 2 exactly at the refresh cutoff", got)
 	}
 }
 
