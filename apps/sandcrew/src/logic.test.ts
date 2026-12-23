@@ -65,6 +65,7 @@ import {
 import {
   base64UrlToBytes,
   browserLabel,
+  browserPushEnvironment,
   bytesToBase64Url,
   type PushEnvironment,
   PushOptInError,
@@ -72,6 +73,7 @@ import {
   PushSupport,
   pushSupport,
   subscribeToPush,
+  subscribeToPushSupport,
 } from "./web-push.ts";
 import { Role } from "@delino/sandcrew-protos/v1/common_pb";
 
@@ -1408,6 +1410,43 @@ describe("web push", () => {
     expect(pushSupport(fakeEnvironment("default", "granted").env)).toBe(
       PushSupport.Available,
     );
+  });
+
+  test("watches the permission through focus and visibility events", () => {
+    let changes = 0;
+    const stop = browserPushEnvironment().watchPermission!(() => changes++);
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(changes).toBe(2);
+    stop();
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(changes).toBe(2);
+  });
+
+  test("subscribes to support changes only in a supporting browser", () => {
+    let watched = 0;
+    let stopped = 0;
+    const watchPermission = () => {
+      watched++;
+      return () => stopped++;
+    };
+    const { env } = fakeEnvironment("default", "granted");
+    subscribeToPushSupport({ ...env, watchPermission }, () => {})();
+    expect(watched).toBe(1);
+    expect(stopped).toBe(1);
+    subscribeToPushSupport(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+        watchPermission,
+      },
+      () => {},
+    )();
+    expect(watched).toBe(1);
+    // A fake without a change source never reports a change.
+    expect(() => subscribeToPushSupport(env, () => {})()).not.toThrow();
   });
 
   test("asks for permission, registers the service worker and subscribes", async () => {
