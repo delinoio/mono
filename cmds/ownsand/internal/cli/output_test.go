@@ -236,21 +236,26 @@ func TestMutationConfirmation(t *testing.T) {
 		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
 		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"
+		shortDiagnostic := "error: " + io.ErrShortWrite.Error() + "\n"
 		const rpcDiagnostic = "error: permission_denied: fixture rejection\n"
 		for _, scenario := range []struct {
 			name, format          string
 			stderrFailures        int
 			failStdout, rejectRPC bool
-			wantCode              int
-			wantStdout            string
-			wantStderrWrites      []string
+			// shortConfirmation makes the first stderr write accept all but its last
+			// byte with a nil error, as an io.Writer must not.
+			shortConfirmation bool
+			wantCode          int
+			wantStdout        string
+			wantStderrWrites  []string
 		}{
-			{"text success", "text", 0, false, false, ExitOK, "", []string{command.confirmation}},
-			{"text confirmation write error", "text", 1, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"text stderr unavailable", "text", 2, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"JSON success", "json", 0, false, false, ExitOK, "{}\n", nil},
-			{"JSON stdout write error", "json", 0, true, false, ExitError, "", []string{writeDiagnostic}},
-			{"RPC rejected", "text", 0, false, true, ExitError, "", []string{rpcDiagnostic}},
+			{"text success", "text", 0, false, false, false, ExitOK, "", []string{command.confirmation}},
+			{"text confirmation write error", "text", 1, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text stderr unavailable", "text", 2, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text confirmation short write", "text", 0, false, false, true, ExitError, "", []string{command.confirmation, shortDiagnostic}},
+			{"JSON success", "json", 0, false, false, false, ExitOK, "{}\n", nil},
+			{"JSON stdout write error", "json", 0, true, false, false, ExitError, "", []string{writeDiagnostic}},
+			{"RPC rejected", "text", 0, false, true, false, ExitError, "", []string{rpcDiagnostic}},
 		} {
 			name := strings.Join(command.args[:2], " ")
 			if strings.Contains(command.wantBody, "\n") {
@@ -287,6 +292,9 @@ func TestMutationConfirmation(t *testing.T) {
 					}
 					if len(stderrWrites) <= scenario.stderrFailures {
 						return 0, errDiskFull
+					}
+					if scenario.shortConfirmation && len(stderrWrites) == 1 {
+						return len(p) - 1, nil
 					}
 					return len(p), nil
 				})
