@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,32 @@ func waitForEnrollmentLockBusy[T any](t *testing.T, busy <-chan struct{}, conten
 		t.Fatalf("contender returned before observing a busy enrollment lock: %+v", result)
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the contender to observe a busy enrollment lock")
+	}
+}
+
+// expiringContext ends with context.DeadlineExceeded when expire is called, so
+// a test chooses the moment at which a lock wait runs out of time instead of
+// racing a wall-clock timeout against the scheduler.
+type expiringContext struct {
+	context.Context
+	expired chan struct{}
+	once    sync.Once
+}
+
+func newExpiringContext(parent context.Context) *expiringContext {
+	return &expiringContext{Context: parent, expired: make(chan struct{})}
+}
+
+func (c *expiringContext) expire() { c.once.Do(func() { close(c.expired) }) }
+
+func (c *expiringContext) Done() <-chan struct{} { return c.expired }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 
@@ -254,11 +281,21 @@ func TestEnrollGivesUpWhileAnotherEnrollmentRuns(t *testing.T) {
 	pubKey := requirePendingKey(t, st)
 
 	st2, client2 := openSecond(t, st, cp)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	_, err := Enroll(ctx, st2, client2, testcp.Token, "host", quietLogger())
-	if !errors.Is(err, store.ErrEnrollmentBusy) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("second enrollment error = %v, want ErrEnrollmentBusy", err)
+	expiring := newExpiringContext(t.Context())
+	ctx, busy := observeEnrollmentLockBusy(expiring)
+	second := enrollAsync(t, ctx, st2, client2)
+	// The contender must fail a real lock attempt before its time runs out; an
+	// early return from an already ended context fails the test here.
+	waitForEnrollmentLockBusy(t, busy, second)
+	expiring.expire()
+	var r enrollResult
+	select {
+	case r = <-second:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the second enrollment to give up")
+	}
+	if r.id != nil || !errors.Is(r.err, store.ErrEnrollmentBusy) || !errors.Is(r.err, context.DeadlineExceeded) {
+		t.Fatalf("second enrollment = (%v, %v), want ErrEnrollmentBusy and DeadlineExceeded", r.id, r.err)
 	}
 	if got := requirePendingKey(t, st); !bytes.Equal(got, pubKey) {
 		t.Fatal("the pending key changed")
