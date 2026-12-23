@@ -223,6 +223,11 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                   const models = asArray<string>(row.Models);
                   const providers = asArray<string>(row.Providers);
                   const grants = [...models, ...providers];
+                  // An omitted (null) list inherits the enclosing scope, but
+                  // an explicit empty list grants nothing.
+                  const grantsNothing = [row.Models, row.Providers].some(
+                    (list) => Array.isArray(list) && list.length === 0,
+                  );
                   const rotation = asRecord(row.Rotation);
                   const hasScheduledRotation = isRotationPending(rotation);
                   const parentRow = row.ParentID
@@ -300,6 +305,8 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td>
                         {state.revoked ? (
                           <span className="caption">—</span>
+                        ) : grantsNothing ? (
+                          <Badge tone={BadgeTone.Warning}>Grants nothing</Badge>
                         ) : grants.length === 0 ? (
                           <Badge>All aliases</Badge>
                         ) : (
