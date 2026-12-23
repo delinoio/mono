@@ -36,6 +36,14 @@ export const systemClock: Clock = {
       // A positive delay is rounded up and kept within MAX_TIMER_DELAY_MS, so
       // a longer wait never wraps to the minimum timer delay.
       const target = performance.now() + Math.max(0, ms);
+      // Observe a dependent signal, not the caller's own listener list. An
+      // earlier abort listener on the caller's signal may call
+      // `stopImmediatePropagation()`, which would skip a later listener there;
+      // a dependent signal made by `AbortSignal.any` is signaled outside that
+      // list. Remove this wrapper when `stopImmediatePropagation()` can no
+      // longer hide an abort from later listeners.
+      const observed =
+        signal === undefined ? undefined : AbortSignal.any([signal]);
       let timer: ReturnType<typeof setTimeout>;
       const arm = () => {
         const delay = Math.min(
@@ -47,7 +55,12 @@ export const systemClock: Clock = {
             arm();
             return;
           }
-          signal?.removeEventListener("abort", onAbort);
+          observed?.removeEventListener("abort", onAbort);
+          // Safety net: reject when the abort event was missed.
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
           resolve();
         }, delay);
       };
@@ -55,7 +68,7 @@ export const systemClock: Clock = {
         clearTimeout(timer);
         reject(signal?.reason);
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      observed?.addEventListener("abort", onAbort, { once: true });
       arm();
     });
   },
