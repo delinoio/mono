@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/pion/stun/v3"
 	"github.com/pion/webrtc/v4"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -635,6 +636,70 @@ func silentSTUN(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	return "stun:" + conn.LocalAddr().String()
+}
+
+// delayedSTUN is a loopback STUN server that holds every Binding response
+// until delay after it received its first request, then answers all pending
+// and later requests at once. The ICE gathering of an offer that uses it as
+// STUN server therefore takes a time that the test chooses, at least delay
+// and far below the 5 second STUN timeout of pion, instead of the fixed
+// timeout that silentSTUN forces. A test that needs setup time to pass, and
+// then needs the session to be live, can pick a short setup and spend the
+// rest of its lifetime budget on the connection that follows.
+func delayedSTUN(t *testing.T, delay time.Duration) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu     sync.Mutex
+		opened time.Time
+		timers []*time.Timer
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			req := &stun.Message{Raw: append([]byte(nil), buf[:n]...)}
+			if req.Decode() != nil || req.Type != stun.BindingRequest {
+				continue
+			}
+			udp, ok := addr.(*net.UDPAddr)
+			if !ok {
+				continue
+			}
+			mu.Lock()
+			if opened.IsZero() {
+				opened = time.Now()
+			}
+			wait := time.Until(opened.Add(delay))
+			timers = append(timers, time.AfterFunc(wait, func() {
+				res, err := stun.Build(stun.NewTransactionIDSetter(req.TransactionID), stun.BindingSuccess,
+					&stun.XORMappedAddress{IP: udp.IP, Port: udp.Port}, stun.Fingerprint)
+				if err != nil {
+					return
+				}
+				_, _ = conn.WriteTo(res.Raw, addr)
+			}))
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		conn.Close()
+		<-done
+		mu.Lock()
+		defer mu.Unlock()
+		for _, timer := range timers {
+			timer.Stop()
+		}
+	})
 	return "stun:" + conn.LocalAddr().String()
 }
 
@@ -1359,17 +1424,31 @@ func TestOfferExpiryFixtureIgnoresPreDeliveryDelay(t *testing.T) {
 }
 
 // The session lifetime includes the time that the agent needs to answer: with
-// a 7 second lifetime and 5 seconds of gathering, the session ends with
-// EXPIRED about 7 seconds after the offer arrived, not 7 seconds after the
+// an 8 second lifetime and 3 seconds of gathering, the session ends with
+// EXPIRED about 8 seconds after the offer arrived, not 8 seconds after the
 // answer. Control case: the answered session still carries an exec and its
 // data channel until then.
+//
+// The gathering time is the gap that separates the two readings of the
+// lifetime, so it only has to exceed the tolerance of the end-time check
+// below. The rest of the lifetime is the budget of the control case, which
+// must connect the peer and start the exec after the answer. A STUN server
+// that answers after a chosen delay keeps the gathering short and
+// deterministic, so that budget is 5 seconds. The earlier fixture used the
+// fixed 5 second STUN timeout of pion with a 7 second lifetime, which left
+// 2 seconds: a loaded runner that needed longer to connect and start the exec
+// saw the session end before the first exec frame.
 func TestSessionLifetimeIncludesSetup(t *testing.T) {
 	t.Parallel()
-	const lifetime = 7 * time.Second
+	const (
+		lifetime  = 8 * time.Second
+		gathering = 3 * time.Second
+	)
 	for _, tc := range offerLifetimeSetters {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
-			dp := newGatheringPlane(w, silentSTUN(t))
+			dp := newGatheringPlane(w, delayedSTUN(t, gathering))
 			ch := newChannel(1)
 			dp.ChannelOpened(ch)
 			run := w.startTimedOffer(t, dp, ch, 0, tc.set(lifetime))
@@ -1382,8 +1461,8 @@ func TestSessionLifetimeIncludesSetup(t *testing.T) {
 			}
 			answer, started := result.answer, result.delivered
 			answered := result.elapsed()
-			if answered < 3*time.Second {
-				t.Fatalf("answered after %v; the test needs a gathering that takes seconds", answered)
+			if answered < gathering {
+				t.Fatalf("answered after %v; the test needs a gathering that takes %v", answered, gathering)
 			}
 			c.accept(answer)
 			c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", "sleep 30")))
@@ -1400,8 +1479,11 @@ func TestSessionLifetimeIncludesSetup(t *testing.T) {
 				}
 				break
 			}
-			// Scheduler tolerance and the bounded end-frame flush.
-			if got := time.Since(started); got < lifetime-500*time.Millisecond || got > lifetime+2*time.Second {
+			// The lower bound is the scheduler tolerance. The upper bound
+			// allows the bounded end-frame flush and scheduler delay, and
+			// stays below the end time of a lifetime that would start at the
+			// answer: the gathering time plus the lifetime after delivery.
+			if got := time.Since(started); got < lifetime-500*time.Millisecond || got > lifetime+gathering-500*time.Millisecond {
 				t.Fatalf("session ended %v after the offer (answered after %v), want about %v", got, answered, lifetime)
 			}
 			c.waitClosed()
