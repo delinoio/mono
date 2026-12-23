@@ -200,14 +200,22 @@ function scanShellDoubleQuoted(text, start, ranges) {
 // Scans shell code. With `closer`, it returns after the end of a command
 // substitution.
 function scanShell(text, start, ranges, closer = null) {
-  let depth = 0;
+  // For each open `(`, whether it opens a substitution, which is a part of
+  // the word around it.
+  const parentheses = [];
   let heredocs = [];
   let index = start;
+  // A position where the word goes on, although the character before it
+  // separates words elsewhere: after an escape or a substitution.
+  let continued = -1;
   while (index < text.length) {
     const char = text[index];
     const startsWord =
-      index === 0 || ShellWordBreakPattern.test(text[index - 1]);
+      index === 0 ||
+      (index !== continued && ShellWordBreakPattern.test(text[index - 1]));
     if (char === "\\") {
+      // A line continuation joins the lines, so it keeps what preceded it.
+      if (text[index + 1] !== "\n" || !startsWord) continued = index + 2;
       index += 2;
     } else if (char === "\n") {
       index += 1;
@@ -226,8 +234,10 @@ function scanShell(text, start, ranges, closer = null) {
     } else if (char === "`") {
       if (closer === "`") return index + 1;
       index = scanShell(text, index + 1, ranges, "`");
+      continued = index;
     } else if (text.startsWith("$((", index)) {
       index = skipArithmetic(text, index + 1);
+      continued = index;
     } else if (startsWord && text.startsWith("((", index)) {
       index = skipArithmetic(text, index);
     } else if (text.startsWith("<<<", index)) {
@@ -237,10 +247,11 @@ function scanShell(text, start, ranges, closer = null) {
       if (heredoc) heredocs.push(heredoc);
       index = heredoc?.end ?? index + 2;
     } else {
-      if (char === "(") depth += 1;
-      else if (char === ")") {
-        if (depth === 0 && closer === ")") return index + 1;
-        depth -= 1;
+      if (char === "(") {
+        parentheses.push(index > 0 && "$<>".includes(text[index - 1]));
+      } else if (char === ")") {
+        if (parentheses.length === 0 && closer === ")") return index + 1;
+        if (parentheses.pop()) continued = index + 1;
       }
       index += 1;
     }

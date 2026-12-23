@@ -158,6 +158,23 @@ test("shell quotes, expansions and here-documents are not comments", () => {
   );
 });
 
+test("a shell hash inside a word is not a comment", () => {
+  assert.deepEqual(
+    reported(
+      "a.sh",
+      "printf '%s\\n' foo\\ #설명",
+      "echo $(echo a)#설명 `echo a`#설명 $((1))#설명 <(true)#설명",
+      "echo foo\\",
+      "#설명",
+      "echo foo \\",
+      "#설명",
+      "(true)#설명",
+      "echo a\\  #설명",
+    ),
+    [6, 7, 8],
+  );
+});
+
 test("a here-document ends at its whole delimiter word", () => {
   for (const [opener, terminator] of [
     ["EOF.json", "EOF.json"],
