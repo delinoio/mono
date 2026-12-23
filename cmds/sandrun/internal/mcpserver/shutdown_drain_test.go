@@ -266,7 +266,15 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	// Admission can succeed without dispatching the worker; fail at this
+	// checkpoint instead of hanging before the shutdown timing starts.
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transfer worker did not start before shutdown")
+	case <-t.Context().Done():
+		t.Fatal("test ended before the transfer worker started")
+	}
 
 	begin := time.Now()
 	f.shutdown("stdin EOF")
