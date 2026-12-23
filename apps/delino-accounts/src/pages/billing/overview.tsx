@@ -545,7 +545,11 @@ function LinkedOrganizationsPreview() {
   );
   const { t } = useI18n();
   const preview = orgs.data?.linkedOrganizations ?? [];
-  if (orgs.isPending || orgs.error || preview.length === 0) return null;
+  // The first read and a loaded empty list show no section, also when a later
+  // refetch of the empty list fails. A retry of a failed first read is pending
+  // again, but it keeps the section and its heading.
+  if (orgs.isPending && orgs.errorUpdateCount === 0) return null;
+  if (orgs.data !== undefined && preview.length === 0) return null;
   const urls = suiteAppUrls();
   return (
     <section className="section" aria-labelledby="overview-orgs-title">
@@ -561,48 +565,58 @@ function LinkedOrganizationsPreview() {
           {t("organizations.manage")} →
         </Link>
       </div>
-      <ul className="list" role="list">
-        {preview.map((org) => {
-          const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
-          return (
-            <li
-              key={`${org.service}/${org.organizationId}`}
-              className="list-row"
-            >
-              <div className="list-title-row">
-                <span className="list-title">
-                  {org.organizationName !== ""
-                    ? org.organizationName
-                    : org.organizationId}
-                </span>
+      <RefetchNotice
+        error={orgs.isRefetchError ? orgs.error : undefined}
+        onRetry={() => void orgs.refetch()}
+      />
+      {orgs.isPending ? (
+        <Loading label={t("organizations.loading")} />
+      ) : orgs.isLoadingError ? (
+        <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
+      ) : (
+        <ul className="list" role="list">
+          {preview.map((org) => {
+            const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
+            return (
+              <li
+                key={`${org.service}/${org.organizationId}`}
+                className="list-row"
+              >
+                <div className="list-title-row">
+                  <span className="list-title">
+                    {org.organizationName !== ""
+                      ? org.organizationName
+                      : org.organizationId}
+                  </span>
+                  {org.service === ServiceId.OWNSAND ? (
+                    <Badge>OwnSand</Badge>
+                  ) : null}
+                  <Badge
+                    variant={
+                      status === BillingStatus.ALLOWED
+                        ? BadgeVariant.Success
+                        : status === BillingStatus.UNSPECIFIED
+                          ? BadgeVariant.Neutral
+                          : BadgeVariant.DangerSubtle
+                    }
+                  >
+                    {t(labels.billingStatus(status))}
+                  </Badge>
+                </div>
                 {org.service === ServiceId.OWNSAND ? (
-                  <Badge>OwnSand</Badge>
+                  <a
+                    href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t("organizations.openInService", { service: "OwnSand" })} →
+                  </a>
                 ) : null}
-                <Badge
-                  variant={
-                    status === BillingStatus.ALLOWED
-                      ? BadgeVariant.Success
-                      : status === BillingStatus.UNSPECIFIED
-                        ? BadgeVariant.Neutral
-                        : BadgeVariant.DangerSubtle
-                  }
-                >
-                  {t(labels.billingStatus(status))}
-                </Badge>
-              </div>
-              {org.service === ServiceId.OWNSAND ? (
-                <a
-                  href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t("organizations.openInService", { service: "OwnSand" })} →
-                </a>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
