@@ -1886,9 +1886,22 @@ func TestAcceptInvitationExpiresDuringDirectoryLookup(t *testing.T) {
 
 	// The invitation is still pending at the early check. The clock then
 	// passes the expiry during the lookup.
-	env.Directory.SetOnUser(func() { env.Clock.Advance(api.InvitationLifetime + time.Second) })
+	// The hook count proves the rejection came after the lookup: the early
+	// pending check rejects with the same status without calling the hook.
+	expiry := env.Clock.Now().Add(api.InvitationLifetime)
+	var lookups atomic.Int32
+	env.Directory.SetOnUser(func() {
+		lookups.Add(1)
+		env.Clock.Advance(api.InvitationLifetime + time.Second)
+	})
 	_, err := accept(invitee, token)
 	env.Directory.SetOnUser(nil)
+	if got := lookups.Load(); got != 1 {
+		t.Fatalf("directory lookups = %d, want 1: the accept was rejected before the lookup or looked up more than once", got)
+	}
+	if !env.Clock.Now().After(expiry) {
+		t.Fatalf("clock %v did not pass the invitation expiry %v", env.Clock.Now(), expiry)
+	}
 	wantCode(t, err, connect.CodeFailedPrecondition)
 
 	gotMembers, gotAccepted, gotAudits := acceptanceRows(t, env, accountID)
