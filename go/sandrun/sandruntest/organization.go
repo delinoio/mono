@@ -155,6 +155,8 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
+	// Open queue watches of the organization end with not_found.
+	s.deleteWatchQueueLocked(orgID)
 	// AddMember treats a present entry as a known organization, so the entry must go too.
 	delete(s.members, orgID)
 	// The organization's API keys go with it, so a key that it issued stops

@@ -101,6 +101,63 @@ function continuationTokens(context: {
   return tokens;
 }
 
+/** The settled error state of a query, with the fetch metadata that marks it. */
+type QueryFailure = Pick<
+  Query["state"],
+  | "status"
+  | "error"
+  | "errorUpdatedAt"
+  | "errorUpdateCount"
+  | "fetchFailureCount"
+  | "fetchFailureReason"
+  | "fetchMeta"
+>;
+
+function captureFailure(query: Query): QueryFailure {
+  const { state } = query;
+  return {
+    status: state.status,
+    error: state.error,
+    errorUpdatedAt: state.errorUpdatedAt,
+    errorUpdateCount: state.errorUpdateCount,
+    fetchFailureCount: state.fetchFailureCount,
+    fetchFailureReason: state.fetchFailureReason,
+    fetchMeta: state.fetchMeta,
+  };
+}
+
+/**
+ * Whether the last "Show more" of a loaded list failed and the list is idle.
+ * A refetch of the loaded pages succeeds without that page and clears the
+ * failure with its retry, so it must not run until the page has loaded.
+ */
+function hasFailedContinuation(query: { state: Query["state"] }): boolean {
+  return (
+    query.state.status === "error" &&
+    query.state.fetchStatus === "idle" &&
+    query.state.data !== undefined &&
+    query.state.fetchMeta?.fetchMore !== undefined
+  );
+}
+
+/**
+ * Lets TanStack Query refetch a list on window focus or on reconnection,
+ * except while a failed continuation waits for its retry. The watched row
+ * changes keep the rows current meanwhile, and a resumed watch reloads them
+ * through `reconcileSessionLists`, which keeps the failure.
+ */
+function refetchWithoutFailedContinuation(query: {
+  state: Query["state"];
+}): boolean {
+  return !hasFailedContinuation(query);
+}
+
+/** Whether the last loaded page names a page that the list does not hold. */
+function hasNextPage(data: unknown): boolean {
+  const pages = (data as SessionPages | undefined)?.pages;
+  return Boolean(pages?.[pages.length - 1]?.nextPageToken);
+}
+
 function createSessionListOptions(
   transport: Transport,
   organizationId: string,
@@ -144,6 +201,9 @@ function createSessionListOptions(
     },
     queryOptions: {
       ...options,
+      // A refetch of the loaded pages would clear a failed Show more.
+      refetchOnWindowFocus: refetchWithoutFailedContinuation,
+      refetchOnReconnect: refetchWithoutFailedContinuation,
       async queryFn(context: Parameters<typeof options.queryFn>[0]) {
         if (snapshot?.signal !== context.signal) {
           const { signal, client, queryKey } = context;
@@ -222,6 +282,10 @@ function createSessionListOptions(
  * invalidation would cancel that fetch and refetch only the cached pages, so
  * the user's click would append nothing. Such a list is invalidated without
  * cancelling and again once its continuation settles, which reloads it then.
+ *
+ * A list whose last "Show more" failed is reloaded too, and keeps the failure:
+ * a successful reload of the loaded pages would make the list look complete
+ * while the page is still missing, and drop the retry for it.
  */
 async function reconcileSessionLists(
   queryClient: QueryClient,
@@ -235,11 +299,17 @@ async function reconcileSessionLists(
       query.state.fetchStatus !== "idle" &&
       query.state.fetchMeta?.fetchMore !== undefined,
   );
+  const failed = cache
+    .findAll({ queryKey, predicate })
+    .filter(hasFailedContinuation);
   const rest = (query: Query) =>
-    predicate(query) && !continuing.includes(query);
+    predicate(query) && !continuing.includes(query) && !failed.includes(query);
   const pending = [
     queryClient.invalidateQueries({ queryKey, predicate: rest }),
   ];
+  for (const query of failed) {
+    pending.push(reloadKeepingFailedContinuation(queryClient, queryKey, query));
+  }
   for (const query of continuing) {
     pending.push(
       queryClient.invalidateQueries(
@@ -258,6 +328,36 @@ async function reconcileSessionLists(
     );
   }
   await Promise.all(pending);
+}
+
+/**
+ * Reloads the loaded pages of a list whose last "Show more" failed, then puts
+ * the failure back: the reload starts at the first page, so it succeeds
+ * without the page that failed. The retry then requests the next page token
+ * of the reloaded pages. A reload that fails keeps its own error, and a list
+ * whose reloaded last page has no next token is complete, so neither gets the
+ * old failure.
+ *
+ * Remove this when TanStack Query keeps a forward-page error through a
+ * refetch of the loaded pages.
+ */
+async function reloadKeepingFailedContinuation(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  query: Query,
+): Promise<void> {
+  const failure = captureFailure(query);
+  await queryClient.invalidateQueries({
+    queryKey,
+    predicate: (other) => other === query,
+  });
+  if (
+    query.state.status === "success" &&
+    query.state.fetchStatus === "idle" &&
+    hasNextPage(query.state.data)
+  ) {
+    query.setState(failure);
+  }
 }
 
 /**
@@ -292,15 +392,7 @@ function patchSessionLists(
     .map((query) => ({
       query,
       data: query.state.data,
-      failure: {
-        status: query.state.status,
-        error: query.state.error,
-        errorUpdatedAt: query.state.errorUpdatedAt,
-        errorUpdateCount: query.state.errorUpdateCount,
-        fetchFailureCount: query.state.fetchFailureCount,
-        fetchFailureReason: query.state.fetchFailureReason,
-        fetchMeta: query.state.fetchMeta,
-      },
+      failure: captureFailure(query),
     }));
   queryClient.setQueriesData<SessionPages>({ queryKey }, (data) => {
     const result = updateSessionPages(data, sessionId, next);

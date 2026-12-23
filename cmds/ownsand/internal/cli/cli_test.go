@@ -1659,6 +1659,21 @@ func TestFileReadInvalidGuestPathBeforeSettingUpDestination(t *testing.T) {
 	}
 }
 
+// TestFileReadShortStdoutWriteExitsWithError checks that a stdout that
+// accepts fewer bytes than offered, without an error, fails the raw output.
+func TestFileReadShortStdoutWriteExitsWithError(t *testing.T) {
+	r := newRunner(t)
+	r.f.files["/tmp/x"] = []byte("file contents")
+	stdout := outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
+	var stderr bytes.Buffer
+	if code := r.runWriters(stdout, &stderr, "file", "read", r.f.sb, "/tmp/x"); code != ExitError {
+		t.Errorf("exit %d, want %d", code, ExitError)
+	}
+	if got := stderr.String(); !strings.Contains(got, io.ErrShortWrite.Error()) {
+		t.Errorf("stderr %q, want the short write error", got)
+	}
+}
+
 // TestFileGuestPathValidatedBeforeCredentials checks that file read and file
 // write reject a relative guest path with the same usage error whether or not
 // credentials exist, and before any API call or local file access.

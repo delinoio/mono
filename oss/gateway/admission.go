@@ -72,11 +72,16 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if err != nil {
 			return err
 		}
-		d.access = a
 		sp := s.space(a.Workspace)
 		cfg := sp.Config
-		d.cfg, d.epoch = cfg, sp.Epoch
 		q := op.original
+		// Return before d.access is set, so that this invalid request records
+		// no denied trace and no resource error replaces invalid_request.
+		if missingDefaultAlias(cfg, q) {
+			return errInvalid
+		}
+		d.access = a
+		d.cfg, d.epoch = cfg, sp.Epoch
 		if !shadowAllowed(ctx, cfg, a, q.Model) {
 			return errDenied
 		}

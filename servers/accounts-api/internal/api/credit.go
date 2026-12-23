@@ -196,7 +196,7 @@ func (h *CreditHandler) GetSubscription(ctx context.Context, req *connect.Reques
 func (h *CreditHandler) StartSubscription(ctx context.Context, req *connect.Request[accountsv1.StartSubscriptionRequest]) (*connect.Response[accountsv1.StartSubscriptionResponse], error) {
 	resp := &accountsv1.StartSubscriptionResponse{}
 	err := h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		txnID, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID)
+		txnID, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID, now)
 		if err != nil {
 			return err
 		}
@@ -221,7 +221,7 @@ func (h *CreditHandler) StartSubscription(ctx context.Context, req *connect.Requ
 func (h *CreditHandler) CancelSubscription(ctx context.Context, req *connect.Request[accountsv1.CancelSubscriptionRequest]) (*connect.Response[accountsv1.CancelSubscriptionResponse], error) {
 	resp := &accountsv1.CancelSubscriptionResponse{}
 	err := h.change(ctx, "cancel_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		sub, changed, err := h.billing.CancelSubscription(ctx, tx, observations, accountID)
+		sub, changed, err := h.billing.CancelSubscription(ctx, tx, observations, accountID, now)
 		if err != nil {
 			return err
 		}
@@ -241,7 +241,7 @@ func (h *CreditHandler) CancelSubscription(ctx context.Context, req *connect.Req
 func (h *CreditHandler) ResumeSubscription(ctx context.Context, req *connect.Request[accountsv1.ResumeSubscriptionRequest]) (*connect.Response[accountsv1.ResumeSubscriptionResponse], error) {
 	resp := &accountsv1.ResumeSubscriptionResponse{}
 	err := h.change(ctx, "resume_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		sub, changed, err := h.billing.ResumeSubscription(ctx, tx, observations, accountID)
+		sub, changed, err := h.billing.ResumeSubscription(ctx, tx, observations, accountID, now)
 		if err != nil {
 			return err
 		}

@@ -405,6 +405,70 @@ func TestLedgerDeductionWorkersStallAfterRelease(t *testing.T) {
 	}
 }
 
+// TestOverlappingAdjustmentStallAfterRelease stalls the overlapping deliveries
+// after the staged purchase lock checkpoint: a second dedicated connection
+// holds an ACCESS EXCLUSIVE lock on credit_grants, which the first delivery
+// that gets the purchase lock queries next. The group wait must fail with its
+// own timeout that names the phase, the workers must return while that lock is
+// still held (the worker context reaches the request, the transaction control
+// and the blocked SQL), and cleanup must join them without errors.
+func TestOverlappingAdjustmentStallAfterRelease(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	const deliveries = 4
+	f.requirePoolCapacity(deliveries)
+	acct := f.account()
+	const txn = "txn_stall"
+	pay := purchase(txn, acct, LedgerSubscriptionCredit, 1000)
+	refund := paddletest.Adjustment("adj_stall", "refund", "approved", txn, 300)
+	// The budget covers the observations below, which take milliseconds; it
+	// is long enough for a starved runner and short enough to keep the test
+	// quick.
+	const budget = 10 * time.Second
+
+	releasePurchase := f.holdLockOnDedicatedConn(
+		`SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, txn)
+	releaseGrants := f.holdLockOnDedicatedConn(`LOCK TABLE credit_grants IN ACCESS EXCLUSIVE MODE`)
+	fake := &fakeGroupT{}
+	var workers *workerGroup[int]
+	message := fake.runUntilFatal(func() {
+		workers = f.startDeliveryWorkers(fake, []signedDelivery{
+			f.signDelivery(paddle.EventAdjustmentCreated, refund),
+			f.signDelivery(paddle.EventAdjustmentUpdated, refund),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+		}, budget, func() {
+			releasePurchase()
+			releaseGrants()
+		})
+		f.waitForLockWaiters(deliveries)
+		releasePurchase()
+		// A delivery passed the purchase lock and waits at the grants query.
+		f.waitForRelationLockWait("credit_grants")
+		workers.wait(fake, "overlapping deliveries after releasing the purchase lock while credit_grants is locked")
+	})
+	if !strings.Contains(message, "overlapping deliveries after releasing the purchase lock while credit_grants is locked") ||
+		!strings.Contains(message, "worker budget") {
+		t.Fatalf("fixture failure %q does not report the worker timeout and its phase", message)
+	}
+	// The grants lock is still held: only the worker context ended the workers.
+	select {
+	case <-workers.done:
+	case <-time.After(workerResultTimeout):
+		t.Fatal("workers did not return while the credit_grants lock was held")
+	}
+	for range deliveries {
+		if code := <-workers.results; code == http.StatusOK {
+			t.Fatalf("a delivery succeeded while the credit_grants lock was held, status %d", code)
+		}
+	}
+	// Cleanup runs before the fixture closes the pool and drops the database.
+	fake.runCleanups()
+	if len(fake.errs) != 0 {
+		t.Fatalf("cleanup reported %v", fake.errs)
+	}
+}
+
 // TestLedgerDeductionWorkersJoinAfterObserverFailure fails the observer after a
 // worker reached the staged row lock. Cleanup alone must cancel the workers
 // before it releases the staged lock, and it must return only after every

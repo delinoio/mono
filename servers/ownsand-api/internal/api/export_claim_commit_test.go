@@ -47,11 +47,14 @@ type transactionCommitFault struct {
 	deliverReply bool
 	commitError  bool
 	matches      func(string) bool
-	triggered    atomic.Bool
-	intercepted  chan struct{}
-	outcome      chan string
-	gate         chan struct{}
-	release      func()
+	// statement, when set, fails the first matching statement itself instead
+	// of the COMMIT of its transaction.
+	statement   statementFault
+	triggered   atomic.Bool
+	intercepted chan struct{}
+	outcome     chan string
+	gate        chan struct{}
+	release     func()
 
 	// recovery injects a fault into the read-only recovery transaction of an
 	// organization mutation (see armRecovery). It stays off until armed, so
@@ -65,6 +68,19 @@ type transactionCommitFault struct {
 	recoveryHits       atomic.Int32
 	recoveryAuditReads atomic.Int32
 }
+
+// statementFault names the fault that the proxy injects into a matching
+// statement before COMMIT. The statement never reaches PostgreSQL.
+type statementFault int
+
+const (
+	statementFaultNone statementFault = iota
+	// statementFaultDrop closes the connection when the statement is bound.
+	statementFaultDrop
+	// statementFaultHold never answers the statement, so only the end of the
+	// request context ends it.
+	statementFaultHold
+)
 
 // recoveryFault names the fault that the proxy injects into the recovery
 // transaction of organizationMutationCommitted.
@@ -302,6 +318,20 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 				if f.recoveryFires(recoveryFaultScanError) {
 					scanFault.Store(true)
 				}
+			}
+			if f.statement != statementFaultNone && f.matches(statements[name]) && f.triggered.CompareAndSwap(false, true) {
+				close(f.intercepted)
+				if f.statement == statementFaultHold {
+					// Discard the rest until the API gives the connection up,
+					// which it announces with Terminate.
+					for {
+						next, err := postgresPacket(client, false)
+						if err != nil || next[0] == 'X' {
+							break
+						}
+					}
+				}
+				return
 			}
 			if f.matches(statements[name]) {
 				claim = true

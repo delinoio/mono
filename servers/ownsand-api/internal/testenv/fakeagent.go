@@ -941,7 +941,9 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 }
 
 // defaultAnswerOn is DefaultAnswer for a command that ch received: the signed
-// URL request of an export goes out on ch, and is dropped once ch closed.
+// URL request of an export goes out on ch, and is dropped once ch closed. The
+// wait for the grant also ends when ch closes, because no grant can arrive on
+// it any more.
 func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 	switch c := cmd.GetCommand().(type) {
 	case *ownsandv1.AgentCommand_CreateSandbox:
@@ -989,7 +991,7 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		env, err := a.waitForEnvelope(0, "signed URL grant", func(env *ownsandv1.AgentEnvelope) bool {
 			grant := env.GetSignedUrlGrant()
 			return grant != nil && grant.GetRequestId() == reqID
-		}, nil)
+		}, ch.closed)
 		if err != nil {
 			return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{
 				Code: ownsandv1.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, Message: "timed out waiting for signed URL grant",
