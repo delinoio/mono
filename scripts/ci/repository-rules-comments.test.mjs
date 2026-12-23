@@ -158,6 +158,29 @@ test("shell quotes, expansions and here-documents are not comments", () => {
   );
 });
 
+test("a here-document ends at its whole delimiter word", () => {
+  for (const [opener, terminator] of [
+    ["EOF.json", "EOF.json"],
+    ['"EOF".json', "EOF.json"],
+    ["'END OF'.x", "END OF.x"],
+    ["E\\OF", "EOF"],
+    ["!", "!"],
+  ]) {
+    assert.deepEqual(
+      reported(
+        "a.sh",
+        `cat <<${opener} >out`,
+        "# 설명",
+        terminator,
+        "echo ok # 설명",
+      ),
+      [4],
+      opener,
+    );
+  }
+  assert.deepEqual(reported("a.sh", "values[1<<2]=x", "# 설명"), [2]);
+});
+
 test("JSX text is not code, and comments inside JSX are comments", () => {
   assert.deepEqual(
     reported(

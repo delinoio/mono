@@ -130,9 +130,34 @@ function scanPlain(text, language, ranges) {
 
 // Shell.
 
-const HeredocPattern =
-  /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z_][\w-]*))/y;
+// `<<`, the optional `-` and the blanks before the delimiter word.
+const HeredocPattern = /<<(-?)[ \t]*/y;
+// One part of a delimiter word: quoted, escaped or plain characters. The word
+// ends at a blank or an operator.
+const DelimiterPartPattern =
+  /'([^'\n]*)'|"((?:\\.|[^"\\\n])*)"|\\(.)|([^\s;&|()<>'"\\]+)/y;
 const ShellWordBreakPattern = /[\s;&|()<>`]/;
+
+// Reads the here-document opener at `start`. The terminator line is the whole
+// delimiter word without its quotes and escapes.
+function readHeredoc(text, start) {
+  const opener = matchAt(HeredocPattern, text, start);
+  const wordStart = start + opener[0].length;
+  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`.
+  if (/[\d=]/.test(text[wordStart] ?? "")) return null;
+  let delimiter = null;
+  let end = wordStart;
+  let part;
+  while ((part = matchAt(DelimiterPartPattern, text, end))) {
+    const [matched, single, double, escaped, plain] = part;
+    delimiter =
+      (delimiter ?? "") +
+      (single ?? double?.replace(/\\([$`"\\])/g, "$1") ?? escaped ?? plain);
+    end += matched.length;
+  }
+  if (delimiter === null) return null;
+  return { stripTabs: opener[1] === "-", delimiter, end };
+}
 
 function skipHeredoc(text, start, { stripTabs, delimiter }) {
   let index = start;
@@ -208,14 +233,9 @@ function scanShell(text, start, ranges, closer = null) {
     } else if (text.startsWith("<<<", index)) {
       index += 3;
     } else if (text.startsWith("<<", index)) {
-      const heredoc = matchAt(HeredocPattern, text, index);
-      if (heredoc) {
-        heredocs.push({
-          stripTabs: heredoc[1] === "-",
-          delimiter: heredoc[2] ?? heredoc[3] ?? heredoc[4],
-        });
-      }
-      index += heredoc ? heredoc[0].length : 2;
+      const heredoc = readHeredoc(text, index);
+      if (heredoc) heredocs.push(heredoc);
+      index = heredoc?.end ?? index + 2;
     } else {
       if (char === "(") depth += 1;
       else if (char === ")") {
