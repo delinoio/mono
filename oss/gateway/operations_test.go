@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/keys"
 	"github.com/delinoio/mono/oss/gateway/native"
+	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/secrets"
 	"github.com/delinoio/mono/oss/gateway/store"
 	"github.com/jackc/pgx/v5"
@@ -161,5 +164,101 @@ func TestOperationModelSync(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Plain HTTP base URLs that registration accepts must also reach the model index.
+func TestLocalhostProviderSyncAndProbe(t *testing.T) {
+	g, person, _ := operationTestDB(t)
+	ctx := t.Context()
+	ws := person.Workspace
+	var failing atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failing.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"llama3"}]}`)
+	}))
+	defer server.Close()
+	p := provider{Name: "peer", BaseURL: strings.Replace(server.URL, "127.0.0.1", "localhost", 1), Operations: []string{"/v1/models"}}
+	if !validProvider(p) {
+		t.Fatal("registration rejected", p.BaseURL)
+	}
+	candidate := routing.Candidate{Namespace: ws, Provider: "peer", Model: "llama3", Account: "peer/"}
+	if err := g.db.Update(ctx, func(s *state) error {
+		sp := s.space(ws)
+		sp.Config.Providers = map[string]provider{"peer": p}
+		sp.Config.Aliases = map[string]alias{"a": {Name: "a", Routes: []route{{Model: "llama3", Provider: "peer"}}}}
+		sp.Config.Health.ProbeInterval = time.Nanosecond
+		for range 3 {
+			s.Routing.Observe(candidate, routing.Failure, 0, time.Now(), sp.Config.Health)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// check reports the route's health and whether planning still denies it.
+	check := func(unhealthy bool) {
+		t.Helper()
+		if err := g.db.View(ctx, func(s *state) error {
+			if got := s.Routing.Health(candidate).Unhealthy; got != unhealthy {
+				t.Fatalf("unhealthy = %v", got)
+			}
+			req := routing.Request{Workspace: ws, Key: "probe", IP: "127.0.0.1", Model: "a"}
+			route := routing.Alias{Workspace: ws, Name: "a", Candidates: []routing.Candidate{candidate}}
+			_, err := s.Routing.Plan(req, route, []routing.Policy{s.space(ws).Config.Policy.Access}, time.Now())
+			if (err != nil) != unhealthy {
+				t.Fatal("plan", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+	for range 3 {
+		if err := g.probe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+	}
+	raw := json.RawMessage(`{"Provider":"peer"}`)
+	if _, err := g.operation(ctx, person.Actor, ws, "model.sync", raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.db.View(ctx, func(s *state) error {
+		if m, ok := s.Catalog.Lookup(ws, "peer", "llama3"); !ok || m.Stale || s.Catalog.Workspaces[ws]["peer"].Status.Failed {
+			return errors.New("model index was not synchronized")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failing.Store(true)
+	if _, err := g.operation(ctx, person.Actor, ws, "model.sync", raw); !errors.Is(err, catalog.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := g.probe(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+}
+
+func TestRegistrationAndModelIndexAcceptSameHosts(t *testing.T) {
+	client := &http.Client{Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		return nil, errors.New("no network in this test")
+	}}}
+	for _, baseURL := range []string{
+		"https://example.com", "https://localhost:1", "http://localhost", "http://localhost:1", "http://127.0.0.1:1", "http://127.1.2.3", "http://[::1]:1",
+		"http://example.com", "http://localhost.example.com", "http://LOCALHOST", "http://0.0.0.0", "http://10.0.0.1", "http://192.0.2.1", "http://[2001:db8::1]", "ftp://localhost",
+	} {
+		_, err := catalog.Fetch(t.Context(), client, baseURL, "")
+		registered := validProvider(provider{Name: "peer", BaseURL: baseURL})
+		if fetched := !errors.Is(err, catalog.ErrInvalid); fetched != registered {
+			t.Errorf("%s: registration accepts %v, model index accepts %v", baseURL, registered, fetched)
+		}
 	}
 }
