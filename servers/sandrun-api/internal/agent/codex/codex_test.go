@@ -130,8 +130,11 @@ func TestValidWorkspace(t *testing.T) {
 	}
 }
 
-// TestNodeChecksums fails until the checksum table matches the pinned
-// Node.js version (Renovate updates the version only).
+// TestNodeChecksums checks only that nodeChecksumsVersion equals NodeVersion,
+// that NodeVersion starts with "24." and that each of the four digests in
+// nodeSHA256 has 64 characters. It does not compare the digest values with
+// SHASUMS256.txt. Renovate updates the version only, so copy the four .tar.gz
+// digests from that file into nodeSHA256 and set nodeChecksumsVersion.
 func TestNodeChecksums(t *testing.T) {
 	if nodeChecksumsVersion != NodeVersion {
 		t.Fatalf("nodeSHA256 is for %s, NodeVersion is %s: copy the four .tar.gz sums from SHASUMS256.txt", nodeChecksumsVersion, NodeVersion)

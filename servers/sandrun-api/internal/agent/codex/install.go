@@ -22,9 +22,12 @@ const CodexVersion = "0.173.0-alpha.4"
 
 // NodeVersion is the pinned Node.js 24 LTS version that SandRun installs
 // when a guest has no Node.js 16 or later (`engines.node` of
-// @openai/codex). Renovate updates it within the 24 line; the checksums
-// below must be updated in the same change (TestNodeChecksums fails until
-// they are).
+// @openai/codex). Renovate updates the version only, within the 24 line. In
+// the same change, copy the four .tar.gz digests from the release's
+// SHASUMS256.txt into nodeSHA256 and set nodeChecksumsVersion.
+// TestNodeChecksums checks only that nodeChecksumsVersion equals NodeVersion,
+// that NodeVersion starts with "24." and that each of the four digests has 64
+// characters. It does not compare the digest values with SHASUMS256.txt.
 //
 // renovate: datasource=node-version depName=node
 const NodeVersion = "24.22.3"
