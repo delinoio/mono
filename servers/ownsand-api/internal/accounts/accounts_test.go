@@ -109,16 +109,29 @@ func (s *tokenServer) setGate(block, entered chan struct{}) {
 	s.mu.Unlock()
 }
 
+// tokenPath is the path of the fake token endpoint below the server URL.
+const tokenPath = "/oidc/token"
+
 func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The server listens on an ephemeral loopback port that other test
+	// binaries of the same `go test ./...` run can also reach, and a port that
+	// an earlier process released can still receive its stale requests. Count
+	// and validate only the token request that the token source sends: a
+	// stray request must not shift the "token-N" numbering, which the tests
+	// match against, nor fail the test through the request check below.
+	if r.Method != http.MethodPost || r.URL.Path != tokenPath {
+		http.NotFound(w, r)
+		return
+	}
 	n := s.calls.Add(1)
 	cfg := s.snapshot()
 	if err := r.ParseForm(); err != nil {
 		s.t.Errorf("parse form: %v", err)
 	}
 	id, secret, ok := r.BasicAuth()
-	if r.Method != http.MethodPost || !ok || id != "client%2Fid" || secret != "s%26cret" ||
+	if !ok || id != "client%2Fid" || secret != "s%26cret" ||
 		r.PostForm.Get("grant_type") != "client_credentials" || r.PostForm.Get("resource") != Resource || r.PostForm.Get("scope") != ScopeReportUsage {
-		s.t.Errorf("token request: %s %v %q %q %v", r.Method, ok, id, secret, r.PostForm)
+		s.t.Errorf("token request: %v %q %q %v", ok, id, secret, r.PostForm)
 	}
 	if cfg.block != nil {
 		select {
@@ -145,11 +158,52 @@ func (s *tokenServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func newSource(t *testing.T, ts *tokenServer, c *clock) *TokenSource {
+	src, _ := newSourceAt(t, ts, c)
+	return src
+}
+
+// newSourceAt is newSource that also returns the base URL of the fake token
+// server.
+func newSourceAt(t *testing.T, ts *tokenServer, c *clock) (*TokenSource, string) {
 	srv := httptest.NewServer(ts)
 	t.Cleanup(srv.Close)
 	// Runs before srv.Close, so a failed test never hangs on a held request.
 	t.Cleanup(ts.release)
-	return NewTokenSource(TokenConfig{Endpoint: srv.URL + "/oidc/token", ClientID: "client/id", ClientSecret: "s&cret", HTTPClient: srv.Client(), Now: c.Now})
+	return NewTokenSource(TokenConfig{Endpoint: srv.URL + tokenPath, ClientID: "client/id", ClientSecret: "s&cret", HTTPClient: srv.Client(), Now: c.Now}), srv.URL
+}
+
+// TestTokenServerIgnoresStrayRequests pins the fixture against traffic that is
+// not a token request. A stray GET once took the "token-1" slot of a fixture,
+// so the usage calls received "token-2", never matched the gated token, and
+// the test timed out waiting for them to arrive.
+func TestTokenServerIgnoresStrayRequests(t *testing.T) {
+	ts := &tokenServer{t: t, expires: 3600}
+	src, base := newSourceAt(t, ts, &clock{now: time.Now()})
+	for _, stray := range []struct{ method, path string }{
+		{http.MethodGet, tokenPath},
+		{http.MethodGet, "/"},
+		{http.MethodPost, "/"},
+		{http.MethodHead, tokenPath},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), stray.method, base+stray.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", stray.method, stray.path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s %s: status %d, want %d", stray.method, stray.path, resp.StatusCode, http.StatusNotFound)
+		}
+	}
+	if got := ts.calls.Load(); got != 0 {
+		t.Fatalf("stray requests were counted as %d token requests", got)
+	}
+	if tok, err := src.Token(t.Context()); err != nil || tok != "token-1" {
+		t.Fatalf("first token = %q, %v, want token-1", tok, err)
+	}
 }
 
 func TestTokenServerReleasesRequestsWithFullArrivalChannel(t *testing.T) {
@@ -183,7 +237,7 @@ func TestTokenServerReleasesRequestsWithFullArrivalChannel(t *testing.T) {
 	})
 
 	src := NewTokenSource(TokenConfig{
-		Endpoint:     srv.URL + "/oidc/token",
+		Endpoint:     srv.URL + tokenPath,
 		ClientID:     "client/id",
 		ClientSecret: "s&cret",
 		HTTPClient:   srv.Client(),
