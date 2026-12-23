@@ -2215,14 +2215,21 @@ func TestEnrollRetriesAfterOriginWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A directory at agent.json makes the atomic rename fail.
+	// A directory at agent.json makes the completion write fail. It appears
+	// during the Enroll call, because an unreadable agent.json that exists
+	// before the call ends enrollment earlier (see
+	// TestEnrollRejectsUnreadableAgentStateBeforeRPC).
 	blocker := st.Path(store.AgentFile)
-	if err := os.MkdirAll(filepath.Join(blocker, "keep"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	realAgent := client.Agent
+	client.Agent = lateReplyAgent{realAgent, func(context.Context) {
+		if err := os.MkdirAll(filepath.Join(blocker, "keep"), 0o700); err != nil {
+			t.Error(err)
+		}
+	}}
 	if _, err := Enroll(context.Background(), st, client, testcp.Token, "host", quietLogger()); err == nil {
 		t.Fatal("enroll succeeded with a blocked agent.json")
 	}
+	client.Agent = realAgent
 	pending, err := st.LoadIdentity()
 	if err != nil {
 		t.Fatal(err)

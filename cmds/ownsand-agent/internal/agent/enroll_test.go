@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -580,5 +581,73 @@ func TestEnrollRejectsReplyWithoutOrganizationID(t *testing.T) {
 	}
 	if state.APIURL != client.APIURL {
 		t.Fatalf("APIURL = %q, want %q", state.APIURL, client.APIURL)
+	}
+}
+
+// TestEnrollRejectsUnreadableAgentStateBeforeRPC checks that an existing
+// agent.json that cannot be read ends enrollment with an error that names the
+// file, before the key write and before any Enroll call.
+func TestEnrollRejectsUnreadableAgentStateBeforeRPC(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write func(t *testing.T, path string)
+	}{
+		{"invalid JSON", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"top-level null", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"directory", func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp, st, client := newEnrollFixture(t)
+			tc.write(t, st.Path(store.AgentFile))
+
+			_, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+			if err == nil || !strings.Contains(err.Error(), store.AgentFile) {
+				t.Fatalf("enroll error = %v, want an error naming %s", err, store.AgentFile)
+			}
+			if keys := cp.EnrollPublicKeys(); len(keys) != 0 {
+				t.Fatalf("Enroll calls = %d, want 0", len(keys))
+			}
+			if _, err := st.LoadIdentity(); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("identity after failed enroll: %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+// TestEnrollAllowsAbsentOrEmptyAgentState is the control: no agent.json and an
+// empty object both enroll.
+func TestEnrollAllowsAbsentOrEmptyAgentState(t *testing.T) {
+	for _, content := range []string{"", "{}"} {
+		t.Run("content="+content, func(t *testing.T) {
+			cp, st, client := newEnrollFixture(t)
+			if content != "" {
+				if err := os.WriteFile(st.Path(store.AgentFile), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.DeviceID == "" || len(cp.EnrollPublicKeys()) != 1 {
+				t.Fatalf("identity %+v, calls %d", id, len(cp.EnrollPublicKeys()))
+			}
+			state, err := st.LoadAgent()
+			if err != nil || state.APIURL != client.APIURL {
+				t.Fatalf("agent state %+v, err %v", state, err)
+			}
+		})
 	}
 }

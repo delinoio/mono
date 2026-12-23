@@ -74,6 +74,15 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		logger.Info("finished a confirmed device removal before enrollment")
 	}
 
+	// The completion write at the end of enrollment reads agent.json. An
+	// existing record that cannot be read would fail it after the control
+	// plane spent the one-time token, so report it before any key write or
+	// call. An absent record is the first-enrollment path.
+	if _, err := st.LoadAgent(); err != nil && !errors.Is(err, store.ErrNotFound) {
+		logger.Error("saved agent state is unreadable", "file", store.AgentFile, "error", err)
+		return nil, fmt.Errorf("agent: enroll: read %s: %w", store.AgentFile, err)
+	}
+
 	id, err := st.LoadIdentity()
 	switch {
 	case err == nil && id.DeviceID != "":
