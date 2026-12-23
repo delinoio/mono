@@ -59,12 +59,13 @@ type Options struct {
 	// Context signals the shutdown of the bridge. A stdout write that is
 	// still blocked StdoutGrace after Context ends is abandoned together
 	// with every later stdout line, so a full pipe that nobody reads cannot
-	// hold the shutdown. The log file keeps every event. Defaults to a
-	// context that never ends: a blocked stdout then holds the writer, as
-	// backpressure.
+	// hold the shutdown. The log file keeps every event, and a blocked
+	// stdout never holds Sync or Close. Defaults to a context that never
+	// ends: a blocked stdout then holds the writer, as backpressure.
 	Context context.Context
 	// StdoutGrace is the time that a stdout write may take after Context
-	// ended before it is abandoned. Defaults to DefaultStdoutGrace.
+	// ended (or after Close) before it is abandoned. Defaults to
+	// DefaultStdoutGrace.
 	StdoutGrace time.Duration
 	Logger      *slog.Logger
 	// Now returns the event time. Defaults to time.Now.
@@ -76,9 +77,31 @@ type Options struct {
 	RetryDelay time.Duration
 }
 
+// stdoutLine is one line for stdout, prepared while mu was held.
+type stdoutLine struct {
+	data []byte
+	// logEndOffset is the log end offset at the time of the line, for logs.
+	logEndOffset uint64
+}
+
 // Log is the event writer of one bridge process.
+//
+// Two locks keep file durability independent of stdout backpressure. Lock
+// order: outMu, then mu. A method that holds only mu never waits for stdout.
+//
+//   - outMu orders stdout output. Append and WriteStdoutOnly hold it from the
+//     start of the log write until the stdout write is done or abandoned, so
+//     stdout lines keep the order of the log and a line reaches stdout after
+//     it reached the log file.
+//   - mu guards the file, the sequence, the offset and the state flags. Append
+//     holds it for the log write only. Sync and Close take mu alone, so the
+//     periodic sync is never held by a stdout reader.
 type Log struct {
 	opts Options
+
+	outMu sync.Mutex
+	// stdoutAbandoned is guarded by outMu.
+	stdoutAbandoned bool
 
 	mu       sync.Mutex
 	file     File
@@ -88,14 +111,16 @@ type Log struct {
 	dirty    bool
 	failed   bool
 	sealed   bool // local to this bridge process
+	closed   bool // the file is closed
+	closeErr error
 
 	// stdoutLines hands lines to the goroutine that writes stdout, so a write
 	// that never returns can be abandoned at shutdown. At most one line is in
 	// flight: writeStdout waits for stdoutDone, or abandons the writer.
-	stdoutLines     chan []byte
-	stdoutDone      chan error
-	stdoutAbandoned bool
-	closed          bool
+	// stdoutQuit ends the goroutine when Close closes it.
+	stdoutLines chan []byte
+	stdoutDone  chan error
+	stdoutQuit  chan struct{}
 }
 
 // Open opens or creates the log at path. It reads the existing lines to
@@ -137,7 +162,8 @@ func Open(path string, opts Options) (*Log, error) {
 	l.file = file
 	l.stdoutLines = make(chan []byte, 1)
 	l.stdoutDone = make(chan error, 1)
-	go l.writeStdoutLines(opts.Stdout, l.stdoutLines, l.stdoutDone)
+	l.stdoutQuit = make(chan struct{})
+	go l.writeStdoutLines(opts.Stdout, l.stdoutLines, l.stdoutDone, l.stdoutQuit)
 	if !terminated {
 		// A crash left a last line without a newline: a partial event, or
 		// a complete one whose newline is missing. Terminate it, so the next
@@ -227,13 +253,25 @@ func (l *Log) LastSequence() uint64 {
 // the log.
 // After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
+	l.outMu.Lock()
+	defer l.outMu.Unlock()
+	out, err := l.appendToFile(event)
+	// The stdout write runs without mu, so a stdout reader that does not read
+	// cannot hold Sync or Close. A failure diagnostic is in out, too.
+	l.writeStdout(out)
+	return err
+}
+
+// appendToFile writes event to the log file. It returns the line for stdout
+// (the event line, or the failure diagnostic) and the error of Append.
+func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sealed {
-		return nil
+		return stdoutLine{}, nil
 	}
 	if l.failed {
-		return ErrWriteFailed
+		return stdoutLine{}, ErrWriteFailed
 	}
 	event.Sequence = l.sequence + 1
 	event.Time = timestamppb.New(l.opts.Now())
@@ -246,7 +284,7 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 		event.LogEndOffset = offset
 		var err error
 		if line, err = encode(event); err != nil {
-			return fmt.Errorf("%w: %w", ErrEncode, err)
+			return stdoutLine{}, fmt.Errorf("%w: %w", ErrEncode, err)
 		}
 		next := l.offset + uint64(len(line))
 		if next == offset {
@@ -255,13 +293,12 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 		offset = next
 	}
 	if event.LogEndOffset != l.offset+uint64(len(line)) {
-		return errors.New("eventlog: log end offset does not converge")
+		return stdoutLine{}, errors.New("eventlog: log end offset does not converge")
 	}
 	if err := l.writeWithRetries(line); err != nil {
 		l.failed = true
 		l.opts.Logger.Error("event log write failed", "sequence", event.Sequence, "error", err)
-		l.writeStdout(l.failureEvent())
-		return ErrWriteFailed
+		return stdoutLine{data: l.failureEvent(), logEndOffset: l.offset}, ErrWriteFailed
 	}
 	l.sequence = event.Sequence
 	l.offset = event.LogEndOffset
@@ -273,8 +310,7 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	case *sandcrewv1.BridgeEvent_TurnEnded:
 		l.syncLocked()
 	}
-	l.writeStdout(line)
-	return nil
+	return stdoutLine{data: line, logEndOffset: l.offset}, nil
 }
 
 // WriteStdoutOnly writes event to stdout only, with the sequence and the
@@ -282,20 +318,30 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 // credential_update, which never enters the log. After agent_exited or
 // Close, it discards later events.
 func (l *Log) WriteStdoutOnly(event *sandcrewv1.BridgeEvent) error {
+	l.outMu.Lock()
+	defer l.outMu.Unlock()
+	out, err := l.prepareStdoutOnly(event)
+	if err != nil {
+		return err
+	}
+	l.writeStdout(out)
+	return nil
+}
+
+func (l *Log) prepareStdoutOnly(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sealed {
-		return nil
+		return stdoutLine{}, nil
 	}
 	event.Sequence = l.sequence
 	event.LogEndOffset = l.offset
 	event.Time = timestamppb.New(l.opts.Now())
 	line, err := encode(event)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrEncode, err)
+		return stdoutLine{}, fmt.Errorf("%w: %w", ErrEncode, err)
 	}
-	l.writeStdout(line)
-	return nil
+	return stdoutLine{data: line, logEndOffset: l.offset}, nil
 }
 
 // Sync flushes the log file to disk when lines were written since the last
@@ -320,24 +366,29 @@ func (l *Log) RunSyncer(ctx context.Context) {
 	}
 }
 
-// Close syncs and closes the log file.
+// Close syncs and closes the log file. It does not wait for stdout: a stdout
+// write that is still waiting is bounded by Options.StdoutGrace from now on.
+// A second Close returns the result of the first.
 func (l *Log) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sealed = true
-	l.syncLocked()
-	if !l.closed {
-		l.closed = true
-		close(l.stdoutLines)
+	if l.closed {
+		return l.closeErr
 	}
-	return l.file.Close()
+	l.syncLocked()
+	l.closed = true
+	close(l.stdoutQuit)
+	l.closeErr = l.file.Close()
+	return l.closeErr
 }
 
 // syncLocked flushes lines that were written before. It also runs after a
 // failed append: failed only stops new appends, and the earlier lines still
-// need a best-effort flush.
+// need a best-effort flush. The caller holds mu, so every byte that the sync
+// marks clean was written before it, and a closed file is never touched.
 func (l *Log) syncLocked() {
-	if !l.dirty {
+	if l.closed || !l.dirty {
 		return
 	}
 	if err := l.file.Sync(); err != nil {
@@ -386,44 +437,68 @@ func (l *Log) failureEvent() []byte {
 	return line
 }
 
-// writeStdout writes line to stdout and waits for the write. After the
-// shutdown (Options.Context) it waits at most Options.StdoutGrace, then
+// writeStdout writes out to stdout and waits for the write. It waits without
+// a limit while the bridge runs (backpressure); after the shutdown
+// (Options.Context) or Close it waits at most Options.StdoutGrace, then
 // abandons the blocked write and every later stdout line. The caller holds
-// l.mu, so lines keep their order.
-func (l *Log) writeStdout(line []byte) {
-	if len(line) == 0 || l.stdoutAbandoned || l.closed {
+// outMu, so lines keep their order, and not mu.
+func (l *Log) writeStdout(out stdoutLine) {
+	if len(out.data) == 0 || l.stdoutAbandoned {
 		return
+	}
+	select {
+	case <-l.stdoutQuit:
+		return
+	default:
 	}
 	// The writer is idle here: an earlier line is either done or abandoned,
 	// and an abandoned writer ends this method above.
-	l.stdoutLines <- line
-	var err error
+	l.stdoutLines <- out.data
 	select {
-	case err = <-l.stdoutDone:
+	case err := <-l.stdoutDone:
+		l.logStdoutError(err)
+		return
 	case <-l.opts.Context.Done():
-		timer := time.NewTimer(l.opts.StdoutGrace)
-		defer timer.Stop()
-		select {
-		case err = <-l.stdoutDone:
-		case <-timer.C:
-			l.stdoutAbandoned = true
-			l.opts.Logger.Warn("stdout write is blocked at shutdown; abandoning stdout",
-				"grace", l.opts.StdoutGrace.String(), "log_end_offset", l.offset)
-			return
-		}
+	case <-l.stdoutQuit:
 	}
+	timer := time.NewTimer(l.opts.StdoutGrace)
+	defer timer.Stop()
+	select {
+	case err := <-l.stdoutDone:
+		l.logStdoutError(err)
+	case <-timer.C:
+		l.stdoutAbandoned = true
+		l.opts.Logger.Warn("stdout write is blocked at shutdown; abandoning stdout",
+			"grace", l.opts.StdoutGrace.String(), "log_end_offset", out.logEndOffset)
+	}
+}
+
+func (l *Log) logStdoutError(err error) {
 	if err != nil {
 		l.opts.Logger.Warn("stdout write failed", "error", err)
 	}
 }
 
 // writeStdoutLines is the stdout writer goroutine. It ends when Close closes
-// lines. A write that never returns keeps it, and only it, until the process
-// exits.
-func (l *Log) writeStdoutLines(w io.Writer, lines <-chan []byte, done chan<- error) {
-	for line := range lines {
-		_, err := w.Write(line)
-		done <- err
+// quit, after it wrote a line that is already queued. A write that never
+// returns keeps it, and only it, until the process exits.
+func (l *Log) writeStdoutLines(w io.Writer, lines <-chan []byte, done chan<- error, quit <-chan struct{}) {
+	for {
+		select {
+		case line := <-lines:
+			_, err := w.Write(line)
+			done <- err
+		case <-quit:
+			for {
+				select {
+				case line := <-lines:
+					_, err := w.Write(line)
+					done <- err
+				default:
+					return
+				}
+			}
+		}
 	}
 }
 

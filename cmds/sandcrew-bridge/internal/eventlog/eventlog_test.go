@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -605,5 +607,250 @@ func TestStdoutKeepsTheOrderOfLines(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	if !bytes.Equal(data, stdout.Bytes()) {
 		t.Fatal("stdout and the log differ")
+	}
+}
+
+// guardedFile is a log file that rejects use after Close and a write that
+// overlaps a sync, and counts the bytes that were written and synced.
+type guardedFile struct {
+	mu      sync.Mutex
+	inSync  bool
+	closed  bool
+	errs    []string
+	written int
+	synced  int
+	syncs   chan struct{}
+	failing bool
+}
+
+func newGuardedFile() *guardedFile {
+	return &guardedFile{syncs: make(chan struct{}, 64)}
+}
+
+func (f *guardedFile) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		f.errs = append(f.errs, "write after close")
+	}
+	if f.inSync {
+		f.errs = append(f.errs, "write during sync")
+	}
+	if f.failing {
+		return 0, errors.New("disk full")
+	}
+	f.written += len(p)
+	return len(p), nil
+}
+
+func (f *guardedFile) Sync() error {
+	f.mu.Lock()
+	if f.closed {
+		f.errs = append(f.errs, "sync after close")
+	}
+	f.inSync = true
+	covered := f.written
+	f.mu.Unlock()
+	// Give a concurrent Append the chance to write while the sync runs.
+	time.Sleep(time.Millisecond)
+	f.mu.Lock()
+	f.inSync = false
+	f.synced = covered
+	f.mu.Unlock()
+	select {
+	case f.syncs <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (f *guardedFile) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	return nil
+}
+
+func (f *guardedFile) problems() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.errs)
+}
+
+func openGuarded(t *testing.T, file *guardedFile, opts Options) *Log {
+	t.Helper()
+	opts.OpenFile = func(string) (File, error) { return file, nil }
+	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return log
+}
+
+func TestSyncReachesTheFileWhileStdoutIsBlocked(t *testing.T) {
+	t.Parallel()
+	file := newGuardedFile()
+	stdout := newBlockingWriter()
+	// The context stays live: this is backpressure, not a shutdown.
+	log := openGuarded(t, file, Options{Stdout: stdout, StdoutGrace: 50 * time.Millisecond})
+	defer log.Close()
+	defer close(stdout.release)
+	appended := make(chan error, 1)
+	go func() { appended <- log.Append(accepted("first")) }()
+	<-stdout.started
+
+	synced := make(chan struct{})
+	go func() {
+		log.Sync()
+		close(synced)
+	}()
+	select {
+	case <-synced:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync waited for the blocked stdout")
+	}
+	select {
+	case <-file.syncs:
+	default:
+		t.Fatal("Sync did not reach the file while stdout was blocked")
+	}
+	// The reads of the state do not wait for stdout either.
+	if log.LastSequence() != 1 || !log.HasInput("first") {
+		t.Fatalf("sequence %d", log.LastSequence())
+	}
+	select {
+	case err := <-appended:
+		t.Fatalf("Append returned %v while stdout was blocked", err)
+	default:
+	}
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	if file.synced != file.written || file.written == 0 {
+		t.Fatalf("synced %d of %d written bytes", file.synced, file.written)
+	}
+}
+
+func TestBlockedStdoutKeepsTheOrderOfLinesAndTheDiskFirst(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	stdout := newBlockingWriter()
+	log, err := Open(path, Options{Stdout: stdout, StdoutGrace: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	errs := make(chan error, 2)
+	go func() { errs <- log.Append(accepted("first")) }()
+	<-stdout.started
+	// A second append waits for the first line on stdout: its sequence and
+	// its line follow the first one.
+	go func() { errs <- log.Append(accepted("second")) }()
+	time.Sleep(50 * time.Millisecond)
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "second") {
+		t.Fatal("the second event reached the log before the first line left stdout")
+	}
+	close(stdout.release)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	if got := stdout.String(); got != string(data) || strings.Index(got, "first") > strings.Index(got, "second") {
+		t.Fatalf("stdout %q, log %q", got, data)
+	}
+}
+
+func TestSyncNeverRunsDuringAWriteOrAfterClose(t *testing.T) {
+	t.Parallel()
+	file := newGuardedFile()
+	var stdout bytes.Buffer
+	var stdoutMu sync.Mutex
+	log := openGuarded(t, file, Options{Stdout: lockedWriter{&stdoutMu, &stdout}})
+	var wg sync.WaitGroup
+	for w := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 50 {
+				_ = log.Append(accepted(fmt.Sprint(w, "-", i)))
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			log.Sync()
+		}
+	}()
+	wg.Wait()
+	log.Sync()
+	file.mu.Lock()
+	if file.synced != file.written {
+		t.Fatalf("synced %d of %d written bytes", file.synced, file.written)
+	}
+	file.mu.Unlock()
+	if log.dirty {
+		t.Fatal("the log is dirty after a covering sync")
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	log.Sync()
+	if err := log.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if err := log.Append(accepted("late")); err != nil {
+		t.Fatal(err)
+	}
+	if problems := file.problems(); len(problems) != 0 {
+		t.Fatalf("file misuse: %v", problems)
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
+}
+
+func TestCloseDoesNotWaitForBlockedStdout(t *testing.T) {
+	t.Parallel()
+	file := newGuardedFile()
+	stdout := newBlockingWriter()
+	defer close(stdout.release)
+	log := openGuarded(t, file, Options{Stdout: stdout, StdoutGrace: 50 * time.Millisecond})
+	appended := make(chan error, 1)
+	go func() { appended <- log.Append(accepted("first")) }()
+	<-stdout.started
+	closed := make(chan error, 1)
+	go func() { closed <- log.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for the blocked stdout")
+	}
+	// Close bounds the wait that was open: the append ends within the grace.
+	select {
+	case err := <-appended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Append stayed blocked on stdout after Close")
+	}
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	if !file.closed || file.synced != file.written || file.written == 0 || len(file.errs) != 0 {
+		t.Fatalf("closed %v, synced %d of %d, problems %v", file.closed, file.synced, file.written, file.errs)
 	}
 }
