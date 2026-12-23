@@ -342,6 +342,17 @@ function* markdownBlocks(text, bodyStart) {
 
     emptyItemDepth = undefined;
     const sameContainer = depth === containers.length;
+    // An indented line after an underline-shaped table row (`===`) is code,
+    // not one more line of the paragraph.
+    if (
+      sameContainer &&
+      block?.kind === "paragraph" &&
+      block.underlineRow === block.end &&
+      content.startsWith("    ")
+    ) {
+      yield block;
+      block = undefined;
+    }
     const paragraph = block?.kind === "paragraph";
     const inParagraph = paragraph && sameContainer;
     const blank = blankLine.test(content);
@@ -392,24 +403,22 @@ function* markdownBlocks(text, bodyStart) {
     // underline to turn into a heading: the definitions are consumed as block
     // syntax, so `---` after them is a thematic break and `===` is a new
     // paragraph.
-    let underline = inParagraph && content.match(setextUnderline);
-    if (
-      underline &&
-      skipReferenceDefinitions(
-        text,
-        block.start,
-        block.end,
-        block.definitions,
-      ) >= block.end
-    )
-      underline = null;
+    // Table rows are no heading text either. After them, `---` is a thematic
+    // break, `===` is one more row and an empty list marker opens a list item.
+    const underline = inParagraph && content.match(setextUnderline);
+    let afterTable = false;
     if (underline) {
-      yield { ...block, level: underline[1][0] === "=" ? 1 : 2 };
-      block = undefined;
-      continue;
+      const { textStart, table } = setextText(text, block);
+      if (textStart !== undefined) {
+        const level = underline[1][0] === "=" ? 1 : 2;
+        yield { ...block, level, textStart };
+        block = undefined;
+        continue;
+      }
+      afterTable = table;
     }
 
-    let container = openingContainer(content, inParagraph);
+    let container = openingContainer(content, inParagraph && !afterTable);
     if (
       paragraph &&
       !blank &&
@@ -423,9 +432,12 @@ function* markdownBlocks(text, bodyStart) {
       // A paragraph can continue on an indented line or without all of its
       // container markers. Keep its original container for the next line.
       block.end = end;
+      if (afterTable) block.underlineRow = end;
       if (definitionLine.test(content)) block.definitions.push(start);
       // The table scan needs to know these lines.
       if (!sameContainer) block.lazyLines.add(start);
+      // A quote marker is missing, so this line left the block quote.
+      if (containers.slice(depth).includes(0)) block.quoteLazyLines.add(start);
       if (indented) block.indentedLines.add(start);
       // The container markers that this line consumed: an inline link can
       // continue here, and they are not part of its text.
@@ -488,6 +500,7 @@ function* markdownBlocks(text, bodyStart) {
       end,
       definitions: definitionLine.test(content) ? [start] : [],
       lazyLines: new Set(),
+      quoteLazyLines: new Set(),
       indentedLines: new Set(),
       prefixes: new Map(),
     };
@@ -676,18 +689,22 @@ function isDelimiterRow(text, line, headerCellCount) {
   );
 }
 
-// Scans the inline content of a paragraph or heading for code spans. The
-// lines before a table form an ordinary paragraph, and so do the lines after
-// its last row. `block` holds the offsets of the lazy and indented lines and
-// the container markers that its continuation lines consume.
-function scanBlockCode(text, start, end, ranges, block) {
+// The non-empty lines between two offsets.
+function blockLines(text, start, end) {
+  return [...text.slice(start, end).matchAll(/[^\r\n]+/gu)].map(
+    ({ 0: line, index }) => ({
+      start: start + index,
+      end: start + index + line.length,
+    }),
+  );
+}
+
+// The first table in `lines`: the indexes of its header row and of the line
+// that ends it (`lines.length` when its rows run to the last line). `block`
+// holds the offsets of the lazy and indented lines.
+function findTable(text, lines, block) {
   const lazy = (line) => block.lazyLines?.has(line.start);
   const indented = (line) => block.indentedLines?.has(line.start);
-  const lines = [];
-  for (const { 0: line, index } of text
-    .slice(start, end)
-    .matchAll(/[^\r\n]+/gu))
-    lines.push({ start: start + index, end: start + index + line.length });
   for (let index = 0; index + 1 < lines.length; index++) {
     if (
       indented(lines[index]) ||
@@ -700,20 +717,61 @@ function scanBlockCode(text, start, end, ranges, block) {
       )
     )
       continue;
-    if (index > 0)
-      scanInlineCode(text, start, lines[index - 1].end, ranges, block.prefixes);
-    let rest = index + 2;
-    while (rest < lines.length && !lazy(lines[rest]) && !indented(lines[rest]))
-      rest++;
-    // The delimiter row holds no backtick; the rows after it do.
-    for (const row of [lines[index], ...lines.slice(index + 2, rest)])
-      for (const cell of tableCells(text, row.start, row.end))
-        scanInlineCode(text, cell.start, cell.end, ranges, block.prefixes);
-    if (rest < lines.length)
-      scanBlockCode(text, lines[rest].start, end, ranges, block);
+    let end = index + 2;
+    while (end < lines.length && !lazy(lines[end]) && !indented(lines[end]))
+      end++;
+    return { header: index, end };
+  }
+}
+
+// Scans the inline content of a paragraph or heading for code spans. The
+// lines before a table form an ordinary paragraph, and so do the lines after
+// its last row. `block` also holds the container markers that its continuation
+// lines consume.
+function scanBlockCode(text, start, end, ranges, block) {
+  const lines = blockLines(text, start, end);
+  const table = findTable(text, lines, block);
+  if (!table) {
+    scanInlineCode(text, start, end, ranges, block.prefixes);
     return;
   }
-  scanInlineCode(text, start, end, ranges, block.prefixes);
+  const { header, end: rest } = table;
+  if (header > 0)
+    scanInlineCode(text, start, lines[header - 1].end, ranges, block.prefixes);
+  // The delimiter row holds no backtick; the rows after it do.
+  for (const row of [lines[header], ...lines.slice(header + 2, rest)])
+    for (const cell of tableCells(text, row.start, row.end))
+      scanInlineCode(text, cell.start, cell.end, ranges, block.prefixes);
+  if (rest < lines.length)
+    scanBlockCode(text, lines[rest].start, end, ranges, block);
+}
+
+// The text that a Setext underline after `block` turns into a heading.
+// `textStart` is undefined when there is none: the paragraph holds only
+// reference definitions, or table rows, which `table` reports. After a table,
+// an indented line is code and a line that left a block quote is outside the
+// underline's container, so neither is heading text.
+function setextText(text, block) {
+  const start = skipReferenceDefinitions(
+    text,
+    block.start,
+    block.end,
+    block.definitions,
+  );
+  if (start >= block.end) return {};
+  let lines = blockLines(text, start, block.end);
+  let table = findTable(text, lines, block);
+  if (!table) return { textStart: start };
+  do {
+    lines = lines.slice(table.end);
+    table = findTable(text, lines, block);
+  } while (table);
+  const first = lines.find(
+    (line) =>
+      !block.indentedLines.has(line.start) &&
+      !block.quoteLazyLines.has(line.start),
+  );
+  return { textStart: first?.start, table: true };
 }
 
 // A paragraph starts with zero or more reference definitions, each on its own
@@ -1005,7 +1063,8 @@ export function scanMarkdown(text, bodyStart = 0) {
         level: block.level,
         ids: headingIds(
           text,
-          inlineStart,
+          // An ATX heading has no Setext text start.
+          block.textStart ?? inlineStart,
           block.end,
           code,
           codeIndex,
