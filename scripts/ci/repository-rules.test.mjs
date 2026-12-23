@@ -16,6 +16,7 @@ import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   cargoWorkspaceMembers,
   checkCargoWorkspace,
+  checkGoImportBoundaries,
   checkNonEnglishComments,
   goImports,
   LfsThresholdBytes,
@@ -754,6 +755,37 @@ test("Go imports respect license, internal and release-signing boundaries", (t) 
     `${RuleKind.GoImportBoundary} cmds/tool/main.go`,
     `${RuleKind.GoImportBoundary} internal/util/util.go`,
   ]);
+});
+
+test("Go comments do not change the import inventory", () => {
+  const grouped = (comment) =>
+    `package x\n\nimport (\n\t"fmt"\n\t${comment}\n\t"golang.org/x/sys"\n\t_ "github.com/a/b"\n)\n\n/* end */\nfunc main() {}\n`;
+  const single = (comment) =>
+    `package x\n\nimport "fmt" ${comment}\nimport "golang.org/x/sys"\nimport _ "github.com/a/b"\n\n/* end */\nfunc main() {}\n`;
+  const expected = ["fmt", "golang.org/x/sys", "github.com/a/b"];
+  // A `/*` inside a line comment opens no block comment.
+  for (const source of [grouped, single]) {
+    assert.deepEqual(goImports(source("// see /* note")), expected);
+    assert.deepEqual(goImports(source("// see note")), expected);
+  }
+  // A real block comment is still removed with the text that it holds.
+  assert.deepEqual(
+    goImports(grouped('/*\n\t// still inside\n\t"example.com/hidden"\n\t*/')),
+    expected,
+  );
+
+  const path = "cmds/ownsand-agent/release-manifest/x.go";
+  const problems = (comment) =>
+    checkGoImportBoundaries({
+      files: [path],
+      read: () =>
+        `package x\n\nimport (\n\t"fmt"\n\t${comment}\n\t"golang.org/x/sys/unix"\n)\n\n/* end */\nfunc main() {}\n`,
+    });
+  const found = problems("// see /* note");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].rule, RuleKind.GoImportBoundary);
+  assert.match(found[0].message, /golang\.org\/x\/sys\/unix$/);
+  assert.deepEqual(found, problems("// see note"));
 });
 
 test("comments are written in English, string literals may be localized", (t) => {
