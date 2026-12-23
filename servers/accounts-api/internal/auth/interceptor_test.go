@@ -176,19 +176,26 @@ func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
 	o := newOutcomes("canceled", "deadline", "survivor")
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hookReady := make(chan struct{}, 2)
+	// Each waiter has its own signal: the deadline call can end before the
+	// canceled call reaches its hook.
+	canceledReady := make(chan struct{}, 1)
+	deadlineReady := make(chan struct{}, 1)
 	o.hooks["canceled"] = func(ctx context.Context) context.Context {
-		hookReady <- struct{}{}
+		canceledReady <- struct{}{}
 		return mergeCancel(ctx, canceledCtx)
 	}
 	o.hooks["deadline"] = func(ctx context.Context) context.Context {
-		hookReady <- struct{}{}
+		deadlineReady <- struct{}{}
 		ctx, cancelDeadline := context.WithTimeout(ctx, 300*time.Millisecond)
 		t.Cleanup(cancelDeadline)
 		return ctx
 	}
 	client := newProbeClient(t, validator, logger, o)
 	token := iss.MachineToken(t, "app-1", auth.ScopeReportUsage)
+	// This cleanup runs before the probe server closes, so that a failed test
+	// does not wait for the requests that still wait for the key set.
+	releaseKeys := sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(releaseKeys)
 
 	// The survivor starts the shared fetch and keeps waiting for it.
 	survivorErr := make(chan error, 1)
@@ -198,6 +205,8 @@ func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
 	}()
 	select {
 	case <-held.started:
+	case err := <-survivorErr:
+		t.Fatalf("survivor call returned before the key set fetch started: %v", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the key set fetch did not start")
 	}
@@ -214,8 +223,12 @@ func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
 		_, err := client.CallUnary(context.Background(), probeRequest("deadline", token))
 		deadlineErr <- err
 	}()
-	<-hookReady
-	<-hookReady
+	if err := awaitHook(canceledReady, canceledErr, 10*time.Second); err != nil {
+		t.Fatalf("canceled %v", err)
+	}
+	if err := awaitHook(deadlineReady, deadlineErr, 10*time.Second); err != nil {
+		t.Fatalf("deadline %v", err)
+	}
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	if got := codeOf(t, o.wait(t, "canceled")); got != connect.CodeCanceled {
@@ -231,7 +244,7 @@ func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
 	}
 
 	// The shared refresh continues: the remaining waiter completes.
-	close(held.release)
+	releaseKeys()
 	if err := o.wait(t, "survivor"); err != nil {
 		t.Fatalf("survivor interceptor error = %v", err)
 	}
