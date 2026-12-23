@@ -26,6 +26,8 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   "$DELINO_GATEWAY_IMAGE" serve
 ```
 
+On SIGTERM or SIGINT, the gateway waits up to 15 seconds for requests in progress and then records unfinished requests as uncertain. Allow at least 35 seconds before the process is killed. For example, use `docker stop -t 35` because the Docker default of 10 seconds ends the wait early. A request that the gateway has not yet admitted answers 503 without contacting a provider.
+
 Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
 
 | Setting                                                             | Value and default                                                                                                                              |
