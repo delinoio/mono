@@ -250,7 +250,7 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 			if tok.RefreshToken != "" {
 				next.RefreshToken = tok.RefreshToken
 			}
-			switch err := st.SaveIfCurrent(creds.SessionID, sent, &next); {
+			switch err := a.publish(st, creds.SessionID, sent, &next); {
 			case err == nil:
 				creds = &next
 				a.logger.Debug("SandRun refreshed the Logto access token")
@@ -271,6 +271,16 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 			}
 		}
 	}, nil
+}
+
+// publish stores a refresh result when the store still holds the generation
+// that the refresh used. A refresh that the MCP server has abandoned keeps its
+// result here, so the server counts the call as a publication that its
+// shutdown waits for. The Logto server has already rotated the refresh token,
+// and this result can be the only copy of the new one.
+func (a *app) publish(st credstore.Store, sessionID, sent string, next *credstore.Credentials) error {
+	defer a.publications.begin()()
+	return st.SaveIfCurrent(sessionID, sent, next)
 }
 
 // loadForRequest reloads the stored credentials for a request in flight. The
