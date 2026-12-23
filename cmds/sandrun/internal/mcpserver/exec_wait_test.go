@@ -97,7 +97,7 @@ func TestRunWithWaitReturnsBeforeSDKCleanup(t *testing.T) {
 					})
 					return nil, ctx.Err()
 				})
-				returned <- execOutcome{res, err}
+				returned <- execOutcome{res: res, err: err}
 			}()
 			<-canceled
 			var o execOutcome

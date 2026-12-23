@@ -63,6 +63,7 @@ var installCodes = map[int64]string{
 	16: "the guest platform has no official Node.js archive (Linux and macOS on x64 or arm64 only)",
 	17: "the guest uses musl libc, for which Node.js publishes no official archive; use a template with Node.js 16 or later",
 	18: "the OpenAI Codex adapter supports Linux and macOS guests only",
+	19: "the guest has neither sha256sum nor shasum, which the Node.js archive check needs",
 }
 
 // InstallScript returns the guest script of Prepare. A guest with a
@@ -108,6 +109,7 @@ if ! node_ok; then
 ` + cases.String() + `  *) exit 16 ;;
   esac
   command -v tar >/dev/null 2>&1 || exit 11
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || exit 19
   file="node-v` + NodeVersion + `-$os-$arch.tar.gz"
   url="https://nodejs.org/dist/v` + NodeVersion + `/$file"
   tmp=$(mktemp -d) || exit 12

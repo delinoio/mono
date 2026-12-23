@@ -50,6 +50,8 @@ var errExecUnconfirmed = errors.New("exec unconfirmed")
 type execOutcome struct {
 	res *sandrun.ExecResult
 	err error
+	// completed is when fn returned.
+	completed time.Time
 }
 
 // runWithWait waits for fn to return. After wait, it allows up to
@@ -64,6 +66,12 @@ type execOutcome struct {
 // deadline just before the local timer runs (see peerDeadlineSlack). Each
 // such case gives the same outcome as an expired wait: running after a
 // confirmation, errExecUnconfirmed otherwise.
+//
+// An earlier caller deadline is different: an outcome that completes at or
+// after it, including an ended wait, is context.DeadlineExceeded. An outcome
+// of fn that completed before it stays eligible, even when runWithWait reads
+// it later. The select order never changes this. The handlers hand off the
+// tool deadline, so withToolDeadline does not apply this policy for them.
 func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *collector, fn func(context.Context) (*sandrun.ExecResult, error)) (*sandrun.ExecResult, error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -74,29 +82,53 @@ func (s *Server) runWithWait(ctx context.Context, wait time.Duration, col *colle
 	done := make(chan execOutcome, 1)
 	go func() {
 		res, err := fn(sctx)
-		done <- execOutcome{res, err}
+		done <- execOutcome{res: res, err: err, completed: time.Now()}
 	}()
+	// late reports whether an outcome that completed at completed missed an
+	// earlier caller deadline, whether or not its timer has fired.
+	late := func(completed time.Time) bool {
+		cutoff, ok := callerCutoff(ctx)
+		return ok && !completed.Before(cutoff)
+	}
 	waitEnded := func() (*sandrun.ExecResult, error) {
+		if late(time.Now()) {
+			return nil, context.DeadlineExceeded
+		}
 		if col.hasConfirmation() {
 			return nil, nil // still running
 		}
 		return nil, errExecUnconfirmed
+	}
+	// finished handles an outcome of fn. An error that the tool deadline
+	// caused through sctx is not a definite outcome of the exec.
+	finished := func(o execOutcome) (*sandrun.ExecResult, error) {
+		if late(o.completed) {
+			return nil, context.DeadlineExceeded
+		}
+		if o.err != nil && toolDeadlineReached(ctx) &&
+			(errors.Is(o.err, context.DeadlineExceeded) || connect.CodeOf(o.err) == connect.CodeDeadlineExceeded) {
+			return waitEnded()
+		}
+		return o.res, o.err
 	}
 	// ended handles the end of the caller or tool context.
 	ended := func() (*sandrun.ExecResult, error) {
 		if toolDeadlineExpired(ctx) {
 			return waitEnded()
 		}
-		return nil, ctx.Err()
-	}
-	// finished handles an outcome of fn. An error that the tool deadline
-	// caused through sctx is not a definite outcome of the exec.
-	finished := func(o execOutcome) (*sandrun.ExecResult, error) {
-		if o.err != nil && toolDeadlineReached(ctx) &&
-			(errors.Is(o.err, context.DeadlineExceeded) || connect.CodeOf(o.err) == connect.CodeDeadlineExceeded) {
-			return waitEnded()
+		if _, ok := callerCutoff(ctx); ok && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The outcome can be ready together with the deadline.
+			// finished keeps it only if it completed in time.
+			select {
+			case o := <-done:
+				// The cancel call below can interrupt fn.
+				if !errors.Is(o.err, context.Canceled) {
+					return finished(o)
+				}
+			default:
+			}
 		}
-		return o.res, o.err
+		return nil, ctx.Err()
 	}
 	select {
 	case o := <-done:
