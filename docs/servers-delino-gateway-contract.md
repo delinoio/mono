@@ -16,6 +16,8 @@ Operators, authorized workspaces and SDK clients.
 
 Enforce workspace and logical key membership before admission. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
 
+The URL alias is the only model selector of a native Gemini request. A body may repeat it as `models/{alias}` only in an `embedContent` request and in a `batchEmbedContents` item. Reject any other value before a provider call, and rewrite the value to the resolved provider model with the path.
+
 For `catalog.search`, match original listings and aliases against the canonical provider ID. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements and explicit native operation paths. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.

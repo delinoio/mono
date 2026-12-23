@@ -162,6 +162,47 @@ func TestGeminiBatchEmbed(t *testing.T) {
 	}
 }
 
+func TestGeminiEmbedContentModel(t *testing.T) {
+	for _, version := range []string{"v1", "v1beta"} {
+		path := "/" + version + "/models/code:embedContent"
+		_, q := parsed(t, path, `{"model":"models/code","content":{"parts":[{"text":"hi"}]},"taskType":"RETRIEVAL_DOCUMENT","title":"t","outputDimensionality":9007199254740993}`)
+		if q.Model != "code" {
+			t.Fatal(q.Model)
+		}
+		actual, err := q.Resolve("model-b")
+		if err != nil || actual.Path != "/"+version+"/models/model-b:embedContent" {
+			t.Fatal(actual, err)
+		}
+		got := string(actual.Body)
+		if strings.Contains(got, `models/code`) || !strings.Contains(got, `"model":"models/model-b"`) || !strings.Contains(got, `9007199254740993`) {
+			t.Fatal(got)
+		}
+		// A body without the field stays byte-for-byte unchanged.
+		body := `{"content":{"parts":[{"text":"hi"}]}}`
+		_, q = parsed(t, path, body)
+		if actual, err = q.Resolve("model-b"); err != nil || string(actual.Body) != body {
+			t.Fatal(string(actual.Body), err)
+		}
+		for _, invalid := range []string{
+			`{"model":"models/other","content":{}}`,
+			`{"model":"code","content":{}}`,
+			`{"model":1,"content":{}}`,
+			`{"model":null,"content":{}}`,
+			`{"model":"","content":{}}`,
+			`{"model":"models/code","model":"models/code","content":{}}`,
+		} {
+			if _, err := Parse(httptest.NewRequest("POST", path, nil), []byte(invalid)); err == nil {
+				t.Error(invalid)
+			}
+		}
+	}
+	for _, method := range []string{"generateContent", "streamGenerateContent", "countTokens", "predict"} {
+		if _, err := Parse(httptest.NewRequest("POST", "/v1beta/models/code:"+method, nil), []byte(`{"model":"models/code"}`)); err == nil {
+			t.Error("body model accepted on", method)
+		}
+	}
+}
+
 func TestOperationEvidenceMatchesClassifier(t *testing.T) {
 	seen := map[string]bool{}
 	for _, op := range Operations() {

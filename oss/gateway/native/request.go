@@ -274,7 +274,13 @@ func (q *Request) inspect() error {
 		return ErrInvalid
 	}
 	if raw, ok := fields["model"]; ok {
-		if q.Model != "" || json.Unmarshal(raw, &q.Model) != nil || q.Model == "" {
+		// Gemini routes take the model from the path, and a native
+		// embedContent envelope repeats it.
+		if q.geminiEmbedContent() {
+			if !q.namesPathModel(raw) {
+				return ErrInvalid
+			}
+		} else if q.Model != "" || json.Unmarshal(raw, &q.Model) != nil || q.Model == "" {
 			return ErrInvalid
 		}
 	}
@@ -392,13 +398,11 @@ func (q Request) Resolve(model string) (Request, error) {
 		if !gemini.MatchString(q.Path) {
 			return q, ErrInvalid
 		}
-		if q.geminiBatchEmbed() {
-			body, err := resolveBatchEmbed(q.Body, model)
-			if err != nil {
-				return q, ErrInvalid
-			}
-			q.Body = body
+		body, err := q.resolveGeminiModel(model)
+		if err != nil {
+			return q, ErrInvalid
 		}
+		q.Body = body
 	case q.Method != "POST" || q.ResourceID != "" || q.Path == "/v1/files" || q.Path == "/v1/batches":
 		return q, nil
 	case strings.HasPrefix(strings.ToLower(q.ContentType), "multipart/"):

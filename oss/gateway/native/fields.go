@@ -37,8 +37,11 @@ func (q Request) validateFields(fields map[string]json.RawMessage) error {
 	allowed := fieldsByPath[q.Path]
 	if gemini.MatchString(q.Path) {
 		allowed = "contents generationConfig generation_config tools toolConfig tool_config systemInstruction system_instruction safetySettings safety_settings content taskType task_type title outputDimensionality output_dimensionality instances parameters"
-		if q.geminiBatchEmbed() {
+		switch {
+		case q.geminiBatchEmbed():
 			allowed = "requests"
+		case q.geminiEmbedContent():
+			allowed += " model"
 		}
 	}
 	if err := allowedFields(fields, allowed); err != nil {
@@ -63,9 +66,20 @@ func (q Request) geminiBatchEmbed() bool {
 	return strings.HasSuffix(q.Operation, ":batchEmbedContents")
 }
 
+func (q Request) geminiEmbedContent() bool {
+	return strings.HasSuffix(q.Operation, ":embedContent")
+}
+
+// namesPathModel reports whether a body model selector repeats the path model.
+// The path model is the only selector that admission and routing evaluate, so
+// a body that names another model must not reach the provider.
+func (q Request) namesPathModel(raw json.RawMessage) bool {
+	var name string
+	return json.Unmarshal(raw, &name) == nil && name == "models/"+q.Model
+}
+
 // validateBatchEmbed checks the native batchEmbedContents envelope. Gemini
-// requires that the model of each item matches the batch model. The path model
-// is the only selector that admission and routing evaluate, so an item that
+// requires that the model of each item matches the batch model, so an item that
 // names another model is rejected instead of being sent to the provider.
 func (q Request) validateBatchEmbed(raw json.RawMessage) error {
 	var items []map[string]json.RawMessage
@@ -76,14 +90,33 @@ func (q Request) validateBatchEmbed(raw json.RawMessage) error {
 		if item == nil || allowedFields(item, geminiEmbedFields) != nil {
 			return ErrInvalid
 		}
-		if model, ok := item["model"]; ok {
-			var name string
-			if json.Unmarshal(model, &name) != nil || name != "models/"+q.Model {
-				return ErrInvalid
-			}
+		if model, ok := item["model"]; ok && !q.namesPathModel(model) {
+			return ErrInvalid
 		}
 	}
 	return nil
+}
+
+// resolveGeminiModel rewrites the model selectors that a native Gemini body
+// repeats, so that they keep matching the rewritten path model. Other bodies
+// stay unchanged.
+func (q Request) resolveGeminiModel(model string) ([]byte, error) {
+	switch {
+	case q.geminiBatchEmbed():
+		return resolveBatchEmbed(q.Body, model)
+	case !q.geminiEmbedContent():
+		return q.Body, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(q.Body, &fields) != nil || fields == nil {
+		return nil, ErrInvalid
+	}
+	name, _ := json.Marshal("models/" + model)
+	if _, ok := fields["model"]; !ok {
+		return q.Body, nil
+	}
+	fields["model"] = name
+	return json.Marshal(fields)
 }
 
 // resolveBatchEmbed sets the model of each batchEmbedContents item that names
