@@ -5649,6 +5649,85 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	}
 }
 
+// TestPlanSyncMatchesSkippedRootsByGuestPathKey checks that a
+// case-insensitive guest keeps the manifest entries below a differently spelled
+// skipped root, while a Linux guest compares exact spellings.
+func TestPlanSyncMatchesSkippedRootsByGuestPathKey(t *testing.T) {
+	t.Parallel()
+	const linux, macos, windows = sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	paths := []string{"Sub/same.txt", "sub", "sub/a.txt", "SUB/deep/b.txt", "sub-other/c.txt", "caf\u00e9/d.txt"}
+	skipped := []string{"Sub", "cafe\u0301"}
+	for _, tc := range []struct {
+		name string
+		osys sandrunv1.GuestOs
+		kept []string
+	}{
+		{name: "Linux", osys: linux, kept: []string{"Sub/same.txt"}},
+		{name: "macOS", osys: macos, kept: []string{"SUB/deep/b.txt", "Sub/same.txt", "caf\u00e9/d.txt", "sub", "sub/a.txt"}},
+		{name: "Windows", osys: windows, kept: []string{"SUB/deep/b.txt", "Sub/same.txt", "sub", "sub/a.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			old := manifest{PathsValidated: true, Files: map[string]manifestEntry{}}
+			for _, rel := range paths {
+				old.Files[rel] = manifestEntry{Mode: modeFile, Size: 1}
+			}
+			plan, err := planSync(&localList{skipped: skipped}, old, nil, tc.osys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Sorted(maps.Keys(plan.kept)); !slices.Equal(got, tc.kept) {
+				t.Fatalf("kept = %q, want %q", got, tc.kept)
+			}
+			var deleted []string
+			for _, rel := range slices.Sorted(maps.Keys(old.Files)) {
+				if !slices.Contains(tc.kept, rel) {
+					deleted = append(deleted, rel)
+				}
+			}
+			if !slices.Equal(plan.deleted, deleted) {
+				t.Fatalf("deleted = %q, want %q", plan.deleted, deleted)
+			}
+		})
+	}
+}
+
+// TestSyncKeepsFilesBelowCaseAliasedSkippedRoot checks that a macOS guest
+// keeps the published files below a skipped root that the local tree spells
+// differently, and carries their entries into the next manifest.
+func TestSyncKeepsFilesBelowCaseAliasedSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: the fake guest sets environment variables.
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	dir := newRepo(t, map[string]string{"sub/file.txt": "sub", "sub-other/file.txt": "other", "keep.txt": "keep"}, nil, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_MACOS)
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(t.Context(), params); err != nil {
+		t.Fatal(err)
+	}
+	published := guestManifest(t, ds).Files["sub/file.txt"]
+
+	git(t, dir, "rm", "-r", "-q", "--cached", "sub", "sub-other")
+	if err := os.RemoveAll(filepath.Join(dir, "sub-other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "sub"), filepath.Join(dir, "Sub")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "Sub"))
+
+	res, err := c.Sync(t.Context(), params)
+	if err != nil || res.Deleted != 1 || res.Uploaded != 0 || !slices.Equal(res.Submodules, []string{"Sub"}) {
+		t.Fatalf("sync = %+v, %v", res, err)
+	}
+	if got := readGuest(t, ds, "sub/file.txt"); got != "sub" {
+		t.Fatalf("sub/file.txt = %q", got)
+	}
+	m := guestManifest(t, ds)
+	if got := slices.Sorted(maps.Keys(m.Files)); !slices.Equal(got, []string{"keep.txt", "sub/file.txt"}) || m.Files["sub/file.txt"] != published {
+		t.Fatalf("manifest = %+v", m.Files)
+	}
+}
+
 // TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries checks that the candidate
 // manifest only carries the validation marker when no carried entry is
 // ambiguous under the previous manifest.

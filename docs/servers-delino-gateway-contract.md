@@ -18,7 +18,11 @@ Enforce workspace and logical key membership before admission. A request reserve
 
 A native `POST` to `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` or `/v1/audio/speech` can omit `model`. It then routes through the workspace `DefaultAlias` with the same permission, grant, limit, pricing, fallback and shadow rules as a call that names that alias, and the upstream body carries the routed model. When the workspace has no default alias, reject the call as `invalid_request` before any provider call. An empty or null `model` is invalid.
 
+On SIGTERM or SIGINT, `serve` stops accepting connections and gives requests in flight 15 seconds to finish. A request that finishes in this window settles normally, and an open stream is delivered in full. A request that has not passed admission, including a queued request, answers 503 and releases its hold and idempotency claim. A client disconnect still cancels its request. When the window ends, the gateway cancels the remaining requests and Realtime sessions, records them as uncertain with their holds and claims retained, then closes the database. A clean shutdown exits with status 0. A shutdown that cancels unfinished work exits with a failure status.
+
 For `catalog.search`, match original listings and aliases against the canonical provider ID. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements and explicit native operation paths. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
+
+The standalone installation accepts a plain HTTP base URL for a real provider only when the host is `localhost` or a loopback IP address. Registration, `model.sync` and health probes apply the same host rule.
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.
 
@@ -40,7 +44,7 @@ A file or batch list page with no visible items can still have more results. Ret
 
 The store locks one encrypted row per installation with `SELECT FOR UPDATE`. Schema version 1 stores a JSON snapshot encrypted with AES-GCM. All workers share the same installation key. This serializes writes and makes transaction cost proportional to retained state. Rehearse load with realistic retention before choosing capacity. Schema changes require compatibility and rollback tests. Preserve pending reservations and idempotency claims across restarts.
 
-Workspace archives contain the ledger accounts for that workspace. Preserve live counters in place. For an empty destination, remap the workspace prefix and lifetime and calendar balances only after validation and confirmation. Reject portable imports with unsettled work or missing balances. Historical grants confer no authority. Explicitly mapped roles require fresh authorization on an isolated destination team and an audit entry per binding. Bind the confirmation to the actor, destination, grants and mappings. Older archives without ledger data support in-place recovery only.
+Workspace archives contain the ledger accounts for that workspace. Reject inline secrets in archived configuration and grants. Do not apply that check to usage records. Their tags, customer and run values are caller labels, and every recorded value must survive backup and restore. Preserve live counters in place. For an empty destination, remap the workspace prefix and lifetime and calendar balances only after validation and confirmation. Reject portable imports with unsettled work or missing balances. Historical grants confer no authority. Explicitly mapped roles require fresh authorization on an isolated destination team and an audit entry per binding. Bind the confirmation to the actor, destination, grants and mappings. Older archives without ledger data support in-place recovery only.
 
 ## Security
 

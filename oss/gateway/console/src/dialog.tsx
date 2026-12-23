@@ -152,6 +152,8 @@ interface RouteDraft {
   InputUSD: string;
   OutputUSD: string;
   Free: boolean;
+  // Stored route settings that the form does not show.
+  hidden: Values;
 }
 
 function emptyRoute(): RouteDraft {
@@ -164,47 +166,43 @@ function emptyRoute(): RouteDraft {
     InputUSD: "",
     OutputUSD: "",
     Free: false,
+    hidden: {},
   };
 }
 
-function parseInitialRoutes(initial?: Record<string, string>): RouteDraft[] {
-  if (!initial) return [emptyRoute()];
-  const primary: RouteDraft = {
-    Provider: initial.Provider ?? "",
-    Key: initial["Key?"] ?? "",
-    Model: initial.Model ?? "",
-    Context: initial.Context ?? "8192",
-    Features: initial["Features?"] ?? "",
-    InputUSD: initial["InputUSD?"] ?? "",
-    OutputUSD: initial["OutputUSD?"] ?? "",
-    Free: initial["Free?"] === "on",
+function routeDraft(route: Values): RouteDraft {
+  const {
+    Provider,
+    Key,
+    Model,
+    Context,
+    Features,
+    InputUSD,
+    OutputUSD,
+    Free,
+    ...hidden
+  } = route;
+  return {
+    Provider: String(Provider ?? ""),
+    Key: String(Key ?? ""),
+    Model: String(Model ?? ""),
+    Context: Context != null ? String(Context) : "8192",
+    Features: Array.isArray(Features) ? Features.join(", ") : "",
+    InputUSD: String(InputUSD ?? ""),
+    OutputUSD: String(OutputUSD ?? ""),
+    Free: Boolean(Free),
+    hidden,
   };
-  const fallbacks: RouteDraft[] = [];
-  if (initial["Fallbacks?"]) {
-    try {
-      const parsed = JSON.parse(initial["Fallbacks?"]) as Values[];
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          fallbacks.push({
-            Provider: String(item.Provider ?? ""),
-            Key: String(item.Key ?? ""),
-            Model: String(item.Model ?? ""),
-            Context: item.Context != null ? String(item.Context) : "8192",
-            Features: Array.isArray(item.Features)
-              ? item.Features.join(", ")
-              : "",
-            InputUSD: String(item.InputUSD ?? ""),
-            OutputUSD: String(item.OutputUSD ?? ""),
-            Free: Boolean(item.Free),
-          });
-        }
-      }
-    } catch {
-      // Ignore invalid preset JSON and fall back to primary route only.
-    }
-  }
-  return [primary, ...fallbacks];
 }
+
+// Price overrides that the form does not show. A free route rejects a nonzero one.
+const hiddenRates = [
+  "CachedUSD",
+  "ReasoningUSD",
+  "ImageUSD",
+  "AudioSecondUSD",
+  "VideoSecondUSD",
+];
 
 function AliasRouteBuilder({
   initial,
@@ -220,9 +218,15 @@ function AliasRouteBuilder({
   onSubmitParams: (params: Values) => void;
 }) {
   const [name, setName] = useState(initial?.Name ?? "");
-  const [routes, setRoutes] = useState<RouteDraft[]>(() =>
-    parseInitialRoutes(initial),
+  // The alias as stored before this edit. alias.set replaces the whole alias, so
+  // the submission carries every setting that the form does not show.
+  const [stored] = useState(() =>
+    asRecord(initial?.Alias ? JSON.parse(initial.Alias) : {}),
   );
+  const [routes, setRoutes] = useState<RouteDraft[]>(() => {
+    const drafts = asArray(stored.Routes).map(routeDraft);
+    return drafts.length ? drafts : [emptyRoute()];
+  });
   const [localError, setLocalError] = useState("");
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
@@ -264,6 +268,7 @@ function AliasRouteBuilder({
         return;
       }
       const entry: Values = {
+        ...r.hidden,
         Provider: r.Provider.trim(),
         Model: r.Model.trim(),
         Context: ctx,
@@ -279,10 +284,24 @@ function AliasRouteBuilder({
       }
       if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
       if (r.OutputUSD.trim()) entry.OutputUSD = r.OutputUSD.trim();
-      if (r.Free) entry.Free = true;
+      if (r.Free) {
+        entry.Free = true;
+        for (const rate of hiddenRates) {
+          if (Number(entry[rate] || 0) !== 0) delete entry[rate];
+        }
+      }
       built.push(entry);
     }
-    onSubmitParams({ Name: trimmedName, Routes: built });
+    const orphaned = asArray(stored.Rules).find(
+      (rule) => !built.some((entry) => entry.Model === rule.Model),
+    );
+    if (orphaned) {
+      setLocalError(
+        `Routing rule ${String(orphaned.Name)} prefers model ${String(orphaned.Model)}. Keep a route with that model.`,
+      );
+      return;
+    }
+    onSubmitParams({ ...stored, Name: trimmedName, Routes: built });
   }
 
   return (

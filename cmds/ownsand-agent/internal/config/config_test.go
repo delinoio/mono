@@ -247,3 +247,50 @@ func TestRunAPIURLReplacesTheLegacyAPIHost(t *testing.T) {
 		}
 	}
 }
+
+func TestFromEnvReleasePublicKeys(t *testing.T) {
+	t.Parallel()
+	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
+	pubB, _, _ := ed25519.GenerateKey(rand.Reader)
+	a := base64.StdEncoding.EncodeToString(pubA)
+	b := base64.RawURLEncoding.EncodeToString(pubB)
+	valid := []struct {
+		name  string
+		set   bool
+		value string
+		keys  int
+	}{
+		{"unset", false, "", 0},
+		{"empty", true, "", 0},
+		{"whitespace only", true, "  \t ", 0},
+		{"single key", true, a, 1},
+		{"trailing separator", true, a + ",", 1},
+		{"leading separator", true, " , " + a, 1},
+		{"two keys", true, a + ", " + b, 2},
+	}
+	for _, tc := range valid {
+		vars := map[string]string{}
+		if tc.set {
+			vars[EnvReleasePublicKeys] = tc.value
+		}
+		cfg, err := FromEnv(env(vars))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if len(cfg.ReleasePublicKeys) != tc.keys {
+			t.Errorf("%s: got %d keys, want %d", tc.name, len(cfg.ReleasePublicKeys), tc.keys)
+		}
+	}
+	for _, value := range []string{",", " , ,", ",,"} {
+		_, err := FromEnv(env(map[string]string{EnvReleasePublicKeys: value}))
+		if err == nil {
+			t.Errorf("separator-only %q accepted", value)
+			continue
+		}
+		want := "invalid " + EnvReleasePublicKeys + ": expected a comma-separated list of base64 Ed25519 public keys"
+		if got := RedactedError(err); got != want {
+			t.Errorf("separator-only %q: RedactedError = %q, want %q", value, got, want)
+		}
+	}
+}

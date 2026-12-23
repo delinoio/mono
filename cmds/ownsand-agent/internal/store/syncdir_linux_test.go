@@ -51,6 +51,40 @@ func TestSyncPendingIdentityDirectoriesFollowsResolvedPath(t *testing.T) {
 	}
 }
 
+// SyncStateDirectory flushes only the resolved state directory, not its
+// ancestors, and reports a failed flush with the directory path.
+func TestSyncStateDirectoryFlushesOnlyResolvedStateDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	if err := os.Mkdir("target", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", "alias"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open("alias/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := recordSyncDir(t, nil)
+	if err := st.SyncStateDirectory(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "target", "state")}
+	if !slices.Equal(*calls, want) {
+		t.Fatalf("synced directories = %v, want %v", *calls, want)
+	}
+
+	errFlush := errors.New("flush failed")
+	recordSyncDir(t, func(string) error { return errFlush })
+	if err := st.SyncStateDirectory(); !errors.Is(err, errFlush) {
+		t.Fatalf("SyncStateDirectory = %v, want a wrapped %v", err, errFlush)
+	}
+}
+
 // recordSyncDir replaces syncDir for one test and returns the paths that it
 // was called with, in order. onSync, when set, runs after recording each call.
 func recordSyncDir(t *testing.T, onSync func(string) error) *[]string {
@@ -217,10 +251,18 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 	}
 	cause := errors.New("injected directory sync failure")
 	var deleting bool
+	var saveSyncs int
 	var syncErr error
 	calls := recordSyncDir(t, func(string) error {
 		if deleting {
 			assertMarkerAbsent("at delete-time directory sync")
+		} else {
+			// The save-side sync must run after the marker is published,
+			// otherwise it would not make the marker durable.
+			saveSyncs++
+			if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("cleanup marker at save-time directory sync: info=%v err=%v, want a published regular file", info, err)
+			}
 		}
 		return syncErr
 	})
@@ -229,6 +271,9 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 	}
 	if _, err := os.Lstat(marker); err != nil {
 		t.Fatalf("stat saved cleanup marker: %v", err)
+	}
+	if saveSyncs != 1 {
+		t.Fatalf("save-time directory syncs = %d, want 1", saveSyncs)
 	}
 	deleting = true
 	syncErr = cause

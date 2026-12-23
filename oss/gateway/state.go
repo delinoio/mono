@@ -5,6 +5,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,6 +31,8 @@ import (
 )
 
 type gateway struct {
+	// drain ends when the server starts to shut down. It is nil outside serve.
+	drain                                          context.Context
 	billing                                        []billingSource
 	db                                             *store.DB[state]
 	key                                            []byte

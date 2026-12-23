@@ -245,13 +245,26 @@ export function NumberInput({
   // Caller `aria-describedby`, `aria-label` and `aria-labelledby` go to the
   // control too: the root `<div>` has no role, so they would name or describe
   // nothing there. The UI SDK merges the caller `aria-describedby` ahead of
-  // the description and error ids on the control. All other caller props stay
-  // on the root.
+  // the description and error ids on the control.
+  //
+  // A caller `inputMode` goes to the control too: the root `<div>` is not
+  // editable, so a keyboard mode there does nothing, and the SDK sets its
+  // generated mode only on the control. Without the prop, that generated mode
+  // stays.
+  //
+  // A caller `form` goes to both the root and the control. The root passes it
+  // to the hidden input that serializes the value under `name`. The visible
+  // control enforces `required`, so it needs the same form owner, or an
+  // external form skips its validation. The control has no `name`, so it adds
+  // no second entry to the form data.
+  //
+  // All other caller props stay on the root.
   const {
     "data-autofocus": _dataAutofocus,
     "aria-describedby": ariaDescribedBy,
     "aria-label": ariaLabel,
     "aria-labelledby": ariaLabelledBy,
+    inputMode,
     ...rootProps
   } = props as typeof props & {
     "data-autofocus"?: unknown;
@@ -262,7 +275,7 @@ export function NumberInput({
   );
   const inputRef = useRef<HTMLInputElement>(null);
   const reportedInvalidDraft = useRef(false);
-  const { min, max, locale, format } = rootProps;
+  const { min, max, locale, format, form } = rootProps;
   const validateDraftMin = validateDraftBounds === true;
   const draftMin =
     draftRef && (preserveBelowMin || validateDraftMin) ? min : undefined;
@@ -427,6 +440,8 @@ export function NumberInput({
             aria-label={ariaLabel}
             aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
             data-autofocus={marker}
+            form={form}
+            inputMode={inputMode}
             // The UI SDK snaps typed text before the form submits on Enter or
             // after blur. Skip those SDK handlers while the draft is invalid.
             // The browser still submits on Enter and the SDK still handles steps.

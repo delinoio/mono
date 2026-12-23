@@ -227,6 +227,49 @@ func (c capacityListDevicesClient) ListDevices(ctx context.Context) ([]*ownsandv
 	return c.Client.ListDevices(ctx)
 }
 
+// TestGetCapacityCallerDeadline checks that an expired deadline of the caller's
+// own request is the caller's deadline_exceeded status. The "deadline
+// exceeded" case of the upstream error test covers the control: a provider
+// deadline while the request is still live stays unavailable.
+func TestGetCapacityCallerDeadline(t *testing.T) {
+	t.Parallel()
+	fake := ownsandfake.New()
+	entered := make(chan struct{})
+	release := releaseOnCleanup(t)
+	// Linking the organization also calls ListDevices. Only the GetCapacity
+	// call below is held.
+	var hold atomic.Bool
+	factory := capacityListDevicesFactory{Fake: fake, beforeList: func(ctx context.Context, _ string) error {
+		if !hold.Load() {
+			return nil
+		}
+		close(entered)
+		// Hold until the Connect-Timeout-Ms deadline ends the request context,
+		// then report it as a Connect deadline_exceeded error, as the SDK does.
+		select {
+		case <-ctx.Done():
+			return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+		case <-release:
+			return connect.NewError(connect.CodeAborted, errors.New("the fixture released ListDevices before the deadline ended the request"))
+		}
+	}}
+	w := newWorkWorldWithProvider(t, devsession.Timing{}, fake, factory)
+	// The client timeout is the fixture's own bound. It is longer than the
+	// header deadline, so the header is the only deadline the handler sees.
+	member := w.env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Member, 10*time.Second)
+	req := connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID})
+	req.Header().Set("Connect-Timeout-Ms", "500")
+	hold.Store(true)
+	_, err := member.Work.GetCapacity(t.Context(), req)
+	select {
+	case <-entered:
+	default:
+		t.Fatal("GetCapacity did not reach ListDevices")
+	}
+	assertCapacityError(t, err, connect.CodeDeadlineExceeded, "request deadline exceeded")
+	assertCapacityLinkState(t, w, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
+}
+
 func TestGetCapacityRejectsOldKeyAfterReplacement(t *testing.T) {
 	t.Parallel()
 	fake := ownsandfake.New()
