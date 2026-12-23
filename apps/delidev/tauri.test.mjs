@@ -220,7 +220,15 @@ require(${JSON.stringify(join(npmCli, "tauri.js"))});
       {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, TMPDIR: staging, ...env },
+        // The fixture owns the icon refresh selector so that a value in the
+        // invoking shell cannot change which branch a default-mode check
+        // exercises. A call opts in through its own `env`.
+        env: {
+          ...process.env,
+          DELIDEV_REFRESH_LAUNCHER_ICONS: undefined,
+          TMPDIR: staging,
+          ...env,
+        },
         ...options,
       },
     );
