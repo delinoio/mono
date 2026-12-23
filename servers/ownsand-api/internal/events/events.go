@@ -81,6 +81,24 @@ func Write(ctx context.Context, q db.Querier, e Event) error {
 	return err
 }
 
+// DeliveryFlush fires the deferred delivery trigger for every event that the
+// transaction wrote so far, now instead of at COMMIT. The trigger takes the
+// advisory delivery lock, so the call waits for it when another transaction
+// holds it, and the transaction holds the lock until it ends. An event that
+// the transaction writes after the call gets its delivery_id at its insert
+// (the constraint stays IMMEDIATE until the transaction ends), still under
+// the same lock.
+//
+// A caller uses it when a statement must read the clock after the wait for
+// the delivery lock, for example the removal tombstone stamp, and calls it
+// after the last statement that can wait for a row lock, so that the lock
+// order stays row locks first, delivery lock last. The delivery order of
+// events does not change: the lock is the one that COMMIT takes.
+func DeliveryFlush(ctx context.Context, q db.Querier) error {
+	_, err := q.Exec(ctx, "SET CONSTRAINTS control_events_assign_delivery_id IMMEDIATE")
+	return err
+}
+
 // LatestID returns the delivery ID of the newest committed event, or 0.
 func LatestID(ctx context.Context, q db.Querier) (int64, error) {
 	var id int64
