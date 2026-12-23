@@ -9,11 +9,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 const resetEnrollmentLockWait = 45 * time.Second
+
+// readStateDir lists the state directory for deletion. A test replaces it to
+// emulate a case-insensitive listing on a case-sensitive volume.
+var readStateDir = os.ReadDir
 
 // CleanupLock holds exclusive access to the state directory for device removal.
 // Call Close after cleanup, confirmation and reset return.
@@ -201,23 +206,29 @@ func finishRemovalContents(dir string) error {
 // deleteContents deletes the entries of dir except the enrollment lock and
 // the entry named keep (when not empty). It attempts every deletion.
 func deleteContents(dir, keep string) error {
-	entries, err := os.ReadDir(dir)
+	entries, err := readStateDir(dir)
 	if err != nil {
 		return fmt.Errorf("store: read state directory: %w", err)
 	}
+	// Without an entry of the exact name, a case variant of keep can be the
+	// kept file itself.
+	keepListed := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == keep })
 	var errs []error
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
 		if keep != "" && e.Name() == keep {
 			continue
 		}
-		if keep != "" && strings.EqualFold(e.Name(), keep) {
+		if keep != "" && !keepListed && strings.EqualFold(e.Name(), keep) {
 			// On a case-insensitive volume the record can be stored under a
 			// different casing, such as Agent.json, and the canonical path
 			// still resolves to it. Keep that entry too, because deleting it
 			// first would lose the record that a retry needs. On a
 			// case-sensitive volume the canonical path is another file or
-			// missing, so the variant is an ordinary entry.
+			// missing, so the variant is an ordinary entry. A variant beside
+			// an entry of the exact name is a separate entry even when it is
+			// a hard link to the record: the last step removes only the exact
+			// name, so it is deleted here.
 			same, err := sameEntryAsCanonical(dir, keep, e)
 			if err != nil {
 				errs = append(errs, err)
@@ -253,7 +264,9 @@ func deleteContents(dir, keep string) error {
 
 // sameEntryAsCanonical reports whether the directory entry e, whose name equals
 // keep only up to case, is the file that the canonical path dir/keep resolves
-// to. A missing canonical path means that e is a distinct entry.
+// to. A missing canonical path means that e is a distinct entry. The caller
+// asks only when the listing has no entry named keep, because a hard link
+// beside that entry is also the same file.
 func sameEntryAsCanonical(dir, keep string, e fs.DirEntry) (bool, error) {
 	canonical, err := os.Lstat(filepath.Join(dir, keep))
 	if errors.Is(err, fs.ErrNotExist) {
