@@ -1606,9 +1606,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 			clock = origin.Add(10 * time.Millisecond)
 			o.handlerStarted()
 			o.handlerFinished()
-			o.responseFinished()
 			clock = origin.Add(100 * time.Millisecond)
+			// net/http drains the body while the response is still active.
 			o.feed([]byte(tc.body))
+			o.responseFinished()
 			clock = origin.Add(500 * time.Millisecond)
 			o.feed([]byte("GARBAGE\r\n\r\n"))
 			clock = origin.Add(501 * time.Millisecond)
@@ -1633,9 +1634,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		clock = origin.Add(500 * time.Millisecond)
 		o.feed([]byte("GET /next HTTP/1.1\r\nHost: t\r\n"))
 		o.setReadDeadline(origin.Add(time.Second))
@@ -1658,9 +1660,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		_, _, start, ok := o.claimDirectRejection([]byte(directBadRequest))
 		if want := origin.Add(10 * time.Millisecond); !ok || !start.Equal(want) {
 			t.Errorf("start = %v, %v; want the end of the handler at %v", start.Sub(origin), ok, want.Sub(origin))
