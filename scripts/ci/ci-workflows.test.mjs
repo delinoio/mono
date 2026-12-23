@@ -787,9 +787,17 @@ test("CI workflow runs each Go check in its own job", () => {
   assert.match(vetJob, /^\s+skip-cache: true$/m);
   const testJob = jobs.get("go-test");
   assert.match(testJob, /^ {6}fail-fast: false$/m);
-  assert.match(testJob, /race detector\n +if: matrix.shard == 'core'/);
+  assert.match(testJob, /race detector\n +if: matrix.shard == 'gateway'/);
+  assert.match(
+    testJob,
+    /- name: Test Go module\n +if: matrix.shard != 'gateway'/,
+  );
   assert.match(testJob, /^\s+cache: false$/m);
-  assert.match(testJob, /prefix="go-test-\$RUNNER_OS-/);
+  assert.match(testJob, /prefix="go-test-\$\{race\}\$RUNNER_OS-/);
+  assert.match(
+    testJob,
+    /if \[\[ "\$SHARD" == gateway \]\]; then\n +race="race-"/,
+  );
   assert.match(testJob, /^ {4}services:\n {6}postgres:$/m);
   assert.match(testJob, /^\s+OWNSAND_E2E: "1"$/m);
   for (const step of [
@@ -879,9 +887,15 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
     .flat()
     .map((path) => prefix + path);
   const run = goTestRunner(job, packages);
-  const shards = /shard: \[([^\]]+)\]/.exec(job)[1].split(", ");
-  assert.deepEqual(shards, Object.keys(groups));
-  for (const shard of shards) {
+  const shards = /shard:\s*\[([^\]]+)\]/
+    .exec(job)[1]
+    .split(",")
+    .map((shard) => shard.trim())
+    .filter(Boolean);
+  // The gateway shard runs the Gateway race tests, not a group of packages:
+  // its package step is skipped, so no package belongs to it.
+  assert.deepEqual(shards, [...Object.keys(groups), "gateway"]);
+  for (const shard of Object.keys(groups)) {
     const result = run(shard);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
@@ -975,7 +989,10 @@ test("CI workflow saves the Go cache only on main", () => {
       .match(/^\s+if: (.*)$/gm)
       .at(-1);
     if (name === "go-test")
-      assert.match(condition, /if: matrix\.shard == 'core' && github\.ref/);
+      assert.match(
+        condition,
+        /if: \(matrix\.shard == 'core' \|\| matrix\.shard == 'gateway'\) && github\.ref/,
+      );
     else assert.match(condition, /if: github\.ref/);
     assert.match(
       condition,
