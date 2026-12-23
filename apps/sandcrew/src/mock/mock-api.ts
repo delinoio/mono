@@ -142,6 +142,16 @@ export const MOCK_IDS = {
   disconnectedSession: "0194c200-0000-7000-8000-000000000006",
   /** Another member's session with a label at the length limit. */
   otherLongLabelSession: "0194c200-0000-7000-8000-000000000007",
+  /** Waits for capacity before the first start; it has no transcript yet. */
+  queuedSession: "0194c200-0000-7000-8000-000000000008",
+  /** The guest has started and sent hello, but no turn has run yet. */
+  startingSession: "0194c200-0000-7000-8000-000000000009",
+  /** An idle session that is pausing; its pause never settles. */
+  pausingSession: "0194c200-0000-7000-8000-00000000000a",
+  /** A paused session whose resume waits for capacity on the device. */
+  resumeQueuedSession: "0194c200-0000-7000-8000-00000000000b",
+  /** A paused session whose resume is in progress. */
+  resumingSession: "0194c200-0000-7000-8000-00000000000c",
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
@@ -1317,6 +1327,126 @@ export function createMockTransport(
     },
     [hello(AgentVendor.CLAUDE_CODE, GuestOs.MACOS)],
   );
+
+  // The remaining states of the owner organization are transient in the real
+  // control plane, so these seeds are frozen snapshots: they start no timer
+  // and their state never advances. `inputHold` keeps a message that the user
+  // sends to one of them pending, as for a session that really is in that
+  // state. Their creation times are older than every other seed so that the
+  // newest-first order and the paging of the sessions above stay the same;
+  // each is distinct, so the list order does not depend on the tie-break.
+  const frozenCreatedMs = (index: number) =>
+    now() - 3 * DAY_MS - index * 5 * MINUTE_MS;
+  const frozenStartedAt = (index: number) =>
+    timestampFromMs(frozenCreatedMs(index) + MINUTE_MS);
+  const idleTranscript = (
+    vendor: AgentVendor,
+    guestOs: GuestOs,
+    prompt: string,
+    answer: string,
+  ): EventInit[] => [
+    hello(vendor, guestOs),
+    { case: "userMessageChunk", value: text(prompt) },
+    { case: "agentMessageChunk", value: text(answer) },
+    { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
+    { case: "sessionState", value: { state: AgentActivity.IDLE } },
+  ];
+
+  // QUEUED: the control plane waits for a runner. The guest has not started,
+  // so there is no `startedAt` and no transcript event.
+  addSession({
+    sessionId: MOCK_IDS.queuedSession,
+    organizationId: MOCK_IDS.acme,
+    ownerUserId: MOCK_USER,
+    label: "Migrate the import jobs",
+    vendor: AgentVendor.CLAUDE_CODE,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    state: SessionState.QUEUED,
+    createdAt: timestampFromMs(frozenCreatedMs(0)),
+    startedAt: undefined,
+  }).inputHold = InputHold.STARTUP;
+
+  // STARTING: the guest started and sent hello; the agent is not ready.
+  addSession(
+    {
+      sessionId: MOCK_IDS.startingSession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Audit the API error codes",
+      vendor: AgentVendor.OPENAI_CODEX,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.STARTING,
+      createdAt: timestampFromMs(frozenCreatedMs(1)),
+      startedAt: frozenStartedAt(1),
+    },
+    [hello(AgentVendor.OPENAI_CODEX, GuestOs.LINUX)],
+  ).inputHold = InputHold.STARTUP;
+
+  // PAUSING: `pausedAt` is set only when the pause completes.
+  addSession(
+    {
+      sessionId: MOCK_IDS.pausingSession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Trim the container image",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.PAUSING,
+      createdAt: timestampFromMs(frozenCreatedMs(2)),
+      startedAt: frozenStartedAt(2),
+    },
+    idleTranscript(
+      AgentVendor.CLAUDE_CODE,
+      GuestOs.LINUX,
+      "Trim the container image.",
+      "The image is 40 percent smaller. Anything else?",
+    ),
+  );
+
+  // RESUME_QUEUED and RESUMING: a resume clears the scheduled deletion and
+  // keeps `pausedAt` until the agent is ready, like `resume` above.
+  addSession(
+    {
+      sessionId: MOCK_IDS.resumeQueuedSession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Document the retry policy",
+      vendor: AgentVendor.OPENAI_CODEX,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.RESUME_QUEUED,
+      createdAt: timestampFromMs(frozenCreatedMs(3)),
+      startedAt: frozenStartedAt(3),
+      pausedAt: timestampFromMs(now() - 2 * DAY_MS),
+    },
+    idleTranscript(
+      AgentVendor.OPENAI_CODEX,
+      GuestOs.LINUX,
+      "Document the retry policy.",
+      "The policy is in docs/retries.md.",
+    ),
+  ).inputHold = InputHold.RESUME;
+
+  addSession(
+    {
+      sessionId: MOCK_IDS.resumingSession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Rename the feature flags",
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.macosProfile,
+      guestOs: GuestOs.MACOS,
+      state: SessionState.RESUMING,
+      createdAt: timestampFromMs(frozenCreatedMs(4)),
+      startedAt: frozenStartedAt(4),
+      pausedAt: timestampFromMs(now() - 2 * DAY_MS),
+    },
+    idleTranscript(
+      AgentVendor.CLAUDE_CODE,
+      GuestOs.MACOS,
+      "Rename the feature flags.",
+      "All flags use the new names.",
+    ),
+  ).inputHold = InputHold.RESUME;
 
   // ---- Helpers ------------------------------------------------------------
 
