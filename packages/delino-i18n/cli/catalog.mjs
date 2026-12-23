@@ -145,10 +145,9 @@ function referenceLabel(label) {
 }
 
 // `definitionStarts` holds the offsets of the lines that the block scan found
-// at a definition position: paragraph lines that open a label with at most
-// three spaces after their container markers and list item indentation. A
-// line in a fenced or indented code block, or under a list item's content
-// indentation by four or more columns, is no candidate. A definition cannot
+// at a definition position: paragraph lines that open a label after their
+// container markers, list item indentation and leading blanks. A line in a
+// fenced or indented code block is no candidate. A definition cannot
 // interrupt a paragraph: a reference-like line in `continuations` (the
 // offsets of paragraph continuation lines) is prose, unless the previous
 // definition ends on the line before it. The result keeps original offsets.
