@@ -151,6 +151,14 @@ func (w *execWriter) stdoutWriter() io.Writer {
 	return w.outW
 }
 
+// stderrAbandoned reports whether an interrupt abandoned a write to standard
+// error. That write may still be pending, so the CLI must not write to the
+// same sink again.
+func (w *execWriter) stderrAbandoned() bool {
+	c, ok := w.errW.(*cancelableWriter)
+	return ok && c.abandoned
+}
+
 // stderrWriter returns the writer for the standard error stream of the command.
 func (w *execWriter) stderrWriter() io.Writer {
 	if w.ctx == nil {
@@ -229,7 +237,12 @@ func (w *execWriter) writeEvent(ev sandrun.ExecEvent) error {
 		if !ev.MissingStderr.Empty() {
 			parts = append(parts, fmt.Sprintf("stderr bytes %d to %d", ev.MissingStderr.From, ev.MissingStderr.To))
 		}
-		return a.warnf("output was lost: %s", strings.Join(parts, " and "))
+		// The warning goes through the cancelable stderr writer, like the
+		// guest stderr: a blocked sink must not keep the SDK callback pending
+		// after an interrupt. When the interrupt abandons this write, the
+		// callback fails and the SDK keeps the last acknowledged offsets.
+		_, err := w.stderrWriter().Write(a.warningLine("output was lost: %s", strings.Join(parts, " and ")))
+		return err
 	}
 	return nil
 }
@@ -328,6 +341,14 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 	}
 	jsonMode := a.fmt == FormatJSON
 	if err != nil {
+		if ctx.Err() != nil && w.stderrAbandoned() {
+			// An interrupt abandoned a blocked write to standard error, and its
+			// outcome is unknown. The interrupt diagnostic would go to the same
+			// sink and block again, so exit with the interrupt status and no
+			// message. Run prints only a non-empty message. Do not log here:
+			// with --verbose the logger writes to the same standard error.
+			return &exitError{code: ExitInterrupted}
+		}
 		var se *sandrun.ExecStreamError
 		if !errors.As(err, &se) {
 			// The command did not start: the SDK or the server rejected it, or
